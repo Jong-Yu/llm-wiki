@@ -3,8 +3,10 @@
 import asyncio
 from contextlib import contextmanager
 import json
+from pathlib import Path
 import signal
 import sys
+import tempfile
 import threading
 
 
@@ -39,26 +41,45 @@ def _read_cancel(request):
 
 
 @contextmanager
-def cancellation_handler(cancel):
-    """signal/stdin을 호출자가 정한 Task 또는 Event 취소에 연결하고 신호 처리를 복원한다."""
-    loop = asyncio.get_running_loop()
+def _termination_signals(request):
+    """임시 신호 처리기를 설정하고 작업 종료 시 원래 처리기로 복원한다."""
     previous = {}
-
-    def request(*_):
-        loop.call_soon_threadsafe(cancel)
-
-    for name in ("SIGINT", "SIGTERM"):
-        sig = getattr(signal, name, None)
-        if sig is not None:
-            previous[sig] = signal.getsignal(sig)
-            signal.signal(sig, request)
-    if not sys.stdin.isatty():
-        threading.Thread(target=_read_cancel, args=(request,), daemon=True).start()
     try:
+        for name in ("SIGINT", "SIGTERM"):
+            sig = getattr(signal, name, None)
+            if sig is not None:
+                previous[sig] = signal.signal(sig, request)
         yield
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
+
+
+@contextmanager
+def cancellation_file(path, *, prefix):
+    """변환·그림 복구의 종료 신호를 작업자가 감시하는 파일로 전달한다."""
+    with tempfile.TemporaryDirectory(prefix=prefix) as temporary:
+        cancel_file = path or Path(temporary) / "cancel"
+
+        def request(*_):
+            cancel_file.touch(mode=0o600, exist_ok=True)
+
+        with _termination_signals(request):
+            yield cancel_file
+
+
+@contextmanager
+def cancellation_handler(cancel):
+    """signal/stdin을 호출자가 정한 Task 또는 Event 취소에 연결하고 신호 처리를 복원한다."""
+    loop = asyncio.get_running_loop()
+
+    def request(*_):
+        loop.call_soon_threadsafe(cancel)
+
+    with _termination_signals(request):
+        if not sys.stdin.isatty():
+            threading.Thread(target=_read_cancel, args=(request,), daemon=True).start()
+        yield
 
 
 async def cancellable(operation):

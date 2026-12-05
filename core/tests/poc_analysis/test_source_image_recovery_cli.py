@@ -1,12 +1,15 @@
 """그림 복구 CLI의 단일 결과·안전한 오류와 실제 재조립 작업자를 검증한다."""
 
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 from io import StringIO
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
+from textwrap import dedent
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -58,6 +61,49 @@ class RecoveryCliTests(unittest.TestCase):
             self.assertEqual(cli.main(), 1)
         self.assertEqual(json.loads(output.getvalue())['error']['code'], 'image_recovery_invalid_arguments')
         self.assertNotIn('secret', output.getvalue())
+
+    def test_late_sigterm_during_error_output_preserves_terminal(self):
+        script = dedent("""\
+            import signal
+            from unittest.mock import AsyncMock
+            from tools import source_image_recovery_cli as cli
+
+            cli.read_request = lambda path: {}
+            cli.read_token = lambda path: 'fixture'
+            cli.recover_images = AsyncMock(side_effect=cli.AnalysisClientError('image_recovery_cancelled'))
+            emit = cli.emit
+            def emit_after_signal(value):
+                signal.raise_signal(signal.SIGTERM)
+                emit(value)
+            cli.emit = emit_after_signal
+            raise SystemExit(cli.main())
+            """)
+        with TemporaryDirectory() as directory:
+            cancel_file = Path(directory) / 'cancel'
+            result = subprocess.run(
+                [sys.executable, '-B', '-c', script, *self.arguments()[1:], '--cancel-file', str(cancel_file)],
+                cwd=Path(cli.__file__).resolve().parents[1], capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertTrue(cancel_file.is_file())
+        self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], [
+            {'schema_version': 1, 'type': 'error', 'ok': False, 'error': {'code': 'image_recovery_cancelled'}},
+        ])
+
+    def test_cleanup_failure_after_terminal_returns_failure_without_another_line(self):
+        @contextmanager
+        def failing_cleanup(path, *, prefix):
+            yield path
+            raise OSError('fixture-cleanup-failed')
+
+        terminal = {'schema_version': 1, 'type': 'result', 'ok': True, 'units': []}
+        output = StringIO()
+        with patch('sys.argv', self.arguments()), patch.object(cli, 'read_request', return_value={}), \
+                patch.object(cli, 'read_token', return_value='fixture'), \
+                patch.object(cli, 'cancellation_file', failing_cleanup), \
+                patch.object(cli, 'recover_images', AsyncMock(return_value=terminal)), redirect_stdout(output):
+            self.assertEqual(cli.main(), 1)
+        self.assertEqual([json.loads(line) for line in output.getvalue().splitlines()], [terminal])
 
 
 class RecoveryWorkerTests(unittest.IsolatedAsyncioTestCase):

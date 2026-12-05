@@ -4,12 +4,11 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
-import signal
-import tempfile
 
 from core.client.analysis import read_token
 from core.client.source_image_recovery import DEFAULT_TIMEOUT, read_request, recover_images
 from core.client.transport import AnalysisClientError
+from tools.cli_io import cancellation_file
 
 
 class _Parser(argparse.ArgumentParser):
@@ -22,8 +21,13 @@ def emit(value):
     print(json.dumps(value, ensure_ascii=False, separators=(",", ":")), flush=True)
 
 
+def emit_error(error):
+    code = error.code if isinstance(error, AnalysisClientError) else "image_recovery_client_failed"
+    emit({"schema_version": 1, "type": "error", "ok": False, "error": {"code": code}})
+
+
 def main():
-    previous = {}
+    terminal_exit_code = None
     try:
         parser = _Parser(description="Create unapproved text candidates for selected PPTX slide images.")
         for name in ("server", "tenant"):
@@ -39,27 +43,25 @@ def main():
         parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
         args = parser.parse_args()
         request, token = read_request(args.request_file), read_token(args.token_file)
-        with tempfile.TemporaryDirectory(prefix="wiki-image-recovery-cancel-") as temporary:
-            cancel_file = args.cancel_file or Path(temporary) / "cancel"
-
-            def cancel(signum, frame):
-                cancel_file.touch(mode=0o600, exist_ok=True)
-
-            for name in (signal.SIGINT, signal.SIGTERM):
-                previous[name] = signal.signal(name, cancel)
-            result = asyncio.run(recover_images(base_url=args.server, tenant=args.tenant, token=token,
-                request=request, work_dir=args.work_dir, profile=args.profile, cancel_file=cancel_file,
-                provider=args.ai_provider, cli=args.ai_cli, model=args.ai_model,
-                ocr_language=args.ocr_language, timeout=args.timeout))
-            emit(result)
-        return 0
+        with cancellation_file(args.cancel_file, prefix="wiki-image-recovery-cancel-") as cancel_file:
+            try:
+                result = asyncio.run(recover_images(base_url=args.server, tenant=args.tenant, token=token,
+                    request=request, work_dir=args.work_dir, profile=args.profile, cancel_file=cancel_file,
+                    provider=args.ai_provider, cli=args.ai_cli, model=args.ai_model,
+                    ocr_language=args.ocr_language, timeout=args.timeout))
+            except Exception as error:
+                # 늦은 종료 신호가 오류 응답을 끊지 않도록 신호 처리기를 복원하기 전에 출력한다.
+                emit_error(error)
+                terminal_exit_code = 1
+            else:
+                emit(result)
+                terminal_exit_code = 0
+        return terminal_exit_code
     except Exception as error:
-        emit({"schema_version": 1, "type": "error", "ok": False, "error": {
-            "code": error.code if isinstance(error, AnalysisClientError) else "image_recovery_client_failed"}})
+        # 출력 후 임시 파일 정리 실패는 종료 코드로 전달해 terminal 한 줄을 유지한다.
+        if terminal_exit_code is None:
+            emit_error(error)
         return 1
-    finally:
-        for name, handler in previous.items():
-            signal.signal(name, handler)
 
 
 if __name__ == "__main__":

@@ -4,13 +4,12 @@ import argparse
 import asyncio
 import json
 from pathlib import Path
-import signal
-import tempfile
 
 from core.client.analysis import read_token
 from core.client.source_conversion import convert_source, MAX_CONVERSION_SECONDS, MAX_IDLE_SECONDS
 from core.client.source_conversion_formats import diagnostics
 from core.client.transport import AnalysisClientError
+from tools.cli_io import cancellation_file
 
 
 def emit(value):
@@ -47,13 +46,7 @@ def main():
         if getattr(args, name) is None:
             parser.error("--" + name.replace("_", "-") + " is required unless --diagnose is used")
     # 신호는 취소 파일로 바꿔 전달하며 전송 중인 저장 응답을 중간에 버리지 않는다.
-    with tempfile.TemporaryDirectory(prefix="wiki-conversion-cancel-") as temporary:
-        cancel_file = args.cancel_file or Path(temporary) / "cancel"
-        previous = {}
-        def cancel(signum, frame):
-            cancel_file.touch(mode=0o600, exist_ok=True)
-        for name in (signal.SIGINT, signal.SIGTERM):
-            previous[name] = signal.signal(name, cancel)
+    with cancellation_file(args.cancel_file, prefix="wiki-conversion-cancel-") as cancel_file:
         try:
             options = {"selected_page": args.page} if args.page is not None else {}
             from core.client.source_conversion_resume import resume_report
@@ -73,9 +66,6 @@ def main():
             emit({"schema_version": 1, "type": "error", "ok": False,
                 "error": {"code": error.code if isinstance(error, AnalysisClientError) else "client_input_or_file_error"}})
             raise SystemExit(1) from None
-        finally:
-            for name, handler in previous.items():
-                signal.signal(name, handler)
 
 
 if __name__ == "__main__":

@@ -490,22 +490,21 @@ def pdf_image_regions(document, index, minimum=PDF_IMAGE_OCR_MIN_FRACTION):
         page.close()
 
 
-def pdf_image_fractions(document, index):
-    return [region["fraction"] for region in pdf_image_regions(document, index, minimum=2)]
-
-
 def pdf(path, result, ocr, language, *, selected_page=None):
     require("pypdf")
     from pypdf import PdfReader
     reader = PdfReader(path)
     state = {"cache": {}}
 
-    def regions(index):
-        require("pypdfium2")
-        import pypdfium2
+    def document():
         if "document" not in state:
+            require("pypdfium2")
+            import pypdfium2
             state["document"] = pypdfium2.PdfDocument(str(path))
-        return pdf_image_regions(state["document"], index)
+        return state["document"]
+
+    def regions(index):
+        return pdf_image_regions(document(), index)
 
     def read_region(image):
         # 같은 그림(장 구분 배경 등)은 문서 안에서 한 번만 읽는다.
@@ -515,12 +514,10 @@ def pdf(path, result, ocr, language, *, selected_page=None):
                 state["engine"] = ocr_engine(language)
             state["cache"][key] = ocr_region_text(image, state["engine"], language)
         return state["cache"][key]
+
     def relations(index):
-        require("pypdfium2")
-        import pypdfium2
-        if "document" not in state:
-            state["document"] = pypdfium2.PdfDocument(str(path))
-        return relations_view.pdf_page_relations(state["document"], index)
+        return relations_view.pdf_page_relations(document(), index)
+
     try:
         _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read_region, relations)
     finally:

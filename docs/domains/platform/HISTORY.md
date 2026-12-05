@@ -1,5 +1,26 @@
 # 실행 환경 작업 기록
 
+## 2026-12-02 — Windows 포터블 0.6.6 용량 증가와 감축 후보 조사
+
+- 보관된 Windows x64 ZIP 두 개의 SHA-256이 각각 공개 자산과 일치했다. ZIP 크기는 253,765,981 → 579,774,578바이트, 압축 해제 후 일반 파일 크기 합계는 678,354,632 → 1,603,042,587바이트였다. [0.6.5 공개 자산](https://github.com/Jong-Yu/llm-wiki-releases/releases/expanded_assets/app-0.6.5-portable) · [0.6.6 공개 자산](https://github.com/Jong-Yu/llm-wiki-releases/releases/expanded_assets/app-0.6.6-portable)
+- 0.6.6에서 추가된 `personal-runtime/office/` 14,696파일은 922,733,836바이트로 풀린 크기 증가분의 99.8%를 차지했다. ZIP 안의 압축 데이터는 321,052,307바이트였다. Python과 OCR 파일 크기는 동일했고 `app.asar`는 4,236바이트 증가했다. [Office 트리 추출](../../../app/scripts/prepare-windows-runtime.py) · [번들 결정 D-171](DECISIONS.md#d-171--windows-배포본에-원본-렌더러-포함-2026-11-26)
+- 한국어·영어 외 Office 사전, `help/`, Colibre 계열과 도움말 이미지를 제외한 아이콘 ZIP 16개의 파일 크기 합계는 240,933,411바이트, 해당 ZIP 엔트리의 압축 데이터 합계는 93,597,561바이트였다. 이 후보를 빼면 풀린 파일 합계는 약 1.362 GB다. 추가로 앱 소스맵·타입 선언 32.93 MB, Electron의 한국어·미국 영어 외 언어 파일 49.87 MB를 확인했다. 전부 적용할 때 산술 추정은 약 1.279 GB다. 단위는 십진 기준이다.
+- 경량본 빌드·Windows 실행은 미실시다. 적용 전 시스템 Office가 없는 Windows에서 기본 아이콘 대체, 다국어 하이픈 줄바꿈, 한글 DOCX·XLSX와 숨김 슬라이드 PPTX 렌더 결과를 기존 배포본과 대조해야 한다. [기존 Windows 검사](../../../app/tests/windows-runtime-smoke.py)
+
+## 2026-12-02 — 개인 CLI 취소 처리 공통화
+
+- 개인 변환과 그림 문자 복구 CLI의 취소 파일 생성, 개인 CLI의 종료 신호 등록·복원을 `tools/cli_io.py`로 모았다. 실제 SIGINT·SIGTERM에서 취소 파일 권한과 임시 파일 정리, 예외 후 원래 처리기 복원을 확인했다.
+- 개인 실행기 ZIP을 임시 위치에 생성하고 풀어서 변환 진단과 그림 복구 도움말을 실행했다. 릴리스·포터블·업데이트 테스트 70건이 통과했다. [관련 Python 회귀 검사](../sources/HISTORY.md#2026-12-02--pdf-변환-중복-정리) · [빌드 중복본 정리](../workflow/HISTORY.md#2026-12-02--중복-빌드-파일과-미사용-코드-정리).
+- 독립 리뷰에서 그림 복구 CLI가 오류 응답을 쓰기 직전에 SIGTERM을 받으면 출력 없이 종료되는 회귀를 재현했다. 응답을 보낼 때까지 신호 처리기를 유지하도록 수정했다. 별도로, 응답을 출력한 뒤 임시 파일 정리가 실패해 두 번째 응답이 나가던 문제도 수정했다. macOS 격리 자식 프로세스의 실제 SIGTERM과 모의 정리 실패를 포함해 CLI·복구 관련 테스트 49개가 통과했다.
+
+## 2026-12-02 — Windows 변환 중단 VOC와 실제 등록 이력 재진단
+
+- 사용자가 Windows 원본→문자 변환의 진행 불가를 지목해 `data/voc`의11-26 보고2건과 관련 원본·변환·알림·분석 원장을 읽기 전용으로 확인했다. VOC는 부분 변환/그림·도식 미독 안내이며 앱 버전·Windows traceback은 포함하지 않는다. 앞선 Mac 원문 품질 재검증을 Windows 실행 성공의 근거로 사용하지 않는다.
+- 옛 원본은11-26 16:14(KST)에 휴지통 처리되어 `source_changed`로 중단됐다. 동일 SHA의 최신 재등록은16:15:43에170단위 변환 저장,16:17:28에121쪽 보정,16:17:30에5쪽 모두 usable·승인,16:17:31에 등록 job을 만들었다.16:18:08의 같은 기기 실행권은 소비되지 않아16:23:08에 `execution_not_started`로 만료됐다. 현재 job은 `awaiting_cli`·run_id 없음·created 사건1개이며 첫 Markdown/입력 묶음/저장 영수증이 없다. 원보고의 미독·complete=false를 승인 미완료로 해석하지 않는다.
+- `v0.6.5..v0.6.6` 차이에서 일반 실행 요청을 `NotificationService.execute()`로 연결하고, 중단된 기존 claim/registration 기록에도 새 실행권을 전달하는 보완을 확인했다. 관련 회귀는 통과했지만 이력의 미소비 claim만으로 실제 최초 실패 원인을 확정하지 않는다. CLI의 보호 폴더·접속/권한·AI preflight도 서버 claim 전에 실행되므로 당시 기기 실행 오류와 앱 버전 확인이 필요하다.
+- `test_source_conversion`, `test_source_conversion_supervision`, `test_windows_client_platform`52개 중48개 통과·Windows 실기4개 생략(18.491초). Node24의 `tests/document-tasks-backend/run.mjs`는 sandbox loopback bind 거부로 처음 중단된 뒤 격리 로컬 포트 허용 재실행에서 전체 통과했다. 부분 보관→내용 확인, 승인 후 미소비/오래된 실행권 재개, 중복/다른 기기 차단, 실제 격리 내용 API를 확인했다. 합성 실행기/기록을 쓰는 Mac 검사이며 사용자 Windows 전체 등록 검증은 아니다.
+- 제품 코드·VOC·운영 원본/보고/승인/작업 상태는 변경하지 않았다. 사용자 현재 앱 버전과 마지막 Windows 로컬 실행 오류는 미확인이다. 서버 이력의 마지막 중단은0.6.6 배포 확인(11-26 17:05 KST) 이전이며 이후 성공이나 재실패를 입증하지 않는다.
+
 ## 2026-11-26 — 등록 재개·원본 미리보기 0.6.6 공개
 
 - [0.6.6 Windows 포터블](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.6.6-portable)을 정식 공개했다. 제품 커밋 `52c3a82`/`v0.6.6`, Windows 검사 보정 커밋 `18f25f2`다. ZIP579,774,578바이트, SHA256 `275b1054c1214c75a5fe61aeb30de0d34e8ab47475d095fbc498c9ae51d7efa2`.
