@@ -9,6 +9,7 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import math
+import re
 from core.common.access import access_dict, access_basis
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.analysis_inputs.files import document_revision
@@ -60,6 +61,28 @@ def _target(match):
     # 같은 주장 안의 속성 검색 위치만 다르면 같은 판본의 같은 항목이다.
     target.pop("selector", None)
     return target
+
+
+def _empty_peer_scope(found, document):
+    """잠금 안에서 캡처한 전체 발견 목록이 기준 문서 하나일 때만 그 판본을 반환한다."""
+    scope = found.get("scope")
+    if (found.get("complete") is not True or found.get("truncated") is not False or found.get("skipped") != []
+            or found.get("revision_scope") != "complete_manifest" or not isinstance(scope, dict)
+            or scope.get("explicit_documents") != []
+            or scope.get("discovery_scope") != "bounded_tenant_scan"):
+        return None
+    resources = found.get("resource_manifest")
+    if not isinstance(resources, list) or len(resources) != 4:
+        return None
+    statuses = {row.get("kind"): row.get("status") for row in resources
+                if isinstance(row, dict) and row.get("key") == document and isinstance(row.get("kind"), str)}
+    if (statuses.pop("review", None) not in {"missing", "ready"}
+            or statuses != {"source": "ready", "graph": "ready", "history": "ready"}):
+        return None
+    revision = found.get("snapshot_revision")
+    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
+        return None
+    return {"document": document, "snapshot_revision": revision}
 
 
 def _references(record):
@@ -276,12 +299,12 @@ class ComparisonStore:
                     "complete": not more, "truncated": more,
                     "skipped": [], "scope": "current_user_only"}
 
-    def _search(self, terms, baseline):
+    def _search(self, terms, baseline, *, first_lookup):
         if (type(terms) is not list or not 1 <= len(terms) <= 12
                 or any(type(term) is not str or not 1 <= len(term) <= 200 for term in terms)):
             raise ValueError("Use one to twelve bounded search terms")
         items, skipped, complete, truncated = {}, [], True, False
-        for term in dict.fromkeys(terms):
+        for index, term in enumerate(dict.fromkeys(terms)):
             found = self.concepts.find(term, limit=100, **self._arguments())
             complete = complete and found["complete"]
             truncated = truncated or found["truncated"]
@@ -303,6 +326,12 @@ class ComparisonStore:
                 field = {"field": match["matched_field"], "expression": match["original_text"]}
                 if field not in item["matched_fields"]:
                     item["matched_fields"].append(field)
+            if first_lookup and index == 0 and not items:
+                proof = _empty_peer_scope(found, baseline)
+                if proof is not None:
+                    return {"matches": [], "complete": True, "truncated": False, "skipped": [],
+                            "semantic_coverage": "not_guaranteed", "scope": "bounded_tenant_scan",
+                            "searched_terms": [term], "empty_peer_scope": proof}
         ordered = sorted(items.values(), key=lambda item: (-len(item["matched_terms"]), item["reference_id"]))
         if len(ordered) > MAX_MATCHES:
             complete, truncated = False, True
@@ -378,7 +407,7 @@ class ComparisonStore:
                 raise PersonalLimitError("Comparison lookup limit reached")
             self._fresh(record)
             if operation == "search" and reference_id is None:
-                result = self._search(terms, record["data"]["document"])
+                result = self._search(terms, record["data"]["document"], first_lookup=count == 0)
             elif operation in {"read", "document"} and terms is None:
                 match = _references(record).get(reference_id)
                 if match is None:
@@ -439,6 +468,11 @@ class ComparisonStore:
             event = {"kind": "result", **deepcopy(payload), "origin": "client_reported",
                      "human_approval": False, "semantic_identity_confirmed": False,
                      "unassessed_reference_ids": sorted(set(references) - used)}
+            # 완료는 클라이언트 보고이고, 대상 부재를 확인한 시점은 서버의 첫 검색 판본이다.
+            if status == "complete" and not candidates and not excluded and not unconfirmed and len(record["events"]) == 1:
+                proof = record["events"][0]["result"].get("empty_peer_scope")
+                if proof is not None:
+                    event["empty_peer_scope"] = deepcopy(proof)
             saved = self.personal.append_locked(KIND, record_id, request_id, expected_revision,
                 payload, event, self.actor, before_commit=before_commit)
             return {**self._project(saved["record"]), "replayed": False}

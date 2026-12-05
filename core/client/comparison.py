@@ -7,6 +7,7 @@
 import asyncio
 import json
 from pathlib import Path
+import re
 from urllib.parse import urlencode, quote
 from uuid import uuid4
 from jsonschema import Draft202012Validator
@@ -58,6 +59,20 @@ def comparison_prompt(state, latest, *, target_input=None):
                       "lookups_used": state["lookup_count"], "lookup_limit": state["lookup_limit"],
                       "currentness": state["currentness"], "latest_lookup": latest,
                       "current_target_input": target_input}, ensure_ascii=False, sort_keys=True))
+
+
+def _first_search_has_no_peers(state, document):
+    """서버가 첫 조회 시점의 전체 비교 범위를 확인한 경우만 같은 세션의 모델 재개를 생략한다."""
+    lookup = state["lookup_result"]
+    proof = lookup.get("empty_peer_scope")
+    if not isinstance(proof, dict) or proof.get("document") != document:
+        return False
+    revision = proof.get("snapshot_revision")
+    return (isinstance(revision, str) and re.fullmatch("[0-9a-f]{64}", revision) is not None
+            and state["status"] == "running" and state["lookup_count"] == 1
+            and state["currentness"]["status"] == "current" and state["references"] == []
+            and lookup.get("complete") is True and lookup.get("truncated") is False
+            and lookup.get("matches") == [] and lookup.get("skipped") == [])
 
 
 class _ComparisonExecution:
@@ -137,6 +152,11 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
                 failure="comparison_no_search_terms"))
         state = await execution.command("/steps", dict(request_id=uuid4().hex, expected_revision=state["revision"],
             operation="search", terms=terms, reference_id=None))
+        if _first_search_has_no_peers(state, document):
+            state = await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
+                status="complete", candidates=[], excluded=[], unconfirmed=[], failure=None))
+            execution.emit("finished", status=state["status"])
+            return state
         for turn in range(1, 6):
             schema = comparison_schema([item["reference_id"] for item in state["references"]],
                                        final_only=state["lookup_count"] >= state["lookup_limit"])

@@ -27,10 +27,12 @@ from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTIT
 from core.runtime.application import create_application
 
 
-class ComparisonStoreTests(KnowledgeFixture, unittest.TestCase):
+class ComparisonFixture(KnowledgeFixture):
+    documents = ("a.md", "b.md")
+
     def setUp(self):
         super().setUp()
-        for document in ("a.md", "b.md"):
+        for document in self.documents:
             self.document(document)
             self.generate(document)
         self.scope = SimpleNamespace(**ACTOR, store=self.wiki)
@@ -52,6 +54,59 @@ class ComparisonStoreTests(KnowledgeFixture, unittest.TestCase):
             expected_revision=state["revision"], status="complete", candidates=[], excluded=[],
             unconfirmed=["Semantic identity has not been confirmed"], failure=None, before_commit=lambda: None), **changes})
 
+
+class SingleDocumentComparisonTests(ComparisonFixture, unittest.TestCase):
+    documents = ("a.md",)
+
+    def test_complete_scope_proof_survives_new_document_and_receipt_replay(self):
+        self.accept("a.md")
+        initial = self.create()
+        store = self.comparisons
+        snapshot = store.concepts.find("A", limit=100, **store._arguments())["snapshot_revision"]
+        proof = {"document": "a.md", "snapshot_revision": snapshot}
+        request_id = uuid4().hex
+        with patch.object(store.concepts, "find", wraps=store.concepts.find) as find:
+            state = self.step(initial, request_id=request_id)
+        self.assertEqual(find.call_count, 1)
+        self.assertEqual(state["step"]["terms"], ["A", "uses"])
+        self.assertEqual(state["lookup_result"]["searched_terms"], ["A"])
+        self.assertEqual(state["lookup_result"]["empty_peer_scope"], proof)
+        self.assertEqual(state["references"], [])
+        self.document("b.md")
+        self.generate("b.md")
+        replayed = self.step(initial, request_id=request_id)
+        self.assertTrue(replayed["replayed"])
+        self.assertEqual(replayed["lookup_result"], state["lookup_result"])
+        finished = self.finish(replayed, unconfirmed=[])
+        self.assertEqual(finished["result"]["empty_peer_scope"], proof)
+        self.assertEqual(finished["result"]["origin"], "client_reported")
+        self.assertFalse(finished["human_approval"])
+        new_run = self.step(self.create(), terms=["no such term"])
+        self.assertEqual(new_run["references"], [])
+        self.assertNotIn("empty_peer_scope", new_run["lookup_result"])
+
+    def test_incomplete_or_unknown_capture_never_certifies_an_empty_scope(self):
+        initial = self.create()
+        store = self.comparisons
+        found = store.concepts.find("unknown", limit=100, **store._arguments())
+        manifest = found["resource_manifest"]
+        changes = [
+            {"complete": False}, {"skipped": [{"reason": "unavailable"}]}, {"truncated": True},
+            {"revision_scope": "partial_manifest"}, {"scope": {"discovery_scope": "explicit_documents"}},
+            {"resource_manifest": []}, {"resource_manifest": manifest[:-1]}, {"snapshot_revision": None},
+            {"resource_manifest": [*manifest, {"key": "other.md", "kind": "review", "status": "ready"}]},
+            {"resource_manifest": [*manifest, {"key": "pair", "kind": "correspondence", "status": "ready"}]},
+            {"resource_manifest": [*manifest[1:], {"key": "a.md", "kind": "unknown", "status": "ready"}]},
+        ]
+        for change in changes:
+            with self.subTest(fields=list(change)), patch.object(store.concepts, "find", return_value={**found, **change}):
+                result = store._search(["unknown"], "a.md", first_lookup=True)
+                self.assertNotIn("empty_peer_scope", result)
+        self.assertNotIn("empty_peer_scope", store._search(["unknown"], "a.md", first_lookup=False))
+        self.assertEqual(store.read(initial["record"]["id"])["lookup_count"], 0)
+
+
+class ComparisonStoreTests(ComparisonFixture, unittest.TestCase):
     def test_batch_search_deduplicates_exact_item_and_preserves_review_status(self):
         before = {p: raw for p, raw in self.tree().items() if not p.startswith("_personal/")}
         initial = self.create()

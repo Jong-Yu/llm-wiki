@@ -51,7 +51,7 @@ class PostExtractionRecordFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("private path", json.dumps(result))
         self.assertEqual(write.call_count, 1)
         self.assertEqual(adapter.extractions, 1)
-        self.assertEqual(len(adapter.continuations), 1)
+        self.assertEqual(len(adapter.continuations), 0)
         self.assertEqual(len([item for tool, item in self.writes
             if tool == "analysis_job_ontology_generate" and item.get("save")]), 1)
         self.assertFalse(list((self.root / "work").rglob("ai-failure.json")))
@@ -64,6 +64,8 @@ class PostExtractionRecordFailureTests(unittest.IsolatedAsyncioTestCase):
     @fixture.isolated_server
     async def test_session_registry_failure_preserves_saved_extraction_and_automatic_comparison(self):
         adapter = ContinuedDraftAdapter()
+        scope = self.policy.authorize(self.user["token"], self.tenant, "read")
+        scope.store.save("existing.md", "A second pump.", expected_revision=None)
         with patch("core.client.session_refs.SessionRefs.remember", side_effect=PermissionError("private path")):
             result = await fixture.DraftWorkflowTests.execute(self, adapter)
         execution = result["ai_execution"]
