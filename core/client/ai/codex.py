@@ -318,14 +318,16 @@ def _object(pairs):
 class CodexAdapter:
     """로그인된 개인 Codex CLI를 단계마다 새 세션으로 호출한다."""
 
-    def __init__(self, cli="codex", model=None, timeout_seconds=900, on_event=None):
+    def __init__(self, cli="codex", model=None, timeout_seconds=900, on_event=None, *, compact_extraction=False):
         # self는 이번 어댑터 객체다. 모델 이름은 사용자가 지정할 때만 전달한다.
-        if (not isinstance(cli, str) or not cli or model is not None and (not isinstance(model, str) or not model)
+        if (type(compact_extraction) is not bool or not isinstance(cli, str) or not cli
+                or model is not None and (not isinstance(model, str) or not model)
                 or type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
             raise AIAdapterError("ai_invalid_configuration")
         self.cli, self.model, self.timeout_seconds = cli, model, timeout_seconds
         self._capabilities = None
         self.on_event = on_event
+        self.compact_extraction = compact_extraction
         self.persist_session = False
         self.session_id = None
         self._session_usage = {}
@@ -357,17 +359,23 @@ class CodexAdapter:
         """작업 claim 전에 실행 파일·지원 옵션만 확인한다. AI 호출이나 자동 로그인은 하지 않는다."""
         environment = {name: os.environ[name] for name in _ENVIRONMENT if name in os.environ}
         try:
-            _, version = await self._check(environment)
+            executable, version = await self._check(environment)
+            if self.compact_extraction:
+                await self._check_profile_feature(executable, environment)
         except ImportError as error:
             raise AIAdapterError("ai_windows_dependency_missing") from error
         except (OSError, TimeoutError) as error:
             # 앱의 실행 준비 실패는 CLI 설치 문제로 바꾸지 않고 고정 코드를 유지한다.
             raise AIAdapterError(platform_error_code(error) or "ai_cli_unavailable") from error
-        return {"provider": "codex", "cli_version": version, "requested_model": self.model,
+        info = {"provider": "codex", "cli_version": version, "requested_model": self.model,
                 "capabilities_checked": True, "login_checked": False}
+        if self.compact_extraction:
+            from .extraction_profile import configuration
+            info["extraction_profile"] = configuration()
+        return info
 
-    async def _check_question_profile(self, executable, environment):
-        """축소 질문의 필수 기능만 읽기 전용으로 확인하고 성공한 확인만 재사용한다."""
+    async def _check_profile_feature(self, executable, environment):
+        """스킬 설명 생략 기능을 읽기 전용으로 확인하고 성공한 확인만 재사용한다."""
         if self._question_profile_checked:
             return
         from .question_profile import FEATURE
@@ -408,12 +416,15 @@ class CodexAdapter:
         return self._image_input
 
     async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None,
-                  web_search=False, question_profile=False, template_profile=False, stream_answer=False, images=None):
+                  web_search=False, question_profile=False, template_profile=False, stream_answer=False, images=None,
+                  extraction_profile=False):
         """전체 prompt/schema로 한 번 실행해 {'value': 결과 dict, 'execution': 관측 기록}을 반환한다."""
         if (not isinstance(prompt, str) or not isinstance(schema, dict)
                 or output_schema is not None and not isinstance(output_schema, dict)
                 or type(web_search) is not bool or web_search and (session_id is not None or self.persist_session)
                 or type(question_profile) is not bool
+                or type(extraction_profile) is not bool
+                or extraction_profile and (question_profile or web_search or session_id is not None)
                 or type(template_profile) is not bool or template_profile and not question_profile
                 or type(stream_answer) is not bool or stream_answer and (not question_profile or template_profile)
                 or question_profile and (self.persist_session or session_id is not None or web_search)
@@ -468,19 +479,22 @@ class CodexAdapter:
             arguments.extend(["--disable", feature])
         arguments.extend(["--enable", "skip_host_skill_discovery"])
         profile_metadata = None
-        if question_profile:
-            from .question_profile import VERSION, FEATURE, FILENAME, INSTRUCTIONS, SETTINGS
-            instructions = INSTRUCTIONS.encode("utf-8")
-            instructions_path = directory / FILENAME
+        if question_profile or extraction_profile:
+            if extraction_profile:
+                from . import extraction_profile as profile
+            else:
+                from . import question_profile as profile
+            instructions = profile.INSTRUCTIONS.encode("utf-8")
+            instructions_path = directory / profile.FILENAME
             _write_new(instructions_path, instructions)
-            settings = {"model_instructions_file": str(instructions_path), **dict.fromkeys(SETTINGS, False)}
+            settings = {"model_instructions_file": str(instructions_path), **dict.fromkeys(profile.SETTINGS, False)}
             arguments.extend(["-c", "model_instructions_file=" + json.dumps(str(instructions_path)),
-                              "--enable", FEATURE])
-            for setting in SETTINGS:
+                              "--enable", profile.FEATURE])
+            for setting in profile.SETTINGS:
                 arguments.extend(["-c", setting + "=false"])
-            profile_metadata = {"version": VERSION, "instructions_file": FILENAME,
+            profile_metadata = {"version": profile.VERSION, "instructions_file": profile.FILENAME,
                 "instructions_sha256": sha256(instructions).hexdigest(), "settings": settings,
-                "enabled_features": [FEATURE], "feature_support_checked": False}
+                "enabled_features": [profile.FEATURE], "feature_support_checked": False}
         if self.model is not None:
             arguments.extend(["--model", self.model])
         if template_profile:
@@ -494,7 +508,7 @@ class CodexAdapter:
             "prompt_sha256": sha256(prompt_bytes).hexdigest(), "schema_sha256": sha256(schema_bytes).hexdigest(),
             "input_schema_sha256": sha256(original_schema).hexdigest(), "status": "failed"}
         if profile_metadata is not None:
-            metadata["question_profile"] = profile_metadata
+            metadata["extraction_profile" if extraction_profile else "question_profile"] = profile_metadata
         if template_profile:
             metadata["template_profile"] = {"version": TEMPLATE_VERSION, "settings": dict(TEMPLATE_SETTINGS),
                                              "provider_effective_settings": "not_reported"}
@@ -505,8 +519,8 @@ class CodexAdapter:
         started = time.monotonic()
         output = stderr = None
         try:
-            if question_profile:
-                await self._check_question_profile(executable, environment)
+            if profile_metadata is not None:
+                await self._check_profile_feature(executable, environment)
                 profile_metadata["feature_support_checked"] = True
             if attached and not await self.image_input_available():
                 raise AIAdapterError("ai_cli_incompatible")

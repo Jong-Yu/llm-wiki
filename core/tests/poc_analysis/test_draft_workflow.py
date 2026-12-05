@@ -177,6 +177,36 @@ class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(OntologyStore(scope.store)._path("pump.md").exists())
 
     @isolated_server
+    async def test_compact_extraction_propagates_to_repair_and_scopes_reuse(self):
+        from core.client.ai.extraction_profile import configuration
+
+        class CompactAdapter(DraftAdapter):
+            compact_extraction = True
+
+            async def preflight(self):
+                info = await super().preflight()
+                if self.compact_extraction:
+                    info["extraction_profile"] = configuration()
+                return info
+
+            async def run(inner, *, extraction_profile=False, **kwargs):
+                self.assertTrue(extraction_profile)
+                return await super().run(**kwargs)
+
+        adapter = CompactAdapter(("invalid", "valid"))
+        result = await self.execute(adapter)
+        self.assertEqual(result["ai_execution"]["execution_configuration"]["extraction_profile"], configuration())
+        self.assertEqual(adapter.calls, 2)
+        self.assertEqual(len(self.graph_writes()), 1)
+        repeated = await self.execute(adapter)
+        self.assertEqual(repeated["ai_execution"]["usage_observations"]["adapter_call_count"], 0)
+        adapter.compact_extraction = False
+        with self.assertRaises(Exception) as changed:
+            await self.execute(adapter)
+        self.assertEqual(client_error_code(changed.exception), "analysis_execution_settings_changed")
+        self.assertEqual(adapter.calls, 2)
+
+    @isolated_server
     async def test_valid_once_then_reuse_and_policy_change_refusal(self):
         adapter = DraftAdapter()
         result = await self.execute(adapter)

@@ -49,6 +49,8 @@ def execution_configuration(adapter, preflight, *, input_view, semantic_check, r
              "timeout_seconds": getattr(adapter, "timeout_seconds", None),
              "input_view": input_view, "semantic_check": semantic_check,
              "draft_validation": configuration(), "segmented_analysis": segmented_configuration()}
+    if "extraction_profile" in info:
+        value["extraction_profile"] = info["extraction_profile"]
     if input_view != "full":
         from .input_view import reporting_configuration
         value["input_view_reporting"] = reporting_configuration(input_view)

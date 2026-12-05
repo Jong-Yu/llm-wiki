@@ -252,6 +252,11 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                 target = next(item for item in assembled["manifest"]["dependency"]["documents"]
                               if item["document"] == document)
                 prompt = base_prompt
+                extraction_options = {}
+                if stage == "extract_ontology" and getattr(underlying_adapter, "compact_extraction", False):
+                    extraction_options["extraction_profile"] = True
+                if images:
+                    extraction_options["images"] = images
                 if hasattr(underlying_adapter, "persist_session"):
                     underlying_adapter.persist_session = stage == "extract_ontology"
                 for repair_number in range(MAX_DRAFT_REPAIRS + 1):
@@ -266,7 +271,7 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                     result = await timings.wait("ai_initial" if repair_number == 0 else "ai_repair",
                         lease.guard(adapter.run(prompt=prompt, schema=assembled["schema"],
                             output_schema=assembled["cli_schema"], directory=invocation,
-                            **({"images": images} if images else {}))),
+                            **extraction_options)),
                         stage=stage, attempt=repair_number)
                     execution = {key: result["execution"].get(key) for key in _EXECUTION_FIELDS}
                     if execution_config_sha256 is not None:

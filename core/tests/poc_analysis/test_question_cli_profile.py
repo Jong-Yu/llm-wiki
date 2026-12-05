@@ -1,4 +1,4 @@
-"""실제 CLI/모델 없이 질문 전용 프로필의 범위·호환·실패 기록을 검사한다."""
+"""실제 CLI/모델 없이 질문·추출 전용 프로필의 범위·호환·실패 기록을 검사한다."""
 
 import asyncio
 from hashlib import sha256
@@ -64,6 +64,65 @@ def mock_claude_execute(calls, *, help_output=b"--append-system-prompt <prompt>"
 
 
 class QuestionCliProfileTests(unittest.IsolatedAsyncioTestCase):
+    async def test_extraction_profile_keeps_input_and_schema_and_excludes_question_instructions(self):
+        from core.client.ai import extraction_profile
+        from core.client.ai.provider import create_adapter
+        adapter = create_adapter("codex", compact_extraction=True)
+        adapter._capabilities = (["codex-fixture"], "isolated-fixture")
+        calls = []
+        with TemporaryDirectory() as root, patch("core.client.ai.codex._execute", mock_execute(calls)):
+            root = Path(root).resolve()
+            before = await adapter.preflight()
+            self.assertEqual(before["extraction_profile"], extraction_profile.configuration())
+            for name, selected in (("extract", True), ("other", False)):
+                path = root / name
+                response = await adapter.run(prompt="frozen source", schema=SCHEMA, directory=path,
+                                             extraction_profile=selected)
+                argv, options = calls[-1]
+                self.assertEqual(options["prompt"], b"frozen source")
+                self.assertEqual((path / "source-schema.json").read_bytes(), canonical_json_bytes(SCHEMA))
+                self.assertIn("--output-schema", argv)
+                self.assertNotIn("question_profile", response["execution"])
+                self.assertEqual("extraction_profile" in response["execution"], selected)
+                self.assertEqual(extraction_profile.FEATURE in argv, selected)
+                if selected:
+                    self.assertEqual((path / extraction_profile.FILENAME).read_text(), extraction_profile.INSTRUCTIONS)
+                    self.assertTrue(response["execution"]["extraction_profile"]["feature_support_checked"])
+                    self.assertIn("model_instructions_file=" + json.dumps(str(path / extraction_profile.FILENAME)), argv)
+            self.assertEqual((root / "extract/schema.json").read_bytes(), (root / "other/schema.json").read_bytes())
+            self.assertEqual(sum(args[1:] == ["features", "list"] for args, _ in calls), 1)
+            for incompatible in ({"web_search": True}, {"question_profile": True}, {"session_id": str(uuid4())}):
+                with self.assertRaises(AIAdapterError):
+                    await adapter.run(prompt="frozen", schema=SCHEMA, directory=root / "rejected",
+                                      extraction_profile=True, **incompatible)
+        with self.assertRaises(AIAdapterError):
+            create_adapter("claude", compact_extraction=True)
+
+    async def test_compact_extraction_with_image_keeps_session_for_comparison(self):
+        from core.client.ai import extraction_profile
+        from core.runtime.client_platform import write_new
+        session = str(uuid4())
+        events = json.dumps({"type": "thread.started", "thread_id": session}).encode() + b"\n" + EVENTS
+        adapter, calls = codex(compact_extraction=True), []
+        adapter.persist_session = True
+        adapter._image_input = True
+        with TemporaryDirectory() as root, patch("core.client.ai.codex._execute", mock_execute(calls)), \
+                patch(__name__ + ".EVENTS", events):
+            root = Path(root).resolve()
+            page = root / "page.png"
+            write_new(page, b"\x89PNG\r\n\x1a\n" + b"fixture")
+            first = await adapter.run(prompt="extract", schema=SCHEMA, directory=root / "first",
+                                      images=[page], extraction_profile=True)
+            command = calls[-1][0]
+            self.assertIn("--image", command)
+            self.assertNotIn("--ephemeral", command)
+            self.assertEqual(first["execution"]["session_id"], session)
+            resumed = await adapter.run(prompt="compare", schema=SCHEMA, directory=root / "resumed", session_id=session)
+            command = calls[-1][0]
+            self.assertEqual(command[command.index("resume") + 1], session)
+            self.assertNotIn(extraction_profile.FEATURE, command)
+            self.assertEqual(resumed["execution"]["session_id"], session)
+
     async def test_template_profile_sets_requested_low_effort_without_changing_input_or_model(self):
         calls = []
         with TemporaryDirectory() as root, patch("core.client.ai.codex._execute", mock_execute(calls)):

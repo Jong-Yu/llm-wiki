@@ -37,18 +37,23 @@ def main():
     # action='store_true'는 옵션을 붙인 경우만 True다. 기존 인계 명령이 갑자기 AI를 호출하지 않게 한다.
     parser.add_argument("--run-ai", action="store_true", help="Explicitly run personal AI analysis and submit server results.")
     add_ai_arguments(parser)
+    parser.add_argument("--compact-extraction", action="store_true",
+                        help="Use compact Codex host instructions for graph extraction. Requires --run-ai and Codex.")
     parser.add_argument("--input-view", choices=("full", "current-review-v1"), default="full",
                         help="Explicit model input view; full frozen inputs and published rules remain preserved.")
     from core.client.ai.rule_selection import RULES_VIEWS
     parser.add_argument("--rules-view", choices=RULES_VIEWS, default="full",
                         help="Select stage-specific model instructions; retain and verify the full frozen ruleset.")
     args = parser.parse_args()
+    if args.compact_extraction and (not args.run_ai or args.ai_provider != "codex"):
+        parser.error("--compact-extraction requires --run-ai with --ai-provider codex")
     try:
         token = read_token(args.token_file)
         adapter = None
         if args.run_ai:
             from core.client.ai import create_adapter
-            adapter = create_adapter(args.ai_provider, cli=args.ai_cli, model=args.ai_model, timeout_seconds=args.ai_timeout)
+            adapter = create_adapter(args.ai_provider, cli=args.ai_cli, model=args.ai_model,
+                                     timeout_seconds=args.ai_timeout, compact_extraction=args.compact_extraction)
         async def execute(job_id, expected_job_revision):
             return await prepare(base_url=args.server, tenant=args.tenant, job_id=job_id,
                                      token=token, work_dir=args.work_dir, reclaim=args.reclaim,
