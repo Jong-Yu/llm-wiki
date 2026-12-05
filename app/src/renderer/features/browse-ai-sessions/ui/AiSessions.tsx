@@ -22,6 +22,7 @@ import {
 import type { SessionFilter, SessionItem } from '../api/aiSessions.api';
 import { SessionSkeleton } from './SessionSkeleton';
 import { SessionActions } from './SessionActions';
+import { SessionRow } from './SessionRow';
 import styles from './AiSessions.module.scss';
 import { KnowledgeComparisons } from './KnowledgeComparisons';
 
@@ -155,40 +156,24 @@ export function AiSessions({
                     ? documentDisplayName(item.document)
                     : kindLabel(item.kind));
                 return (
-                  <li key={key}>
-                    <div>
-                      <h3>
-                        <span className={styles.kind}>
-                          {kindLabel(item.kind)}
-                        </span>
-                        <span className={styles.rowTitle} title={title}>
-                          {title}
-                        </span>
-                      </h3>
-                      {item.document && (
-                        <p
-                          className={styles.rowTarget}
-                          title={documentDisplayName(item.document)}
-                        >
-                          {documentDisplayName(item.document)}
-                        </p>
-                      )}
-                    </div>
-                    <span className={styles.rowState}>
-                      {item.status === 'starting'
+                  <SessionRow
+                    key={key}
+                    kind={item.kind}
+                    title={title}
+                    target={
+                      item.document
+                        ? documentDisplayName(item.document)
+                        : undefined
+                    }
+                    status={
+                      item.status === 'starting'
                         ? '시작 중'
                         : item.status === 'stopping'
                           ? '중단 중'
-                          : '실행 중'}
-                    </span>
-                    <div className={styles.rowActions}>
-                      {href ? (
-                        <Link to={href} aria-label={`열기 · ${title}`}>
-                          열기 <Icon name="arrow-right" size={14} />
-                        </Link>
-                      ) : (
-                        <span>대상 확인 필요</span>
-                      )}
+                          : '실행 중'
+                    }
+                    href={href}
+                    actions={
                       <button
                         type="button"
                         disabled={
@@ -203,8 +188,8 @@ export function AiSessions({
                           ? '중단 중…'
                           : '중단'}
                       </button>
-                    </div>
-                  </li>
+                    }
+                  />
                 );
               })}
             </ul>
@@ -230,38 +215,20 @@ export function AiSessions({
                     ? documentDisplayName(item.document)
                     : kindLabel(item.kind));
                 return (
-                  <li key={activityKey(item)}>
-                    <div>
-                      <h3>
-                        <span className={styles.kind}>
-                          {kindLabel(item.kind)}
-                        </span>
-                        <span className={styles.rowTitle} title={title}>
-                          {title}
-                        </span>
-                      </h3>
-                    </div>
-                    <span className={styles.rowState}>
-                      {saved?.status ?? item.result ?? '끝남'}
-                    </span>
-                    <div className={styles.rowActions}>
-                      {href ? (
-                        <Link
-                          to={href}
-                          aria-label={`열기 · ${title}`}
-                          onClick={(): void => finished.dismiss(item)}
-                        >
-                          열기 <Icon name="arrow-right" size={14} />
-                        </Link>
-                      ) : (
-                        <span>대상 확인 필요</span>
-                      )}
+                  <SessionRow
+                    key={activityKey(item)}
+                    kind={item.kind}
+                    title={title}
+                    status={saved?.status ?? item.result ?? '끝남'}
+                    href={href}
+                    onOpen={(): void => finished.dismiss(item)}
+                    actions={
                       <SessionActions
                         title={title}
                         onDismiss={(): void => finished.dismiss(item)}
                       />
-                    </div>
-                  </li>
+                    }
+                  />
                 );
               })}
             </ul>
@@ -274,43 +241,18 @@ export function AiSessions({
             )}
             <ul className={styles.list}>
               {targetItems.map((item: SessionItem): JSX.Element => (
-                <li key={activityKey(item)}>
-                  <div>
-                    <h3>
-                      <span className={styles.kind}>
-                        {kindLabel(item.kind)}
-                      </span>
-                      <span
-                        className={styles.rowTitle}
-                        title={documentDisplayName(
-                          item.title,
-                          item.kind === 'question' ? item.title : undefined,
-                        )}
-                      >
-                        {documentDisplayName(
-                          item.title,
-                          item.kind === 'question' ? item.title : undefined,
-                        )}
-                      </span>
-                    </h3>
-                    <p
-                      className={styles.rowTarget}
-                      title={documentDisplayName(item.target)}
-                    >
-                      {documentDisplayName(item.target)}
-                    </p>
-                  </div>
-                  <span className={styles.rowState}>{item.status}</span>
-                  <div className={styles.rowActions}>
-                    {item.href ? (
-                      <Link to={item.href} aria-label={`열기 · ${item.title}`}>
-                        열기 <Icon name="arrow-right" size={14} />
-                      </Link>
-                    ) : (
-                      <span>대상 확인 필요</span>
-                    )}
-                  </div>
-                </li>
+                <SessionRow
+                  key={activityKey(item)}
+                  kind={item.kind}
+                  title={documentDisplayName(
+                    item.title,
+                    item.kind === 'question' ? item.title : undefined,
+                  )}
+                  target={documentDisplayName(item.target)}
+                  status={item.status}
+                  href={item.href}
+                  linkTitle={item.title}
+                />
               ))}
             </ul>
             {hasMore && (

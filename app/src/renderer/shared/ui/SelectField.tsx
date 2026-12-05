@@ -1,10 +1,10 @@
-import type { JSX, ComponentPropsWithRef } from 'react';
+import type { JSX } from 'react';
 import { Field } from './Field';
 import type { FieldControlProps, FieldPresentationProps } from './Field';
-import styles from './FieldControl.module.scss';
+import { SelectInput } from './SelectInput';
+import type { SelectInputProps } from './SelectInput';
 
-export type SelectFieldProps = ComponentPropsWithRef<'select'> &
-  FieldPresentationProps;
+export type SelectFieldProps = SelectInputProps & FieldPresentationProps;
 
 /** option children과 네이티브 select의 선택·키보드 동작을 유지합니다. */
 export function SelectField({
@@ -13,8 +13,6 @@ export function SelectField({
   error,
   id,
   required,
-  className,
-  children,
   'aria-describedby': describedBy,
   'aria-invalid': invalid,
   ...props
@@ -30,14 +28,7 @@ export function SelectField({
       aria-invalid={invalid}
     >
       {(controlProps: FieldControlProps): JSX.Element => (
-        <select
-          {...props}
-          {...controlProps}
-          required={required}
-          className={[styles.control, className].filter(Boolean).join(' ')}
-        >
-          {children}
-        </select>
+        <SelectInput {...props} {...controlProps} required={required} />
       )}
     </Field>
   );

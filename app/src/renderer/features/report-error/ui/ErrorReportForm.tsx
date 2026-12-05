@@ -1,8 +1,7 @@
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
 import { useRef } from 'react';
 import { Button } from '@renderer/shared/ui/Button';
-import { Field } from '@renderer/shared/ui/Field';
-import type { FieldControlProps } from '@renderer/shared/ui/Field';
+import { TextareaField } from '@renderer/shared/ui/TextareaField';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { useErrorReport } from '../model/useErrorReport';
 import styles from './ErrorReportForm.module.scss';
@@ -25,27 +24,20 @@ export function ErrorReportForm({
         void model.submit();
       }}
     >
-      <Field
+      <TextareaField
         label="오류 내용"
         error={
           model.error ? <span role="alert">{model.error}</span> : undefined
         }
-      >
-        {(control: FieldControlProps): JSX.Element => (
-          <textarea
-            {...control}
-            ref={input}
-            rows={10}
-            className={styles.input}
-            value={model.content}
-            readOnly={sending}
-            placeholder="어떤 문제가 발생했는지 적어 주세요."
-            onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-              model.changeContent(event.currentTarget.value)
-            }
-          />
-        )}
-      </Field>
+        ref={input}
+        rows={10}
+        value={model.content}
+        readOnly={sending}
+        placeholder="어떤 문제가 발생했는지 적어 주세요."
+        onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+          model.changeContent(event.currentTarget.value)
+        }
+      />
       <div className={styles.actions}>
         <Button
           type="submit"

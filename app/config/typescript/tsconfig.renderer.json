@@ -10,6 +10,7 @@
     }
   },
   "include": [
+    "../../docs/atomic-preview/Preview.tsx",
     "../../src/renderer/**/*.ts",
     "../../src/renderer/**/*.tsx",
     "../../src/shared/contracts/**/*.ts"

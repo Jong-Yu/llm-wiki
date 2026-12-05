@@ -1,3 +1,4 @@
+import { Spinner } from '@renderer/shared/ui/Spinner';
 import { useRef, useState } from 'react';
 import type {
   ChangeEvent,
@@ -269,8 +270,7 @@ export function ChatComposer({
         />
         {reading && (
           <p className={styles.reading} role="status">
-            <Icon name="loader-circle" size={13} className={styles.spin} />{' '}
-            파일을 읽는 중이에요…
+            <Spinner size={13} /> 파일을 읽는 중이에요…
           </p>
         )}
         {notice && !reading && (

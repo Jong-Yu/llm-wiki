@@ -67,6 +67,43 @@ async function settle(window: BrowserWindow): Promise<void> {
   );
 }
 
+/** 같은 상태의 실제 화면을 전후 디자인 비교에 보관합니다. */
+export async function captureWorkflowScreen(
+  window: BrowserWindow,
+  name: string,
+): Promise<void> {
+  await window.webContents.executeJavaScript(
+    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+  );
+  const directory = process.env.WIKI_WORKFLOW_CAPTURE_DIR;
+  if (!directory) return;
+  await writeFile(
+    join(directory, `${name}.png`),
+    (await window.webContents.capturePage()).toPNG(),
+  );
+  if (name.startsWith('representative-')) {
+    // 자동 대비 판정이 보류된 상단 라벨의 실제 색과 가림 여부를 보관합니다.
+    const labelEvidence = await window.webContents.executeJavaScript(`(() => {
+      const label = document.querySelector('nav[aria-label="현재 위치"] [aria-current="page"]');
+      if (!label) throw new Error('Missing real AppShell breadcrumb label');
+      const box = label.getBoundingClientRect();
+      const color = getComputedStyle(label).color;
+      const ancestors = [];
+      for (let node = label; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        ancestors.push({tag: node.tagName, background: style.backgroundColor, opacity: style.opacity});
+      }
+      const points = [[box.left+1,box.top+1],[box.right-1,box.top+1],[box.left+1,box.bottom-1],[box.right-1,box.bottom-1],[box.x+box.width/2,box.y+box.height/2]];
+      const labelVisible = points.every(([x,y]) => label.contains(document.elementFromPoint(x,y)));
+      return {color, ancestors, labelVisible, bounds: box.toJSON(), viewport: {width: innerWidth,height:innerHeight}};
+    })()`);
+    await writeFile(
+      join(directory, `${name}.controls.json`),
+      JSON.stringify(labelEvidence, null, 2),
+    );
+  }
+}
+
 /** 기존 격리 UI 시험에 WCAG A/AA 자동 검사·간격/확대 검사를 선택적으로 더합니다. */
 export async function auditAccessibility(
   window: BrowserWindow,

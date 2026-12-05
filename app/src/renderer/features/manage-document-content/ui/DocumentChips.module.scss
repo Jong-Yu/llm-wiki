@@ -173,19 +173,6 @@
     font-weight: 600;
   }
 }
-.spin {
-  animation: spin 1s linear infinite;
-}
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .spin {
-    animation: none;
-  }
-}
 .skeleton {
   display: grid;
   gap: var(--wiki-space-16);

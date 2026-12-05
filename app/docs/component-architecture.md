@@ -117,6 +117,8 @@ main.tsx (StrictMode · HashRouter)
 
 ## 4. 공용 컴포넌트의 계약
 
+화면을 조립할 때는 원자·분자별 입력과 상태, 실제 사용처, 페이지별 조합을 확인합니다. [아토믹 UI 목록과 실행 가능한 견본](atomic-catalog.md)
+
 전역 스타일은 `.scss`, 컴포넌트 스타일은 `.module.scss`, 생성 디자인 값은 기존 CSS 변수로 관리합니다. 실제 `shared/ui/`와 `WorkspacePage`·`WorkspaceSection`·`ReadingProperties`를 재사용하며 모든 화면에 같은 패널 수를 강제하지 않습니다.
 
 - Button/Field/Tabs는 네이티브 props/ref·접근 이름·라벨/도움말/오류 연결·키보드 의미를 보존합니다. 제출/일반 행동/이동을 구별하고 업무 저장·권한·테마를 소유하지 않습니다.

@@ -5,6 +5,8 @@ import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { documentTaskPath } from '@renderer/shared/lib/workflowNavigation';
 import { Button } from '@renderer/shared/ui/Button';
+import { FilterGroup } from '@renderer/shared/ui/FilterGroup';
+import type { FilterOption } from '@renderer/shared/ui/FilterGroup';
 import { Icon } from '@renderer/shared/ui/Icon';
 import type { IconName } from '@renderer/shared/ui/Icon';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
@@ -25,13 +27,13 @@ type DocumentTaskListProps = {
   error?: string | null;
   onRefresh?: () => void;
 };
-type TaskFilter = { id: DocumentTaskStatusFilter; label: string };
+type TaskFilter = FilterOption<DocumentTaskStatusFilter>;
 const filters: readonly TaskFilter[] = [
-  { id: 'all', label: '전체' },
-  { id: 'running', label: '진행 중' },
-  { id: 'attention', label: '조치 필요' },
-  { id: 'ready', label: '실행 전' },
-  { id: 'complete', label: '완료' },
+  { value: 'all', label: '전체' },
+  { value: 'running', label: '진행 중' },
+  { value: 'attention', label: '조치 필요' },
+  { value: 'ready', label: '실행 전' },
+  { value: 'complete', label: '완료' },
 ];
 
 /** 상태는 색과 함께 아이콘·문구로 식별합니다. */
@@ -55,8 +57,9 @@ export function DocumentTaskList({
   const searchId = useId();
   const status =
     filters.find(
-      (filter: TaskFilter): boolean => filter.id === parameters.get('status'),
-    )?.id ?? 'all';
+      (filter: TaskFilter): boolean =>
+        filter.value === parameters.get('status'),
+    )?.value ?? 'all';
   const query = parameters.get('q') ?? '';
   const visible = tasks.filter(
     (task: DocumentTaskView): boolean =>
@@ -94,25 +97,19 @@ export function DocumentTaskList({
         </Link>
       </HeaderActions>
       <div className={styles.toolbar}>
-        <div className={styles.filters} role="group" aria-label="작업 상태">
-          {filters.map((filter: TaskFilter): JSX.Element => (
-            <Button
-              key={filter.id}
-              variant="surface"
-              aria-pressed={status === filter.id}
-              onClick={(): void => updateFilter('status', filter.id)}
-            >
-              {filter.label}{' '}
-              <span className={styles.count}>
-                {
-                  tasks.filter((task: DocumentTaskView): boolean =>
-                    matchesDocumentTaskStatus(task, filter.id),
-                  ).length
-                }
-              </span>
-            </Button>
-          ))}
-        </div>
+        <FilterGroup
+          label="작업 상태"
+          value={status}
+          options={filters.map((filter: TaskFilter): TaskFilter => ({
+            ...filter,
+            count: tasks.filter((task: DocumentTaskView): boolean =>
+              matchesDocumentTaskStatus(task, filter.value),
+            ).length,
+          }))}
+          onValueChange={(value: DocumentTaskStatusFilter): void =>
+            updateFilter('status', value)
+          }
+        />
         <div className={styles.search}>
           <label htmlFor={searchId}>문서 이름 검색</label>
           <input

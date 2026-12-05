@@ -1,3 +1,4 @@
+import { Spinner } from '@renderer/shared/ui/Spinner';
 import { Button } from '@renderer/shared/ui/Button';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { Icon } from '@renderer/shared/ui/Icon';
@@ -369,11 +370,11 @@ export function SourceDetail({
                 void preview.download();
               }}
             >
-              <Icon
-                size={14}
-                name={state?.downloading ? 'loader-circle' : 'download'}
-                className={state?.downloading ? styles.spin : undefined}
-              />
+              {state?.downloading ? (
+                <Spinner size={14} />
+              ) : (
+                <Icon name="download" size={14} />
+              )}
               {state?.downloading ? '내려받는 중…' : '내려받기'}
             </button>
             {!linked ? (
@@ -420,9 +421,7 @@ export function SourceDetail({
                   void loadMore();
                 }}
               >
-                {loadingLinks && (
-                  <Icon name="loader-circle" className={styles.spin} />
-                )}
+                {loadingLinks && <Spinner />}
                 {loadingLinks ? '조회 중…' : '다음 문서 범위 확인'}
               </Button>
             )}
@@ -459,10 +458,7 @@ export function SourceDetail({
                   void exportCurrent();
                 }}
               >
-                <Icon
-                  name={exporting ? 'loader-circle' : 'download'}
-                  className={exporting ? styles.spin : undefined}
-                />
+                {exporting ? <Spinner /> : <Icon name="download" />}
                 {exporting ? '내보내는 중…' : '내보내기'}
               </Button>
             )}

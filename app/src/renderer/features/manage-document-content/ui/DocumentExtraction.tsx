@@ -1,3 +1,4 @@
+import { Spinner } from '@renderer/shared/ui/Spinner';
 import { Button } from '@renderer/shared/ui/Button';
 import { useEffect, useEffectEvent } from 'react';
 import type { JSX } from 'react';
@@ -88,10 +89,7 @@ export function DocumentExtractionButton({
         void model.run();
       }}
     >
-      <Icon
-        name={running ? 'loader-circle' : 'refresh-cw'}
-        className={running ? chips.spin : undefined}
-      />
+      {running ? <Spinner /> : <Icon name="refresh-cw" />}
       {running ? '추출 중…' : '관계 재추출'}
     </Button>
   );

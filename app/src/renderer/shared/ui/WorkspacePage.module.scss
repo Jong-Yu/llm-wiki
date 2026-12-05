@@ -18,13 +18,6 @@
   }
 }
 
-.heading h2 {
-  margin: 0;
-  font-size: var(--wiki-font-size-20);
-  font-weight: var(--wiki-font-weight-semibold);
-  line-height: var(--wiki-font-line-height-heading);
-}
-
 .heading {
   display: grid;
   gap: var(--wiki-space-12);

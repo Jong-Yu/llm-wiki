@@ -9,20 +9,10 @@
 }
 
 .header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: var(--wiki-space-8) var(--wiki-space-16);
   min-width: 0;
   padding: 0;
   margin-bottom: var(--wiki-space-12);
-}
-
-.header .title {
-  margin: 0;
-  font-size: var(--wiki-font-size-14);
-  font-weight: var(--wiki-font-weight-semibold);
-  line-height: var(--wiki-component-control-line-height);
 }
 
 .actions {

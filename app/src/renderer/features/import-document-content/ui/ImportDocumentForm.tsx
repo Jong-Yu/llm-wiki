@@ -7,6 +7,8 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import { Link } from 'react-router';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { TextField } from '@renderer/shared/ui/TextField';
+import { TextareaField } from '@renderer/shared/ui/TextareaField';
 import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import {
@@ -294,49 +296,29 @@ export function ImportDocumentForm({
             </div>
           ) : (
             <>
-              <div className={styles.field}>
-                <label htmlFor="import-title">문서 제목</label>
-                <input
-                  id="import-title"
-                  placeholder="문서를 알아보기 쉬운 제목"
-                  {...form.register('title')}
-                  aria-invalid={!!errors.title}
-                  aria-describedby={
-                    errors.title ? 'import-title-error' : undefined
-                  }
-                />
-                {errors.title && (
-                  <small
-                    className={styles.error}
-                    id="import-title-error"
-                    role="alert"
-                  >
-                    {errors.title.message}
-                  </small>
-                )}
-              </div>
-              <div className={styles.field}>
-                <label htmlFor="import-content">본문</label>
-                <textarea
-                  id="import-content"
-                  placeholder="문서 내용을 붙여넣으세요."
-                  {...form.register('content')}
-                  aria-invalid={!!errors.content}
-                  aria-describedby={`import-content-hint${errors.content ? ' import-content-error' : ''}`}
-                />
-                <small id="import-content-hint">
-                  {content.length.toLocaleString()}자
-                </small>
-                {errors.content && (
-                  <p
-                    id="import-content-error"
-                    className={styles.error}
-                    role="alert"
-                  >
-                    {errors.content.message}
-                  </p>
-                )}
-              </div>
+              <TextField
+                id="import-title"
+                label="문서 제목"
+                placeholder="문서를 알아보기 쉬운 제목"
+                {...form.register('title')}
+                error={
+                  errors.title && (
+                    <span role="alert">{errors.title.message}</span>
+                  )
+                }
+              />
+              <TextareaField
+                id="import-content"
+                label="본문"
+                placeholder="문서 내용을 붙여넣으세요."
+                {...form.register('content')}
+                description={`${content.length.toLocaleString()}자`}
+                error={
+                  errors.content && (
+                    <span role="alert">{errors.content.message}</span>
+                  )
+                }
+              />
             </>
           )}
         </WorkspaceSection>

@@ -15,6 +15,8 @@ import type {
 } from '@renderer/shared/lib/documentEvidence';
 import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
+import { PropertyItem } from '@renderer/shared/ui/PropertyItem';
+import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import {
   documentTitleKey,
@@ -340,38 +342,38 @@ function LoadedDocument({
             popoverLabel="문서 정보"
           >
             {(): JSX.Element => (
-              <>
-                <dl>
-                  <dt>설명</dt>
-                  <dd className={description ? undefined : chips.muted}>
-                    {description || '없음'}
-                  </dd>
-                  <dt>태그</dt>
-                  <dd className={tags.length > 0 ? undefined : chips.muted}>
-                    {tags.length > 0 ? tags.join(', ') : '없음'}
-                  </dd>
-                  <dt>형식·크기</dt>
-                  <dd>
-                    Markdown ·{' '}
-                    {(bytes / 1024).toLocaleString('ko-KR', {
-                      maximumFractionDigits: 1,
-                    })}{' '}
-                    KB
-                  </dd>
-                  <dt>원본</dt>
-                  <dd>
-                    {current.metadata?.source
-                      ? '변환 당시 버전 연결됨'
-                      : '연결된 원본 없음'}
-                  </dd>
-                  <dt>작성</dt>
-                  <dd>
-                    {authorshipLabel(current.authorship, session.principal)}
-                  </dd>
-                  <dt>저장 경로</dt>
-                  <dd>{current.document}</dd>
-                </dl>
-              </>
+              <PropertyList>
+                <PropertyItem
+                  label="설명"
+                  valueClassName={description ? undefined : chips.muted}
+                >
+                  {description || '없음'}
+                </PropertyItem>
+                <PropertyItem
+                  label="태그"
+                  valueClassName={tags.length > 0 ? undefined : chips.muted}
+                >
+                  {tags.length > 0 ? tags.join(', ') : '없음'}
+                </PropertyItem>
+                <PropertyItem label="형식·크기">
+                  Markdown ·{' '}
+                  {(bytes / 1024).toLocaleString('ko-KR', {
+                    maximumFractionDigits: 1,
+                  })}{' '}
+                  KB
+                </PropertyItem>
+                <PropertyItem label="원본">
+                  {current.metadata?.source
+                    ? '변환 당시 버전 연결됨'
+                    : '연결된 원본 없음'}
+                </PropertyItem>
+                <PropertyItem label="작성">
+                  {authorshipLabel(current.authorship, session.principal)}
+                </PropertyItem>
+                <PropertyItem label="저장 경로">
+                  {current.document}
+                </PropertyItem>
+              </PropertyList>
             )}
           </DocumentChipPopover>
           <DocumentVersionMenu

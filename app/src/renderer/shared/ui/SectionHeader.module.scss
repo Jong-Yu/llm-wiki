@@ -1,0 +1,6 @@
+:where(.root) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--wiki-space-8);
+}

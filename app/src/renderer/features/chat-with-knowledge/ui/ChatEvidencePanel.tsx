@@ -8,6 +8,7 @@ import {
   citationFacts,
 } from '../model/chatCitations';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { SectionHeader } from '@renderer/shared/ui/SectionHeader';
 import { Link } from 'react-router';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import styles from './KnowledgeChat.module.scss';
@@ -48,19 +49,22 @@ export function ChatEvidencePanel({
       aria-label="답변 근거"
       id="chat-evidence"
     >
-      <header className={styles.panelHeader}>
-        <h2>{title}</h2>
-        <button
-          className={`${styles.ghost} ${narrow ? '' : styles.iconButton}`}
-          type="button"
-          aria-label={narrow ? '대화로 돌아가기' : '답변 근거 닫기'}
-          title={narrow ? '대화로 돌아가기' : '답변 근거 닫기'}
-          onClick={onClose}
-        >
-          <Icon name={narrow ? 'arrow-left' : 'x'} />
-          {narrow && '대화로'}
-        </button>
-      </header>
+      <SectionHeader
+        className={styles.panelHeader}
+        title={title}
+        actions={
+          <button
+            className={`${styles.ghost} ${narrow ? '' : styles.iconButton}`}
+            type="button"
+            aria-label={narrow ? '대화로 돌아가기' : '답변 근거 닫기'}
+            title={narrow ? '대화로 돌아가기' : '답변 근거 닫기'}
+            onClick={onClose}
+          >
+            <Icon name={narrow ? 'arrow-left' : 'x'} />
+            {narrow && '대화로'}
+          </button>
+        }
+      />
       {searchSummary && <p className={styles.scopeNote}>{searchSummary}</p>}
       {!loading && citations.length === 0 && (
         <p role="status">

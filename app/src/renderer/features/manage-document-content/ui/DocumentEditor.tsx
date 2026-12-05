@@ -1,3 +1,4 @@
+import { Spinner } from '@renderer/shared/ui/Spinner';
 import { Button } from '@renderer/shared/ui/Button';
 import type { EditableMetadata } from '../model/documentMetadata';
 import {
@@ -9,7 +10,6 @@ import { DocumentMetadataForm } from './DocumentMetadataForm';
 import type { ChangeEvent, JSX } from 'react';
 import { useId } from 'react';
 import type { DocumentEditingModel } from '../model/useDocumentEditing';
-import { Icon } from '@renderer/shared/ui/Icon';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { DocumentComparison } from './DocumentComparison';
 import chips from './DocumentChips.module.scss';
@@ -76,7 +76,7 @@ export function DocumentEditorActions({
           }}
           disabled={disabled}
         >
-          {busy && <Icon name="loader-circle" className={chips.spin} />}
+          {busy && <Spinner />}
           {busy ? '저장 중…' : '저장'}
         </Button>
       )}

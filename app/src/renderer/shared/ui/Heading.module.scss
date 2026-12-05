@@ -1,0 +1,11 @@
+.root[data-size] {
+  margin: 0;
+  font-size: var(--wiki-font-size-14);
+  font-weight: var(--wiki-font-weight-semibold);
+  line-height: var(--wiki-component-control-line-height);
+}
+
+.root[data-size='page'] {
+  font-size: var(--wiki-font-size-20);
+  line-height: var(--wiki-font-line-height-heading);
+}

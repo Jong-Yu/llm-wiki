@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { JSX, SubmitEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -13,6 +13,8 @@ import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { TextField } from '@renderer/shared/ui/TextField';
+import { TextareaField } from '@renderer/shared/ui/TextareaField';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import { templateFormSchema, templateFormValues } from '../model/templateForm';
@@ -33,7 +35,6 @@ export function TemplateEditor({
   onSaved,
   onCancel,
 }: TemplateEditorProps): JSX.Element {
-  const uid = useId();
   const [basis, setBasis] = useState(initial);
   const [file, setFile] = useState<TemplateFile | null>(null);
   const [busy, setBusy] = useState(false);
@@ -163,23 +164,12 @@ export function TemplateEditor({
     }
   }
   const nameField = (
-    <div className={styles.field}>
-      <label htmlFor={`${uid}-name`}>템플릿 이름</label>
-      <input
-        id={`${uid}-name`}
-        {...form.register('name')}
-        maxLength={200}
-        aria-invalid={!!form.formState.errors.name}
-        aria-describedby={
-          form.formState.errors.name ? `${uid}-name-error` : undefined
-        }
-      />
-      {form.formState.errors.name && (
-        <small className={styles.error} id={`${uid}-name-error`}>
-          {form.formState.errors.name.message}
-        </small>
-      )}
-    </div>
+    <TextField
+      label="템플릿 이름"
+      {...form.register('name')}
+      maxLength={200}
+      error={form.formState.errors.name?.message}
+    />
   );
   const fields = (
     <>
@@ -210,27 +200,16 @@ export function TemplateEditor({
         )}
       </div>
       {!basis && nameField}
-      <div className={styles.field}>
-        <label htmlFor={`${uid}-instructions`}>지침</label>
-        <textarea
-          id={`${uid}-instructions`}
-          {...form.register('instructions')}
-          maxLength={12000}
-          aria-invalid={!!form.formState.errors.instructions}
-          aria-describedby={`${uid}-instructions-hint`}
-          placeholder={
-            '각 화면에 목적과 예외 상태를 포함하세요.\n근거가 없는 내용은 임의로 확정하지 말고 질문하세요.'
-          }
-        />
-        {form.formState.errors.instructions && (
-          <small className={styles.error}>
-            {form.formState.errors.instructions.message}
-          </small>
-        )}
-        <small id={`${uid}-instructions-hint`}>
-          AI 채팅에서 이 템플릿을 선택하면 함께 적용됩니다.
-        </small>
-      </div>
+      <TextareaField
+        label="지침"
+        {...form.register('instructions')}
+        maxLength={12000}
+        error={form.formState.errors.instructions?.message}
+        description="AI 채팅에서 이 템플릿을 선택하면 함께 적용됩니다."
+        placeholder={
+          '각 화면에 목적과 예외 상태를 포함하세요.\n근거가 없는 내용은 임의로 확정하지 말고 질문하세요.'
+        }
+      />
     </>
   );
   return (

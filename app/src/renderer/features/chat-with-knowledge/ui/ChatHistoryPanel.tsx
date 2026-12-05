@@ -1,6 +1,7 @@
 import type { Ref, JSX } from 'react';
 import type { ChatThread } from '../model/chatState';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { SectionHeader } from '@renderer/shared/ui/SectionHeader';
 import styles from './KnowledgeChat.module.scss';
 
 type ChatHistoryPanelProps = {
@@ -35,31 +36,35 @@ export function ChatHistoryPanel({
       aria-label="대화 목록"
       id="chat-history"
     >
-      <header className={styles.panelHeader}>
-        <h2 aria-label="이 기기의 대화">대화</h2>
-        <div className={styles.historyHeaderActions}>
-          <button
-            className={`${styles.ghost} ${styles.iconButton}`}
-            type="button"
-            aria-label="새 대화"
-            title="새 대화"
-            disabled={disabled}
-            onClick={onNew}
-          >
-            <Icon name="pencil" size={15} />
-          </button>
-          <button
-            className={`${styles.ghost} ${narrow ? '' : styles.iconButton}`}
-            type="button"
-            aria-label={narrow ? '대화로 돌아가기' : '대화 목록 닫기'}
-            title={narrow ? '대화로 돌아가기' : '대화 목록 닫기'}
-            onClick={onClose}
-          >
-            <Icon name={narrow ? 'arrow-left' : 'panel-left'} />
-            {narrow && '대화로'}
-          </button>
-        </div>
-      </header>
+      <SectionHeader
+        className={styles.panelHeader}
+        title="대화"
+        headingLabel="이 기기의 대화"
+        actions={
+          <div className={styles.historyHeaderActions}>
+            <button
+              className={`${styles.ghost} ${styles.iconButton}`}
+              type="button"
+              aria-label="새 대화"
+              title="새 대화"
+              disabled={disabled}
+              onClick={onNew}
+            >
+              <Icon name="pencil" size={15} />
+            </button>
+            <button
+              className={`${styles.ghost} ${narrow ? '' : styles.iconButton}`}
+              type="button"
+              aria-label={narrow ? '대화로 돌아가기' : '대화 목록 닫기'}
+              title={narrow ? '대화로 돌아가기' : '대화 목록 닫기'}
+              onClick={onClose}
+            >
+              <Icon name={narrow ? 'arrow-left' : 'panel-left'} />
+              {narrow && '대화로'}
+            </button>
+          </div>
+        }
+      />
       {threads.length === 0 && (
         <div className={styles.historyEmpty}>
           <Icon name="message-square" size={20} />

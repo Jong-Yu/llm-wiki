@@ -5,6 +5,8 @@ import type {
   OntologySearchPage,
 } from '@contracts/ontologyExploration.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
+import { FilterGroup } from '@renderer/shared/ui/FilterGroup';
+import type { FilterOption } from '@renderer/shared/ui/FilterGroup';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { SkeletonBar, SkeletonText } from '@renderer/shared/ui/Skeleton';
 import { conceptKey } from '../model/buildOntologyGraph';
@@ -12,17 +14,24 @@ import { OntologyCoverageNotice } from './OntologyCoverageNotice';
 import type { ExplorationSeed } from '../model/useOntologyExploration';
 import styles from './OntologyExplorer.module.scss';
 
+type SearchKind = 'all' | 'concept' | 'document';
+const searchKinds: readonly FilterOption<SearchKind>[] = [
+  { value: 'all', label: '전체' },
+  { value: 'concept', label: '개념' },
+  { value: 'document', label: '문서' },
+];
+
 type OntologySearchPanelProps = {
   query: string;
   input: string;
-  kind: 'all' | 'concept' | 'document';
+  kind: SearchKind;
   page: OntologySearchPage | null;
   searching: boolean;
   busy: string[];
   seeds: ExplorationSeed[];
   onInput: (value: string) => void;
   onSubmit: () => void;
-  onKind: (kind: 'all' | 'concept' | 'document') => void;
+  onKind: (kind: SearchKind) => void;
   onAdd: (concept: OntologyMapConcept) => void;
   onMore: () => void;
   documentFilter: string | null;
@@ -211,24 +220,13 @@ export function OntologySearchPanel(
         </div>
       )}
       {query && !documentFilter ? (
-        <div className={styles.tabs} role="group" aria-label="검색 대상">
-          {(['all', 'concept', 'document'] as const).map(
-            (value: 'all' | 'concept' | 'document'): JSX.Element => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={kind === value}
-                onClick={(): void => onKind(value)}
-              >
-                {value === 'all'
-                  ? '전체'
-                  : value === 'concept'
-                    ? '개념'
-                    : '문서'}
-              </button>
-            ),
-          )}
-        </div>
+        <FilterGroup
+          className={styles.kindFilters}
+          label="검색 대상"
+          options={searchKinds}
+          value={kind}
+          onValueChange={onKind}
+        />
       ) : !documentFilter ? (
         <>
           {showIntroduction && (

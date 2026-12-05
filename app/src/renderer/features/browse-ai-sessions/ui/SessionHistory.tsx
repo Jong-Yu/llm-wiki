@@ -1,3 +1,5 @@
+import { Badge } from '@renderer/shared/ui/Badge';
+import type { BadgeTone } from '@renderer/shared/ui/Badge';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
@@ -48,13 +50,11 @@ const KIND_FILTERS: { value: KindFilter; label: string }[] = [
 ];
 
 /** 상태 글자를 배지 색으로 바꿉니다. 모르는 상태는 중립 색입니다. */
-function stateOf(
-  item: SessionItem,
-): 'complete' | 'running' | 'partial' | 'other' {
-  if (item.status === '완료') return 'complete';
-  if (item.status === '실행 중') return 'running';
-  if (item.status === '일부 완료') return 'partial';
-  return 'other';
+function statusTone(item: SessionItem): BadgeTone {
+  if (item.status === '완료') return 'success';
+  if (item.status === '실행 중' || item.status === '일부 완료')
+    return 'warning';
+  return 'neutral';
 }
 
 /** 선택한 값이 알려진 종류가 아니면 전체로 둡니다. */
@@ -185,9 +185,7 @@ export function SessionHistory(): JSX.Element {
                   {items.map((item: SessionItem): JSX.Element => (
                     <tr key={activityKey(item)}>
                       <td>
-                        <span className={styles.badge}>
-                          {kindLabel(item.kind)}
-                        </span>
+                        <Badge>{kindLabel(item.kind)}</Badge>
                       </td>
                       <td>
                         <span className={styles.title}>
@@ -204,12 +202,7 @@ export function SessionHistory(): JSX.Element {
                         {item.createdAt ? formatTimestamp(item.createdAt) : '—'}
                       </td>
                       <td>
-                        <span
-                          className={styles.badge}
-                          data-state={stateOf(item)}
-                        >
-                          {item.status}
-                        </span>
+                        <Badge tone={statusTone(item)}>{item.status}</Badge>
                       </td>
                       <td className={styles.actionCol}>
                         {item.href ? (

@@ -29,12 +29,7 @@ const result = await build({
 const output = Array.isArray(result) ? result[0].output : result.output;
 const chunk = output.find((entry) => entry.type === 'chunk' && entry.isEntry);
 assert.ok(chunk);
-const {
-  queryDocumentLibrary,
-  cachedLibraryDocument,
-  readLibraryDocumentInfo,
-  librarySourceReference,
-} = await import(
+const { queryDocumentLibrary } = await import(
   `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
 );
 const access = {
@@ -53,17 +48,9 @@ const item = {
   revision: 'b'.repeat(64),
   sourceStatus: 'unknown',
 };
-const current = {
-  connectionId: scope.connectionId,
-  document: item.document,
-  revision: item.revision,
-  content: '# CO2 Measure',
-  metadata: {
-    title: '배출량 측정 관계',
-    source: { id: 'c'.repeat(32), version: 'd'.repeat(32) },
-  },
-  access,
-  traceId: 'e'.repeat(32),
+const metadata = {
+  title: '배출량 측정 관계',
+  source: { id: 'c'.repeat(32), version: 'd'.repeat(32) },
 };
 const connected = {
   ok: true,
@@ -84,91 +71,8 @@ const connected = {
   },
 };
 
-await test('캐시의 메타정보는 같은 문서·판본·접근 범위일 때만 재사용한다', () => {
-  let cached = current;
-  const cache = {
-    key: (...parts) => parts,
-    client: { getQueryData: () => ({ current: cached }) },
-  };
-  assert.equal(
-    cachedLibraryDocument(cache, item, scope).metadata.title,
-    '배출량 측정 관계',
-  );
-  cached = { ...current, revision: 'f'.repeat(64) };
-  assert.equal(cachedLibraryDocument(cache, item, scope), null);
-  cached = { ...current, access: { ...access, accessRevision: 'a2' } };
-  assert.equal(cachedLibraryDocument(cache, item, scope), null);
-  cached = { ...current, document: 'another.md' };
-  assert.equal(cachedLibraryDocument(cache, item, scope), null);
-});
-
-await test('선택한 문서만 읽고 연결된 원본 판본의 제목을 확인하며 알려진 본문은 다시 읽지 않는다', async () => {
-  let contentReads = 0;
-  let sourceReads = 0;
-  globalThis.window = {
-    wiki: {
-      connection: { getState: async () => connected },
-      documents: {
-        content: async () => {
-          contentReads += 1;
-          return { ok: true, data: current };
-        },
-      },
-      sources: {
-        versions: async () => {
-          sourceReads += 1;
-          return {
-            ok: true,
-            data: {
-              connectionId: scope.connectionId,
-              access,
-              sourceId: current.metadata.source.id,
-              versions: [
-                { sourceVersion: 'f'.repeat(32), title: '다른 판본 제목' },
-                {
-                  sourceVersion: current.metadata.source.version,
-                  title: '원본 배출량 모델.json',
-                },
-              ],
-            },
-          };
-        },
-      },
-    },
-  };
-  assert.equal(contentReads, 0);
-  const info = await readLibraryDocumentInfo(item, scope, null);
-  assert.equal(contentReads, 1);
-  assert.equal(sourceReads, 1);
-  assert.equal(info.metadata.title, current.metadata.title);
-  assert.equal(info.source.title, '원본 배출량 모델.json');
-  await readLibraryDocumentInfo(item, scope, current);
-  assert.equal(contentReads, 1);
-  assert.equal(librarySourceReference({}), null);
-});
-
-await test('검색 뒤 문서 또는 접근 판본이 바뀌면 잘못된 제목·원본 연결을 채택하지 않는다', async () => {
-  globalThis.window.wiki.documents.content = async () => ({
-    ok: true,
-    data: { ...current, revision: 'f'.repeat(64) },
-  });
-  await assert.rejects(
-    readLibraryDocumentInfo(item, scope, null),
-    (error) => error.failure.code === 'catalog_changed',
-  );
-  globalThis.window.wiki.connection.getState = async () => ({
-    ...connected,
-    data: { ...connected.data, accessRevision: 'a2' },
-  });
-  await assert.rejects(
-    readLibraryDocumentInfo(item, scope, current),
-    (error) => error.failure.code === 'scope_changed',
-  );
-  delete globalThis.window;
-});
-
 await test('묶인 목록과 검색은 서버 계보를 유지하고 현재 Wiki의 지식 상태를 읽는다', async () => {
-  const linked = { ...item, metadata: current.metadata };
+  const linked = { ...item, metadata };
   const source = {
     kind: 'source',
     sourceId: 'c'.repeat(32),
@@ -245,7 +149,7 @@ await test('묶인 목록과 검색은 서버 계보를 유지하고 현재 Wiki
                         {
                           document: item.document,
                           revision: item.revision,
-                          metadata: current.metadata,
+                          metadata,
                           source_status: 'linked',
                           snippet: '찾은 내용',
                         },
@@ -285,8 +189,62 @@ await test('묶인 목록과 검색은 서버 계보를 유지하고 현재 Wiki
   assert.equal(searched.result.rows.length, 1);
   assert.deepEqual(
     searched.result.rows[0].item.linkedDocuments[0].metadata.source,
-    current.metadata.source,
+    metadata.source,
   );
   assert.equal(searched.result.rows[0].extraction, 'ready');
   delete globalThis.window;
+});
+
+await test('목록은 Wiki 판본이 바뀌면 지식 상태를 미확인으로 표시하고 접근 범위가 바뀌면 결과를 숨긴다', async (t) => {
+  const knowledge = {
+    connectionId: scope.connectionId,
+    access,
+    document: item.document,
+    sourceRevision: item.revision,
+    machineGraph: { status: 'ready' },
+    effectiveGraph: { relations: [] },
+  };
+  t.after(() => {
+    delete globalThis.window;
+  });
+  globalThis.window = {
+    wiki: {
+      connection: { getState: async () => connected },
+      documents: {
+        list: async () => ({
+          ok: true,
+          data: {
+            connectionId: scope.connectionId,
+            access,
+            scope: { tenant: access.tenant, kind: 'wiki_documents' },
+            items: [item],
+            nextCursor: null,
+            truncated: false,
+            skipped: [],
+            requiresRefresh: false,
+          },
+        }),
+      },
+      knowledge: { read: async () => ({ ok: true, data: knowledge }) },
+    },
+  };
+  const request = { query: '', cursor: null, previousCursors: [] };
+  const current = await queryDocumentLibrary(request);
+  assert.equal(current.status, 'ready');
+  assert.equal(current.result.rows[0].extraction, 'ready');
+  assert.equal(current.result.rows[0].relationCount, 0);
+
+  knowledge.sourceRevision = 'f'.repeat(64);
+  const stale = await queryDocumentLibrary(request);
+  assert.equal(stale.status, 'ready');
+  assert.equal(stale.result.rows[0].extraction, 'unknown');
+  assert.match(stale.result.rows[0].extractionMessage, /버전이 바뀌었습니다/);
+  assert.equal(stale.result.rows[0].relationCount, null);
+
+  knowledge.sourceRevision = item.revision;
+  knowledge.access = { ...access, accessRevision: 'a2' };
+  const denied = await queryDocumentLibrary(request);
+  assert.equal(denied.status, 'error');
+  assert.equal(denied.failure.code, 'scope_changed');
+  assert.equal(denied.result, undefined);
 });

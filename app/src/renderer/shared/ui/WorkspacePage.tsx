@@ -1,6 +1,7 @@
 import type { JSX, ReactNode } from 'react';
 import { HeaderActions } from '../lib/headerActions';
 import { Button } from './Button';
+import { Heading } from './Heading';
 import styles from './WorkspacePage.module.scss';
 
 type WorkspacePageProps = {
@@ -14,7 +15,6 @@ type WorkspacePageProps = {
   standalone?: boolean;
 };
 
-/** 업무 작업을 배경 차단 없는 본문으로 표시하고 숨긴 초안의 컴포넌트 수명을 유지합니다. */
 /**
  * 업무 작업을 배경 차단 없는 본문으로 표시하고 숨긴 초안의 컴포넌트 수명을 유지합니다.
  * 화면 제목은 앱 Header가 보이고(덧씌움 화면 제외), 주 행동(최대 3개)은 Header 오른쪽에 놓입니다.
@@ -46,7 +46,7 @@ export function WorkspacePage({
               {backLabel}
             </Button>
           )}
-          <h2>{title}</h2>
+          <Heading size="page">{title}</Heading>
         </div>
       )}
       <div className={styles.body}>{children}</div>

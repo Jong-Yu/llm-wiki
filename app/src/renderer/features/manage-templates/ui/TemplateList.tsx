@@ -4,6 +4,8 @@ import type { TemplateSummary } from '@contracts/templates.contract';
 import { templateFileType } from '@renderer/domains/templates';
 import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { SearchInput } from '@renderer/shared/ui/SearchInput';
+import { SelectInput } from '@renderer/shared/ui/SelectInput';
 import styles from './TemplateWorkspace.module.scss';
 
 type TemplateListProps = {
@@ -64,21 +66,17 @@ export function TemplateList({
               setPage(0);
             }}
           >
-            <label className={styles.searchInput}>
-              <Icon name="search" />
-              <input
-                aria-label="템플릿 검색"
-                placeholder="템플릿 이름이나 파일명으로 검색 (Enter)"
-                maxLength={200}
-                value={query}
-                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                  setQuery(event.target.value)
-                }
-              />
-            </label>
+            <SearchInput
+              label="템플릿 검색"
+              placeholder="템플릿 이름이나 파일명으로 검색 (Enter)"
+              maxLength={200}
+              value={query}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                setQuery(event.target.value)
+              }
+            />
           </form>
-          <select
-            className={styles.filter}
+          <SelectInput
             aria-label="템플릿 형식 필터"
             value={format}
             onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
@@ -92,7 +90,7 @@ export function TemplateList({
                 {value}
               </option>
             ))}
-          </select>
+          </SelectInput>
         </div>
       </section>
       {visible.length > 0 ? (

@@ -33,6 +33,11 @@
     }
   }
 }
+.fields label {
+  font-weight: 600;
+}
+
+// 템플릿 시안에서 직접 조합한 label·입력에 쓰는 기존 클래스입니다.
 .field {
   display: grid;
   gap: var(--wiki-space-6);

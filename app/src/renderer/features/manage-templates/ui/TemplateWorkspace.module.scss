@@ -1,4 +1,5 @@
 @use '../../../shared/ui/button';
+@use '../../../shared/ui/search-input';
 
 // 승인 시안이 사용하는 문서 목록·등록·세션 행의 토큰과 치수를 유지합니다.
 .root {
@@ -33,50 +34,9 @@
   flex: 1 1 240px;
   min-width: 0;
 }
+// 워크스페이스 관리 시안도 같은 검색 입력 클래스를 참조합니다.
 .searchInput {
-  display: flex;
-  align-items: center;
-  gap: var(--wiki-space-8);
-  flex: 1;
-  min-width: 0;
-  min-height: var(--wiki-component-control-height);
-  box-sizing: border-box;
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-component-control-radius);
-  padding: var(--wiki-space-7) var(--wiki-space-12);
-  background: var(--wiki-color-surface-canvas);
-  color: var(--wiki-color-text-secondary);
-  input {
-    box-sizing: border-box;
-    width: 100%;
-    min-width: 0;
-    border: 0;
-    margin: 0;
-    background: transparent;
-    color: var(--wiki-color-text-primary);
-    font: inherit;
-    line-height: var(--wiki-component-control-line-height);
-    padding: 0;
-    outline: none;
-  }
-  &:focus-within {
-    outline: 2px solid var(--wiki-color-action-primary);
-    outline-offset: 2px;
-  }
-}
-.filter {
-  box-sizing: border-box;
-  min-height: var(--wiki-component-control-height);
-  padding: var(--wiki-space-7) var(--wiki-space-36) var(--wiki-space-7)
-    var(--wiki-space-12);
-  max-width: 100%;
-  min-width: 0;
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-component-control-radius);
-  background: var(--wiki-color-surface-canvas);
-  color: var(--wiki-color-text-primary);
-  font: inherit;
-  line-height: var(--wiki-component-control-line-height);
+  @include search-input.control;
 }
 .list {
   list-style: none;
@@ -198,40 +158,8 @@
   display: grid;
   gap: var(--wiki-space-16);
 }
-.field {
-  display: grid;
-  gap: var(--wiki-space-6);
-  label {
-    font-weight: 600;
-  }
-  input,
-  textarea {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-    border: 1px solid var(--wiki-color-border-control);
-    border-radius: var(--wiki-component-control-radius);
-    background: var(--wiki-color-surface-canvas);
-    color: var(--wiki-color-text-primary);
-    padding: var(--wiki-space-7) var(--wiki-space-12);
-    font: inherit;
-  }
-  input {
-    min-height: var(--wiki-component-control-height);
-    line-height: var(--wiki-component-control-line-height);
-  }
-  textarea {
-    min-height: 16rem;
-    resize: vertical;
-    line-height: 1.6;
-  }
-  [aria-invalid='true'] {
-    border-color: var(--wiki-color-status-danger);
-  }
-  small {
-    color: var(--wiki-color-text-secondary);
-    font-size: var(--wiki-font-size-12);
-  }
+.fields label {
+  font-weight: 600;
 }
 .dropZone {
   display: grid;
@@ -278,7 +206,6 @@
   margin-right: auto;
 }
 .error,
-.field .error,
 .dropZone .error {
   color: var(--wiki-color-status-danger);
   font-size: var(--wiki-font-size-12);

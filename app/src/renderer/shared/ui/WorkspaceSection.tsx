@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import type { JSX, ReactNode } from 'react';
+import { SectionHeader } from './SectionHeader';
 import styles from './WorkspaceSection.module.scss';
 
 type WorkspaceSectionProps = {
@@ -21,7 +22,6 @@ export function WorkspaceSection({
   id,
 }: WorkspaceSectionProps): JSX.Element {
   const titleId = useId();
-  const Heading = headingLevel === 4 ? 'h4' : headingLevel === 3 ? 'h3' : 'h2';
   return (
     <section
       id={id}
@@ -29,12 +29,13 @@ export function WorkspaceSection({
       aria-labelledby={titleId}
       data-workspace-section
     >
-      <header className={styles.header}>
-        <Heading id={titleId} className={styles.title}>
-          {title}
-        </Heading>
-        {actions && <div className={styles.actions}>{actions}</div>}
-      </header>
+      <SectionHeader
+        title={title}
+        headingId={titleId}
+        headingLevel={headingLevel}
+        className={styles.header}
+        actions={actions && <div className={styles.actions}>{actions}</div>}
+      />
       <div className={styles.body}>{children}</div>
     </section>
   );

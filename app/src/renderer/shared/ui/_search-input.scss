@@ -1,0 +1,35 @@
+// 제품 검색칸과 기존 화면 시안의 네이티브 검색칸에 같은 테두리와 초점을 적용합니다.
+@mixin control {
+  display: flex;
+  align-items: center;
+  gap: var(--wiki-space-8);
+  flex: 1;
+  min-width: 0;
+  min-height: var(--wiki-component-control-height);
+  box-sizing: border-box;
+  border: 1px solid var(--wiki-color-border-control);
+  border-radius: var(--wiki-component-control-radius);
+  padding: var(--wiki-space-7) var(--wiki-space-12);
+  background: var(--wiki-color-surface-canvas);
+  color: var(--wiki-color-text-secondary);
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    border: 0;
+    margin: 0;
+    background: transparent;
+    color: var(--wiki-color-text-primary);
+    font: inherit;
+    line-height: var(--wiki-component-control-line-height);
+    padding: 0;
+    &:focus-visible {
+      outline: none;
+    }
+  }
+  &:focus-within {
+    outline: 2px solid var(--wiki-color-action-primary);
+    outline-offset: 2px;
+  }
+}

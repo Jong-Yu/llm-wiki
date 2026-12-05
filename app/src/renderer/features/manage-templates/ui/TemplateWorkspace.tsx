@@ -23,6 +23,8 @@ import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { MetadataPopover } from '@renderer/shared/ui/MetadataPopover';
+import { PropertyItem } from '@renderer/shared/ui/PropertyItem';
+import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { SkeletonList, SkeletonText } from '@renderer/shared/ui/Skeleton';
 import { TemplateList } from './TemplateList';
 import { TemplateEditor } from './TemplateEditor';
@@ -316,19 +318,18 @@ function TemplateReader({
         >
           {(): JSX.Element => (
             <>
-              <dl>
-                <dt>파일명</dt>
-                <dd>{template.filename}</dd>
-                <dt>형식</dt>
-                <dd>{templateFileType(template.filename)}</dd>
-                <dt>크기</dt>
-                <dd>
+              <PropertyList>
+                <PropertyItem label="파일명">{template.filename}</PropertyItem>
+                <PropertyItem label="형식">
+                  {templateFileType(template.filename)}
+                </PropertyItem>
+                <PropertyItem label="크기">
                   {(template.sizeBytes / 1024).toLocaleString('ko-KR', {
                     maximumFractionDigits: 1,
                   })}{' '}
                   KB
-                </dd>
-              </dl>
+                </PropertyItem>
+              </PropertyList>
               <div className={styles.actions}>
                 <Button
                   variant="surface"

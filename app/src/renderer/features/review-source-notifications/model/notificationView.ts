@@ -197,22 +197,6 @@ export function originalContentText(
     : null;
 }
 
-/** 기존 페이지 호출에서도 같은 위치 검증을 사용합니다. */
-export function pageText(
-  detail: NotificationDetail,
-  page: number,
-): string | null {
-  return contentText(detail, { page });
-}
-
-/** 보정 전 변환 문자는 원본 보고에서만 가져옵니다. */
-export function originalPageText(
-  detail: NotificationDetail,
-  page: number,
-): string | null {
-  return originalContentText(detail, { page });
-}
-
 /** 재전송되는 한 동작에 같은 요청 식별자를 쓰도록 생성합니다. */
 export function notificationRequestId(): string {
   return crypto.randomUUID().replaceAll('-', '');

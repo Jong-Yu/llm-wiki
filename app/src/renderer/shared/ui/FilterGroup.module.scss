@@ -1,0 +1,40 @@
+:where(.group) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wiki-space-8);
+}
+
+.option[aria-pressed='true'] {
+  color: var(--wiki-color-action-primary);
+  border-color: currentColor;
+}
+
+.option[aria-pressed='true'],
+.option[aria-pressed='true']:enabled:hover {
+  background: var(--wiki-color-action-surface);
+}
+
+.count {
+  font-variant-numeric: tabular-nums;
+}
+
+.group[data-size='small'] {
+  .option {
+    border-color: transparent;
+    font-weight: var(--wiki-font-weight-semibold);
+  }
+  .option[aria-pressed='true'] {
+    color: var(--wiki-color-text-primary);
+    border-color: var(--wiki-color-action-primary);
+  }
+  .count {
+    min-width: var(--wiki-space-24);
+    padding: 0 6px;
+    border-radius: 4px;
+    background: var(--wiki-color-surface-canvas);
+    color: var(--wiki-color-text-secondary);
+    font-size: var(--wiki-font-size-12);
+    text-align: center;
+  }
+}

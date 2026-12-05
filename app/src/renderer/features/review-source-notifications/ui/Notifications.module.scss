@@ -29,39 +29,6 @@
   line-height: 20px;
   font-weight: 600;
 }
-.correction {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 12px;
-  border-top: 1px solid var(--wiki-color-border-default);
-}
-.correction .paneHeading {
-  padding: 0;
-}
-.correctionForm {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-.correctionForm textarea {
-  width: 100%;
-  min-height: 180px;
-  resize: vertical;
-  padding: 12px;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: 4px;
-  color: var(--wiki-color-text-primary);
-  background: var(--wiki-color-surface-canvas);
-  font: inherit;
-  overflow-wrap: anywhere;
-}
-.originalText {
-  padding: 12px;
-  border-top: 1px solid var(--wiki-color-border-default);
-}
 .page a {
   color: var(--wiki-color-action-primary);
   overflow-wrap: anywhere;
@@ -70,23 +37,19 @@
   white-space: nowrap;
 }
 .page button:focus-visible,
-.page a:focus-visible,
-.pageNumbers:focus-visible {
+.page a:focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
   outline-offset: 2px;
 }
 .heading,
 .actions,
-.filters,
-.paneHeading,
-.sectionHeading {
+.paneHeading {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 12px;
 }
-.heading,
-.sectionHeading {
+.heading {
   justify-content: space-between;
 }
 .heading > div {
@@ -96,7 +59,6 @@
   flex: 1;
 }
 .heading p,
-.muted,
 .receipt {
   color: var(--wiki-color-text-secondary);
 }
@@ -108,39 +70,6 @@
   font-size: 12px;
   line-height: 18px;
   overflow-wrap: anywhere;
-}
-.filters {
-  gap: 8px;
-}
-.filters .filterButton {
-  border: 1px solid transparent;
-  border-radius: 6px;
-  gap: 8px;
-  font-weight: 600;
-}
-.filters .filterButton[aria-pressed='true'] {
-  background: var(--wiki-color-action-surface);
-  border-color: var(--wiki-color-action-primary);
-  color: var(--wiki-color-text-primary);
-}
-.filterCount {
-  min-width: 24px;
-  padding: 0 6px;
-  border-radius: 4px;
-  background: var(--wiki-color-surface-canvas);
-  color: var(--wiki-color-text-secondary);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-  text-align: center;
-}
-.filterHelp {
-  color: var(--wiki-color-text-secondary);
-  overflow-wrap: anywhere;
-}
-.tabs button[aria-pressed='true'] {
-  background: var(--wiki-color-action-surface);
-  color: var(--wiki-color-text-primary);
-  box-shadow: inset 0 -2px var(--wiki-color-action-primary);
 }
 .notificationList {
   border-top: 1px solid var(--wiki-color-border-default);
@@ -212,95 +141,12 @@
   text-align: center;
   color: var(--wiki-color-text-secondary);
 }
-.review {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-.review progress {
-  width: 100%;
-  height: 4px;
-  accent-color: var(--wiki-color-action-primary);
-}
-.reviewGrid {
-  display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: 6px;
-  overflow: hidden;
-}
-.pageList {
-  min-width: 0;
-  border-right: 1px solid var(--wiki-color-border-default);
-}
-.pageListHeading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 8px;
-  border-bottom: 1px solid var(--wiki-color-border-default);
-  font-size: 12px;
-}
-.pageNumbers {
-  max-height: 580px;
-  overflow: auto;
-  padding: 6px;
-}
-.pageNumbers p {
-  padding: 12px 4px;
-  color: var(--wiki-color-text-secondary);
-}
-.pageButton {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  padding: 8px;
-  min-height: 38px;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  border-radius: 4px;
-  cursor: pointer;
-}
-.pageButton[aria-current='page'] {
-  background: var(--wiki-color-action-surface);
-  color: var(--wiki-color-text-primary);
-  box-shadow: inset 3px 0 var(--wiki-color-action-primary);
-}
-.pageButton > span:last-child {
-  font-size: 12px;
-}
-.pageButton [data-state='usable'] {
-  color: var(--wiki-color-status-success);
-}
-.pageButton [data-state='held'] {
-  color: var(--wiki-color-status-warning);
-}
-.comparison {
-  min-width: 0;
-}
 .paneHeading {
   justify-content: space-between;
   padding: 10px 12px;
   border-bottom: 1px solid var(--wiki-color-border-default);
   font-size: 12px;
   min-height: 50px;
-}
-.compareColumns {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-}
-.pane {
-  min-width: 0;
-}
-.pane:first-child {
-  border-right: 1px solid var(--wiki-color-border-default);
 }
 .paperViewport {
   height: 440px;
@@ -316,90 +162,6 @@
 .paperViewport img[data-zoom='true'] {
   width: 900px;
   max-width: none;
-}
-.text {
-  margin: 0;
-  height: 440px;
-  padding: 16px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  font: 13px/1.7 var(--wiki-font-family-ui);
-}
-.tabs {
-  display: none;
-  padding: 8px 12px;
-  gap: 8px;
-  border-bottom: 1px solid var(--wiki-color-border-default);
-}
-.pageActions {
-  padding: 12px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  border-top: 1px solid var(--wiki-color-border-default);
-}
-.approval {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 16px;
-  border-top: 1px solid var(--wiki-color-border-default);
-}
-.approval label {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  max-width: 520px;
-}
-.approval input {
-  width: 100%;
-  min-height: 36px;
-  padding: 7px 10px;
-  font: inherit;
-  color: inherit;
-  background: var(--wiki-color-surface-canvas);
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: 4px;
-}
-.review details {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.history {
-  padding: 0;
-  margin: 0;
-  list-style: none;
-}
-.history li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 16px;
-  padding: 9px 0;
-  border-bottom: 1px solid var(--wiki-color-border-default);
-}
-.history time {
-  color: var(--wiki-color-text-secondary);
-  font-size: 12px;
-}
-@container (max-width: 800px) {
-  .reviewGrid {
-    grid-template-columns: 126px minmax(0, 1fr);
-  }
-  .compareColumns {
-    display: block;
-  }
-  .tabs {
-    display: flex;
-  }
-  .pane[data-visible='false'] {
-    display: none;
-  }
-  .pane:first-child {
-    border-right: 0;
-  }
 }
 @container (max-width: 550px) {
   .notification {
@@ -421,25 +183,7 @@
   .notificationActions {
     grid-area: action;
   }
-  .reviewGrid {
-    display: block;
-  }
-  .pageList {
-    border-right: 0;
-    border-bottom: 1px solid var(--wiki-color-border-default);
-  }
-  .pageNumbers {
-    display: flex;
-    gap: 4px;
-    max-height: 140px;
-    flex-wrap: wrap;
-  }
-  .pageButton {
-    width: auto;
-    gap: 8px;
-  }
-  .paperViewport,
-  .text {
+  .paperViewport {
     height: 380px;
   }
 }

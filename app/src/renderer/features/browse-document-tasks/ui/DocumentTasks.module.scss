@@ -60,21 +60,6 @@
   margin-bottom: var(--wiki-space-16);
 }
 
-.filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8);
-  button[aria-pressed='true'] {
-    color: var(--wiki-color-action-primary);
-    border-color: currentColor;
-    background: var(--wiki-color-action-surface);
-  }
-}
-
-.count {
-  font-variant-numeric: tabular-nums;
-}
-
 .search {
   display: grid;
   gap: var(--wiki-space-4);

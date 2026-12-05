@@ -15,6 +15,21 @@
   -webkit-app-region: no-drag;
 }
 
+.select {
+  composes: control;
+  width: auto;
+  max-width: 100%;
+}
+
+.textarea {
+  composes: control;
+  resize: vertical;
+  &:not([rows]) {
+    min-height: 16rem;
+    line-height: 1.6;
+  }
+}
+
 .control::placeholder {
   color: var(--wiki-color-text-secondary);
 }

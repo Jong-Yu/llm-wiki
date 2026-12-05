@@ -1,0 +1,16 @@
+.root,
+:where(.container) dl {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  gap: 6px var(--wiki-space-12);
+  margin: 0;
+
+  > dt {
+    color: var(--wiki-color-text-secondary);
+  }
+
+  > dd {
+    margin: 0;
+    min-width: 0;
+  }
+}

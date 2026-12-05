@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { designTokens } from '@renderer/shared/theme/tokens';
 import { Icon } from './Icon';
+import { Heading } from './Heading';
 import styles from './ReadingProperties.module.scss';
 
 type ReadingPropertiesProps = {
@@ -60,8 +61,8 @@ export function ReadingProperties({
       aria-labelledby={`${id}-title`}
       tabIndex={-1}
     >
-      {narrow ? (
-        <h2 id={`${id}-title`} className={styles.heading}>
+      <Heading id={`${id}-title`} className={styles.heading}>
+        {narrow ? (
           <button
             ref={toggle}
             type="button"
@@ -72,12 +73,10 @@ export function ReadingProperties({
             <Icon name={expanded ? 'chevron-down' : 'chevron-right'} />
             {title}
           </button>
-        </h2>
-      ) : (
-        <h2 id={`${id}-title`} className={styles.heading}>
-          {title}
-        </h2>
-      )}
+        ) : (
+          title
+        )}
+      </Heading>
       <div
         ref={body}
         id={`${id}-body`}

@@ -1,0 +1,5 @@
+@use 'search-input';
+
+.root {
+  @include search-input.control;
+}

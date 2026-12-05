@@ -124,6 +124,8 @@ WIKI_A11Y=1 WIKI_A11Y_REPORT_DIR=/private/tmp/wiki-a11y-check/document \
 
 다중 실행·개별 중단·연결 변경·창 숨김/종료는 `node tests/session-runtime/run.mjs`, 헤더 한도·대조 결과·이동은 `node tests/session-continuity/run.mjs`, 대조 재실행의 실제 HTTP/프로세스·판본 충돌·저장 응답 유실 복구는 `node tests/knowledge-comparisons/run.mjs`로 확인합니다. 임시 자료와 모의 AI 실행기를 사용합니다. 실제 Codex 계정 한도 읽기는 `node tests/session-runtime/run.mjs --live-usage`로 별도 확인하며 모델 호출과 구별합니다.
 
+화면 전수 캡처는 제품 빌드 후 `node tests/screen-catalog/capture.mjs <출력 폴더> [ID 접두어...]`로 실행합니다. 새 임시 서버에 합성 문서·관계·검토·시험 계정을 만들고 실제 Electron 앱으로 화면·상태별 PNG와 `manifest.json`을 남깁니다. 로딩·오류 같은 상태는 앱 내부 응답만 바꿔 만들며 목록에 `altered`로 표시합니다. 채팅 E2E의 가짜 AI 복사본(등록 템플릿 항목별 작성 응답만 덧붙임)을 써서 실제 모델을 호출하지 않으며 전체 실행에 약 25분이 걸립니다. 실패한 장면은 그 순간 화면을 `<ID>.fail.png`로, 가짜 AI 호출 기록을 `fake-ai/`로 남깁니다. 실제 흐름으로 만들기 어려운 상태는 `node tests/screen-catalog/harness.mjs <출력 폴더> [ID 접두어...]`가 기존 시험의 임시 데이터 장치로 띄워 같은 형식으로 남깁니다(시스템 Chrome 필요). 두 장치 모두 `CATALOG_ELEMENTS=1`을 붙이면 장면마다 화면에 보이는 단추·입력칸·배지·안내 상자 등의 계산된 모양과 위치를 `<ID>.elements.json`으로 함께 남깁니다(확대 장면 제외). 디자인 요소가 몇 가지 모양으로 그려지는지 셀 때 씁니다.
+
 웹 조사 프로세스의 입력·출처/지문 검사·중단·정리는 `node tests/session-runtime/run.mjs --web-search`, 웹 선택·실패·인용·후속 질문은 제품 빌드 뒤 `npx playwright test -c config/playwright.config.ts web-search.spec.ts`로 검사합니다. 이 검사들도 임시 자료·모의 조회/AI를 사용하며 실제 계정의 웹 검색 성공을 대신하지 않습니다.
 
 ## 구조와 경계
@@ -141,6 +143,7 @@ WIKI_A11Y=1 WIKI_A11Y_REPORT_DIR=/private/tmp/wiki-a11y-check/document \
 원본을 수정한 뒤 macOS에서 Chrome이 설치된 상태로 `npm run icons:build`를 실행하면 같은 모양의 밝음/어두움 SVG·PNG·ICO와 기본 ICNS를 함께 갱신합니다. `llm-wiki-icon-dark.*`는 색만 다른 생성 결과이며 별도로 그리지 않습니다. Windows ICO에는16/20/24/32/40/48/64/128/256px를 포함합니다.
 
 - [디자인 토큰](docs/design-tokens.md): 값·테마·출처·생성 규칙.
+- [아토믹 UI 목록](docs/atomic-catalog.md)에서 요소별 사용처와 오프라인 견본을 확인할 수 있습니다.
 - [컴포넌트 설계](docs/component-architecture.md): domain/feature 소유권·Electron 경계·명명 규칙.
 - [D-045](../docs/domains/ui/DECISIONS.md#electron-실행-골격의-착수-2026-10-25): 실행 골격의 선택 이유와 구현 범위.
 

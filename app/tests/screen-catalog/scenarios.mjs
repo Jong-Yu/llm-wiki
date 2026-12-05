@@ -1,0 +1,127 @@
+// 화면·상태 목록. id는 사용자가 고를 때 쓰는 고정 번호이며 group은 화면 묶음입니다.
+// data: real(격리 서버의 실제 응답) · altered(실제 응답 일부를 바꿈) · fixture(응답 전체를 대신함)
+
+const ACCOUNT = '디자인 검토';
+
+/** 로그인 전 화면과 가입·배정·자료 준비. 뒤 화면의 전제이므로 필터와 관계없이 실행합니다. */
+export const authScenarios = [
+  {
+    id: 'A-01',
+    group: '로그인',
+    screen: '로그인',
+    state: '첫 실행 · 로그인 탭',
+    required: true,
+  },
+  {
+    id: 'A-02',
+    group: '로그인',
+    screen: '로그인',
+    state: '회원가입 탭',
+    required: true,
+    act: async (page) => {
+      await page.getByText('회원가입', { exact: true }).click();
+    },
+  },
+  {
+    id: 'A-03',
+    group: '로그인',
+    screen: '로그인',
+    state: '없는 계정으로 로그인 실패',
+    required: true,
+    act: async (page, context) => {
+      await page.getByText('로그인', { exact: true }).first().click();
+      await page.getByRole('textbox', { name: '계정 이름' }).fill('없는 사용자');
+      await page.getByRole('textbox', { name: '서버 주소' }).fill(context.serverUrl);
+      await page.getByRole('button', { name: '로그인', exact: true }).click();
+      await page.waitForTimeout(1500);
+    },
+  },
+  {
+    id: 'A-04',
+    group: '로그인',
+    screen: '로그인',
+    state: '가입 처리 중',
+    data: 'altered',
+    required: true,
+    rules: { 'connection:authenticate': { mode: 'hang' } },
+    act: async (page, context) => {
+      await page.getByText('회원가입', { exact: true }).click();
+      await page.getByRole('textbox', { name: '계정 이름' }).fill(ACCOUNT);
+      await page.getByRole('textbox', { name: '서버 주소' }).fill(context.serverUrl);
+      await page.getByRole('button', { name: '가입하고 시작' }).click();
+    },
+    // 다음 단계에서 같은 가입을 실제로 실행하도록 창을 새로 읽습니다.
+    after: async (page, context) => {
+      await context.application.evaluate(() => {
+        globalThis.__catalogRules = {};
+      });
+      await page.reload();
+      await page.waitForTimeout(800);
+    },
+  },
+  {
+    id: 'A-05',
+    group: '로그인',
+    screen: '사용자 가이드 (로그인 전)',
+    state: '로그인 화면에서 연 가이드',
+    required: true,
+    act: async (page) => {
+      await page.getByRole('link', { name: '사용자 가이드' }).click();
+      await page.waitForTimeout(800);
+    },
+    after: async (page) => {
+      await page.getByRole('link', { name: '로그인으로 돌아가기' }).click();
+      await page.waitForTimeout(600);
+    },
+  },
+  {
+    id: 'A-06',
+    group: '로그인',
+    screen: '배정 대기',
+    state: '가입 직후 · 작업 공간 없음',
+    required: true,
+    act: async (page, context) => {
+      await page.getByText('회원가입', { exact: true }).click();
+      await page.getByRole('textbox', { name: '계정 이름' }).fill(ACCOUNT);
+      await page.getByRole('textbox', { name: '서버 주소' }).fill(context.serverUrl);
+      await page.getByRole('button', { name: '가입하고 시작' }).click();
+      await page.getByRole('heading', { name: '워크스페이스 배정 대기' }).waitFor();
+    },
+  },
+  {
+    id: 'A-07',
+    group: '로그인',
+    screen: '배정 대기',
+    state: '다시 확인 툴팁',
+    kind: 'overlay',
+    required: true,
+    act: async (page) => {
+      await page.getByRole('button', { name: '워크스페이스 배정 다시 확인' }).hover();
+      await page.waitForTimeout(300);
+    },
+  },
+  {
+    id: 'A-08',
+    group: '로그인',
+    screen: '배정 대기',
+    state: '배정 확인 중',
+    data: 'altered',
+    required: true,
+    rules: { 'connection:refresh-access': { mode: 'hang' } },
+    act: async (page) => {
+      await page.getByRole('button', { name: '워크스페이스 배정 다시 확인' }).click();
+      await page.mouse.move(0, 0);
+    },
+    after: async (page, context) => {
+      await context.application.evaluate(() => {
+        globalThis.__catalogRules = {};
+      });
+      await page.reload();
+      await context.seed();
+      await page.getByRole('button', { name: '워크스페이스 배정 다시 확인' }).click();
+      await page.getByRole('link', { name: '문서', exact: true }).waitFor();
+    },
+  },
+];
+
+export { scenarios } from './scenarios-main.mjs';

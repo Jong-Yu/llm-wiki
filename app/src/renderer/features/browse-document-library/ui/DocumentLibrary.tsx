@@ -1,6 +1,11 @@
+import { Badge } from '@renderer/shared/ui/Badge';
+import type { BadgeTone } from '@renderer/shared/ui/Badge';
+import { Spinner } from '@renderer/shared/ui/Spinner';
 import { Button } from '@renderer/shared/ui/Button';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { SearchInput } from '@renderer/shared/ui/SearchInput';
+import { SelectInput } from '@renderer/shared/ui/SelectInput';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { useAiConnection } from '@renderer/platform/aiConnection';
@@ -40,6 +45,18 @@ const statusLabels: Record<ExtractionState, string> = {
   stale: '온톨로지 갱신 필요',
   missing: '온톨로지 구성 필요',
   unknown: '확인 불가',
+};
+type LibraryStatus = ExtractionState | SourceAnalysisView['kind'];
+const statusTones: Record<LibraryStatus, BadgeTone> = {
+  ready: 'success',
+  complete: 'success',
+  stale: 'warning',
+  running: 'warning',
+  pending: 'warning',
+  unknown: 'danger',
+  attention: 'danger',
+  missing: 'neutral',
+  none: 'neutral',
 };
 const filters: { value: StateFilter; label: string }[] = [
   { value: 'all', label: '전체 문서' },
@@ -128,7 +145,7 @@ export function DocumentLibrary({
   /** 원본 처리와 현재 Wiki의 상태를 하나로 보여 주되 다른 PC의 미조회 상태는 단정하지 않습니다. */
   function rowStatus(row: LibraryRow): {
     label: string;
-    state: string;
+    state: LibraryStatus;
     path: string;
   } {
     const item = row.item;
@@ -221,24 +238,21 @@ export function DocumentLibrary({
         <section className={styles.finder} aria-label="문서 찾기">
           <div className={styles.toolbar}>
             <form className={styles.search} onSubmit={search} role="search">
-              <label className={styles.searchInput}>
-                <Icon name="search" />
-                <input
-                  ref={input}
-                  aria-label="문서 검색"
-                  placeholder="문서 이름이나 내용으로 검색 (Enter)"
-                  value={query}
-                  maxLength={200}
-                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                    setQuery(event.target.value)
-                  }
-                />
-              </label>
+              <SearchInput
+                ref={input}
+                label="문서 검색"
+                placeholder="문서 이름이나 내용으로 검색 (Enter)"
+                value={query}
+                maxLength={200}
+                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                  setQuery(event.target.value)
+                }
+              />
             </form>
             <div className={styles.tools}>
               <label>
                 <span className={styles.srOnly}>문서 상태 필터</span>
-                <select
+                <SelectInput
                   aria-label="문서 상태 필터"
                   value={filter}
                   onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
@@ -255,7 +269,7 @@ export function DocumentLibrary({
                       </option>
                     ),
                   )}
-                </select>
+                </SelectInput>
               </label>
             </div>
           </div>
@@ -436,7 +450,7 @@ export function DocumentLibrary({
                         </td>
                         <td data-label="상태">
                           <Link
-                            className={styles.badge}
+                            className={styles.statusLink}
                             data-state={status.state}
                             to={status.path}
                             state={{ workflowReturnTo: '/documents' }}
@@ -445,15 +459,13 @@ export function DocumentLibrary({
                               event: MouseEvent<HTMLAnchorElement>,
                             ): void => rememberControl(event, key)}
                           >
-                            {status.state === 'running' && (
-                              <Icon
-                                name="loader-circle"
-                                size={12}
-                                className={styles.spin}
-                              />
-                            )}
-                            {status.label}
-                            <Icon name="chevron-right" size={12} />
+                            <Badge tone={statusTones[status.state]}>
+                              {status.state === 'running' && (
+                                <Spinner size={12} />
+                              )}
+                              {status.label}
+                              <Icon name="chevron-right" size={12} />
+                            </Badge>
                           </Link>
                         </td>
                         <td data-label="행동" className={styles.actionColumn}>

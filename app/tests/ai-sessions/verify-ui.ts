@@ -1,48 +1,16 @@
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
-import { auditAccessibility } from '../accessibility/audit';
+import {
+  auditAccessibility,
+  captureWorkflowScreen,
+} from '../accessibility/audit';
 const root = process.env.WIKI_SESSION_UI_ROOT;
 if (!root?.startsWith('/private/tmp/wiki-session-ui-'))
   throw new Error('Isolated fixture path required');
 app.setPath('userData', join(root, 'user'));
 let window: BrowserWindow;
-/** 같은 상태의 실제 화면을 전후 디자인 비교에 보관합니다. */
-async function capture(name: string): Promise<void> {
-  await js(
-    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
-  );
-  const directory = process.env.WIKI_WORKFLOW_CAPTURE_DIR;
-  if (directory) {
-    await writeFile(
-      join(directory, `${name}.png`),
-      (await window.webContents.capturePage()).toPNG(),
-    );
-    if (name.startsWith('representative-')) {
-      // 자동 대비 판정이 보류된 상단 라벨의 실제 색과 가림 여부를 보관합니다.
-      const labelEvidence = await js(`(() => {
-        const label = document.querySelector('nav[aria-label="현재 위치"] [aria-current="page"]');
-        if (!label) throw new Error('Missing real AppShell breadcrumb label');
-        const box = label.getBoundingClientRect();
-        const color = getComputedStyle(label).color;
-        const ancestors = [];
-        for (let node = label; node; node = node.parentElement) {
-          const style = getComputedStyle(node);
-          ancestors.push({tag: node.tagName, background: style.backgroundColor, opacity: style.opacity});
-        }
-        const points = [[box.left+1,box.top+1],[box.right-1,box.top+1],[box.left+1,box.bottom-1],[box.right-1,box.bottom-1],[box.x+box.width/2,box.y+box.height/2]];
-        const labelVisible = points.every(([x,y]) => label.contains(document.elementFromPoint(x,y)));
-        return {color, ancestors, labelVisible, bounds: box.toJSON(), viewport: {width: innerWidth,height:innerHeight}};
-      })()`);
-      await writeFile(
-        join(directory, `${name}.controls.json`),
-        JSON.stringify(labelEvidence, null, 2),
-      );
-    }
-  }
-}
 /** 현재 목록 DOM과 테스트 전용 응답 제어기를 읽습니다. */
 async function js(source: string): Promise<unknown> {
   return window.webContents.executeJavaScript(source);
@@ -85,7 +53,7 @@ async function verify(directory: string): Promise<void> {
     await until(
       "document.querySelectorAll('li').length===1 && !document.querySelector('[aria-busy=true]')",
     );
-    await capture('wide');
+    await captureWorkflowScreen(window, 'wide');
     await auditAccessibility(window, 'wf-sessions-light', {
       textSpacing: true,
       zoom: true,
@@ -98,11 +66,11 @@ async function verify(directory: string): Promise<void> {
       await auditAccessibility(window, 'wf-sessions-narrow', {
         textSpacing: true,
       });
-      await capture('narrow');
+      await captureWorkflowScreen(window, 'narrow');
       window.setContentSize(1280, 900);
       await js("document.documentElement.dataset.wikiTheme='dark'");
       await auditAccessibility(window, 'wf-sessions-dark');
-      await capture('dark');
+      await captureWorkflowScreen(window, 'dark');
       await js("document.documentElement.dataset.wikiTheme='light'");
     }
     await click('더 불러오기');
@@ -120,7 +88,7 @@ async function verify(directory: string): Promise<void> {
     await js("window.__sessionChecks.mode='network'");
     await click('더 불러오기');
     await until("document.body.innerText.includes('네트워크 실패 검증')");
-    await capture('error');
+    await captureWorkflowScreen(window, 'error');
     await auditAccessibility(window, 'wf-sessions-error');
     assert.equal(await js("document.querySelectorAll('li').length"), 1);
     assert.equal(
@@ -183,7 +151,7 @@ async function verify(directory: string): Promise<void> {
     await until(
       "document.body.innerText.includes('경고를 보내는 조건과 센서의 동작 범위')",
     );
-    await capture('representative-sessions-light');
+    await captureWorkflowScreen(window, 'representative-sessions-light');
     await auditAccessibility(window, 'visual-sessions-light', {
       textSpacing: true,
     });
@@ -193,15 +161,15 @@ async function verify(directory: string): Promise<void> {
     await js(
       "[...document.querySelectorAll('blockquote')].find(x=>x.textContent.includes('온도가 설정 범위')).scrollIntoView({block:'center'})",
     );
-    await capture('representative-sessions-comparison');
+    await captureWorkflowScreen(window, 'representative-sessions-comparison');
     await js("document.documentElement.dataset.wikiTheme='dark'");
     await auditAccessibility(window, 'visual-sessions-dark');
-    await capture('representative-sessions-dark');
+    await captureWorkflowScreen(window, 'representative-sessions-dark');
     window.setContentSize(720, 900);
     await auditAccessibility(window, 'visual-sessions-narrow', {
       textSpacing: true,
     });
-    await capture('representative-sessions-narrow');
+    await captureWorkflowScreen(window, 'representative-sessions-narrow');
     console.log(
       'PASS representative sessions renders actual AppShell, controls, saved records and schema-validated comparison without execution',
     );

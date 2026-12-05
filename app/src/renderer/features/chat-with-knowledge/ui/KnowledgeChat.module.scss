@@ -60,21 +60,12 @@
   padding: var(--wiki-space-16);
 }
 .panelHeader {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
   margin: calc(-1 * var(--wiki-space-16)) calc(-1 * var(--wiki-space-16))
     var(--wiki-space-16);
   padding: var(--wiki-space-12) var(--wiki-space-16);
   border-bottom: 1px solid var(--wiki-color-border-default);
   background-color: var(--wiki-color-surface-canvas);
-  h2 {
-    font-size: 14px;
-    line-height: 20px;
-    font-weight: 600;
-  }
 }
 .column {
   @include aiSurface.palette;

@@ -1,0 +1,93 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  background: var(--wiki-color-surface-canvas);
+  color: var(--wiki-color-text-primary);
+  font: var(--wiki-font-size-14) / 1.55 var(--wiki-font-family-ui);
+}
+main {
+  max-width: 1120px;
+  padding: 32px clamp(16px, 4vw, 48px) 64px;
+  margin: auto;
+}
+.masthead,
+.masthead > div:first-child,
+nav,
+.row,
+.example-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--wiki-space-12);
+  flex-wrap: wrap;
+}
+.masthead {
+  justify-content: space-between;
+}
+.masthead h1 {
+  margin: 0;
+  font-size: clamp(20px, 3vw, 32px);
+}
+nav {
+  margin-block: 24px 32px;
+  padding-block: 12px;
+  border-block: 1px solid var(--wiki-color-border-default);
+  gap: 24px;
+}
+a {
+  color: var(--wiki-color-action-primary);
+  text-underline-offset: 3px;
+}
+main > section {
+  margin-top: 32px;
+}
+main > section > h2 {
+  margin: 0 0 12px;
+  font-size: 20px;
+}
+.samples {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  margin: 0;
+  border-top: 1px solid var(--wiki-color-border-default);
+}
+.specimen {
+  min-width: 0;
+  padding: 14px 16px 20px 0;
+  border-bottom: 1px solid var(--wiki-color-border-default);
+}
+.specimen > dt {
+  font: 12px / 1.6 var(--wiki-font-family-mono);
+  color: var(--wiki-color-text-secondary);
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.specimen > dd {
+  min-width: 0;
+  margin: 0;
+}
+.reference {
+  color: var(--wiki-color-text-secondary);
+}
+.example {
+  container: workspace / inline-size;
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: var(--wiki-radius-8);
+}
+.example-controls > label {
+  flex-basis: 190px;
+}
+.results {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.results li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--wiki-space-12);
+  padding-block: 10px;
+  border-bottom: 1px solid var(--wiki-color-border-default);
+}

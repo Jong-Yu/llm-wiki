@@ -126,26 +126,6 @@
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
 }
-.badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 8px;
-  border-radius: 10px;
-  font-size: var(--wiki-font-size-12);
-  line-height: 20px;
-  white-space: nowrap;
-  background: var(--wiki-color-surface-subtle);
-  color: var(--wiki-color-text-secondary);
-  &[data-state='complete'] {
-    background: var(--wiki-color-status-success-surface);
-    color: var(--wiki-color-status-success);
-  }
-  &[data-state='running'],
-  &[data-state='partial'] {
-    background: var(--wiki-color-status-warning-surface);
-    color: var(--wiki-color-status-warning);
-  }
-}
 .empty {
   display: grid;
   justify-items: center;

@@ -265,7 +265,7 @@ Wiki 상세의 AI 작업에서 실제 지원하는 추출 준비·입력 확인�
 - 미배포 보정본은 재인식·수정을 제공하지만 수정 저장 → 쪽 사용 확인 → 최종 승인/재개를 유지한다. 실패 복구에는 또 별도의 실행 가능 여부 확인 → 실행이 있다.
 - 문자 검수와 추출 관계의 검토(원문 대조·전문가 판단)는 다른 작업이다. 관계가 검토 전이어도 추출·저장이 끝났다면 문서 처리 자체는 완료다.
 
-근거: [자동 처리](../../../app/src/renderer/features/import-document-content/model/ImportProcessingSession.ts), [작업 화면 분기](../../../app/src/renderer/pages/tasks/DocumentTasksPage.tsx), [현재 검수 화면](../../../app/src/renderer/features/review-source-notifications/ui/NotificationWorkflow.tsx), [보정 편집기](../../../app/src/renderer/features/review-source-notifications/ui/PageCorrectionEditor.tsx), [실패 복구 화면](../../../app/src/renderer/features/browse-ai-sessions/ui/AnalysisJobWorkspace.tsx), [개인 실행 순서](../../../core/client/ai/workflow.py), [완료 단계 재사용](../../../core/client/ai/resume.py). 출시 동작은 같은 파일의 `v0.5.0` 태그와 비교했다.
+근거: [자동 처리](../../../app/src/renderer/features/import-document-content/model/ImportProcessingSession.ts), [작업 화면 분기](../../../app/src/renderer/pages/tasks/DocumentTasksPage.tsx), [현재 검수 화면](../../../app/src/renderer/features/review-source-notifications/ui/NotificationWorkflow.tsx), [0.6.0에 보존된 보정 편집기](https://github.com/Jong-Yu/llm-wiki/blob/12c4e39c5511c788319f2d8f9c1db184fe8e42b4/app/src/renderer/features/review-source-notifications/ui/PageCorrectionEditor.tsx), [실패 복구 화면](../../../app/src/renderer/features/browse-ai-sessions/ui/AnalysisJobWorkspace.tsx), [개인 실행 순서](../../../core/client/ai/workflow.py), [완료 단계 재사용](../../../core/client/ai/resume.py). 출시 동작은 같은 파일의 `v0.5.0` 태그와 비교했다.
 
 ### 한 문서, 한 작업 화면
 
@@ -466,7 +466,7 @@ PC의 개인 실행기를 서버 알림 저장만으로 대체할 수 없다. �
 
 - 로컬 단계·버튼·복원: [ImportProcessingSession](../../../app/src/renderer/features/import-document-content/model/ImportProcessingSession.ts), [작업 상태 계산](../../../app/src/renderer/features/browse-document-tasks/model/buildDocumentTaskView.ts), [작업 상세](../../../app/src/renderer/features/browse-document-tasks/ui/DocumentTaskDetail.tsx), [분석 실행 화면](../../../app/src/renderer/features/browse-ai-sessions/ui/AnalysisJobWorkspace.tsx).
 - 문자 결과·저장 구분: [변환 보고](../../../core/client/source_conversion_report.py), [변환·저장 영수증 확인](../../../core/client/source_conversion.py), [서버 보고](../../../core/modules/analysis_plans/store.py).
-- 승인·쪽 판단·실행 연결: [서버 workflow](../../../core/modules/notifications/store.py), [개인 계속 서비스](../../../app/src/main/backend/NotificationService.ts), [보정 편집기](../../../app/src/renderer/features/review-source-notifications/ui/PageCorrectionEditor.tsx).
+- 승인·쪽 판단·실행 연결: [서버 workflow](../../../core/modules/notifications/store.py), [개인 계속 서비스](../../../app/src/main/backend/NotificationService.ts), [0.6.0에 보존된 보정 편집기](https://github.com/Jong-Yu/llm-wiki/blob/12c4e39c5511c788319f2d8f9c1db184fe8e42b4/app/src/renderer/features/review-source-notifications/ui/PageCorrectionEditor.tsx).
 - Wiki/관계 완료·재개: [개인 처리 순서](../../../core/client/ai/workflow.py), [완료 단계 재사용](../../../core/client/ai/resume.py), [산출물 저장](../../../core/modules/analysis_results/store.py), [완료 요약](../../../core/modules/analysis_results/repository.py).
 
 이번에는 코드와 계약을 읽었으며 운영 데이터·실제 앱 조작·두 PC 인계·모델 실행으로 상태 전이를 재현하지 않았다. 다음 설계 전에 구분할 것은 ‘표시만 고칠 것’, ‘실제 기능이 없는 것’, ‘승인/취소 정책을 바꿀 것’이다. 위 표를 기준으로 정하며 10절의 편의 기능을 현행 지원으로 간주하지 않는다.

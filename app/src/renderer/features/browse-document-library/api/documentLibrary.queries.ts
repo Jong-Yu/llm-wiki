@@ -11,18 +11,14 @@ import type {
 } from '@contracts/connection.contract';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
 import type {
-  DocumentContent,
-  DocumentContentResult,
   DocumentListItem,
   SourcePreviewResult,
 } from '@contracts/documents.contract';
 import {
   isDocumentPath,
-  parseDocumentContentResult,
   parseLinkedDocuments,
   sourceFormatSchema,
 } from '@contracts/documents.contract';
-import type { ReadQueryCache } from '@renderer/shared/lib/readQueries';
 import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
 import { sourcesGateway } from '@renderer/platform/sources';
@@ -71,136 +67,6 @@ type SearchMatch = z.infer<typeof searchSchema>['matches'][number];
 type SourceMatch = NonNullable<
   z.infer<typeof searchSchema>['sources']
 >['matches'][number];
-type WikiLibraryItem = Extract<DocumentListItem, { kind: 'wiki' }>;
-export type LibraryDocumentInfo = {
-  metadata: NonNullable<DocumentContent['metadata']>;
-  source: { id: string; version: string; title?: string } | null;
-  sourceMessage: string | null;
-};
-
-/** 등록 원본 연결은 실제 문서 메타정보의 식별자와 판본이 있을 때만 제공합니다. */
-export function librarySourceReference(
-  metadata: DocumentContent['metadata'],
-): LibraryDocumentInfo['source'] {
-  const value = metadata?.source;
-  return value &&
-    typeof value === 'object' &&
-    !Array.isArray(value) &&
-    typeof value.id === 'string' &&
-    value.id.length > 0 &&
-    typeof value.version === 'string' &&
-    value.version.length > 0
-    ? { id: value.id, version: value.version }
-    : null;
-}
-
-/** 같은 세션에서 이미 읽은 정확한 판본의 제목·원본 연결만 재사용합니다. */
-export function cachedLibraryDocument(
-  cache: ReadQueryCache,
-  item: WikiLibraryItem,
-  scope: LibraryScope,
-): DocumentContent | null {
-  const session = z
-    .object({ current: z.unknown() })
-    .safeParse(
-      cache.client.getQueryData(cache.key('document-content', item.document)),
-    );
-  if (!session.success) return null;
-  try {
-    const result = parseDocumentContentResult({
-      ok: true,
-      data: session.data.current,
-    });
-    if (
-      !result.ok ||
-      result.data.document !== item.document ||
-      result.data.revision !== item.revision ||
-      !sameScope(scope, {
-        ...result.data.access,
-        connectionId: result.data.connectionId,
-      })
-    )
-      return null;
-    return result.data;
-  } catch {
-    return null;
-  }
-}
-
-/** 선택한 검색 행의 정보만 읽으며 전체 검색 결과의 본문을 미리 읽지 않습니다. */
-export async function readLibraryDocumentInfo(
-  item: WikiLibraryItem,
-  scope: LibraryScope,
-  known: DocumentContent | null,
-): Promise<LibraryDocumentInfo> {
-  if (!sameScope(scope, selectedScope(await connectionGateway.getState())))
-    throw new ReadQueryError({
-      code: 'scope_changed',
-      message: '조회 범위가 바뀌었습니다. 문서 목록을 새로고침해 주세요.',
-    });
-  const result: DocumentContentResult = known
-    ? { ok: true, data: known }
-    : await documentsGateway.content({
-        connectionId: scope.connectionId,
-        document: item.document,
-      });
-  if (!result.ok) throw new ReadQueryError(result.error);
-  const current = result.data;
-  if (
-    current.document !== item.document ||
-    !sameScope(scope, {
-      ...current.access,
-      connectionId: current.connectionId,
-    })
-  )
-    throw new ReadQueryError({
-      code: 'scope_changed',
-      message: '문서 정보의 조회 범위가 변경되었습니다.',
-    });
-  if (current.revision !== item.revision)
-    throw new ReadQueryError({
-      code: 'catalog_changed',
-      message: '검색 이후 문서가 바뀌었습니다. 다시 검색해 주세요.',
-    });
-  const source = librarySourceReference(current.metadata);
-  let sourceMessage: string | null = null;
-  if (source) {
-    const catalog = await sourcesGateway.versions({
-      connectionId: scope.connectionId,
-      sourceId: source.id,
-    });
-    if (!catalog.ok) {
-      if (invalidatesReadScope(catalog.error))
-        throw new ReadQueryError(catalog.error);
-      sourceMessage =
-        '원본 제목을 확인하지 못했습니다. 원본에서 다시 확인해 주세요.';
-    } else {
-      if (
-        catalog.data.sourceId !== source.id ||
-        !sameScope(scope, {
-          ...catalog.data.access,
-          connectionId: catalog.data.connectionId,
-        })
-      )
-        throw new ReadQueryError({
-          code: 'scope_changed',
-          message: '원본 정보의 조회 범위가 변경되었습니다.',
-        });
-      const version = catalog.data.versions.find(
-        (entry: (typeof catalog.data.versions)[number]): boolean =>
-          entry.sourceVersion === source.version,
-      );
-      if (version) source.title = version.title;
-      else sourceMessage = '문서에 연결된 원본 판본을 확인하지 못했습니다.';
-    }
-  }
-  if (!sameScope(scope, selectedScope(await connectionGateway.getState())))
-    throw new ReadQueryError({
-      code: 'scope_changed',
-      message: '조회 중 범위가 바뀌어 문서 정보를 숨겼습니다.',
-    });
-  return { metadata: current.metadata ?? {}, source, sourceMessage };
-}
 
 /** main이 허용한 사용자·공간·관점을 읽어 응답 대조 기준으로 보존합니다. */
 function selectedScope(result: ConnectionResult): LibraryScope | null {

@@ -6,6 +6,7 @@ import { Icon } from '@renderer/shared/ui/Icon';
 import type { IconName } from '@renderer/shared/ui/Icon';
 import { useAnchoredOverlay } from './useAnchoredOverlay';
 import styles from './MetadataPopover.module.scss';
+import properties from './PropertyList.module.scss';
 
 export type MetadataPopoverProps = {
   icon?: IconName;
@@ -96,7 +97,7 @@ export function MetadataPopover({
           <div
             ref={panel}
             id={id}
-            className={styles.popover}
+            className={`${styles.popover} ${properties.container}`}
             data-control={control}
             role="group"
             tabIndex={-1}

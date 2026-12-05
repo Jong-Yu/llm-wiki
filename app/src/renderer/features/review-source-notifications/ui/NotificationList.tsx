@@ -10,6 +10,8 @@ import type { SourceConversionScope } from '@contracts/sourceConversion.contract
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import { Button } from '@renderer/shared/ui/Button';
+import { FilterGroup } from '@renderer/shared/ui/FilterGroup';
+import type { FilterOption } from '@renderer/shared/ui/FilterGroup';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { IconButton } from '@renderer/shared/ui/IconButton';
 import { Tooltip } from '@renderer/shared/ui/Tooltip';
@@ -31,10 +33,11 @@ type ListCounts = Pick<
   'total_count' | 'unread_count' | 'approval_count'
 >;
 type Filter = NonNullable<NotificationListRequest['filter']>;
-const filters: readonly { value: Filter; label: string }[] = [
-  { value: 'all', label: '전체' },
-  { value: 'unread', label: '읽지 않음' },
-  { value: 'approval', label: '내용 확인 필요' },
+type NotificationFilter = FilterOption<Filter> & { countKey: keyof ListCounts };
+const filters: readonly NotificationFilter[] = [
+  { value: 'all', label: '전체', countKey: 'total_count' },
+  { value: 'unread', label: '읽지 않음', countKey: 'unread_count' },
+  { value: 'approval', label: '내용 확인 필요', countKey: 'approval_count' },
 ];
 
 /** 서버 알림을 현재 허용 범위에서 읽으며 읽음 처리와 승인을 분리합니다. */
@@ -257,45 +260,30 @@ export function NotificationList({
           />
         </div>
       </div>
-      <div className={styles.filters} role="group" aria-label="알림 필터">
-        {filters.map((item: { value: Filter; label: string }): JSX.Element => {
-          const count = !counts
-            ? undefined
-            : item.value === 'unread'
-              ? counts.unread_count
-              : item.value === 'approval'
-                ? counts.approval_count
-                : counts.total_count;
-          return (
-            <Button
-              key={item.value}
-              className={styles.filterButton}
-              size="small"
-              variant="surface"
-              aria-pressed={filter === item.value}
-              disabled={busy}
-              onClick={(): void => {
-                setFilter(item.value);
-                setData(null);
-                setReceivedAt(null);
-              }}
-            >
-              {item.label}
-              <span
-                className={styles.filterCount}
-                aria-label={count === undefined ? '개수 확인 중' : `${count}개`}
-              >
-                {count ?? '—'}
-              </span>
-            </Button>
-          );
-        })}
+      <FilterGroup
+        label="알림 필터"
+        options={filters.map(
+          (item: NotificationFilter): FilterOption<Filter> => ({
+            value: item.value,
+            label: item.label,
+            count: counts?.[item.countKey] ?? null,
+          }),
+        )}
+        value={filter}
+        onValueChange={(value: Filter): void => {
+          setFilter(value);
+          setData(null);
+          setReceivedAt(null);
+        }}
+        disabled={busy}
+        size="small"
+      >
         <IconButton
           icon="circle-help"
           label="알림 필터 설명"
           description="읽지 않음은 아직 읽음 처리하지 않은 알림입니다. 내용 확인 필요는 등록할 문자의 검토가 남은 문서이며, 알림을 읽어도 유지됩니다."
         />
-      </div>
+      </FilterGroup>
       {error && (
         <StatusNotice tone="error" title="알림 상태를 확인하지 못했습니다">
           {error}

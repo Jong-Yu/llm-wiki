@@ -1,48 +1,16 @@
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
-import { auditAccessibility } from '../accessibility/audit';
+import {
+  auditAccessibility,
+  captureWorkflowScreen,
+} from '../accessibility/audit';
 const root = process.env.WIKI_JOB_IA_ROOT;
 if (!root?.startsWith('/private/tmp/wiki-job-ia-'))
   throw new Error('Isolated fixture root required');
 app.setPath('userData', join(root, 'user'));
 let window: BrowserWindow;
-/** 같은 상태의 실제 화면을 전후 디자인 비교에 보관합니다. */
-async function capture(name: string): Promise<void> {
-  await js(
-    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
-  );
-  const directory = process.env.WIKI_WORKFLOW_CAPTURE_DIR;
-  if (directory) {
-    await writeFile(
-      join(directory, `${name}.png`),
-      (await window.webContents.capturePage()).toPNG(),
-    );
-    if (name.startsWith('representative-')) {
-      // 자동 대비 판정이 보류된 상단 라벨의 실제 색과 가림 여부를 보관합니다.
-      const labelEvidence = await js(`(() => {
-        const label = document.querySelector('nav[aria-label="현재 위치"] [aria-current="page"]');
-        if (!label) throw new Error('Missing real AppShell breadcrumb label');
-        const box = label.getBoundingClientRect();
-        const color = getComputedStyle(label).color;
-        const ancestors = [];
-        for (let node = label; node; node = node.parentElement) {
-          const style = getComputedStyle(node);
-          ancestors.push({tag: node.tagName, background: style.backgroundColor, opacity: style.opacity});
-        }
-        const points = [[box.left+1,box.top+1],[box.right-1,box.top+1],[box.left+1,box.bottom-1],[box.right-1,box.bottom-1],[box.x+box.width/2,box.y+box.height/2]];
-        const labelVisible = points.every(([x,y]) => label.contains(document.elementFromPoint(x,y)));
-        return {color, ancestors, labelVisible, bounds: box.toJSON(), viewport: {width: innerWidth,height:innerHeight}};
-      })()`);
-      await writeFile(
-        join(directory, `${name}.controls.json`),
-        JSON.stringify(labelEvidence, null, 2),
-      );
-    }
-  }
-}
 /** 실제 React 화면과 격리된 bridge 요청 기록만 읽습니다. */
 async function js(source: string): Promise<unknown> {
   return window.webContents.executeJavaScript(source);
@@ -158,7 +126,7 @@ async function verify(directory: string): Promise<void> {
     );
     console.log('PASS resume uses the inspected mode and the same exact job');
 
-    await capture('wide');
+    await captureWorkflowScreen(window, 'wide');
     await auditAccessibility(window, 'wf-job-light', {
       textSpacing: true,
       zoom: true,
@@ -169,11 +137,11 @@ async function verify(directory: string): Promise<void> {
     ) {
       window.setContentSize(320, 900);
       await auditAccessibility(window, 'wf-job-narrow', { textSpacing: true });
-      await capture('narrow');
+      await captureWorkflowScreen(window, 'narrow');
       window.setContentSize(1280, 900);
       await js("document.documentElement.dataset.wikiTheme='dark'");
       await auditAccessibility(window, 'wf-job-dark');
-      await capture('dark');
+      await captureWorkflowScreen(window, 'dark');
       await js("document.documentElement.dataset.wikiTheme='light'");
     }
     await js(
@@ -307,7 +275,7 @@ async function verify(directory: string): Promise<void> {
     await until(
       "document.body.innerText.includes('경고를 보내는 조건과 센서의 동작 범위')",
     );
-    await capture('representative-job-light');
+    await captureWorkflowScreen(window, 'representative-job-light');
     await auditAccessibility(window, 'visual-job-light', { textSpacing: true });
     await js(
       "[...document.querySelectorAll('summary')].find(x=>x.textContent.includes('온도-센서-인터페이스')).click()",
@@ -315,15 +283,15 @@ async function verify(directory: string): Promise<void> {
     await js(
       "[...document.querySelectorAll('blockquote')].find(x=>x.textContent.includes('온도가 설정 범위')).scrollIntoView({block:'center'})",
     );
-    await capture('representative-job-comparison');
+    await captureWorkflowScreen(window, 'representative-job-comparison');
     await js("document.documentElement.dataset.wikiTheme='dark'");
     await auditAccessibility(window, 'visual-job-dark');
-    await capture('representative-job-dark');
+    await captureWorkflowScreen(window, 'representative-job-dark');
     window.setContentSize(720, 900);
     await auditAccessibility(window, 'visual-job-narrow', {
       textSpacing: true,
     });
-    await capture('representative-job-narrow');
+    await captureWorkflowScreen(window, 'representative-job-narrow');
     console.log(
       'PASS representative job renders actual AppShell, controls, saved records and schema-validated comparison without execution',
     );

@@ -2,12 +2,9 @@
   min-width: 0;
   align-self: start;
 }
-.heading {
-  margin: 0 0 var(--wiki-space-12);
+.root > .heading {
+  margin-bottom: var(--wiki-space-12);
   color: var(--wiki-color-text-primary);
-  font-size: var(--wiki-font-size-14);
-  line-height: var(--wiki-component-control-line-height);
-  font-weight: var(--wiki-font-weight-semibold);
   button {
     display: inline-flex;
     align-items: center;
