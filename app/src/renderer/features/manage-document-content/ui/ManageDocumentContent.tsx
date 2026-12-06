@@ -2,8 +2,8 @@ import { Button } from '@renderer/shared/ui/Button';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import type { JSX } from 'react';
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
+import type { JSX, ReactNode } from 'react';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import {
   documentBodyStartLine,
   matchDocumentEvidence,
@@ -29,15 +29,33 @@ import { useDocumentExtraction } from '../model/useDocumentExtraction';
 import { useDocumentHistory } from '../model/useDocumentHistory';
 import { contentDraftKey } from '../model/documentDraft';
 import { authorshipLabel } from '../model/documentMetadata';
-import { readDocumentRelationStatus } from '../api/documentContent.api';
+import { readDocumentRelations } from '../api/documentContent.api';
 import type {
   ContentSession,
+  DocumentRelationRow,
+  DocumentRelations,
   DocumentRelationStatus,
 } from '../api/documentContent.api';
+import { CheckIcon, InfoIcon, NetworkIcon } from 'lucide-react';
+import { cn } from '@renderer/shared/lib/cn';
+import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge as KitBadge,
+  Button as KitButton,
+  EmptyState,
+  Hint,
+  Separator,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@renderer/shared/ui/kit';
 import { DocumentMarkdown } from './DocumentMarkdown';
 import { DocumentEditor, DocumentEditorActions } from './DocumentEditor';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
-import { DocumentChipPopover } from './DocumentChipPopover';
 import {
   DocumentVersionMenu,
   DocumentVersionView,
@@ -50,28 +68,62 @@ import { SkeletonBar, SkeletonText } from '@renderer/shared/ui/Skeleton';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
 
-type ManageDocumentContentProps = { path: string };
-type LoadedDocumentProps = {
+type ManageDocumentContentProps = { path: string } & DocumentTabs;
+type LoadedDocumentProps = DocumentTabs & {
   session: ContentSession;
   onInvalidated: () => void;
   refreshing: boolean;
   refreshError: string | null;
 };
 
-/** 관계 칩에 표시할 상태 문구입니다. */
-function relationLabel(
+/** 제목 옆 관계 상태 표시입니다(시안 DH: ‘관계 최신’·‘관계 다시 추출 필요’). */
+function relationBadge(
   checked: boolean,
   status: DocumentRelationStatus,
-): string {
-  if (!checked) return '관계 확인 중';
+): {
+  label: string;
+  variant: 'success' | 'warning' | 'neutral' | 'destructive';
+} {
+  if (!checked) return { label: '관계 확인 중', variant: 'neutral' };
   return status === 'stale'
-    ? '관계 · 재추출 필요'
+    ? { label: '관계 다시 추출 필요', variant: 'warning' }
     : status === 'ready'
-      ? '관계 · 최신'
+      ? { label: '관계 최신', variant: 'success' }
       : status === 'missing'
-        ? '관계 미추출'
-        : '관계 상태 확인 불가';
+        ? { label: '관계 추출 필요', variant: 'neutral' }
+        : { label: '관계 상태 확인 불가', variant: 'destructive' };
 }
+
+/** 관계 탭의 판단 표시입니다. 용어는 확정 목록(승인·수정·보류·반려·판단 대기·연결 후보)을 따릅니다. */
+function decisionBadge(row: DocumentRelationRow): {
+  label: string;
+  variant: 'success' | 'neutral' | 'info' | 'destructive' | 'outline';
+} {
+  if (row.candidate) return { label: '연결 후보', variant: 'outline' };
+  switch (row.decision) {
+    case 'accept':
+      return { label: '승인', variant: 'success' };
+    case 'edit':
+      return { label: '수정', variant: 'success' };
+    case 'defer':
+      return { label: '보류', variant: 'neutral' };
+    case 'reject':
+      return { label: '반려', variant: 'destructive' };
+    default:
+      return { label: '판단 대기', variant: 'info' };
+  }
+}
+
+type DocumentTabs = {
+  /** 원본 탭 안에 그릴 화면입니다. feature끼리 참조하지 않도록 페이지가 넣어 줍니다. */
+  renderSource?: (
+    sourceId: string,
+    version: string,
+    onVersionChange: (version: string) => void,
+  ) => ReactNode;
+  /** 등록 진행 탭 안에 그릴 화면입니다. */
+  renderProgress?: (document: string, sourceId: string | null) => ReactNode;
+};
 
 /** 인증 범위가 확인된 문서의 본문·원본·버전과 관계 상태를 탭 없이 조합합니다. */
 function LoadedDocument({
@@ -79,10 +131,11 @@ function LoadedDocument({
   onInvalidated,
   refreshing,
   refreshError,
+  renderSource,
+  renderProgress,
 }: LoadedDocumentProps): JSX.Element {
   const model = useDocumentEditing({ current: session.current, onInvalidated });
   const active = useWorkspaceActivity();
-  const navigate = useNavigate();
   const location = useLocation();
   const handledReceipt = useRef(model.receipt);
   const [parameters, setParameters] = useSearchParams();
@@ -192,13 +245,13 @@ function LoadedDocument({
   const extraction = useDocumentExtraction({ current, onInvalidated });
   const [relations, setRelations] = useState<{
     revision: string;
-    status: DocumentRelationStatus;
+    value: DocumentRelations;
   } | null>(null);
   useEffect((): (() => void) => {
     let active = true;
-    void readDocumentRelationStatus(current).then(
-      (status: DocumentRelationStatus): void => {
-        if (active) setRelations({ revision: current.revision, status });
+    void readDocumentRelations(current).then(
+      (value: DocumentRelations): void => {
+        if (active) setRelations({ revision: current.revision, value });
       },
     );
     return (): void => {
@@ -221,14 +274,36 @@ function LoadedDocument({
   }, [versionId, history.page]);
   const query = `?path=${encodeURIComponent(current.document)}`;
   const source = current.metadata?.source;
-  const originalPath =
+  const sourceRef =
     source &&
     typeof source === 'object' &&
     !Array.isArray(source) &&
     typeof source.id === 'string' &&
     typeof source.version === 'string'
-      ? `/source?${new URLSearchParams({ sourceId: source.id, version: source.version })}`
+      ? { id: source.id, version: source.version }
       : null;
+  // 탭은 주소(view=source·progress·relations)에 남겨 뒤로가기로 돌아올 수 있게 합니다.
+  const requestedView = parameters.get('view');
+  const view: 'body' | 'source' | 'progress' | 'relations' =
+    editing || versionId
+      ? 'body'
+      : requestedView === 'source' && sourceRef
+        ? 'source'
+        : requestedView === 'progress' || requestedView === 'relations'
+          ? requestedView
+          : 'body';
+  const sourceVersion = parameters.get('sourceVersion') ?? sourceRef?.version;
+  const panelOpen = parameters.get('panel') === 'info' && !editing;
+  function changeView(value: string): void {
+    updateParameters((next: URLSearchParams): void => {
+      next.delete('sourceVersion');
+      if (value === 'body') next.delete('view');
+      else next.set('view', value);
+      // 원본 탭은 이 문서가 만들어진 판본을 주소에 고정해서 엽니다.
+      if (value === 'source' && sourceRef)
+        next.set('sourceVersion', sourceRef.version);
+    });
+  }
   // 이전 주소(tab=history/original/analysis)는 새 구성으로 옮겨 기존 링크가 깨지지 않게 합니다.
   const legacyTab = parameters.get('tab');
   const migrateLegacy = useEffectEvent((): void => {
@@ -237,10 +312,7 @@ function LoadedDocument({
     const historyId = next.get('historyId');
     next.delete('historyId');
     if (legacyTab === 'history' && historyId) next.set('version', historyId);
-    if (legacyTab === 'original' && originalPath) {
-      void navigate(originalPath, { replace: true });
-      return;
-    }
+    if (legacyTab === 'original' && sourceRef) next.set('view', 'source');
     setParameters(next, { replace: true });
   });
   useEffect((): void => {
@@ -268,264 +340,417 @@ function LoadedDocument({
   useRouteTitle(documentTitleKey(current.document), displayName);
   const extractionBlocked =
     !session.canExtract || model.restoration !== null || editing;
+  const relationValue = relationChecked ? relations?.value : undefined;
+  const badge = relationBadge(
+    relationChecked,
+    relationValue?.status ?? 'unknown',
+  );
+  const pendingCount =
+    relationValue?.rows.filter(
+      (row: DocumentRelationRow): boolean =>
+        !row.candidate && row.decision === 'unreviewed',
+    ).length ?? 0;
+  const versionCount = history.page
+    ? `${history.page.items.length + 1}${history.page.next_cursor ? '+' : ''}`
+    : null;
   return (
-    <div className={styles.root} data-layout={editing ? 'work' : 'reading'}>
-      {!editing && refreshing && (
-        <p role="status">최신 본문을 확인하고 있습니다.</p>
+    <div
+      className={cn(
+        styles.root,
+        panelOpen && 'grid grid-cols-[minmax(0,1fr)_320px] items-start gap-6',
       )}
-      {!editing && refreshError && <p role="alert">{refreshError}</p>}
-      {!editing && aiRequired && (
-        <ConnectionNotice
-          kind="ai-required"
-          action={
-            <Link className={styles.button} to="/settings?section=ai">
-              AI 연결하기
-            </Link>
-          }
-        />
-      )}
-      {dirty && (
-        <div className={styles.eyebrow}>
-          <span className={styles.badge}>미저장 초안 있음</span>
-        </div>
-      )}
-      <HeaderActions>
-        {editing ? (
-          <DocumentEditorActions
-            model={model}
-            onClose={(): void => setEditing(false)}
-          />
-        ) : (
-          <>
-            <DocumentExtractionButton
-              model={extraction}
-              disabled={extractionBlocked}
-            />
-            <Button
-              variant="primary"
-              type="submit"
-              className={styles.primaryButton}
-              disabled={
-                !session.canWrite ||
-                model.busy ||
-                model.restoration !== null ||
-                versionId !== null
-              }
-              onClick={(): void => {
-                setEditing(true);
-              }}
-            >
-              <Icon name="pencil" /> 본문 편집
-            </Button>
-          </>
-        )}
-      </HeaderActions>
-      {!editing && (
-        <div className={chips.chipRow}>
-          <Link
-            className={chips.chip}
-            data-kind="link"
-            to={`/ontology${query}`}
-          >
-            <Icon name="network" size={14} />
-            {relationLabel(relationChecked, relations?.status ?? 'unknown')}
-          </Link>
-          {originalPath && (
-            <Link className={chips.chip} data-kind="link" to={originalPath}>
-              <Icon name="external-link" size={14} />
-              원본 보기
-            </Link>
-          )}
-          <DocumentChipPopover
-            icon="info"
-            label="문서 정보"
-            popoverLabel="문서 정보"
-          >
-            {(): JSX.Element => (
-              <PropertyList>
-                <PropertyItem
-                  label="설명"
-                  valueClassName={description ? undefined : chips.muted}
-                >
-                  {description || '없음'}
-                </PropertyItem>
-                <PropertyItem
-                  label="태그"
-                  valueClassName={tags.length > 0 ? undefined : chips.muted}
-                >
-                  {tags.length > 0 ? tags.join(', ') : '없음'}
-                </PropertyItem>
-                <PropertyItem label="형식·크기">
-                  Markdown ·{' '}
-                  {(bytes / 1024).toLocaleString('ko-KR', {
-                    maximumFractionDigits: 1,
-                  })}{' '}
-                  KB
-                </PropertyItem>
-                <PropertyItem label="원본">
-                  {current.metadata?.source
-                    ? '변환 당시 버전 연결됨'
-                    : '연결된 원본 없음'}
-                </PropertyItem>
-                <PropertyItem label="작성">
-                  {authorshipLabel(current.authorship, session.principal)}
-                </PropertyItem>
-                <PropertyItem label="저장 경로">
-                  {current.document}
-                </PropertyItem>
-              </PropertyList>
-            )}
-          </DocumentChipPopover>
-          <DocumentVersionMenu
-            model={history}
-            selectedId={versionId}
-            onSelect={selectVersion}
-          />
-        </div>
-      )}
-      {!session.canWrite && (
-        <StatusNotice title="읽기 전용 문서">
-          현재 권한에는 본문 수정이 포함되어 있지 않습니다.
-        </StatusNotice>
-      )}
-      {model.receipt && (
-        <StatusNotice
-          tone={
-            model.receipt.cleanup_failures.length > 0 ||
-            model.receipt.audit_status === 'pending_reconcile'
-              ? 'warning'
-              : 'success'
-          }
-          title={
-            model.receipt.restored_from
-              ? '버전 복원 완료'
-              : model.receipt.changed
-                ? '본문 저장 완료'
-                : '변경 사항 없음'
-          }
-        >
-          {model.receipt.changed
-            ? '관계를 갱신하려면 재추출해 주세요.'
-            : '저장된 본문과 같습니다.'}
-          {model.receipt.cleanup_failures.length > 0 && (
-            <p>
-              저장 후 임시 파일 정리 경고{' '}
-              {model.receipt.cleanup_failures.length}개가 있습니다. 저장은
-              완료되었으므로 반복하지 마세요.
-            </p>
-          )}
-          {model.receipt.audit_status === 'pending_reconcile' && (
-            <p>
-              본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시 저장하지
-              마세요.
-            </p>
-          )}
-        </StatusNotice>
-      )}
-      {model.restoration !== null && (
-        <StatusNotice
-          tone={model.restoration === 'saved' ? 'success' : 'warning'}
-          title={
-            model.restoration === 'pending'
-              ? '버전을 복원하고 있습니다'
-              : model.restoration === 'saved'
-                ? '복원한 현재 본문 확인 필요'
-                : model.restoration === 'conflict'
-                  ? '복원 전에 본문이 변경되었습니다'
-                  : '복원 완료 여부 확인 필요'
-          }
-        >
-          <p>
-            {model.restoration === 'saved'
-              ? '복원 저장은 완료되었습니다. 아래 본문은 아직 복원 전일 수 있으므로 현재 본문을 다시 확인해 주세요.'
-              : '화면에서 비교한 버전을 기준으로 처리합니다. 현재 본문을 다시 읽어도 복원을 자동으로 실행하지 않습니다.'}
+      data-layout={editing ? 'work' : 'reading'}
+    >
+      <div className="grid min-w-0 gap-4">
+        {!editing && refreshing && (
+          <p role="status" className="sr-only">
+            최신 본문을 확인하고 있습니다.
           </p>
-          {model.restoration !== 'pending' && (
-            <Button
-              variant="surface"
-              type="submit"
-              className={styles.button}
-              disabled={model.busy}
-              onClick={(): void => {
-                void model.checkRestoration();
-              }}
-            >
-              현재 본문 다시 확인
-            </Button>
-          )}
-        </StatusNotice>
-      )}
-      {!editing && model.error && (
-        <StatusNotice tone="warning" title="문서 상태를 확인해 주세요">
-          {model.error.message}
-        </StatusNotice>
-      )}
-      {!editing && history.error && !versionId && (
-        <StatusNotice tone="warning" title="버전 목록을 불러오지 못했습니다">
-          {history.error.message}
-          <Button
-            variant="surface"
-            type="submit"
-            className={styles.button}
-            disabled={history.busy}
-            onClick={(): void => {
-              void history.load(null);
-            }}
-          >
-            다시 불러오기
-          </Button>
-        </StatusNotice>
-      )}
-      {current.authorship?.status === 'pending_reconcile' && !model.receipt && (
-        <StatusNotice tone="warning" title="작성 기록 확인 중">
-          본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시 저장하지
-          마세요.
-        </StatusNotice>
-      )}
-      {!editing && (
-        <DocumentExtractionBanner model={extraction} current={current} />
-      )}
-      {!editing && !versionId && evidenceMatch && (
-        <StatusNotice
-          tone={evidenceMatch.status === 'matched' ? 'info' : 'warning'}
-          title={
-            evidenceMatch.status === 'matched'
-              ? `근거 위치 · ${evidenceMatch.startLine}${evidenceMatch.endLine !== evidenceMatch.startLine ? `–${evidenceMatch.endLine}` : ''}행`
-              : evidenceMatch.status === 'changed'
-                ? '근거가 기록된 뒤 문서가 변경되었습니다'
-                : '기록된 근거 위치를 찾지 못했습니다'
-          }
-        >
-          {evidenceMatch.status === 'matched'
-            ? '선택한 근거의 원문 위치를 표시합니다.'
-            : evidenceMatch.status === 'changed'
-              ? '현재 본문은 관계에 연결된 판본과 다릅니다. 관계 상세에서 근거를 다시 확인해 주세요.'
-              : '현재 본문에서 행과 인용이 일치하지 않아 위치를 강조하지 않았습니다.'}
-        </StatusNotice>
-      )}
-      {editing ? (
-        <DocumentEditor model={model} />
-      ) : versionId ? (
-        <DocumentVersionView
-          current={current}
-          model={history}
-          selectedId={versionId}
-          against={against}
-          onAgainst={setAgainst}
-          onClose={(): void => selectVersion(null)}
-          restoreDisabledReason={restoreDisabledReason}
-          onRestore={model.restore}
-        />
-      ) : (
-        <section className={styles.documentBody} aria-label="문서 본문">
-          <DocumentMarkdown
-            content={current.body ?? current.content}
-            bodyStartLine={documentBodyStartLine(current)}
-            evidence={evidenceMatch}
-            evidenceKey={location.key}
-            active={active}
+        )}
+        {!editing && refreshError && (
+          <Alert variant="destructive">
+            <AlertTitle>최신 본문을 확인하지 못했습니다</AlertTitle>
+            <AlertDescription role="alert">{refreshError}</AlertDescription>
+          </Alert>
+        )}
+        {!editing && aiRequired && (
+          <ConnectionNotice
+            kind="ai-required"
+            action={
+              <Link className={styles.button} to="/settings?section=ai">
+                AI 연결하기
+              </Link>
+            }
           />
-        </section>
+        )}
+        <HeaderActions>
+          {editing ? (
+            <DocumentEditorActions
+              model={model}
+              onClose={(): void => setEditing(false)}
+            />
+          ) : (
+            <>
+              {dirty && (
+                <span className="flex items-center gap-1 text-sm text-muted-foreground">
+                  <span className="inline-block size-2 rounded-full bg-warning" />
+                  미저장 초안 있음
+                </span>
+              )}
+              <Hint label="문서 정보 · 버전">
+                <KitButton
+                  variant="outline"
+                  size="icon"
+                  aria-label="문서 정보"
+                  aria-pressed={panelOpen}
+                  onClick={(): void =>
+                    updateParameters((next: URLSearchParams): void => {
+                      if (panelOpen) next.delete('panel');
+                      else next.set('panel', 'info');
+                    })
+                  }
+                >
+                  <InfoIcon />
+                </KitButton>
+              </Hint>
+              <DocumentExtractionButton
+                model={extraction}
+                disabled={extractionBlocked}
+              />
+              <Button
+                variant="primary"
+                type="submit"
+                className={styles.primaryButton}
+                disabled={
+                  !session.canWrite ||
+                  model.busy ||
+                  model.restoration !== null ||
+                  versionId !== null
+                }
+                onClick={(): void => {
+                  setEditing(true);
+                }}
+              >
+                <Icon name="pencil" /> 본문 편집
+              </Button>
+            </>
+          )}
+        </HeaderActions>
+        {!editing && (
+          <header className="grid gap-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-semibold" data-slot="title">
+                {displayName}
+              </h1>
+              <KitBadge variant={badge.variant}>
+                {badge.variant === 'success' && <CheckIcon />}
+                {badge.label}
+              </KitBadge>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              Markdown ·{' '}
+              {(bytes / 1024).toLocaleString('ko-KR', {
+                maximumFractionDigits: 1,
+              })}{' '}
+              KB
+              {versionCount ? ` · 버전 ${versionCount}` : ''}
+              {sourceRef ? ' · 원본 연결됨' : ''}
+            </p>
+          </header>
+        )}
+        <Tabs value={view} onValueChange={changeView} className="grid gap-4">
+          {!editing && !versionId && (
+            <TabsList>
+              <TabsTrigger value="body">본문</TabsTrigger>
+              {sourceRef && <TabsTrigger value="source">원본</TabsTrigger>}
+              <TabsTrigger value="progress">등록 진행</TabsTrigger>
+              <TabsTrigger value="relations">
+                관계
+                {relationValue && relationValue.rows.length > 0 && (
+                  <KitBadge variant="neutral" className="px-1">
+                    {relationValue.rows.length}
+                  </KitBadge>
+                )}
+              </TabsTrigger>
+            </TabsList>
+          )}
+          <TabsContent value="body" className="mt-0 grid gap-4">
+            {!session.canWrite && (
+              <StatusNotice title="읽기 전용 문서">
+                현재 권한에는 본문 수정이 포함되어 있지 않습니다.
+              </StatusNotice>
+            )}
+            {model.receipt && (
+              <StatusNotice
+                tone={
+                  model.receipt.cleanup_failures.length > 0 ||
+                  model.receipt.audit_status === 'pending_reconcile'
+                    ? 'warning'
+                    : 'success'
+                }
+                title={
+                  model.receipt.restored_from
+                    ? '버전 복원 완료'
+                    : model.receipt.changed
+                      ? '본문 저장 완료'
+                      : '변경 사항 없음'
+                }
+              >
+                {model.receipt.changed
+                  ? '관계를 갱신하려면 재추출해 주세요.'
+                  : '저장된 본문과 같습니다.'}
+                {model.receipt.cleanup_failures.length > 0 && (
+                  <p>
+                    저장 후 임시 파일 정리 경고{' '}
+                    {model.receipt.cleanup_failures.length}개가 있습니다. 저장은
+                    완료되었으므로 반복하지 마세요.
+                  </p>
+                )}
+                {model.receipt.audit_status === 'pending_reconcile' && (
+                  <p>
+                    본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시
+                    저장하지 마세요.
+                  </p>
+                )}
+              </StatusNotice>
+            )}
+            {model.restoration !== null && (
+              <StatusNotice
+                tone={model.restoration === 'saved' ? 'success' : 'warning'}
+                title={
+                  model.restoration === 'pending'
+                    ? '버전을 복원하고 있습니다'
+                    : model.restoration === 'saved'
+                      ? '복원한 현재 본문 확인 필요'
+                      : model.restoration === 'conflict'
+                        ? '복원 전에 본문이 변경되었습니다'
+                        : '복원 완료 여부 확인 필요'
+                }
+              >
+                <p>
+                  {model.restoration === 'saved'
+                    ? '복원 저장은 완료되었습니다. 아래 본문은 아직 복원 전일 수 있으므로 현재 본문을 다시 확인해 주세요.'
+                    : '화면에서 비교한 버전을 기준으로 처리합니다. 현재 본문을 다시 읽어도 복원을 자동으로 실행하지 않습니다.'}
+                </p>
+                {model.restoration !== 'pending' && (
+                  <Button
+                    variant="surface"
+                    type="submit"
+                    className={styles.button}
+                    disabled={model.busy}
+                    onClick={(): void => {
+                      void model.checkRestoration();
+                    }}
+                  >
+                    현재 본문 다시 확인
+                  </Button>
+                )}
+              </StatusNotice>
+            )}
+            {!editing && model.error && (
+              <StatusNotice tone="warning" title="문서 상태를 확인해 주세요">
+                {model.error.message}
+              </StatusNotice>
+            )}
+            {!editing && history.error && !versionId && (
+              <StatusNotice
+                tone="warning"
+                title="버전 목록을 불러오지 못했습니다"
+              >
+                {history.error.message}
+                <Button
+                  variant="surface"
+                  type="submit"
+                  className={styles.button}
+                  disabled={history.busy}
+                  onClick={(): void => {
+                    void history.load(null);
+                  }}
+                >
+                  다시 불러오기
+                </Button>
+              </StatusNotice>
+            )}
+            {current.authorship?.status === 'pending_reconcile' &&
+              !model.receipt && (
+                <StatusNotice tone="warning" title="작성 기록 확인 중">
+                  본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시
+                  저장하지 마세요.
+                </StatusNotice>
+              )}
+            {!editing && (
+              <DocumentExtractionBanner model={extraction} current={current} />
+            )}
+            {!editing && !versionId && evidenceMatch && (
+              <StatusNotice
+                tone={evidenceMatch.status === 'matched' ? 'info' : 'warning'}
+                title={
+                  evidenceMatch.status === 'matched'
+                    ? `근거 위치 · ${evidenceMatch.startLine}${evidenceMatch.endLine !== evidenceMatch.startLine ? `–${evidenceMatch.endLine}` : ''}행`
+                    : evidenceMatch.status === 'changed'
+                      ? '근거가 기록된 뒤 문서가 변경되었습니다'
+                      : '기록된 근거 위치를 찾지 못했습니다'
+                }
+              >
+                {evidenceMatch.status === 'matched'
+                  ? '선택한 근거의 원문 위치를 표시합니다.'
+                  : evidenceMatch.status === 'changed'
+                    ? '현재 본문은 관계에 연결된 판본과 다릅니다. 관계 상세에서 근거를 다시 확인해 주세요.'
+                    : '현재 본문에서 행과 인용이 일치하지 않아 위치를 강조하지 않았습니다.'}
+              </StatusNotice>
+            )}
+            {editing ? (
+              <DocumentEditor model={model} />
+            ) : versionId ? (
+              <DocumentVersionView
+                current={current}
+                model={history}
+                selectedId={versionId}
+                against={against}
+                onAgainst={setAgainst}
+                onClose={(): void => selectVersion(null)}
+                restoreDisabledReason={restoreDisabledReason}
+                onRestore={model.restore}
+              />
+            ) : (
+              <section className={styles.documentBody} aria-label="문서 본문">
+                <DocumentMarkdown
+                  content={current.body ?? current.content}
+                  bodyStartLine={documentBodyStartLine(current)}
+                  evidence={evidenceMatch}
+                  evidenceKey={location.key}
+                  active={active}
+                />
+              </section>
+            )}
+          </TabsContent>
+          {sourceRef && renderSource && view === 'source' && (
+            <TabsContent value="source" className="mt-0">
+              {renderSource(
+                sourceRef.id,
+                sourceVersion ?? sourceRef.version,
+                (version: string): void =>
+                  updateParameters((next: URLSearchParams): void => {
+                    next.set('sourceVersion', version);
+                  }),
+              )}
+            </TabsContent>
+          )}
+          {view === 'progress' && (
+            <TabsContent value="progress" className="mt-0">
+              {renderProgress?.(current.document, sourceRef?.id ?? null)}
+            </TabsContent>
+          )}
+          <TabsContent value="relations" className="mt-0 grid gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-muted-foreground">
+                {relationValue
+                  ? `개념 ${relationValue.entityCount} · 관계 ${relationValue.rows.length} · 판단 대기 ${pendingCount}`
+                  : '관계를 확인하고 있습니다'}
+              </span>
+              <KitButton
+                size="sm"
+                variant="outline"
+                className="ml-auto"
+                asChild
+              >
+                <Link to={`/ontology${query}`}>
+                  <NetworkIcon />
+                  지도에서 보기
+                </Link>
+              </KitButton>
+              <KitButton size="sm" variant="outline" asChild>
+                <Link to="/review">할 일에서 판단</Link>
+              </KitButton>
+            </div>
+            {relationValue && relationValue.rows.length === 0 ? (
+              <EmptyState
+                icon={NetworkIcon}
+                title={
+                  relationValue.status === 'missing'
+                    ? '아직 관계를 추출하지 않았습니다'
+                    : '관계가 없습니다'
+                }
+                description="‘관계 추출’을 실행하면 본문에서 개념과 관계를 찾습니다."
+              />
+            ) : (
+              <ul
+                aria-label="이 문서의 관계"
+                className="divide-y rounded-lg border"
+              >
+                {relationValue?.rows.map(
+                  (row: DocumentRelationRow): JSX.Element => {
+                    const decision = decisionBadge(row);
+                    return (
+                      <li
+                        key={row.key}
+                        className="flex items-center gap-3 px-4 py-3"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+                          {row.subject} →{' '}
+                          {relationPredicateLabel(row.predicate)} → {row.object}
+                        </span>
+                        <KitBadge variant={decision.variant}>
+                          {decision.label}
+                        </KitBadge>
+                      </li>
+                    );
+                  },
+                )}
+              </ul>
+            )}
+          </TabsContent>
+        </Tabs>
+      </div>
+      {panelOpen && (
+        <aside
+          aria-label="문서 정보"
+          className="sticky top-0 grid gap-4 rounded-lg border bg-card p-4"
+        >
+          <div>
+            <h2 className="text-md font-semibold">문서 정보</h2>
+            <p className="text-xs text-muted-foreground">속성 · 원본 · 버전</p>
+          </div>
+          <PropertyList>
+            <PropertyItem
+              label="설명"
+              valueClassName={description ? undefined : chips.muted}
+            >
+              {description || '없음'}
+            </PropertyItem>
+            <PropertyItem
+              label="태그"
+              valueClassName={tags.length > 0 ? undefined : chips.muted}
+            >
+              {tags.length > 0 ? tags.join(', ') : '없음'}
+            </PropertyItem>
+            <PropertyItem label="형식·크기">
+              Markdown ·{' '}
+              {(bytes / 1024).toLocaleString('ko-KR', {
+                maximumFractionDigits: 1,
+              })}{' '}
+              KB
+            </PropertyItem>
+            <PropertyItem label="원본">
+              {current.metadata?.source
+                ? '변환 당시 버전 연결됨'
+                : '연결된 원본 없음'}
+            </PropertyItem>
+            <PropertyItem label="작성">
+              {authorshipLabel(current.authorship, session.principal)}
+            </PropertyItem>
+            <PropertyItem label="저장 경로">{current.document}</PropertyItem>
+          </PropertyList>
+          <Separator />
+          <div className="grid gap-2">
+            <h3 className="text-sm font-semibold">버전</h3>
+            <DocumentVersionMenu
+              model={history}
+              selectedId={versionId}
+              onSelect={selectVersion}
+            />
+          </div>
+        </aside>
       )}
     </div>
   );
@@ -534,6 +759,8 @@ function LoadedDocument({
 /** 문서 선택·읽기 실패를 빈 본문과 구분하고 확인된 문서만 편집 흐름에 넘깁니다. */
 export function ManageDocumentContent({
   path,
+  renderSource,
+  renderProgress,
 }: ManageDocumentContentProps): JSX.Element {
   const [parameters] = useSearchParams();
   const model = useDocumentContent(path, parameters.get('mode') === 'edit');
@@ -616,6 +843,8 @@ export function ManageDocumentContent({
       onInvalidated={model.invalidate}
       refreshing={model.refreshing}
       refreshError={model.refreshError}
+      renderSource={renderSource}
+      renderProgress={renderProgress}
     />
   );
 }

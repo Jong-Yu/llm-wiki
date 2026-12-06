@@ -335,12 +335,41 @@ export async function readHistoricalContent(
 }
 
 export type DocumentRelationStatus = 'ready' | 'stale' | 'missing' | 'unknown';
-/** 현재 본문의 관계 상태를 서버 판정으로 읽으며 오류를 미추출로 바꾸지 않습니다. */
-export async function readDocumentRelationStatus(
+/** 관계 탭 한 줄입니다. 판단은 서버의 검토 결정(accept·edit·reject·defer·unreviewed)이나 연결 후보입니다. */
+export type DocumentRelationRow = {
+  key: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  decision: string;
+  candidate: boolean;
+};
+export type DocumentRelations = {
+  status: DocumentRelationStatus;
+  rows: DocumentRelationRow[];
+  entityCount: number;
+};
+
+const unknownRelations: DocumentRelations = {
+  status: 'unknown',
+  rows: [],
+  entityCount: 0,
+};
+
+/** 관계 주장의 양 끝을 개념 이름으로 바꿉니다. 이름이 없으면 값 그대로 둡니다. */
+function endpointLabel(value: unknown, names: Map<string, string>): string {
+  if (typeof value === 'string') return names.get(value) ?? value;
+  if (value && typeof value === 'object' && 'quote' in value)
+    return String((value as { quote: unknown }).quote);
+  return '원문 근거';
+}
+
+/** 현재 판본의 관계 상태와 관계 목록을 함께 읽습니다. 조회 실패는 ‘관계 없음’으로 바꾸지 않습니다. */
+export async function readDocumentRelations(
   current: DocumentContent,
-): Promise<DocumentRelationStatus> {
+): Promise<DocumentRelations> {
   try {
-    if (!(await verifyContentScope(current))) return 'unknown';
+    if (!(await verifyContentScope(current))) return unknownRelations;
     const result = await knowledgeGateway.read({
       connectionId: current.connectionId,
       document: current.document,
@@ -350,18 +379,49 @@ export async function readDocumentRelationStatus(
       result.data.sourceRevision !== current.revision ||
       !(await verifyContentScope(current))
     )
-      return 'unknown';
-    if (
-      result.data.machineGraph.status === 'stale' ||
-      result.data.machineGraph.needs_reextraction === true
-    )
-      return 'stale';
-    return result.data.machineGraph.status === 'ready'
-      ? 'ready'
-      : result.data.machineGraph.status === 'missing'
-        ? 'missing'
-        : 'unknown';
+      return unknownRelations;
+    const graph = result.data.machineGraph;
+    const status: DocumentRelationStatus =
+      graph.status === 'stale' || graph.needs_reextraction === true
+        ? 'stale'
+        : graph.status === 'ready'
+          ? 'ready'
+          : graph.status === 'missing'
+            ? 'missing'
+            : 'unknown';
+    const names = new Map(
+      graph.entities.map(
+        (entity: { id: string; label: string }): [string, string] => [
+          entity.id,
+          entity.label,
+        ],
+      ),
+    );
+    const rows = result.data.claims
+      .filter(
+        (claim: { collection: string }): boolean =>
+          claim.collection !== 'attributes',
+      )
+      .map(
+        (claim: {
+          claim_id: string;
+          collection: string;
+          reviewed_value: Record<string, unknown>;
+          decision: string;
+        }): DocumentRelationRow => ({
+          key: claim.claim_id,
+          subject: endpointLabel(claim.reviewed_value.subject, names),
+          predicate:
+            typeof claim.reviewed_value.predicate === 'string'
+              ? claim.reviewed_value.predicate
+              : '',
+          object: endpointLabel(claim.reviewed_value.object, names),
+          decision: claim.decision,
+          candidate: claim.collection === 'relation_candidates',
+        }),
+      );
+    return { status, rows, entityCount: graph.entities.length };
   } catch {
-    return 'unknown';
+    return unknownRelations;
   }
 }

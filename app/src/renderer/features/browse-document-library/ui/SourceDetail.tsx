@@ -40,6 +40,8 @@ type SourceDetailProps = {
   version: string;
   /** 이미 등록된 원본의 분석 시작입니다. 다른 feature의 후처리를 페이지가 연결합니다. */
   analysisStarter: SourceAnalysisStarter;
+  /** 문서 상세의 ‘원본’ 탭 안에 넣을 때: 머리줄 단추를 그리지 않고 판본 변경을 호출자에게 넘깁니다. */
+  embedded?: { onVersionChange: (version: string) => void };
 };
 
 /** 문서 내보내기 형식의 화면 이름입니다. 표·슬라이드를 새로 만드는 xlsx·pptx는 산출물 화면에서만 고릅니다. */
@@ -63,6 +65,7 @@ export function SourceDetail({
   sourceId,
   version,
   analysisStarter,
+  embedded,
 }: SourceDetailProps): JSX.Element {
   const [, setParameters] = useSearchParams();
   const [detail, setDetail] = useState<SourceDetailValue | null>(null);
@@ -206,42 +209,44 @@ export function SourceDetail({
       className={`${styles.library} ${styles.sourceDetail}`}
       aria-label="등록 원본 상세"
     >
-      <HeaderActions>
-        {detail && analysisView?.progressPath && (
-          <Link
-            className={styles.primary}
-            to={analysisView.progressPath}
-            state={{
-              workflowReturnTo: `/source?${new URLSearchParams({ sourceId, version })}`,
-            }}
-          >
-            작업 보기
-          </Link>
-        )}
-        {detail &&
-          analysisView?.kind === 'none' &&
-          !analysisView.progressPath && (
-            <Button
-              variant="primary"
-              type="submit"
+      {!embedded && (
+        <HeaderActions>
+          {detail && analysisView?.progressPath && (
+            <Link
               className={styles.primary}
-              disabled={aiRequired}
-              onClick={(): void => {
-                void analysis.start(detail.item);
+              to={analysisView.progressPath}
+              state={{
+                workflowReturnTo: `/source?${new URLSearchParams({ sourceId, version })}`,
               }}
             >
-              분석 시작
-            </Button>
+              작업 보기
+            </Link>
           )}
-        {detail && analysisView?.jobId && !analysisView.progressPath && (
-          <Link
-            className={styles.primary}
-            to={`/jobs?jobId=${encodeURIComponent(analysisView.jobId)}`}
-          >
-            작업 보기
-          </Link>
-        )}
-      </HeaderActions>
+          {detail &&
+            analysisView?.kind === 'none' &&
+            !analysisView.progressPath && (
+              <Button
+                variant="primary"
+                type="submit"
+                className={styles.primary}
+                disabled={aiRequired}
+                onClick={(): void => {
+                  void analysis.start(detail.item);
+                }}
+              >
+                분석 시작
+              </Button>
+            )}
+          {detail && analysisView?.jobId && !analysisView.progressPath && (
+            <Link
+              className={styles.primary}
+              to={`/jobs?jobId=${encodeURIComponent(analysisView.jobId)}`}
+            >
+              작업 보기
+            </Link>
+          )}
+        </HeaderActions>
+      )}
       {aiRequired && detail && (
         <ConnectionNotice
           kind="ai-required"
@@ -297,7 +302,8 @@ export function SourceDetail({
                 aria-label="버전"
                 value={detail.item.sourceVersion}
                 onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-                  setParameters({ sourceId, version: event.target.value });
+                  if (embedded) embedded.onVersionChange(event.target.value);
+                  else setParameters({ sourceId, version: event.target.value });
                 }}
               >
                 {detail.versions.versions.map(

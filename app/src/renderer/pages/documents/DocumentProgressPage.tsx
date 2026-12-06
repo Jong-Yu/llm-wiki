@@ -107,7 +107,12 @@ function emptySnapshot(): null {
 }
 
 /** 주소의 작업만 복원하고 명시 행동과 조회의 수명을 분리합니다. */
-function TaskDetail({ scope, taskId, history }: TaskDetailProps): JSX.Element {
+/** 한 등록 작업의 진행입니다. 문서 상세의 ‘등록 진행’ 탭도 같은 화면을 씁니다. */
+export function TaskDetail({
+  scope,
+  taskId,
+  history,
+}: TaskDetailProps): JSX.Element {
   const active = useWorkspaceActivity();
   const [data, setData] = useState<TaskData | null>(null);
   const [session, setSession] = useState<ImportProcessingSession | null>(null);

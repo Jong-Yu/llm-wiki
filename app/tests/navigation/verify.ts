@@ -57,6 +57,14 @@ async function click(label: string): Promise<void> {
     'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
   );
 }
+/** 탭은 Radix가 mousedown으로 바꾸므로 그 이벤트를 보냅니다. 이름 뒤 숫자 배지는 무시합니다. */
+async function tab(label: string): Promise<void> {
+  const expression = `Array.from(document.querySelectorAll(${JSON.stringify(active + ' [role="tab"]')})).find(e => e.textContent.trim().startsWith(${JSON.stringify(label)}))`;
+  await until(`!!(${expression})`);
+  await js(
+    `(${expression}).dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))`,
+  );
+}
 /** 입력은 실제 네이티브 이벤트를 거쳐 React 초안을 갱신합니다. */
 async function input(selector: string, value: string): Promise<void> {
   await until(`!!document.querySelector(${JSON.stringify(selector)})`);
@@ -366,7 +374,9 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   await input(active + ' textarea[name=document-markdown]', draft);
   await input(active + ' input[name=description]', '메뉴 이동 뒤 유지할 설명');
   await click('취소');
-  await click('관계 · 최신');
+  // 문서 상세는 탭으로 나뉘었습니다(개선 시안 DH). 관계 탭에서 지도로 갑니다.
+  await tab('관계');
+  await click('지도에서 보기');
   await until("location.hash.includes('/ontology?path=navigation-a.md')");
   await until(visibleIncludes('Alpha'));
   await go('/settings');
@@ -411,7 +421,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     'document A/B browser back restores the exact draft; editor label ids stay unique',
   );
   await click('취소');
-  await click('원본 보기');
+  await tab('원본');
   await until(visibleIncludes('이전 판본 원본 내용'));
   assert.ok(
     await js(`(() => {

@@ -1,10 +1,34 @@
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
+import { SourceDetail } from '@renderer/features/browse-document-library';
 import { ManageDocumentContent } from '@renderer/features/manage-document-content';
+import { sourceAnalysisStarter } from '../documents/sourceAnalysisStarter';
+import { DocumentRegistrationTab } from './DocumentRegistrationTab';
 import {
   RegistrationReadingDocument,
   registrationReadingReference,
 } from './RegistrationReadingDocument';
+
+/** 문서 상세의 ‘원본’ 탭입니다. 원본 상세를 머리줄 단추 없이 그대로 넣습니다. */
+function renderSource(
+  sourceId: string,
+  version: string,
+  onVersionChange: (version: string) => void,
+): ReactNode {
+  return (
+    <SourceDetail
+      key={`${sourceId}:${version}`}
+      sourceId={sourceId}
+      version={version}
+      analysisStarter={sourceAnalysisStarter}
+      embedded={{ onVersionChange }}
+    />
+  );
+}
+
+function renderProgress(document: string, sourceId: string | null): ReactNode {
+  return <DocumentRegistrationTab document={document} sourceId={sourceId} />;
+}
 
 /** 신규 상세 경로의 문서 참조를 읽고 기능에 전달합니다. 인증 선택은 기존 앱 연결을 따릅니다. */
 export function DocumentDetailPage(): JSX.Element {
@@ -20,5 +44,12 @@ export function DocumentDetailPage(): JSX.Element {
         progress={progress}
       />
     );
-  return <ManageDocumentContent key={path} path={path} />;
+  return (
+    <ManageDocumentContent
+      key={path}
+      path={path}
+      renderSource={renderSource}
+      renderProgress={renderProgress}
+    />
+  );
 }
