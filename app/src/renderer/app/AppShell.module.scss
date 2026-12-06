@@ -124,17 +124,16 @@
     box-shadow: inset 2px 0 var(--wiki-color-action-primary);
   }
 }
-.settingsLink.updateButton {
+// 도움말처럼 링크 모양으로 놓는 메뉴 단추입니다.
+.settingsLink.menuButton {
   width: 100%;
   border: 0;
   background: transparent;
   font-family: inherit;
   text-align: left;
   cursor: pointer;
-  color: var(--wiki-color-action-primary);
-  &:disabled {
-    cursor: progress;
-    opacity: 0.6;
+  & > :last-child {
+    margin-left: auto;
   }
 }
 .sidebarBottom {
@@ -207,6 +206,19 @@
     background: var(--wiki-color-surface-hover);
     color: var(--wiki-color-text-primary);
   }
+  // 다른 화면에서 건너왔으면 출발 화면 이름을 함께 보입니다.
+  &[data-labelled='true'] {
+    gap: var(--wiki-space-4);
+    width: auto;
+    padding: 0 var(--wiki-space-8);
+    font: inherit;
+  }
+}
+.backSeparator {
+  flex-shrink: 0;
+  width: 1px;
+  height: 16px;
+  background: var(--wiki-color-border-default);
 }
 .breadcrumb {
   min-width: 0;
@@ -336,6 +348,9 @@
   white-space: nowrap;
 }
 .sessionStatus {
+  display: flex;
+  align-items: center;
+  gap: var(--wiki-space-8);
   margin-left: auto;
   min-width: 0;
 }

@@ -107,6 +107,7 @@ export { PermissionNotice } from './PermissionNotice';
 export {
   Popover,
   PopoverAnchor,
+  PopoverClose,
   PopoverContent,
   PopoverTrigger,
 } from './Popover';

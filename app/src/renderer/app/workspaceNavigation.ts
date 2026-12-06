@@ -178,11 +178,11 @@ export function workspaceBreadcrumb(
         },
       ];
     case '/notifications':
-      return [{ label: '알림' }];
+      return [{ label: '할 일' }];
     case '/ontology':
       return [{ label: '온톨로지' }];
     case '/review':
-      return [{ label: '검토함' }];
+      return [{ label: '할 일' }];
     case '/chat':
       return [{ label: 'AI 채팅' }];
     case '/sessions':

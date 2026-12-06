@@ -5,6 +5,7 @@ import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { userGuideAssets } from '../config/userGuideAssets.ts';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -48,7 +49,7 @@ try {
     configFile: false,
     root: join(appRoot, 'src/web-test'),
     resolve: { alias: aliases },
-    plugins: [react(), userGuideAssets()],
+    plugins: [react(), tailwindcss(), userGuideAssets()],
     build: {
       outDir: join(temporary, 'browser'),
       emptyOutDir: false,

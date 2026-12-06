@@ -306,12 +306,15 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     ),
     false,
   );
-  await js('document.querySelector(\'aside a[aria-label="휴지통"]\').click()');
+  // 휴지통은 '문서' 메뉴 아래 구간 탭으로 엽니다(개선 시안 앱 틀).
+  await js(
+    'document.querySelector(\'nav[aria-label="구간"] a[href="#/documents/trash"]\').click()',
+  );
   await until("location.hash === '#/documents/trash'");
   await until(visibleIncludes('휴지통이 비어 있습니다.'));
   assert.equal(
     await js(
-      'document.querySelector(\'aside a[aria-label="휴지통"]\')?.getAttribute("aria-current")',
+      'document.querySelector(\'nav[aria-label="구간"] a[href="#/documents/trash"]\')?.getAttribute("aria-current")',
     ),
     'page',
   );
@@ -319,7 +322,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     await js(
       'document.querySelector(\'aside a[aria-label="문서"]\')?.getAttribute("aria-current")',
     ),
-    null,
+    'page',
   );
   assert.equal(
     await js(
