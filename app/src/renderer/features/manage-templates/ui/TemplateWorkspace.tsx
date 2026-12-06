@@ -28,6 +28,8 @@ import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { SkeletonList, SkeletonText } from '@renderer/shared/ui/Skeleton';
 import { TemplateList } from './TemplateList';
 import { TemplateEditor } from './TemplateEditor';
+import { templateBlanks } from '../model/templateBlanks';
+import type { TemplateBlank } from '../model/templateBlanks';
 import styles from './TemplateWorkspace.module.scss';
 
 export type TemplateLocation = {
@@ -222,6 +224,7 @@ function TemplateReader({
   onArchived,
 }: TemplateReaderProps): JSX.Element {
   const { template, generation } = detail;
+  const blanks = templateBlanks(generation, template.instructions);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -406,6 +409,37 @@ function TemplateReader({
             : '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
         </p>
       </article>
+      {blanks.length > 0 && (
+        <section className={styles.blanks} aria-label="양식 빈칸">
+          <h2>
+            빈칸 {blanks.length}
+            <small>Word 양식의 [ ] 자리</small>
+          </h2>
+          <ul>
+            {blanks.map((blank: TemplateBlank): JSX.Element => (
+              <li
+                key={blank.name}
+                data-explained={blank.explained ? 'true' : 'false'}
+              >
+                <code>[{blank.name}]</code>
+                <span>
+                  {blank.explained
+                    ? '지침에 채우는 법이 있습니다'
+                    : '채우는 법이 지침에 없습니다'}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {blanks.some((blank: TemplateBlank): boolean => !blank.explained) &&
+            canWrite &&
+            !template.archived && (
+              <p className={styles.blankHint}>
+                편집에서 지침에 빈칸 이름과 채우는 법을 적으면 AI가 그 기준으로
+                채웁니다.
+              </p>
+            )}
+        </section>
+      )}
     </section>
   );
 }

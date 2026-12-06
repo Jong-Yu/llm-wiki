@@ -276,3 +276,50 @@
     }
   }
 }
+
+// 양식의 [ ] 빈칸 목록(시안 TP-07). 채우는 법이 지침에 없는 빈칸은 노랗게 둡니다.
+.blanks {
+  display: grid;
+  gap: 8px;
+  h2 {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin: 0;
+    font-size: 15px;
+    small {
+      color: var(--wiki-color-text-secondary);
+      font-size: 12px;
+      font-weight: 400;
+    }
+  }
+  ul {
+    display: grid;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid var(--wiki-color-border-default);
+    border-radius: 6px;
+  }
+  li[data-explained='false'] {
+    border-color: var(--wiki-color-status-warning);
+    background-color: var(--wiki-color-status-warning-surface);
+  }
+  li span {
+    color: var(--wiki-color-text-secondary);
+    font-size: 12px;
+  }
+}
+.blankHint {
+  margin: 0;
+  color: var(--wiki-color-text-secondary);
+  font-size: 12px;
+}
