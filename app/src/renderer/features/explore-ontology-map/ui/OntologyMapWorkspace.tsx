@@ -11,6 +11,7 @@ import {
 import type { ChangeEvent, JSX } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Button } from '@renderer/shared/ui/Button';
+import { toast } from '@renderer/shared/ui/kit';
 import { EmptyState } from '@renderer/shared/ui/PageNotice';
 import { Tabs } from '@renderer/shared/ui/Tabs';
 import type {
@@ -323,6 +324,20 @@ export function OntologyMapWorkspace(): JSX.Element {
         saved: receipt.eventId,
       },
       true,
+    );
+    // 저장이 확인된 뒤에만 짧은 알림을 띄웁니다(시안 OD-05). 관계선 색은 다시 읽은 지도에 반영됩니다.
+    toast.success(
+      draft.kind === 'relation-new'
+        ? '새 관계를 저장했습니다'
+        : draft.kind === 'edit'
+          ? '근거 정정을 저장했습니다'
+          : '판단을 저장했습니다',
+      draft.kind === 'relation-new'
+        ? undefined
+        : {
+            description:
+              draft.basis.assertion.description ?? draft.basis.assertion.label,
+          },
     );
   }
   useEffect((): (() => void) => {

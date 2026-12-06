@@ -73,7 +73,7 @@ async function selectDocument(kind: string, name: string): Promise<void> {
   await js(
     `(() => { const back=[...${active}.querySelectorAll('button')].find(b=>b.textContent.trim()==='목록으로' && b.getBoundingClientRect().width>0); back?.click(); })()`,
   );
-  const row = `[...${active}.querySelectorAll('[data-review-kind=${JSON.stringify(kind)}]')].find(row=>row.closest('section')?.querySelector('h2')?.textContent.trim()===${JSON.stringify(name)})`;
+  const row = `[...${active}.querySelectorAll('[data-review-kind=${JSON.stringify(kind)}]')].find(row=>row.querySelector('[data-review-document]')?.textContent.trim()===${JSON.stringify(name)})`;
   await until(`${row}?.getBoundingClientRect().width>0`);
   await js(
     `(() => { const button=${row}.querySelector('[data-review-select]'); button.focus(); button.click(); })()`,
@@ -119,7 +119,7 @@ async function run(): Promise<void> {
     await until('!!document.querySelector(\'a[href="#/review"]\')');
     await js('document.querySelector(\'a[href="#/review"]\').click()');
     await until(
-      "[...document.querySelectorAll('[data-workspace-route][data-active=true] h2')].some(e=>e.textContent.trim()==='review') && [...document.querySelectorAll('[data-workspace-route][data-active=true] h2')].some(e=>e.textContent.trim()==='past')",
+      "[...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='review') && [...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='past')",
     );
     assert.equal(
       await js(
@@ -178,7 +178,7 @@ async function run(): Promise<void> {
       'document.querySelector(\'nav[aria-label="기본 메뉴"] a[href="#/review"]\').click()',
     );
     await until(
-      "[...document.querySelectorAll('[data-workspace-route][data-active=true] h2')].some(e=>e.textContent.trim()==='review')",
+      "[...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='review')",
     );
     // 다시 열면 목록을 새로 읽으므로 이전 선택 상세는 갱신이 끝나기 전 잠시 남을 수 있고 끝나면 사라져야 합니다.
     await until(

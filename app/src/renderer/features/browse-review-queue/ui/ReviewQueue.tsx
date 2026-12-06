@@ -3,6 +3,8 @@ import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, MouseEvent, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
 import {
+  ArrowRightIcon,
+  CheckIcon,
   FileTextIcon,
   GitBranchIcon,
   ListChecksIcon,
@@ -80,7 +82,18 @@ type ReviewQueueResultsProps = {
   initialSelectedKey: string | null;
   renderWorkbench?: RenderReviewWorkbench;
   /** 판단을 저장한 뒤 다음에 열 항목의 key와 함께 목록을 다시 읽게 합니다. */
-  onDecided: (nextKey: string | null) => void;
+  onDecided: (
+    nextKey: string | null,
+    finished: FinishedDocument | null,
+  ) => void;
+  /** 직전 판단으로 한 문서의 관계 판단이 끝났을 때 보일 안내입니다. */
+  initialFinished: FinishedDocument | null;
+};
+/** 한 문서의 관계 판단을 다 끝냈을 때 다음 문서를 권합니다(시안 OD-07). */
+type FinishedDocument = {
+  document: string;
+  nextKey: string | null;
+  nextDocument: string | null;
 };
 type ReviewStateProps = { item: ReviewQueueItem };
 /** 항목을 판단하는 화면은 업무 feature가 채우고, 없으면 기본 상세를 보여 줍니다. */
@@ -172,7 +185,7 @@ function ReviewQueueEntry({
           {item.title}
         </span>
         {item.document && (
-          <span className={styles.rowDocument}>
+          <span className={styles.rowDocument} data-review-document="">
             {documentDisplayName(item.document)}
           </span>
         )}
@@ -278,7 +291,11 @@ function ReviewQueueResults({
   initialSelectedKey,
   renderWorkbench,
   onDecided,
+  initialFinished,
 }: ReviewQueueResultsProps): JSX.Element {
+  const [finished, setFinished] = useState<FinishedDocument | null>(
+    initialFinished,
+  );
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const listPane = useRef<HTMLElement>(null);
@@ -347,6 +364,7 @@ function ReviewQueueResults({
 
   /** 선택 행 참조는 목록으로 돌아갈 때만 사용하고 서버 참조와 분리합니다. */
   function select(key: string, button: HTMLButtonElement): void {
+    setFinished(null);
     selectedButton.current = button;
     pendingFocus.current = 'detail';
     setSelectedKey(key);
@@ -363,9 +381,90 @@ function ReviewQueueResults({
         const index = items.findIndex(
           (entry: ReviewQueueItem): boolean => entry.key === item.key,
         );
-        onDecided(items[index + 1]?.key ?? items[index - 1]?.key ?? null);
+        const document = item.document;
+        const left = items.some(
+          (entry: ReviewQueueItem): boolean =>
+            entry.key !== item.key &&
+            entry.document === document &&
+            todoKind(entry.kind) === 'relation',
+        );
+        if (document && !left) {
+          const next =
+            items.find(
+              (entry: ReviewQueueItem): boolean =>
+                entry.document !== null &&
+                entry.document !== document &&
+                todoKind(entry.kind) === 'relation',
+            ) ?? null;
+          onDecided(null, {
+            document,
+            nextKey: next?.key ?? null,
+            nextDocument: next?.document ?? null,
+          });
+          return;
+        }
+        onDecided(items[index + 1]?.key ?? items[index - 1]?.key ?? null, null);
       }) ?? null)
     : null;
+  const nextCount = finished?.nextDocument
+    ? items.filter(
+        (entry: ReviewQueueItem): boolean =>
+          entry.document === finished.nextDocument &&
+          todoKind(entry.kind) === 'relation',
+      ).length
+    : 0;
+  const doneCard =
+    finished && !item ? (
+      <div className={styles.done} data-review-done="">
+        <div className={styles.doneHead}>
+          <span className={styles.doneMark} aria-hidden="true">
+            <CheckIcon />
+          </span>
+          <div>
+            <h2 tabIndex={-1}>이 문서의 관계를 모두 판단했습니다</h2>
+            <p>{documentDisplayName(finished.document)}</p>
+          </div>
+        </div>
+        {finished.nextKey && finished.nextDocument ? (
+          <button
+            type="button"
+            className={styles.nextDocument}
+            onClick={(): void => {
+              const key = finished.nextKey;
+              setFinished(null);
+              pendingFocus.current = 'detail';
+              setSelectedKey(key);
+            }}
+          >
+            <span>
+              <small>다음으로 판단할 문서</small>
+              <strong>{documentDisplayName(finished.nextDocument)}</strong>
+              <small>판단 대기 {nextCount}</small>
+            </span>
+            <span className={styles.nextAction}>
+              이어서 판단
+              <ArrowRightIcon aria-hidden="true" />
+            </span>
+          </button>
+        ) : (
+          <p>판단할 관계가 남은 다른 문서가 없습니다.</p>
+        )}
+        <div className={styles.doneLinks}>
+          <Link
+            to={`/ontology?path=${encodeURIComponent(finished.document)}&document=${encodeURIComponent(finished.document)}`}
+          >
+            판단 결과를 지도에서 보기
+          </Link>
+          <Button
+            variant="secondary"
+            size="small"
+            onClick={(): void => setFinished(null)}
+          >
+            할 일 전체 ({items.length})
+          </Button>
+        </div>
+      </div>
+    ) : null;
   return (
     <div
       ref={root}
@@ -382,6 +481,7 @@ function ReviewQueueResults({
       >
         {toolbar}
         {notices}
+        {!wide && doneCard}
         {items.length === 0 && !busy && (
           <p className={styles.listEmpty}>
             {filtered
@@ -464,6 +564,8 @@ function ReviewQueueResults({
             headingRef={detailHeading}
             onClose={close}
           />
+        ) : wide && doneCard ? (
+          doneCard
         ) : (
           <div className={styles.empty}>
             <Icon name="clipboard-check" size={24} />
@@ -503,6 +605,7 @@ export function ReviewQueue({
   const [advance, setAdvance] = useState<{
     filter: ReviewFilter;
     key: string | null;
+    finished: FinishedDocument | null;
   } | null>(null);
   const queuePanel = useRef<HTMLDivElement>(null);
   const refocusFilter = useRef(false);
@@ -813,8 +916,14 @@ export function ReviewQueue({
                 advance?.filter === filter ? advance.key : null
               }
               renderWorkbench={renderWorkbench}
-              onDecided={(nextKey: string | null): void => {
-                setAdvance({ filter, key: nextKey });
+              initialFinished={
+                advance?.filter === filter ? advance.finished : null
+              }
+              onDecided={(
+                nextKey: string | null,
+                finished: FinishedDocument | null,
+              ): void => {
+                setAdvance({ filter, key: nextKey, finished });
                 model.reload();
               }}
             />

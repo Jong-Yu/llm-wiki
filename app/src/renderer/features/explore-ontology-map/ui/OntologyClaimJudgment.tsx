@@ -1,10 +1,11 @@
-import { useId, useState } from 'react';
+import { useId, useRef, useState } from 'react';
 import type { JSX, SubmitEvent } from 'react';
 import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { toast } from '@renderer/shared/ui/kit';
 import type { IconName } from '@renderer/shared/ui/Icon';
 import { valueObject } from '../model/buildOntologyGraph';
 import { ontologyEndpointLabel } from '../model/ontologyLabels';
@@ -57,7 +58,19 @@ export function OntologyClaimJudgment({
   });
   const [chosen, setChosen] = useState<Judgment | null>(null);
   const [inputError, setInputError] = useState<string | null>(null);
-  const model = useOntologyDecision(basis, onDecided, onInvalidate);
+  /** 저장 알림에 쓸 ‘주체 → 관계 → 대상 · 판단’입니다. 보낼 때 정합니다. */
+  const savedSummary = useRef('');
+  const model = useOntologyDecision(
+    basis,
+    (receipt: CorrectionReceipt): void => {
+      // 저장이 확인되면 무엇을 어떻게 판단했는지 짧은 알림으로 보입니다(시안 OD-05).
+      toast.success('판단을 저장했습니다', {
+        description: savedSummary.current,
+      });
+      onDecided(receipt);
+    },
+    onInvalidate,
+  );
   const claim = basis.assertion.claim;
   const knowledge = basis.assertion.knowledge;
   const permissions = basis.scope.permissions;
@@ -111,6 +124,14 @@ export function OntologyClaimJudgment({
       }
     }
     setInputError(null);
+    savedSummary.current = [
+      [subject, predicate, object].filter(Boolean).join(' → '),
+      judgments.find(
+        (item: { action: Judgment }): boolean => item.action === chosen,
+      )?.label,
+    ]
+      .filter(Boolean)
+      .join(' · ');
     await model.submit({
       connectionId: basis.scope.connectionId,
       operation: 'review',
