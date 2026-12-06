@@ -3,7 +3,6 @@ import type { JSX } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
 import type { Location } from 'react-router';
 import { DocumentLibraryPage } from '@renderer/pages/documents/DocumentLibraryPage';
-import { DocumentTrashPage } from '@renderer/pages/documents/DocumentTrashPage';
 import { RegisterDocumentPage } from '@renderer/pages/register/RegisterDocumentPage';
 import { DocumentDetailPage } from '@renderer/pages/document/DocumentDetailPage';
 import { OntologyMapPage } from '@renderer/pages/ontology/OntologyMapPage';
@@ -69,7 +68,11 @@ function renderWorkspaceRoutes(location: Location): JSX.Element {
       <Route path="/" element={<Navigate to="/documents" replace />} />
       <Route path="/renewal/*" element={<LegacyRouteRedirect />} />
       <Route path="/documents" element={<DocumentLibraryPage />} />
-      <Route path="/documents/trash" element={<DocumentTrashPage />} />
+      {/* 휴지통은 문서 목록의 탭이 되었습니다. 예전 주소는 그 탭으로 넘깁니다. */}
+      <Route
+        path="/documents/trash"
+        element={<Navigate to="/documents?tab=trash" replace />}
+      />
       <Route path="/register" element={<RegisterDocumentPage />} />
       <Route path="/templates" element={<TemplatesPage />} />
       <Route path="/document" element={<DocumentDetailPage />} />

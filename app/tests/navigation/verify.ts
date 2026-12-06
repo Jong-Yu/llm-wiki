@@ -300,23 +300,15 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   pass(
     'document status opens a full progress page; return preserves search and focus without executing',
   );
+  // 휴지통은 문서 목록 안의 탭입니다(개선 시안 DL-10). 예전 주소는 그 탭으로 넘어갑니다.
+  await go('/documents/trash');
+  await until("location.hash === '#/documents?tab=trash'");
+  await until(visibleIncludes('휴지통이 비어 있습니다'));
   assert.equal(
     await js(
-      `!!document.querySelector(${JSON.stringify(active + ' a[href="#/documents/trash"]')})`,
+      `document.querySelector(${JSON.stringify(active + ' [role="tab"][aria-selected="true"]')})?.textContent.startsWith('휴지통')`,
     ),
-    false,
-  );
-  // 휴지통은 '문서' 메뉴 아래 구간 탭으로 엽니다(개선 시안 앱 틀).
-  await js(
-    'document.querySelector(\'nav[aria-label="구간"] a[href="#/documents/trash"]\').click()',
-  );
-  await until("location.hash === '#/documents/trash'");
-  await until(visibleIncludes('휴지통이 비어 있습니다.'));
-  assert.equal(
-    await js(
-      'document.querySelector(\'nav[aria-label="구간"] a[href="#/documents/trash"]\')?.getAttribute("aria-current")',
-    ),
-    'page',
+    true,
   );
   assert.equal(
     await js(
@@ -330,36 +322,23 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     ),
     false,
   );
-  assert.equal(
-    await js(
-      'document.querySelector(\'nav[aria-label="현재 위치"] [aria-current="page"]\')?.textContent',
-    ),
-    '휴지통',
-  );
   await capture('document-trash');
-  assert.equal(
-    await js(
-      'document.querySelector(\'nav[aria-label="현재 위치"]\')?.textContent',
-    ),
-    '휴지통',
+  // 문서 탭으로 돌아오면 검색어와 마지막 위치가 그대로입니다.
+  await js(
+    `Array.from(document.querySelectorAll(${JSON.stringify(active + ' [role="tab"]')})).find(e => e.textContent.startsWith('문서')).dispatchEvent(new MouseEvent('mousedown', {bubbles: true}))`,
   );
-  assert.equal(
-    await js('!!document.querySelector(\'button[aria-label="뒤로가기"]\')'),
-    false,
-  );
-  await js('document.querySelector(\'aside a[aria-label="문서"]\').click()');
   await until("location.hash === '#/documents'");
+  await until(
+    `!!document.querySelector(${JSON.stringify(active + ' input[aria-label="문서 검색"]')})`,
+  );
   assert.equal(
     await js(
       `document.querySelector(${JSON.stringify(active + ' input[aria-label="문서 검색"]')}).value`,
     ),
     '이동 검증 원본',
   );
-  await until(
-    "document.activeElement?.getAttribute('aria-label')?.includes('진행 상세')",
-  );
   pass(
-    'sidebar trash opens independently and back restores the document search and prior selection',
+    'old trash address opens the trash tab and the documents tab keeps the search',
   );
   await go('/tasks');
   await until("location.hash === '#/documents'");

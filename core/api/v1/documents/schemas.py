@@ -2,7 +2,7 @@
 # cursor는 다음 목록 페이지를 이어 읽는 표식이고 revision은 읽은 내용의 버전 지문이다.
 
 from typing import Literal
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_serializer
 from core.api.schemas import Access, Model, PaginationQuery
 
 
@@ -18,6 +18,8 @@ class ContentQuery(Model):
 class CatalogueQuery(ListQuery):
     """원본 최신 판본의 실제 Wiki 결과 묶기는 새 문서 목록에서만 선택한다."""
     group_sources: bool = Field(False, strict=False)
+    # 행별 관계 추출 상태를 함께 받는다. 옛 앱의 엄격한 응답 검사를 깨지 않도록 요청할 때만 넣는다.
+    include_status: bool = Field(False, strict=False)
 
 
 class TrashQuery(Model):
@@ -73,10 +75,20 @@ class DocumentItem(Model):
     document: str
     revision: str
     source_status: Literal["unlinked", "linked"]
+    # 관계 추출 상태(그래프 머리 값 기준). 목록이 문서마다 따로 묻지 않게 함께 준다.
+    graph_status: Literal["ready", "stale", "missing", "unknown"] | None = None
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
     document_id: str | None = None
     body_revision: str | None = None
     authorship: dict[str, JsonValue] = Field(default_factory=lambda: {"status": "unknown", "created": None, "updated": None})
+
+    @model_serializer(mode="wrap")
+    def _omit_unrequested_status(self, handler):
+        # 요청하지 않은 목록에는 이 칸을 넣지 않는다(HTTP·MCP 응답을 같게 유지).
+        value = handler(self)
+        if value.get("graph_status") is None:
+            value.pop("graph_status", None)
+        return value
 
 
 class RegisteredSourceItem(Model):

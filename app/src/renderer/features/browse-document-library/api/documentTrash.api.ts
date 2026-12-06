@@ -10,7 +10,12 @@ export type TrashScope = WorkspaceRequest['expectedScope'] & {
 };
 
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
-const common = { title: z.string(), deleted_at: z.string() };
+// purge_at: 영구 삭제 예정 시각(D-175). 옛 서버는 주지 않습니다.
+const common = {
+  title: z.string(),
+  deleted_at: z.string(),
+  purge_at: z.string().optional(),
+};
 const wikiItem = z.object({
   ...common,
   kind: z.literal('wiki'),

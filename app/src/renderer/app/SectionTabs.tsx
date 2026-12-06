@@ -7,16 +7,12 @@ type Section = { path: string; label: string };
 
 /**
  * 한 메뉴 아래 모인 기존 화면을 머리줄에서 오가는 구간 탭입니다.
- * 새 할 일 화면(작업 1)·문서 목록 탭(작업 3)이 생기면 그 화면 안의 탭으로 옮기고 이 부품을 지웁니다.
+ * 새 할 일 화면(작업 1)이 생기면 그 화면 안의 탭으로 옮기고 이 부품을 지웁니다.
  */
 const groups: readonly (readonly Section[])[] = [
   [
     { path: '/review', label: '처리할 일' },
     { path: '/notifications', label: '소식' },
-  ],
-  [
-    { path: '/documents', label: '문서' },
-    { path: '/documents/trash', label: '휴지통' },
   ],
 ];
 

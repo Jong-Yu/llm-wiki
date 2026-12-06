@@ -11,10 +11,19 @@ import {
   readDocumentTrash,
 } from '../api/documentTrash.api';
 import type {
+  TrashItem,
   TrashPage,
   TrashScope,
   TrashTarget,
 } from '../api/documentTrash.api';
+
+/** 여러 항목 복원의 결과입니다. 실패한 항목은 휴지통에 그대로 남습니다. */
+export type RestoreOutcome = {
+  restored: number;
+  failed: number;
+  warnings: number;
+  message: string;
+};
 
 export type DocumentTrashModel = {
   page: TrashPage | null;
@@ -26,6 +35,10 @@ export type DocumentTrashModel = {
   choose: (target: TrashTarget, restore?: boolean) => void;
   cancel: () => void;
   confirm: () => Promise<void>;
+  /** 고른 항목을 하나씩 같은 기준 판본으로 복원합니다(되돌릴 수 있는 일이라 확인 없이). */
+  restoreMany: (
+    targets: readonly TrashItem[],
+  ) => Promise<RestoreOutcome | null>;
   refresh: () => void;
 };
 
@@ -124,6 +137,61 @@ export function useDocumentTrash(
         );
     }
   }
+  /** 각 항목을 따로 요청하므로 하나가 실패해도 나머지는 복원합니다. 자동 재시도는 하지 않습니다. */
+  async function restoreMany(
+    targets: readonly TrashItem[],
+  ): Promise<RestoreOutcome | null> {
+    if (!scope || running.current === scopeKey || targets.length === 0)
+      return null;
+    running.current = scopeKey;
+    setBusyScope(scopeKey);
+    setFeedback(null);
+    const startedScope = scopeKey;
+    const outcome: RestoreOutcome = {
+      restored: 0,
+      failed: 0,
+      warnings: 0,
+      message: '',
+    };
+    try {
+      for (const target of targets) {
+        if (!mounted.current || current.current !== startedScope) return null;
+        try {
+          outcome.warnings += await changeDocumentTrash(scope, target, true);
+          outcome.restored += 1;
+        } catch (error) {
+          if (
+            error instanceof ReadQueryError &&
+            invalidatesReadScope(error.failure)
+          ) {
+            cache.deny(error.failure);
+            return null;
+          }
+          outcome.failed += 1;
+          const code =
+            error instanceof ReadQueryError ? error.failure.code : '';
+          outcome.message =
+            code === 'conflict'
+              ? '다른 변경이 있어 일부를 복원하지 못했습니다. 휴지통을 새로 고친 뒤 다시 골라 주세요.'
+              : error instanceof Error
+                ? error.message
+                : '일부를 복원하지 못했습니다.';
+        }
+      }
+      return outcome;
+    } finally {
+      if (outcome.restored > 0) {
+        cache.invalidate();
+        onChanged?.();
+        if (showItems) void query.refetch();
+      }
+      if (running.current === startedScope) running.current = null;
+      if (mounted.current)
+        setBusyScope((value: string | null): string | null =>
+          value === startedScope ? null : value,
+        );
+    }
+  }
   return {
     page: snapshot.failure ? null : (query.data ?? null),
     loading: query.isFetching,
@@ -144,6 +212,7 @@ export function useDocumentTrash(
       if (running.current !== scopeKey) setPending(null);
     },
     confirm,
+    restoreMany,
     refresh: (): void => {
       if (snapshot.failure) cache.clear();
       else void query.refetch();

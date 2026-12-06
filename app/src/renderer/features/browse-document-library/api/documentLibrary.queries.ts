@@ -220,6 +220,17 @@ async function enrichRow(
           : null,
     };
   }
+  // 서버가 목록과 함께 준 상태가 있으면 문서마다 따로 묻지 않습니다.
+  if (item.graphStatus)
+    return item.graphStatus === 'unknown'
+      ? unknownRow(item, snippet, '이 문서의 추출 상태를 확인할 수 없습니다.')
+      : {
+          item,
+          snippet,
+          extraction: item.graphStatus,
+          extractionMessage: null,
+          relationCount: null,
+        };
   try {
     const result = await knowledgeGateway.read({
       connectionId: scope.connectionId,
@@ -392,6 +403,7 @@ export async function queryDocumentLibrary(
         cursor: request.cursor,
         limit: 20,
         groupSources: true,
+        includeStatus: true,
       });
       if (!response.ok)
         return {

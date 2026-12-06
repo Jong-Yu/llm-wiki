@@ -1,9 +1,16 @@
-"""현재 문서만 휴지통으로 옮긴다. 전체 이력과 파생 지식 기록은 그대로 둔다."""
+"""현재 문서만 휴지통으로 옮긴다. 파생 지식 기록은 그대로 둔다.
 
-from datetime import datetime, timezone
+D-175: 휴지통에서 30일이 지난 문서는 목록을 읽을 때 영구 삭제한다. 같은 이름의 현재 문서가 없으면
+그 문서의 지난 버전(_history)도 함께 지운다. 지운 사실은 `_trash/purge-log.jsonl`에 남긴다.
+"""
+
+from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+import json
 import os
 import re
+import shutil
+from uuid import uuid4
 
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes
@@ -13,6 +20,7 @@ from .metadata import parse_document
 from .store import RevisionConflictError
 
 MAX_TRASH_ITEMS = 1000
+PURGE_AFTER = timedelta(days=30)
 _HEX = re.compile(r"[0-9a-f]{64}")
 
 
@@ -27,6 +35,17 @@ def directory(store, document):
 
 def is_trashed(store, document):
     return (directory(store, document) / "content.md").exists()
+
+
+def is_deleted(store, document):
+    """휴지통에 있거나, 영구 삭제된 뒤 같은 이름의 문서가 새로 생기지 않았다.
+
+    남아 있는 판단·관계는 보존하되 일반 발견에서 빼는 기준이다. 새 저장을 막는 기준은 is_trashed다.
+    """
+    location = directory(store, document)
+    if (location / "content.md").exists():
+        return True
+    return (location / "purged.json").exists() and not store._document_path(store.wiki_dir, document).exists()
 
 
 def write_record(store, path, value, failures):
@@ -120,11 +139,92 @@ def restore(store, document, expected_revision, *, before_commit=None):
     return {**record, "state": "restored", "cleanup_failures": []}
 
 
+def purge_at(deleted_at):
+    """휴지통에 넣은 시각으로 영구 삭제 예정 시각을 계산한다."""
+    return (datetime.fromisoformat(deleted_at) + PURGE_AFTER).isoformat()
+
+
+def remove_tree(store, path, pending_name="_purging"):
+    """자료 루트 안의 실제 폴더만 다른 이름으로 떼어 낸 뒤 지운다. 중간에 멈추면 다음 정리가 잇는다."""
+    store._check_path(path)
+    if not path.exists():
+        return
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError("Purge target is not a directory")
+    pending = store.data_dir / "_trash" / pending_name
+    store._mkdir(pending)
+    detached = pending / uuid4().hex
+    os.rename(path, detached)
+    shutil.rmtree(detached)
+
+
+def finish_pending(store, pending_name="_purging"):
+    """이전 정리가 떼어 내고 못 지운 폴더를 마저 지운다. 잠금마다 다른 대기 폴더를 쓴다."""
+    pending = store.data_dir / "_trash" / pending_name
+    store._check_path(pending)
+    if not pending.exists():
+        return
+    with os.scandir(pending) as entries:
+        for entry in entries:
+            if not entry.is_symlink() and entry.is_dir() and re.fullmatch(r"[0-9a-f]{32}", entry.name):
+                shutil.rmtree(pending / entry.name)
+
+
+def log_purge(store, value, name="purge-log.jsonl"):
+    """영구 삭제한 대상의 이름·시각만 한 줄씩 남긴다(본문은 남기지 않는다)."""
+    path = store.data_dir / "_trash" / name
+    store._check_path(path)
+    store._mkdir(path.parent)
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(value, ensure_ascii=False, sort_keys=True) + "\n")
+
+
+def purge_expired(store, now=None):
+    """30일이 지난 휴지통 문서를 지운다. 호출자는 쓰기 잠금을 가지고 있어야 한다."""
+    now = now or datetime.now(timezone.utc)
+    root = store.data_dir / "_trash" / "documents"
+    purged, failed = [], []
+    store._check_path(root)
+    finish_pending(store)
+    if not root.exists():
+        return {"purged": purged, "failed": failed}
+    with os.scandir(root) as entries:
+        names = [entry.name for entry in entries if _HEX.fullmatch(entry.name) and not entry.is_symlink()]
+    for name in names:
+        location = root / name
+        try:
+            if not (location / "content.md").exists():
+                continue
+            record, _ = _record(store, location)
+            if datetime.fromisoformat(record["deleted_at"]) + PURGE_AFTER > now:
+                continue
+            document = record["document"]
+            live = store._document_path(store.wiki_dir, document).exists()
+            before_change(store, "wiki", "wiki/" + document)
+            remove_tree(store, location)
+            # 같은 이름으로 다시 만든 문서가 있으면 그 문서의 지난 버전이므로 남긴다.
+            history = store._document_path(store.history_dir, document)
+            history_removed = not live and history.exists()
+            if history_removed:
+                remove_tree(store, history)
+            # 남은 판단·관계가 '원문 유실'로 다시 보이지 않도록 이름만 남긴 표식을 둔다.
+            write_record(store, location / "purged.json", {"document": document,
+                "purged_at": now.isoformat()}, [])
+            log_purge(store, {"kind": "wiki", "document": document, "title": record["title"],
+                "deleted_at": record["deleted_at"], "purged_at": now.isoformat(),
+                "history_removed": history_removed})
+            purged.append(document)
+        except (OSError, ValueError, TypeError) as error:
+            failed.append({"code": "purge_failed", "detail": type(error).__name__})
+    return {"purged": purged, "failed": failed}
+
+
 def list_trash(store):
     """삭제된 현재 파일만 읽는다. 실패한 이동의 준비 메타정보는 삭제로 표시하지 않는다."""
     root = store.data_dir / "_trash" / "documents"
     items, skipped, scanned, truncated = [], [], 0, False
     with store._write_lock():
+        purge = purge_expired(store)
         store._check_path(root)
         if root.exists():
             with os.scandir(root) as entries:
@@ -141,9 +241,10 @@ def list_trash(store):
                         if not (location / "content.md").exists():
                             continue
                         record, _ = _record(store, location)
-                        items.append(record)
+                        items.append({**record, "purge_at": purge_at(record["deleted_at"])})
                     except (OSError, ValueError):
                         skipped.append({"code": "unreadable_trash_entry"})
     items.sort(key=lambda item: (item["deleted_at"], item["document"]), reverse=True)
     return {"items": items, "complete": not (truncated or skipped), "truncated": truncated,
-            "skipped": skipped, "scanned": scanned, "next_cursor": None}
+            "skipped": skipped, "scanned": scanned, "next_cursor": None,
+            "purged": len(purge["purged"]), "purge_failures": purge["failed"]}

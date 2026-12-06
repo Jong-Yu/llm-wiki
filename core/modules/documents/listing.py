@@ -228,7 +228,8 @@ def _indexed_keys(store, namespace, scope, entries, *, after, limit, reverse=Fal
 
 
 def list_documents(store: WikiStore, *, tenant: str, scope_key: str,
-                   limit: int = DEFAULT_PAGE_SIZE, cursor: str | None = None) -> dict:
+                   limit: int = DEFAULT_PAGE_SIZE, cursor: str | None = None,
+                   include_status: bool = False) -> dict:
     """원문을 변경하지 않고 현재 페이지·불완전성과 새로고침 필요를 반환한다.
 
     호출자가 자료 접근 전에 tenant/read 인가를 완료해야 한다. scope_key에는
@@ -272,8 +273,13 @@ def list_documents(store: WikiStore, *, tenant: str, scope_key: str,
             except (OSError, ValueError) as error:
                 skipped.append({"document": document, "code": _error_code(error)})
                 continue
+            status = {}
+            if include_status:
+                from core.modules.ontology.status import graph_status
+                status = {"graph_status": graph_status(store, document, snapshot.revision)}
             items.append({"document": document, "revision": snapshot.revision,
-                          "source_status": "linked" if fields["metadata"].get("source") else "unlinked", **fields})
+                          "source_status": "linked" if fields["metadata"].get("source") else "unlinked",
+                          **status, **fields})
         more = offset + len(page) < len(paths)
         next_cursor = None
         if more and not truncated:

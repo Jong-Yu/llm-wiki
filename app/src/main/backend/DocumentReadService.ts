@@ -119,6 +119,7 @@ export class DocumentReadService {
     url.searchParams.set('profile', selection.profile);
     url.searchParams.set('limit', String(request.limit));
     if (request.groupSources) url.searchParams.set('group_sources', 'true');
+    if (request.includeStatus) url.searchParams.set('include_status', 'true');
     if (request.cursor !== null) url.searchParams.set('cursor', request.cursor);
     const result = await readApiJson(url.href, token, controller);
     if (

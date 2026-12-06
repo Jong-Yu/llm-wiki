@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { JSX } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DocumentTrash } from '@renderer/features/browse-document-library/ui/DocumentTrash';
+import { TrashPanel } from '@renderer/features/browse-document-library/ui/TrashPanel';
 import { useDocumentTrash } from '@renderer/features/browse-document-library/model/useDocumentTrash';
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
 import type { LibraryScope } from '@renderer/features/browse-document-library/model/documentLibrary.types';
@@ -12,6 +13,7 @@ import type {
 } from '@contracts/workspace.contract';
 import '@renderer/shared/theme/tokens.css';
 import '@renderer/shared/theme/controls.scss';
+import '@renderer/shared/theme/ui.css';
 
 declare global {
   interface Window {
@@ -105,9 +107,13 @@ function Harness(): JSX.Element {
         <button onClick={(): void => setScope(window.fixture.alternateScope)}>
           범위 변경
         </button>
+        <button onClick={model.refresh}>새로 고침</button>
       </div>
       <output data-testid="changes">{changes}</output>
-      <DocumentTrash model={model} showItems={showItems} />
+      <DocumentTrash model={model} />
+      {showItems && (
+        <TrashPanel model={model} search="" onClearSearch={(): void => {}} />
+      )}
     </main>
   );
 }

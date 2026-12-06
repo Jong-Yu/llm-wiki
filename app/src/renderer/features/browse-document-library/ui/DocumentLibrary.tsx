@@ -1,17 +1,57 @@
-import { Badge } from '@renderer/shared/ui/Badge';
-import type { BadgeTone } from '@renderer/shared/ui/Badge';
-import { Spinner } from '@renderer/shared/ui/Spinner';
-import { Button } from '@renderer/shared/ui/Button';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CircleHelpIcon,
+  EllipsisIcon,
+  FileTextIcon,
+  FileType2Icon,
+  Link2Icon,
+  LoaderCircleIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SearchIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+} from 'lucide-react';
 import { documentDisplayName } from '@renderer/domains/documents';
-import { Icon } from '@renderer/shared/ui/Icon';
-import { SearchInput } from '@renderer/shared/ui/SearchInput';
-import { SelectInput } from '@renderer/shared/ui/SelectInput';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
-import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
+import {
+  Badge,
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  EmptyState,
+  ErrorState,
+  Hint,
+  Input,
+  LoadingRows,
+  NoResults,
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  toast,
+} from '@renderer/shared/ui/kit';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ChangeEvent, SubmitEvent, MouseEvent, JSX } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   useDocumentLibrary,
@@ -26,10 +66,9 @@ import type {
   LibrarySourceItem,
   SourceAnalysisStarter,
 } from '../model/documentLibrary.types';
-import { SkeletonBar, SkeletonList } from '@renderer/shared/ui/Skeleton';
 import { useDocumentTrash } from '../model/useDocumentTrash';
 import { DocumentTrash } from './DocumentTrash';
-import styles from './DocumentLibrary.module.scss';
+import { TrashPanel } from './TrashPanel';
 
 type DocumentLibraryProps = {
   onOpenDocument: (document: string) => void;
@@ -42,29 +81,30 @@ type StateFilter = ExtractionState | 'all' | 'running' | 'attention';
 
 const statusLabels: Record<ExtractionState, string> = {
   ready: '등록 완료',
-  stale: '온톨로지 갱신 필요',
-  missing: '온톨로지 구성 필요',
+  stale: '관계 다시 추출 필요',
+  missing: '관계 추출 필요',
   unknown: '확인 불가',
 };
 type LibraryStatus = ExtractionState | SourceAnalysisView['kind'];
-const statusTones: Record<LibraryStatus, BadgeTone> = {
+type BadgeVariant = 'success' | 'warning' | 'info' | 'destructive' | 'neutral';
+const statusVariants: Record<LibraryStatus, BadgeVariant> = {
   ready: 'success',
   complete: 'success',
   stale: 'warning',
-  running: 'warning',
+  running: 'info',
   pending: 'warning',
-  unknown: 'danger',
-  attention: 'danger',
+  unknown: 'destructive',
+  attention: 'destructive',
   missing: 'neutral',
   none: 'neutral',
 };
 const filters: { value: StateFilter; label: string }[] = [
-  { value: 'all', label: '전체 문서' },
+  { value: 'all', label: '전체 상태' },
   { value: 'running', label: '진행 중' },
   { value: 'attention', label: '확인 필요' },
   { value: 'ready', label: '등록 완료' },
-  { value: 'stale', label: '관계 재추출 필요' },
-  { value: 'missing', label: '관계 미추출' },
+  { value: 'stale', label: '관계 다시 추출 필요' },
+  { value: 'missing', label: '관계 추출 필요' },
 ];
 
 const sourceAnalysisLabels: Record<SourceAnalysisView['kind'], string> = {
@@ -75,21 +115,6 @@ const sourceAnalysisLabels: Record<SourceAnalysisView['kind'], string> = {
   complete: '등록 완료',
   attention: '실패 확인 필요',
 };
-
-/** 로딩과 조회 결과가 같은 열 너비와 제목을 사용합니다. */
-function DocumentTableHeader(): JSX.Element {
-  return (
-    <thead>
-      <tr>
-        <th>문서 이름</th>
-        <th>상태</th>
-        <th className={styles.actionColumn}>
-          <span className={styles.srOnly}>행동</span>
-        </th>
-      </tr>
-    </thead>
-  );
-}
 
 /** 실제 목록·검색과 지식 상태를 조합하고 입력·실패·빈 결과를 구분합니다. */
 export function DocumentLibrary({
@@ -131,7 +156,19 @@ export function DocumentLibrary({
     onOpenDocument(path);
   }
   const ready = library.state.status === 'ready' ? library.state.result : null;
-  const trash = useDocumentTrash(ready?.scope ?? null, library.refresh);
+  // 탭 숫자를 보여 주려고 휴지통도 함께 읽습니다(읽을 때 30일 지난 항목은 서버가 정리합니다).
+  const trash = useDocumentTrash(ready?.scope ?? null, library.refresh, true);
+  const [parameters, setParameters] = useSearchParams();
+  const tab = parameters.get('tab') === 'trash' ? 'trash' : 'docs';
+  const [trashQuery, setTrashQuery] = useState('');
+  const refreshError = library.refreshError;
+  useEffect((): void => {
+    // 새로 불러오기에 실패해도 이전 목록은 그대로 두고 알림만 띄웁니다(시안 DL-08).
+    if (refreshError)
+      toast.error('목록을 새로 불러오지 못했습니다', {
+        description: '이전에 불러온 목록을 그대로 보여 줍니다.',
+      });
+  }, [refreshError]);
   const rows = ready?.rows ?? [];
   const aiRequired = useAiConnection().status === 'required';
   const sourceItems = rows.flatMap((row: LibraryRow): LibrarySourceItem[] =>
@@ -211,351 +248,451 @@ export function DocumentLibrary({
     library.search(query);
   }
 
+  const singlePage =
+    ready !== null &&
+    !ready.nextCursor &&
+    library.request.previousCursors.length === 0 &&
+    !library.request.query &&
+    !ready.incomplete;
+  const trashCount = trash.page?.items.length;
+  const refreshing = tab === 'trash' ? trash.loading : library.refreshing;
+
+  /** 탭은 주소(?tab=trash)에 남겨 뒤로가기·다시 열기에서도 같은 탭을 엽니다. */
+  function changeTab(value: string): void {
+    const next = new URLSearchParams(parameters);
+    if (value === 'trash') next.set('tab', 'trash');
+    else next.delete('tab');
+    setParameters(next, { replace: true });
+  }
+
+  /** 행 상태 칩입니다. AI 연결이 없으면 원본 행은 진행 대신 연결 필요를 보입니다(시안 DL-06). */
+  function rowBadge(row: LibraryRow): {
+    label: string;
+    variant: BadgeVariant;
+    spin: boolean;
+    needsAi: boolean;
+    path: string;
+  } {
+    const status = rowStatus(row);
+    const needsAi =
+      aiRequired &&
+      row.item.kind === 'source' &&
+      !['ready', 'complete', 'running'].includes(status.state);
+    return {
+      label: needsAi ? 'AI 연결 필요' : status.label,
+      variant: needsAi ? 'warning' : statusVariants[status.state],
+      spin: status.state === 'running',
+      needsAi,
+      path: status.path,
+    };
+  }
+
   return (
-    <section className={styles.library} aria-label="문서 보관함">
-      {aiRequired && sourceItems.length > 0 && (
-        <ConnectionNotice
-          kind="ai-required"
-          action={
-            <Link className={styles.primary} to="/settings?section=ai">
-              AI 연결하기
-            </Link>
-          }
-        />
-      )}
-      {analysis.message && <p role="alert">{analysis.message}</p>}
-      <div className={styles.refreshStatus} role="status" aria-live="polite">
-        {library.refreshing ? '문서 목록을 갱신하고 있습니다.' : ''}
-      </div>
-      {library.refreshError && <p role="alert">{library.refreshError}</p>}
+    <section
+      className="mx-auto grid w-full max-w-page gap-4"
+      aria-label="문서 보관함"
+    >
       <HeaderActions>
-        <Link className={styles.primary} to="/register">
-          <Icon name="plus" /> 문서 등록
-        </Link>
-      </HeaderActions>
-      <DocumentTrash model={trash} />
-      {!isEmpty && library.state.status !== 'unselected' && (
-        <section className={styles.finder} aria-label="문서 찾기">
-          <div className={styles.toolbar}>
-            <form className={styles.search} onSubmit={search} role="search">
-              <SearchInput
-                ref={input}
-                label="문서 검색"
-                placeholder="문서 이름이나 내용으로 검색 (Enter)"
-                value={query}
-                maxLength={200}
-                onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                  setQuery(event.target.value)
-                }
-              />
-            </form>
-            <div className={styles.tools}>
-              <label>
-                <span className={styles.srOnly}>문서 상태 필터</span>
-                <SelectInput
-                  aria-label="문서 상태 필터"
-                  value={filter}
-                  onChange={(event: ChangeEvent<HTMLSelectElement>): void =>
-                    setFilter(event.target.value)
-                  }
-                >
-                  {filters.map(
-                    (option: {
-                      value: StateFilter;
-                      label: string;
-                    }): JSX.Element => (
-                      <option key={option.value} value={option.value}>
-                        {option.label}
-                      </option>
-                    ),
-                  )}
-                </SelectInput>
-              </label>
-            </div>
-          </div>
-        </section>
-      )}
-      {library.state.status === 'loading' && (
-        <SkeletonList
-          label="문서를 불러오는 중"
-          className={styles.skeletonList}
-        >
-          <div className={styles.tableWrap} aria-hidden="true">
-            <table className={styles.table}>
-              <DocumentTableHeader />
-              <tbody>
-                {[0, 1, 2, 3, 4].map((index: number): JSX.Element => (
-                  <tr key={index} data-secondary="true">
-                    <td data-label="문서 이름">
-                      <div className={styles.document}>
-                        <span className={styles.fileIcon}>
-                          <SkeletonBar shape="icon" />
-                        </span>
-                        <div className={styles.skeletonText}>
-                          <SkeletonBar shape="title" />
-                          <SkeletonBar shape="sub" />
-                        </div>
-                      </div>
-                    </td>
-                    <td data-label="상태">
-                      <SkeletonBar shape="badge" />
-                    </td>
-                    <td data-label="행동" className={styles.actionColumn}>
-                      <SkeletonBar
-                        shape="badge"
-                        className={styles.skeletonNumeric}
-                      />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </SkeletonList>
-      )}
-      {library.state.status === 'unselected' && (
-        <div className={styles.state}>
-          <span className={styles.symbol} aria-hidden="true">
-            <Icon name="settings" size={24} />
-          </span>
-          <h2>작업 공간을 먼저 선택해 주세요</h2>
-          <p>작업 공간을 선택하면 문서 목록이 표시됩니다.</p>
-          <Link className={styles.primary} to="/settings">
-            연결하기
-          </Link>
-        </div>
-      )}
-      {library.state.status === 'error' && (
-        <div className={`${styles.state} ${styles.error}`} role="alert">
-          <span className={styles.symbol} aria-hidden="true">
-            <Icon name="triangle-alert" size={24} />
-          </span>
-          <h2>문서 목록을 불러오지 못했습니다</h2>
-          <p>{library.state.message}</p>
-          <div className={styles.actions}>
-            <Button
-              variant="primary"
-              type="submit"
-              className={styles.primary}
-              onClick={library.refresh}
-            >
-              다시 불러오기
-            </Button>
-            <Link className={styles.button} to="/settings">
-              연결하기
-            </Link>
-          </div>
-        </div>
-      )}
-      {isEmpty && (
-        <div className={styles.state}>
-          <span className={styles.symbol} aria-hidden="true">
-            <Icon name="file-text" size={24} />
-          </span>
-          <h2>첫 문서를 등록해 보세요</h2>
-          <p>파일을 선택하거나 텍스트를 붙여넣으세요.</p>
-          <Link className={styles.primary} to="/register">
+        <Button asChild>
+          <Link to="/register">
+            <PlusIcon />
             문서 등록
           </Link>
-        </div>
+        </Button>
+      </HeaderActions>
+      <DocumentTrash model={trash} />
+      {analysis.message && (
+        <p role="alert" className="text-sm text-destructive">
+          {analysis.message}
+        </p>
       )}
-      {ready && !isEmpty && (
-        <>
-          {ready.incomplete && (
-            <div className={styles.notice} role="status">
-              <strong>일부 결과만 확인했습니다</strong>
-              <p>
-                조회 한도 또는 읽기 실패로 전체 문서가 표시되지 않을 수
-                있습니다.
-              </p>
-              {ready.skipped.length > 0 && (
-                <p>
-                  {ready.skipped.length}개 문서를 읽지 못했습니다. 다시 조회해
-                  주세요.
-                </p>
-              )}
-            </div>
-          )}
-          {library.request.query && (
-            <div className={styles.resultLine} aria-live="polite">
-              <span>“{library.request.query}” 검색 결과</span>
-              <span>문서 {rows.length}개</span>
-            </div>
-          )}
-          {visible.length > 0 ? (
-            <div className={styles.tableWrap}>
-              <table className={styles.table}>
-                <caption className={styles.srOnly}>문서 목록</caption>
-                <DocumentTableHeader />
-                <tbody>
-                  {visible.map((row: LibraryRow): JSX.Element => {
-                    const item = row.item;
-                    const title =
-                      item.kind === 'wiki'
-                        ? documentDisplayName(
-                            item.document,
-                            typeof item.metadata?.title === 'string'
-                              ? item.metadata.title
-                              : undefined,
-                          )
-                        : documentDisplayName(item.title);
-                    const key =
-                      item.kind === 'wiki'
-                        ? item.document
-                        : `${item.sourceId}:${item.sourceVersion}`;
-                    const status = rowStatus(row);
-                    const linked =
-                      item.kind === 'source'
-                        ? (item.linkedDocuments ?? [])
-                        : [];
-                    const open = (): void => {
-                      if (item.kind === 'wiki') openDocument(item.document);
-                      else if (linked.length === 1)
-                        onOpenDocument(linked[0].document);
-                      else onOpenSource(item.sourceId, item.sourceVersion);
-                    };
-                    return (
-                      <tr
-                        data-selected={key === libraryNavigation.selected}
-                        data-secondary="true"
-                        key={key}
-                      >
-                        <td data-label="문서 이름">
-                          <div className={styles.document}>
-                            <span className={styles.fileIcon}>
-                              <Icon name="file-text" />
-                            </span>
-                            <div>
-                              <button
-                                className={styles.title}
-                                onClick={(
-                                  event: MouseEvent<HTMLButtonElement>,
-                                ): void => {
-                                  rememberControl(event, key);
-                                  open();
-                                }}
-                              >
-                                {title}
-                              </button>
-                              <small>
-                                {item.kind === 'source'
-                                  ? item.format.toUpperCase()
-                                  : item.document.split('/').at(-1)}
-                                {linked.length > 1
-                                  ? ` · Wiki ${linked.length}개`
-                                  : ''}
-                              </small>
-                            </div>
-                          </div>
-                        </td>
-                        <td data-label="상태">
-                          <Link
-                            className={styles.statusLink}
-                            data-state={status.state}
-                            to={status.path}
-                            state={{ workflowReturnTo: '/documents' }}
-                            aria-label={`${title} · ${status.label} · 진행 상세`}
-                            onClick={(
-                              event: MouseEvent<HTMLAnchorElement>,
-                            ): void => rememberControl(event, key)}
+      <div className="sr-only" role="status" aria-live="polite">
+        {library.refreshing ? '문서 목록을 갱신하고 있습니다.' : ''}
+      </div>
+      {library.state.status === 'unselected' ? (
+        <EmptyState
+          title="작업 공간을 먼저 선택해 주세요"
+          description="작업 공간을 선택하면 문서 목록이 표시됩니다."
+        >
+          <Button asChild>
+            <Link to="/settings">연결하기</Link>
+          </Button>
+        </EmptyState>
+      ) : (
+        <Tabs value={tab} onValueChange={changeTab} className="grid gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <TabsList variant="pill">
+              <TabsTrigger value="docs">
+                문서{singlePage ? ` ${rows.length}` : ''}
+              </TabsTrigger>
+              <TabsTrigger value="trash">
+                <Trash2Icon />
+                휴지통{trashCount !== undefined ? ` ${trashCount}` : ''}
+              </TabsTrigger>
+            </TabsList>
+            {tab === 'trash' && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="휴지통 설명"
+                  >
+                    <CircleHelpIcon />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="text-sm">
+                  지운 문서와 원본을 복원할 수 있습니다. 원본과 원본에서 만든
+                  Wiki 문서는 따로 관리됩니다.
+                </PopoverContent>
+              </Popover>
+            )}
+            {tab === 'trash' ? (
+              <div className="relative ml-auto w-72">
+                <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  className="pl-9"
+                  aria-label="지운 항목 찾기"
+                  placeholder="지운 항목 찾기"
+                  value={trashQuery}
+                  maxLength={200}
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                    setTrashQuery(event.target.value)
+                  }
+                />
+              </div>
+            ) : (
+              !isEmpty && (
+                <>
+                  <form
+                    className="relative ml-auto w-72"
+                    onSubmit={search}
+                    role="search"
+                  >
+                    <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      ref={input}
+                      className="pl-9"
+                      aria-label="문서 검색"
+                      placeholder="문서 이름이나 내용으로 검색 (Enter)"
+                      value={query}
+                      maxLength={200}
+                      onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                        setQuery(event.target.value)
+                      }
+                    />
+                  </form>
+                  <Select value={filter} onValueChange={setFilter}>
+                    <SelectTrigger className="w-44" aria-label="문서 상태 필터">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {filters.map(
+                        (option: {
+                          value: StateFilter;
+                          label: string;
+                        }): JSX.Element => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ),
+                      )}
+                    </SelectContent>
+                  </Select>
+                </>
+              )
+            )}
+            <Hint label={refreshing ? '새로 불러오는 중' : '새로고침'}>
+              <Button
+                variant="outline"
+                size="icon"
+                aria-label="새로고침"
+                className={tab === 'trash' || isEmpty ? 'ml-auto' : undefined}
+                disabled={refreshing}
+                onClick={tab === 'trash' ? trash.refresh : library.refresh}
+              >
+                {refreshing ? (
+                  <LoaderCircleIcon className="animate-spin" />
+                ) : (
+                  <RefreshCwIcon />
+                )}
+              </Button>
+            </Hint>
+          </div>
+          <TabsContent value="docs" className="mt-0 grid gap-2">
+            {library.state.status === 'loading' && <LoadingRows rows={6} />}
+            {library.state.status === 'error' && (
+              <ErrorState
+                title="문서 목록을 불러오지 못했습니다"
+                description={library.state.message}
+                onRetry={library.refresh}
+                retryLabel="다시 불러오기"
+                secondary={
+                  <Button variant="outline" asChild>
+                    <Link to="/settings">연결하기</Link>
+                  </Button>
+                }
+              />
+            )}
+            {isEmpty && (
+              <EmptyState
+                icon={FileTextIcon}
+                title="아직 문서가 없습니다"
+                description="PDF · Word · 엑셀 · 그림을 올리면 Wiki 문서와 개념 지도가 만들어집니다."
+              >
+                <Button asChild>
+                  <Link to="/register">
+                    <PlusIcon />
+                    문서 등록
+                  </Link>
+                </Button>
+              </EmptyState>
+            )}
+            {ready && !isEmpty && (
+              <>
+                {library.request.query && (
+                  <p
+                    className="flex items-center gap-2 px-1 text-sm text-muted-foreground"
+                    aria-live="polite"
+                  >
+                    “{library.request.query}” 검색 결과 · 문서 {rows.length}개
+                  </p>
+                )}
+                {visible.length > 0 ? (
+                  <Table aria-label="문서 목록">
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>문서 이름</TableHead>
+                        <TableHead className="w-56">상태</TableHead>
+                        <TableHead className="w-40">
+                          <span className="sr-only">행동</span>
+                        </TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody
+                      className={library.refreshing ? 'opacity-60' : undefined}
+                    >
+                      {visible.map((row: LibraryRow): JSX.Element => {
+                        const item = row.item;
+                        const title =
+                          item.kind === 'wiki'
+                            ? documentDisplayName(
+                                item.document,
+                                typeof item.metadata?.title === 'string'
+                                  ? item.metadata.title
+                                  : undefined,
+                              )
+                            : documentDisplayName(item.title);
+                        const key =
+                          item.kind === 'wiki'
+                            ? item.document
+                            : `${item.sourceId}:${item.sourceVersion}`;
+                        const badge = rowBadge(row);
+                        const linked =
+                          item.kind === 'source'
+                            ? (item.linkedDocuments ?? [])
+                            : [];
+                        const open = (): void => {
+                          if (item.kind === 'wiki') openDocument(item.document);
+                          else if (linked.length === 1)
+                            onOpenDocument(linked[0].document);
+                          else onOpenSource(item.sourceId, item.sourceVersion);
+                        };
+                        const openLabel =
+                          item.kind === 'wiki' || linked.length === 1
+                            ? '열기'
+                            : linked.length > 1
+                              ? '문서 보기'
+                              : '원본 보기';
+                        return (
+                          <TableRow
+                            key={key}
+                            data-state={
+                              key === libraryNavigation.selected
+                                ? 'selected'
+                                : undefined
+                            }
                           >
-                            <Badge tone={statusTones[status.state]}>
-                              {status.state === 'running' && (
-                                <Spinner size={12} />
-                              )}
-                              {status.label}
-                              <Icon name="chevron-right" size={12} />
-                            </Badge>
-                          </Link>
-                        </td>
-                        <td data-label="행동" className={styles.actionColumn}>
-                          <div className={styles.rowActions}>
-                            <button
-                              className={styles.textButton}
-                              onClick={(
-                                event: MouseEvent<HTMLButtonElement>,
-                              ): void => {
-                                rememberControl(event, key);
-                                open();
-                              }}
-                            >
-                              {item.kind === 'wiki' || linked.length === 1
-                                ? '문서 열기'
-                                : linked.length > 1
-                                  ? '문서 보기'
-                                  : '원본 보기'}
-                            </button>
-                            <button
-                              type="button"
-                              className={styles.textButton}
-                              disabled={trash.busy}
-                              aria-label={`${title} 삭제`}
-                              onClick={(): void => trash.choose(item)}
-                            >
-                              <Icon name="trash-2" size={16} />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <div className={styles.state}>
-              <span className={styles.symbol} aria-hidden="true">
-                <Icon name="search" size={24} />
-              </span>
-              <h2>
-                {ready.incomplete
-                  ? '현재 확인한 범위에 결과가 없습니다'
-                  : '검색 결과가 없습니다'}
-              </h2>
-              <p>
-                {library.request.query
-                  ? `“${library.request.query}”와 현재 필터에 일치하는 문서를 찾지 못했습니다.`
-                  : '현재 페이지에서 선택한 조건에 맞는 문서가 없습니다.'}
-              </p>
-              <p>검색어를 바꾸거나 필터를 초기화해 주세요.</p>
-              <Button
-                variant="surface"
-                type="submit"
-                className={styles.button}
-                onClick={reset}
-              >
-                검색 조건 초기화
-              </Button>
-            </div>
-          )}
-          {!library.request.query && (
-            <nav className={styles.pagination} aria-label="문서 페이지">
-              <Button
-                variant="surface"
-                type="submit"
-                className={`${styles.button} ${styles.pageButton}`}
-                aria-label="이전 페이지"
-                disabled={library.request.previousCursors.length === 0}
-                onClick={library.previous}
-              >
-                <Icon name="chevron-right" className={styles.flipIcon} />
-              </Button>
-              <b aria-current="page">
-                {library.request.previousCursors.length + 1}
-              </b>
-              <Button
-                variant="surface"
-                type="submit"
-                className={`${styles.button} ${styles.pageButton}`}
-                aria-label="다음 페이지"
-                disabled={!ready.nextCursor}
-                onClick={library.next}
-              >
-                <Icon name="chevron-right" />
-              </Button>
-            </nav>
-          )}
-        </>
+                            <TableCell>
+                              <div className="flex items-center gap-3">
+                                <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                                  {item.kind === 'source' ? (
+                                    <FileType2Icon className="size-4" />
+                                  ) : (
+                                    <FileTextIcon className="size-4" />
+                                  )}
+                                </span>
+                                <div className="grid min-w-0">
+                                  <button
+                                    type="button"
+                                    data-slot="row-title"
+                                    className="focus-ring truncate rounded-sm text-left font-medium hover:underline"
+                                    onClick={(
+                                      event: MouseEvent<HTMLButtonElement>,
+                                    ): void => {
+                                      rememberControl(event, key);
+                                      open();
+                                    }}
+                                  >
+                                    {title}
+                                  </button>
+                                  <span className="truncate text-sm text-muted-foreground">
+                                    {item.kind === 'source'
+                                      ? `${item.format.toUpperCase()} 원본`
+                                      : `Wiki 문서 · ${item.document.split('/').at(-1) ?? ''}`}
+                                    {linked.length > 1
+                                      ? ` · Wiki ${linked.length}개`
+                                      : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Link
+                                className="focus-ring inline-flex rounded-full"
+                                to={badge.path}
+                                state={{ workflowReturnTo: '/documents' }}
+                                aria-label={`${title} · ${badge.label} · 진행 상세`}
+                                onClick={(
+                                  event: MouseEvent<HTMLAnchorElement>,
+                                ): void => rememberControl(event, key)}
+                              >
+                                <Badge variant={badge.variant}>
+                                  {badge.spin && (
+                                    <LoaderCircleIcon className="animate-spin" />
+                                  )}
+                                  {badge.label}
+                                </Badge>
+                              </Link>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex justify-end gap-1">
+                                {badge.needsAi ? (
+                                  <Button size="sm" variant="outline" asChild>
+                                    <Link to="/settings?section=ai">
+                                      <Link2Icon />
+                                      AI 연결
+                                    </Link>
+                                  </Button>
+                                ) : (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    aria-label={`${title} ${openLabel}`}
+                                    onClick={(
+                                      event: MouseEvent<HTMLButtonElement>,
+                                    ): void => {
+                                      rememberControl(event, key);
+                                      open();
+                                    }}
+                                  >
+                                    {openLabel}
+                                  </Button>
+                                )}
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      aria-label={`${title} 더보기`}
+                                    >
+                                      <EllipsisIcon />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem
+                                      disabled={trash.busy}
+                                      onSelect={(): void => trash.choose(item)}
+                                    >
+                                      <Trash2Icon />
+                                      휴지통으로 이동
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                ) : (
+                  <NoResults
+                    query={library.request.query || undefined}
+                    onClear={reset}
+                    clearLabel="검색 조건 초기화"
+                  />
+                )}
+                {ready.incomplete && (
+                  <p
+                    role="status"
+                    className="flex items-center gap-2 px-3 text-sm text-warning"
+                  >
+                    <TriangleAlertIcon className="size-4" />
+                    {ready.skipped.length > 0
+                      ? `문서 ${ready.skipped.length}개를 읽지 못했습니다.`
+                      : '조회 한도 때문에 일부 문서만 확인했습니다.'}
+                    <Button
+                      variant="link"
+                      size="sm"
+                      className="text-warning"
+                      onClick={library.refresh}
+                    >
+                      새로고침
+                    </Button>
+                  </p>
+                )}
+                {!library.request.query &&
+                  (ready.nextCursor ||
+                    library.request.previousCursors.length > 0) && (
+                    <nav
+                      className="flex items-center justify-center gap-2"
+                      aria-label="문서 페이지"
+                    >
+                      <Button
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label="이전 페이지"
+                        disabled={library.request.previousCursors.length === 0}
+                        onClick={library.previous}
+                      >
+                        <ChevronLeftIcon />
+                      </Button>
+                      <b aria-current="page" className="text-sm tabular-nums">
+                        {library.request.previousCursors.length + 1}
+                      </b>
+                      <Button
+                        variant="outline"
+                        size="icon-sm"
+                        aria-label="다음 페이지"
+                        disabled={!ready.nextCursor}
+                        onClick={library.next}
+                      >
+                        <ChevronRightIcon />
+                      </Button>
+                    </nav>
+                  )}
+              </>
+            )}
+          </TabsContent>
+          <TabsContent value="trash" className="mt-0">
+            {ready ? (
+              <TrashPanel
+                model={trash}
+                search={trashQuery}
+                onClearSearch={(): void => setTrashQuery('')}
+              />
+            ) : library.state.status === 'error' ? (
+              <ErrorState
+                title="휴지통을 열지 못했습니다"
+                description={library.state.message}
+                onRetry={library.refresh}
+              />
+            ) : (
+              <LoadingRows rows={4} />
+            )}
+          </TabsContent>
+        </Tabs>
       )}
     </section>
   );

@@ -57,12 +57,15 @@ const rawDocumentExtras = {
   document_id: z.string().nullable().optional(),
   authorship: authorshipSchema.optional(),
 };
+const graphStatusSchema = z.enum(['ready', 'stale', 'missing', 'unknown']);
 const wikiItemSchema = z.object({
   kind: z.literal('wiki'),
   ...documentExtras,
   document: textSchema,
   revision: textSchema,
   sourceStatus: z.enum(['unlinked', 'linked', 'unknown']),
+  /** 서버가 목록과 함께 준 관계 추출 상태입니다. 옛 서버는 주지 않습니다. */
+  graphStatus: graphStatusSchema.optional(),
 });
 export const sourceFormatSchema = z.enum([
   'md',
@@ -118,6 +121,7 @@ export const documentListRequestSchema = z.strictObject({
   cursor: z.string().min(1).max(16384).nullable(),
   limit: z.number().int().min(1).max(50),
   groupSources: z.boolean().optional(),
+  includeStatus: z.boolean().optional(),
 });
 export const documentListPageSchema = z.object({
   connectionId: textSchema,
@@ -221,6 +225,7 @@ const rawWikiSchema = z.strictObject({
   document: textSchema,
   revision: textSchema,
   source_status: z.enum(['unlinked', 'linked', 'unknown']),
+  graph_status: graphStatusSchema.optional(),
 });
 const rawSourceSchema = z.strictObject({
   kind: z.literal('source'),
@@ -324,6 +329,7 @@ export function parseLinkedDocuments(
           documentId: item.document_id,
           authorship: item.authorship,
           sourceStatus: item.source_status,
+          ...(item.graph_status ? { graphStatus: item.graph_status } : {}),
         },
       ];
     },
@@ -372,6 +378,7 @@ export function parseDocumentListResponse(
             document: item.document,
             revision: item.revision,
             sourceStatus: item.source_status,
+            ...(item.graph_status ? { graphStatus: item.graph_status } : {}),
           },
     ),
     scope: data.scope,

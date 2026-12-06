@@ -1,10 +1,15 @@
-"""불변 원본과 판본을 보존하는 등록 원본의 휴지통 상태."""
+"""등록 원본의 휴지통 상태.
+
+D-175: 휴지통에 30일 넘게 있던 원본은 목록을 읽을 때 모든 판본과 함께 영구 삭제한다.
+"""
 
 from datetime import datetime, timezone
+import os
 
 from core.common.cleanup import cleanup_details
 from core.common.read_changes import before_change
-from core.modules.documents.trash import write_record
+from core.modules.documents.trash import (PURGE_AFTER, finish_pending, log_purge, purge_at,
+    remove_tree, write_record)
 from . import files, queries, validation
 from .contracts import SourceConflictError, SourceCorruptError, identifier, HEX, MAX_SOURCES
 
@@ -78,10 +83,44 @@ def set_state(self, source_id, expected_registration_revision, *, restore=False,
     return {**_project(catalog, record), "cleanup_failures": cleanup_details(self.store.data_dir, failures)}
 
 
+def purge_expired(self, now=None):
+    """30일이 지난 휴지통 원본의 판본·카탈로그·표식을 지운다. 호출자는 조정 잠금을 가지고 있어야 한다."""
+    now = now or datetime.now(timezone.utc)
+    store = self.store
+    root = store.data_dir / "_trash" / "sources"
+    purged, failed = [], []
+    finish_pending(store, "_purging-sources")
+    for name in files.entries(store, root, maximum=MAX_SOURCES + 1):
+        try:
+            if not name.endswith(".json"):
+                continue
+            source_id = identifier(name[:-5])
+            record = state(self, source_id)
+            if record["state"] != "trashed" or datetime.fromisoformat(record["deleted_at"]) + PURGE_AFTER > now:
+                continue
+            catalog = queries.get_source_locked(self, source_id, include_deleted=True)
+            catalog_path = self._catalog_path(source_id)
+            before_change(store, "registration", catalog_path.relative_to(store.data_dir).as_posix())
+            before_change(store, "registration", path(self, source_id).relative_to(store.data_dir).as_posix())
+            # 판본 파일(새·옛 배치 모두 _sources/<id> 아래)을 먼저 떼어 낸 뒤 옛 카탈로그와 표식을 지운다.
+            remove_tree(store, self.sources_dir / source_id, "_purging-sources")
+            if catalog_path.parent == self.registrations_dir and catalog_path.exists():
+                os.unlink(catalog_path)
+            os.unlink(path(self, source_id))
+            log_purge(store, {"kind": "source", "source_id": source_id, "title": catalog["title"],
+                "deleted_at": record["deleted_at"], "purged_at": now.isoformat(),
+                "versions": len(catalog["versions"])}, "purge-log-sources.jsonl")
+            purged.append(source_id)
+        except (OSError, ValueError, TypeError) as error:
+            failed.append({"code": "purge_failed", "detail": type(error).__name__})
+    return {"purged": purged, "failed": failed}
+
+
 def list_trash(self):
     """원본 본문·판본을 건드리지 않고 휴지통의 현재 등록 항목만 반환한다."""
     items, skipped, scanned = [], [], 0
     with self._coordination_lock():
+        purge = purge_expired(self)
         root = self.store.data_dir / "_trash" / "sources"
         for name in files.entries(self.store, root, maximum=MAX_SOURCES + 1):
             scanned += 1
@@ -92,9 +131,10 @@ def list_trash(self):
                 record = state(self, source_id)
                 if record["state"] == "trashed":
                     catalog = queries.get_source_locked(self, source_id, include_deleted=True)
-                    items.append(_project(catalog, record))
+                    items.append({**_project(catalog, record), "purge_at": purge_at(record["deleted_at"])})
             except (OSError, ValueError, TypeError):
                 skipped.append({"code": "unreadable_trash_entry"})
     items.sort(key=lambda item: (item["deleted_at"], item["source_id"]), reverse=True)
     return {"items": items, "complete": not skipped, "truncated": False, "skipped": skipped,
-            "scanned": scanned, "next_cursor": None}
+            "scanned": scanned, "next_cursor": None,
+            "purged": len(purge["purged"]), "purge_failures": purge["failed"]}

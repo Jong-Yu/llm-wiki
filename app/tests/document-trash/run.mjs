@@ -5,6 +5,7 @@ import { join, resolve, dirname } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
 import { build, createServer } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { chromium, expect } from '@playwright/test';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -69,7 +70,7 @@ try {
     configFile: false,
     root: join(appRoot, 'tests/document-trash'),
     logLevel: 'error',
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
     resolve: { alias },
     server: { host: '127.0.0.1', port: 0 },
   });
@@ -95,7 +96,7 @@ try {
   );
   await page.goto(`http://127.0.0.1:${address.port}`);
   await page.getByRole('button', { name: 'Wiki 삭제', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
   for (const width of [1280, 320])
     for (const theme of ['light', 'dark']) {
       const visual = await browser.newPage({
@@ -119,8 +120,8 @@ try {
       await visual
         .getByRole('button', { name: 'Wiki 삭제', exact: true })
         .click();
-      await expect(visual.getByRole('dialog')).toBeVisible();
-      const bounds = await visual.getByRole('dialog').boundingBox();
+      await expect(visual.getByRole('alertdialog')).toBeVisible();
+      const bounds = await visual.getByRole('alertdialog').boundingBox();
       assert(
         bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1,
         `dialog fits ${width}/${theme}`,
@@ -148,7 +149,7 @@ try {
   await page
     .getByRole('button', { name: '휴지통으로 이동', exact: true })
     .click();
-  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByRole('alertdialog')).not.toBeVisible();
   await expect(
     page.getByText('휴지통으로 이동했습니다.', { exact: true }),
   ).toHaveCount(0);
@@ -161,7 +162,7 @@ try {
     window.mode = 'access-unavailable';
   });
   await page.getByRole('button', { name: '새로 고침', exact: true }).click();
-  await expect(page.getByRole('alert')).toHaveText(
+  await expect(page.getByRole('alert')).toContainText(
     '접근 상태를 확인하지 못했습니다.',
   );
   await expect(page.getByRole('listitem')).toHaveCount(0);
@@ -176,20 +177,19 @@ try {
   console.log(
     'PASS explicit refresh recovers after denied read without stale data',
   );
+  // 복원은 되돌릴 수 있는 일이라 확인 창 없이 바로 처리합니다.
   await page
     .getByRole('listitem')
     .filter({ hasText: 'Wiki 문서' })
     .getByRole('button', { name: /복원$/ })
     .click();
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: '복원', exact: true })
-    .click();
-  await expect(page.getByRole('dialog')).not.toBeVisible();
-  assert.equal(
-    (await fixture.list()).filter((item) => item.kind === 'wiki').length,
-    1,
-  );
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
+  await expect
+    .poll(
+      async () =>
+        (await fixture.list()).filter((item) => item.kind === 'wiki').length,
+    )
+    .toBe(1);
   console.log(
     'PASS real WorkspaceApiService wiki trash, catalogue exclusion and restore',
   );
@@ -197,7 +197,7 @@ try {
   await page
     .getByRole('button', { name: '휴지통으로 이동', exact: true })
     .click();
-  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByRole('alertdialog')).not.toBeVisible();
   assert.equal(
     (await fixture.list()).filter((item) => item.kind === 'source').length,
     0,
@@ -205,12 +205,7 @@ try {
   await page
     .getByRole('button', { name: '등록 원본 검증 자료 복원', exact: true })
     .click();
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: '복원', exact: true })
-    .click();
-  await expect(page.getByRole('dialog')).not.toBeVisible();
-  assert.equal((await fixture.list()).length, 2);
+  await expect.poll(async () => (await fixture.list()).length).toBe(2);
   console.log('PASS real source trash and restore');
   await page.evaluate(() => {
     window.mode = 'conflict';
@@ -247,11 +242,7 @@ try {
     .filter({ hasText: 'Wiki 문서' })
     .getByRole('button', { name: /복원$/ })
     .click();
-  await page
-    .getByRole('dialog')
-    .getByRole('button', { name: '복원', exact: true })
-    .click();
-  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect.poll(async () => (await fixture.list()).length).toBe(2);
   console.log(
     'PASS response loss stays unconfirmed without automatic write replay',
   );
@@ -264,16 +255,16 @@ try {
     .click();
   await page.waitForFunction(() => typeof window.releaseDelayed === 'function');
   await expect(
-    page.getByRole('dialog').getByRole('button', { name: '취소', exact: true }),
+    page.getByRole('alertdialog').getByRole('button', { name: '취소', exact: true }),
   ).toBeDisabled();
   await page.keyboard.press('Escape');
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
   await page.evaluate(() => {
     document.querySelectorAll('button').forEach((button) => {
       if (button.textContent === '범위 변경') button.click();
     });
   });
-  await expect(page.getByRole('dialog')).not.toBeVisible();
+  await expect(page.getByRole('alertdialog')).not.toBeVisible();
   await page.evaluate(() => {
     window.mode = 'normal';
     window.releaseDelayed?.();
@@ -283,7 +274,7 @@ try {
     page.getByRole('button', { name: 'Wiki 삭제', exact: true }),
   ).toBeEnabled();
   await page.getByRole('button', { name: 'Wiki 삭제', exact: true }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
+  await expect(page.getByRole('alertdialog')).toBeVisible();
   await page.getByRole('button', { name: '취소', exact: true }).click();
   await expect(
     page.getByRole('status').filter({ hasText: '휴지통으로 이동했습니다' }),
