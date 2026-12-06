@@ -1,61 +1,199 @@
+import { useRef, useState } from 'react';
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
-import { useRef } from 'react';
-import { Button } from '@renderer/shared/ui/Button';
-import { TextareaField } from '@renderer/shared/ui/TextareaField';
-import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
+import { CheckIcon, RefreshCwIcon, SendIcon } from 'lucide-react';
+import {
+  ActionFailed,
+  Button,
+  Checkbox,
+  Textarea,
+} from '@renderer/shared/ui/kit';
+import { composeReport, shortReceipt } from '../model/reportInfo';
+import type { ReportFrom, ReportInfoItem } from '../model/reportInfo';
 import { useErrorReport } from '../model/useErrorReport';
-import styles from './ErrorReportForm.module.scss';
+import { useReportInfo } from '../model/useReportInfo';
 
-type ErrorReportFormProps = { connectionId: string };
+type ErrorReportFormProps = {
+  connectionId: string;
+  /** 도움말 메뉴에서 왔을 때의 출발 화면입니다. */
+  from: ReportFrom | null;
+  onReturn: (path: string) => void;
+};
 
-/** 텍스트 입력과 보고 완료만 제공하는 단일 입력 폼입니다. */
+/** 오류 보고(시안 RP) — 쓴 글과 함께 보낼 정보를 보이고, 사용자가 뺄 것을 끕니다. */
 export function ErrorReportForm({
   connectionId,
+  from,
+  onReturn,
 }: ErrorReportFormProps): JSX.Element {
   const model = useErrorReport(connectionId);
+  const info = useReportInfo(from);
+  const [off, setOff] = useState<ReadonlySet<ReportInfoItem['key']>>(
+    (): ReadonlySet<ReportInfoItem['key']> => new Set(),
+  );
   const input = useRef<HTMLTextAreaElement>(null);
   const sending = model.state === 'sending';
+  const chosen = new Set(
+    info.items
+      .map((item: ReportInfoItem): ReportInfoItem['key'] => item.key)
+      .filter((key: ReportInfoItem['key']): boolean => !off.has(key)),
+  );
+
+  if (model.state === 'sent')
+    return (
+      <div
+        role="status"
+        className="mx-auto grid w-full max-w-form place-items-center gap-3 py-16 text-center"
+      >
+        <span className="flex size-12 items-center justify-center rounded-full bg-success-soft">
+          <CheckIcon className="size-6 text-success" />
+        </span>
+        <h2 className="m-0 text-xl font-semibold">오류를 보고했습니다</h2>
+        {model.receipt ? (
+          <p className="m-0 text-sm text-muted-foreground">
+            접수 번호 {shortReceipt(model.receipt)}
+          </p>
+        ) : null}
+        <div className="flex flex-wrap justify-center gap-2">
+          {from ? (
+            <Button variant="outline" onClick={(): void => onReturn(from.path)}>
+              원래 화면으로
+            </Button>
+          ) : null}
+          <Button variant="ghost" onClick={model.reset}>
+            다른 보고 쓰기
+          </Button>
+        </div>
+      </div>
+    );
+
+  const invalid = model.state !== 'failed' && model.error !== null;
   return (
     <form
-      className={styles.form}
+      className="mx-auto grid w-full min-w-0 max-w-form gap-4"
       onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
         event.preventDefault();
         if (!model.content.trim()) input.current?.focus();
-        void model.submit();
+        void model.submit(composeReport(model.content, info.items, chosen));
       }}
     >
-      <TextareaField
-        label="오류 내용"
-        error={
-          model.error ? <span role="alert">{model.error}</span> : undefined
-        }
-        ref={input}
-        rows={10}
-        value={model.content}
-        readOnly={sending}
-        placeholder="어떤 문제가 발생했는지 적어 주세요."
-        onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-          model.changeContent(event.currentTarget.value)
-        }
-      />
-      <div className={styles.actions}>
-        <Button
-          type="submit"
-          className={styles.submitButton}
-          disabled={sending}
-          aria-busy={sending}
-        >
-          <span className={styles.buttonLabel}>
-            {sending ? '보고 중…' : '보고하기'}
+      {model.state === 'failed' ? (
+        <ActionFailed
+          title="보고를 보내지 못했습니다"
+          description={`${model.error ?? ''} 쓴 내용과 고른 정보는 그대로 있습니다.`}
+        />
+      ) : null}
+      <div className="grid gap-1.5">
+        <Textarea
+          ref={input}
+          aria-label="무엇이 잘못됐나요?"
+          aria-invalid={invalid || undefined}
+          aria-describedby={invalid ? 'error-report-invalid' : undefined}
+          className="min-h-32 leading-normal"
+          rows={8}
+          value={model.content}
+          readOnly={sending}
+          placeholder="무엇이 잘못됐나요? 어느 화면에서 무엇을 하다가 무엇이 보였는지 적어 주세요."
+          onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+            model.changeContent(event.currentTarget.value)
+          }
+        />
+        {invalid ? (
+          <p
+            id="error-report-invalid"
+            role="alert"
+            className="m-0 text-sm text-destructive"
+          >
+            {model.error}
+          </p>
+        ) : null}
+      </div>
+      <fieldset
+        className="m-0 grid min-w-0 gap-2 rounded-lg border p-4 text-sm"
+        disabled={sending}
+      >
+        <legend className="sr-only">함께 보낼 정보</legend>
+        <span className="font-medium">
+          함께 보낼 정보{' '}
+          <span className="font-normal text-muted-foreground">
+            · 빼고 싶은 것은 끄세요
           </span>
-          <span className={styles.buttonMeasure} aria-hidden="true">
-            보고 중…
+        </span>
+        {info.items.length === 0 ? (
+          <span className="text-muted-foreground">
+            {info.loading
+              ? '함께 보낼 정보를 모으는 중…'
+              : '함께 보낼 정보가 없습니다. 쓴 글만 보냅니다.'}
+          </span>
+        ) : (
+          info.items.map((item: ReportInfoItem): JSX.Element => (
+            <label
+              key={item.key}
+              data-report-info={item.key}
+              className="flex min-w-0 cursor-pointer items-start gap-3 py-1"
+            >
+              <Checkbox
+                className="mt-0.5"
+                checked={!off.has(item.key)}
+                onCheckedChange={(value: boolean | 'indeterminate'): void =>
+                  setOff(
+                    (
+                      previous: ReadonlySet<ReportInfoItem['key']>,
+                    ): Set<ReportInfoItem['key']> => {
+                      const next = new Set(previous);
+                      if (value === true) next.delete(item.key);
+                      else next.add(item.key);
+                      return next;
+                    },
+                  )
+                }
+              />
+              <span className="grid min-w-0">
+                <span>{item.label}</span>
+                <span className="truncate font-mono text-xs text-muted-foreground">
+                  {item.summary}
+                </span>
+              </span>
+            </label>
+          ))
+        )}
+      </fieldset>
+      <div className="flex justify-end">
+        <Button type="submit" disabled={sending} aria-busy={sending}>
+          {/* 세 이름을 한 칸에 겹쳐 두어 보내는 동안 단추 폭이 바뀌지 않습니다. */}
+          <span className="inline-grid">
+            {(['send', 'retry', 'sending'] as const).map(
+              (label: 'send' | 'retry' | 'sending'): JSX.Element => {
+                const shown =
+                  label ===
+                  (sending
+                    ? 'sending'
+                    : model.state === 'failed'
+                      ? 'retry'
+                      : 'send');
+                return (
+                  <span
+                    key={label}
+                    className="col-start-1 row-start-1 inline-flex items-center justify-center gap-2"
+                    aria-hidden={shown ? undefined : true}
+                    style={shown ? undefined : { visibility: 'hidden' }}
+                  >
+                    {label === 'sending' ? (
+                      <RefreshCwIcon className="animate-spin" />
+                    ) : (
+                      <SendIcon />
+                    )}
+                    {label === 'send'
+                      ? '보고하기'
+                      : label === 'retry'
+                        ? '다시 보내기'
+                        : '보내는 중'}
+                  </span>
+                );
+              },
+            )}
           </span>
         </Button>
       </div>
-      {model.state === 'sent' && (
-        <StatusNotice tone="success" title="오류를 보고했습니다." />
-      )}
     </form>
   );
 }

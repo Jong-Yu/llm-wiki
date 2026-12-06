@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import {
   BookOpenIcon,
   ChevronUpIcon,
@@ -26,6 +26,7 @@ type HelpMenuProps = {
 /** 사이드바 아래 도움말 메뉴입니다. 사용자 가이드·오류 보고와 앱 버전을 한곳에 모읍니다. */
 export function HelpMenu({ compact, onNavigate }: HelpMenuProps): JSX.Element {
   const navigate = useNavigate();
+  const location = useLocation();
   const [version, setVersion] = useState<string | null>(null);
   useEffect((): (() => void) => {
     let active = true;
@@ -63,7 +64,20 @@ export function HelpMenu({ compact, onNavigate }: HelpMenuProps): JSX.Element {
           <BookOpenIcon />
           사용자 가이드
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={(): void => go('/report')}>
+        <DropdownMenuItem
+          onSelect={(): void => {
+            onNavigate();
+            // 오류 보고에 ‘보고 전 화면’으로 붙일 수 있게 지금 화면 이름과 주소를 넘깁니다.
+            void navigate('/report', {
+              state: {
+                reportFrom: {
+                  path: `${location.pathname}${location.search}`,
+                  screen: document.title.replace(/ · LLM Wiki$/, ''),
+                },
+              },
+            });
+          }}
+        >
           <CircleAlertIcon />
           오류 보고…
         </DropdownMenuItem>

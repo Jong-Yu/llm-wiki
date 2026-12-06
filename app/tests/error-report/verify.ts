@@ -52,11 +52,22 @@ async function submit(): Promise<void> {
   );
 }
 
-/** 사용자 메뉴 이름으로 제품 탐색 링크를 누릅니다. */
+/** 사용자 메뉴 이름으로 제품 탐색 링크를 누릅니다. 오류 보고는 도움말 메뉴에서 엽니다. */
 async function navigate(label: string, route: string): Promise<void> {
-  await js(
-    `document.querySelector('aside a[aria-label=${JSON.stringify(label)}]').click()`,
-  );
+  if (route === '/report') {
+    await js(
+      `(() => { const trigger=document.querySelector('button[aria-label="도움말"]'); trigger.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); })()`,
+    );
+    await until(
+      "[...document.querySelectorAll('[role=menuitem]')].some((item)=>item.textContent.includes('오류 보고'))",
+    );
+    await js(
+      "[...document.querySelectorAll('[role=menuitem]')].find((item)=>item.textContent.includes('오류 보고')).click()",
+    );
+  } else
+    await js(
+      `document.querySelector('aside a[aria-label=${JSON.stringify(label)}]').click()`,
+    );
   await until(`window.__vocLocation===${JSON.stringify(route)}`);
 }
 
@@ -181,10 +192,8 @@ async function verify(): Promise<void> {
     '오류 보고',
   );
   assert.equal(
-    await js(
-      "document.querySelector('aside a[aria-label=\"오류 보고\"]')?.getAttribute('aria-current')",
-    ),
-    'page',
+    await js("!!document.querySelector('button[aria-label=\"도움말\"]')"),
+    true,
   );
   assert.equal(await js('window.__vocChecks.calls.length'), 0);
   assertions += 3;
@@ -220,9 +229,10 @@ async function verify(): Promise<void> {
     "document.body.innerText.includes('오류 보고를 저장하지 못했습니다.')",
   );
   assert.equal(await js("document.querySelector('textarea').value"), draft);
+  // 도움말 메뉴로 다시 들어왔으므로 쓴 글 끝에 ‘보고 전 화면’이 붙습니다.
   assert.deepEqual(await js('window.__vocChecks.calls[0]'), {
     connectionId: 'fixture',
-    content: draft,
+    content: `${draft.trimEnd()}\n\n---\n함께 보낸 정보\n- 보고 전 화면: 문서 (/documents)\n`,
   });
   assertions += 2;
 
@@ -260,10 +270,18 @@ async function verify(): Promise<void> {
     "window.__vocChecks.finish({ok:true,data:{report_id:'a'.repeat(32),created_at:'2026-11-26T00:00:00Z'}})",
   );
   await navigate('오류 보고', '/report');
-  await until("document.body.innerText.includes('오류를 보고했습니다.')");
+  await until("document.body.innerText.includes('오류를 보고했습니다')");
+  assert.equal(
+    await js("document.body.innerText.includes('접수 번호 AAAAAAAA')"),
+    true,
+  );
+  await js(
+    "[...document.querySelectorAll('[data-active=\"true\"] button')].find((b)=>b.textContent.trim()==='다른 보고 쓰기').click()",
+  );
+  await until('!!document.querySelector(\'[data-active="true"] textarea\')');
   assert.equal(await js("document.querySelector('textarea').value"), '');
   assert.equal(await js('window.__vocChecks.calls.length'), 3);
-  assertions += 5;
+  assertions += 6;
 
   await fill('키보드로 작성한 오류 보고');
   await js("document.querySelector('textarea').focus()");
@@ -271,15 +289,23 @@ async function verify(): Promise<void> {
   window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
   assert.equal(await js('window.__vocChecks.calls.length'), 3);
-  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
-  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+  // 글 다음에는 함께 보낼 정보 칸을 지나 보고 단추에 닿습니다.
+  for (let step = 0; step < 6; step += 1) {
+    if (await js("document.activeElement?.getAttribute('type')==='submit'"))
+      break;
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await new Promise((done: (value: unknown) => void): void => {
+      setTimeout(done, 50);
+    });
+  }
   await until("document.activeElement?.getAttribute('type')==='submit'");
   await js("window.__vocChecks.mode='success'");
   window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
   window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
   await until(
-    "window.__vocChecks.calls.length===4 && document.querySelector('textarea').value===''",
+    "window.__vocChecks.calls.length===4 && document.body.innerText.includes('오류를 보고했습니다')",
   );
   assert.deepEqual(rendererErrors, []);
   assertions += 2;

@@ -15,6 +15,7 @@ import type {
 import { visualConnection } from '../ai-sessions/visualFixtures';
 import '@renderer/shared/theme/tokens.css';
 import '@renderer/shared/theme/controls.scss';
+import '@renderer/shared/theme/ui.css';
 
 type FixtureMode = 'success' | 'failure' | 'pending' | 'throw';
 type Checks = {
