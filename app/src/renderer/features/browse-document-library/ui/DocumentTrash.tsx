@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { JSX, MouseEvent } from 'react';
 import { documentDisplayName } from '@renderer/domains/documents';
 import {
@@ -30,6 +31,8 @@ export function trashTitle(target: TrashTarget): string {
 /** 휴지통으로 옮기기 전 확인입니다. 대상 이름과 함께 남는 것·30일 뒤 지워지는 것을 알립니다. */
 export function DocumentTrash({ model }: DocumentTrashProps): JSX.Element {
   const pending = model.pending;
+  // 상태로 여는 창이라 Radix가 연 단추를 모릅니다. 닫힐 때 초점을 그 자리로 돌려줍니다.
+  const opener = useRef<HTMLElement | null>(null);
   return (
     <>
       {model.message ? (
@@ -43,7 +46,22 @@ export function DocumentTrash({ model }: DocumentTrashProps): JSX.Element {
           if (!open && !model.busy) model.cancel();
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          onOpenAutoFocus={(): void => {
+            opener.current =
+              document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null;
+          }}
+          onCloseAutoFocus={(event: Event): void => {
+            const target = opener.current;
+            opener.current = null;
+            if (target?.isConnected) {
+              event.preventDefault();
+              target.focus();
+            }
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {pending?.restore ? '문서를 복원할까요?' : '휴지통으로 옮길까요?'}

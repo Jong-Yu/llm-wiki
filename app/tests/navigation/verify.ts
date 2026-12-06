@@ -301,7 +301,8 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     'document status opens a full progress page; return preserves search and focus without executing',
   );
   // 휴지통은 문서 목록 안의 탭입니다(개선 시안 DL-10). 예전 주소는 그 탭으로 넘어갑니다.
-  await go('/documents/trash');
+  // 예전 주소는 곧바로 탭 주소로 바뀌므로 go()처럼 그 주소에 머무르기를 기다리지 않습니다.
+  await js("location.hash='#/documents/trash'");
   await until("location.hash === '#/documents?tab=trash'");
   await until(visibleIncludes('휴지통이 비어 있습니다'));
   assert.equal(
@@ -340,8 +341,11 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   pass(
     'old trash address opens the trash tab and the documents tab keeps the search',
   );
-  await go('/tasks');
-  await until("location.hash === '#/documents'");
+  // 넘겨 주는 주소라 그 주소에 머무르기를 기다리지 않고 도착지만 확인합니다.
+  await js("location.hash='#/tasks'");
+  await until(
+    `location.hash === '#/documents' && !!document.querySelector(${JSON.stringify(active)})`,
+  );
   await go('/settings');
   await new Promise<void>((resolve: () => void): void => {
     setTimeout(resolve, 100);
