@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import electron from 'electron';
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const temporary = await mkdtemp('/private/tmp/wiki-job-ia-');
@@ -18,7 +19,7 @@ try {
     base: './',
     logLevel: 'error',
     resolve: { alias },
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
     define: { 'process.env.NODE_ENV': JSON.stringify('development') },
     build: { outDir: join(temporary, 'renderer') },
   });

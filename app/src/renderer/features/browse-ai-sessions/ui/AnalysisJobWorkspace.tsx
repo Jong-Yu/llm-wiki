@@ -2,7 +2,9 @@ import { documentDisplayName } from '@renderer/domains/documents';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
-import { Icon } from '@renderer/shared/ui/Icon';
+import { FileQuestionIcon, RefreshCwIcon } from 'lucide-react';
+import { HeaderActions } from '@renderer/shared/lib/headerActions';
+import { formatTimestampWithZone } from '@renderer/shared/lib/formatTimestamp';
 import type {
   AnalysisDetail,
   AnalysisExecutionInspection,
@@ -11,9 +13,15 @@ import type {
 import type { QuestionSession } from '@contracts/questionRuns.contract';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import { Button } from '@renderer/shared/ui/Button';
-import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
-import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
+import {
+  Badge,
+  Button,
+  EmptyState,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@renderer/shared/ui/kit';
 import {
   analysisStatus,
   assertSessionScope,
@@ -214,276 +222,254 @@ export function AnalysisJobWorkspace({
     }
   }
 
+  const status = detail
+    ? detail.job.result_summary.status === 'complete' &&
+      detail.local.status === 'running'
+      ? '저장 완료 · 후속 AI 작업 진행 중'
+      : analysisStatus(detail.job)
+    : '';
+  const tone: 'success' | 'destructive' | 'info' | 'warning' | 'neutral' =
+    !detail
+      ? 'neutral'
+      : status === '완료'
+        ? 'success'
+        : ['실패', '결과 거부됨'].includes(status)
+          ? 'destructive'
+          : status === '취소됨'
+            ? 'neutral'
+            : status === '실행 중' || status.startsWith('저장 완료')
+              ? 'info'
+              : 'warning';
+  const title = detail?.job.targets[0]
+    ? `${documentDisplayName(detail.job.targets[0].document)} · 문서 분석`
+    : '분석 작업';
   return (
-    <div className={embedded ? styles.embedded : styles.root}>
-      <WorkspacePage
-        title="분석 작업"
-        actions={
-          <>
-            {valid && !embedded && (
-              <Button
-                variant="secondary"
-                disabled={busy}
-                onClick={(): void => {
-                  void read();
-                }}
-              >
-                새로고침
-              </Button>
-            )}
-          </>
-        }
-      >
-        {!valid ? (
-          <p role="alert">
-            작업 주소를 확인할 수 없습니다. 세션 목록에서 다시 선택해 주세요.
-          </p>
-        ) : (
-          <div className={styles.detail}>
-            {!embedded && (
-              <p className={styles.pageIntro}>
-                AI가 문서를 분석한 작업의 진행 상태, 저장 결과, 기존 지식과의
-                대조 결과를 확인하는 화면입니다.
-              </p>
-            )}
-            {error && <p role="alert">{error}</p>}
-            {busy && !detail && <AnalysisJobSkeleton />}
-            {detail && (
-              <>
-                <WorkspaceSection title={embedded ? '분석 실행' : '현재 작업'}>
-                  <div className={styles.jobSummary}>
-                    {!embedded && (
-                      <div>
-                        <h3
-                          className={styles.jobStatus}
-                          ref={statusHeading}
-                          tabIndex={-1}
-                          aria-live="polite"
-                          aria-atomic="true"
+    <div className="mx-auto grid w-full max-w-page gap-4 p-6">
+      {valid && !embedded ? (
+        <HeaderActions>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={(): void => {
+              void read();
+            }}
+          >
+            <RefreshCwIcon />
+            새로고침
+          </Button>
+        </HeaderActions>
+      ) : null}
+      {!valid ? (
+        <EmptyState
+          icon={FileQuestionIcon}
+          title="이 작업을 찾을 수 없습니다"
+          description="작업 주소를 확인할 수 없습니다. 등록 진행이나 문서 목록에서 다시 열어 주세요."
+        >
+          <Button variant="outline" asChild>
+            <Link to="/documents">문서 목록</Link>
+          </Button>
+        </EmptyState>
+      ) : (
+        <>
+          {!embedded ? (
+            <div className="grid gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="m-0 text-xl font-semibold">{title}</h1>
+                {detail ? <Badge variant={tone}>{status}</Badge> : null}
+              </div>
+              {detail ? (
+                <p className="m-0 text-sm text-muted-foreground">
+                  분석 시작 · {formatTimestampWithZone(detail.job.created_at)}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : null}
+          {busy && !detail ? <AnalysisJobSkeleton /> : null}
+          {detail ? (
+            <Tabs defaultValue="now">
+              <TabsList>
+                <TabsTrigger value="now">현재 작업</TabsTrigger>
+                <TabsTrigger value="log">처리 기록</TabsTrigger>
+              </TabsList>
+              <TabsContent value="now" className="grid gap-4">
+                <h3
+                  className="sr-only"
+                  ref={statusHeading}
+                  tabIndex={-1}
+                  aria-live="polite"
+                  aria-atomic="true"
+                >
+                  {status}
+                </h3>
+                <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-lg border p-4 text-sm">
+                  <dt className="text-muted-foreground">결과</dt>
+                  <dd className="m-0">
+                    {detail.local.message} · 결과{' '}
+                    {detail.job.result_summary.saved_count} /{' '}
+                    {detail.job.result_summary.required_count} 저장
+                  </dd>
+                  <dt className="text-muted-foreground">저장한 문서</dt>
+                  <dd className="m-0 flex flex-wrap gap-x-3 gap-y-1">
+                    {detail.job.targets.map(
+                      (
+                        target: AnalysisDetail['job']['targets'][number],
+                      ): JSX.Element => (
+                        <Link
+                          key={target.document}
+                          className="text-primary hover:underline"
+                          to={`/document?path=${encodeURIComponent(target.document)}`}
+                          state={resultState}
                         >
-                          {detail.job.result_summary.status === 'complete' &&
-                          detail.local.status === 'running'
-                            ? '저장 완료 · 후속 AI 작업 진행 중'
-                            : analysisStatus(detail.job)}
-                        </h3>
-                        <p>{detail.local.message}</p>
-                      </div>
+                          {documentDisplayName(target.document)}
+                        </Link>
+                      ),
                     )}
+                  </dd>
+                  <dt className="text-muted-foreground">분석한 원본</dt>
+                  <dd className="m-0">
+                    <Link
+                      className="text-primary hover:underline"
+                      to={`/source?sourceId=${detail.job.source_ref.source_id}&version=${detail.job.source_ref.source_version}`}
+                      state={resultState}
+                    >
+                      분석 당시 원본 버전 열기
+                    </Link>
+                  </dd>
+                </dl>
+                <div className="flex flex-wrap gap-2 [&>button]:inline-flex [&>button]:h-8 [&>button]:items-center [&>button]:rounded-md [&>button]:border [&>button]:px-3 [&>button]:text-sm disabled:[&>button]:opacity-50">
+                  <button
+                    type="button"
+                    disabled={
+                      busy ||
+                      !allowExecution ||
+                      detail.job.state === 'cancelled'
+                    }
+                    onClick={(): void => {
+                      void operate('prepare');
+                    }}
+                  >
+                    실행 가능 여부 확인
+                  </button>
+                  {allowExecution && detail.local.status === 'running' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={(): void => {
+                        void operate('stop');
+                      }}
+                    >
+                      이 기기의 실행 중단
+                    </button>
+                  )}
+                  {allowExecution &&
+                    detail.job.state !== 'cancelled' &&
+                    detail.job.result_summary.status !== 'complete' && (
+                      <button
+                        ref={cancelTrigger}
+                        type="button"
+                        disabled={busy}
+                        aria-expanded={confirmCancel}
+                        aria-controls={
+                          confirmCancel ? cancelConfirmationId : undefined
+                        }
+                        onClick={(): void => setConfirmCancel(true)}
+                      >
+                        작업 취소 검토
+                      </button>
+                    )}
+                </div>
+                {detail.job.blockers.length > 0 &&
+                  detail.job.result_summary.status !== 'complete' && (
+                    <section className={styles.todo} aria-label="필요한 작업">
+                      <h3>필요한 작업</h3>
+                      <ul className={styles.checkList}>
+                        {detail.job.blockers.map(
+                          (blocker: string): JSX.Element => (
+                            <li key={blocker}>{blocker}</li>
+                          ),
+                        )}
+                      </ul>
+                    </section>
+                  )}
+                {allowExecution && inspection && (
+                  <section
+                    className={styles.resultGroup}
+                    aria-label="실행 준비 결과"
+                  >
+                    <h3>실행 준비 결과</h3>
+                    {inspection.blockers.length ? (
+                      <ul className={styles.checkList}>
+                        {inspection.blockers.map(
+                          (blocker: string): JSX.Element => (
+                            <li key={blocker}>{blocker}</li>
+                          ),
+                        )}
+                      </ul>
+                    ) : (
+                      <p>
+                        {inspection.mode === 'resume'
+                          ? '기존 작업의 미완료 단계를 이어갈 수 있습니다.'
+                          : inspection.mode === 'start'
+                            ? '현재 기준으로 실행할 수 있습니다.'
+                            : '현재 시작할 실행이 없습니다.'}
+                      </p>
+                    )}
+                    {inspection.mode && (
+                      <button
+                        type="button"
+                        className={styles.primaryAction}
+                        disabled={busy || inspection.blockers.length > 0}
+                        onClick={(): void => {
+                          void operate('execute');
+                        }}
+                      >
+                        {inspection.mode === 'resume'
+                          ? '이 작업 이어서 실행'
+                          : '이 작업 실행'}
+                      </button>
+                    )}
+                  </section>
+                )}
+                {allowExecution && confirmCancel && (
+                  <section
+                    id={cancelConfirmationId}
+                    className={styles.resultGroup}
+                    aria-label="작업 취소 확인"
+                  >
+                    <h3 ref={cancelHeading} tabIndex={-1}>
+                      작업 취소 확인
+                    </h3>
+                    <p>
+                      이 분석 작업의 진행을 취소합니다. 이미 저장된 문서와
+                      결과는 보존됩니다.
+                    </p>
                     <div className={styles.actions}>
                       <button
                         type="button"
-                        disabled={
-                          busy ||
-                          !allowExecution ||
-                          detail.job.state === 'cancelled'
-                        }
+                        disabled={busy}
                         onClick={(): void => {
-                          void operate('prepare');
+                          void operate('cancel');
                         }}
                       >
-                        실행 가능 여부 확인
+                        이 작업 취소
                       </button>
-                      {allowExecution && detail.local.status === 'running' && (
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={(): void => {
-                            void operate('stop');
-                          }}
-                        >
-                          이 기기의 실행 중단
-                        </button>
-                      )}
-                      {allowExecution &&
-                        detail.job.state !== 'cancelled' &&
-                        detail.job.result_summary.status !== 'complete' && (
-                          <button
-                            ref={cancelTrigger}
-                            type="button"
-                            disabled={busy}
-                            aria-expanded={confirmCancel}
-                            aria-controls={
-                              confirmCancel ? cancelConfirmationId : undefined
-                            }
-                            onClick={(): void => setConfirmCancel(true)}
-                          >
-                            작업 취소 검토
-                          </button>
-                        )}
-                    </div>
-                  </div>
-                  {!embedded && (
-                    <div className={styles.factChips} aria-label="작업 정보">
-                      {detail.job.targets.map(
-                        (
-                          target: AnalysisDetail['job']['targets'][number],
-                        ): JSX.Element => (
-                          <Link
-                            key={target.document}
-                            className={styles.factChip}
-                            data-kind="link"
-                            to={`/document?path=${encodeURIComponent(target.document)}`}
-                            state={resultState}
-                          >
-                            <Icon name="file-text" size={14} />
-                            {documentDisplayName(target.document)}
-                          </Link>
-                        ),
-                      )}
-                      <Link
-                        className={styles.factChip}
-                        data-kind="link"
-                        to={`/source?sourceId=${detail.job.source_ref.source_id}&version=${detail.job.source_ref.source_version}`}
-                        state={resultState}
+                      <button
+                        type="button"
+                        onClick={(): void => {
+                          setConfirmCancel(false);
+                          cancelTrigger.current?.focus();
+                        }}
                       >
-                        <Icon name="external-link" size={14} />
-                        분석 당시 원본 버전 열기
-                      </Link>
-                      <span className={styles.factChip}>
-                        결과 {detail.job.result_summary.saved_count} /{' '}
-                        {detail.job.result_summary.required_count} 저장
-                      </span>
+                        돌아가기
+                      </button>
                     </div>
-                  )}
-                  {detail.job.blockers.length > 0 &&
-                    detail.job.result_summary.status !== 'complete' && (
-                      <section className={styles.todo} aria-label="필요한 작업">
-                        <h3>필요한 작업</h3>
-                        <ul className={styles.checkList}>
-                          {detail.job.blockers.map(
-                            (blocker: string): JSX.Element => (
-                              <li key={blocker}>{blocker}</li>
-                            ),
-                          )}
-                        </ul>
-                      </section>
-                    )}
-                  {allowExecution && inspection && (
-                    <section
-                      className={styles.resultGroup}
-                      aria-label="실행 준비 결과"
-                    >
-                      <h3>실행 준비 결과</h3>
-                      {inspection.blockers.length ? (
-                        <ul className={styles.checkList}>
-                          {inspection.blockers.map(
-                            (blocker: string): JSX.Element => (
-                              <li key={blocker}>{blocker}</li>
-                            ),
-                          )}
-                        </ul>
-                      ) : (
-                        <p>
-                          {inspection.mode === 'resume'
-                            ? '기존 작업의 미완료 단계를 이어갈 수 있습니다.'
-                            : inspection.mode === 'start'
-                              ? '현재 기준으로 실행할 수 있습니다.'
-                              : '현재 시작할 실행이 없습니다.'}
-                        </p>
-                      )}
-                      {inspection.mode && (
-                        <button
-                          type="button"
-                          className={styles.primaryAction}
-                          disabled={busy || inspection.blockers.length > 0}
-                          onClick={(): void => {
-                            void operate('execute');
-                          }}
-                        >
-                          {inspection.mode === 'resume'
-                            ? '이 작업 이어서 실행'
-                            : '이 작업 실행'}
-                        </button>
-                      )}
-                    </section>
-                  )}
-                  {allowExecution && confirmCancel && (
-                    <section
-                      id={cancelConfirmationId}
-                      className={styles.resultGroup}
-                      aria-label="작업 취소 확인"
-                    >
-                      <h3 ref={cancelHeading} tabIndex={-1}>
-                        작업 취소 확인
-                      </h3>
-                      <p>
-                        이 분석 작업의 진행을 취소합니다. 이미 저장된 문서와
-                        결과는 보존됩니다.
-                      </p>
-                      <div className={styles.actions}>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={(): void => {
-                            void operate('cancel');
-                          }}
-                        >
-                          이 작업 취소
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(): void => {
-                            setConfirmCancel(false);
-                            cancelTrigger.current?.focus();
-                          }}
-                        >
-                          돌아가기
-                        </button>
-                      </div>
-                    </section>
-                  )}
-                </WorkspaceSection>
-                <details open={embedded ? undefined : true}>
-                  <summary>분석 처리 기록</summary>
-                  <WorkspaceSection title="저장 결과">
-                    {detail.receiptErrors.map(
-                      (
-                        failure: AnalysisDetail['receiptErrors'][number],
-                      ): JSX.Element => (
-                        <p role="alert" key={failure.requestId}>
-                          {failure.message}
-                        </p>
-                      ),
-                    )}
-                    {detail.receipts.length === 0 && (
-                      <p>확인된 저장 기록이 없습니다.</p>
-                    )}
-                    {detail.receipts.map(
-                      (
-                        receipt: AnalysisDetail['receipts'][number],
-                      ): JSX.Element => (
-                        <article
-                          className={styles.receipt}
-                          key={receipt.request_id}
-                        >
-                          <p>
-                            {receipt.saved === true
-                              ? '저장됨'
-                              : receipt.saved === false
-                                ? '저장되지 않음'
-                                : '저장 여부 미확인'}
-                          </p>
-                          {receipt.receipt && (
-                            <Link
-                              to={`/document?path=${encodeURIComponent(receipt.receipt.document)}`}
-                              state={resultState}
-                            >
-                              {documentDisplayName(receipt.receipt.document)}
-                            </Link>
-                          )}
-                          {receipt.cleanup_failures.length > 0 && (
-                            <p>
-                              저장은 완료됐지만 임시 파일 정리 경고가 있습니다.
-                              저장을 반복하지 마세요.
-                            </p>
-                          )}
-                          <AnalysisReceiptDetails receipt={receipt} />
-                        </article>
-                      ),
-                    )}
-                  </WorkspaceSection>
-                  <AnalysisJobContext job={detail.job} />
-                </details>
+                  </section>
+                )}
                 <KnowledgeComparisons
                   key={jobId}
                   jobId={jobId}
@@ -493,11 +479,62 @@ export function AnalysisJobWorkspace({
                     detail.job.lease_status === 'active'
                   }
                 />
-              </>
-            )}
-          </div>
-        )}
-      </WorkspacePage>
+              </TabsContent>
+              <TabsContent value="log" className="grid gap-4">
+                <section aria-label="저장 결과" className="grid gap-2">
+                  <h2 className="text-sm font-semibold">저장 결과</h2>
+                  {detail.receiptErrors.map(
+                    (
+                      failure: AnalysisDetail['receiptErrors'][number],
+                    ): JSX.Element => (
+                      <p role="alert" key={failure.requestId}>
+                        {failure.message}
+                      </p>
+                    ),
+                  )}
+                  {detail.receipts.length === 0 && (
+                    <p>확인된 저장 기록이 없습니다.</p>
+                  )}
+                  {detail.receipts.map(
+                    (
+                      receipt: AnalysisDetail['receipts'][number],
+                    ): JSX.Element => (
+                      <article
+                        className={styles.receipt}
+                        key={receipt.request_id}
+                      >
+                        <p>
+                          {receipt.saved === true
+                            ? '저장됨'
+                            : receipt.saved === false
+                              ? '저장되지 않음'
+                              : '저장 여부 미확인'}
+                        </p>
+                        {receipt.receipt && (
+                          <Link
+                            to={`/document?path=${encodeURIComponent(receipt.receipt.document)}`}
+                            state={resultState}
+                          >
+                            {documentDisplayName(receipt.receipt.document)}
+                          </Link>
+                        )}
+                        {receipt.cleanup_failures.length > 0 && (
+                          <p>
+                            저장은 완료됐지만 임시 파일 정리 경고가 있습니다.
+                            저장을 반복하지 마세요.
+                          </p>
+                        )}
+                        <AnalysisReceiptDetails receipt={receipt} />
+                      </article>
+                    ),
+                  )}
+                </section>
+                <AnalysisJobContext job={detail.job} />
+              </TabsContent>
+            </Tabs>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

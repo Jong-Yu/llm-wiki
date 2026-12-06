@@ -17,6 +17,7 @@ import type {
 } from '../../src/shared/contracts/analysis.contract';
 import '../../src/renderer/shared/theme/tokens.css';
 import '../../src/renderer/shared/theme/controls.scss';
+import '../../src/renderer/shared/theme/ui.css';
 import { AppShell } from '../../src/renderer/app/AppShell';
 import {
   visualConnection,
