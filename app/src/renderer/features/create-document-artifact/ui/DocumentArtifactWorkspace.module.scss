@@ -348,3 +348,10 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+// 작성 당시와 지금 본문이 다른 근거 문서 표시(시안 AR-02)입니다.
+.changed {
+  display: block;
+  color: var(--wiki-color-status-warning);
+  font-size: 12px;
+}

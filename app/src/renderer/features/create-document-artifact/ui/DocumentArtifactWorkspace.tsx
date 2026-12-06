@@ -37,6 +37,13 @@ import type {
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import type { IconName } from '@renderer/shared/ui/Icon';
 import { useDocumentArtifact } from '../model/useDocumentArtifact';
+import { useEvidenceChanges } from '../model/useEvidenceChanges';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+} from '@renderer/shared/ui/kit';
 import styles from './DocumentArtifactWorkspace.module.scss';
 
 const formStatuses = {
@@ -95,6 +102,7 @@ export function DocumentArtifactWorkspace({
     ? `/chat?conversationId=${encodeURIComponent(conversationId)}`
     : '/chat';
   const evidence = artifact ? artifactEvidence(artifact.record.data.basis) : [];
+  const evidenceChanges = useEvidenceChanges(evidence);
   const form = edit?.form ?? { title: '', content: '' };
   const baseline =
     edit?.draft?.draft ??
@@ -294,6 +302,24 @@ export function DocumentArtifactWorkspace({
                   수 없습니다.
                 </p>
               )}
+              {evidenceChanges.changed.length > 0 && (
+                <Alert variant="warning" data-evidence-changed="">
+                  <Icon name="circle-alert" />
+                  <AlertTitle>만든 뒤 근거 문서가 바뀌었습니다</AlertTitle>
+                  <AlertDescription>
+                    {evidenceChanges.changed
+                      .map((path: string): string => documentDisplayName(path))
+                      .join(', ')}
+                    의 본문이 이 결과물을 만든 때와 다릅니다. 바뀐 내용을
+                    반영하려면 원래 대화에서 다시 만들어 주세요.
+                  </AlertDescription>
+                  <AlertActions>
+                    <Link className={styles.button} to={chatHref}>
+                      원래 대화에서 다시 만들기
+                    </Link>
+                  </AlertActions>
+                </Alert>
+              )}
               <div className={styles.layout}>
                 <section
                   className={styles.paperArea}
@@ -387,6 +413,13 @@ export function DocumentArtifactWorkspace({
                               <strong>
                                 {documentDisplayName(item.document)}
                               </strong>
+                              {evidenceChanges.changed.includes(
+                                item.document,
+                              ) && (
+                                <span className={styles.changed}>
+                                  지금 본문과 다름
+                                </span>
+                              )}
                             </span>
                             <Icon name="arrow-right" />
                           </Link>

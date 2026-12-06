@@ -1111,8 +1111,18 @@ async function verify(): Promise<void> {
     content: artifactDocument.body ?? artifactDocument.content,
     context_request: { documents: ['문서-변경과-검토-안내.md'] },
   });
+  // 만든 뒤 근거 문서를 고치면 결과물 맨 위에 ‘근거 문서가 바뀌었습니다’가 나와야 합니다(시안 AR-02).
+  await operation('saveDocument', {
+    document: '문서-변경과-검토-안내.md',
+    content: `${artifactDocument.content}\n산출물 근거 변경 확인 줄\n`,
+    expected_revision: artifactDocument.revision,
+  });
   await js(`location.hash='#/artifact?artifactId=${artifact.record.id}'`);
   await until("document.body.innerText.includes('개인 초안 ·')");
+  await until(
+    "!!document.querySelector('[data-evidence-changed]') && document.body.innerText.includes('지금 본문과 다름')",
+  );
+  console.log('PASS artifact shows that a basis document changed after it was made');
   assert.ok(
     await js(
       `!!document.querySelector('select[aria-label="내려받을 형식"]:enabled')?.querySelector('option[value="md"]') &&
