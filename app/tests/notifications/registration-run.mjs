@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { chromium, expect } from '@playwright/test';
 import axe from 'axe-core';
 
@@ -24,7 +25,7 @@ const built = await build({
   root: here,
   base: './',
   logLevel: 'error',
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@renderer': resolve(app, 'src/renderer'),
@@ -582,8 +583,8 @@ try {
   await reset(detail, () => control('missingText'));
   await available();
   await work()
-    .getByRole('checkbox', { name: '원본에서 빈 페이지입니다' })
-    .check();
+    .getByRole('switch', { name: '원본에서 빈 페이지입니다' })
+    .click();
   await action('이 내용으로 등록 계속').click();
   await continued();
   assert.equal((await snapshot()).detail.corrections[0].method, 'blank');
@@ -983,8 +984,8 @@ try {
   assert.equal((await snapshot()).calls.recoverImages ?? 0, 0);
   await reset(detail, () => control('pptxLowConfidence'));
   await work()
-    .getByRole('checkbox', { name: '내용이 없는 구간입니다' })
-    .check();
+    .getByRole('switch', { name: '내용이 없는 구간입니다' })
+    .click();
   await expect(imageRecovery()).toBeDisabled();
   assert.equal((await snapshot()).calls.recoverImages ?? 0, 0);
   pass(

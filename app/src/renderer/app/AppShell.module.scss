@@ -28,15 +28,16 @@
   *::after {
     box-sizing: border-box;
   }
-  :where(button, input, textarea, select) {
+  // 공통 부품(data-slot)은 Tailwind 층의 색을 쓰므로 층 밖 규칙으로 덮지 않습니다.
+  :where(button, input, textarea, select):not([data-slot]) {
     font: inherit;
     color: inherit;
   }
-  :where(a) {
+  :where(a):not([data-slot]) {
     color: inherit;
     text-decoration: none;
   }
-  :where(a:hover) {
+  :where(a:hover):not([data-slot]) {
     color: var(--wiki-color-action-primary);
   }
   :where(h1, h2, h3, p) {

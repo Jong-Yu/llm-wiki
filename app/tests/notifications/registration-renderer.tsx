@@ -11,6 +11,7 @@ import { DocumentProgressPage } from '@renderer/pages/documents/DocumentProgress
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
 import '@renderer/shared/theme/tokens.css';
 import '@renderer/shared/theme/controls.scss';
+import '@renderer/shared/theme/ui.css';
 import { installNotifications, workflowId } from './fixtures';
 import { fixtureRevision } from '../document-tasks/fixtures';
 
