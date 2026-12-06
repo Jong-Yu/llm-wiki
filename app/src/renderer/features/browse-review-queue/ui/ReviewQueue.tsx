@@ -2,6 +2,19 @@ import { documentDisplayName } from '@renderer/domains/documents';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, MouseEvent, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
+import {
+  FileTextIcon,
+  GitBranchIcon,
+  ListChecksIcon,
+  SearchIcon,
+  SparklesIcon,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import {
+  InputGroup,
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@renderer/shared/ui/kit';
 import { Button } from '@renderer/shared/ui/Button';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { EmptyState } from '@renderer/shared/ui/PageNotice';
@@ -11,13 +24,19 @@ import { useReviewQueue } from '../model/useReviewQueue';
 import {
   reviewQueueKindLabel,
   reviewQueueSkippedReason,
-  summarizeReviewQueue,
+  summarizeTodo,
+  todoKind,
+  todoKindLabels,
 } from '../model/reviewQueuePresentation';
-import type { ReviewGroup } from '../model/reviewQueuePresentation';
+import type {
+  TodoDocument,
+  TodoFilter,
+} from '../model/reviewQueuePresentation';
 import type {
   ReviewQueueItem,
   ReviewQueuePage as ReviewQueueResult,
   ReviewQueueState,
+  TodoKind,
 } from '../model/reviewQueue.types';
 import styles from './ReviewQueue.module.scss';
 
@@ -48,6 +67,11 @@ type ReviewQueueResultsProps = {
   /** 목록이 가려진 좁은 화면의 상세에서도 다시 조회할 수 있게 합니다. */
   onRefresh: () => void;
   page: ReviewQueueResult;
+  /** 종류·문서·검색을 적용해 실제로 보이는 항목입니다. */
+  items: readonly ReviewQueueItem[];
+  counts: Record<ReviewQueueState, number>;
+  /** 거르기 때문에 비었는지 구별합니다. */
+  filtered: boolean;
   busy: boolean;
   refreshRequired: boolean;
   hasIncompleteScope: boolean;
@@ -64,7 +88,16 @@ export type RenderReviewWorkbench = (
   item: ReviewQueueItem,
   onDecided: () => void,
 ) => ReactNode | null;
-export type ReviewQueueProps = { renderWorkbench?: RenderReviewWorkbench };
+/** 서버 검토함 밖에서 합치는 할 일(등록 알림의 내용 확인)입니다. */
+export type ExtraTodo = {
+  items: readonly ReviewQueueItem[];
+  error: string | null;
+  reload: () => void;
+};
+export type ReviewQueueProps = {
+  renderWorkbench?: RenderReviewWorkbench;
+  extra?: ExtraTodo;
+};
 type SkippedItem = ReviewQueueResult['skipped'][number];
 
 const filters: readonly ReviewFilterOption[] = [
@@ -72,6 +105,18 @@ const filters: readonly ReviewFilterOption[] = [
   { value: 'unreviewed', label: '검토 대기', states: ['unreviewed'] },
   { value: 'defer', label: '보류', states: ['defer'] },
   { value: 'pending', label: '다시 검토', states: ['pending'] },
+];
+
+const kindIcons: Record<TodoKind, LucideIcon> = {
+  relation: GitBranchIcon,
+  content: ListChecksIcon,
+  extract: SparklesIcon,
+};
+const todoKinds: readonly (TodoKind | 'all')[] = [
+  'all',
+  'relation',
+  'content',
+  'extract',
 ];
 
 /** 목록과 상세에서 동일한 상태 이름을 표시합니다. */
@@ -91,6 +136,11 @@ function ReviewState({ item }: ReviewStateProps): JSX.Element {
       {item.statusLabel}
     </span>
   );
+}
+
+function KindIcon({ kind }: { kind: ReviewQueueItem['kind'] }): JSX.Element {
+  const Kind = kindIcons[todoKind(kind)];
+  return <Kind className={styles.kindIcon} aria-hidden="true" />;
 }
 
 /** 행은 선택만 담당하고 목적지 이동과 근거 확인은 선택 상세에서 제공합니다. */
@@ -114,14 +164,18 @@ function ReviewQueueEntry({
           onSelect(item.key, event.currentTarget)
         }
       >
-        <span
-          className={styles.dot}
-          data-state={item.status}
-          aria-hidden="true"
-        />
+        <KindIcon kind={item.kind} />
+        <span className={styles.kindLabel}>
+          {reviewQueueKindLabel(item.kind)}
+        </span>
         <span className={styles.rowTitle} data-review-title="">
           {item.title}
         </span>
+        {item.document && (
+          <span className={styles.rowDocument}>
+            {documentDisplayName(item.document)}
+          </span>
+        )}
         {item.status !== 'unreviewed' && <ReviewState item={item} />}
       </button>
     </li>
@@ -171,6 +225,8 @@ function ReviewQueueDetail({
                 <Icon name="file-text" />
                 {documentDisplayName(item.document)}
               </Link>
+            ) : item.kind === 'content_check' ? (
+              '등록 중인 원본'
             ) : (
               '문서 간 대응'
             )}
@@ -211,6 +267,9 @@ function ReviewQueueResults({
   notices,
   onRefresh,
   page,
+  items,
+  counts,
+  filtered,
   busy,
   refreshRequired,
   hasIncompleteScope,
@@ -232,7 +291,7 @@ function ReviewQueueResults({
   );
   const item = refreshRequired
     ? undefined
-    : page.items.find(
+    : items.find(
         (entry: ReviewQueueItem): boolean => entry.key === selectedKey,
       );
   const showList = wide || !item;
@@ -299,15 +358,12 @@ function ReviewQueueResults({
     setSelectedKey(null);
   }
 
-  const { groups, counts } = summarizeReviewQueue(page.items);
   const workbench = item
     ? (renderWorkbench?.(item, (): void => {
-        const index = page.items.findIndex(
+        const index = items.findIndex(
           (entry: ReviewQueueItem): boolean => entry.key === item.key,
         );
-        onDecided(
-          page.items[index + 1]?.key ?? page.items[index - 1]?.key ?? null,
-        );
+        onDecided(items[index + 1]?.key ?? items[index - 1]?.key ?? null);
       }) ?? null)
     : null;
   return (
@@ -326,33 +382,29 @@ function ReviewQueueResults({
       >
         {toolbar}
         {notices}
-        {page.items.length === 0 && !busy && (
+        {items.length === 0 && !busy && (
           <p className={styles.listEmpty}>
-            {hasIncompleteScope
-              ? '일부 자료는 확인하지 못했습니다. 조회 안내를 확인해 주세요.'
-              : '표시할 항목이 없습니다.'}
+            {filtered
+              ? '고른 조건에 맞는 항목이 없습니다.'
+              : hasIncompleteScope
+                ? '일부 자료는 확인하지 못했습니다. 조회 안내를 확인해 주세요.'
+                : '표시할 항목이 없습니다.'}
           </p>
         )}
-        {groups.map((group: ReviewGroup): JSX.Element => (
-          <section key={group.name} className={styles.group}>
-            <h2 className={styles.groupTitle}>
-              <Icon name="file-text" size={13} />
-              <span>{group.name}</span>
-            </h2>
-            <ul className={styles.list} aria-label={`${group.name} 검토 항목`}>
-              {group.items.map((entry: ReviewQueueItem): JSX.Element => (
-                <ReviewQueueEntry
-                  key={entry.key}
-                  item={entry}
-                  selected={entry.key === item?.key}
-                  disabled={refreshRequired}
-                  detailId={`${id}-detail`}
-                  onSelect={select}
-                />
-              ))}
-            </ul>
-          </section>
-        ))}
+        {items.length > 0 && (
+          <ul className={styles.list} aria-label="처리할 일">
+            {items.map((entry: ReviewQueueItem): JSX.Element => (
+              <ReviewQueueEntry
+                key={entry.key}
+                item={entry}
+                selected={entry.key === item?.key}
+                disabled={refreshRequired}
+                detailId={`${id}-detail`}
+                onSelect={select}
+              />
+            ))}
+          </ul>
+        )}
         {(page.nextCursor || hasIncompleteScope) && (
           <div className={styles.pagination}>
             {page.nextCursor ? (
@@ -415,14 +467,14 @@ function ReviewQueueResults({
         ) : (
           <div className={styles.empty}>
             <Icon name="clipboard-check" size={24} />
-            {page.items.length === 0 && !busy ? (
+            {items.length === 0 && !busy ? (
               <>
-                <h2>검토할 항목이 없습니다</h2>
-                <p>새 관계가 추출되면 이곳에 쌓입니다.</p>
+                <h2>처리할 일이 없습니다</h2>
+                <p>새 관계가 추출되거나 등록 내용 확인이 생기면 쌓입니다.</p>
               </>
             ) : (
               <>
-                <h2>검토할 항목을 왼쪽에서 선택하세요</h2>
+                <h2>처리할 일을 목록에서 선택하세요</h2>
                 <p>
                   검토 대기 {counts.unreviewed} · 보류 {counts.defer} · 다시
                   검토 {counts.pending}
@@ -439,8 +491,14 @@ function ReviewQueueResults({
 /** 현재 작업 공간의 검토 대상을 조회하고 목록·원문·판단을 분리된 패널로 보여 줍니다. */
 export function ReviewQueue({
   renderWorkbench,
+  extra,
 }: ReviewQueueProps): JSX.Element {
   const [filter, setFilter] = useState<ReviewFilter>('all');
+  const [todo, setTodo] = useState<TodoFilter>({
+    kind: 'all',
+    document: null,
+    query: '',
+  });
   // 판단 저장 뒤 목록을 다시 읽어도 다음 항목이 이어서 열리게 하는 힌트입니다.
   const [advance, setAdvance] = useState<{
     filter: ReviewFilter;
@@ -454,6 +512,15 @@ export function ReviewQueue({
     ) ?? filters[0];
   const model = useReviewQueue(selected.states);
   const page = model.page;
+  // 내용 확인은 아직 판단하지 않은 일이라 ‘보류’·‘다시 검토’ 거르기에서는 뺍니다.
+  const extraItems =
+    extra && selected.states.includes('unreviewed') ? extra.items : [];
+  const summary = summarizeTodo(
+    page ? [...extraItems, ...page.items] : [],
+    todo,
+  );
+  const filtered =
+    todo.kind !== 'all' || todo.document !== null || todo.query.trim() !== '';
   // 필터를 바꾸면 목록 패널이 다시 만들어지므로 새 필터 상자로 초점을 되돌립니다.
   useLayoutEffect((): void => {
     if (!refocusFilter.current || !page) return;
@@ -472,6 +539,11 @@ export function ReviewQueue({
       {model.error && page && (
         <StatusNotice tone="error" title="검토함을 불러오지 못했습니다">
           {model.error}
+        </StatusNotice>
+      )}
+      {extra?.error && (
+        <StatusNotice tone="warning" title="내용 확인 목록을 읽지 못했습니다">
+          {extra.error}
         </StatusNotice>
       )}
       {(model.refreshRequired || page?.requiresRefresh) && (
@@ -550,12 +622,24 @@ export function ReviewQueue({
             </option>
           ))}
         </select>
+        <InputGroup
+          icon={SearchIcon}
+          type="search"
+          aria-label="할 일 찾기"
+          placeholder="제목·문서 찾기"
+          containerClassName={styles.search}
+          value={todo.query}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+            setTodo({ ...todo, query: event.target.value })
+          }
+        />
         <Button
           variant="secondary"
           size="small"
           onClick={(): void => {
             setAdvance(null);
             model.reload();
+            extra?.reload();
           }}
           disabled={model.busy}
           aria-label="새로고침"
@@ -564,6 +648,44 @@ export function ReviewQueue({
           <Icon name="refresh-cw" />
         </Button>
       </div>
+      <ToggleGroup
+        type="single"
+        aria-label="종류로 거르기"
+        className={styles.kinds}
+        value={todo.kind}
+        onValueChange={(value: string): void => {
+          if (value) setTodo({ ...todo, kind: value as TodoKind | 'all' });
+        }}
+      >
+        {todoKinds.map((kind: TodoKind | 'all'): JSX.Element => (
+          <ToggleGroupItem key={kind} value={kind} data-todo-kind={kind}>
+            {kind === 'all' ? '전체' : todoKindLabels[kind]}
+            <span className={styles.kindCount}>{summary.kindCounts[kind]}</span>
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      {summary.documents.length > 1 && (
+        <div className={styles.documentChips} aria-label="문서로 거르기">
+          {summary.documents.map((entry: TodoDocument): JSX.Element => (
+            <button
+              key={entry.path}
+              type="button"
+              className={styles.chip}
+              aria-pressed={todo.document === entry.path}
+              onClick={(): void =>
+                setTodo({
+                  ...todo,
+                  document: todo.document === entry.path ? null : entry.path,
+                })
+              }
+            >
+              <FileTextIcon aria-hidden="true" />
+              {entry.name}
+              <span>{entry.count}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <details className={styles.coverage} data-review-coverage="">
         <summary
           data-partial={page ? page.items.length < page.totalItems : false}
@@ -679,6 +801,9 @@ export function ReviewQueue({
                 model.reload();
               }}
               page={page}
+              items={summary.visible}
+              counts={summary.counts}
+              filtered={filtered}
               busy={model.busy}
               refreshRequired={model.refreshRequired || page.requiresRefresh}
               hasIncompleteScope={hasIncompleteScope}

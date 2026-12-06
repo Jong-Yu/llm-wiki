@@ -169,7 +169,7 @@ async function run(): Promise<void> {
       ),
     );
     await js(
-      'document.querySelector(\'nav[aria-label="기본 메뉴"] a[href="#/sessions"]\').click()',
+      "location.hash = '#/sessions'",
     );
     await until(
       "document.querySelector('header h1')?.textContent === 'AI 세션'",

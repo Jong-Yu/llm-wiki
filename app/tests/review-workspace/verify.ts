@@ -146,9 +146,9 @@ async function review(): Promise<void> {
   assert.equal(await js(`${body}.includes('${'c'.repeat(32)}')`), false);
   assert.equal(
     await js(
-      `${active}.querySelector('[data-review-kind="document_claim"]')?.closest('section')?.querySelector('h2')?.textContent.trim()`,
+      `${active}.querySelector('[data-review-kind="document_claim"] [data-review-select]')?.textContent.includes('조건 정의')`,
     ),
-    '조건 정의',
+    true,
   );
   assert.equal(
     await js(
@@ -532,9 +532,8 @@ async function review(): Promise<void> {
   );
 
   await reload('ok');
-  await js(
-    'document.querySelector(\'nav[aria-label="기본 메뉴"] a[href="#/sessions"]\').click()',
-  );
+  // AI 세션은 기본 메뉴에서 빠졌으므로(0-1 앱 틀) 주소로 옮겨 갑니다.
+  await js("location.hash = '#/sessions'");
   await until(`document.querySelector('header h1')?.textContent==='AI 세션'`);
   await js(
     'document.querySelector(\'nav[aria-label="기본 메뉴"] a[href="#/review"]\').click()',

@@ -7,6 +7,7 @@ import { AppShell } from '../../src/renderer/app/AppShell';
 import { AiSessions } from '../../src/renderer/features/browse-ai-sessions/ui/AiSessions';
 import { installBridge } from './fixtures';
 import '../../src/renderer/shared/theme/tokens.css';
+import '../../src/renderer/shared/theme/ui.css';
 
 installBridge();
 

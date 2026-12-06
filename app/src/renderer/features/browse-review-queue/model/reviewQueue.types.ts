@@ -3,7 +3,11 @@ export type ReviewQueueKind =
   | 'document_claim'
   | 'pending_document_event'
   | 'document_graph'
-  | 'correspondence_judgment';
+  | 'correspondence_judgment'
+  /** 등록 알림에서 온 내용 확인입니다. 서버 검토함이 아니라 화면에서 합칩니다. */
+  | 'content_check';
+/** 할 일 화면의 종류 거르기입니다(시안 TodoInbox). */
+export type TodoKind = 'relation' | 'content' | 'extract';
 
 export type ReviewQueueItem = {
   key: string;
@@ -20,6 +24,8 @@ export type ReviewQueueItem = {
   document: string | null;
   href: string | null;
   actionLabel: string | null;
+  /** 알림처럼 시각이 있는 항목만 채웁니다. */
+  time?: string;
 };
 
 export type ReviewQueueSkipped = {

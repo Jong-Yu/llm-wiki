@@ -7,8 +7,10 @@ import type {
 } from './reviewQueue.schema';
 import type {
   ReviewQueueItem,
+  ReviewQueueKind,
   ReviewQueuePage,
   ReviewQueueState,
+  TodoKind,
 } from './reviewQueue.types';
 
 /** 응답에 명시된 이름만 사용하고 개체 참조 문자열을 이름으로 추정하지 않습니다. */
@@ -195,7 +197,9 @@ export function presentReviewQueue(
 export function reviewQueueKindLabel(kind: string): string {
   switch (kind) {
     case 'document_claim':
-      return '문서 주장';
+      return '관계 판단';
+    case 'content_check':
+      return '내용 확인';
     case 'pending_document_event':
       return '이전 검토';
     case 'document_graph':
@@ -206,6 +210,19 @@ export function reviewQueueKindLabel(kind: string): string {
       return '검토 대상';
   }
 }
+
+/** 서버 항목 종류를 할 일 화면의 세 갈래(관계 판단·내용 확인·추출 상태)로 나눕니다. */
+export function todoKind(kind: ReviewQueueKind): TodoKind {
+  if (kind === 'content_check') return 'content';
+  if (kind === 'document_graph') return 'extract';
+  return 'relation';
+}
+
+export const todoKindLabels: Record<TodoKind, string> = {
+  relation: '관계 판단',
+  content: '내용 확인',
+  extract: '추출 상태',
+};
 
 /** 조회하지 못한 원인을 표시하며 누락을 검토할 항목 없음으로 해석하지 않습니다. */
 export function reviewQueueSkippedReason(code: string): string {
@@ -231,30 +248,64 @@ export function reviewQueueSkippedReason(code: string): string {
   }
 }
 
-export type ReviewGroup = { name: string; items: ReviewQueueItem[] };
-type ReviewQueueSummary = {
-  groups: ReviewGroup[];
+export type TodoFilter = {
+  kind: TodoKind | 'all';
+  /** 문서 칩으로 고른 문서 경로입니다. */
+  document: string | null;
+  query: string;
+};
+export type TodoDocument = { path: string; name: string; count: number };
+type TodoSummary = {
+  visible: ReviewQueueItem[];
+  kindCounts: Record<TodoKind | 'all', number>;
+  documents: TodoDocument[];
   counts: Record<ReviewQueueState, number>;
 };
 
-/** 서버 순서를 유지하며 문서별 묶음과 상태별 건수를 한 번에 집계합니다. */
-export function summarizeReviewQueue(
+/** 화면에서 거르는 종류·문서·검색을 한 번에 적용합니다. 종류 건수는 문서·검색을 적용한 뒤에 셉니다. */
+export function summarizeTodo(
   items: readonly ReviewQueueItem[],
-): ReviewQueueSummary {
-  const groups = new Map<string, ReviewGroup>();
+  filter: TodoFilter,
+): TodoSummary {
+  const needle = filter.query.trim().toLocaleLowerCase();
+  const documents = new Map<string, TodoDocument>();
+  const kindCounts: Record<TodoKind | 'all', number> = {
+    all: 0,
+    relation: 0,
+    content: 0,
+    extract: 0,
+  };
   const counts: Record<ReviewQueueState, number> = {
     unreviewed: 0,
     defer: 0,
     pending: 0,
   };
+  const visible: ReviewQueueItem[] = [];
   for (const item of items) {
-    const name = item.document
-      ? documentDisplayName(item.document)
-      : '문서 간 대응';
-    const group = groups.get(name);
-    if (group) group.items.push(item);
-    else groups.set(name, { name, items: [item] });
-    counts[item.status]++;
+    if (item.document) {
+      const known = documents.get(item.document);
+      if (known) known.count += 1;
+      else
+        documents.set(item.document, {
+          path: item.document,
+          name: documentDisplayName(item.document),
+          count: 1,
+        });
+    }
+    if (filter.document && item.document !== filter.document) continue;
+    if (
+      needle &&
+      ![item.title, item.document ? documentDisplayName(item.document) : '']
+        .join(' ')
+        .toLocaleLowerCase()
+        .includes(needle)
+    )
+      continue;
+    const kind = todoKind(item.kind);
+    kindCounts.all += 1;
+    kindCounts[kind] += 1;
+    counts[item.status] += 1;
+    if (filter.kind === 'all' || filter.kind === kind) visible.push(item);
   }
-  return { groups: [...groups.values()], counts };
+  return { visible, kindCounts, documents: [...documents.values()], counts };
 }
