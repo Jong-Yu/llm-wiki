@@ -8,6 +8,7 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-174 | `ui` | [개선 시안 화면에 Tailwind와 Radix 공통 부품 도입](domains/ui/DECISIONS.md#d-174--개선-시안-화면에-tailwind와-radix-공통-부품-도입-2026-12-07) |
 | D-173 | `knowledge` | [비교할 다른 문서가 없는 조회에서 대조 종료](domains/knowledge/DECISIONS.md#d-173--비교할-다른-문서가-없는-조회에서-대조-종료-2026-12-02) |
 | D-172 | `analysis` | [개인 Codex의 추출 전용 기본 지침 선택](domains/analysis/DECISIONS.md#d-172--개인-codex의-추출-전용-기본-지침-선택-2026-12-02) |
 | D-171 | `platform` | [Windows 배포본에 원본 렌더러 포함](domains/platform/DECISIONS.md#d-171--windows-배포본에-원본-렌더러-포함-2026-11-26) |

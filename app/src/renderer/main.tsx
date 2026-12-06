@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { HashRouter } from 'react-router';
 import { App } from './app/App';
 import './shared/theme/tokens.css';
+import './shared/theme/ui.css';
 import './shared/theme/controls.scss';
 
 // 실제로 사용하는 라우터와 StrictMode만 조립해 renderer를 시작합니다.

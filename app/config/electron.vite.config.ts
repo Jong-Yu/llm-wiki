@@ -3,6 +3,7 @@ import { defineConfig } from 'electron-vite';
 import type { UserConfig } from 'electron-vite';
 import type { ConfigEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { userGuideAssets } from './userGuideAssets';
 
 const appRoot = resolve(import.meta.dirname, '..');
@@ -58,6 +59,7 @@ export default defineConfig(({ command }: ConfigEnv): UserConfig => {
       server: { host: '127.0.0.1', port: 5173, strictPort: true },
       plugins: [
         react(),
+        tailwindcss(),
         userGuideAssets(),
         {
           name: 'wiki-content-security-policy',

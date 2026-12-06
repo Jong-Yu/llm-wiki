@@ -1,0 +1,149 @@
+/*
+ * 개선 시안 공통 부품(shared/ui/kit)용 Tailwind 입구입니다.
+ * - 색은 tokens.json의 color.ui.* 변수만 연결하므로 밝은·크림·다크 테마가 기존 방식대로 바뀝니다.
+ * - 전역 초기화(preflight)는 넣지 않습니다. 기존 화면은 그대로 두고, data-slot이 붙은 공통 부품만 초기화합니다.
+ * - 테마 값은 .wiki-theme 요소에 정의되므로 직접 쓰는 CSS에서는 --color-* 대신 --wiki-color-ui-* 를 씁니다.
+ * - 눈금은 시안(tailwind.config.js)과 같게 좁혔습니다: 글자 7단계, 굵기 3, 모서리 4, 그림자 3.
+ */
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+@import 'tw-animate-css';
+
+@source '../../';
+
+@custom-variant dark (&:where([data-wiki-theme='dark'], [data-wiki-theme='dark'] *));
+
+@theme inline {
+  --color-*: initial;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+  --color-black: #000;
+  --color-white: #fff;
+  --color-background: var(--wiki-color-ui-background);
+  --color-foreground: var(--wiki-color-ui-foreground);
+  --color-card: var(--wiki-color-ui-card);
+  --color-card-foreground: var(--wiki-color-ui-card-foreground);
+  --color-popover: var(--wiki-color-ui-popover);
+  --color-popover-foreground: var(--wiki-color-ui-popover-foreground);
+  --color-primary: var(--wiki-color-ui-primary);
+  --color-primary-foreground: var(--wiki-color-ui-primary-foreground);
+  --color-primary-soft: var(--wiki-color-ui-primary-soft);
+  --color-secondary: var(--wiki-color-ui-secondary);
+  --color-secondary-foreground: var(--wiki-color-ui-secondary-foreground);
+  --color-muted: var(--wiki-color-ui-muted);
+  --color-muted-foreground: var(--wiki-color-ui-muted-foreground);
+  --color-accent: var(--wiki-color-ui-accent);
+  --color-accent-foreground: var(--wiki-color-ui-accent-foreground);
+  --color-destructive: var(--wiki-color-ui-destructive);
+  --color-destructive-foreground: var(--wiki-color-ui-destructive-foreground);
+  --color-destructive-soft: var(--wiki-color-ui-destructive-soft);
+  --color-success: var(--wiki-color-ui-success);
+  --color-success-soft: var(--wiki-color-ui-success-soft);
+  --color-warning: var(--wiki-color-ui-warning);
+  --color-warning-soft: var(--wiki-color-ui-warning-soft);
+  --color-info: var(--wiki-color-ui-info);
+  --color-info-soft: var(--wiki-color-ui-info-soft);
+  --color-expert: var(--wiki-color-ui-expert);
+  --color-expert-soft: var(--wiki-color-ui-expert-soft);
+  --color-candidate: var(--wiki-color-ui-candidate);
+  --color-candidate-soft: var(--wiki-color-ui-candidate-soft);
+  --color-border: var(--wiki-color-ui-border);
+  --color-input: var(--wiki-color-ui-input);
+  --color-ring: var(--wiki-color-ui-ring);
+  --color-panel: var(--wiki-color-ui-panel);
+  --color-backdrop: var(--wiki-color-ui-backdrop);
+
+  --font-sans: var(--wiki-font-family-ui);
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-*: initial;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 20px;
+  --text-base: 14px;
+  --text-base--line-height: 22px;
+  --text-md: 16px;
+  --text-md--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 26px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+
+  --font-weight-*: initial;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --radius-*: initial;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  --shadow-*: initial;
+  --shadow-sm: 0 1px 2px 0 rgb(20 24 32 / 0.06);
+  --shadow-md:
+    0 4px 12px -2px rgb(20 24 32 / 0.1), 0 1px 3px rgb(20 24 32 / 0.06);
+  --shadow-lg:
+    0 12px 32px -6px rgb(20 24 32 / 0.18), 0 2px 6px rgb(20 24 32 / 0.06);
+
+  --container-form: 720px;
+  --container-page: 1024px;
+
+  --default-transition-duration: 150ms;
+}
+
+@layer base {
+  /* 공통 부품만 초기화합니다. 기존 화면의 요소에는 닿지 않습니다. */
+  [data-slot],
+  [data-slot]::before,
+  [data-slot]::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--wiki-color-ui-border);
+  }
+  :is(button, input, textarea, select)[data-slot] {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    background-color: transparent;
+    border-radius: 0;
+    min-height: 0;
+  }
+  button[data-slot] {
+    cursor: pointer;
+  }
+  button[data-slot]:disabled {
+    cursor: not-allowed;
+  }
+  /* 제목처럼 tabindex=-1로 초점을 옮기는 요소에는 초점 표시를 그리지 않습니다. */
+  [data-slot][tabindex='-1']:focus-visible {
+    outline: none;
+  }
+}
+
+@utility focus-ring {
+  &:focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow:
+      0 0 0 2px var(--wiki-color-ui-background),
+      0 0 0 4px var(--wiki-color-ui-ring);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-slot],
+  [data-slot] *,
+  [data-slot]::before,
+  [data-slot]::after {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+  }
+}

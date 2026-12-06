@@ -1,9 +1,15 @@
 // 공통 높이·선택 화살표·포커스를 한 곳에서 관리하며 화면별 업무 배치는 건드리지 않습니다.
+// data-slot이 붙은 개선 시안 공통 부품(shared/ui/kit)은 ui.css가 맡으므로 제외합니다.
 :where(.wiki-theme) {
-  :where(button, input, textarea, select) {
+  :where(
+    button:not([data-slot]),
+    input:not([data-slot]),
+    textarea:not([data-slot]),
+    select:not([data-slot])
+  ) {
     box-sizing: border-box;
   }
-  :where(button) {
+  :where(button:not([data-slot])) {
     min-height: var(--wiki-component-control-height);
     line-height: var(--wiki-component-control-line-height);
     font-family: var(--wiki-font-family-ui);
@@ -11,11 +17,13 @@
     vertical-align: middle;
     cursor: pointer;
   }
-  :where(button:disabled) {
+  :where(button:disabled:not([data-slot])) {
     cursor: not-allowed;
     opacity: var(--wiki-opacity-disabled);
   }
-  :where(button, a, input, textarea, select, summary):focus-visible {
+  :where(button, a, input, textarea, select, summary):where(
+      :not([data-slot])
+    ):focus-visible {
     outline: 2px solid var(--wiki-color-action-primary);
     outline-offset: 2px;
   }
@@ -24,7 +32,11 @@
     flex-shrink: 0;
     vertical-align: middle;
   }
-  :where(input, textarea, select) {
+  :where(
+    input:not([data-slot]),
+    textarea:not([data-slot]),
+    select:not([data-slot])
+  ) {
     color: var(--wiki-color-text-primary);
     background-color: var(--wiki-color-surface-canvas);
     border: 1px solid var(--wiki-color-border-control);
@@ -34,7 +46,7 @@
     font-size: var(--wiki-font-size-13);
     line-height: var(--wiki-component-control-line-height);
   }
-  :where(input[type='checkbox'], input[type='radio']) {
+  :where(input[type='checkbox'], input[type='radio']):where(:not([data-slot])) {
     width: var(--wiki-component-control-icon-size);
     height: var(--wiki-component-control-icon-size);
     min-height: 0;
@@ -52,13 +64,15 @@
     gap: var(--wiki-space-8);
     min-height: var(--wiki-component-control-height-small);
   }
-  :where(input, textarea, select)[aria-invalid='true'] {
+  :where(input, textarea, select):where(
+      :not([data-slot])
+    )[aria-invalid='true'] {
     border-color: var(--wiki-color-status-danger);
   }
-  :where(input, textarea)[readonly] {
+  :where(input, textarea):where(:not([data-slot]))[readonly] {
     color: var(--wiki-color-text-primary);
   }
-  :where(button:enabled):active {
+  :where(button:enabled:not([data-slot])):active {
     box-shadow: inset 0 0 0 1px currentColor;
   }
 }

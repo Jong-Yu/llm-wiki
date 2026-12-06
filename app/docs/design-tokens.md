@@ -39,6 +39,8 @@ const singleWidth = designTokens.light['layout.responsive.singleWidth'];
 
 루트의 `class="wiki-theme" data-wiki-theme="light|cream|dark"`와 AppShell이 사용자 테마 선택을 적용합니다. CSS는 생성 변수, JS 계산은 `designTokens`를 사용하며 색과 치수를 별도로 재계산하지 않습니다. 주요 버튼은 `color.button.*`, 링크·선택은 `color.action.*`, 공통 프레임은 `color.workbench.*`·`layout.workbench.*`, 읽기/폼 폭은 `layout.content.*`, 컨트롤은 `component.control.*`의 역할을 따릅니다.
 
+Tailwind로 만드는 개선 시안 부품은 `color.ui.*`(shadcn 이름의 33색)만 씁니다. 밝은·크림은 기존 의미 색의 별칭이고 다크만 시안 값을 둡니다. [ui.css](../src/renderer/shared/theme/ui.css)의 `@theme inline`이 `bg-primary`·`text-muted-foreground` 같은 class를 `var(--wiki-color-ui-*)`로 바꾸므로 테마는 같은 루트 속성으로 바뀝니다. 값이 `.wiki-theme` 요소에 정의되므로 손으로 쓰는 CSS에서는 `--color-*` 대신 `--wiki-color-ui-*`를 쓰고, 팝오버·창은 `PortalContainerContext`로 테마가 적용된 요소 안에 띄웁니다. 글자·굵기·모서리·그림자 눈금은 시안과 같게 좁혔으며 새 값이 필요하면 tokens.json에 먼저 추가합니다.
+
 ## 테마 등록과 상속
 
 `modes`는 표시 이름 `label`, 네이티브 `colorScheme`, 선택적 `extends`를 정의합니다. 크림은 `light`를 상속하고 다른 색만 `value.cream`에 둡니다. 별칭은 현재 테마의 참조값을 사용합니다.

@@ -119,7 +119,7 @@ main.tsx (StrictMode · HashRouter)
 
 화면을 조립할 때는 원자·분자별 입력과 상태, 실제 사용처, 페이지별 조합을 확인합니다. [아토믹 UI 목록과 실행 가능한 견본](atomic-catalog.md)
 
-전역 스타일은 `.scss`, 컴포넌트 스타일은 `.module.scss`, 생성 디자인 값은 기존 CSS 변수로 관리합니다. 실제 `shared/ui/`와 `WorkspacePage`·`WorkspaceSection`·`ReadingProperties`를 재사용하며 모든 화면에 같은 패널 수를 강제하지 않습니다.
+전역 스타일은 `.scss`, 컴포넌트 스타일은 `.module.scss`, 생성 디자인 값은 기존 CSS 변수로 관리합니다. 개선 시안으로 옮기는 화면은 [D-174](../../docs/domains/ui/DECISIONS.md#d-174--개선-시안-화면에-tailwind와-radix-공통-부품-도입-2026-12-07)에 따라 `shared/ui/kit/`의 Tailwind·Radix 부품과 `cn()`(`shared/lib/cn.ts`)을 쓰며, 옮긴 화면에서 SCSS Module을 새로 만들지 않습니다. kit 부품은 `@renderer/shared/ui/kit` 입구로만 가져오고 같은 이름의 기존 `shared/ui` 부품과 한 파일에서 섞지 않습니다. Dialog·Menu처럼 함께 써야 하는 하위 부품(`DialogContent` 등)은 한 파일에 두며, 모든 kit 부품의 바깥 요소에는 `data-slot`을 붙입니다. 실제 `shared/ui/`와 `WorkspacePage`·`WorkspaceSection`·`ReadingProperties`를 재사용하며 모든 화면에 같은 패널 수를 강제하지 않습니다.
 
 - Button/Field/Tabs는 네이티브 props/ref·접근 이름·라벨/도움말/오류 연결·키보드 의미를 보존합니다. 제출/일반 행동/이동을 구별하고 업무 저장·권한·테마를 소유하지 않습니다.
 - 패널·알림은 slot과 상태/행동 props로 합성합니다. 읽기 실패·빈 결과·부분 결과·저장 미확인을 구별합니다. 숨긴 패널은 초안을 유지하되 focus·접근성 트리에서 제외합니다.
