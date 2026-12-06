@@ -5,9 +5,32 @@ import type {
 import { sourceAnchorLabel, structuredTextValue } from './sourceAnchors';
 import { displayValue, predicateText, valueObject } from './buildOntologyGraph';
 
+/** 서버가 허용하는 개념 유형 9가지(고정)와 화면 이름·색입니다. 범례 겸 거르기에 이 순서로 놓습니다. */
+export const ontologyTypes: readonly {
+  value: string;
+  label: string;
+  color: string;
+}[] = [
+  { value: 'person', label: '사람', color: 'hsl(12 62% 48%)' },
+  { value: 'organization', label: '조직', color: 'hsl(330 45% 46%)' },
+  { value: 'system', label: '시스템', color: 'hsl(210 62% 44%)' },
+  { value: 'physical_object', label: '물리 객체', color: 'hsl(24 70% 42%)' },
+  { value: 'substance', label: '물질', color: 'hsl(180 50% 34%)' },
+  { value: 'place', label: '장소', color: 'hsl(95 40% 36%)' },
+  { value: 'process', label: '과정', color: 'hsl(45 75% 36%)' },
+  { value: 'concept', label: '개념', color: 'hsl(265 40% 50%)' },
+  { value: 'document', label: '문서', color: 'hsl(220 10% 44%)' },
+];
+
 const termLabels: Record<string, string> = {
   concept: '개념',
   document: '문서',
+  person: '사람',
+  organization: '조직',
+  process: '과정',
+  physical_object: '물리 객체',
+  substance: '물질',
+  place: '장소',
   source_anchor: '원문 근거',
   system: '시스템',
   component: '구성 요소',

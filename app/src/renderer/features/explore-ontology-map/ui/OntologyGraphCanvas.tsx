@@ -24,7 +24,7 @@ import type {
 } from '../model/ontologyMap.types';
 import { buildExplorationLayout } from '../model/buildExplorationLayout';
 import { valueObject } from '../model/buildOntologyGraph';
-import { ontologyTermLabel } from '../model/ontologyLabels';
+import { ontologyTermLabel, ontologyTypes } from '../model/ontologyLabels';
 import { buildOntologyLayout } from '../model/buildOntologyLayout';
 import type {
   LayoutEdge,
@@ -67,8 +67,17 @@ export type OntologyGraphCanvasProps = {
   onClearSelection: () => void;
   memory: Map<string, OntologyGraphView>;
 };
-/** 개념 종류 이름에서 항상 같은 색을 만들어, 같은 종류끼리 같은 색 타일을 갖게 합니다. */
+function isKnownType(type: string): boolean {
+  return ontologyTypes.some(
+    (item: { value: string }): boolean => item.value === type,
+  );
+}
+/** 고정 9가지 유형은 정해진 색을, 그 밖의 이름은 이름에서 만든 색을 씁니다. 같은 종류끼리 같은 색 타일을 갖게 합니다. */
 function typeColor(type: string): string {
+  const known = ontologyTypes.find(
+    (item: { value: string }): boolean => item.value === type,
+  );
+  if (known) return known.color;
   let hash = 0;
   for (const char of type) hash = (hash * 31 + char.charCodeAt(0)) % 360;
   return `hsl(${hash} 55% 42%)`;
@@ -164,6 +173,8 @@ function OntologyGraphViewport({
   const [isPanning, setIsPanning] = useState(false);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
+  /** 범례에서 고른 유형입니다. 다른 유형의 개념은 흐리게 둡니다(시안 OE 범례 겸 거르기). */
+  const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<DragPosition | null>(null);
   const nodeElements = useRef(new Map<string, HTMLButtonElement>());
@@ -215,6 +226,15 @@ function OntologyGraphViewport({
       ).size > 1,
     [graph],
   );
+  const typeCounts = useMemo((): Map<string, number> => {
+    const counts = new Map<string, number>();
+    for (const concept of graph.concepts)
+      counts.set(
+        concept.entity.type,
+        (counts.get(concept.entity.type) ?? 0) + 1,
+      );
+    return counts;
+  }, [graph]);
   const anchor = exploration
     ? (layout.nodes.find(
         (node: LayoutNode): boolean => node.key === exploration.seeds[0],
@@ -609,7 +629,9 @@ function OntologyGraphViewport({
 
   /** 노드는 같은 문서·개체 참조를 상세 선택으로 전달합니다. */
   function renderConcept(node: LayoutNode): JSX.Element {
-    const dim = filtering && !active.has(node.key) && !node.topic;
+    const dim =
+      (filtering && !active.has(node.key) && !node.topic) ||
+      (typeFilter !== null && node.concept.entity.type !== typeFilter);
     return (
       <button
         key={node.key}
@@ -635,9 +657,11 @@ function OntologyGraphViewport({
         <i
           className={styles.avatar}
           style={{
-            backgroundColor: mixedTypes
-              ? typeColor(node.concept.entity.type)
-              : 'var(--wiki-color-text-secondary)',
+            // 고정 유형은 범례와 같은 색을 늘 씁니다. 모르는 유형은 섞여 있을 때만 색으로 구분합니다.
+            backgroundColor:
+              mixedTypes || isKnownType(node.concept.entity.type)
+                ? typeColor(node.concept.entity.type)
+                : 'var(--wiki-color-text-secondary)',
           }}
           aria-hidden="true"
         >
@@ -798,6 +822,51 @@ function OntologyGraphViewport({
       {notices && <div className={styles.notices}>{notices}</div>}
       {!exploration && relationControls}
       <div className={styles.stage}>
+        {graph.concepts.length > 0 && (
+          <div
+            className={styles.typeLegend}
+            role="group"
+            aria-label="유형으로 걸러 보기"
+          >
+            {[
+              { value: null, label: '전체', color: null },
+              ...ontologyTypes,
+            ].map(
+              (item: {
+                value: string | null;
+                label: string;
+                color: string | null;
+              }): JSX.Element => {
+                const count =
+                  item.value === null
+                    ? graph.concepts.length
+                    : (typeCounts.get(item.value) ?? 0);
+                return (
+                  <button
+                    key={item.label}
+                    type="button"
+                    aria-pressed={typeFilter === item.value}
+                    disabled={item.value !== null && count === 0}
+                    onClick={(): void =>
+                      setTypeFilter(
+                        typeFilter === item.value ? null : item.value,
+                      )
+                    }
+                  >
+                    {item.color && (
+                      <i
+                        style={{ backgroundColor: item.color }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    {item.label}
+                    <span>{count}</span>
+                  </button>
+                );
+              },
+            )}
+          </div>
+        )}
         <div className={styles.legend} aria-label="선 종류 범례">
           <span className={styles.machine}>
             <i />
