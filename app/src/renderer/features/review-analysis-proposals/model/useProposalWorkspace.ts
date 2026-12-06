@@ -63,6 +63,10 @@ type ProposalWorkspaceModel = {
   complete: (values: CompletionFields) => void;
   read: (id: string) => void;
   validateOrApply: (operation: 'validate' | 'apply') => void;
+  /** 머리줄 ‘반영’ — 지금 기준으로 검사하고, 통과하면 이어서 반영합니다(시안 RC-01). */
+  applyWithCheck: () => Promise<void>;
+  /** 사라진 관계를 다 판단하고 쓰기 권한이 있어야 ‘반영’을 누를 수 있습니다. */
+  applyReady: boolean;
 };
 
 /** 요청별 ID는 전송 전에 만들며 재조회 시 동일 ID를 유지합니다. */
@@ -307,6 +311,37 @@ export function useProposalWorkspace(
     void session.run(request);
   }
 
+  async function applyWithCheck(): Promise<void> {
+    const current = session.snapshot().record;
+    if (!current?.candidate_ref) return;
+    setConfirmed(false);
+    await session.run({
+      ...session.requestFields(),
+      operation: 'validate',
+      input: { proposal_id: current.proposal_id },
+    });
+    // 검사 결과는 진단 칸에 남습니다. 통과하지 못하면 반영하지 않습니다.
+    const checked = session.snapshot();
+    const target = checked.record;
+    if (
+      !target?.candidate_ref ||
+      checked.pending ||
+      proposalRelations(target).undecidedIds.length > 0 ||
+      !canApplyProposal(target, checked.validation)
+    )
+      return;
+    await session.run({
+      ...session.requestFields(),
+      operation: 'apply',
+      input: {
+        proposal_id: target.proposal_id,
+        request_id: requestId(),
+        expected_state_revision: target.state_revision,
+        candidate_revision: target.candidate_ref.candidate_revision,
+      },
+    });
+  }
+
   const lookupDisabled =
     state.busy || !!state.pending || !!executing || executionUnresolved;
   return {
@@ -358,5 +393,12 @@ export function useProposalWorkspace(
     complete,
     read,
     validateOrApply,
+    applyWithCheck,
+    applyReady:
+      !!record?.candidate_ref &&
+      !editLocked &&
+      !saved &&
+      record.basis_status === 'current' &&
+      relations.undecidedIds.length === 0,
   };
 }

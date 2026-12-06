@@ -387,7 +387,7 @@ async function run(directory: string): Promise<void> {
   await until("document.body.innerText.includes('자동 검사 통과')");
   await capture('proposal-workspace-wide');
   await js(
-    "document.querySelector('[aria-label=\"반영하기\"]')?.scrollIntoView({block:'start'})",
+    "[...document.querySelectorAll('summary')].find(x=>x.textContent.trim()==='진단 결과')?.scrollIntoView({block:'start'})",
   );
   await capture('proposal-workspace-lower');
   await js(

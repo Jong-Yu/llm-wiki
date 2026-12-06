@@ -63,14 +63,12 @@ function ProposalWorkspace({
     selected,
     relations,
     automaticPassed,
-    isConfirmed,
     setConfirmed,
     receipt,
     saved,
     canWrite,
     diagnosticRecord,
     controls,
-    editLocked,
     draftKey,
     currentSource,
     review,
@@ -81,7 +79,8 @@ function ProposalWorkspace({
     readReview,
     complete,
     read,
-    validateOrApply,
+    applyWithCheck,
+    applyReady,
   } = useProposalWorkspace(session);
 
   // 화면 제목과 대상 문서는 앱 Header의 경로가 보이고, 행동 버튼(최대 3개)은 Header 오른쪽에 놓입니다.
@@ -95,6 +94,21 @@ function ProposalWorkspace({
         >
           새로고침
         </Button>
+        {record?.candidate_ref && !saved && (
+          <Button
+            disabled={state.busy || !applyReady}
+            title={
+              applyReady
+                ? '지금 기준으로 검사하고, 통과하면 반영합니다'
+                : '사라진 관계를 모두 판단하면 반영할 수 있습니다'
+            }
+            onClick={(): void => {
+              void applyWithCheck();
+            }}
+          >
+            반영
+          </Button>
+        )}
       </HeaderActions>
     </>
   );
@@ -173,36 +187,6 @@ function ProposalWorkspace({
         report={state.validation}
         record={diagnosticRecord}
       />
-    </>
-  );
-  const applyPart = (
-    <>
-      {record?.candidate_ref && (
-        <section className={styles.form}>
-          <Button
-            variant="secondary"
-            disabled={controls.validateDisabled}
-            onClick={(): void => validateOrApply('validate')}
-          >
-            검사
-          </Button>
-          <label className={styles.check}>
-            <input
-              type="checkbox"
-              checked={isConfirmed}
-              disabled={editLocked}
-              onChange={(): void => setConfirmed(!isConfirmed)}
-            />
-            추가·사라진 관계와 근거를 모두 확인했고, 전체를 반영합니다.
-          </label>
-          <Button
-            disabled={controls.applyDisabled}
-            onClick={(): void => validateOrApply('apply')}
-          >
-            검사 후 반영
-          </Button>
-        </section>
-      )}
     </>
   );
   const recordsPart = (
@@ -302,9 +286,7 @@ function ProposalWorkspace({
           <div className={styles.emptyCard}>
             <Icon name="files" size={24} />
             <h2>비교할 추출 결과가 없습니다</h2>
-            <p>
-              문서의 &lsquo;관계 재추출&rsquo; 결과에서 이 화면으로 들어옵니다.
-            </p>
+            <p>관계 다시 추출이 끝나면 여기에 나옵니다.</p>
             {document && (
               <Link
                 className={styles.toolbarLink}
@@ -329,8 +311,10 @@ function ProposalWorkspace({
               <section className={styles.intro} aria-label="이 화면에서 할 일">
                 <h2>AI가 다시 뽑은 관계를 저장된 관계와 비교했습니다</h2>
                 <p>
-                  달라진 관계만 모아 보여 줍니다. 사라진 관계는 복구·재추출·제외
-                  중 하나로 판단하고, 판단을 마치면 검사 후 반영합니다.
+                  추가 {relations.added.length} · 사라짐{' '}
+                  {relations.removed.length} · 그대로 {relations.same.length} —
+                  사라질 관계만 판단하면 머리줄의 ‘반영’으로 반영할 수 있습니다.
+                  검사는 반영할 때 자동으로 합니다.
                 </p>
                 <p
                   className={styles.todo}
@@ -346,7 +330,7 @@ function ProposalWorkspace({
                     ? '새 버전으로 반영되었습니다.'
                     : relations.undecidedIds.length > 0
                       ? `지금 할 일: 사라진 관계 ${relations.undecidedIds.length}건을 판단해 주세요.`
-                      : '지금 할 일: 아래 “진단하고 반영하기”에서 검사한 뒤 반영해 주세요.'}
+                      : '지금 할 일: 머리줄의 ‘반영’을 눌러 주세요. 검사를 통과하면 바로 반영됩니다.'}
                 </p>
               </section>
               {record.basis_status !== 'current' && (
@@ -382,12 +366,6 @@ function ProposalWorkspace({
                   />
                 )}
               />
-              {record.candidate_ref && (
-                <section className={styles.applyStep} aria-label="반영하기">
-                  <h2>반영하기</h2>
-                  {applyPart}
-                </section>
-              )}
               {savedPart}
               <details className={styles.diagSection} open>
                 <summary>진단 결과</summary>
