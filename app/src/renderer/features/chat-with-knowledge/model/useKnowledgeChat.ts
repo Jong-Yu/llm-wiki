@@ -107,6 +107,8 @@ export type KnowledgeChatModel = {
     questionRunId?: string,
   ) => Promise<ChatThread | null>;
   clearDocumentScope: () => void;
+  /** 입력창 ‘@문서’로 고른 문서를 질문 범위에 더합니다(최대 8개). */
+  addDocumentScope: (document: string) => void;
   diagnose: () => Promise<void>;
   acknowledgeConversation: () => void;
   retryRecovery: () => void;
@@ -1168,6 +1170,27 @@ export function useKnowledgeChat(
           noEvidenceQuestion: null,
           searchNotice: '',
         });
+    },
+    addDocumentScope: (document: string): void => {
+      const current = stateRef.current.threads.find(
+        (item: ChatThread): boolean => item.id === stateRef.current.activeId,
+      );
+      if (
+        !current ||
+        !isDocumentPath(document) ||
+        current.documents.includes(document) ||
+        current.documents.length >= 8 ||
+        locked.current ||
+        stateRef.current.pending ||
+        chatRunActive(run) ||
+        chatAwaitingClarification(conversationRef.current)
+      )
+        return;
+      patchThread({
+        documents: [...current.documents, document],
+        noEvidenceQuestion: null,
+        searchNotice: '',
+      });
     },
     diagnose,
   };

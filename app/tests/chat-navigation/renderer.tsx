@@ -513,6 +513,27 @@ Object.defineProperty(window, 'wiki', {
               },
             },
           };
+        if (request.operation === 'search')
+          return {
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data: {
+                matches: ['notes/본문만 맞음.md', 'mention-target.md'].map(
+                  (document: string) => ({
+                    document,
+                    revision: 'a'.repeat(64),
+                    snippet: '',
+                  }),
+                ),
+                truncated: false,
+                skipped: [],
+                scanned: 2,
+              },
+            },
+          };
         if (request.operation === 'questionContext') {
           if (checks.delayContext)
             await new Promise<void>((done: () => void): void => {

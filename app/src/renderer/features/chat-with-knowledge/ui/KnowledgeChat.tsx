@@ -21,6 +21,7 @@ import { aiModelOptions } from '../model/aiModelOptions';
 import {
   downloadAnswerMarkdown,
   loadChatAccess,
+  findMentionDocuments,
 } from '../api/knowledgeChat.api';
 import type { ChatAccess } from '../api/knowledgeChat.api';
 import { useKnowledgeChat } from '../model/useKnowledgeChat';
@@ -216,6 +217,20 @@ function ConnectedKnowledgeChat({
   const pending = model.pending !== null;
   const scopeDisabled = actionsDisabled || pending || uncertain;
   const modelDisabled = scopeDisabled || !!model.clarification;
+  const addDocumentScope = model.addDocumentScope;
+  const mention = useMemo(
+    (): {
+      find: (query: string) => Promise<string[]>;
+      onPick: (document: string) => void;
+      disabled: boolean;
+    } => ({
+      find: (query: string): Promise<string[]> =>
+        findMentionDocuments(access.session, query),
+      onPick: addDocumentScope,
+      disabled: modelDisabled,
+    }),
+    [access.session, addDocumentScope, modelDisabled],
+  );
   // 연결 여부는 다른 화면과 같은 공통 훅으로 판단합니다. 진단 점검 항목은 실패 사유 안내에만 씁니다.
   const ai = useAiConnection();
   const aiUnavailable = ai.status === 'required';
@@ -780,6 +795,7 @@ function ConnectedKnowledgeChat({
               />
             ) : (
               <ChatComposer
+                mention={mention}
                 key={model.thread.id}
                 draft={model.thread.draft}
                 onDraft={model.setDraft}

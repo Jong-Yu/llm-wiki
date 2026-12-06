@@ -1,5 +1,6 @@
 import { Spinner } from '@renderer/shared/ui/Spinner';
-import { useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { documentDisplayName } from '@renderer/domains/documents';
 import type {
   ChangeEvent,
   ClipboardEvent,
@@ -56,6 +57,12 @@ type ChatComposerProps = {
     onClear: () => void;
     clearDisabled: boolean;
   } | null;
+  /** 입력창의 ‘@문서이름’으로 질문 범위에 문서를 더합니다(시안 CH-03). 없으면 @를 글자로만 씁니다. */
+  mention?: {
+    find: (query: string) => Promise<string[]>;
+    onPick: (document: string) => void;
+    disabled: boolean;
+  };
   /** 입력을 막는 이유(연결 필요·준비 중 등)입니다. 막혀 있으면 문구를 바꾸고 옵션을 숨깁니다. */
   locked: boolean;
   disabled: boolean;
@@ -114,7 +121,93 @@ export function ChatComposer({
   onStop,
   textareaRef,
   onKeyDown,
+  mention,
 }: ChatComposerProps): JSX.Element {
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [mentionOptions, setMentionOptions] = useState<string[]>([]);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  // 고를 문서는 글자가 멈춘 뒤(0.2초) 한 번 찾고, 늦게 온 이전 응답은 버립니다.
+  const findMention = useEffectEvent((query: string): Promise<string[]> =>
+    mention ? mention.find(query) : Promise.resolve([]),
+  );
+  useEffect((): (() => void) | undefined => {
+    if (mentionQuery === null || mentionQuery === '') return;
+    let live = true;
+    const timer = window.setTimeout((): void => {
+      findMention(mentionQuery).then(
+        (found: string[]): void => {
+          if (!live) return;
+          setMentionOptions(found);
+          setMentionIndex(0);
+        },
+        (): void => {
+          if (live) setMentionOptions([]);
+        },
+      );
+    }, 200);
+    return (): void => {
+      live = false;
+      window.clearTimeout(timer);
+    };
+  }, [mentionQuery]);
+  const mentionOpen =
+    !!mention &&
+    !mention.disabled &&
+    mentionQuery !== null &&
+    mentionQuery !== '' &&
+    mentionOptions.length > 0;
+
+  /** 커서 앞 글자가 ‘@이름’이면 그 이름으로 문서를 찾습니다. */
+  function readMention(value: string, caret: number): void {
+    if (!mention || mention.disabled) return;
+    const match = /(?:^|\s)@([^\s@]{0,40})$/.exec(value.slice(0, caret));
+    const next = match ? match[1] : null;
+    setMentionQuery(next);
+    if (!next) setMentionOptions([]);
+  }
+  /** 고른 문서를 범위에 더하고 입력한 ‘@이름’은 지웁니다. */
+  function pickMention(document: string): void {
+    const element = textareaRef.current;
+    const caret = element?.selectionStart ?? draft.length;
+    const before = draft.slice(0, caret).replace(/(^|\s)@[^\s@]{0,40}$/, '$1');
+    onDraft(before + draft.slice(caret));
+    mention?.onPick(document);
+    setMentionQuery(null);
+    setMentionOptions([]);
+    requestAnimationFrame((): void => {
+      element?.focus();
+      element?.setSelectionRange(before.length, before.length);
+    });
+  }
+  /** 후보가 열려 있으면 위·아래·Enter·Tab·Esc는 후보 고르기에 씁니다. */
+  function keyDown(event: KeyboardEvent<HTMLTextAreaElement>): void {
+    if (mentionOpen) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        setMentionIndex(
+          (index: number): number =>
+            (index + step + mentionOptions.length) % mentionOptions.length,
+        );
+        return;
+      }
+      if (
+        (event.key === 'Enter' && !event.nativeEvent.isComposing) ||
+        event.key === 'Tab'
+      ) {
+        event.preventDefault();
+        pickMention(mentionOptions[mentionIndex] ?? mentionOptions[0]);
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMentionQuery(null);
+        setMentionOptions([]);
+        return;
+      }
+    }
+    onKeyDown(event);
+  }
   const [notice, setNotice] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
   const readInFlight = useRef(false);
@@ -262,12 +355,56 @@ export function ChatComposer({
                         : '문서에 대해 질문하세요'
           }
           disabled={disabled || reading}
-          onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-            onDraft(event.currentTarget.value)
+          role={mention ? 'combobox' : undefined}
+          aria-expanded={mention ? mentionOpen : undefined}
+          aria-controls={mention ? 'knowledge-chat-mentions' : undefined}
+          aria-autocomplete={mention ? 'list' : undefined}
+          aria-activedescendant={
+            mentionOpen ? `knowledge-chat-mention-${mentionIndex}` : undefined
           }
+          onChange={(event: ChangeEvent<HTMLTextAreaElement>): void => {
+            onDraft(event.currentTarget.value);
+            readMention(
+              event.currentTarget.value,
+              event.currentTarget.selectionStart,
+            );
+          }}
           onPaste={paste}
-          onKeyDown={onKeyDown}
+          onKeyDown={keyDown}
+          onBlur={(): void => {
+            // 후보를 눌러 고를 시간을 두고 닫습니다.
+            window.setTimeout((): void => setMentionQuery(null), 150);
+          }}
         />
+        {mention && (
+          <ul
+            id="knowledge-chat-mentions"
+            role="listbox"
+            aria-label="질문 범위에 더할 문서"
+            className={styles.mentions}
+            hidden={!mentionOpen}
+          >
+            {mentionOptions.map(
+              (document: string, index: number): JSX.Element => (
+                <li
+                  key={document}
+                  id={`knowledge-chat-mention-${index}`}
+                  role="option"
+                  aria-selected={index === mentionIndex}
+                  onMouseDown={(event: {
+                    preventDefault: () => void;
+                  }): void => {
+                    event.preventDefault();
+                    pickMention(document);
+                  }}
+                >
+                  <Icon name="file-text" size={14} />
+                  {documentDisplayName(document)}
+                </li>
+              ),
+            )}
+          </ul>
+        )}
         {reading && (
           <p className={styles.reading} role="status">
             <Spinner size={13} /> 파일을 읽는 중이에요…

@@ -643,6 +643,20 @@ async function verify(): Promise<void> {
       false,
     );
     console.log('PASS 문서에서 시작한 질문의 명시 범위·자동 실행 없음');
+    // ‘@이름’을 치면 이름이 맞는 문서가 먼저 나오고, Enter로 고르면 질문 범위에 더해지며 입력한 ‘@이름’은 지워집니다.
+    await js(
+      "(() => { const t=document.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,'질문 @ment'); t.setSelectionRange(9,9); t.dispatchEvent(new Event('input',{bubbles:true})); t.focus(); })()",
+    );
+    await until(
+      "!document.getElementById('knowledge-chat-mentions')?.hidden && document.querySelector('#knowledge-chat-mention-0')?.textContent.includes('mention-target')",
+    );
+    await js(
+      "document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))",
+    );
+    await until(
+      "document.body.innerText.includes('질문 범위: example, mention-target') && document.querySelector('textarea').value==='질문 '",
+    );
+    console.log('PASS @문서로 질문 범위에 문서 더하기');
     await js(
       "location.hash='/chat?conversationId='+'b'.repeat(32)+'&questionRunId='+'6'.repeat(32)",
     );

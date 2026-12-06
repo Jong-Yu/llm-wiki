@@ -173,3 +173,35 @@
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
 }
+
+// ‘@문서’ 후보 목록 — 입력창 바로 아래에 겹쳐 띄웁니다(시안 CH-03).
+.mentions {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 12px;
+  z-index: 5;
+  min-width: 240px;
+  max-width: min(420px, calc(100% - 24px));
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: 8px;
+  background-color: var(--wiki-color-surface-canvas);
+  box-shadow: 0 6px 16px rgb(0 0 0 / 12%);
+  li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  li[aria-selected='true'],
+  li:hover {
+    background-color: var(--wiki-color-action-surface);
+  }
+}

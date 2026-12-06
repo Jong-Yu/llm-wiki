@@ -1,3 +1,4 @@
+import { documentDisplayName } from '@renderer/domains/documents';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
@@ -316,6 +317,34 @@ async function expandedTerms(
   } catch {
     return [];
   }
+}
+
+/** 입력창의 ‘@문서이름’ 후보입니다. 이름에 글자가 들어간 문서를 앞에 두고 최대 6개를 돌려줍니다. */
+export async function findMentionDocuments(
+  session: QuestionSession,
+  query: string,
+): Promise<string[]> {
+  const value = await requestChat({
+    ...session,
+    operation: 'search',
+    input: { query, limit: 20 },
+  });
+  const parsed = searchSchema.safeParse(value);
+  if (!parsed.success) return [];
+  const needle = query.toLocaleLowerCase();
+  const documents = [
+    ...new Set(
+      parsed.data.matches.map(
+        (match: (typeof parsed.data.matches)[number]): string => match.document,
+      ),
+    ),
+  ];
+  const named = (path: string): boolean =>
+    documentDisplayName(path).toLocaleLowerCase().includes(needle);
+  return [
+    ...documents.filter(named),
+    ...documents.filter((path: string): boolean => !named(path)),
+  ].slice(0, 6);
 }
 
 /** 조사를 뗀 검색어별로 조회하고, 구체적인 검색어가 걸린 문서를 앞에 두어 상위 8개를 고릅니다. */
