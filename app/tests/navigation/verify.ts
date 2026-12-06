@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFile, realpath } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import { registerRuntimeHandlers } from '@main/ipc/registerRuntimeHandlers';
 import { registerConnectionHandlers } from '@main/ipc/registerConnectionHandlers';
 import { parseSourceRegistrationResult } from '@contracts/sources.contract';
@@ -487,6 +487,48 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   assert.equal(await js('location.hash'), '#/settings');
   pass(
     'legacy connections redirect preserves its document and does not navigate again while hidden',
+  );
+  const picked = ['navigation-a.md', 'register-batch.md', 'register-batch.txt'];
+  for (const name of picked)
+    await writeFile(join(root, name), `# ${name}\n\n여러 파일 등록 검증 본문\n`);
+  // 네이티브 선택 창 대신 고른 경로만 돌려줍니다. 읽기·검사는 제품 main이 그대로 합니다.
+  Object.assign(dialog, {
+    showOpenDialog: async (): Promise<Electron.OpenDialogReturnValue> => ({
+      canceled: false,
+      filePaths: picked.map((name: string): string => join(root, name)),
+    }),
+  });
+  await go('/register');
+  await until(
+    `!!document.querySelector(${JSON.stringify(active + ' [data-slot="dropzone"]:not(:disabled)')})`,
+  );
+  await js(
+    `document.querySelector(${JSON.stringify(active + ' [data-slot="dropzone"]')}).click()`,
+  );
+  await until(
+    "document.querySelectorAll('[aria-label=\"등록할 파일\"] > li').length === 3",
+  );
+  await until(visibleIncludes('같은 이름 확인 중') + ' === false');
+  assert.equal(
+    await js(
+      "Array.from(document.querySelectorAll('[aria-label=\"등록할 파일\"] > li')).filter(e => e.innerText.includes('같은 이름의 문서가 있습니다')).length",
+    ),
+    2,
+  );
+  await click('다른 이름으로 (register-batch-2)');
+  await capture('register-batch');
+  await click('3개 등록');
+  await until("location.hash === '#/documents'");
+  const titles = (await js(
+    "(async () => { const c=await window.wiki.connection.getState(); const r=await window.wiki.documents.list({connectionId:c.data.connectionId,cursor:null,limit:50,groupSources:true}); return r.ok ? r.data.items.filter(i=>i.kind==='source').map(i=>i.title) : []; })()",
+  )) as string[];
+  assert.equal(
+    titles.filter((title: string): boolean => title === 'register-batch')
+      .length,
+    2,
+  );
+  pass(
+    'register several files: same names resolved in their rows, then all registered from one action',
   );
   window.setContentSize(480, 800);
   for (const path of [

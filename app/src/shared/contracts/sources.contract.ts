@@ -26,6 +26,11 @@ export const sourceExpectedScopeSchema = z.strictObject({
 });
 export type SourceExpectedScope = z.infer<typeof sourceExpectedScopeSchema>;
 export const sourceSessionSchema = session.strict();
+/** 여러 파일을 한 번에 고를 때 한 번에 받는 최대 개수입니다. */
+export const MAX_CHOSEN_SOURCES = 20;
+export const sourceChooseRequestSchema = session
+  .extend({ multiple: z.boolean().optional() })
+  .strict();
 export const sourceReceiptRequestSchema = session
   .extend({ requestId: identifier })
   .strict();
@@ -96,7 +101,22 @@ const file = z.object({
   sizeBytes: z.number().int().min(0).max(MAX_SOURCE_BYTES),
 });
 const chosenFileResult = z.discriminatedUnion('ok', [
-  z.object({ ok: z.literal(true), data: file.nullable() }),
+  z.object({
+    ok: z.literal(true),
+    data: file.nullable(),
+    /** 여러 개를 고른 경우 받은 파일 전체(첫 파일이 data)입니다. */
+    files: z.array(file).max(MAX_CHOSEN_SOURCES).optional(),
+    /** 여러 개 중 받지 못한 파일과 그 이유입니다. */
+    rejected: z
+      .array(
+        z.object({
+          filename: z.string().min(1).max(255),
+          message: z.string().min(1),
+        }),
+      )
+      .max(100)
+      .optional(),
+  }),
   failure,
 ]);
 const registrationBase = z.object({
@@ -193,6 +213,7 @@ export type SourceRegistrationRequest = z.infer<
   typeof sourceRegistrationRequestSchema
 >;
 export type SourceFile = z.infer<typeof file>;
+export type SourceChooseRequest = z.infer<typeof sourceChooseRequestSchema>;
 export type ChooseSourceFileResult = z.infer<typeof chosenFileResult>;
 export type SourceRegistrationRecord = z.infer<typeof registrationRecord>;
 export type SourceRegistrationResult = z.infer<typeof registrationResult>;
@@ -214,9 +235,7 @@ export function parseSourceDownloadResult(
 }
 export type SourcesBridge = {
   download: (request: SourceDownloadRequest) => Promise<SourceDownloadResult>;
-  chooseFile: (
-    request: SourceSessionRequest,
-  ) => Promise<ChooseSourceFileResult>;
+  chooseFile: (request: SourceChooseRequest) => Promise<ChooseSourceFileResult>;
   register: (
     request: SourceRegistrationRequest,
   ) => Promise<SourceRegistrationResult>;

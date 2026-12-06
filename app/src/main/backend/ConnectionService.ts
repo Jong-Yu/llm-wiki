@@ -22,6 +22,7 @@ import type {
   SourceReceiptRequest,
   SourceRegistrationRequest,
   SourceRegistrationResult,
+  SourceChooseRequest,
   SourceSessionRequest,
   SourceVersionsRequest,
   SourceVersionsResult,
@@ -1086,7 +1087,7 @@ export class ConnectionService {
 
   /** 사용자에게 네이티브 파일 선택을 제공하고 경로 대신 제한된 참조만 공개합니다. */
   chooseSourceFile(
-    request: SourceSessionRequest,
+    request: SourceChooseRequest,
     parent: BrowserWindow,
   ): Promise<ChooseSourceFileResult> {
     return this.#sources.chooseFile(request, parent);

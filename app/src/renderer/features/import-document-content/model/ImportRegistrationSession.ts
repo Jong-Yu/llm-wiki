@@ -119,6 +119,19 @@ export class ImportRegistrationSession {
     });
     return result.data;
   };
+  /** 여러 파일 고르기에서 이미 받은 파일을 이 등록의 파일로 정합니다. */
+  adoptFile = (file: SourceFile): void => {
+    if (
+      this.#snapshot.busy ||
+      this.#snapshot.requestId ||
+      this.#snapshot.completed
+    )
+      return;
+    this.#update({
+      file,
+      draft: { ...this.#snapshot.draft, kind: 'file', fileId: file.fileId },
+    });
+  };
   /** 명시 등록은 고정 scope와 한 요청 ID로 한 번만 보냅니다. */
   submit = async (draft: ImportDocumentValues): Promise<void> => {
     if (

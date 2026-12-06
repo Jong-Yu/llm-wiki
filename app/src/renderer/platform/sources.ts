@@ -2,7 +2,7 @@ import type {
   SourceDownloadRequest,
   SourceDownloadResult,
   SourcesBridge,
-  SourceSessionRequest,
+  SourceChooseRequest,
   SourceRegistrationRequest,
   SourceReceiptRequest,
   ChooseSourceFileResult,
@@ -23,7 +23,7 @@ export const sourcesGateway: SourcesBridge = {
     request: SourceDownloadRequest,
   ): Promise<SourceDownloadResult> => getSourcesBridge().download(request),
   chooseFile: async (
-    request: SourceSessionRequest,
+    request: SourceChooseRequest,
   ): Promise<ChooseSourceFileResult> => getSourcesBridge().chooseFile(request),
   register: async (
     request: SourceRegistrationRequest,

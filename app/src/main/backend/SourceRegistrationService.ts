@@ -37,12 +37,16 @@ import type {
   SourceReceiptRequest,
   SourceRegistrationRecord,
   SourceRegistrationRequest,
+  SourceChooseRequest,
   SourceRegistrationResult,
   SourceSessionRequest,
   SourceVersionsRequest,
   SourceVersionsResult,
 } from '@contracts/sources.contract';
-import { parseSourceVersionsResponse } from '@contracts/sources.contract';
+import {
+  MAX_CHOSEN_SOURCES,
+  parseSourceVersionsResponse,
+} from '@contracts/sources.contract';
 import { apiFailure, readApiJson } from './readApi';
 import type { ApiFailure } from './readApi';
 import { registrationUnknown, writeSourceApi } from './writeSourceApi';
@@ -177,7 +181,8 @@ function selectedSourceFormat(filename: string): SourceFormat | null {
 
 /** 원본 등록은 main의 파일 snapshot·요청 영수증만 소유하고 화면 상태는 보관하지 않습니다. */
 export class SourceRegistrationService {
-  #file: SelectedFile | null = null;
+  /** 고른 파일 snapshot입니다. 여러 파일 등록을 위해 최근 것부터 정해진 개수만 둡니다. */
+  #files = new Map<string, SelectedFile>();
   #choosing = false;
   #busy = false;
   #controllers = new Set<AbortController>();
@@ -200,7 +205,7 @@ export class SourceRegistrationService {
   /** 연결/선택 변경은 전송과 파일 참조를 취소하되 미확정 영수증 근거를 지우지 않습니다. */
   cancel(): void {
     for (const controller of this.#controllers) controller.abort();
-    this.#file = null;
+    this.#files.clear();
   }
 
   /** await 뒤에는 선택뿐 아니라 연결 세대도 대조해 이전 완료를 차단합니다. */
@@ -275,7 +280,7 @@ export class SourceRegistrationService {
 
   /** 네이티브 선택으로 받은 일반 파일만 제한 크기로 읽어 불변 메모리 snapshot을 만듭니다. */
   async chooseFile(
-    request: SourceSessionRequest,
+    request: SourceChooseRequest,
     parent?: BrowserWindow,
   ): Promise<ChooseSourceFileResult> {
     const session = this.#session();
@@ -294,7 +299,9 @@ export class SourceRegistrationService {
       if ('ok' in allowed) return allowed;
       const selected = await this.#choose(parent, {
         title: '원본 파일 선택',
-        properties: ['openFile'],
+        properties: request.multiple
+          ? ['openFile', 'multiSelections']
+          : ['openFile'],
         filters: [
           {
             name: '문서 · 이미지 원본',
@@ -321,8 +328,46 @@ export class SourceRegistrationService {
       if (!this.#current(session)) return sessionChanged();
       if (selected.canceled || selected.filePaths.length === 0)
         return { ok: true, data: null };
-      const path = selected.filePaths[0];
-      if (!path) return { ok: true, data: null };
+      if (!request.multiple) {
+        const path = selected.filePaths[0];
+        if (!path) return { ok: true, data: null };
+        return await this.#readPath(session, path);
+      }
+      const files: SourceFile[] = [];
+      const rejected: { filename: string; message: string }[] = [];
+      for (const path of selected.filePaths.slice(0, 100)) {
+        const filename = basename(path).slice(0, 255) || '이름 없는 파일';
+        if (files.length >= MAX_CHOSEN_SOURCES) {
+          rejected.push({
+            filename,
+            message: `한 번에 ${MAX_CHOSEN_SOURCES}개까지 고를 수 있습니다.`,
+          });
+          continue;
+        }
+        const result = await this.#readPath(session, path);
+        if (!this.#current(session)) return sessionChanged();
+        if (result.ok && result.data) files.push(result.data);
+        else if (!result.ok)
+          rejected.push({ filename, message: result.error.message });
+      }
+      return { ok: true, data: files[0] ?? null, files, rejected };
+    } catch {
+      return apiFailure(
+        'invalid_source',
+        '파일을 읽을 수 없습니다. 지원되는 일반 문서·이미지 파일인지, 텍스트는 UTF-8인지 확인해 주세요.',
+      );
+    } finally {
+      this.#controllers.delete(controller);
+      this.#choosing = false;
+    }
+  }
+
+  /** 고른 경로 하나를 제한 크기로 읽어 snapshot으로 보관합니다. 읽기 오류는 그 파일의 실패로 돌려줍니다. */
+  async #readPath(
+    session: RegistrationSession,
+    path: string,
+  ): Promise<ChooseSourceFileResult> {
+    try {
       const filename = basename(path);
       const format = selectedSourceFormat(filename);
       if (format === null)
@@ -370,9 +415,6 @@ export class SourceRegistrationService {
         'invalid_source',
         '파일을 읽을 수 없습니다. 지원되는 일반 문서·이미지 파일인지, 텍스트는 UTF-8인지 확인해 주세요.',
       );
-    } finally {
-      this.#controllers.delete(controller);
-      this.#choosing = false;
     }
   }
 
@@ -438,7 +480,12 @@ export class SourceRegistrationService {
       format,
       sizeBytes: bytes.byteLength,
     };
-    this.#file = { ...data, bytes, scope: scopeKey(session) };
+    this.#files.set(data.fileId, { ...data, bytes, scope: scopeKey(session) });
+    while (this.#files.size > MAX_CHOSEN_SOURCES) {
+      const oldest = this.#files.keys().next().value;
+      if (oldest === undefined) break;
+      this.#files.delete(oldest);
+    }
     return { ok: true, data };
   }
 
@@ -452,7 +499,7 @@ export class SourceRegistrationService {
     let bytes: Buffer;
     let filename: string | null = null;
     if (request.kind === 'file') {
-      const file = this.#file;
+      const file = this.#files.get(request.fileId);
       if (
         !file ||
         file.fileId !== request.fileId ||

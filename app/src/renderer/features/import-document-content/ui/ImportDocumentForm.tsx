@@ -31,6 +31,8 @@ type ImportDocumentFormProps = {
   session: ImportRegistrationSession;
   scope: ImportScope;
   returnTo?: string;
+  /** 새 등록의 ‘글 붙여넣기’ — 파일은 여러 파일 등록 화면에서 고릅니다. */
+  textOnly?: boolean;
 };
 
 /** 제목·파일·본문 초안을 보존하고 등록 실패와 미확정 결과를 따로 표시합니다. */
@@ -38,11 +40,12 @@ export function ImportDocumentForm({
   session,
   scope,
   returnTo = '/documents',
+  textOnly = false,
 }: ImportDocumentFormProps): JSX.Element {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
   const form = useForm<ImportDocumentValues>({
     resolver: zodResolver(importDocumentSchema),
-    defaultValues: state.draft,
+    defaultValues: textOnly ? { ...state.draft, kind: 'text' } : state.draft,
   });
   const kind = useWatch({ control: form.control, name: 'kind' });
   const content = useWatch({ control: form.control, name: 'content' });
@@ -240,7 +243,7 @@ export function ImportDocumentForm({
         <WorkspaceSection
           title={replacement ? `파일 교체 · ${replacement.title}` : '원본 입력'}
         >
-          {!replacement && (
+          {!replacement && !textOnly && (
             <div className={styles.tabs} role="group" aria-label="등록 방식">
               <button
                 type="button"
@@ -377,6 +380,11 @@ export function ImportDocumentForm({
         {replacement && (
           <Link className={styles.button} to={returnTo}>
             진행 상태로 돌아가기
+          </Link>
+        )}
+        {textOnly && (
+          <Link className={styles.button} to="/register">
+            파일로 등록
           </Link>
         )}
         <Button

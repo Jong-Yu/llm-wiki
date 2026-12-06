@@ -5,7 +5,7 @@ import {
 import {
   parseChooseSourceFileResult,
   parseSourceDownloadResult,
-  sourceSessionSchema,
+  sourceChooseRequestSchema,
 } from '@contracts/sources.contract';
 import type {
   ChooseSourceFileResult,
@@ -84,7 +84,8 @@ export async function chooseBrowserSource(
   const controller = new AbortController();
   transfers.add(controller);
   try {
-    const request = sourceSessionSchema.parse(value);
+    const { connectionId } = sourceChooseRequestSchema.parse(value);
+    const request = { connectionId };
     const file = await pickFile();
     if (epoch !== fileEpoch) throw new Error('connection_changed');
     if (!file) return { ok: true, data: null };

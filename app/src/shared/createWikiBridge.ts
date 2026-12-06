@@ -297,7 +297,7 @@ import {
 } from '@contracts/sources.contract';
 import type {
   SourcesBridge,
-  SourceSessionRequest,
+  SourceChooseRequest,
   SourceRegistrationRequest,
   SourceReceiptRequest,
   ChooseSourceFileResult,
@@ -939,7 +939,7 @@ export function createWikiBridge(
         ),
       /** 파일 경로 대신 main이 발급한 선택 참조만 전달합니다. */
       chooseFile: async (
-        request: SourceSessionRequest,
+        request: SourceChooseRequest,
       ): Promise<ChooseSourceFileResult> =>
         parseChooseSourceFileResult(
           await invoke(SOURCE_CHANNELS.chooseFile, request),

@@ -1,0 +1,339 @@
+import type { SourceFile } from '@contracts/sources.contract';
+import {
+  chooseImportFiles,
+  findFreeTarget,
+  importScopeKey,
+  inspectTarget,
+} from '../api/importRegistration.api';
+import type {
+  ExistingSource,
+  ImportScope,
+  TargetInspection,
+} from '../api/importRegistration.api';
+import { initialImportValues } from './importDocument.schema';
+import { ImportRegistrationSession } from './ImportRegistrationSession';
+import type { CompletedImport } from './ImportRegistrationSession';
+import { importProcessingSession } from './importProcessingSessions';
+import type { ImportDocumentValues } from './importDocument.schema';
+import {
+  baseNameFromTitle,
+  targetWithNumber,
+  titleFromFilename,
+} from './importTargetName';
+
+/** 같은 이름 확인 결과입니다. 겹치면 새 버전으로 올릴 원본(있을 때)과 번호 붙인 이름을 함께 둡니다. */
+export type BatchCheck =
+  | { state: 'checking' }
+  | { state: 'free' }
+  | { state: 'unknown' }
+  | {
+      state: 'conflict';
+      numbered: string | null;
+      existing: ExistingSource | null;
+    };
+export type BatchChoice = 'version' | 'rename';
+export type BatchPhase = 'idle' | 'uploading' | 'unknown' | 'failed' | 'done';
+export type BatchRow = {
+  key: string;
+  file: SourceFile;
+  title: string;
+  /** 파일 이름에서 정한 기본 저장 이름입니다. */
+  target: string;
+  check: BatchCheck;
+  choice: BatchChoice;
+  phase: BatchPhase;
+  error: string | null;
+};
+export type BatchCompleted = {
+  key: string;
+  completed: CompletedImport;
+  draft: ImportDocumentValues;
+};
+export type ImportBatchSnapshot = {
+  rows: readonly BatchRow[];
+  rejected: readonly { filename: string; message: string }[];
+  choosing: boolean;
+  uploading: boolean;
+  error: string | null;
+  scopeInvalid: boolean;
+  completed: readonly BatchCompleted[];
+};
+
+/** 한 번에 처리하면 PC가 버거우니 변환·추출은 등록 순서대로 하나씩 진행합니다. */
+let processingQueue: Promise<void> = Promise.resolve();
+
+/** 여러 파일 등록 — 파일마다 같은 이름 확인·올리기·실패 처리를 그 줄 안에서 합니다. 화면을 떠나도 유지됩니다. */
+export class ImportBatch {
+  readonly scope: ImportScope;
+  #snapshot: ImportBatchSnapshot = {
+    rows: [],
+    rejected: [],
+    choosing: false,
+    uploading: false,
+    error: null,
+    scopeInvalid: false,
+    completed: [],
+  };
+  #listeners = new Set<() => void>();
+  #sessions = new Map<
+    string,
+    { choice: BatchChoice; session: ImportRegistrationSession }
+  >();
+
+  constructor(scope: ImportScope) {
+    this.scope = scope;
+  }
+
+  getSnapshot = (): ImportBatchSnapshot => this.#snapshot;
+  subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return (): void => {
+      this.#listeners.delete(listener);
+    };
+  };
+  #update(patch: Partial<ImportBatchSnapshot>): void {
+    this.#snapshot = { ...this.#snapshot, ...patch };
+    this.#listeners.forEach((listener: () => void): void => listener());
+  }
+  #row(key: string): BatchRow | undefined {
+    return this.#snapshot.rows.find(
+      (row: BatchRow): boolean => row.key === key,
+    );
+  }
+  #patchRow(key: string, patch: Partial<BatchRow>): void {
+    this.#update({
+      rows: this.#snapshot.rows.map((row: BatchRow): BatchRow =>
+        row.key === key ? { ...row, ...patch } : row,
+      ),
+    });
+  }
+
+  /** 네이티브 창에서 여러 파일을 고르고, 받은 파일마다 같은 이름을 확인합니다. */
+  choose = async (): Promise<void> => {
+    if (this.#snapshot.choosing || this.#snapshot.uploading) return;
+    this.#update({ choosing: true, error: null });
+    const result = await chooseImportFiles(this.scope);
+    if (!result.ok) {
+      this.#update({
+        choosing: false,
+        error: result.message,
+        scopeInvalid: result.scopeChanged,
+      });
+      return;
+    }
+    const added: BatchRow[] = result.files.map((file: SourceFile): BatchRow => {
+      const title = titleFromFilename(file.filename);
+      return {
+        key: file.fileId,
+        file,
+        title,
+        target: targetWithNumber(baseNameFromTitle(title), 1),
+        check: { state: 'checking' },
+        choice: 'rename',
+        phase: 'idle',
+        error: null,
+      };
+    });
+    this.#update({
+      choosing: false,
+      rows: [...this.#snapshot.rows, ...added],
+      rejected: result.rejected,
+    });
+    // 앞 줄부터 차례로 확인해야 묶음 안에서 같은 이름이 겹칠 때 뒤 줄에 번호가 붙습니다.
+    for (const row of added) await this.#inspect(row.key);
+  };
+
+  /** 다른 줄이 쓰기로 한 저장 이름입니다. 같은 묶음 안에서 이름이 겹치지 않게 합니다. */
+  #taken(except: string): Set<string> {
+    const taken = new Set<string>();
+    for (const row of this.#snapshot.rows) {
+      if (row.key === except) continue;
+      const target = this.#resolvedTarget(row);
+      if (target) taken.add(target);
+    }
+    return taken;
+  }
+  #resolvedTarget(row: BatchRow): string | null {
+    if (row.check.state === 'free') return row.target;
+    if (row.check.state !== 'conflict') return null;
+    if (row.choice === 'version' && row.check.existing) return row.target;
+    return row.check.numbered;
+  }
+
+  /** 저장 이름이 이미 있거나 같은 묶음의 앞 줄과 겹치는지 읽기로만 확인합니다. */
+  #inspect = async (key: string): Promise<void> => {
+    const row = this.#row(key);
+    if (!row) return;
+    this.#patchRow(key, { check: { state: 'checking' } });
+    const base = baseNameFromTitle(row.title);
+    const taken = this.#taken(key);
+    const inspection: TargetInspection = taken.has(row.target)
+      ? { state: 'exists', source: null }
+      : await inspectTarget(this.scope, row.target);
+    if (!this.#row(key)) return;
+    if (inspection.state !== 'exists') {
+      this.#patchRow(key, { check: { state: inspection.state } });
+      return;
+    }
+    const numbered = await findFreeTarget(
+      this.scope,
+      base,
+      targetWithNumber,
+      this.#taken(key),
+    );
+    if (!this.#row(key)) return;
+    this.#patchRow(key, {
+      check: { state: 'conflict', numbered, existing: inspection.source },
+      choice: inspection.source ? 'version' : 'rename',
+    });
+  };
+  recheck = (key: string): void => {
+    void this.#inspect(key);
+  };
+
+  /** 아직 올리지 않은 줄만 뺄 수 있습니다. */
+  remove = (key: string): void => {
+    const row = this.#row(key);
+    if (!row || row.phase === 'uploading' || row.phase === 'done') return;
+    if (row.phase === 'unknown') return;
+    this.#sessions.delete(key);
+    this.#update({
+      rows: this.#snapshot.rows.filter(
+        (item: BatchRow): boolean => item.key !== key,
+      ),
+    });
+  };
+  setChoice = (key: string, choice: BatchChoice): void => {
+    const row = this.#row(key);
+    if (!row || row.phase === 'uploading' || row.phase === 'done') return;
+    if (row.phase === 'unknown') return;
+    this.#patchRow(key, { choice });
+  };
+
+  /** 등록을 누를 수 있는지입니다. 확인 중이거나 이름을 정하지 못한 줄이 있으면 기다립니다. */
+  ready(): boolean {
+    const pending = this.#snapshot.rows.filter(
+      (row: BatchRow): boolean => row.phase === 'idle',
+    );
+    return (
+      pending.length > 0 &&
+      !this.#snapshot.uploading &&
+      pending.every(
+        (row: BatchRow): boolean => this.#resolvedTarget(row) !== null,
+      )
+    );
+  }
+
+  /** 아직 올리지 않은 줄을 차례로 올립니다. 실패한 줄은 그 줄의 ‘이 파일만 다시’로 따로 올립니다. */
+  submitAll = async (): Promise<void> => {
+    if (!this.ready()) return;
+    this.#update({ uploading: true, error: null });
+    for (const row of this.#snapshot.rows) {
+      if (row.phase !== 'idle') continue;
+      await this.#upload(row.key);
+      if (this.#snapshot.scopeInvalid) break;
+    }
+    this.#update({ uploading: false });
+  };
+  /** 실패한 파일만 다시 올리거나, 결과를 모르는 요청은 다시 보내지 않고 결과만 확인합니다. */
+  retry = async (key: string): Promise<void> => {
+    const row = this.#row(key);
+    if (!row || this.#snapshot.uploading) return;
+    this.#update({ uploading: true, error: null });
+    if (row.phase === 'failed') await this.#upload(key);
+    else if (row.phase === 'unknown') {
+      const entry = this.#sessions.get(key);
+      if (entry) {
+        this.#patchRow(key, { phase: 'uploading' });
+        await entry.session.check();
+        this.#settle(key, entry.session);
+      }
+    }
+    this.#update({ uploading: false });
+  };
+
+  async #upload(key: string): Promise<void> {
+    const row = this.#row(key);
+    if (!row) return;
+    const target = this.#resolvedTarget(row);
+    if (!target) {
+      this.#patchRow(key, {
+        phase: 'failed',
+        error:
+          '저장할 이름을 정하지 못했습니다. 같은 이름 확인을 다시 해 주세요.',
+      });
+      return;
+    }
+    const version =
+      row.choice === 'version' &&
+      row.check.state === 'conflict' &&
+      row.check.existing
+        ? row.check.existing
+        : null;
+    let entry = this.#sessions.get(key);
+    if (!entry || entry.choice !== row.choice) {
+      entry = {
+        choice: row.choice,
+        session: new ImportRegistrationSession(
+          this.scope,
+          version?.replacement ?? null,
+        ),
+      };
+      this.#sessions.set(key, entry);
+    }
+    const session = entry.session;
+    session.adoptFile(row.file);
+    this.#patchRow(key, { phase: 'uploading', error: null });
+    await session.submit({
+      ...initialImportValues(this.scope.canExtract),
+      kind: 'file',
+      fileId: row.file.fileId,
+      title: version ? version.replacement.title : row.title,
+      targetDocument: target,
+    });
+    this.#settle(key, session);
+  }
+
+  /** 등록 결과를 줄에 반영합니다. 끝난 등록은 변환·추출 차례에 넣습니다. */
+  #settle(key: string, session: ImportRegistrationSession): void {
+    const state = session.getSnapshot();
+    if (state.completed) {
+      const completed = state.completed;
+      const draft = state.draft;
+      this.#patchRow(key, { phase: 'done', error: null });
+      this.#update({
+        completed: [...this.#snapshot.completed, { key, completed, draft }],
+      });
+      if (this.scope.canPrepare)
+        processingQueue = processingQueue
+          .then((): Promise<void> =>
+            importProcessingSession(this.scope, completed, draft).begin(),
+          )
+          .catch((): void => undefined);
+      return;
+    }
+    if (state.scopeInvalid)
+      this.#update({ scopeInvalid: true, error: state.error });
+    this.#patchRow(key, {
+      phase: state.requestId ? 'unknown' : 'failed',
+      error: state.notice || state.error || '서버에 저장하지 못했습니다.',
+    });
+  }
+}
+
+const batches = new Map<string, ImportBatch>();
+/** 같은 작업 공간에서 등록 화면에 다시 들어오면 고른 파일과 진행 상태를 이어 봅니다. */
+export function importBatch(scope: ImportScope): ImportBatch {
+  const key = importScopeKey(scope);
+  const existing = batches.get(key);
+  if (existing) return existing;
+  const created = new ImportBatch(scope);
+  batches.set(key, created);
+  return created;
+}
+/** 모두 등록한 뒤에는 다음 등록을 빈 목록으로 시작합니다. */
+export function resetImportBatch(scope: ImportScope): ImportBatch {
+  const created = new ImportBatch(scope);
+  batches.set(importScopeKey(scope), created);
+  return created;
+}

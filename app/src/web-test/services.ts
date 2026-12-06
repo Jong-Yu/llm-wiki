@@ -28,6 +28,7 @@ import {
 } from '@contracts/documents.contract';
 import {
   SOURCE_CHANNELS,
+  sourceChooseRequestSchema,
   sourceSessionSchema,
   sourceReceiptRequestSchema,
   sourceRegistrationRequestSchema,
@@ -403,7 +404,7 @@ export async function createWebServices(
       connection.readSourcePreview(parseSourcePreviewRequest(value)),
   );
   register(SOURCE_CHANNELS.chooseFile, 1, (value: unknown): WebFailure => {
-    sourceSessionSchema.parse(value);
+    sourceChooseRequestSchema.parse(value);
     return unsupported();
   });
   register(SOURCE_CHANNELS.register, 1, (value: unknown): unknown => {

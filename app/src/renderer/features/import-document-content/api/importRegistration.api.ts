@@ -7,6 +7,7 @@ import type {
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import type {
   ChooseSourceFileResult,
+  SourceFile,
   SourceRegistrationRequest,
   SourceRegistrationResult,
   SourceVersions,
@@ -267,17 +268,142 @@ export async function checkTargetExistence(
   }
 }
 
-/** 겹치지 않는 첫 번호 경로를 찾습니다. 확인이 어려우면 null입니다. */
+/** 겹치지 않는 첫 번호 경로를 찾습니다. `taken`은 같은 묶음에서 이미 쓰기로 한 이름입니다. 확인이 어려우면 null입니다. */
 export async function findFreeTarget(
   scope: ImportScope,
   base: string,
   numbered: (base: string, number: number) => string,
+  taken: ReadonlySet<string> = new Set(),
 ): Promise<string | null> {
   for (let number = 2; number < 50; number += 1) {
     const candidate = numbered(base, number);
+    if (taken.has(candidate)) continue;
     const state = await checkTargetExistence(scope, candidate);
     if (state === 'free') return candidate;
     if (state === 'unknown') return null;
   }
   return null;
+}
+
+/** 여러 파일 고르기의 결과입니다. 받지 못한 파일은 이름과 이유만 남깁니다. */
+export type ChosenImportFiles =
+  | {
+      ok: true;
+      files: readonly SourceFile[];
+      rejected: readonly { filename: string; message: string }[];
+    }
+  | { ok: false; message: string; scopeChanged: boolean };
+
+/** 네이티브 창에서 여러 파일을 한 번에 고릅니다. 고르지 않으면 빈 목록입니다. */
+export async function chooseImportFiles(
+  scope: ImportScope,
+): Promise<ChosenImportFiles> {
+  if (!(await confirmImportScope(scope)))
+    return {
+      ok: false,
+      message: '현재 작업 공간을 다시 확인해 주세요.',
+      scopeChanged: true,
+    };
+  try {
+    const result = await sourcesGateway.chooseFile({
+      connectionId: scope.connectionId,
+      multiple: true,
+    });
+    if (!(await confirmImportScope(scope)))
+      return {
+        ok: false,
+        message: '현재 작업 공간을 다시 확인해 주세요.',
+        scopeChanged: true,
+      };
+    if (!result.ok)
+      return { ok: false, message: result.error.message, scopeChanged: false };
+    return {
+      ok: true,
+      files: result.files ?? (result.data ? [result.data] : []),
+      rejected: result.rejected ?? [],
+    };
+  } catch {
+    return {
+      ok: false,
+      message: '파일을 선택하지 못했습니다. 파일과 연결을 확인해 주세요.',
+      scopeChanged: false,
+    };
+  }
+}
+
+/** 같은 이름 문서의 원본입니다. 새 버전으로 올릴 때 쓰는 교체 기준과 현재 버전 수를 담습니다. */
+export type ExistingSource = {
+  replacement: ImportReplacement;
+  versionCount: number;
+  updatedAt: string;
+};
+export type TargetInspection =
+  | { state: 'free' }
+  | { state: 'unknown' }
+  | { state: 'exists'; source: ExistingSource | null };
+
+/** 저장 이름의 문서가 있는지와, 있으면 그 문서를 만든 원본(새 버전으로 올릴 대상)을 읽기로만 확인합니다. */
+export async function inspectTarget(
+  scope: ImportScope,
+  document: string,
+): Promise<TargetInspection> {
+  let source: unknown;
+  try {
+    const result = await documentsGateway.content({
+      connectionId: scope.connectionId,
+      document,
+    });
+    if (!result.ok)
+      return result.error.code === 'not_found'
+        ? { state: 'free' }
+        : { state: 'unknown' };
+    source = result.data.metadata?.source;
+  } catch {
+    return { state: 'unknown' };
+  }
+  if (
+    !source ||
+    typeof source !== 'object' ||
+    Array.isArray(source) ||
+    !('id' in source) ||
+    typeof source.id !== 'string' ||
+    !/^[a-f0-9]{32}$/.test(source.id)
+  )
+    return { state: 'exists', source: null };
+  try {
+    const result = await sourcesGateway.versions({
+      connectionId: scope.connectionId,
+      sourceId: source.id,
+    });
+    if (
+      !result.ok ||
+      !(await confirmImportScope(scope)) ||
+      result.data.connectionId !== scope.connectionId ||
+      result.data.access.userId !== scope.userId ||
+      result.data.access.tenant !== scope.tenant ||
+      result.data.access.profileId !== scope.profileId ||
+      !sameAccessRevision(result.data.access, scope)
+    )
+      return { state: 'exists', source: null };
+    const data: SourceVersions = result.data;
+    const current = data.versions.find(
+      (item: SourceVersions['versions'][number]): boolean =>
+        item.sourceVersion === data.currentVersion,
+    );
+    return {
+      state: 'exists',
+      source: {
+        replacement: {
+          sourceId: data.sourceId,
+          sourceVersion: data.currentVersion,
+          expectedRegistrationRevision: data.registrationRevision,
+          title: data.title,
+        },
+        versionCount: data.versions.length,
+        updatedAt: current?.createdAt ?? '',
+      },
+    };
+  } catch {
+    return { state: 'exists', source: null };
+  }
 }

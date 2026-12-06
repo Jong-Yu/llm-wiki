@@ -134,7 +134,7 @@ import {
 import type { DocumentKnowledgeResult } from '@contracts/knowledge.contract';
 import {
   SOURCE_CHANNELS,
-  sourceSessionSchema,
+  sourceChooseRequestSchema,
   sourceReceiptRequestSchema,
   sourceRegistrationRequestSchema,
   sourceVersionsRequestSchema,
@@ -422,7 +422,10 @@ export async function registerConnectionHandlers(
             message: '앱 창을 확인할 수 없습니다.',
           },
         };
-      return service.chooseSourceFile(sourceSessionSchema.parse(value), parent);
+      return service.chooseSourceFile(
+        sourceChooseRequestSchema.parse(value),
+        parent,
+      );
     },
   );
   register(

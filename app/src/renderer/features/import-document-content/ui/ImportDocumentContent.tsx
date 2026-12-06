@@ -1,19 +1,12 @@
 import { Button } from '@renderer/shared/ui/Button';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { JSX } from 'react';
-import {
-  Link,
-  Navigate,
-  useLocation,
-  useNavigate,
-  useSearchParams,
-} from 'react-router';
+import { Link, Navigate, useLocation, useSearchParams } from 'react-router';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   documentTaskPath,
   workflowReturnTo,
 } from '@renderer/shared/lib/workflowNavigation';
-import type { ImportProcessingSession } from '../model/ImportProcessingSession';
 import type {
   ImportReplacementResult,
   ImportScope,
@@ -29,7 +22,9 @@ import {
 } from '../model/ImportRegistrationSession';
 import type { ImportRegistrationSession } from '../model/ImportRegistrationSession';
 import { useImportScope } from '../model/useImportScope';
+import { ImportBatchForm } from './ImportBatchForm';
 import { ImportDocumentForm } from './ImportDocumentForm';
+import { RegisteredTask } from './RegisteredTask';
 import styles from './ImportDocumentContent.module.scss';
 import { importProcessingSession } from '../model/importProcessingSessions';
 import { findSourceTask } from '../api/importProcessing.api';
@@ -47,10 +42,6 @@ type ReplacementWorkspaceProps = {
   version: string;
   returnTo: string;
   onRefreshScope: () => void;
-};
-type RegisteredTaskProps = {
-  session: ImportProcessingSession;
-  onLeave: () => void;
 };
 type LegacySourceTaskProps = {
   scope: ImportScope;
@@ -165,45 +156,6 @@ function LegacySourceTask({
   );
 }
 
-/** 등록 요청이 만든 작업으로 이동하며 다시 등록 화면을 열면 새 입력을 제공합니다. */
-function RegisteredTask({
-  session,
-  onLeave,
-}: RegisteredTaskProps): JSX.Element {
-  const snapshot = useSyncExternalStore(session.subscribe, session.getSnapshot);
-  const active = useWorkspaceActivity();
-  const navigate = useNavigate();
-  useEffect((): void => {
-    if (!active || !snapshot.taskId) return;
-    void navigate(documentTaskPath(snapshot.taskId), {
-      replace: true,
-      state: { workflowReturnTo: '/documents' },
-    });
-    onLeave();
-  }, [active, navigate, onLeave, snapshot.taskId]);
-  return (
-    <section
-      className={styles.notice}
-      role={snapshot.error ? 'alert' : 'status'}
-    >
-      <p>
-        {snapshot.error ?? '원본을 보관했습니다. 등록을 계속하고 있습니다…'}
-      </p>
-      {snapshot.error && (
-        <Button
-          disabled={snapshot.busy || snapshot.scopeInvalid}
-          onClick={(): void => {
-            void session.begin();
-          }}
-        >
-          등록 계속
-        </Button>
-      )}
-      <Link to="/documents">문서 목록</Link>
-    </section>
-  );
-}
-
 /** 권한 범위별 입력과 원본 저장 이후 처리를 별도 수명으로 표시합니다. */
 function ImportWorkspace({
   scope,
@@ -257,8 +209,15 @@ function ImportWorkspace({
         }}
       />
     );
+  if (!replacementSession && parameters.get('input') !== 'text')
+    return <ImportBatchForm scope={scope} onRefreshScope={onRefreshScope} />;
   return (
-    <ImportDocumentForm session={session} scope={scope} returnTo={returnTo} />
+    <ImportDocumentForm
+      session={session}
+      scope={scope}
+      returnTo={returnTo}
+      textOnly={!replacementSession}
+    />
   );
 }
 
