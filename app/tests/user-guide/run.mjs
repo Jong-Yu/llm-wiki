@@ -115,3 +115,37 @@ try {
   await server?.close();
   await rm(temporary, { recursive: true, force: true });
 }
+
+// 따라 하기 장면은 가이드 원본(docs/guide/steps.js)의 장면과 순서·제목이 같아야 합니다.
+const {
+  guideProgress,
+  guideScenes,
+  parseGuideProgress,
+} = await import('../../src/renderer/features/follow-user-guide/model/guideScenes.ts');
+const steps = await readFile(resolve(appRoot, '../docs/guide/steps.js'), 'utf8');
+const sourceScenes = [
+  ...steps.matchAll(/\n {6}id: '([a-z-]+)',\n {6}course: '[a-z]+',\n {6}title: '([^']+)'/g),
+].map((match) => [match[1], match[2]]);
+assert.deepEqual(
+  guideScenes.map((scene) => [scene.id, scene.title]),
+  sourceScenes,
+);
+assert.equal(guideScenes.length, 12);
+assert.deepEqual(parseGuideProgress('["read-document","nope",3,"read-document"]'), [
+  'read-document',
+]);
+assert.deepEqual(parseGuideProgress('{bad'), []);
+const fresh = guideProgress([], { server: true, ai: false });
+assert.equal(fresh.doneCount, 1);
+assert.equal(fresh.next, 1);
+const connected = guideProgress(['read-document'], { server: true, ai: true });
+assert.equal(connected.doneCount, 3);
+assert.equal(connected.next, 2);
+assert.deepEqual(connected.states.slice(0, 4), ['done', 'done', 'next', 'done']);
+const all = guideProgress(
+  guideScenes.map((scene) => scene.id),
+  { server: true, ai: true },
+);
+assert.equal(all.next, null);
+assert.equal(all.doneCount, 12);
+console.log('PASS guide follow-along: 12 scenes match the guide source, auto and manual checks combine');

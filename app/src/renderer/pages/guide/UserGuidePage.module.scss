@@ -7,7 +7,7 @@
   overflow: hidden;
 }
 
-.page[data-standalone='true'] {
+.page[data-standalone] {
   height: 100dvh;
   background: var(--wiki-color-surface-canvas);
   color: var(--wiki-color-text-primary);
@@ -39,4 +39,17 @@
   width: 100%;
   min-height: 0;
   border: 0;
+}
+
+.modes {
+  display: flex;
+  align-items: center;
+  padding: 12px 20px 0;
+}
+
+.follow {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px 20px 24px;
 }
