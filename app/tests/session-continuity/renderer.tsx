@@ -11,6 +11,7 @@ import {
 } from '@renderer/features/browse-ai-sessions';
 import { KnowledgeComparisons } from '@renderer/features/browse-ai-sessions/ui/KnowledgeComparisons';
 import '@renderer/shared/theme/tokens.css';
+import '@renderer/shared/theme/ui.css';
 import { comparisonBridge, comparisonChecks } from './comparisons.fixture';
 
 const activities: AiActivity[] = [

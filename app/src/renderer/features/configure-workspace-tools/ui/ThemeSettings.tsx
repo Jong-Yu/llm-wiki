@@ -36,7 +36,9 @@ export function ThemeSettings({
   const name = useId();
   return (
     <section className={styles.section} aria-labelledby={`${name}-title`}>
-      <h2 id={`${name}-title`}>화면 테마</h2>
+      <h3 id={`${name}-title`} className={styles.visuallyHidden}>
+        화면 테마
+      </h3>
       <div className={styles.panel}>
         <fieldset className={styles.themeOptions}>
           <legend className={styles.visuallyHidden}>화면 테마 선택</legend>

@@ -1175,24 +1175,12 @@ async function verify(): Promise<void> {
   console.log(
     'PASS legacy connection address opens its actual document with reference text preserved and hidden map absent',
   );
-  await js("location.hash='#/settings'");
+  await js("location.hash='#/settings?section=ai'");
   await until(
-    '!!document.querySelector(\'[role=tablist][aria-label="설정 구분"]\')',
-  );
-  await js(
-    'document.querySelector(\'[role=tablist][aria-label="설정 구분"] button\').focus()',
-  );
-  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Right' });
-  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Right' });
-  await until("document.activeElement.innerText.includes('AI 실행')");
-  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
-  window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
-  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
-  await until(
-    "document.activeElement.getAttribute('aria-selected')==='true' && document.activeElement.innerText.includes('AI 실행')",
+    '!!document.querySelector(\'[data-settings-section="ai"]\') && !!document.querySelector(\'[data-settings-section="diagnostics"]\')',
   );
   await until(`(() => {
-    const button = [...document.querySelectorAll('[role=tabpanel] [role=group][aria-label="연결할 AI 선택"] button:enabled')]
+    const button = [...document.querySelectorAll('[data-settings-section="ai"] [role=group][aria-label="연결할 AI 선택"] button:enabled')]
       .find(b => b.textContent.trim() === 'Claude Code');
     if (!button) return false;
     button.click();
@@ -1201,27 +1189,24 @@ async function verify(): Promise<void> {
   await until(
     `!!document.querySelector('[aria-label="연결할 AI 선택"] button[aria-pressed=true]:enabled')?.textContent.includes('Claude Code')`,
   );
-  const pathsSummary = `[...document.querySelectorAll('[role=tabpanel] details > summary')].find(s => s.textContent.trim().startsWith('프로그램 위치 · 문서 처리 진단'))`;
-  await js(`${pathsSummary}.click()`);
+  // 프로그램 위치는 접지 않고 ‘진단 · 프로그램 위치’ 칸에 늘 보입니다.
+  assert.ok(
+    await js(
+      "!!document.querySelector('[data-settings-section=\"diagnostics\"] [data-runtime-diagnostics]')",
+    ),
+  );
   await click('변경한 위치 저장');
   await until(
     "!![...document.querySelectorAll('[role=status]')].find(n=>n.innerText.includes('다시 열어'))",
   );
-  await js(`${pathsSummary}.click()`);
-  assert.equal(await js(`${pathsSummary}.parentElement.open`), false);
   assert.ok(
     await js(
       "[...document.querySelectorAll('[role=status]')].find(n=>n.innerText.includes('다시 열어')).getBoundingClientRect().height>0",
     ),
   );
-  assert.ok(
-    await js(
-      "[...document.querySelectorAll('[role=status]')].find(n=>n.innerText.includes('다시 열어')).closest('details')===null",
-    ),
-  );
   await capture('settings-ai');
   console.log(
-    'PASS settings tab arrow-key navigation, temporary runtime save and restart notice outside closed details',
+    'PASS settings one-page sections, temporary runtime save and restart notice',
   );
   for (const route of [
     'connections',

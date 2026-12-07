@@ -1,5 +1,9 @@
 import { Button } from '@renderer/shared/ui/Button';
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ClipboardCopyIcon, SendIcon } from 'lucide-react';
+import { useNavigate } from 'react-router';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
 import type {
   AiProvider,
@@ -21,7 +25,21 @@ type PersonalAiSettingsProps = {
   onRequest: (request: RuntimeRequest) => Promise<void>;
   accountUsage?: ReactNode;
   usageLinkKey: string | null;
+  /** 설정 페이지의 ‘진단 · 프로그램 위치’ 칸입니다. 프로그램 위치와 진단은 이 칸에 그립니다. */
+  diagnosticsHost: HTMLElement | null;
 };
+
+/** 진단 결과를 붙여 넣기 좋은 글로 만듭니다. 경로는 사용자가 이미 보는 값만 담습니다. */
+export function diagnosticsText(state: RuntimeSnapshot): string {
+  return [
+    `AI: ${state.settings.provider} · ${state.activeModel}`,
+    `운영체제: ${state.platform}`,
+    ...state.checks.map(
+      (check: RuntimeCheck): string =>
+        `${check.name}: ${check.status}${check.detail ? ` · ${check.detail}` : ''}`,
+    ),
+  ].join('\n');
+}
 const providers: Record<AiProvider, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
@@ -35,13 +53,14 @@ export function PersonalAiSettings({
   onRequest,
   accountUsage,
   usageLinkKey,
+  diagnosticsHost,
 }: PersonalAiSettingsProps): JSX.Element {
+  const navigate = useNavigate();
+  const [copied, setCopied] = useState<'done' | 'failed' | null>(null);
   const titleId = useId();
   const advancedId = useId();
-  const paths = useRef<HTMLDetailsElement>(null);
   const pathButton = useRef<HTMLButtonElement>(null);
   const usageFold = useRef<HTMLDetailsElement>(null);
-  const pathTrigger = useRef<HTMLElement | null>(null);
   const selected = state?.settings.provider;
   const level =
     pending === 'connect-cli' ||
@@ -61,18 +80,6 @@ export function PersonalAiSettings({
   const pathsNeeded = Boolean(
     state && (!state.settings.root || !state.settings.python),
   );
-  const needsDiagnostics =
-    pathsNeeded ||
-    error ||
-    state?.issue ||
-    state?.restartRequired ||
-    state?.checks.some(
-      (check: RuntimeCheck): boolean =>
-        !check.optional &&
-        (check.status === 'missing' || check.status === 'error'),
-    );
-  const hideClosedPaths =
-    level === 'error' || (level === 'required' && !needsDiagnostics);
 
   useEffect((): void => {
     if (usageLinkKey !== null && showUsage && usageFold.current) {
@@ -81,20 +88,27 @@ export function PersonalAiSettings({
     }
   }, [usageLinkKey, showUsage]);
 
-  /** 파일 선택 창은 별도 명시 동작으로 열고, 현재 제공자의 경로 버튼까지 포커스를 옮깁니다. */
+  /** ‘위치 바꾸기’는 아래 진단 칸으로 옮겨 지금 AI의 위치 선택 단추에 초점을 둡니다. */
   function openPaths(): void {
-    if (!paths.current) return;
-    pathTrigger.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    paths.current.open = true;
-    pathButton.current?.focus();
+    diagnosticsHost?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    pathButton.current?.focus({ preventScroll: true });
+  }
+
+  async function copyDiagnostics(): Promise<void> {
+    if (!state) return;
+    try {
+      await navigator.clipboard.writeText(diagnosticsText(state));
+      setCopied('done');
+    } catch {
+      setCopied('failed');
+    }
   }
 
   return (
     <section className={styles.aiSettings} aria-labelledby={titleId}>
-      <h2 id={titleId}>사용할 AI</h2>
+      <h3 id={titleId} className={styles.visuallyHidden}>
+        사용할 AI
+      </h3>
       {error && (
         <StatusNotice tone="error" title={error.title}>
           {error.detail}
@@ -170,8 +184,8 @@ export function PersonalAiSettings({
               tone="warning"
               title="문서 처리 프로그램을 선택해 주세요"
             >
-              아래 ‘프로그램 위치 · 문서 처리 진단’에서 프로그램 폴더와 Python
-              실행 파일을 선택하세요.
+              아래 ‘진단 · 프로그램 위치’에서 프로그램 폴더와 Python 실행 파일을
+              선택하세요.
             </StatusNotice>
           )}
           {state.restartRequired && (
@@ -179,33 +193,64 @@ export function PersonalAiSettings({
               변경한 위치를 적용하려면 앱을 종료한 뒤 다시 열어 주세요.
             </p>
           )}
-          <details
-            ref={paths}
-            id={advancedId}
-            className={styles.aiFold}
-            data-hide-closed={hideClosedPaths}
-            key={selected}
-          >
-            <summary
-              onClick={(): void => {
-                if (paths.current?.open && level === 'error')
-                  pathTrigger.current?.focus();
-              }}
-            >
-              프로그램 위치 · 문서 처리 진단
-              <span className={styles.chevron} aria-hidden="true">
-                ›
-              </span>
-            </summary>
-            <RuntimeDiagnostics
-              state={state}
-              pending={pending}
-              disabled={busy || level === 'waiting'}
-              providerName={providers[selected]}
-              providerPathRef={pathButton}
-              onRequest={onRequest}
-            />
-          </details>
+          {diagnosticsHost
+            ? createPortal(
+                <div
+                  id={advancedId}
+                  className="grid gap-3"
+                  data-runtime-diagnostics
+                >
+                  <RuntimeDiagnostics
+                    state={state}
+                    pending={pending}
+                    disabled={busy || level === 'waiting'}
+                    providerName={providers[selected]}
+                    providerPathRef={pathButton}
+                    onRequest={onRequest}
+                  />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <KitButton
+                      size="sm"
+                      variant="outline"
+                      onClick={(): void => {
+                        void copyDiagnostics();
+                      }}
+                    >
+                      <ClipboardCopyIcon />
+                      진단 정보 복사
+                    </KitButton>
+                    <KitButton
+                      size="sm"
+                      variant="ghost"
+                      onClick={(): void =>
+                        void navigate('/report', {
+                          state: {
+                            reportFrom: {
+                              path: '/settings?section=diagnostics',
+                              screen: '설정 · 진단',
+                            },
+                          },
+                        })
+                      }
+                    >
+                      <SendIcon />
+                      오류 보고에 붙여 열기
+                    </KitButton>
+                    {copied ? (
+                      <span
+                        role="status"
+                        className="text-sm text-muted-foreground"
+                      >
+                        {copied === 'done'
+                          ? '진단 정보를 복사했습니다.'
+                          : '복사하지 못했습니다.'}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>,
+                diagnosticsHost,
+              )
+            : null}
           {showUsage && (
             <details ref={usageFold} className={styles.aiFold}>
               <summary>
