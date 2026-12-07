@@ -229,9 +229,34 @@ def extract_office(source, destination, seven_zip, temporary):
                  'program/version.ini', 'share/registry/main.xcd', 'license.txt',
                  'LICENSE.html', 'NOTICE', 'CREDITS.fodt'):
         normal_file(root / name)
+    prune_office_languages(root)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError('office_output_exists')
     root.rename(destination)
+
+
+# 문서 변환은 화면 없이 실행하며 맞춤법 검사·메뉴 번역을 쓰지 않는다. 사용하는 영어·한국어만 남겨
+# 다국어판의 사전(약 167MB)과 메뉴 번역(약 36MB)을 줄인다. 영어 기본 메뉴는 프로그램에 내장돼 있다.
+OFFICE_DICTIONARIES = {'dict-en', 'dict-ko'}
+OFFICE_UI_LANGUAGES = {'en_GB', 'ko'}
+
+
+def prune_office_languages(root):
+    """추출·검증을 마친 Office 트리에서 영어·한국어 외의 사전과 메뉴 번역 폴더만 지운다."""
+    extensions = root / 'share/extensions'
+    resources = root / 'program/resource'
+    removed = []
+    if extensions.is_dir():
+        removed.extend(path for path in extensions.iterdir()
+                       if path.is_dir() and path.name.startswith('dict-') and path.name not in OFFICE_DICTIONARIES)
+    if resources.is_dir():
+        removed.extend(path for path in resources.iterdir()
+                       if path.is_dir() and path.name not in OFFICE_UI_LANGUAGES)
+    for path in removed:
+        if path.is_symlink():
+            raise ValueError('office_archive_link')
+        shutil.rmtree(path)
+    return sorted(path.relative_to(root).as_posix() for path in removed)
 
 
 def validate_pe(path):

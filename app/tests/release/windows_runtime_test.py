@@ -76,6 +76,19 @@ class OfficeBundleTests(unittest.TestCase):
         self.assertEqual((self.output / 'license.txt').read_bytes(), b'MPL 2.0')
         self.assertFalse((self.output / 'LibreOfficePortable.exe').exists())
 
+    def test_keeps_only_english_and_korean_dictionaries_and_menu_translations(self):
+        self.files.update({
+            'share/extensions/dict-en/en_US.dic': b'en', 'share/extensions/dict-ko/ko-KR.dic': b'ko',
+            'share/extensions/dict-de/de_DE.dic': b'de', 'share/extensions/wiki-publisher/x.jar': b'jar',
+            'program/resource/ko/LC_MESSAGES/sw.mo': b'ko', 'program/resource/en_GB/LC_MESSAGES/sw.mo': b'gb',
+            'program/resource/ja/LC_MESSAGES/sw.mo': b'ja',
+        })
+        self.listing = self.make_listing()
+        self.extract()
+        kept = {p.relative_to(self.output).as_posix() for p in self.output.rglob('*') if p.is_file()}
+        removed = {'share/extensions/dict-de/de_DE.dic', 'program/resource/ja/LC_MESSAGES/sw.mo'}
+        self.assertEqual(kept, set(self.files) - removed)
+
     def test_traversal_link_and_duplicate_are_rejected_before_extraction(self):
         for extra in (
             'Path = App/libreoffice/../../escape\nSize = 1',
