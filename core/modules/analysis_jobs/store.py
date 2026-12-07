@@ -68,6 +68,11 @@ class JobStore:
         # 페이지를 이어 읽을 때 권한 범위와 목록 기준까지 같은지 확인한다.
         return queries.list_jobs(self, tenant=tenant, user_id=user_id, scope_key=scope_key, limit=limit, cursor=cursor)
 
+    def find_jobs(self, *, tenant, user_id, source_id=None, document=None, limit=20):
+        """원본 ID·대상 문서로 본인 작업을 최근 것부터 찾는다."""
+        return queries.find_jobs(self, tenant=tenant, user_id=user_id, source_id=source_id,
+                                 document=document, limit=limit)
+
     def list_history_ids(self, *, tenant, user_id, scope_key, limit=20, cursor=None):
         """검증된 본인 작업 ID만 발견하며 결과물·입력 상세를 조립하지 않는다."""
         return queries.list_history_ids(self, tenant=tenant, user_id=user_id,

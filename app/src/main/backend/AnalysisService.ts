@@ -82,6 +82,10 @@ const pageSchema = z.object({
   skipped: z.array(z.unknown()),
   requires_refresh: z.boolean(),
 });
+const foundSchema = z.object({
+  items: z.array(analysisJobSchema),
+  truncated: z.boolean(),
+});
 type Running = {
   child: ChildProcess;
   context: AnalysisContext;
@@ -291,6 +295,10 @@ export class AnalysisService {
         '이전 분석 접수 기록을 복원하지 못했습니다. 보호 저장소를 확인해 주세요.',
       );
     }
+    if (request.sourceId !== null && request.cursor === null) {
+      const found = await this.#findForSource(context, request.sourceId);
+      if (found) return found;
+    }
     const query = new URLSearchParams({ limit: '20' });
     if (request.cursor !== null) query.set('cursor', request.cursor);
     const result = await this.#api(
@@ -323,6 +331,39 @@ export class AnalysisService {
         'invalid_response',
         '분석 작업 목록을 확인할 수 없습니다.',
       );
+    }
+  }
+
+  /** 원본 ID로 본인 작업을 서버에서 바로 찾습니다(최근 50개). 이 조회가 없는 옛 서버면 null을 돌려 목록 훑기로 돌아갑니다. */
+  async #findForSource(
+    context: AnalysisContext,
+    sourceId: string,
+  ): Promise<AnalysisPageResult | null> {
+    const query = new URLSearchParams({ source_id: sourceId, limit: '50' });
+    const result = await this.#api(
+      context,
+      `analysis-jobs/for-target?${query.toString()}`,
+    );
+    if (!result.ok)
+      return result.error.code === 'scope_changed' ? result : null;
+    try {
+      const found = foundSchema.parse(result.value);
+      return {
+        ok: true,
+        data: {
+          items: found.items.map((value: AnalysisJob): AnalysisJob =>
+            this.#job(value, context),
+          ),
+          nextCursor: null,
+          // 최근 50개보다 많으면 더 오래된 작업은 빠졌다고 알립니다.
+          complete: !found.truncated,
+          truncated: false,
+          skippedCount: 0,
+          requiresRefresh: false,
+        },
+      };
+    } catch {
+      return null;
     }
   }
 

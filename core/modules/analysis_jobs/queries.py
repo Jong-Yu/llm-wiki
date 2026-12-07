@@ -408,6 +408,35 @@ def _uncached_list(self, jobs, *, tenant, user_id, scope, limit, previous):
                            more=offset + len(selected) < len(keys), scanned=len(keys))
 
 
+def find_jobs(self, *, tenant, user_id, source_id=None, document=None, limit=20):
+    """본인 작업 중 원본 ID·대상 문서가 맞는 것을 최근 것부터 고른다(문서 상세 ‘등록 진행’용).
+
+    목록 캐시 대신 본인 작업 원문을 한 기준으로 훑는다. 작업 수·메타데이터 크기 한도는 목록과 같고,
+    고른 작업만 표시용 상태로 펼친다. 조회는 실행·결과를 만들지 않는다.
+    """
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise limits.JobValidationError("limit must be an integer from 1 to 50.")
+    if source_id is None and document is None:
+        raise limits.JobValidationError("Give a source ID or a document.")
+    if source_id is not None:
+        limits.identifier(source_id)
+    with self.sources._coordination_lock():
+        jobs, size, matches = _owner_jobs(self, tenant, user_id), 0, []
+        for name, _, _ in jobs:
+            job = records.owned_state(self, _job_id(name), tenant, user_id)
+            size += len(canonical_json_bytes(job))
+            if size > limits.MAX_TOTAL_METADATA_BYTES:
+                raise JobLimitError("The owner job metadata limit was reached.")
+            if source_id is not None and job["source_ref"]["source_id"] != source_id:
+                continue
+            if document is not None and all(target["document"] != document for target in job["targets"]):
+                continue
+            matches.append(job)
+        matches.sort(key=lambda job: (job["created_at"], job["job_id"]), reverse=True)
+        return {"items": [project(self, job) for job in matches[:limit]],
+                "truncated": len(matches) > limit, "matched": len(matches), "scanned": len(jobs)}
+
+
 def list_jobs(self, *, tenant, user_id, scope_key, limit=20, cursor=None):
     # 캐시를 열기 전에 원시 입력과 현재 권한 범위에 묶인 cursor부터 검사한다.
     if type(limit) is not int or not 1 <= limit <= 50 or type(scope_key) is not str or not scope_key:

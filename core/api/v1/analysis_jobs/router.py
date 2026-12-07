@@ -19,7 +19,7 @@ from core.api.concurrency import run_owned_thread
 from core.modules.access.policy import AccessScope
 from core.modules.analysis_jobs.store import JobStore
 from .ingress import JobInputError, read_json
-from .schemas import Cancel, CreatedJob, CreateJob, CreateRegistration, EmptyQuery, Heartbeat, Job, JobPage, ListQuery
+from .schemas import Cancel, CreatedJob, CreateJob, CreateRegistration, EmptyQuery, FindQuery, FoundJobs, Heartbeat, Job, JobPage, ListQuery
 
 
 router = APIRouter(tags=["analysis-jobs"])
@@ -86,6 +86,14 @@ async def create_registration(request: Request, query: Annotated[EmptyQuery, Que
 def list_jobs(request: Request, query: Annotated[ListQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
     value = JobStore(scope.store, rulesets=request.app.state.rulesets).list_jobs(tenant=scope.tenant, user_id=scope.user_id,
         scope_key=scope_key(scope), limit=query.limit, cursor=query.cursor)
+    return envelope({**value, "access": access_value(scope)})
+
+
+# 문서 상세의 ‘등록 진행’이 쓸 작업을 원본 ID·대상 문서로 찾는다. 본인 작업만 본다.
+@router.get("/analysis-jobs/for-target", response_model=Envelope[FoundJobs])
+def find_jobs(request: Request, query: Annotated[FindQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
+    value = JobStore(scope.store, rulesets=request.app.state.rulesets).find_jobs(tenant=scope.tenant,
+        user_id=scope.user_id, source_id=query.source_id, document=query.document, limit=query.limit)
     return envelope({**value, "access": access_value(scope)})
 
 

@@ -4,7 +4,7 @@
 """실제 제공하는 작업 접수 모델. AI 실행·저장 완료를 임의 생성하지 않는다."""
 
 from typing import Literal
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, field_validator, model_validator
 from core.api.schemas import Access, Model, PaginationQuery
 from core.api.v1.analysis_plans.schemas import SourceRef as RegistrationSourceRef, ConversionRef
 
@@ -45,6 +45,34 @@ class Cancel(Model):
 
 class ListQuery(PaginationQuery):
     pass
+
+
+class FindQuery(Model):
+    """원본 ID나 대상 문서(또는 둘 다)로 본인 작업을 찾는다. 최근 것부터 limit개."""
+    source_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    document: str | None = Field(None, min_length=1, max_length=4096)
+    limit: int = Field(20, ge=1, le=50, strict=False)
+
+    @field_validator("limit", mode="before")
+    @classmethod
+    def integer_query(cls, value):
+        if isinstance(value, str) and (not value.isascii() or not value.isdecimal()):
+            raise ValueError("limit must be an integer string")
+        return value
+
+    @model_validator(mode="after")
+    def some_target(self):
+        if self.source_id is None and self.document is None:
+            raise ValueError("Give source_id or document")
+        return self
+
+
+class FoundJobs(Model):
+    items: list[dict[str, JsonValue]]
+    truncated: bool
+    matched: int
+    scanned: int
+    access: Access
 
 
 class SourceRef(Model):
