@@ -108,7 +108,7 @@ export function WorkspaceDetail({
       </HeaderActions>
       <PageSection
         titleId="admin-workspace-info"
-        className="pt-4"
+        className="pt-0"
         title="공간 정보"
         description="이름은 바꿀 수 있고, ID는 자료 폴더 이름이라 그대로 둡니다."
       >
@@ -252,7 +252,7 @@ export function UserDetail({
       </HeaderActions>
       <PageSection
         titleId="admin-user-info"
-        className="pt-4"
+        className="pt-0"
         title="사람 정보"
         description="관리자 표시는 서버 운영자가 정합니다."
       >
