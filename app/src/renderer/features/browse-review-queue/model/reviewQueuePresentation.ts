@@ -1,9 +1,12 @@
 import { documentDisplayName } from '@renderer/domains/documents';
 import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
 import type { KnowledgeJson } from '@contracts/knowledge.contract';
+import { reviewQueueItemSchema } from './reviewQueue.schema';
 import type {
   ReviewQueueResponse,
   ReviewQueueResponseItem,
+  TodoResponse,
+  TodoResponseItem,
 } from './reviewQueue.schema';
 import type {
   ReviewQueueItem,
@@ -175,6 +178,8 @@ export function presentReviewQueue(
       '조회 한도에 도달했습니다. 일부 검토 대상은 이 목록에 포함되지 않았습니다.',
     );
   return {
+    kindCounts: { all: 0, relation: 0, content: 0, extract: 0 },
+    documents: [],
     scopeKey,
     items,
     nextCursor: value.next_cursor,
@@ -190,6 +195,72 @@ export function presentReviewQueue(
       (entry: ReviewQueueItem): boolean =>
         entry.kind === 'correspondence_judgment',
     ).length,
+  };
+}
+
+/** 할 일 묶음 조회 한 쪽을 화면 항목으로 바꿉니다. 내용 확인은 등록 알림 화면으로 엽니다. */
+export function presentTodo(
+  value: TodoResponse,
+  scopeKey: string,
+): ReviewQueuePage {
+  const items = value.items.map((item: TodoResponseItem): ReviewQueueItem => {
+    if (item.kind === 'content_check')
+      return {
+        key: item.key,
+        kind: 'content_check',
+        status: 'unreviewed',
+        statusLabel: '확인 필요',
+        title: item.title,
+        detail:
+          '변환한 내용이 원본과 맞는지 확인해야 등록을 이어 갈 수 있습니다.',
+        reference: item.workflow_id,
+        document: null,
+        href: `/documents?${new URLSearchParams({ workflowId: item.workflow_id })}`,
+        actionLabel: '내용 확인 열기',
+        ...(item.time ? { time: item.time } : {}),
+      };
+    // 할 일 전용 칸을 떼어 내고(zod가 모르는 칸은 버림) 기존 검토함 항목과 같은 모양으로 보입니다.
+    return {
+      ...presentItem(reviewQueueItemSchema.parse(item)),
+      ...(item.time ? { time: item.time } : {}),
+    };
+  });
+  const messages: string[] = [];
+  if (!value.scope_complete)
+    messages.push(
+      '일부 자료를 확인하지 못했습니다. 조회된 항목만으로 할 일이 없다고 판단할 수 없습니다.',
+    );
+  if (value.truncated)
+    messages.push(
+      '조회 한도에 도달했습니다. 일부 할 일은 이 목록에 포함되지 않았습니다.',
+    );
+  if (value.documents_truncated)
+    messages.push('문서 칩은 할 일이 많은 문서 50개까지만 보입니다.');
+  return {
+    scopeKey,
+    items,
+    nextCursor: value.next_cursor,
+    totalItems: value.total_items,
+    snapshotRevision: value.snapshot_revision,
+    scopeComplete: value.scope_complete,
+    complete: value.complete,
+    truncated: value.truncated,
+    skipped: value.skipped,
+    requiresRefresh: value.requires_refresh,
+    messages,
+    hiddenCorrespondenceCount: items.filter(
+      (entry: ReviewQueueItem): boolean =>
+        entry.kind === 'correspondence_judgment',
+    ).length,
+    kindCounts: value.kind_counts,
+    documents: value.documents.map(
+      (
+        entry: TodoResponse['documents'][number],
+      ): {
+        path: string;
+        count: number;
+      } => ({ path: entry.document, count: entry.count }),
+    ),
   };
 }
 

@@ -468,6 +468,23 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
+    // 할 일 묶음 조회: 관계 판단·추출 상태와 본인의 내용 확인을 시간순으로 합칩니다.
+    operation: z.literal('todo'),
+    input: z.strictObject({
+      kind: z.enum(['all', 'relation', 'content', 'extract']),
+      document: document.nullable(),
+      text: z.string().max(200),
+      states: z
+        .array(z.enum(['unreviewed', 'defer', 'pending']))
+        .min(1)
+        .max(3),
+      limit,
+      cursor,
+    }),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
     operation: z.literal('reviewQueue'),
     input: z
       .strictObject({

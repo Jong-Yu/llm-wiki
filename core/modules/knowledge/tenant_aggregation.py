@@ -66,6 +66,24 @@ def tenant_query(store, actor, *, kind, states=None, limit=20, cursor=None):
     """
     if kind not in {"review_queue", "history"} or type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("Invalid tenant aggregate request")
+    items, resources, skipped, scope = tenant_collect(store, actor, kind=kind, states=states)
+    value = _page(actor, kind, scope, items, resources, skipped, limit, cursor, coverage="tenant_visible_resources",
+        sort_key=_history_order if kind == "history" else None, reverse=kind == "history",
+        scope_basis={name: scope[name] for name in ("tenant", "states", "job_visibility", "order")})
+    # 이력에 선택되지 않은 다른 주체 작업이 있다고 '누락'으로 노출하거나 그 존재를 추측하지 않는다.
+    return {**value, "bounds": TENANT_BOUNDS}
+
+
+TENANT_BOUNDS = {"resources_per_kind": MAX_TENANT_RESOURCES, "capture_bytes": MAX_AGGREGATE_BYTES, "items": MAX_TENANT_ITEMS}
+
+
+def tenant_collect(store, actor, *, kind, states=None):
+    """공간 전체 자료를 한도 안에서 읽어 페이지로 자르기 전의 항목·자료·누락·범위를 돌려준다.
+
+    검토함·이력과 할 일 묶음 조회(todo)가 같은 탐색 규칙을 쓰도록 나눠 두었다.
+    """
+    if kind not in {"review_queue", "history"}:
+        raise ValueError("Invalid tenant aggregate request")
     states = states or ["unreviewed", "defer", "pending"]
     if len(states) != len(set(states)):
         raise ValueError("Select unique states")
@@ -137,9 +155,4 @@ def tenant_query(store, actor, *, kind, states=None, limit=20, cursor=None):
         "resource_discovery_revision": canonical_json_hash(discovered), "job_visibility": "current_user_only",
         "order": "newest_first" if kind == "history" else "resource_reference",
         "discovered_counts": {name: len(values) for name, values in discovered.items()}}
-    value = _page(actor, kind, scope, items, resources, skipped, limit, cursor, coverage="tenant_visible_resources",
-        sort_key=_history_order if kind == "history" else None, reverse=kind == "history",
-        scope_basis={name: scope[name] for name in ("tenant", "states", "job_visibility", "order")})
-    # 이력에 선택되지 않은 다른 주체 작업이 있다고 '누락'으로 노출하거나 그 존재를 추측하지 않는다.
-    return {**value, "bounds": {"resources_per_kind": MAX_TENANT_RESOURCES,
-        "capture_bytes": MAX_AGGREGATE_BYTES, "items": MAX_TENANT_ITEMS}}
+    return items, resources, skipped, scope

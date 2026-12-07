@@ -47,4 +47,8 @@ export type ReviewQueuePage = {
   requiresRefresh: boolean;
   messages: string[];
   hiddenCorrespondenceCount: number;
+  /** 할 일 묶음 조회에서 서버가 전체를 센 종류별 개수입니다(문서·글자 거르기 적용 뒤). */
+  kindCounts: Record<TodoKind | 'all', number>;
+  /** 서버가 센 문서 칩입니다(글자 거르기만 적용). */
+  documents: { path: string; count: number }[];
 };

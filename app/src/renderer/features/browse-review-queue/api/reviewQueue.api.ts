@@ -5,8 +5,12 @@ import { workspaceGateway } from '@renderer/platform/workspace';
 import {
   reviewQueueSchema,
   reviewStateSchema,
+  todoSchema,
 } from '../model/reviewQueue.schema';
-import { presentReviewQueue } from '../model/reviewQueuePresentation';
+import {
+  presentReviewQueue,
+  presentTodo,
+} from '../model/reviewQueuePresentation';
 import type {
   ReviewQueuePage,
   ReviewQueueState,
@@ -221,4 +225,96 @@ export async function readReviewQueuePage(
       '검토 목록의 선택 범위 또는 페이지 상태가 일치하지 않습니다.',
     );
   return presentReviewQueue(value, scopeKey(scope));
+}
+
+/** 할 일 묶음 조회의 거르기입니다(종류·문서·글자). 바뀌면 첫 쪽부터 다시 읽습니다. */
+export type TodoQuery = {
+  kind: 'all' | 'relation' | 'content' | 'extract';
+  document: string | null;
+  text: string;
+};
+
+/** 관계 판단·추출 상태·내용 확인을 서버에서 합친 한 쪽을 읽고 범위·거르기 불일치를 거부합니다. */
+export async function readTodoPage(
+  states: readonly ReviewQueueState[],
+  query: TodoQuery,
+  cursor: string | null,
+): Promise<ReviewQueuePage> {
+  const selected = reviewStateSchema
+    .array()
+    .min(1)
+    .max(3)
+    .parse([...states]);
+  const scope = await readScope();
+  const result = await workspaceGateway
+    .execute({
+      connectionId: scope.connectionId,
+      expectedScope: scope.expectedScope,
+      operation: 'todo',
+      input: {
+        kind: query.kind,
+        document: query.document,
+        text: query.text.trim(),
+        states: selected,
+        limit: 20,
+        cursor,
+      },
+    })
+    .catch(rethrowKnownFailure);
+  const latest = await readScope();
+  if (scopeKey(scope) !== scopeKey(latest))
+    throw new ReviewQueueError(
+      'scope_changed',
+      '조회 중 연결 범위가 변경되어 이전 할 일 목록을 숨겼습니다.',
+    );
+  if (!result.ok)
+    throw new ReviewQueueError(
+      result.error.code,
+      result.error.message,
+      result.error.status,
+    );
+  const response = result.data;
+  const access = response.access;
+  if (
+    response.connectionId !== scope.connectionId ||
+    response.operation !== 'todo' ||
+    access.userId !== scope.expectedScope.userId ||
+    access.tenant !== scope.expectedScope.tenant ||
+    access.profileId !== scope.expectedScope.profileId ||
+    access.domain !== scope.domain ||
+    access.viewpoint !== scope.viewpoint ||
+    !sameAccessRevision(access, scope.expectedScope)
+  )
+    throw new ReviewQueueError(
+      'scope_changed',
+      '서버의 현재 조회 범위를 확인할 수 없어 이전 목록을 숨겼습니다.',
+    );
+  const parsed = todoSchema.safeParse(response.data);
+  if (!parsed.success)
+    throw new ReviewQueueError(
+      'invalid_response',
+      '할 일 목록 응답의 항목과 버전을 확인할 수 없습니다.',
+    );
+  const value = parsed.data;
+  const keys = new Set(
+    value.items.map((item: (typeof value.items)[number]): string => item.key),
+  );
+  if (
+    value.scope.tenant !== scope.expectedScope.tenant ||
+    keys.size !== value.items.length ||
+    value.total_items < value.items.length ||
+    value.items.some(
+      (item: (typeof value.items)[number]): boolean =>
+        !selected.includes(item.status) ||
+        (query.kind !== 'all' && item.todo_kind !== query.kind) ||
+        (query.document !== null && item.document !== query.document),
+    ) ||
+    (cursor !== null && value.next_cursor === cursor) ||
+    (value.next_cursor !== null && value.items.length === 0)
+  )
+    throw new ReviewQueueError(
+      'invalid_response',
+      '할 일 목록의 거르기 또는 페이지 상태가 일치하지 않습니다.',
+    );
+  return presentTodo(value, scopeKey(scope));
 }

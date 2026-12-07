@@ -1,5 +1,5 @@
 import { documentDisplayName } from '@renderer/domains/documents';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, MouseEvent, ReactNode, RefObject } from 'react';
 import { Link } from 'react-router';
 import {
@@ -102,14 +102,8 @@ export type RenderReviewWorkbench = (
   onDecided: () => void,
 ) => ReactNode | null;
 /** 서버 검토함 밖에서 합치는 할 일(등록 알림의 내용 확인)입니다. */
-export type ExtraTodo = {
-  items: readonly ReviewQueueItem[];
-  error: string | null;
-  reload: () => void;
-};
 export type ReviewQueueProps = {
   renderWorkbench?: RenderReviewWorkbench;
-  extra?: ExtraTodo;
 };
 type SkippedItem = ReviewQueueResult['skipped'][number];
 
@@ -120,6 +114,12 @@ const filters: readonly ReviewFilterOption[] = [
   { value: 'pending', label: '다시 검토', states: ['pending'] },
 ];
 
+const emptyKindCounts: Record<TodoKind | 'all', number> = {
+  all: 0,
+  relation: 0,
+  content: 0,
+  extract: 0,
+};
 const kindIcons: Record<TodoKind, LucideIcon> = {
   relation: GitBranchIcon,
   content: ListChecksIcon,
@@ -593,7 +593,6 @@ function ReviewQueueResults({
 /** 현재 작업 공간의 검토 대상을 조회하고 목록·원문·판단을 분리된 패널로 보여 줍니다. */
 export function ReviewQueue({
   renderWorkbench,
-  extra,
 }: ReviewQueueProps): JSX.Element {
   const [filter, setFilter] = useState<ReviewFilter>('all');
   const [todo, setTodo] = useState<TodoFilter>({
@@ -613,15 +612,34 @@ export function ReviewQueue({
     filters.find(
       (option: ReviewFilterOption): boolean => option.value === filter,
     ) ?? filters[0];
-  const model = useReviewQueue(selected.states);
+  // 글자는 입력을 멈춘 뒤 서버에 보냅니다(글자마다 다시 읽지 않음).
+  const [appliedText, setAppliedText] = useState('');
+  useEffect((): (() => void) => {
+    const timer = window.setTimeout((): void => {
+      setAppliedText(todo.query);
+    }, 300);
+    return (): void => window.clearTimeout(timer);
+  }, [todo.query]);
+  // 종류·문서·글자 거르기와 개수는 서버가 전체에서 계산합니다(할 일 묶음 조회).
+  const model = useReviewQueue(selected.states, {
+    kind: todo.kind,
+    document: todo.document,
+    text: appliedText,
+  });
   const page = model.page;
-  // 내용 확인은 아직 판단하지 않은 일이라 ‘보류’·‘다시 검토’ 거르기에서는 뺍니다.
-  const extraItems =
-    extra && selected.states.includes('unreviewed') ? extra.items : [];
-  const summary = summarizeTodo(
-    page ? [...extraItems, ...page.items] : [],
-    todo,
-  );
+  const loaded = page?.items ?? [];
+  const summary = {
+    visible: loaded,
+    kindCounts: page?.kindCounts ?? emptyKindCounts,
+    documents: (page?.documents ?? []).map(
+      (entry: { path: string; count: number }): TodoDocument => ({
+        ...entry,
+        name: documentDisplayName(entry.path),
+      }),
+    ),
+    counts: summarizeTodo(loaded, { kind: 'all', document: null, query: '' })
+      .counts,
+  };
   const filtered =
     todo.kind !== 'all' || todo.document !== null || todo.query.trim() !== '';
   // 필터를 바꾸면 목록 패널이 다시 만들어지므로 새 필터 상자로 초점을 되돌립니다.
@@ -642,11 +660,6 @@ export function ReviewQueue({
       {model.error && page && (
         <StatusNotice tone="error" title="검토함을 불러오지 못했습니다">
           {model.error}
-        </StatusNotice>
-      )}
-      {extra?.error && (
-        <StatusNotice tone="warning" title="내용 확인 목록을 읽지 못했습니다">
-          {extra.error}
         </StatusNotice>
       )}
       {(model.refreshRequired || page?.requiresRefresh) && (
@@ -742,7 +755,6 @@ export function ReviewQueue({
           onClick={(): void => {
             setAdvance(null);
             model.reload();
-            extra?.reload();
           }}
           disabled={model.busy}
           aria-label="새로고침"

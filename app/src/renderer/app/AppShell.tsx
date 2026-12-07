@@ -29,6 +29,7 @@ import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
 import { TaskTray } from '@renderer/features/browse-ai-sessions';
+import { useTodoCount } from '@renderer/features/browse-review-queue';
 import {
   PortalContainerContext,
   Toaster,
@@ -213,6 +214,7 @@ function setActionsOpenFlag(node: HTMLDivElement, open: boolean): void {
 /** 새 화면의 탐색·테마·현재 연결 표시만 조립하는 공통 앱 프레임입니다. */
 export function AppShell({ children }: AppShellProps): JSX.Element {
   const location = useLocation();
+  const todoCount = useTodoCount();
   const content = useRef<HTMLDivElement>(null);
   // 화면이 Header 오른쪽에 놓는 버튼의 자리와, 좁은 폭에서 그 버튼을 접는 메뉴 상태입니다.
   // 첫 그림부터 쓸 수 있도록 자리 요소를 미리 만들고, Header가 그려질 때 붙입니다.
@@ -506,7 +508,11 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 <Link
                   key={item.path}
                   to={item.path}
-                  aria-label={item.label}
+                  aria-label={
+                    item.path === '/review' && todoCount
+                      ? `${item.label} ${todoCount}건`
+                      : item.label
+                  }
                   title={!sidebarOpen && !hoverOpen ? item.label : undefined}
                   aria-current={
                     item.routes.includes(location.pathname) ? 'page' : undefined
@@ -515,6 +521,11 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 >
                   <item.icon size={18} aria-hidden="true" />
                   <span className={styles.navigationText}>{item.label}</span>
+                  {item.path === '/review' && todoCount ? (
+                    <span className={styles.navigationBadge} aria-hidden="true">
+                      {todoCount > 99 ? '99+' : todoCount}
+                    </span>
+                  ) : null}
                 </Link>
               ))}
             </nav>

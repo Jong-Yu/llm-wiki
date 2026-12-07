@@ -218,6 +218,7 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   ontologyGlossary: ['POST', 'ontology/glossary'],
   impact: ['POST', 'documents/impact/query'],
   reviewQueue: ['POST', 'review-queue/query'],
+  todo: ['POST', 'todo/query'],
   history: ['POST', 'history/query'],
   questionContext: ['POST', 'question-context/prepare'],
   saveDocument: ['PUT', 'documents/content', 'write'],

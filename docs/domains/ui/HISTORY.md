@@ -646,3 +646,8 @@
 - 이번 작업이 깨뜨린 시험 2묶음을 고쳤다. 이동 시험(navigation)과 PoC 시험(poc-ui)은 17번 배정 대기 문구·단추(‘작업 공간 배정을 기다리고 있습니다’·‘지금 확인’), 15번 설정 한 페이지(‘서버’ 탭 글자 없음), 16번 최근 계정(로그아웃 뒤 계정 고르기가 먼저 보임)을 따라가지 못했다. 시험의 기대 글자와 ‘다른 계정으로 로그인’ 누르기를 고쳐 둘 다 다시 통과했다. 같은 옛 문구를 쓰던 채팅 E2E 준비 코드(chat-e2e/fixtures.ts)와 화면 전수 캡처 장면(screen-catalog/scenarios.mjs)도 새 문구로 바꿨다(이 둘은 이번에 돌리지 않음).
 - 이번 작업과 무관하게 이전부터 실패하는 시험: 문서 비교(document-comparison, 가입 뒤 배정하지 않아 배정 대기에서 멈춤), 개념 탐색(ontology-exploration, 시험 자료 준비 단계의 AccessDenied), 세션 이어 보기(session-continuity, AI 세션 ‘돌고 있는 작업’ 단계), Markdown 내보내기(markdown-export, 문서 크기 한도를 없앤 D-141 뒤 ‘너무 큰 본문’ 거절 기대가 맞지 않음).
 - 돌리지 못한 것: 옛 시안 미리보기 시험 4묶음(document-workflow-proposal·notification-approval-proposal·template-ui-proposal·workspace-admin-proposal)은 따로 미리보기 빌드·서버를 띄워야 해 이 순서로는 실행되지 않았다(제품 화면이 아닌 과거 시안 검증).
+
+## 2026-12-07 — API 후속 A1: 할 일 묶음 조회 연결
+
+- 할 일 화면이 화면에서 두 목록(검토함 + 등록 알림 50건)을 합치던 것을 서버의 할 일 묶음 조회 한 번으로 바꿨다. 종류 칩 개수와 문서 칩은 서버가 전체에서 센 값이고, 종류·문서·글자(입력을 멈춘 뒤 0.3초)를 바꾸면 첫 쪽부터 다시 읽는다. 내용 확인 줄은 서버 항목에서 바로 만들며 화면 쪽 `useContentChecks`는 지웠다. 메뉴의 ‘할 일’에 전체 건수 배지를 붙였다(처음·자료 변경·연결 변경·5분마다 셈, 셀 수 없으면 숨김, 접힌 메뉴에서는 숨김).
+- 검증: `npm run check` 통과. 검토함 모의 시험(review-workspace, 6묶음)을 할 일 조회 응답으로 바꿔 통과, 실제 서버·Electron 시험(run-http) 통과.

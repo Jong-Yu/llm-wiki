@@ -15,12 +15,14 @@ from core.modules.knowledge.concepts import ConceptStore
 from core.modules.knowledge.catalogue import search_catalogue
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.aggregation import review_queue, history_query, prepare_question
+from core.modules.knowledge.todo import todo_query
+from core.modules.notifications.store import NotificationStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
 from .schemas import (
     DocumentKnowledge, KnowledgeQuery, SearchQuery, ConnectionsQuery,
     ContextRequest, FindRequest, ConceptRequest, ImpactRequest,
-    ReviewQueueRequest, HistoryRequest, QuestionContextRequest,
+    ReviewQueueRequest, HistoryRequest, QuestionContextRequest, TodoRequest,
 )
 from .exploration_schemas import (
     OntologySearchRequest, OntologyNeighborsRequest,
@@ -126,6 +128,15 @@ async def queue(request: Request, tenant: str, token: Annotated[str, Depends(cre
     """명시 문서·대응의 미검토/보류/옛 기준 항목만 페이지로 모은다."""
     return await json_operation(request, tenant, token, ReviewQueueRequest, "read", lambda scope, body:
         review_queue(scope.store, access_value(scope), **body.model_dump(exclude={"profile"})))
+
+
+@router.post("/todo/query", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(TodoRequest))
+async def todo(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
+    """관계 판단·추출 상태와 본인의 내용 확인을 한 목록으로 거르고 종류별 개수를 함께 준다."""
+    return await json_operation(request, tenant, token, TodoRequest, "read", lambda scope, body:
+        todo_query(scope.store, access_value(scope),
+            NotificationStore(scope.store, access_value(scope), rulesets=request.app.state.rulesets),
+            **body.model_dump(exclude={"profile"})))
 
 
 @router.post("/history/query", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(HistoryRequest))

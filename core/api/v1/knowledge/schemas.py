@@ -89,6 +89,17 @@ class ReviewQueueRequest(AggregateRequest):
         default_factory=lambda: ["unreviewed", "defer", "pending"], min_length=1, max_length=3)
 
 
+class TodoRequest(ProfileRequest):
+    """할 일 묶음 조회: 종류·문서·글자로 거르고 시간순(최근 먼저)으로 페이지를 읽는다."""
+    kind: Literal["all", "relation", "content", "extract"] = "all"
+    document: str | None = Field(None, min_length=1, max_length=4096)
+    text: str = Field("", max_length=200)
+    states: list[Literal["unreviewed", "defer", "pending"]] = Field(
+        default_factory=lambda: ["unreviewed", "defer", "pending"], min_length=1, max_length=3)
+    limit: int = Field(20, ge=1, le=100)
+    cursor: str | None = Field(None, min_length=1, max_length=16384)
+
+
 class HistoryRequest(AggregateRequest):
     job_ids: list[str] = Field(default_factory=list, max_length=8)
 

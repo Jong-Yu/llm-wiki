@@ -24,7 +24,7 @@ const correspondenceRef = z.object({
   state_revision: revision.nullable(),
   complete: z.boolean(),
 });
-const item = z.discriminatedUnion('kind', [
+export const reviewQueueItemSchema = z.discriminatedUnion('kind', [
   z.object({
     key,
     kind: z.literal('document_claim'),
@@ -55,6 +55,65 @@ const item = z.discriminatedUnion('kind', [
   }),
 ]);
 
+const todoExtras = {
+  todo_kind: z.enum(['relation', 'content', 'extract']),
+  time: z.string().nullable(),
+  document: text.refine(isDocumentPath).nullable(),
+};
+const contentCheck = z.object({
+  key,
+  kind: z.literal('content_check'),
+  status: z.literal('unreviewed'),
+  workflow_id: id,
+  title: z.string().max(4096),
+  created_at: z.string().nullable(),
+  ...todoExtras,
+});
+const [claimItem, pendingItem, graphItem, correspondenceItem] =
+  reviewQueueItemSchema.options;
+const todoItem = z.union([
+  claimItem.extend(todoExtras),
+  pendingItem.extend(todoExtras),
+  graphItem.extend(todoExtras),
+  correspondenceItem.extend(todoExtras),
+  contentCheck,
+]);
+const countSchema = z.number().int().min(0);
+
+/** 할 일 묶음 조회 응답입니다. 종류별 개수와 문서 칩은 서버가 전체를 세어 줍니다. */
+export const todoSchema = z.object({
+  kind: z.literal('todo'),
+  scope: z.object({
+    tenant: text,
+    coverage: z.literal('tenant_visible_resources'),
+    states: z.array(reviewStateSchema).min(1).max(3),
+    order: z.literal('newest_first'),
+  }),
+  items: z.array(todoItem).max(100),
+  snapshot_revision: revision,
+  total_items: countSchema,
+  next_cursor: z.string().min(1).max(16384).nullable(),
+  scope_complete: z.boolean(),
+  complete: z.boolean(),
+  truncated: z.boolean(),
+  skipped: z.array(z.object({ kind: text, reference: text, code: text })),
+  requires_refresh: z.boolean(),
+  kind_counts: z.object({
+    all: countSchema,
+    relation: countSchema,
+    content: countSchema,
+    extract: countSchema,
+  }),
+  documents: z
+    .array(
+      z.object({ document: text.refine(isDocumentPath), count: countSchema }),
+    )
+    .max(50),
+  documents_truncated: z.boolean(),
+});
+export type TodoResponse = z.infer<typeof todoSchema>;
+export type TodoResponseItem = TodoResponse['items'][number];
+
 // 서버의 자료별 판본과 불완전 상태를 검증하며 임의의 빈 정상 목록으로 바꾸지 않습니다.
 export const reviewQueueSchema = z.object({
   kind: z.literal('review_queue'),
@@ -65,7 +124,7 @@ export const reviewQueueSchema = z.object({
     job_visibility: z.literal('current_user_only'),
     order: z.literal('resource_reference'),
   }),
-  items: z.array(item).max(100),
+  items: z.array(reviewQueueItemSchema).max(100),
   resources: z.array(z.union([documentRef, correspondenceRef])).max(2000),
   snapshot_revision: revision,
   consistency: z.literal('per_resource_snapshots'),

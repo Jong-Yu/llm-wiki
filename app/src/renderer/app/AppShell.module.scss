@@ -78,6 +78,17 @@
   font-size: 15px;
   font-weight: 650;
 }
+.navigationBadge {
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: var(--wiki-font-size-12);
+  line-height: 18px;
+  text-align: center;
+  color: var(--wiki-color-button-primary-foreground);
+  background: var(--wiki-color-button-primary-background);
+}
 .navigationText {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -388,6 +399,7 @@
     padding-inline: 5px;
   }
   .navigationText,
+  .navigationBadge,
   .workspaceArrow {
     display: none;
   }
@@ -442,6 +454,7 @@
     min-height: 60px;
   }
   .navigationText,
+  .navigationBadge,
   .workspaceArrow {
     display: revert;
   }

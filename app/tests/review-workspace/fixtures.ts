@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import type {
-  ReviewQueueResponse,
   ReviewQueueResponseItem,
+  TodoResponse,
+  TodoResponseItem,
 } from '../../src/renderer/features/browse-review-queue/model/reviewQueue.schema';
 
 type FixtureMode =
@@ -33,17 +34,28 @@ export const checks: FixtureChecks = {
   waiting: false,
   release: (): void => {},
 };
+// 할 일 화면은 서버의 할 일 묶음 조회(todo)로 읽습니다. 호출 기록 이름은 기존 검사와 맞춰 둡니다.
 const requestSchema = z.object({
-  operation: z.literal('reviewQueue'),
+  operation: z.literal('todo'),
   input: z.object({
     states: z.array(z.enum(['unreviewed', 'defer', 'pending'])),
     cursor: z.string().nullable(),
-    coverage: z.literal('tenant'),
+    kind: z.enum(['all', 'relation', 'content', 'extract']),
+    document: z.string().nullable(),
+    text: z.string(),
     limit: z.literal(20),
-    documents: z.array(z.string()).length(0),
-    correspondence_ids: z.array(z.string()).length(0),
   }),
 });
+
+/** 서버와 같은 기준으로 할 일 종류를 붙입니다. */
+function withTodo(item: ReviewQueueResponseItem): TodoResponseItem {
+  return {
+    ...item,
+    todo_kind: item.kind === 'document_graph' ? 'extract' : 'relation',
+    time: null,
+    document: item.ref.kind === 'document' ? item.ref.reference : null,
+  };
+}
 
 /** 서버의 네 종류와 정확한 문서·주장 참조를 갖춘 명시적 합성 자료입니다. */
 function queueItems(scope: string): ReviewQueueResponseItem[] {
@@ -133,7 +145,11 @@ async function queue(value: unknown): Promise<unknown> {
   const mode = checks.mode;
   const scope = checks.scope;
   checks.calls.push('workspace.reviewQueue');
-  checks.queueCalls.push({ ...request.input, scope });
+  checks.queueCalls.push({
+    states: request.input.states,
+    cursor: request.input.cursor,
+    scope,
+  });
   if (checks.holdNext) {
     checks.holdNext = false;
     checks.waiting = true;
@@ -157,12 +173,12 @@ async function queue(value: unknown): Promise<unknown> {
       ok: true,
       data: {
         connectionId: 'review-fixture',
-        operation: 'reviewQueue',
+        operation: 'todo',
         access: access(scope),
         data: {},
       },
     };
-  const selected = queueItems(scope)
+  const stated = queueItems(scope)
     .filter((item: ReviewQueueResponseItem): boolean =>
       request.input.states.includes(item.status),
     )
@@ -185,7 +201,27 @@ async function queue(value: unknown): Promise<unknown> {
           },
         },
       };
-    });
+    })
+    .map(withTodo);
+  const needle = request.input.text.trim().toLocaleLowerCase();
+  const searched = stated.filter(
+    (item: TodoResponseItem): boolean =>
+      !needle ||
+      JSON.stringify(item).toLocaleLowerCase().includes(needle),
+  );
+  const inDocument = searched.filter(
+    (item: TodoResponseItem): boolean =>
+      request.input.document === null ||
+      item.document === request.input.document,
+  );
+  const selected = inDocument.filter(
+    (item: TodoResponseItem): boolean =>
+      request.input.kind === 'all' || item.todo_kind === request.input.kind,
+  );
+  const chips = new Map<string, number>();
+  for (const item of searched)
+    if (item.document)
+      chips.set(item.document, (chips.get(item.document) ?? 0) + 1);
   const partial = mode === 'partial' || mode === 'partial_empty';
   const empty = mode === 'empty' || mode === 'partial_empty';
   const next =
@@ -199,22 +235,22 @@ async function queue(value: unknown): Promise<unknown> {
       : request.input.cursor
         ? selected.slice(3)
         : selected.slice(0, 3);
-  const data: ReviewQueueResponse = {
-    kind: 'review_queue',
+  const count = (kind: TodoResponseItem['todo_kind']): number =>
+    empty
+      ? 0
+      : inDocument.filter(
+          (item: TodoResponseItem): boolean => item.todo_kind === kind,
+        ).length;
+  const data: TodoResponse = {
+    kind: 'todo',
     scope: {
       tenant: 'fixture',
       coverage: 'tenant_visible_resources',
       states: request.input.states,
-      job_visibility: 'current_user_only',
-      order: 'resource_reference',
+      order: 'newest_first',
     },
     items,
-    resources: selected.map(
-      (item: ReviewQueueResponseItem): ReviewQueueResponseItem['ref'] =>
-        item.ref,
-    ),
     snapshot_revision: '8'.repeat(64),
-    consistency: 'per_resource_snapshots',
     total_items: empty ? 0 : selected.length,
     next_cursor: next,
     scope_complete: !partial,
@@ -224,12 +260,27 @@ async function queue(value: unknown): Promise<unknown> {
       ? [{ kind: 'document', reference: '누락 문서.md', code: 'capture_limit' }]
       : [],
     requires_refresh: false,
+    kind_counts: {
+      all: empty ? 0 : inDocument.length,
+      relation: count('relation'),
+      content: count('content'),
+      extract: count('extract'),
+    },
+    documents: empty
+      ? []
+      : [...chips].map(
+          ([document, total]: [string, number]): {
+            document: string;
+            count: number;
+          } => ({ document, count: total }),
+        ),
+    documents_truncated: false,
   };
   return {
     ok: true,
     data: {
       connectionId: 'review-fixture',
-      operation: 'reviewQueue',
+      operation: 'todo',
       data,
       access: access(mode === 'wrong_scope' ? 'wrong' : scope),
       traceId: '9'.repeat(32),

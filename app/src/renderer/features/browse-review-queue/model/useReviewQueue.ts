@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import { readReviewQueuePage, ReviewQueueError } from '../api/reviewQueue.api';
+import { readTodoPage, ReviewQueueError } from '../api/reviewQueue.api';
+import type { TodoQuery } from '../api/reviewQueue.api';
 import { mergeReviewQueuePages } from './reviewQueuePages';
 import { reviewStateSchema } from './reviewQueue.schema';
 import type { ReviewQueuePage, ReviewQueueState } from './reviewQueue.types';
@@ -14,9 +15,10 @@ type ReviewQueueModel = {
   loadMore: () => void;
 };
 
-/** 활성 화면에서만 목록을 읽고 필터·접근 범위가 바뀐 응답은 폐기합니다. */
+/** 활성 화면에서만 할 일 목록을 읽고 거르기·접근 범위가 바뀐 응답은 폐기합니다. */
 export function useReviewQueue(
   states: readonly ReviewQueueState[],
+  query: TodoQuery,
 ): ReviewQueueModel {
   const active = useWorkspaceActivity();
   const [page, setPage] = useState<ReviewQueuePage | null>(null);
@@ -28,12 +30,19 @@ export function useReviewQueue(
   const pending = useRef(false);
   const currentPage = useRef<ReviewQueuePage | null>(null);
   const needsRefresh = useRef(false);
-  const filterKey = [...states].sort().join('|');
+  const stateKey = [...states].sort().join('|');
+  const filterKey = JSON.stringify([
+    stateKey,
+    query.kind,
+    query.document,
+    query.text.trim(),
+  ]);
   const selected = useMemo(
     (): ReviewQueueState[] =>
-      reviewStateSchema.array().parse(filterKey ? filterKey.split('|') : []),
-    [filterKey],
+      reviewStateSchema.array().parse(stateKey ? stateKey.split('|') : []),
+    [stateKey],
   );
+  const { kind, document, text } = query;
 
   const read = useCallback(
     async (more: boolean): Promise<void> => {
@@ -52,8 +61,9 @@ export function useReviewQueue(
         setRefreshRequired(false);
       }
       try {
-        const result = await readReviewQueuePage(
+        const result = await readTodoPage(
           selected,
+          { kind, document, text },
           previous?.nextCursor ?? null,
         );
         if (request !== generation.current) return;
@@ -93,7 +103,7 @@ export function useReviewQueue(
         }
       }
     },
-    [active, filterKey, selected],
+    [active, filterKey, selected, kind, document, text],
   );
 
   useEffect((): (() => void) => {
