@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import {
   mkdir,
   readFile,
@@ -165,6 +166,21 @@ async function run(): Promise<void> {
     assert.equal(reads, 2);
     checks++;
 
+    const largeContent = '가'.repeat(350000);
+    destination = join(output, 'large.md');
+    assert.deepEqual(
+      await invoke([{ ...request, content: largeContent }], window, true),
+      {
+        ok: true,
+        data: { started: true },
+      },
+    );
+    assert.deepEqual(
+      await readFile(destination),
+      Buffer.from(largeContent, 'utf8'),
+    );
+    checks++;
+
     const before = choices;
     failed(await invoke([], window), 'invalid_request');
     failed(await invoke([request, 'extra']), 'invalid_request');
@@ -172,10 +188,7 @@ async function run(): Promise<void> {
       await invoke([{ ...request, path: join(output, 'arbitrary.md') }]),
       'invalid_request',
     );
-    failed(
-      await invoke([{ ...request, content: '가'.repeat(350000) }]),
-      'invalid_request',
-    );
+    failed(await invoke([{ ...request, content: 123 }]), 'invalid_request');
     failed(
       await invoke([{ ...request, expectedScope: undefined }]),
       'invalid_request',
@@ -378,9 +391,13 @@ async function run(): Promise<void> {
       );
       for (const format of ['xlsx', 'pptx'] as const) {
         destination = join(output, `real.${format}`);
+        const content =
+          body +
+          '\n| ID | 영문 코드 | 구분선 |\n|---|---|---|\n' +
+          `| A | ${'QODQ8G'.repeat(50)} | ${'—'.repeat(175)} |\n`;
         assert.deepEqual(
           await converting.exportMarkdown(
-            { ...request, content: body, format },
+            { ...request, content, format },
             window,
             (): boolean => true,
           ),
@@ -391,6 +408,41 @@ async function run(): Promise<void> {
           'PK',
         );
       }
+      // 저장된 PPTX 도형과 실제 행의 높이가 다르면 뷰어별로 다른 크기의 표를 표시한다.
+      const cellLines = execFileSync('python3', [
+        '-c',
+        `
+import json, sys, zipfile, xml.etree.ElementTree as ET
+lines = []
+with zipfile.ZipFile(sys.argv[1]) as deck:
+    tables = [frame for name in deck.namelist() if name.startswith('ppt/slides/slide') and name.endswith('.xml')
+              for frame in ET.fromstring(deck.read(name)).iterfind('.//{*}graphicFrame') if frame.find('.//{*}tbl') is not None]
+    assert tables
+    for frame in tables:
+        extent = frame.find('{*}xfrm/{*}ext')
+        assert int(extent.get('cy')) == sum(int(row.get('h')) for row in frame.findall('.//{*}tbl/{*}tr'))
+        widths = [int(c.get('w')) for c in frame.findall('.//{*}tblGrid/{*}gridCol')]
+        for row in frame.findall('.//{*}tbl/{*}tr'):
+            cells = row.findall('{*}tc')
+            assert len(widths) == len(cells)
+            for width, cell in zip(widths, cells):
+                props = cell.find('{*}tcPr')
+                inner = (width - int(props.get('marL')) - int(props.get('marR'))) / 12700
+                for paragraph in cell.findall('{*}txBody/{*}p'):
+                    lines.append([inner, ''.join(t.text or '' for t in paragraph.findall('.//{*}t'))])
+print(json.dumps(lines))
+`,
+        join(output, 'real.pptx'),
+      ]).toString();
+      // 실제 브라우저 글꼴로 파일에 저장된 각 줄이 셀 안쪽 너비에 들어가는지도 검사한다.
+      assert.equal(
+        await window.webContents.executeJavaScript(`(() => {
+        const context = document.createElement('canvas').getContext('2d');
+        context.font = '13pt "Malgun Gothic", Arial, sans-serif';
+        return ${cellLines}.every(([points, line]) => context.measureText(line).width <= points * 96 / 72);
+      })()`),
+        true,
+      );
       console.log('built-in DOCX/PDF/XLSX/PPTX checked');
     }
     checks++;

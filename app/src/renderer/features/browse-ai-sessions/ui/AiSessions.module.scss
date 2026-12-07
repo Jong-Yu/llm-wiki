@@ -8,6 +8,11 @@
 .embedded {
   min-width: 0;
 }
+.backLink {
+  display: inline-flex;
+  min-height: var(--wiki-component-control-height-small);
+  align-items: center;
+}
 .note {
   color: var(--wiki-color-text-secondary);
   margin: 0;

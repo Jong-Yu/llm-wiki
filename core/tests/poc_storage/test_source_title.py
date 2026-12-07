@@ -49,3 +49,21 @@ class SourceTitleTests(ServerFixture):
             with self.subTest(params=params):
                 self.assertEqual(self.client.get(self.path, params=params, headers=self.headers()).status_code, 422)
         self.assertEqual(self.find("   ").status_code, 422)
+
+    def test_title_lookup_preserves_selected_profile_and_checks_membership(self):
+        original = self.create("회의록")
+
+        def allow_review(policy):
+            policy["tenants"][self.tenant]["profiles"]["review"] = {"domain": "품질", "viewpoint": None}
+            policy["users"][self.user["user_id"]]["memberships"][self.tenant]["profiles"].append("review")
+        self.change_policy(allow_review)
+
+        for profile in ("default", "review"):
+            with self.subTest(profile=profile):
+                result = self.find("회의록", profile=profile, limit=2)
+                self.assertEqual(result.status_code, 200, result.text)
+                data = result.json()["data"]
+                self.assertEqual([item["source_id"] for item in data["matches"]], [original["source_id"]])
+                self.assertEqual(data["access"]["profile_id"], profile)
+                self.assertEqual(data["access"]["domain"], "품질" if profile == "review" else None)
+        self.assertEqual(self.find("회의록", profile="unassigned").status_code, 403)

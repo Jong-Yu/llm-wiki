@@ -134,7 +134,11 @@ export function AiSessions({
           </>
         }
       >
-        {back && <Link to={back}>대상 문서로 돌아가기</Link>}
+        {back && (
+          <Link className={styles.backLink} to={back}>
+            대상 문서로 돌아가기
+          </Link>
+        )}
         {activity.error && (
           <p role="status">현재 기기의 실행 상태: {activity.error}</p>
         )}

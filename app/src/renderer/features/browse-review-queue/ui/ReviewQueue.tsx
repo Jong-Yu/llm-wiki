@@ -362,6 +362,13 @@ function ReviewQueueResults({
     } else if (wide) pendingFocus.current = null;
   }, [item, showList, wide]);
 
+  // 한 열로 바뀌면 조회 안내가 상세 안으로 이동해 이미 초점이 있는 행동을 아래로 밀 수 있습니다.
+  useLayoutEffect((): void => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && root.current?.contains(focused))
+      focused.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [wide]);
+
   /** 선택 행 참조는 목록으로 돌아갈 때만 사용하고 서버 참조와 분리합니다. */
   function select(key: string, button: HTMLButtonElement): void {
     setFinished(null);

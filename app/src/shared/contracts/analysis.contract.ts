@@ -50,6 +50,7 @@ const actorSchema = z.object({
 export const analysisListRequestSchema = z.strictObject({
   connectionId: text,
   sourceId: id.nullable().default(null),
+  targetDocument: text.refine(isDocumentPath).optional(),
   cursor: z.string().min(1).max(16384).nullable().default(null),
 });
 export const analysisReadRequestSchema = z.strictObject({

@@ -51,7 +51,7 @@
   }
   button[aria-pressed='true'] {
     border-color: var(--wiki-color-action-primary);
-    background-color: var(--wiki-color-action-primary);
+    background-color: var(--wiki-color-button-primary-background);
     color: var(--wiki-color-button-primary-foreground);
   }
 }
@@ -84,7 +84,7 @@
   }
   &[aria-pressed='true'] {
     border-color: var(--wiki-color-action-primary);
-    background-color: var(--wiki-color-action-primary);
+    background-color: var(--wiki-color-button-primary-background);
     color: var(--wiki-color-button-primary-foreground);
     small {
       color: var(--wiki-color-button-primary-foreground);

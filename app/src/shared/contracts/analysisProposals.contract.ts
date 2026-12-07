@@ -6,6 +6,7 @@ import { workspaceScopeSchema } from './workspace.contract';
 export const ANALYSIS_PROPOSALS_CHANNELS = {
   execute: 'analysis-proposals:execute',
 } as const;
+export const MAX_MISSING_DECISIONS_PER_REQUEST = 100;
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 const document = z.string().min(1).max(4096).refine(isDocumentPath);
@@ -128,7 +129,7 @@ export const analysisProposalRequestSchema = z.discriminatedUnion('operation', [
           }),
         )
         .min(1)
-        .max(100),
+        .max(MAX_MISSING_DECISIONS_PER_REQUEST),
     }),
   }),
   z.strictObject({

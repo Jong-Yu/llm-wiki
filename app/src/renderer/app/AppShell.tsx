@@ -217,6 +217,7 @@ function setActionsOpenFlag(node: HTMLDivElement, open: boolean): void {
 export function AppShell({ children }: AppShellProps): JSX.Element {
   const location = useLocation();
   const todoCount = useTodoCount();
+  const todoBadge = todoCount !== null && todoCount > 99 ? '99+' : todoCount;
   const content = useRef<HTMLDivElement>(null);
   // 화면이 Header 오른쪽에 놓는 버튼의 자리와, 좁은 폭에서 그 버튼을 접는 메뉴 상태입니다.
   // 첫 그림부터 쓸 수 있도록 자리 요소를 미리 만들고, Header가 그려질 때 붙입니다.
@@ -511,9 +512,14 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   key={item.path}
                   to={item.path}
                   aria-label={
-                    item.path === '/review' && todoCount
-                      ? `${item.label} ${todoCount}건`
+                    item.path === '/review' && todoBadge
+                      ? `${item.label} ${todoBadge}`
                       : item.label
+                  }
+                  aria-description={
+                    item.path === '/review' && todoBadge === '99+'
+                      ? `전체 ${todoCount}건`
+                      : undefined
                   }
                   title={!sidebarOpen && !hoverOpen ? item.label : undefined}
                   aria-current={
@@ -525,7 +531,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   <span className={styles.navigationText}>{item.label}</span>
                   {item.path === '/review' && todoCount ? (
                     <span className={styles.navigationBadge} aria-hidden="true">
-                      {todoCount > 99 ? '99+' : todoCount}
+                      {` ${todoBadge}`}
                     </span>
                   ) : null}
                 </Link>

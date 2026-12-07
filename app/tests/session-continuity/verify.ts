@@ -52,21 +52,15 @@ async function verify(directory: string): Promise<void> {
       pathToFileURL(join(directory, 'renderer/index.html')).href + '#/sessions',
     );
     await until(
-      `${runningActions}?.length===2 && document.body.innerText.includes('잔여 70%')`,
+      `${runningActions}?.length===2 && document.querySelector('footer')?.innerText.includes('진행 중 2')`,
     );
     assert.deepEqual(
       await js(`[...${runningActions}].map(x=>x.getAttribute('aria-label'))`),
       ['이 작업 중단 · 문서 분석', '이 작업 중단 · AI 질문'],
     );
     assert.equal(await js('window.__continuity.starts'), 0);
-    assert.equal(
-      await js(
-        "Number(document.querySelector('footer [role=meter]').getAttribute('aria-valuenow'))",
-      ),
-      70,
-    );
     console.log(
-      'PASS two independent activities and shared account allowance displayed without starting AI',
+      'PASS two independent activities and their status bar count without starting AI',
     );
     await until(
       "document.body.innerText.includes('저장된 대조 결과가 없습니다.')",
@@ -133,7 +127,22 @@ async function verify(directory: string): Promise<void> {
     );
     await js("location.hash='/settings?section=ai'");
     await until(
-      "document.body.innerText.includes('Fixture account') && document.querySelectorAll('[role=meter]').length===3",
+      "document.body.innerText.includes('Fixture account') && document.querySelectorAll('#account-usage [role=meter]').length===2",
+    );
+    assert.deepEqual(
+      await js(
+        "[...document.querySelectorAll('#account-usage [role=meter]')].map(m=>[m.getAttribute('aria-label'),Number(m.getAttribute('aria-valuenow'))])",
+      ),
+      [
+        ['5시간 계정 잔여 한도', 70],
+        ['주간 계정 잔여 한도', 80],
+      ],
+    );
+    assert.equal(
+      await js(
+        "document.querySelector('#account-usage').innerText.includes('잔여 70%')",
+      ),
+      true,
     );
     await js(
       "window.__continuity.usage={...window.__continuity.usage,status:'unavailable',windows:[],accountLabel:null,message:'한도 미제공'}",
@@ -177,7 +186,7 @@ async function verify(directory: string): Promise<void> {
     assert.equal(await js('document.body.scrollWidth <= innerWidth'), true);
     assert.equal(
       await js(
-        "[...document.querySelectorAll('footer a')].every(x=>x.getBoundingClientRect().right<=innerWidth)",
+        "(() => {const controls=[...document.querySelectorAll('footer button,footer a')].filter(x=>x.getBoundingClientRect().width>0); return controls.length>0 && controls.every(x=>x.getBoundingClientRect().left>=0 && x.getBoundingClientRect().right<=innerWidth)})()",
       ),
       true,
     );

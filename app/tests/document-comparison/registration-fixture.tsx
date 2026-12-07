@@ -1,5 +1,7 @@
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Link } from 'react-router';
+import { documentTaskSchema } from '@contracts/documentTasks.contract';
+import type { DocumentTaskResult } from '@contracts/documentTasks.contract';
 import { analysisDetailSchema } from '@contracts/analysis.contract';
 import type {
   AnalysisDetail,
@@ -161,6 +163,30 @@ function detail(): AnalysisDetail {
   });
 }
 // 테스트 전용 API 대역을 캐시된 실제 처리 세션에 연결합니다. 제품 코드는 수정하지 않습니다.
+importProcessingApi.createTask = async (): Promise<DocumentTaskResult> => ({
+  ok: true,
+  data: documentTaskSchema.parse({
+    taskId: '3'.repeat(32),
+    source: {
+      sourceId: registered.item.sourceId,
+      sourceVersion: registered.item.sourceVersion,
+      sourceSha256: registered.item.sourceSha256,
+      registrationRevision: registered.item.registrationRevision,
+    },
+    item: registered.item,
+    targetDocument: draft.targetDocument,
+    createdAt: '2026-10-31T00:00:00Z',
+    updatedAt: '2026-10-31T00:00:00Z',
+    conversions: [],
+    analysisSummary: null,
+    registration: {
+      requestId: registered.requestId,
+      state: 'not_started',
+      jobId: null,
+      errorCode: null,
+    },
+  }),
+});
 importProcessingApi.register = async (): Promise<AnalysisDetailResult> => ({
   ok: true,
   data: detail(),

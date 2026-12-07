@@ -19,6 +19,7 @@ import '../../src/renderer/shared/theme/tokens.css';
 import '../../src/renderer/shared/theme/controls.scss';
 import '../../src/renderer/shared/theme/ui.css';
 import { AppShell } from '../../src/renderer/app/AppShell';
+import { RetainedWorkspace } from '../../src/renderer/app/RetainedWorkspace';
 import {
   visualConnection,
   visualActivity,
@@ -237,7 +238,9 @@ function Fixture(): JSX.Element {
     return (
       <MemoryRouter initialEntries={['/jobs?jobId=' + jobId]}>
         <AppShell>
-          <AnalysisJobWorkspace jobId={jobId} />
+          <RetainedWorkspace
+            render={(): JSX.Element => <AnalysisJobWorkspace jobId={jobId} />}
+          />
         </AppShell>
       </MemoryRouter>
     );

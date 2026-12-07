@@ -87,17 +87,15 @@ try {
     [1, 1, 0],
   );
   assert.equal(
-    await panel
-      .getByRole('button', { name: '지도에 추가', exact: true })
-      .count(),
+    await panel.getByRole('button', { name: /지도에 추가$/ }).count(),
     10,
   );
   await page.screenshot({ path: resolve(output, 'repeated-search.png') });
   await panel
-    .getByRole('button', { name: '지도에 추가', exact: true })
+    .getByRole('button', { name: /지도에 추가$/ })
     .first()
     .click();
-  await page.getByRole('button', { name: '개념 찾기', exact: true }).waitFor();
+  await page.getByRole('button', { name: '개념 추가', exact: true }).waitFor();
   await page.screenshot({ path: resolve(output, 'map.png') });
   assert.deepEqual(errors, []);
   const result = {

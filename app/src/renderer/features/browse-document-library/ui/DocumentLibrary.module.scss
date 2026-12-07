@@ -421,7 +421,8 @@
   white-space: nowrap;
 }
 @container workspace (width < 900px) {
-  .table {
+  .table,
+  .libraryRows {
     display: block;
     thead {
       position: absolute;
@@ -475,7 +476,8 @@
   }
 }
 @container workspace (width < 500px) {
-  .table {
+  .table,
+  .libraryRows {
     tr {
       grid-template-columns: minmax(0, 1fr);
     }

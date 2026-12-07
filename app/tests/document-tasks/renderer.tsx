@@ -14,9 +14,11 @@ import { AppShell } from '@renderer/app/AppShell';
 import { RetainedWorkspace } from '@renderer/app/RetainedWorkspace';
 import { RegisterDocumentPage } from '@renderer/pages/register/RegisterDocumentPage';
 import { DocumentTasksPage } from '@renderer/pages/tasks/DocumentTasksPage';
+import { DocumentLibraryPage } from '@renderer/pages/documents/DocumentLibraryPage';
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
 import '@renderer/shared/theme/tokens.css';
+import '@renderer/shared/theme/ui.css';
 import '@renderer/shared/theme/controls.scss';
 import { installFixtureBridge } from './fixtures';
 
@@ -74,6 +76,7 @@ function renderRoutes(location: Location): JSX.Element {
     <Routes location={location}>
       <Route path="/register" element={<RegisterDocumentPage />} />
       <Route path="/tasks" element={<DocumentTasksPage />} />
+      <Route path="/documents" element={<DocumentLibraryPage />} />
       <Route path="*" element={<FixtureDestination />} />
     </Routes>
   );

@@ -292,6 +292,12 @@ async function verify(directory: string): Promise<void> {
       textSpacing: true,
     });
     await captureWorkflowScreen(window, 'representative-job-narrow');
+    if (process.env.WIKI_A11Y === '1') {
+      window.setContentSize(1280, 900);
+      await auditAccessibility(window, 'visual-job-1280', { zoom: true });
+      window.setContentSize(320, 900);
+      await auditAccessibility(window, 'visual-job-320');
+    }
     console.log(
       'PASS representative job renders actual AppShell, controls, saved records and schema-validated comparison without execution',
     );

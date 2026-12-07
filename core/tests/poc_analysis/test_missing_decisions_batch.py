@@ -1,5 +1,6 @@
 """여러 미발견 관계 판단을 한 번에 보내는 missing-decisions/batch를 격리 서버에서 검사한다."""
 from copy import deepcopy
+from itertools import permutations
 from uuid import uuid4
 
 from core.api.dependencies import access_value
@@ -17,16 +18,19 @@ class MissingDecisionBatchTests(ServerFixture):
     def setUp(self):
         super().setUp()
         self.write(BODY)
+        self.prepare_missing("example.md", ENTITIES, RELATIONS)
+
+    def prepare_missing(self, document, entities, relations):
         scope = self.policy.authorize(self.token, self.tenant, "read")
         store = scope.store
-        OntologyStore(store).generate("example.md", store.read("example.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
-        target = ProposalStore(store, access_value(scope))._capture("example.md", [])
-        target = next(item for item in target["documents"] if item["document"] == "example.md")
+        OntologyStore(store).generate(document, store.read(document).revision, deepcopy(entities), deepcopy(relations))
+        target = ProposalStore(store, access_value(scope))._capture(document, [])
+        target = next(item for item in target["documents"] if item["document"] == document)
         response = self.client.post(f"/api/v1/tenants/{self.tenant}/analysis-proposals", headers=self.headers(), json={
-            "request_id": uuid4().hex, "document": "example.md",
+            "request_id": uuid4().hex, "document": document,
             "expected_source_revision": target["source"]["revision"],
             "expected_state_revision": target["review"]["state_revision"],
-            "submission": {"schema_version": 3, "entities": deepcopy(ENTITIES), "relations": [],
+            "submission": {"schema_version": 3, "entities": deepcopy(entities), "relations": [],
                            "relation_candidates": [], "attributes": []}})
         self.assertIn(response.status_code, (200, 201), response.text)
         self.proposal = response.json()["data"]
@@ -59,6 +63,39 @@ class MissingDecisionBatchTests(ServerFixture):
         changed = self.client.post(self.path + "/missing-decisions/batch", json={**body, "reason": "다른 이유"},
                                    headers=self.headers())
         self.assertEqual(changed.status_code, 409, changed.text)
+
+    def test_hundred_decisions_use_one_event_then_continue_from_confirmed_revision(self):
+        entities = [{"id": f"s{i}", "label": f"System{i}", "type": "system", "evidence": f"System{i}"}
+                    for i in range(12)]
+        relations = [{"subject": left["id"], "predicate": "uses", "object": right["id"],
+                      "evidence": f'{left["label"]} uses {right["label"]}.'}
+                     for left, right in permutations(entities, 2)][:101]
+        store = self.policy.authorize(self.token, self.tenant, "read").store
+        store.save("large.md", "\n".join(r["evidence"] for r in relations), expected_revision=None)
+        self.prepare_missing("large.md", entities, relations)
+        items = [{"decision_id": uuid4().hex, "old_claim_id": claim} for claim in self.missing()]
+        route = self.path + "/missing-decisions/batch"
+        self.assertEqual(self.client.post(route, json=self.body(items), headers=self.headers()).status_code, 422)
+        first = self.body(items[:100])
+        first["items"][0]["evidence"] = "System0"
+        sent = self.client.post(route, json=first, headers=self.headers())
+        self.assertEqual(sent.status_code, 200, sent.text)
+        confirmed = sent.json()["data"]
+        self.assertEqual(len(confirmed["decisions"]), 100)
+        self.assertEqual(confirmed["events"][:-1], self.proposal["events"])
+        self.assertEqual(confirmed["events"][-1]["decision_ids"], [item["decision_id"] for item in items[:100]])
+        replay = self.client.post(route, json=first, headers=self.headers()).json()["data"]
+        self.assertEqual(replay["state_revision"], confirmed["state_revision"])
+        second = self.body(items[100:])
+        self.assertEqual(self.client.post(route, json=second, headers=self.headers()).status_code, 409)
+        self.assertEqual(self.client.get(self.path, headers=self.headers()).json()["data"]["decisions"], confirmed["decisions"])
+        second["expected_state_revision"] = confirmed["state_revision"]
+        sent = self.client.post(route, json=second, headers=self.headers())
+        self.assertEqual(sent.status_code, 200, sent.text)
+        final = self.client.get(self.path, headers=self.headers()).json()["data"]
+        self.assertEqual([d["decision_id"] for d in final["decisions"]], [item["decision_id"] for item in items])
+        self.assertEqual([d["evidence"] for d in final["decisions"] if d["evidence"]], ["System0"])
+        self.assertEqual(final["events"][:-1], confirmed["events"])
 
     def test_invalid_batch_records_nothing(self):
         ids = self.missing()

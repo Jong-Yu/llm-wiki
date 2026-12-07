@@ -5,6 +5,7 @@ import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
 import type { Event, WebContentsConsoleMessageEventParams } from 'electron';
 import { auditAccessibility } from '../accessibility/audit';
+import { verifyOcr } from './verify-ocr';
 
 const root = process.env.WIKI_DOCUMENT_TASK_UI_ROOT;
 if (!root?.startsWith('/private/tmp/wiki-document-task-ui-'))
@@ -45,7 +46,65 @@ async function click(
   selector: string = 'button,a',
 ): Promise<void> {
   await js(
-    `(() => { const item=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(label)} && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0); if (!item || item.disabled) throw new Error('Missing enabled visible control: '+${JSON.stringify(label)}); item.click(); })()`,
+    `(() => { const item=[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => (e.getAttribute('aria-label') || e.textContent.trim()) === ${JSON.stringify(label)} && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0); if (!item || item.disabled) throw new Error('Missing enabled visible control: '+${JSON.stringify(label)}); item.click(); })()`,
+  );
+}
+
+/** 현재 작업면에서 파일을 골라 준비된 배치 한 건만 접수합니다. */
+async function registerFixtureFile(): Promise<void> {
+  const area = '[data-active=true]';
+  await until(
+    `!!document.querySelector('${area} [data-slot=dropzone]:enabled')`,
+  );
+  await js(`document.querySelector('${area} [data-slot=dropzone]').click()`);
+  await until(
+    `document.querySelectorAll('${area} [aria-label="등록할 파일"] > li').length===1 && [...document.querySelectorAll('${area} button:enabled')].some(b=>b.textContent.trim()==='1개 등록')`,
+  );
+  await click('1개 등록', `${area} button`);
+}
+
+const rows = '[data-active=true] table[aria-label="문서 목록"] tbody tr';
+
+async function openLibrary(count: number): Promise<void> {
+  await js(
+    `document.querySelector('nav[aria-label="기본 메뉴"] a[href="/documents"]').click()`,
+  );
+  await until(
+    `window.__documentTaskLocation==='/documents' && document.querySelectorAll('${rows}').length===${count}`,
+  );
+}
+
+async function filterAttention(): Promise<void> {
+  await js(
+    `document.querySelector('[data-active=true] [aria-label="문서 상태 필터"]').focus()`,
+  );
+  window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Space' });
+  window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Space' });
+  await until("!!document.querySelector('[role=listbox]')");
+  await js(
+    "[...document.querySelectorAll('[role=option]')].find(e=>e.textContent.trim()==='확인 필요').click()",
+  );
+  await until(
+    `document.querySelector('[data-active=true] [aria-label="문서 상태 필터"]').textContent.includes('확인 필요')`,
+  );
+}
+
+async function openListedTask(taskId: string): Promise<void> {
+  const link = `${rows} a[href="/documents?taskId=${taskId}"]`;
+  await until(`!!document.querySelector('${link}')`);
+  await js(`document.querySelector('${link}').click()`);
+  await until(
+    `document.querySelector('[data-active=true] [data-task-detail]')?.dataset.taskDetail==='${taskId}'`,
+  );
+}
+
+async function refreshTask(label: string): Promise<void> {
+  const reads = Number(
+    await js('window.__documentTaskChecks.snapshot().counters.taskReads'),
+  );
+  await click(label);
+  await until(
+    `window.__documentTaskChecks.snapshot().counters.taskReads>${reads} && !document.querySelector('[data-active=true] [data-task-detail] button:disabled')`,
   );
 }
 
@@ -162,16 +221,7 @@ async function verify(): Promise<void> {
   );
   try {
     await open('/register');
-    await until(
-      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='파일 선택')",
-    );
-    await click('파일 선택');
-    await until(
-      "[...document.querySelectorAll('button[type=submit]')].some(b=>!b.disabled)",
-    );
-    await js(
-      "[...document.querySelectorAll('button[type=submit]')].find(b=>!b.disabled && b.getBoundingClientRect().width>0).click()",
-    );
+    await registerFixtureFile();
     await until(
       "!!document.querySelector('[data-active=true] [data-task-detail]') && document.body.innerText.includes('변환 프로그램이 중단')",
     );
@@ -186,46 +236,29 @@ async function verify(): Promise<void> {
       analysisStarts: 0,
       analysisExecutes: 0,
     });
-    assert.equal(
+    assert.deepEqual(
       await js(
-        "document.querySelector('[data-active=true] [aria-label=\"문서 처리 단계\"]').textContent.includes('원본 보관')",
+        `[...document.querySelectorAll('[data-active=true] [aria-label="문서 등록 단계"] [data-stage] h2')].map(e => e.textContent)`,
       ),
-      true,
+      ['문자 변환', 'Wiki 생성', '온톨로지 구성'],
     );
     assert.equal(
       await js(
-        "document.querySelector('[data-active=true] [aria-label=\"문서 처리 단계\"]').textContent.includes('Wiki 저장')",
+        `document.querySelector('[data-active=true] a[href^="/source?"]')?.textContent.trim()`,
       ),
-      true,
+      '원본 보기',
     );
     await layout('conversion-failure');
     await auditAccessibility(window, 'document-task-failure', {
       textSpacing: true,
     });
     console.log(
-      'PASS registered source creates task before conversion and exposes actionable worker_failed with four stages',
+      'PASS registered source creates task before conversion and exposes actionable worker_failed with original source and three processing stages',
     );
 
-    await click('문서 목록', 'a');
-    await until(
-      "document.querySelector('[data-active=true] [data-fixture-destination]')?.textContent==='/documents'",
-    );
-    await click('작업 목록', 'a');
-    await until(
-      "document.querySelectorAll('[data-active=true] [data-task-id]').length===1",
-    );
-    await js(
-      "[...document.querySelectorAll('[data-active=true] [aria-label=\"작업 상태\"] button')].find(b=>b.textContent.trim().startsWith('조치 필요')).click()",
-    );
-    await until(
-      "document.querySelectorAll('[data-active=true] [data-task-id]').length===1",
-    );
-    await js(
-      "document.querySelector('[data-active=true] [data-task-id] a').click()",
-    );
-    await until(
-      "!!document.querySelector('[data-active=true] [data-task-detail]')",
-    );
+    await openLibrary(1);
+    await filterAttention();
+    await openListedTask(String(taskId));
     assert.equal(
       await js(
         "document.querySelector('[data-active=true] [data-task-detail]').dataset.taskDetail",
@@ -251,14 +284,14 @@ async function verify(): Promise<void> {
     );
     await until(
       'window.__documentTaskLocation===' +
-        JSON.stringify(`/tasks?taskId=${String(taskId)}`),
+        JSON.stringify(`/documents?taskId=${String(taskId)}`),
     );
     await js(
       'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
     );
     assert.equal(
       await js('window.__documentTaskLocation'),
-      `/tasks?taskId=${String(taskId)}`,
+      `/documents?taskId=${String(taskId)}`,
     );
     assert.deepEqual(await effects(), {
       registrations: 1,
@@ -271,26 +304,21 @@ async function verify(): Promise<void> {
       'PASS legacy source progress address redirects to stable task without registration reset overriding navigation',
     );
 
-    await click('다른 문서 등록', 'a');
+    await openLibrary(1);
+    await click('문서 등록', 'a');
     await until(
-      "[...document.querySelectorAll('[data-active=true] button')].some(b=>b.textContent.trim()==='파일 선택')",
+      "!!document.querySelector('[data-active=true] [data-slot=dropzone]')",
     );
     assert.equal(
       await js(
-        "document.querySelector('[data-active=true]').innerText.includes('가져올 파일')",
+        'document.querySelectorAll(\'[data-active=true] [aria-label="등록할 파일"] > li\').length===0',
       ),
       true,
     );
     await js("window.__documentTaskChecks.nextTitle('두 번째 독립 등록 문서')");
-    await click('파일 선택');
+    await registerFixtureFile();
     await until(
-      "[...document.querySelectorAll('[data-active=true] button[type=submit]')].some(b=>!b.disabled)",
-    );
-    await js(
-      "[...document.querySelectorAll('[data-active=true] button[type=submit]')].find(b=>!b.disabled).click()",
-    );
-    await until(
-      "document.querySelector('[data-active=true] [data-task-detail]')?.dataset.taskDetail!==" +
+      "document.querySelector('[data-active=true] [data-task-detail]') && document.querySelector('[data-active=true] [data-task-detail]').dataset.taskDetail!==" +
         JSON.stringify(taskId) +
         " && document.body.innerText.includes('변환 프로그램이 중단')",
     );
@@ -301,10 +329,7 @@ async function verify(): Promise<void> {
       analysisStarts: 0,
       analysisExecutes: 0,
     });
-    await click('작업 목록', 'a');
-    await until(
-      "document.querySelectorAll('[data-active=true] [data-task-id]').length===2",
-    );
+    await openLibrary(2);
     await layout('task-list');
     console.log(
       'PASS new registration opens clean input, creates separate task, and retains original failure',
@@ -321,17 +346,14 @@ async function verify(): Promise<void> {
     );
     assert.equal(
       await js('window.__documentTaskLocation'),
-      `/tasks?taskId=${String(taskId)}`,
+      `/documents?taskId=${String(taskId)}`,
     );
     assert.deepEqual(await effects(), beforeRestart);
-    await click('새로고침');
-    await until(
-      "!document.querySelector('[data-active=true] [data-task-detail][aria-busy=true]')",
-    );
+    await refreshTask('새로고침');
     assert.deepEqual(await effects(), beforeRestart);
     await click('다시 변환');
     await until(
-      "window.__documentTaskChecks.snapshot().counters.conversions===3 && !document.querySelector('[data-active=true] [data-task-detail][aria-busy=true]')",
+      "window.__documentTaskChecks.snapshot().counters.conversions===3 && !document.querySelector('[data-active=true] [data-task-detail] button[aria-label=새로고침]:disabled')",
     );
     assert.equal(
       await js(
@@ -352,7 +374,7 @@ async function verify(): Promise<void> {
     await js("window.__documentTaskChecks.scenario('unknown')");
     await open('/tasks?taskId=000000000000000000000000000000c9');
     await until(
-      "document.body.innerText.includes('처리 결과를 확인해야 합니다')",
+      "document.querySelector('[data-active=true] [data-progress-focus] h2')?.textContent==='저장 결과 확인 필요'",
     );
     const unknownEffects = await effects();
     assert.equal(
@@ -361,10 +383,7 @@ async function verify(): Promise<void> {
       ),
       false,
     );
-    await click('결과 확인');
-    await until(
-      "!document.querySelector('[data-active=true] [data-task-detail][aria-busy=true]')",
-    );
+    await refreshTask('결과 확인');
     assert.deepEqual(await effects(), unknownEffects);
     await layout('unconfirmed');
     console.log(
@@ -402,199 +421,31 @@ async function verify(): Promise<void> {
       'PASS latest unconfirmed request retains result lookup without stale OCR text or replay actions and preserves scope invalidation',
     );
 
-    await js("window.__documentTaskChecks.scenario('text-review')");
-    await open('/tasks?taskId=000000000000000000000000000000c9');
-    await until(
-      "document.querySelector('[data-active=true] [data-task-detail] [role=status]')?.textContent==='문자 확인 필요'",
-    );
-    const reviewEffects = await effects();
-    await until(
-      "[...document.querySelectorAll('a')].some(a=>a.textContent.trim()==='내용 확인' && a.getAttribute('href').includes('/documents?workflowId=') && a.getBoundingClientRect().width>0)",
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('button')].some(b=>['다시 변환','본문 준비 시작'].includes(b.textContent.trim()) && b.getBoundingClientRect().width>0)",
-      ),
-      false,
-    );
-    assert.equal(
-      await js(
-        "document.querySelector('[data-active=true] [aria-label=\"문서 처리 단계\"] li[data-state=review]')?.textContent.includes('변환 문자 보관 · 원본 대조 필요')",
-      ),
-      true,
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('[data-active=true] summary')].filter(s=>s.textContent.endsWith('변환 문자 보기')).length",
-      ),
-      30,
-    );
-    assert.equal(
-      await js(
-        "document.querySelector('[data-active=true] [data-task-detail]').innerText.includes('변환 결과 보관 중')",
-      ),
-      false,
-    );
-    await click('1쪽 변환 문자 보기', 'summary');
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('[data-active=true] details[open] pre')].some(p=>p.textContent==='검증용 1쪽 변환 문자입니다.\\n사용자 원문을 포함하지 않는 합성 자료입니다.')",
-      ),
-      true,
-    );
-    await layout('ocr-text-review');
-    await auditAccessibility(window, 'document-task-text-review', {
-      textSpacing: true,
+    await verifyOcr({
+      window,
+      js,
+      until,
+      click,
+      open,
+      layout,
+      effects,
+      openLibrary,
+      filterAttention,
+      openListedTask,
     });
-    await click('처리 기록 보기', 'summary');
-    assert.equal(
-      await js(
-        "document.querySelector('[data-active=true] [data-task-detail]').innerText.includes('일부 구간만 변환했습니다')",
-      ),
-      false,
-    );
-    await click('새로고침');
-    await until(
-      "!document.querySelector('[data-active=true] [data-task-detail][aria-busy=true]')",
-    );
-    await open('/tasks?taskId=000000000000000000000000000000c9');
-    await until(
-      "document.querySelector('[data-active=true] [data-task-detail] [role=status]')?.textContent==='문자 확인 필요'",
-    );
-    assert.deepEqual(await effects(), reviewEffects);
-    assert.deepEqual(
-      await js(
-        '(() => { const attempt=window.__documentTaskChecks.snapshot().tasks[0].conversions.at(-1); return {state:attempt.state,complete:attempt.reportSummary.complete,unread:attempt.reportSummary.unreadRanges.length}; })()',
-      ),
-      { state: 'partial', complete: false, unread: 30 },
-    );
-    await click('작업 목록', 'a');
-    await until(
-      "document.querySelectorAll('[data-active=true] [data-task-id]').length===1",
-    );
-    await js(
-      "[...document.querySelectorAll('[data-active=true] [aria-label=\"작업 상태\"] button')].find(b=>b.textContent.trim().startsWith('조치 필요')).click()",
-    );
-    assert.equal(
-      await js(
-        "document.querySelector('[data-active=true] [data-task-id]')?.textContent.includes('문자 확인 필요')",
-      ),
-      true,
-    );
-    assert.deepEqual(await effects(), reviewEffects);
-    console.log(
-      'PASS retained OCR confidence warnings display 30 readable scopes and exact stored text; refresh, restart and attention filtering preserve partial without reconversion or analysis',
-    );
-
-    await js(
-      "document.querySelector('[data-active=true] [data-task-id] a').click()",
-    );
-    await until(
-      "[...document.querySelectorAll('a')].some(a=>a.textContent.trim()==='내용 확인' && a.getAttribute('href').includes('/documents?workflowId=') && a.getBoundingClientRect().width>0)",
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('[data-active=true] button')].some(b=>['보관한 문자로 계속','다시 변환'].includes(b.textContent.trim()))",
-      ),
-      false,
-    );
-    assert.deepEqual(await effects(), reviewEffects);
-    console.log(
-      'PASS existing local OCR task links its fixed server workflow and cannot continue before per-page review and approval; full shared workflow is covered by tests/notifications',
-    );
-
-    await js("window.__documentTaskChecks.scenario('text-review-frame')");
-    await open('/tasks?taskId=000000000000000000000000000000c9');
-    await until(
-      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='다시 변환' && b.getBoundingClientRect().width>0)",
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('a')].some(a=>a.getAttribute('href')?.includes('workflowId=') && a.getBoundingClientRect().width>0)",
-      ),
-      false,
-    );
-    assert.deepEqual(await effects(), reviewEffects);
-    console.log(
-      'PASS image frame warnings stay in generic recovery and never link to a PDF-only approval workflow',
-    );
-
-    await js("window.__documentTaskChecks.scenario('text-review-read-only')");
-    await open('/tasks?taskId=000000000000000000000000000000c9');
-    await until(
-      "document.querySelector('[data-active=true] [data-task-detail] [role=status]')?.textContent==='문자 확인 필요'",
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('button')].some(b=>['보관한 문자로 계속','다시 변환','본문 준비 시작'].includes(b.textContent.trim()) && b.getBoundingClientRect().width>0)",
-      ),
-      false,
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('[data-active=true] summary')].filter(s=>s.textContent.endsWith('변환 문자 보기')).length",
-      ),
-      30,
-    );
-    assert.deepEqual(await effects(), {
-      registrations: 0,
-      creates: 0,
-      conversions: 0,
-      analysisStarts: 0,
-      analysisExecutes: 0,
-    });
-    console.log(
-      'PASS read-only access preserves OCR review text and exposes no continuation or conversion action',
-    );
-
-    await js(
-      "window.__documentTaskChecks.scenario('text-review-missing-text')",
-    );
-    await open('/tasks?taskId=000000000000000000000000000000c9');
-    await until(
-      "document.querySelector('[data-active=true] [data-task-detail]')?.textContent?.includes('확인 대상 위치의 보관 문자를 찾지 못해 계속할 수 없습니다')",
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='보관한 문자로 계속' && b.getBoundingClientRect().width>0)",
-      ),
-      false,
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='다시 변환' && b.getBoundingClientRect().width>0)",
-      ),
-      true,
-    );
-    assert.equal(
-      await js(
-        "[...document.querySelectorAll('[data-active=true] summary')].some(s=>s.textContent.endsWith('변환 문자 보기'))",
-      ),
-      false,
-    );
-    assert.deepEqual(await effects(), {
-      registrations: 0,
-      creates: 0,
-      conversions: 0,
-      analysisStarts: 0,
-      analysisExecutes: 0,
-    });
-    console.log(
-      'PASS missing preserved OCR text remains a failed conversion with retry and never exposes continuation',
-    );
 
     await js("window.__documentTaskChecks.scenario('review-then-failed')");
     await open('/tasks?taskId=000000000000000000000000000000c9');
     await until("document.body.innerText.includes('변환 프로그램이 중단')");
     assert.equal(
       await js(
-        "document.querySelector('[data-active=true] [data-task-detail] [role=status]')?.textContent",
+        "document.querySelector('[data-active=true] [data-task-detail] [data-progress-focus] h2')?.textContent",
       ),
-      '일부 완료 · 조치 필요',
+      '문자 변환 중단',
     );
     assert.equal(
       await js(
-        "[...document.querySelectorAll('[data-active=true] summary')].some(s=>s.textContent.endsWith('변환 문자 보기'))",
+        "!!document.querySelector('[data-active=true] a[href*=workflowId]') || document.querySelector('[data-active=true]').innerText.includes('검증용 1쪽 변환 문자')",
       ),
       false,
     );
@@ -611,7 +462,7 @@ async function verify(): Promise<void> {
     await js("window.__documentTaskChecks.scenario('running')");
     await open('/tasks?taskId=000000000000000000000000000000c9');
     await until(
-      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='이 기기 변환 중단' && !b.disabled)",
+      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='문자 변환 중단' && !b.disabled)",
     );
     const originalSource = await js(
       'window.__documentTaskChecks.snapshot().tasks[0].source',
@@ -619,9 +470,9 @@ async function verify(): Promise<void> {
     const originalAttempt = await js(
       'window.__documentTaskChecks.snapshot().tasks[0].conversions[0].requestId',
     );
-    await click('이 기기 변환 중단');
+    await click('문자 변환 중단');
     await until(
-      "document.querySelector('[data-active=true] [data-task-detail]').textContent.includes('실행 중단')",
+      "document.querySelector('[data-active=true] [data-task-detail]').querySelector('[data-progress-focus] h2')?.textContent==='문자 변환 중단'",
     );
     assert.equal(
       await js(
@@ -652,7 +503,7 @@ async function verify(): Promise<void> {
     await js("window.__documentTaskChecks.scenario('linked')");
     await open('/tasks?taskId=000000000000000000000000000000c9');
     await until(
-      "document.querySelector('[data-active=true] [data-task-detail]')?.textContent.includes('처리 완료')",
+      "document.querySelector('[data-active=true] [data-task-detail]')?.querySelector('[data-progress-focus] h2')?.textContent==='저장 완료'",
     );
     assert.deepEqual(await effects(), {
       registrations: 0,
@@ -674,12 +525,12 @@ async function verify(): Promise<void> {
     await js("window.__documentTaskChecks.scenario('previous-success')");
     await open('/tasks?taskId=000000000000000000000000000000c9');
     await until(
-      "document.body.innerText.includes('이전 성공 결과는 유지됩니다')",
+      "document.querySelector('[data-active=true] [data-progress-focus]')?.textContent.includes('이전 Wiki 문서는 보존되어 있습니다')",
     );
     const linkedEffects = await effects();
     assert.equal(
       await js(
-        "document.querySelector('[data-active=true] [data-task-detail]').textContent.includes('일부 완료')",
+        "document.querySelector('[data-active=true] [data-task-detail]').querySelector('[data-progress-focus] h2')?.textContent==='온톨로지 중단'",
       ),
       true,
     );
@@ -734,7 +585,7 @@ async function verify(): Promise<void> {
     );
     assert.deepEqual(rendererErrors, [], 'Renderer errors');
     console.log(
-      'Document workflow UI: 18 scenarios passed; fixture bridge, no real AI or user storage',
+      'Document workflow UI passed with isolated storage and a fixture bridge',
     );
   } finally {
     window.destroy();

@@ -24,6 +24,7 @@ const activityLabels: Record<string, string> = {
   candidate_submitted: '후보 제출',
   candidate_linked: '후보 연결',
   missing_decision: '사라진 관계 판단',
+  missing_decisions_batch: '사라진 관계 일괄 판단',
   comparison_completed: '선택 범위 검토 완료',
   applied: '반영',
   keep: '복구 초안',
@@ -69,6 +70,10 @@ export function ProposalActivity({
               {activityLabels[action] ?? '처리 기록'} {index + 1}
             </strong>
             {timestamp && <p>{formatTimestamp(timestamp)}</p>}
+            {item.kind === 'missing_decisions_batch' &&
+              Array.isArray(item.decision_ids) && (
+                <p>함께 기록한 판단 {item.decision_ids.length}건</p>
+              )}
             {oldValue &&
               typeof oldValue === 'object' &&
               !Array.isArray(oldValue) && (

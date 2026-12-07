@@ -13,8 +13,10 @@ assert(['before', 'after'].includes(phase));
 const output = resolve('test-results/ontology-glossary', phase);
 await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
+let page;
+let release;
 try {
-  const page = await browser.newPage({
+  page = await browser.newPage({
     viewport: { width: 1440, height: 1000 },
   });
   const errors = [];
@@ -22,7 +24,7 @@ try {
   const checks = [];
   let mode = 'live';
   let anchorMode = false;
-  let release;
+  let firstGlossary;
   let started;
   await page.route('**/__wiki_test/invoke', async (route) => {
     const payload = route.request().postDataJSON();
@@ -50,22 +52,23 @@ try {
     }
     if (operation !== 'ontologyGlossary') return route.continue();
     const selectedMode = mode;
-    if (selectedMode === 'forbidden' || selectedMode === 'changed') {
+    const injected = {
+      forbidden: { code: 'forbidden', status: 403 },
+      changed: { code: 'catalog_changed', status: 409 },
+      unavailable: { code: 'index_unavailable', status: 503 },
+    }[selectedMode];
+    if (injected) {
       mode = 'live';
       return route.fulfill({
         json: {
           ok: false,
-          error: {
-            code:
-              selectedMode === 'forbidden' ? 'forbidden' : 'catalog_changed',
-            status: selectedMode === 'forbidden' ? 403 : 409,
-            message: '합성 용어 조회 오류',
-          },
+          error: { ...injected, message: '합성 용어 조회 오류' },
         },
       });
     }
     const response = await route.fetch();
     const result = await response.json();
+    if (!firstGlossary && result.ok) firstGlossary = result.data.data;
     if (selectedMode === 'context') {
       mode = 'live';
       assert(result.ok);
@@ -135,7 +138,7 @@ try {
   await panel
     .locator('li')
     .filter({ hasText: '예약-플랫폼' })
-    .getByRole('button', { name: '지도에 추가', exact: true })
+    .getByRole('button', { name: /지도에 추가$/ })
     .click();
   const booking = page.getByTitle('예약 서비스 · 예약-플랫폼.md', {
     exact: true,
@@ -150,12 +153,30 @@ try {
   await detail
     .getByRole('heading', { name: '예약 서비스', exact: true })
     .waitFor();
-  const card = detail.getByRole('region', { name: '용어 설명', exact: true });
+  const card = detail.getByRole('region', { name: '원문 문맥', exact: true });
+  const passageRange = card.getByText(/원문 문맥 \d+[–-]\d+행/);
   if (phase === 'after') {
-    await card.getByRole('link', { name: '원문 열기', exact: true }).waitFor();
+    await card
+      .getByRole('link', { name: '원문 위치 열기', exact: true })
+      .waitFor();
+    await passageRange.waitFor();
     assert.equal(requests.length, 1);
     assert.equal(requests[0].input.document, '예약-플랫폼.md');
-    assert.match(await card.textContent(), /속성 2\/2개 · 관계 10\/29개/);
+    assert.equal(requests[0].input.entity_id, firstGlossary.entity.id);
+    assert.equal(
+      requests[0].input.expected_state_revision,
+      firstGlossary.document.state_revision,
+    );
+    assert.equal(firstGlossary.attributes.length, 2);
+    assert.equal(firstGlossary.relations.length, 10);
+    assert.deepEqual(firstGlossary.totals, { attributes: 2, relations: 29 });
+    await card
+      .getByText('용어 조회 범위 · 속성 2/2개 · 관계 10/29개', { exact: true })
+      .waitFor();
+    assert.match(
+      await card.textContent(),
+      /예약 서비스는 아래의 실제 업무 서비스를 연결한다/,
+    );
     assert.match(await detail.textContent(), /20 \/ 29개/);
     checks.push(
       '선택 뒤에만 현재 문서·개체·판본으로 조회',
@@ -178,7 +199,7 @@ try {
     checks.push('390px·320px 가로 넘침 없이 원문 문맥 유지');
     await page.setViewportSize({ width: 1440, height: 1000 });
     const sourceLink = card.getByRole('link', {
-      name: '원문 열기',
+      name: '원문 위치 열기',
       exact: true,
     });
     await sourceLink.focus();
@@ -190,12 +211,37 @@ try {
     );
     checks.push('키보드로 기존 원문 문서 열기');
     await page.getByRole('link', { name: '온톨로지', exact: true }).click();
-    await card.getByRole('link', { name: '원문 열기', exact: true }).waitFor();
+    await card
+      .getByRole('link', { name: '원문 위치 열기', exact: true })
+      .waitFor();
+    await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
+    mode = 'unavailable';
+    await booking.click();
+    await card.getByRole('alert').getByText('합성 용어 조회 오류').waitFor();
+    await card
+      .getByText('예약 서비스는 아래의 실제 업무 서비스를 연결한다.', {
+        exact: true,
+      })
+      .waitFor();
+    assert.equal(await passageRange.count(), 0);
+    checks.push('일시적 조회 실패에서 이미 읽은 개념 인용만 유지');
     await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
     mode = 'changed';
     await booking.click();
     await card.getByRole('alert').waitFor();
-    assert.equal(await card.locator('blockquote').count(), 0);
+    await card.getByText(/개념의 판본이 변경되었습니다/).waitFor();
+    assert.equal(
+      await card.locator('blockquote').count(),
+      0,
+      '판본 변경 후 이전 인용 숨김',
+    );
+    assert.equal(await passageRange.count(), 0);
+    assert.equal(await card.getByText('앞뒤 원문 문맥 보기').count(), 0);
+    assert.equal(
+      await card.getByRole('link', { name: '원문 위치 열기' }).count(),
+      0,
+    );
+    assert.equal(await card.getByText(/용어 조회 범위/).count(), 0);
     await page.screenshot({ path: resolve(output, 'changed-state.png') });
     checks.push('409 변경 판본에서 이전 설명을 표시하지 않음');
     await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
@@ -210,7 +256,7 @@ try {
       .filter({ hasNotText: '예약 서비스' })
       .first();
     await other.click();
-    await card.getByRole('link', { name: '원문 열기', exact: true }).waitFor();
+    await passageRange.waitFor();
     release();
     await page.waitForTimeout(200);
     assert.equal(
@@ -239,7 +285,7 @@ try {
       0,
     );
     await page.getByRole('link', { name: '온톨로지', exact: true }).click();
-    await card.getByRole('link', { name: '원문 열기', exact: true }).waitFor();
+    await passageRange.waitFor();
     assert(requests.length > hiddenCount);
     assert.equal(
       await page
@@ -255,7 +301,7 @@ try {
     await panel.waitFor();
     assert.equal(
       await page
-        .getByRole('region', { name: '용어 설명', exact: true })
+        .getByRole('region', { name: '원문 문맥', exact: true })
         .count(),
       0,
     );
@@ -266,13 +312,14 @@ try {
       `${web}/#/ontology?document=${encodeURIComponent('예약-플랫폼.md')}&concept=booking&view=detail`,
     );
     const legacyCard = page.getByRole('region', {
-      name: '용어 설명',
+      name: '원문 문맥',
       exact: true,
     });
     await legacyCard.getByText('예약 업무', { exact: true }).waitFor();
-    await legacyCard.getByText('비즈니스 · 개발', { exact: true }).waitFor();
+    await legacyCard.getByText('비즈니스', { exact: true }).waitFor();
+    await legacyCard.getByText('개발', { exact: true }).waitFor();
     await legacyCard.getByText('BOOKING-01', { exact: true }).waitFor();
-    await legacyCard.getByText('식별 근거', { exact: true }).click();
+    await legacyCard.getByRole('heading', { name: '식별 범위' }).waitFor();
     assert.match(
       await legacyCard.textContent(),
       /예약 플랫폼의 예약 서비스 식별자는 BOOKING-01이다/,
@@ -291,24 +338,29 @@ try {
       '문서별 지도에서도 같은 카드·업무 영역·관점·식별 근거·문맥 제한 상태 표시(메타데이터 합성 응답)',
     );
     anchorMode = true;
+    const beforeReload = requests.length;
     await page.reload();
-    await legacyCard
-      .getByRole('link', { name: '원문 열기', exact: true })
-      .waitFor();
+    // 원문 링크는 응답 전에도 있으므로 직전 개념의 실제 문맥을 받은 뒤부터 셉니다.
+    await legacyCard.getByText(/원문 문맥 \d+[–-]\d+행/).waitFor();
+    assert.deepEqual(
+      requests.slice(beforeReload).map((request) => request.input.entity_id),
+      ['booking'],
+    );
     const anchor = page
       .getByRole('region', { name: '온톨로지 연결 지도', exact: true })
-      .getByTitle('원문 위치 검증 · 예약-플랫폼.md', { exact: true });
+      .getByTitle('원문 근거 · 3행 · 예약-플랫폼.md', { exact: true });
     await anchor.waitFor();
     const beforeAnchor = requests.length;
     await anchor.focus();
     await anchor.press('Enter');
     await page
-      .getByRole('heading', { name: '원문 위치 검증', exact: true })
+      .getByRole('region', { name: '원문 근거 내용' })
+      .getByText('원문 위치 검증', { exact: true })
       .waitFor();
     assert.equal(requests.length, beforeAnchor);
     assert.equal(
       await page
-        .getByRole('region', { name: '용어 설명', exact: true })
+        .getByRole('region', { name: '원문 문맥', exact: true })
         .count(),
       0,
     );
@@ -330,7 +382,7 @@ try {
     await page.waitForTimeout(300);
     assert.equal(
       await page
-        .getByRole('region', { name: '용어 설명', exact: true })
+        .getByRole('region', { name: '원문 문맥', exact: true })
         .count(),
       0,
     );
@@ -353,5 +405,7 @@ try {
   );
   console.log(JSON.stringify({ phase, output, requests: requests.length }));
 } finally {
+  release?.();
+  await page?.unrouteAll({ behavior: 'wait' });
   await browser.close();
 }

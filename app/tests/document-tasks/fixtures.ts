@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { documentListPageSchema } from '@contracts/documents.contract';
+import { createOcrNotifications } from './ocr-fixture';
 import { analysisDetailSchema } from '@contracts/analysis.contract';
 import type {
   AnalysisDetail,
@@ -606,7 +608,33 @@ export function installFixtureBridge(): void {
           data: { items: [], nextCursor: null, incomplete: false },
         }),
       },
+      notifications: createOcrNotifications(() => {
+        const task = store.tasks[0];
+        return task ? { task, conversion: currentConversion(task) } : null;
+      }),
       documents: {
+        list: async (): Promise<unknown> =>
+          deny
+            ? forbidden
+            : {
+                ok: true,
+                data: documentListPageSchema.parse({
+                  connectionId: 'fixture',
+                  items: structuredClone(
+                    store.tasks.map((task: DocumentTask) => task.item),
+                  ),
+                  scope: { tenant: 'fixture', kind: 'source_documents' },
+                  access: fixtureAccess,
+                  catalogRevision: String(store.tasks.length),
+                  complete: true,
+                  nextCursor: null,
+                  truncated: false,
+                  skipped: [],
+                  scanned: store.tasks.length,
+                  requiresRefresh: false,
+                  traceId: 'f'.repeat(32),
+                }),
+              },
         content: async (): Promise<unknown> => ({
           ok: false,
           error: { code: 'not_found', message: '격리된 문서가 없습니다.' },

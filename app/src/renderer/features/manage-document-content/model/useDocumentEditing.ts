@@ -62,7 +62,7 @@ export type DocumentEditingModel = {
   edit: () => void;
   save: () => Promise<void>;
   loadLatest: () => Promise<void>;
-  refreshPristine: () => Promise<void>;
+  refreshCurrent: (reason: 'return' | 'history') => Promise<string | null>;
   changeMerge: (content: string) => void;
   reconcile: () => void;
 };
@@ -212,15 +212,17 @@ export function useDocumentEditing({
     )
       onInvalidated();
   }
-  /** 읽기로 돌아온 문서만 갱신하며 미저장·비교·재반영·미확인 초안은 그대로 둡니다. */
-  async function refreshPristine(): Promise<void> {
+  /** 이력 재시도는 표시 본문을 다시 읽고, 편집 중인 초안의 저장 기준은 보존합니다. */
+  async function refreshCurrent(
+    reason: 'return' | 'history',
+  ): Promise<string | null> {
     const baseline = latestDraft.current;
     if (
       pending.current ||
       readDocumentRestoration(initial) !== null ||
-      !isPristine(baseline)
+      (reason === 'return' && !isPristine(baseline))
     )
-      return;
+      return null;
     pending.current = true;
     setBusy(true);
     const result = await readDocumentContent(
@@ -228,15 +230,17 @@ export function useDocumentEditing({
       baseline.base,
     );
     pending.current = false;
-    if (!alive.current) return;
+    if (!alive.current) return null;
     setBusy(false);
-    if (latestDraft.current !== baseline) return;
+    if (latestDraft.current !== baseline) return null;
     if (!result.ok) {
       fail(result.error);
-      return;
+      return null;
     }
     setError(null);
+    if (reason === 'history') setCurrent(result.data.current);
     adoptPristineContent(result.data.current);
+    return result.data.current.revision;
   }
   /** 원래 기준을 유지하며 편집 내용만 바꿉니다. */
   function change(content: string): void {
@@ -548,7 +552,7 @@ export function useDocumentEditing({
     edit,
     save,
     loadLatest,
-    refreshPristine,
+    refreshCurrent,
     changeMerge,
     reconcile,
   };

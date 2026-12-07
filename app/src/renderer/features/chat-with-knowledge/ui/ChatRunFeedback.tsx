@@ -175,12 +175,14 @@ type ProgressProps = { message: string };
 /** 공개 작업 설명을 기다리는 동안의 상태만 표시합니다. */
 function AnswerProgress({ message }: ProgressProps): JSX.Element {
   return (
-    <ul className={styles.steps} role="status" data-chat-progress>
-      <li className={styles.stepActive}>
-        <span className={styles.stepSpinner} />
-        {message}
-      </li>
-    </ul>
+    <div role="status" data-chat-progress>
+      <ul className={styles.steps}>
+        <li className={styles.stepActive}>
+          <span className={styles.stepSpinner} aria-hidden="true" />
+          {message}
+        </li>
+      </ul>
+    </div>
   );
 }
 /** 생성 중 미리보기와 클라이언트의 오류·저장 상태를 구분해 표시합니다. */

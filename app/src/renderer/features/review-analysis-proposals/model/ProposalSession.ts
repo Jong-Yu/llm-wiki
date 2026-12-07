@@ -13,7 +13,10 @@ import { ProposalFormDrafts, proposalFormsSchema } from './ProposalFormDrafts';
 import { createRecoverySlot } from '@renderer/platform/recovery';
 import type { RecoverySlot } from '@renderer/platform/recovery';
 import { z } from 'zod';
-import { analysisProposalRequestSchema } from '@contracts/analysisProposals.contract';
+import {
+  analysisProposalRequestSchema,
+  MAX_MISSING_DECISIONS_PER_REQUEST,
+} from '@contracts/analysisProposals.contract';
 import type {
   DocumentKnowledge,
   KnowledgeValue,
@@ -25,10 +28,39 @@ import {
   proposalSchema,
   proposalValidationSchema,
 } from './analysisProposal.schema';
+const decisionBatchSchema = z.object({
+  proposalId: z.string(),
+  decisionIds: z.array(z.string()),
+});
+type DecisionBatchRequest = Extract<
+  AnalysisProposalRequest,
+  { operation: 'decide-many' }
+>;
+type DecisionItem = DecisionBatchRequest['input']['items'][number];
+
+/** 저장 응답·재조회에서 이 요청의 모든 판단 ID가 원래 관계에 연결됐는지 확인합니다. */
+function batchSaved(
+  record: ProposalRecord,
+  request: DecisionBatchRequest,
+): boolean {
+  const recorded = new Map<string, string>();
+  for (const decision of record.decisions) {
+    if (
+      typeof decision.decision_id === 'string' &&
+      typeof decision.old_claim_id === 'string'
+    )
+      recorded.set(decision.decision_id, decision.old_claim_id);
+  }
+  return request.input.items.every(
+    (item: DecisionItem): boolean =>
+      recorded.get(item.decision_id) === item.old_claim_id,
+  );
+}
 const recoverySnapshotSchema = z.object({
   record: proposalSchema.nullable(),
   archived: z.array(proposalSchema),
   pending: analysisProposalRequestSchema.nullable(),
+  decisionBatch: decisionBatchSchema.nullable().optional(),
   recovery: z
     .object({
       proposalId: z.string(),
@@ -55,6 +87,7 @@ export type ProposalSessionState = {
   busy: boolean;
   error: string | null;
   pending: AnalysisProposalRequest | null;
+  decisionBatch: z.infer<typeof decisionBatchSchema> | null;
   recovery: ProposalRecovery | null;
   blocked: boolean;
   recoveryNotice: string | null;
@@ -68,6 +101,7 @@ export class ProposalSession {
   #recoverySlot: RecoverySlot<RecoverySnapshot> | null = null;
   #saveTimer: ReturnType<typeof setTimeout> | null = null;
   #recoveryFailed = false;
+  #recordingDecisions = false;
   #listeners = new Set<() => void>();
   #state: ProposalSessionState = {
     archived: [],
@@ -79,6 +113,7 @@ export class ProposalSession {
     busy: false,
     error: null,
     pending: null,
+    decisionBatch: null,
     recovery: null,
     blocked: false,
     recoveryNotice: null,
@@ -138,6 +173,7 @@ export class ProposalSession {
           archived: restored.archived,
           observed,
           pending: restored.pending,
+          decisionBatch: restored.decisionBatch ?? null,
           recovery,
           blocked: !!restored.record,
           validation: null,
@@ -167,6 +203,7 @@ export class ProposalSession {
       record: this.#state.record,
       archived: this.#state.archived,
       pending: this.#state.pending,
+      decisionBatch: this.#state.decisionBatch,
       recovery: this.#state.recovery,
       forms: this.forms.snapshot(),
       execution: this.execution
@@ -285,8 +322,70 @@ export class ProposalSession {
           },
     );
   }
-  /** 수정 명령은 단일 실행하며 CAS 충돌과 미확정 저장을 재시도 가능한 성공으로 바꾸지 않습니다. */
+  /** 선택한 관계를 순서대로 저장하고, 이전 묶음이 확인된 경우에만 그 판본으로 이어갑니다. */
+  async recordDecisions(request: DecisionBatchRequest): Promise<void> {
+    const { record, busy, pending, blocked } = this.#state;
+    if (
+      this.#recordingDecisions ||
+      busy ||
+      pending ||
+      blocked ||
+      record?.proposal_id !== request.input.proposal_id ||
+      record.state_revision !== request.input.expected_state_revision
+    )
+      return;
+    const { items } = request.input;
+    this.#recordingDecisions = true;
+    try {
+      this.#set({
+        decisionBatch: {
+          proposalId: record.proposal_id,
+          decisionIds: items.map(
+            (item: DecisionItem): string => item.decision_id,
+          ),
+        },
+      });
+      let expectedRevision = record.state_revision;
+      for (
+        let offset = 0;
+        offset < items.length;
+        offset += MAX_MISSING_DECISIONS_PER_REQUEST
+      ) {
+        await this.#run({
+          ...request,
+          input: {
+            ...request.input,
+            request_id:
+              offset === 0
+                ? request.input.request_id
+                : crypto.randomUUID().replaceAll('-', ''),
+            expected_state_revision: expectedRevision,
+            items: items.slice(
+              offset,
+              offset + MAX_MISSING_DECISIONS_PER_REQUEST,
+            ),
+          },
+        });
+        const latest = this.#state.record;
+        if (
+          this.#state.pending ||
+          this.#state.error ||
+          this.#state.blocked ||
+          latest?.basis_status !== 'current'
+        )
+          break;
+        expectedRevision = latest.state_revision;
+      }
+    } finally {
+      this.#recordingDecisions = false;
+    }
+  }
+  /** 묶음 사이에 다른 요청이 끼어들어 다음 판단의 기준을 바꾸는 일을 막습니다. */
   async run(request: AnalysisProposalRequest): Promise<void> {
+    if (!this.#recordingDecisions) await this.#run(request);
+  }
+  /** 수정 명령은 단일 실행하며 CAS 충돌과 미확정 저장을 재시도 가능한 성공으로 바꾸지 않습니다. */
+  async #run(request: AnalysisProposalRequest): Promise<void> {
     const mutation = !['read', 'validate', 'receipt'].includes(
       request.operation,
     );
@@ -420,6 +519,16 @@ export class ProposalSession {
           record.proposal_id !== request.input.proposal_id
         )
           throw new Error('proposal_mismatch');
+        const batch =
+          request.operation === 'decide-many'
+            ? request
+            : request.operation === 'read' &&
+                pendingBefore?.operation === 'decide-many'
+              ? pendingBefore
+              : null;
+        const allBatchItemsSaved = !batch || batchSaved(record, batch);
+        if (request.operation === 'decide-many' && !allBatchItemsSaved)
+          throw new Error('incomplete_decision_batch');
         let recovered = false;
         if (
           request.operation === 'read' &&
@@ -427,10 +536,13 @@ export class ProposalSession {
           this.#state.recovery
         ) {
           const requestId = this.#state.recovery.requestId;
-          recovered = record.events.some(
-            (event: KnowledgeValue): boolean =>
-              event.request_id === requestId || event.decision_id === requestId,
-          );
+          recovered =
+            allBatchItemsSaved &&
+            record.events.some(
+              (event: KnowledgeValue): boolean =>
+                event.request_id === requestId ||
+                event.decision_id === requestId,
+            );
         }
         const replace = mutation || !this.#state.record;
         this.#set({
@@ -439,6 +551,7 @@ export class ProposalSession {
             ? { archived: this.#archive(record), record, observed: null }
             : { observed: record }),
           ...(mutation || recovered ? { pending: null, recovery: null } : {}),
+          ...(recovered && batch ? { blocked: true } : {}),
           validation: null,
           ...(request.operation === 'prepare'
             ? { receipt: null, review: null, blocked: false }

@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import electron from 'electron';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -19,7 +20,7 @@ try {
     base: './',
     logLevel: 'error',
     resolve: { alias },
-    plugins: [react()],
+    plugins: [react(), tailwindcss()],
     build: { outDir: join(temporary, 'renderer') },
   });
   await build({

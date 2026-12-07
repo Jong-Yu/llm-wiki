@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
@@ -12,19 +12,32 @@ import {
   restoreTrashItems,
 } from '../api/documentTrash.api';
 import type {
+  RestoreManyResult,
   TrashItem,
   TrashPage,
   TrashScope,
   TrashTarget,
 } from '../api/documentTrash.api';
 
-/** 여러 항목 복원의 결과입니다. 실패한 항목은 휴지통에 그대로 남습니다. */
-export type RestoreOutcome = {
-  restored: number;
-  failed: number;
-  warnings: number;
-  message: string;
-};
+/** 복원을 확정한 수와 실패·미확정·미시도 수를 함께 표시합니다. */
+export type RestoreOutcome = Pick<
+  RestoreManyResult,
+  'restored' | 'failed' | 'unknown' | 'notAttempted' | 'warnings'
+> & { message: string };
+
+/** 중단 사유와 충돌을 최신 휴지통을 확인하는 절차로 안내합니다. */
+function restoreMessage(result: RestoreManyResult): string {
+  if (result.unknown > 0)
+    return '복원 결과를 확인하지 못했습니다. 다시 실행하기 전에 휴지통을 새로 고쳐 확인해 주세요.';
+  if (result.interruption) return result.interruption.message;
+  if (result.codes.has('forbidden'))
+    return '권한이 바뀌어 복원을 중단했습니다. 연결 상태를 확인해 주세요.';
+  if (result.codes.has('conflict'))
+    return '다른 변경이 있어 일부를 복원하지 못했습니다. 휴지통을 새로 고친 뒤 다시 골라 주세요.';
+  return result.failed || result.notAttempted
+    ? '휴지통을 새로 고쳐 확인해 주세요.'
+    : '';
+}
 
 export type DocumentTrashModel = {
   page: TrashPage | null;
@@ -36,7 +49,7 @@ export type DocumentTrashModel = {
   choose: (target: TrashTarget, restore?: boolean) => void;
   cancel: () => void;
   confirm: () => Promise<void>;
-  /** 고른 항목을 하나씩 같은 기준 판본으로 복원합니다(되돌릴 수 있는 일이라 확인 없이). */
+  /** 고른 항목을 읽었던 기준 판본으로 복원합니다. */
   restoreMany: (
     targets: readonly TrashItem[],
   ) => Promise<RestoreOutcome | null>;
@@ -51,22 +64,28 @@ export function useDocumentTrash(
 ): DocumentTrashModel {
   const { cache, snapshot } = useReadQueries();
   const active = useWorkspaceActivity();
-  const scopeKey = JSON.stringify([scope, cache.identity, snapshot.generation]);
+  const queryScope = JSON.stringify([
+    scope,
+    cache.identity,
+    snapshot.generation,
+  ]);
+  // 같은 공간으로 돌아와도 떠나기 전 쓰기의 다음 묶음을 다시 시작하지 않습니다.
+  const scopeKey = useMemo((): symbol => Symbol(queryScope), [queryScope]);
   const current = useRef(scopeKey);
   const mounted = useRef(true);
-  const running = useRef<string | null>(null);
-  const [busyScope, setBusyScope] = useState<string | null>(null);
+  const running = useRef<symbol | null>(null);
+  const [busyScope, setBusyScope] = useState<symbol | null>(null);
   const [feedback, setFeedback] = useState<{
-    scopeKey: string;
+    scopeKey: symbol;
     text: string;
   } | null>(null);
   const busy = busyScope === scopeKey;
   const [pending, setPending] = useState<{
     target: TrashTarget;
     restore: boolean;
-    scopeKey: string;
+    scopeKey: symbol;
   } | null>(null);
-  useEffect((): (() => void) => {
+  useLayoutEffect((): (() => void) => {
     current.current = scopeKey;
     mounted.current = true;
     return (): void => {
@@ -74,7 +93,7 @@ export function useDocumentTrash(
     };
   }, [scopeKey]);
   const query = useQuery({
-    queryKey: cache.key('document-trash', scopeKey),
+    queryKey: cache.key('document-trash', queryScope),
     enabled: showItems && active && scope !== null && !snapshot.failure,
     queryFn: async (): Promise<TrashPage> => {
       if (!scope) throw new Error('작업 공간을 선택해 주세요.');
@@ -133,70 +152,58 @@ export function useDocumentTrash(
     } finally {
       if (running.current === startedScope) running.current = null;
       if (mounted.current)
-        setBusyScope((value: string | null): string | null =>
+        setBusyScope((value: symbol | null): symbol | null =>
           value === startedScope ? null : value,
         );
     }
   }
-  /** 고른 항목을 한 요청으로 복원합니다. 서버가 항목마다 따로 처리해 하나가 실패해도 나머지는 복원합니다. */
+  /** 한 번의 선택을 요청 한도에 맞게 나누고, 이전 공간의 결과는 표시하지 않습니다. */
   async function restoreMany(
     targets: readonly TrashItem[],
   ): Promise<RestoreOutcome | null> {
-    if (!scope || running.current === scopeKey || targets.length === 0)
+    if (
+      !scope ||
+      snapshot.failure ||
+      running.current === scopeKey ||
+      targets.length === 0
+    )
       return null;
     running.current = scopeKey;
     setBusyScope(scopeKey);
     setFeedback(null);
     const startedScope = scopeKey;
-    let restored = 0;
+    const isCurrent = (): boolean =>
+      mounted.current &&
+      current.current === startedScope &&
+      cache.getSnapshot().generation === snapshot.generation;
     try {
-      const result = await restoreTrashItems(scope, targets);
-      restored = result.restored;
-      if (!mounted.current || current.current !== startedScope) return null;
-      const lost = result.codes.includes('forbidden');
+      const result = await restoreTrashItems(scope, targets, isCurrent);
+      if (!isCurrent()) {
+        if (
+          cache.getSnapshot().generation === snapshot.generation &&
+          (result.restored || result.unknown)
+        )
+          cache.invalidate();
+        return null;
+      }
+      if (result.interruption && invalidatesReadScope(result.interruption)) {
+        cache.deny(result.interruption);
+      } else if (result.restored || result.unknown) {
+        cache.invalidate();
+        if (result.restored) onChanged?.();
+      }
       return {
         restored: result.restored,
         failed: result.failed,
+        unknown: result.unknown,
+        notAttempted: result.notAttempted,
         warnings: result.warnings,
-        message:
-          result.failed === 0
-            ? ''
-            : lost
-              ? '권한이 바뀌어 일부를 복원하지 못했습니다. 연결 상태를 확인해 주세요.'
-              : result.codes.includes('conflict')
-                ? '다른 변경이 있어 일부를 복원하지 못했습니다. 휴지통을 새로 고친 뒤 다시 골라 주세요.'
-                : '일부를 복원하지 못했습니다. 휴지통을 새로 고쳐 확인해 주세요.',
-      };
-    } catch (error) {
-      if (
-        error instanceof ReadQueryError &&
-        invalidatesReadScope(error.failure)
-      ) {
-        cache.deny(error.failure);
-        return null;
-      }
-      if (!mounted.current || current.current !== startedScope) return null;
-      const code = error instanceof ReadQueryError ? error.failure.code : '';
-      return {
-        restored: 0,
-        failed: targets.length,
-        warnings: 0,
-        message:
-          code === 'outcome_unknown'
-            ? '복원 결과를 확인하지 못했습니다. 다시 실행하기 전에 휴지통을 새로 고쳐 확인해 주세요.'
-            : error instanceof Error
-              ? error.message
-              : '복원하지 못했습니다.',
+        message: restoreMessage(result),
       };
     } finally {
-      if (restored > 0) {
-        cache.invalidate();
-        onChanged?.();
-        if (showItems) void query.refetch();
-      }
       if (running.current === startedScope) running.current = null;
       if (mounted.current)
-        setBusyScope((value: string | null): string | null =>
+        setBusyScope((value: symbol | null): symbol | null =>
           value === startedScope ? null : value,
         );
     }

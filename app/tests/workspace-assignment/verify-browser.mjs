@@ -74,6 +74,23 @@ try {
     '배정 대기 안내·320px·지금 확인 Enter, 대기와 공개 가이드에서 업무 child 0회 mount',
   );
 
+  await page.goto('file:///private/tmp/wiki-assignment-current.html');
+  await page.evaluate(() => window.assignmentTest.waiting(true));
+  await page.getByRole('link', { name: '관리자 영역 열기' }).click();
+  await page.getByRole('button', { name: '새로고침' }).focus();
+  await expect(page.getByRole('tooltip')).toHaveText('새로고침');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: '새 공간', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '새 공간' })).toBeVisible();
+  await page.getByRole('button', { name: '취소', exact: true }).click();
+  await page.getByRole('link', { name: '배정 대기 화면으로' }).click();
+  await expect(waiting()).toBeVisible();
+  assert.equal(
+    (await page.evaluate(() => window.assignmentTest.counts())).mounts,
+    0,
+  );
+  checks.push('미배정 관리자 새로고침 도움말·새 공간 열기·배정 대기 복귀');
+
   // 1분마다 스스로 다시 확인합니다(시간을 앞당겨 확인).
   await page.clock.install();
   await page.goto('file:///private/tmp/wiki-assignment-current.html');

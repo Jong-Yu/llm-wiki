@@ -103,12 +103,32 @@ async function capture(name: string): Promise<void> {
       (await window.webContents.capturePage()).toPNG(),
     );
 }
+/** 테마 전환이 끝난 다음 색을 측정합니다. */
+async function selectTheme(theme: 'light' | 'dark'): Promise<void> {
+  await js(
+    `localStorage.setItem('llm-wiki.theme-preference', '${theme}'); window.dispatchEvent(new StorageEvent('storage', {key: 'llm-wiki.theme-preference'}));`,
+  );
+  await until(
+    `document.querySelector('[data-wiki-theme="${theme}"]') !== null`,
+  );
+  await js(`(async () => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    await Promise.allSettled(document.getAnimations().filter(animation => animation instanceof CSSTransition).map(animation => animation.finished));
+  })()`);
+}
+
 /** 화살표·그래프 SVG 때문에 자동 확정되지 않은 문자의 실제 불투명 바탕색 대비를 기록합니다. */
-async function inspectContrast(label: string): Promise<void> {
+async function inspectContrast(
+  label: string,
+  controls?: string,
+): Promise<void> {
   if (process.env.WIKI_A11Y !== '1') return;
   const directory = process.env.WIKI_A11Y_REPORT_DIR;
   if (!directory?.startsWith('/private/tmp/wiki-a11y-'))
     throw new Error('Isolated accessibility report required');
+  const selector =
+    controls ??
+    'select, [aria-label="개념 탐색"] button small, [data-workspace-route][data-active=true] [aria-label="온톨로지 연결 지도"] [role=group][aria-label="관계 이름으로 걸러 보기"] small, [data-workspace-route][data-active=true] [aria-label="온톨로지 연결 지도"] footer span, button[class*="primaryAction"]';
   const rows = z
     .array(
       z.object({
@@ -122,7 +142,7 @@ async function inspectContrast(label: string): Promise<void> {
       await js(`(() => {
     const colors = value => (value.match(/[\\d.]+/g) || []).map(Number);
     const luminance = rgb => rgb.slice(0,3).map(x=>{ const s=x/255; return s<=.04045?s/12.92:((s+.055)/1.055)**2.4; }).reduce((sum,x,i)=>sum+x*[.2126,.7152,.0722][i],0);
-    return [...document.querySelectorAll('select, [aria-label="개념 탐색"] button small, [data-workspace-route][data-active=true] [aria-label="온톨로지 연결 지도"] [role=group][aria-label="관계 이름으로 걸러 보기"] small, [data-workspace-route][data-active=true] [aria-label="온톨로지 연결 지도"] footer span, button[class*="primaryAction"]')].filter(el=>el.checkVisibility()&&!el.closest('[hidden]')&&!el.disabled).map(el=>{
+    return [...document.querySelectorAll(${JSON.stringify(selector)})].filter(el=>el.checkVisibility()&&!el.closest('[hidden]')&&!el.disabled).map(el=>{
       const foreground=getComputedStyle(el).color; let background='';
       for(let ancestor=el;ancestor;ancestor=ancestor.parentElement){const color=getComputedStyle(ancestor).backgroundColor;const channels=colors(color);if(channels.length===3||channels[3]===1){background=color;break;}}
       const f=colors(foreground), b=colors(background);const a=luminance(f), c=luminance(b);
@@ -130,6 +150,8 @@ async function inspectContrast(label: string): Promise<void> {
     });
   })()`),
     );
+  if (controls)
+    assert.ok(rows.length > 0, `${label}: 선택된 단추가 보여야 합니다`);
   await writeFile(
     join(directory, label + '-manual-contrast.json'),
     JSON.stringify(rows, null, 2),
@@ -270,6 +292,17 @@ async function verify(): Promise<void> {
     'document ontology deep link reads only the requested document without a modal',
   );
   await click('화면에 맞춤');
+  if (process.env.WIKI_A11Y === '1') {
+    const selectedDepth =
+      '[data-workspace-route][data-active=true] [aria-label="보이는 범위"] button[aria-pressed=true]';
+    for (const theme of ['dark', 'light'] as const) {
+      await selectTheme(theme);
+      await inspectContrast(
+        `flow-ontology-selected-range-${theme}`,
+        selectedDepth,
+      );
+    }
+  }
   await auditAccessibility(window, 'flow-ontology-map-light', {
     textSpacing: true,
     zoom: true,
@@ -553,9 +586,7 @@ async function verify(): Promise<void> {
   );
   pass('authored relation can be undone through its own audit record');
   await ready();
-  await js(
-    "(() => { localStorage.setItem('llm-wiki.theme-preference','dark'); window.dispatchEvent(new StorageEvent('storage',{key:'llm-wiki.theme-preference'})); })()",
-  );
+  await selectTheme('dark');
   await click('새 관계');
   await openRelationDocument('review.md');
   await until(

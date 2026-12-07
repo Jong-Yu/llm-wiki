@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Toaster } from '@renderer/shared/ui/kit';
 import type { JSX } from 'react';
 import { createRoot } from 'react-dom/client';
 import { DocumentTrash } from '@renderer/features/browse-document-library/ui/DocumentTrash';
@@ -88,7 +89,10 @@ function Harness(): JSX.Element {
     showItems,
   );
   return (
-    <main style={{ padding: 16, maxWidth: 900, margin: 'auto' }}>
+    <main
+      data-connection={scope.connectionId}
+      style={{ padding: 16, maxWidth: 900, margin: 'auto' }}
+    >
       <h1>문서 휴지통 격리 검증</h1>
       <p>제품 컴포넌트 · 새 시험 자료만 사용</p>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -104,12 +108,21 @@ function Harness(): JSX.Element {
         <button onClick={(): void => setShowItems(!showItems)}>
           휴지통 열기
         </button>
-        <button onClick={(): void => setScope(window.fixture.alternateScope)}>
+        <button
+          onClick={(): void =>
+            setScope(
+              scope === window.fixture.scope
+                ? window.fixture.alternateScope
+                : window.fixture.scope,
+            )
+          }
+        >
           범위 변경
         </button>
         <button onClick={model.refresh}>새로 고침</button>
       </div>
       <output data-testid="changes">{changes}</output>
+      <Toaster />
       <DocumentTrash model={model} />
       {showItems && (
         <TrashPanel model={model} search="" onClearSearch={(): void => {}} />

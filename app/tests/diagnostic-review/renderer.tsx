@@ -43,12 +43,14 @@ type Checks = {
   model: (mode: FixtureMode) => DiagnosticFindingsResult | null;
   lineChecks: () => Record<string, boolean>;
   showForms: () => void;
-  showWorkspace: (loaded: boolean) => void;
+  showWorkspace: (loaded: boolean, missingCount?: number) => void;
+  batchSizes: number[];
 };
 const checks: Checks = {
   ready: false,
   edits: 0,
   calls: [],
+  batchSizes: [],
   lastDecision: null,
   switch: (): string => '',
   lock: (): void => {},
@@ -93,10 +95,25 @@ function Fixture({ records }: FixtureProps): JSX.Element {
       request: AnalysisProposalRequest,
     ): Promise<AnalysisProposalResult> => {
       checks.calls.push(`proposal:${request.operation}`);
-      if (request.operation !== 'read' && request.operation !== 'validate')
-        throw new Error('Read-only workspace fixture');
       const value = records.get('v2');
       if (!value) throw new Error('Workspace fixture missing');
+      if (
+        request.operation === 'decide-many' &&
+        value.missing_claims.length === 101
+      ) {
+        if (value.state_revision !== request.input.expected_state_revision)
+          throw new Error('Batch did not use the last confirmed revision');
+        checks.batchSizes.push(request.input.items.length);
+        const next = {
+          ...value,
+          state_revision: request.input.request_id.repeat(2),
+          decisions: [...value.decisions, ...request.input.items],
+        };
+        records.set('v2', next);
+        return { ok: true, data: next, traceId: 'batch-fixture' };
+      }
+      if (request.operation !== 'read' && request.operation !== 'validate')
+        throw new Error('Read-only workspace fixture');
       // 읽기 전용 서버 검사: 현재 후보와 같은 참조로 자동 검사만 통과, 의미 검사는 미실행입니다.
       if (request.operation === 'validate' && value.candidate_ref)
         return {
@@ -133,7 +150,10 @@ function Fixture({ records }: FixtureProps): JSX.Element {
   });
   useEffect((): void => {
     checks.showForms = (): void => setShowForms(true);
-    checks.showWorkspace = (loaded: boolean): void => {
+    checks.showWorkspace = (
+      loaded: boolean,
+      missingCount: number = 1,
+    ): void => {
       Reflect.set(window, 'wiki', {
         aiSessions: {
           read: async (): Promise<unknown> =>
@@ -191,7 +211,7 @@ function Fixture({ records }: FixtureProps): JSX.Element {
         },
       });
       const current = records.get('v2');
-      if (current && loaded && current.missing_claims.length === 0) {
+      if (current && loaded && current.missing_claims.length !== missingCount) {
         const claim = {
           claim_id: '7'.repeat(64),
           collection: 'relations' as const,
@@ -204,21 +224,30 @@ function Fixture({ records }: FixtureProps): JSX.Element {
           },
           decision: 'defer',
         };
+        const claims =
+          missingCount === 1
+            ? [claim]
+            : Array.from({ length: missingCount }, (_, index) => ({
+                ...claim,
+                claim_id: index.toString(16).padStart(64, '0'),
+              }));
         records.set('v2', {
           ...current,
+          proposal_id:
+            missingCount === 1 ? current.proposal_id : 'd'.repeat(32),
           basis: {
             ...current.basis,
             previous: {
               ...current.basis.previous,
               graph: current.submission,
-              claims: [claim],
+              claims,
               source: current.basis.documents[0]?.source
                 ? knowledgeValueSchema.parse(current.basis.documents[0].source)
                 : null,
               source_restoration: 'restored',
             },
           },
-          missing_claims: [claim],
+          missing_claims: claims,
         });
       }
       location.hash = '/analysis-proposals?document=diagnostic.md';
@@ -236,7 +265,7 @@ function Fixture({ records }: FixtureProps): JSX.Element {
           <ReviewAnalysisProposals
             gateway={gateway}
             initialDocument="diagnostic.md"
-            initialProposalId={workspace ? record.proposal_id : ''}
+            initialProposalId={workspace ? records.get('v2')?.proposal_id : ''}
           />
         </AppShell>
       </HashRouter>

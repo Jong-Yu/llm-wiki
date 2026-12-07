@@ -5,6 +5,10 @@ import json
 from unittest.mock import patch
 from uuid import uuid4
 
+from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
+from referencing.jsonschema import DRAFT202012
+
 from core.modules.analysis_jobs.store import JobStore
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
@@ -28,6 +32,37 @@ class JobOperationsTests(ServerFixture):
             "targets": ["example.md"], "outputs": ["wiki"]})
         self.assertEqual(response.status_code, 201, response.text)
         return self.call("analysis_job_query", job_id=response.json()["data"]["job_id"])
+
+    def test_openapi_references_and_registration_body(self):
+        response = self.client.get("/openapi.json", headers=self.headers())
+        self.assertEqual(response.status_code, 200, response.text)
+        spec = response.json()
+        uri = "urn:llm-wiki:test:openapi"
+        registry = Registry().with_resource(uri, Resource.from_contents(spec, default_specification=DRAFT202012))
+        resolver = registry.resolver(uri)
+        pending = [spec]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, dict):
+                ref = node.get("$ref")
+                if isinstance(ref, str) and ref.startswith("#"):
+                    resolver.lookup(ref)
+                pending.extend(node.values())
+            elif isinstance(node, list):
+                pending.extend(node)
+
+        body = spec["paths"]["/api/v1/tenants/{tenant}/analysis-jobs/registrations"]["post"]["requestBody"]
+        self.assertTrue(body["required"])
+        schema = body["content"]["application/json"]["schema"]
+        validator = Draft202012Validator({"$ref": uri + schema["$ref"]}, registry=registry)
+        source_fields = ("source_id", "source_version", "source_sha256", "registration_revision")
+        source = {key: self.source[key] for key in source_fields}
+        request = {"request_id": uuid4().hex, "source_ref": source, "document": "example.md", "title": "Pump"}
+        conversion = {"conversion_id": "1" * 32, "conversion_revision": "2" * 64}
+        validator.validate(request)
+        validator.validate({**request, "conversion_ref": conversion})
+        self.assertFalse(validator.is_valid({**request, "source_ref": {}}))
+        self.assertFalse(validator.is_valid({**request, "conversion_ref": {"conversion_id": "1" * 32}}))
 
     def call(self, name, **arguments):
         return self.mcp(name, {"tenant": self.tenant, **arguments})
@@ -79,7 +114,7 @@ class JobOperationsTests(ServerFixture):
         self.assertEqual(self.call("analysis_job_list", cursor=page["next_cursor"])["error"]["code"], "invalid_cursor")
         self.assertEqual(self.client.get(self.prefix, headers=self.headers(), params={"cursor": page["next_cursor"]}).status_code, 422)
 
-    def test_http_pagination_preserves_numeric_strings_and_document_only_profile(self):
+    def test_http_pagination_preserves_numeric_strings_and_supported_read_profiles(self):
         first = self.store.save("example.md", "First", expected_revision=None)
         self.store.save("example.md", "Second", expected_revision=first.revision)
         self.store.save("other.md", "Other", expected_revision=None)
@@ -101,7 +136,7 @@ class JobOperationsTests(ServerFixture):
             self.assertEqual(pages[None], pages["20"])
             self.assertEqual(pages["1"], pages["01"])
             response = self.client.get(base + path, headers=self.headers(), params={**required, "profile": "default"})
-            if path.startswith("/documents"):
+            if path != "/analysis-jobs":
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["data"], pages[None])
             else:

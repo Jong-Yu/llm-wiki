@@ -85,27 +85,33 @@ export function TrashPanel({
     selected.has(itemKey(item)),
   );
 
-  /** 복원 결과를 한 줄 알림으로 보이고, 복원한 항목은 고른 목록에서 뺍니다. */
+  /** 선택한 복원 결과를 알리고, 다음 작업은 최신 목록에서 다시 고릅니다. */
   async function restore(targets: readonly TrashItem[]): Promise<void> {
     const outcome = await model.restoreMany(targets);
     if (!outcome) return;
     setSelected(new Set());
-    if (outcome.failed > 0)
-      toast.error(
-        outcome.restored > 0
-          ? `${outcome.restored}개를 복원했고 ${outcome.failed}개는 복원하지 못했습니다`
-          : '복원하지 못했습니다',
-        { description: outcome.message },
-      );
-    else
+    const detail = [
+      outcome.message,
+      outcome.warnings ? '임시 파일 정리 문제가 있었습니다.' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    if (outcome.failed || outcome.unknown || outcome.notAttempted) {
+      const counts = [
+        outcome.restored && `복원 ${outcome.restored}개`,
+        outcome.failed && `실패 ${outcome.failed}개`,
+        outcome.unknown && `결과 미확인 ${outcome.unknown}개`,
+        outcome.notAttempted && `미시도 ${outcome.notAttempted}개`,
+      ].filter(Boolean);
+      toast.error(counts.join(' · '), { description: detail });
+    } else {
       toast.success(
         targets.length === 1
           ? `‘${trashTitle(targets[0])}’을 복원했습니다`
           : `${outcome.restored}개를 복원했습니다`,
-        outcome.warnings
-          ? { description: '임시 파일 정리 문제가 있었습니다.' }
-          : undefined,
+        detail ? { description: detail } : undefined,
       );
+    }
   }
 
   if (model.error && !model.page)

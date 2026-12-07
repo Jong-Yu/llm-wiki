@@ -9,6 +9,7 @@ import {
   ontologyGlossaryInputSchema,
 } from './ontologyExploration.contract';
 
+export const RESTORE_TRASH_BATCH_LIMIT = 50;
 export const WORKSPACE_CHANNELS = { execute: 'workspace:execute' } as const;
 const text = z.string().min(1).max(4096);
 const document = text.refine(isDocumentPath);
@@ -629,7 +630,7 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
           ]),
         )
         .min(1)
-        .max(50),
+        .max(RESTORE_TRASH_BATCH_LIMIT),
     }),
   }),
   z.strictObject({

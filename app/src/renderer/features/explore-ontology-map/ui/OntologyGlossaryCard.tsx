@@ -35,6 +35,8 @@ export function OntologyGlossaryCard({
     onScopeInvalidated,
   );
   if (!active) return null;
+  const revisionChanged =
+    error?.code === 'catalog_changed' || error?.status === 409;
   const entity = card?.entity ?? concept.entity;
   const quote =
     typeof entity.evidence === 'string'
@@ -62,38 +64,42 @@ export function OntologyGlossaryCard({
       )}
       {error && (
         <p role="alert">
-          {error.code === 'catalog_changed' || error.status === 409
+          {revisionChanged
             ? '개념의 판본이 변경되었습니다. 상세를 닫고 개념을 다시 불러와 주세요.'
             : error.status === 403
               ? '현재 권한으로 추가 원문 문맥을 볼 수 없습니다.'
               : error.message}
         </p>
       )}
-      <OntologyConceptMeaning
-        entity={card?.entity ?? concept.entity}
-        passage={card?.source_passage}
-      />
-      <p className={styles.sourceLink}>
-        {card?.source_passage && (
-          <span>
-            원문 문맥 {card.source_passage.start_line}–
-            {card.source_passage.end_line}행
-          </span>
-        )}
-        <Link
-          {...documentEvidenceLink(
-            concept.document,
-            card?.source_passage?.source_revision ??
-              card?.document.source_revision ??
-              knowledge?.sourceRevision ??
-              '',
-            entity.evidence ?? card?.source_passage,
-            `${location.pathname}${location.search}`,
-          )}
-        >
-          원문 위치 열기
-        </Link>
-      </p>
+      {!revisionChanged && (
+        <>
+          <OntologyConceptMeaning
+            entity={entity}
+            passage={card?.source_passage}
+          />
+          <p className={styles.sourceLink}>
+            {card?.source_passage && (
+              <span>
+                원문 문맥 {card.source_passage.start_line}–
+                {card.source_passage.end_line}행
+              </span>
+            )}
+            <Link
+              {...documentEvidenceLink(
+                concept.document,
+                card?.source_passage?.source_revision ??
+                  card?.document.source_revision ??
+                  knowledge?.sourceRevision ??
+                  '',
+                entity.evidence ?? card?.source_passage,
+                `${location.pathname}${location.search}`,
+              )}
+            >
+              원문 위치 열기
+            </Link>
+          </p>
+        </>
+      )}
       {card?.source_passage_status === 'limited' && (
         <p role="status" className={common.muted}>
           문단이 길어 개념에 연결된 인용만 표시합니다. 전체 문맥은 원문에서
@@ -101,10 +107,17 @@ export function OntologyGlossaryCard({
         </p>
       )}
       {card && (
-        <OntologyCoverageNotice
-          coverage={card.coverage}
-          scope="이 문서의 원문·검토 조회"
-        />
+        <>
+          <p className={common.muted}>
+            용어 조회 범위 · 속성 {card.attributes.length}/
+            {card.totals.attributes}개 · 관계 {card.relations.length}/
+            {card.totals.relations}개
+          </p>
+          <OntologyCoverageNotice
+            coverage={card.coverage}
+            scope="이 문서의 원문·검토 조회"
+          />
+        </>
       )}
     </section>
   );

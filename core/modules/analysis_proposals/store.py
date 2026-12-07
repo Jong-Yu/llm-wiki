@@ -635,10 +635,9 @@ class ProposalStore:
                     "actor": self.actor, "recorded_at": now(), "candidate_ref": deepcopy(state["candidate"]),
                     "new_claim_id": None, "scope": "this_proposal_only"})
             before_commit()
-            for decision in decisions:
-                state["decisions"].append(decision)
-                self._event(state, "missing_decision", decision_id=decision["decision_id"], action=action,
-                            request_id=request_id)
+            state["decisions"].extend(decisions)
+            # 한 원자 요청은 사건 하나를 차지한다. 관계별 판단·근거는 위 원장과 ID로 연결한다.
+            self._event(state, "missing_decisions_batch", decision_ids=ids, action=action, request_id=request_id)
             state["requests"][request_id] = fingerprint
             self._write(path, state)
             return self._view(proposal_id)

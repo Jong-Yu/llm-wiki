@@ -48,12 +48,14 @@ import {
   TabsTrigger,
   toast,
 } from '@renderer/shared/ui/kit';
+import styles from './DocumentLibrary.module.scss';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ChangeEvent, SubmitEvent, MouseEvent, JSX } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
+  LIBRARY_SEARCH_EVENT,
   useDocumentLibrary,
   libraryNavigation,
   rememberLibraryNavigation,
@@ -130,6 +132,19 @@ export function DocumentLibrary({
   const lastOpened = useRef<HTMLElement | null>(null);
   const restorePosition = useRef(false);
   const wasActive = useRef(active);
+  // 이미 보관 중인 목록도 ‘문서 찾기’의 새 검색 조건을 받아야 합니다.
+  const applyExternalSearch = useEffectEvent((): void => {
+    setQuery(libraryNavigation.query);
+    setFilter(libraryNavigation.filter);
+    lastOpened.current = null;
+    restorePosition.current = false;
+    library.search(libraryNavigation.query);
+  });
+  useEffect((): (() => void) => {
+    const search = (): void => applyExternalSearch();
+    window.addEventListener(LIBRARY_SEARCH_EVENT, search);
+    return (): void => window.removeEventListener(LIBRARY_SEARCH_EVENT, search);
+  }, []);
   const refreshOnReturn = useEffectEvent((): void => {
     restorePosition.current = true;
     library.revalidate();
@@ -289,7 +304,7 @@ export function DocumentLibrary({
 
   return (
     <section
-      className="mx-auto grid w-full max-w-page gap-4"
+      className="mx-auto grid w-full min-w-0 max-w-page grid-cols-1 gap-4"
       aria-label="문서 보관함"
     >
       <HeaderActions>
@@ -319,7 +334,11 @@ export function DocumentLibrary({
           </Button>
         </EmptyState>
       ) : (
-        <Tabs value={tab} onValueChange={changeTab} className="grid gap-4">
+        <Tabs
+          value={tab}
+          onValueChange={changeTab}
+          className="grid min-w-0 grid-cols-1 gap-4"
+        >
           <div className="flex flex-wrap items-center gap-2">
             <TabsList variant="pill">
               <TabsTrigger value="docs">
@@ -348,7 +367,7 @@ export function DocumentLibrary({
               </Popover>
             )}
             {tab === 'trash' ? (
-              <div className="relative ml-auto w-72">
+              <div className="relative ml-auto w-72 max-w-full">
                 <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   className="pl-9"
@@ -365,7 +384,7 @@ export function DocumentLibrary({
               !isEmpty && (
                 <>
                   <form
-                    className="relative ml-auto w-72"
+                    className="relative ml-auto w-72 max-w-full"
                     onSubmit={search}
                     role="search"
                   >
@@ -419,7 +438,10 @@ export function DocumentLibrary({
               </Button>
             </Hint>
           </div>
-          <TabsContent value="docs" className="mt-0 grid gap-2">
+          <TabsContent
+            value="docs"
+            className="mt-0 grid min-w-0 grid-cols-1 gap-2"
+          >
             {library.state.status === 'loading' && <LoadingRows rows={6} />}
             {library.state.status === 'error' && (
               <ErrorState
@@ -459,7 +481,7 @@ export function DocumentLibrary({
                   </p>
                 )}
                 {visible.length > 0 ? (
-                  <Table aria-label="문서 목록">
+                  <Table aria-label="문서 목록" className={styles.libraryRows}>
                     <TableHeader>
                       <TableRow className="hover:bg-transparent">
                         <TableHead>문서 이름</TableHead>
@@ -547,7 +569,7 @@ export function DocumentLibrary({
                                 </div>
                               </div>
                             </TableCell>
-                            <TableCell>
+                            <TableCell data-label="상태">
                               <Link
                                 className="focus-ring inline-flex rounded-full"
                                 to={badge.path}
@@ -565,8 +587,10 @@ export function DocumentLibrary({
                                 </Badge>
                               </Link>
                             </TableCell>
-                            <TableCell>
-                              <div className="flex justify-end gap-1">
+                            <TableCell data-label="행동">
+                              <div
+                                className={`flex justify-end gap-1 ${styles.rowActions}`}
+                              >
                                 {badge.needsAi ? (
                                   <Button size="sm" variant="outline" asChild>
                                     <Link to="/settings?section=ai">

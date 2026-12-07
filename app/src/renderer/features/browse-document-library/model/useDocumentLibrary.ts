@@ -56,10 +56,13 @@ export function rememberLibraryNavigation(
   Object.assign(libraryNavigation, { query, filter, selected });
 }
 
+export const LIBRARY_SEARCH_EVENT = 'wiki-document-library-search';
+
 /** 다른 화면에서 문서 목록을 이 검색어로 열게 합니다(‘찾을 수 없음’의 문서 찾기). */
 export function startLibrarySearch(query: string): void {
   libraryNavigation.request = { query, cursor: null, previousCursors: [] };
   Object.assign(libraryNavigation, { query, filter: 'all', selected: null });
+  window.dispatchEvent(new Event(LIBRARY_SEARCH_EVENT));
 }
 
 /** 조회 수명과 서버 cursor를 관리하며 실패해도 사용자가 입력한 검색어는 보존합니다. */

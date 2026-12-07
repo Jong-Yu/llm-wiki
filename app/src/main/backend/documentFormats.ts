@@ -1,7 +1,13 @@
 import PptxGenJS from 'pptxgenjs';
 import writeXlsxFile from 'write-excel-file/node';
 import { outline } from '../../shared/markdownOutline';
-import { slidesFrom, displayWidth } from '../../shared/slideOutline';
+import {
+  slidesFrom,
+  displayWidth,
+  SLIDE_HEADING,
+  SLIDE_TABLE,
+  slideRowHeight,
+} from '../../shared/slideOutline';
 export { slidesFrom, lineCount } from '../../shared/slideOutline';
 import type { OutlineBlock } from '../../shared/markdownOutline';
 export { outline } from '../../shared/markdownOutline';
@@ -268,12 +274,21 @@ export async function markdownToPptx(
       });
     for (const value of deck.slides) {
       const slide = presentation.addSlide();
+      const headingSize =
+        value.titleLayout === 'compact'
+          ? SLIDE_HEADING.compactSize
+          : SLIDE_HEADING.fontSize;
       slide.addText(value.title, {
         x: 0.5,
         y: 0.3,
-        w: 9,
-        h: 0.8,
-        fontSize: 26,
+        w: SLIDE_HEADING.width,
+        h:
+          value.titleLayout === 'full'
+            ? SLIDE_HEADING.fullHeight
+            : SLIDE_HEADING.height,
+        margin: 0,
+        fontSize: headingSize,
+        lineSpacing: headingSize * SLIDE_HEADING.lineSpacing,
         bold: true,
         fontFace: FONT,
         valign: 'middle',
@@ -282,6 +297,20 @@ export async function markdownToPptx(
         (block: OutlineBlock): boolean => block.kind === 'table',
       );
       if (grid?.kind === 'table') {
+        const rowHeights = grid.rows.map(slideRowHeight);
+        if (value.tableCaption) {
+          slide.addText(value.tableCaption, {
+            x: 0.5,
+            y: 1.1,
+            w: SLIDE_TABLE.width,
+            h: 0.18,
+            margin: 0,
+            fontFace: FONT,
+            fontSize: 10,
+            color: '555555',
+            valign: 'middle',
+          });
+        }
         slide.addTable(
           grid.rows.map(
             (
@@ -297,15 +326,28 @@ export async function markdownToPptx(
                     bold: rowIndex === 0,
                     fill: rowIndex === 0 ? { color: 'EEEEEE' } : undefined,
                     fontFace: FONT,
-                    fontSize: 13,
+                    fontSize: SLIDE_TABLE.fontSize,
+                    lineSpacing: SLIDE_TABLE.lineHeight * 72,
                   },
                 }),
               ),
           ),
           {
             x: 0.5,
-            y: 1.3,
-            w: 9,
+            y: SLIDE_TABLE.top,
+            w: SLIDE_TABLE.width,
+            h: rowHeights.reduce(
+              (sum: number, height: number): number => sum + height,
+              0,
+            ),
+            colW: value.tableColumnWidths,
+            rowH: rowHeights,
+            margin: [
+              SLIDE_TABLE.marginY,
+              SLIDE_TABLE.marginX,
+              SLIDE_TABLE.marginY,
+              SLIDE_TABLE.marginX,
+            ],
             border: { type: 'solid', color: '999999', pt: 1 },
             autoPage: false,
           },

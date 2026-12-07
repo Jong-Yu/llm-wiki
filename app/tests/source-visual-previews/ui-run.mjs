@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
 import { chromium, expect } from '@playwright/test';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -14,7 +15,7 @@ const built = await build({
   root: here,
   base: './',
   logLevel: 'error',
-  plugins: [react()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@renderer': resolve(app, 'src/renderer'),

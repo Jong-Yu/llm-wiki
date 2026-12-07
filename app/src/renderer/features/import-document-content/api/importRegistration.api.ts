@@ -345,6 +345,7 @@ export type TargetInspection =
   | { state: 'exists'; source: ExistingSource | null };
 
 const titleMatchSchema = z.object({
+  truncated: z.boolean(),
   matches: z.array(
     z.object({
       source_id: z.string().regex(/^[a-f0-9]{32}$/),
@@ -387,8 +388,8 @@ async function findSourceByTitle(
       !sameAccessRevision(result.data.access, scope)
     )
       return null;
-    const { matches } = titleMatchSchema.parse(result.data.data);
-    const only = matches.length === 1 ? matches[0] : undefined;
+    const { matches, truncated } = titleMatchSchema.parse(result.data.data);
+    const only = !truncated && matches.length === 1 ? matches[0] : undefined;
     if (!only) return null;
     return {
       replacement: {

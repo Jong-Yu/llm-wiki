@@ -1,5 +1,12 @@
 import { sourceConversionRunSchema } from '@contracts/sourceConversion.contract';
 import assert from 'node:assert/strict';
+import { mock } from 'node:test';
+import { documentTaskApi } from '@renderer/features/browse-document-tasks/api/documentTasks.api';
+import { analysisGateway } from '@renderer/platform/analysis';
+import type {
+  AnalysisListRequest,
+  AnalysisPageResult,
+} from '@contracts/analysis.contract';
 import {
   buildDocumentTaskView,
   buildAnalysisProgressView,
@@ -677,3 +684,90 @@ assert.match(
   conversionFailureExplanation(['conversion_start_failed'])?.body ?? '',
   /시작하지 못/,
 );
+
+// 같은 원본·문서 작업 50개에 들지 않은 승인 기록을 내 작업 목록의 다음 쪽에서 복원한다.
+const reviewed = fixtureAnalysis(task);
+const reference = {
+  ...task.source,
+  requestId: 'a'.repeat(32),
+  conversionId: 'd'.repeat(32),
+  conversionRevision: 'f'.repeat(64),
+};
+reviewed.job.source_ref = {
+  source_id: task.source.sourceId,
+  source_version: task.source.sourceVersion,
+  source_sha256: task.source.sourceSha256,
+  registration_revision: task.source.registrationRevision,
+  size_bytes: task.item.sizeBytes,
+};
+reviewed.job.registration = {
+  mode: 'preserve',
+  title: task.item.title,
+  conversion_ref: {
+    conversion_id: reference.conversionId,
+    conversion_revision: reference.conversionRevision,
+  },
+};
+const requests: AnalysisListRequest[] = [];
+const list = mock.method(
+  analysisGateway,
+  'list',
+  async (request: AnalysisListRequest): Promise<AnalysisPageResult> => {
+    requests.push(request);
+    const targeted = request.sourceId !== null;
+    const last = request.cursor === 'next';
+    return {
+      ok: true,
+      data: {
+        items: last ? [reviewed.job] : [],
+        complete: last,
+        truncated: targeted,
+        requiresRefresh: false,
+        skippedCount: 0,
+        nextCursor: targeted || last ? null : 'next',
+      },
+    };
+  },
+);
+const read = mock.method(analysisGateway, 'read', async () => ({
+  ok: true,
+  data: reviewed,
+}));
+try {
+  const restored = await documentTaskApi.findReviewedAnalysis(
+    'connection',
+    task,
+    reference,
+  );
+  assert.equal(restored?.job.job_id, reviewed.job.job_id);
+  assert.deepEqual(
+    requests.map((r) => [r.sourceId, r.targetDocument, r.cursor]),
+    [
+      [task.source.sourceId, task.targetDocument, null],
+      [null, undefined, null],
+      [null, undefined, 'next'],
+    ],
+  );
+  // 불완전하고 후속 커서도 없는 서버 응답은 부재로 확정하지 않는다.
+  list.mock.mockImplementation(async () => ({
+    ok: true,
+    data: {
+      items: [],
+      complete: false,
+      truncated: false,
+      requiresRefresh: false,
+      skippedCount: 0,
+      nextCursor: null,
+    },
+  }));
+  await assert.rejects(
+    documentTaskApi.findReviewedAnalysis('connection', task, reference),
+    /모두 확인하지 못/,
+  );
+  console.log(
+    'PASS registration restores an older conversion from the next owner page and rejects incomplete absence',
+  );
+} finally {
+  list.mock.restore();
+  read.mock.restore();
+}

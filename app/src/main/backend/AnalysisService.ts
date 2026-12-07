@@ -107,6 +107,21 @@ function changed(): ApiFailure {
     '연결 또는 작업 공간이 변경되었습니다. 현재 선택을 다시 확인해 주세요.',
   );
 }
+/** 지정된 원본과 대상 문서가 같은 작업인지 두 목록 경로에서 같은 기준으로 확인합니다. */
+function matchesListTarget(
+  job: AnalysisJob,
+  request: AnalysisListRequest,
+): boolean {
+  return (
+    (request.sourceId === null ||
+      job.source_ref.source_id === request.sourceId) &&
+    (request.targetDocument === undefined ||
+      job.targets.some(
+        (target: AnalysisJob['targets'][number]): boolean =>
+          target.document === request.targetDocument,
+      ))
+  );
+}
 /** 같은 작업이라도 연결·사용자·관점이 다르면 로컬 실행 표시를 섞지 않습니다. */
 function runKey(context: AnalysisContext, jobId: string): string {
   return JSON.stringify([
@@ -295,8 +310,11 @@ export class AnalysisService {
         '이전 분석 접수 기록을 복원하지 못했습니다. 보호 저장소를 확인해 주세요.',
       );
     }
-    if (request.sourceId !== null && request.cursor === null) {
-      const found = await this.#findForSource(context, request.sourceId);
+    if (
+      (request.sourceId !== null || request.targetDocument !== undefined) &&
+      request.cursor === null
+    ) {
+      const found = await this.#findForTarget(context, request);
       if (found) return found;
     }
     const query = new URLSearchParams({ limit: '20' });
@@ -314,10 +332,8 @@ export class AnalysisService {
       return {
         ok: true,
         data: {
-          items: jobs.filter(
-            (job: AnalysisJob): boolean =>
-              request.sourceId === null ||
-              job.source_ref.source_id === request.sourceId,
+          items: jobs.filter((job: AnalysisJob): boolean =>
+            matchesListTarget(job, request),
           ),
           nextCursor: page.next_cursor,
           complete: page.complete,
@@ -334,36 +350,51 @@ export class AnalysisService {
     }
   }
 
-  /** 원본 ID로 본인 작업을 서버에서 바로 찾습니다(최근 50개). 이 조회가 없는 옛 서버면 null을 돌려 목록 훑기로 돌아갑니다. */
-  async #findForSource(
+  /** 지정한 원본과 대상 문서가 모두 맞는 본인 작업을 찾습니다. 옛 서버는 커서 목록을 사용합니다. */
+  async #findForTarget(
     context: AnalysisContext,
-    sourceId: string,
+    request: AnalysisListRequest,
   ): Promise<AnalysisPageResult | null> {
-    const query = new URLSearchParams({ source_id: sourceId, limit: '50' });
+    const query = new URLSearchParams({ limit: '50' });
+    if (request.sourceId !== null) query.set('source_id', request.sourceId);
+    if (request.targetDocument !== undefined)
+      query.set('document', request.targetDocument);
     const result = await this.#api(
       context,
       `analysis-jobs/for-target?${query.toString()}`,
     );
     if (!result.ok)
-      return result.error.code === 'scope_changed' ? result : null;
+      return result.error.status === 404 || result.error.status === 405
+        ? null
+        : result;
     try {
       const found = foundSchema.parse(result.value);
+      const jobs = found.items.map((value: AnalysisJob): AnalysisJob =>
+        this.#job(value, context),
+      );
+      if (
+        !jobs.every((job: AnalysisJob): boolean =>
+          matchesListTarget(job, request),
+        )
+      )
+        throw new Error('invalid_response');
       return {
         ok: true,
         data: {
-          items: found.items.map((value: AnalysisJob): AnalysisJob =>
-            this.#job(value, context),
-          ),
+          items: jobs,
           nextCursor: null,
           // 최근 50개보다 많으면 더 오래된 작업은 빠졌다고 알립니다.
           complete: !found.truncated,
-          truncated: false,
+          truncated: found.truncated,
           skippedCount: 0,
           requiresRefresh: false,
         },
       };
     } catch {
-      return null;
+      return apiFailure(
+        'invalid_response',
+        '대상 문서의 분석 작업 목록을 확인할 수 없습니다.',
+      );
     }
   }
 

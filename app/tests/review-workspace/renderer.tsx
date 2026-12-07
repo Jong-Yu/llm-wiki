@@ -8,6 +8,7 @@ import { AiSessions } from '../../src/renderer/features/browse-ai-sessions/ui/Ai
 import { installBridge } from './fixtures';
 import '../../src/renderer/shared/theme/tokens.css';
 import '../../src/renderer/shared/theme/ui.css';
+import '../../src/renderer/shared/theme/controls.scss';
 
 installBridge();
 

@@ -449,18 +449,21 @@ async function review(): Promise<void> {
     await auditAccessibility(window, 'flow-review-partial-zoom-dark', {
       zoom: true,
     });
+    const reviewAction = `${active}.querySelector('[data-review-action]')`;
+    await until(`${workspace}.dataset.layout==='wide'`);
+    window.webContents.focus();
+    await js(`${active}.querySelector('[data-review-detail] dl a').focus()`);
+    window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await until(`document.activeElement===${reviewAction}`);
     window.webContents.setZoomFactor(2);
-    await until('innerWidth===640');
-    await js(`${active}.querySelector('[data-review-action]').focus()`);
-    await js(
-      'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
-    );
+    await until(`innerWidth===640 && ${workspace}.dataset.layout==='narrow'`);
     assert.equal(
       await js(
-        `(() => { const area=${active}.getBoundingClientRect(); const action=${active}.querySelector('[data-review-action]').getBoundingClientRect(); return action.height>0 && action.top>=area.top && action.bottom<=area.bottom; })()`,
+        `(() => { const area=${active}.getBoundingClientRect(); const link=${reviewAction}; const action=link.getBoundingClientRect(); return document.activeElement===link && action.height>0 && action.top>=area.top+2 && action.bottom<=area.bottom-2 && action.left>=area.left+2 && action.right<=area.right-2; })()`,
       ),
       true,
-      '확대 후 검토 행동이 키보드 focus로 보이는 작업 영역 안에 도달해야 함',
+      '확대 후에도 Tab으로 선택한 검토 행동이 같은 초점으로 작업 영역 안에 보여야 함',
     );
     await capture('review-partial-zoom-action-focused');
     window.webContents.setZoomFactor(1);

@@ -7,6 +7,7 @@ import { build, createServer } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { chromium, expect } from '@playwright/test';
+import { verifyBulkRestore } from './bulk.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const project = resolve(appRoot, '..');
@@ -283,6 +284,7 @@ try {
   console.log(
     'PASS scope change drops previous confirmation, feedback and busy state',
   );
+  await verifyBulkRestore(browser, `http://127.0.0.1:${address.port}`, fixture);
 } finally {
   await browser?.close();
   await vite?.close();

@@ -46,19 +46,18 @@ async function findReviewedAnalysis(
         reference.conversionRevision
     );
   }
+  let sourceId: string | null = task.source.sourceId;
   let cursor: string | null = null;
-  for (let page = 0; page < 20; page += 1) {
+  // 원본별 빠른 조회 1회와 본인 작업 최대 1,000건(쪽당 20건)을 확인합니다.
+  for (let page = 0; page <= 50; page += 1) {
     const listed = await analysisGateway.list({
       connectionId,
-      sourceId: task.source.sourceId,
+      sourceId,
+      ...(sourceId !== null && { targetDocument: task.targetDocument }),
       cursor,
     });
     if (!listed.ok) throw new ReadQueryError(listed.error);
-    if (
-      listed.data.requiresRefresh ||
-      listed.data.truncated ||
-      listed.data.skippedCount > 0
-    )
+    if (listed.data.requiresRefresh || listed.data.skippedCount > 0)
       throw new Error('진행 기록이 바뀌었습니다. 다시 확인해 주세요.');
     const candidate = listed.data.items.find(matches);
     if (candidate) {
@@ -74,7 +73,14 @@ async function findReviewedAnalysis(
       return current.data;
     }
     cursor = listed.data.nextCursor;
-    if (!cursor) return null;
+    if (cursor !== null) {
+      if (listed.data.truncated) break;
+      continue;
+    }
+    if (listed.data.complete && !listed.data.truncated) return null;
+    // 최근 원본 작업에서 못 찾으면 범위가 고정된 내 작업 목록의 첫 쪽부터 다시 찾습니다.
+    if (sourceId === null) break;
+    sourceId = null;
   }
   throw new Error('진행 기록을 모두 확인하지 못했습니다. 다시 확인해 주세요.');
 }

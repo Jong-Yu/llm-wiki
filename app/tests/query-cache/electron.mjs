@@ -30,7 +30,8 @@ try {
     const probe = {
       operations: [],
       pending: 0,
-      denyNextSearch: false,
+      denyQuery: null,
+      deniedSearches: [],
       currentDocument: null,
     };
     globalThis.expandedCacheProbe = probe;
@@ -60,12 +61,18 @@ try {
       if (!kind) return original(input, init);
       if (kind === 'document-content' && url.searchParams.has('document'))
         probe.currentDocument = url.searchParams.get('document');
+      const searchText = url.searchParams.get('query');
+      const deny =
+        kind === 'library-search' &&
+        searchText !== null &&
+        searchText === probe.denyQuery;
+      if (deny) probe.denyQuery = null;
       probe.operations.push(kind);
       probe.pending++;
       try {
         await new Promise((done) => setTimeout(done, 600));
-        if (kind === 'library-search' && probe.denyNextSearch) {
-          probe.denyNextSearch = false;
+        if (deny) {
+          probe.deniedSearches.push(searchText);
           return Response.json(
             {
               error: { code: 'forbidden', message: '확대 캐시 권한 회수 검증' },
@@ -126,10 +133,11 @@ try {
       .getByRole('textbox', { name: '문서 검색', exact: true })
       .press('Enter');
     await page
-      .locator('tbody')
-      .getByText(text, { exact: false })
-      .first()
+      .getByText(`“${text}” 검색 결과 · 문서 10개`, { exact: true })
       .waitFor();
+    await expect(
+      page.getByRole('table', { name: '문서 목록' }).locator('tbody tr'),
+    ).toHaveCount(10);
     const visible = Math.round(performance.now() - start);
     await settle();
     searches.push({
@@ -222,7 +230,10 @@ try {
   );
   await page.screenshot({ path: resolve(output, 'draft-preserved.png') });
   await editor.fill(original);
-  await page.getByRole('link', { name: 'AI 세션', exact: true }).click();
+  await page.getByRole('button', { name: /^작업 트레이/ }).click();
+  await page
+    .getByRole('link', { name: 'AI 세션 전체 보기', exact: true })
+    .click();
   await expect(
     page.getByRole('button', { name: '새로고침', exact: true }),
   ).toBeEnabled();
@@ -250,19 +261,39 @@ try {
   );
   await page.screenshot({ path: resolve(output, 'history.png') });
   await page.getByRole('link', { name: '문서', exact: true }).click();
-  await settle();
-  await application.evaluate(() => {
-    globalThis.expandedCacheProbe.denyNextSearch = true;
+  // 복귀 자동 조회와 구분되는 검색 결과를 먼저 확정하고, 같은 결과의 재검증만 거부합니다.
+  const denialQuery = '결제';
+  const searchInput = page.getByRole('textbox', {
+    name: '문서 검색',
+    exact: true,
   });
+  await searchInput.fill(denialQuery);
+  await searchInput.press('Enter');
   await page
-    .getByRole('textbox', { name: '문서 검색', exact: true })
-    .press('Enter');
+    .getByText(`“${denialQuery}” 검색 결과 · 문서 10개`, { exact: true })
+    .waitFor();
+  await expect(
+    page.getByRole('table', { name: '문서 목록' }).locator('tbody tr'),
+  ).toHaveCount(10);
+  await expect(
+    page.getByRole('button', { name: '새로고침', exact: true }),
+  ).toBeEnabled();
+  await application.evaluate((_electron, text) => {
+    globalThis.expandedCacheProbe.denyQuery = text;
+  }, denialQuery);
+  await searchInput.press('Enter');
+  await expect
+    .poll(async () => (await stats()).deniedSearches)
+    .toEqual([denialQuery]);
+  await page
+    .getByRole('tabpanel', { name: '문서', exact: true })
+    .getByText('이 작업을 실행할 권한이 없습니다.', { exact: true })
+    .waitFor();
   await page.waitForFunction(
     () =>
       !document.querySelector('[aria-label="Markdown 편집"]') &&
       !document.querySelector('tbody button'),
   );
-  assert.equal((await stats()).denyNextSearch, false);
   assert.equal(
     await page.getByRole('region', { name: '문서 본문', exact: true }).count(),
     0,
@@ -293,6 +324,7 @@ try {
     history_visible_ms: historyVisible,
     history_requests: historyRequests,
     historical_catalog_reused: true,
+    denied_searches: (await stats()).deniedSearches,
     scope_denial_clears_content_and_lists: true,
     browser_errors: errors,
   };

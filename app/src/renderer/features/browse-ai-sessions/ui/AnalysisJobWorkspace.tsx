@@ -244,7 +244,7 @@ export function AnalysisJobWorkspace({
     ? `${documentDisplayName(detail.job.targets[0].document)} · 문서 분석`
     : '분석 작업';
   return (
-    <div className="mx-auto grid w-full max-w-page gap-4">
+    <div className="mx-auto box-border grid w-full max-w-page gap-4">
       {valid && !embedded ? (
         <HeaderActions>
           <Button

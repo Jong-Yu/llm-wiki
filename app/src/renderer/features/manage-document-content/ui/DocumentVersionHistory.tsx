@@ -248,11 +248,6 @@ export function DocumentVersionView({
           </div>
         </div>
       </div>
-      {model.error && (
-        <StatusNotice tone="error" title="버전을 불러오지 못했습니다">
-          {model.error.message}
-        </StatusNotice>
-      )}
       {model.page && model.page.current.revision !== current.revision && (
         <StatusNotice tone="warning" title="현재 본문이 변경되었습니다">
           아래 비교는 화면에서 읽은 본문 기준입니다. 저장 전 최신 본문을 다시

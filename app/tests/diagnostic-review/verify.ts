@@ -458,6 +458,30 @@ async function run(directory: string): Promise<void> {
     ['proposal:read', 'proposal:validate'],
   );
   checks++;
+  await js('window.__diagnosticChecks.showWorkspace(false)');
+  await until(
+    "document.body.innerText.includes('비교할 추출 결과가 없습니다')",
+  );
+  await js('window.__diagnosticChecks.showWorkspace(true,101)');
+  await until(
+    "document.body.innerText.includes('사라진 관계 101') && document.body.innerText.includes('자동 검사 통과')",
+  );
+  await js(
+    "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='판단 입력').click()",
+  );
+  await until("!!document.querySelector('input[name=applyToRest]')");
+  await js(`(() => {
+    const reason=document.querySelector('textarea[name=reason]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(reason,'관계 일괄 판단');
+    reason.dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector('input[name=applyToRest]').click();
+    document.querySelector('form:has([name=applyToRest])').requestSubmit();
+  })()`);
+  await until(
+    "document.body.innerText.includes('일괄 판단 101건 중 101건 기록 확인')",
+  );
+  assert.deepEqual(await js('window.__diagnosticChecks.batchSizes'), [100, 1]);
+  checks++;
   assert.deepEqual(errors, []);
   console.log(
     `PASS: ${checks} diagnostic review component, exact-reference and model checks`,

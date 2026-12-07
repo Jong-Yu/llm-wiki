@@ -8,7 +8,7 @@ import react from '@vitejs/plugin-react';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const project = resolve(appRoot, '..');
-const temporary = await mkdtemp('/private/tmp/wiki-comparison-ui-');
+const temporary = await mkdtemp('/private/tmp/wiki-ui-poc-comparison-');
 const product = join(temporary, 'product');
 await cp(join(appRoot, 'out'), join(product, 'out'), { recursive: true });
 const server = spawn(
@@ -28,6 +28,11 @@ try {
   const fakeCli = join(temporary, 'codex');
   await cp(join(appRoot, 'tests/chat-e2e/fake-ai/codex'), fakeCli);
   await chmod(fakeCli, 0o700);
+  await writeFile(
+    join(temporary, 'config.json'),
+    JSON.stringify({ log_dir: temporary }),
+  );
+  await writeFile(join(temporary, 'calls.jsonl'), '');
   await build({
     configFile: false,
     root: appRoot,

@@ -18,6 +18,8 @@ async def record_test_request(request, call_next):
     """대기 화면의 업무 요청 여부만 검사하며 헤더·본문·토큰은 기록하지 않는다."""
     with (root / "test-request-paths.txt").open("a", encoding="utf-8") as stream:
         stream.write(request.url.path + "\n")
+    with (root / "test-requests.txt").open("a", encoding="utf-8") as stream:
+        stream.write(f"{request.method} {request.url.path}\n")
     return await call_next(request)
 
 

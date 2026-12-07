@@ -101,16 +101,14 @@ try {
   assert.equal(measurements[2].requests, phase === 'after' ? 0 : 1);
   if (phase === 'after') assert(measurements[2].visible_ms < 400);
   assert.equal(
-    await panel
-      .getByRole('button', { name: '지도에 추가', exact: true })
-      .count(),
+    await panel.getByRole('button', { name: /지도에 추가$/ }).count(),
     10,
   );
   await panel
-    .getByRole('button', { name: '지도에 추가', exact: true })
+    .getByRole('button', { name: /지도에 추가$/ })
     .first()
     .click();
-  await page.getByRole('button', { name: '개념 찾기', exact: true }).waitFor();
+  await page.getByRole('button', { name: '개념 추가', exact: true }).waitFor();
   await page.screenshot({ path: resolve(output, 'map.png') });
   assert.equal(
     requests.filter((row) => row.operation === 'ontologyNeighbors').length,
@@ -136,7 +134,7 @@ try {
     await page.getByRole('link', { name: '온톨로지', exact: true }).click();
     await waitRequests(count + 1);
     checks.push('화면 복귀 시 TTL 안에서도 최신 검색 재조회');
-    await page.getByRole('button', { name: '개념 찾기', exact: true }).click();
+    await page.getByRole('button', { name: '개념 추가', exact: true }).click();
     await labels('예약 서비스').first().waitFor();
     count = requests.length;
     nextFailure = {
@@ -161,33 +159,35 @@ try {
       .getByRole('button', { name: '다시 불러오기', exact: true })
       .click();
     await panel
-      .getByRole('button', { name: '지도에 추가', exact: true })
+      .getByRole('button', { name: /지도에 추가$/ })
       .first()
       .waitFor();
     await panel.getByRole('textbox').fill('');
     await panel.getByRole('button', { name: '검색', exact: true }).click();
     await panel.getByRole('button', { name: /예약 플랫폼/ }).click();
     await panel
-      .getByRole('button', { name: '지도에 추가', exact: true })
+      .getByRole('button', { name: /지도에 추가$/ })
       .first()
       .waitFor();
     assert.equal(
-      await panel
-        .getByRole('button', { name: '지도에 추가', exact: true })
-        .count(),
+      await panel.getByRole('button', { name: /지도에 추가$/ }).count(),
       20,
     );
     await panel.getByRole('button', { name: '더 보기', exact: true }).click();
-    await panel.getByText('40 / 50개 표시', { exact: true }).waitFor();
+    await panel.getByText('불러온 40 / 50건', { exact: true }).waitFor();
     await panel.getByRole('button', { name: '더 보기', exact: true }).click();
-    await panel.getByText('50 / 50개 표시', { exact: true }).waitFor();
+    await panel.getByText('개념 50개', { exact: true }).waitFor();
     assert.equal(
-      await panel
-        .getByRole('button', { name: '지도에 추가', exact: true })
-        .count(),
+      await panel.getByRole('button', { name: /지도에 추가$/ }).count(),
       50,
     );
     checks.push('실제 cursor로 문서의 20→40→50개 개념 누적');
+    // 문서 안의 개념 목록을 벗어나 같은 전역 검색 조건을 두 번 제출합니다.
+    await panel.getByRole('textbox').fill('예약 서비스');
+    await panel.getByRole('button', { name: '검색', exact: true }).click();
+    await labels('예약 서비스').first().waitFor();
+    await waitRequests(requests.length);
+    assert.equal(await labels('예약 서비스').count(), 10);
     count = requests.length;
     await panel.getByRole('button', { name: '검색', exact: true }).click();
     await waitRequests(count + 1);
@@ -196,9 +196,7 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await page.getByRole('alert').getByText('합성 권한 회수').waitFor();
     assert.equal(
-      await panel
-        .getByRole('button', { name: '지도에 추가', exact: true })
-        .count(),
+      await panel.getByRole('button', { name: /지도에 추가$/ }).count(),
       0,
     );
     await page.screenshot({ path: resolve(output, 'permission-cleared.png') });

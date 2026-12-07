@@ -169,6 +169,10 @@
   min-width: 0;
   min-height: 0;
 }
+// 확대 후 가장자리에 맞춰 스크롤해도 키보드 초점 테두리까지 보이게 합니다.
+.workspace :focus {
+  scroll-margin: var(--wiki-space-4);
+}
 .workspace [hidden] {
   display: none;
 }

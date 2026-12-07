@@ -231,7 +231,7 @@ export function useProposalWorkspace(
       (id: string): boolean => id !== selected.claim_id,
     );
     if (values.applyToRest && values.action !== 'keep' && rest.length > 0) {
-      void session.run({
+      void session.recordDecisions({
         ...session.requestFields(),
         operation: 'decide-many',
         input: {
@@ -242,7 +242,7 @@ export function useProposalWorkspace(
           action: values.action,
           reason: values.reason,
           checked_whole: values.checkedWhole,
-          items: [selected.claim_id, ...rest].slice(0, 100).map(
+          items: [selected.claim_id, ...rest].map(
             (
               id: string,
             ): {

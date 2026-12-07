@@ -22,6 +22,7 @@ import type {
 } from '@contracts/sourceVisualPreviews.contract';
 import '@renderer/shared/theme/tokens.css';
 import '@renderer/shared/theme/controls.scss';
+import '@renderer/shared/theme/ui.css';
 import { installNotifications, workflowId } from '../notifications/fixtures';
 import { fixtureRevision } from '../document-tasks/fixtures';
 

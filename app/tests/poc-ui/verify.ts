@@ -1463,7 +1463,7 @@ async function verify(): Promise<void> {
         true,
         'Logout must unmount application navigation',
       );
-      const requestLog = join(root, 'server/test-request-paths.txt');
+      const requestLog = join(root, 'server/test-requests.txt');
       const previousRequests = (await readFile(requestLog, 'utf8'))
         .trim()
         .split('\n').length;
@@ -1493,6 +1493,10 @@ async function verify(): Promise<void> {
         window,
         "document.body.innerText.includes('작업 공간 배정을 기다리고 있습니다')",
       );
+      await waitForRenderer(
+        window,
+        'document.querySelector(\'section[aria-label="배정 요청"]\') !== null',
+      );
       const waiting = connected(
         parseConnectionResult(
           await window.webContents.executeJavaScript(
@@ -1514,10 +1518,16 @@ async function verify(): Promise<void> {
         .trim()
         .split('\n')
         .slice(previousRequests);
-      assert(waitingRequests.includes('/api/v1/auth/signup'));
+      assert(waitingRequests.includes('POST /api/v1/auth/signup'));
+      assert(waitingRequests.includes('GET /api/v1/access-requests/me'));
+      const allowedRequests = new Set([
+        'POST /api/v1/auth/signup',
+        'GET /api/v1/access-context',
+        'GET /api/v1/access-requests/me',
+      ]);
       assert(
-        waitingRequests.every((path: string): boolean =>
-          ['/api/v1/auth/signup', '/api/v1/access-context'].includes(path),
+        waitingRequests.every((request: string): boolean =>
+          allowedRequests.has(request),
         ),
         'Waiting renderer must not request business endpoints',
       );

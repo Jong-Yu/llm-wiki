@@ -155,7 +155,7 @@ function LoadedDocument({
     parameters.get('against') === 'current' ? 'current' : 'previous';
   const wasActive = useRef(active);
   const refreshOnReturn = useEffectEvent((): void => {
-    if (active && !editing) void model.refreshPristine();
+    if (active && !editing) void model.refreshCurrent('return');
   });
   useEffect((): void => {
     const returned = active && !wasActive.current;
@@ -252,6 +252,14 @@ function LoadedDocument({
     ],
   );
   const history = useDocumentHistory({ current, onInvalidated });
+  /** 다른 창에서 저장했으면 현재 판본을 먼저 갱신합니다. 새 판본의 목록은 아래 효과가 읽습니다. */
+  async function retryHistory(): Promise<void> {
+    if (history.error?.code === 'catalog_changed') {
+      const revision = await model.refreshCurrent('history');
+      if (revision !== current.revision) return;
+    }
+    await history.load(null);
+  }
   const extraction = useDocumentExtraction({ current, onInvalidated });
   const [relations, setRelations] = useState<{
     revision: string;
@@ -276,7 +284,11 @@ function LoadedDocument({
     loadHistory();
   }, [current.revision]);
   const selectFromLocation = useEffectEvent((historyId: string): void => {
-    if (history.selected?.history_id !== historyId)
+    // 다음 이력 페이지를 읽으면 이미 선택한 버전의 바로 앞 버전도 비교할 수 있습니다.
+    if (
+      history.selected?.history_id !== historyId ||
+      history.previous?.status === 'unavailable'
+    )
       void history.select(historyId);
   });
   useEffect((): void => {
@@ -367,7 +379,8 @@ function LoadedDocument({
     <div
       className={cn(
         styles.root,
-        panelOpen && 'grid grid-cols-[minmax(0,1fr)_320px] items-start gap-6',
+        panelOpen &&
+          'grid grid-cols-1 items-start gap-6 @min-[900px]/workspace:grid-cols-[minmax(0,1fr)_320px]',
       )}
       data-layout={editing ? 'work' : 'reading'}
     >
@@ -562,19 +575,23 @@ function LoadedDocument({
                 {model.error.message}
               </StatusNotice>
             )}
-            {!editing && history.error && !versionId && (
+            {!editing && history.error && (
               <StatusNotice
-                tone="warning"
-                title="버전 목록을 불러오지 못했습니다"
+                tone={versionId ? 'error' : 'warning'}
+                title={
+                  versionId
+                    ? '버전을 불러오지 못했습니다'
+                    : '버전 목록을 불러오지 못했습니다'
+                }
               >
                 {history.error.message}
                 <Button
                   variant="surface"
                   type="submit"
                   className={styles.button}
-                  disabled={history.busy}
+                  disabled={history.busy || model.busy}
                   onClick={(): void => {
-                    void history.load(null);
+                    void retryHistory();
                   }}
                 >
                   다시 불러오기
@@ -715,7 +732,7 @@ function LoadedDocument({
       {panelOpen && (
         <aside
           aria-label="문서 정보"
-          className="sticky top-0 grid gap-4 rounded-lg border bg-card p-4"
+          className="top-0 grid grid-cols-1 gap-4 rounded-lg border bg-card p-4 @min-[900px]/workspace:sticky"
         >
           <div>
             <h2 className="text-md font-semibold">문서 정보</h2>
@@ -752,7 +769,7 @@ function LoadedDocument({
             <PropertyItem label="저장 경로">{current.document}</PropertyItem>
           </PropertyList>
           <Separator />
-          <div className="grid gap-2">
+          <div className="grid grid-cols-1 gap-2 [&_button]:max-w-full">
             <h3 className="text-sm font-semibold">버전</h3>
             <DocumentVersionMenu
               model={history}

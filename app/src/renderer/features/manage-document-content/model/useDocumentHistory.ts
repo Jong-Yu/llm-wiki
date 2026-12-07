@@ -68,12 +68,14 @@ export function useDocumentHistory({
   }
   /** cursor와 카탈로그 기준이 같을 때만 다음 이력을 누적합니다. */
   async function load(cursor: string | null): Promise<void> {
-    if (pending.current) return;
+    // 새 판본의 첫 페이지는 이전 판본 요청을 대체하고 페이지 추가만 직렬화합니다.
+    if (cursor !== null && pending.current) return;
     pending.current = true;
     const request = ++generation.current;
     setBusy(true);
     setError(null);
     if (cursor === null) {
+      setPage(null);
       setSelected(null);
       setPrevious(null);
     }

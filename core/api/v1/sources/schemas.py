@@ -24,7 +24,7 @@ class TrashSource(Model):
     profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
 
 
-class SourceListQuery(PaginationQuery):
+class SourceListQuery(PaginationQuery, SourceReadQuery):
     # title을 주면 목록 대신 제목이 정확히 같은 원본만 돌려준다(같은 이름 등록 확인용, cursor 없음).
     title: str | None = Field(None, min_length=1, max_length=200)
 

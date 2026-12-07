@@ -3,7 +3,10 @@ import { Link } from 'react-router';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import type { AnalysisProposalsBridge } from '@contracts/analysisProposals.contract';
-import type { KnowledgeValue } from '@contracts/knowledge.contract';
+import type {
+  KnowledgeJson,
+  KnowledgeValue,
+} from '@contracts/knowledge.contract';
 import type { ProposalExecutionBridge } from '@contracts/proposalExecution.contract';
 import { Button } from '@renderer/shared/ui/Button';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
@@ -82,6 +85,13 @@ function ProposalWorkspace({
     applyWithCheck,
     applyReady,
   } = useProposalWorkspace(session);
+  const batch = state.decisionBatch;
+  const batchRecord = state.observed ?? record;
+  const recordedIds = new Set(
+    batchRecord?.decisions.map(
+      (decision: KnowledgeValue): KnowledgeJson => decision.decision_id,
+    ),
+  );
 
   // 화면 제목과 대상 문서는 앱 Header의 경로가 보이고, 행동 버튼(최대 3개)은 Header 오른쪽에 놓입니다.
   const toolbar = (
@@ -138,6 +148,17 @@ function ProposalWorkspace({
           {state.error}
           <p>입력한 전체 초안과 근거는 이 앱 세션의 원래 범위에 보존됩니다.</p>
         </StatusNotice>
+      )}
+      {batch && batchRecord?.proposal_id === batch.proposalId && (
+        <p role="status">
+          일괄 판단 {batch.decisionIds.length}건 중{' '}
+          {
+            batch.decisionIds.filter((id: string): boolean =>
+              recordedIds.has(id),
+            ).length
+          }
+          건 기록 확인
+        </p>
       )}
       {state.pending && (
         <section className={styles.notice}>

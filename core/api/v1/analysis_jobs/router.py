@@ -14,6 +14,7 @@ from starlette.responses import JSONResponse
 
 from core.api.dependencies import access_value, authorize_source, authorized, credential, envelope, scope_key
 from core.api.errors import error_response
+from core.api.operations import body_schema
 from core.api.schemas import Envelope
 from core.api.concurrency import run_owned_thread
 from core.modules.access.policy import AccessScope
@@ -24,11 +25,6 @@ from .schemas import Cancel, CreatedJob, CreateJob, CreateRegistration, EmptyQue
 
 router = APIRouter(tags=["analysis-jobs"])
 Identifier = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
-
-
-def body_schema(model):
-    return {"requestBody": {"required": True, "content": {
-        "application/json": {"schema": model.model_json_schema()}}}}
 
 
 # 작업 생성/heartbeat/취소의 공통 처리다. operation 이름에 맞는 JobStore 메서드에 검증된 입력을 넘긴다.

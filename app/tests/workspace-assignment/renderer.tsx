@@ -3,6 +3,8 @@ import type { JSX } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, useLocation } from 'react-router';
 import { WorkspaceLogin } from '@renderer/features/configure-workspace-tools/ui/WorkspaceLogin';
+import { AdminPage } from '@renderer/pages/admin/AdminPage';
+import type { AdminCall, AdminCallResult } from '@contracts/admin.contract';
 import type {
   ConnectionResult,
   ConnectionSnapshot,
@@ -39,11 +41,14 @@ function WorkspaceProbe(): JSX.Element {
   }, []);
   return <main>업무 화면</main>;
 }
-/** 제품 로그인 게이트의 가이드 예외를 같은 라우팅 조건으로 재현합니다. */
+/** 배정 대기에서 열 수 있는 공개 가이드와 관리자 화면을 제품과 같은 조건으로 연결합니다. */
 function Harness(): JSX.Element {
   const location = useLocation();
   return (
     <WorkspaceLogin
+      adminContent={
+        location.pathname === '/admin' ? <AdminPage standalone /> : undefined
+      }
       publicContent={
         location.pathname === '/guide' ? (
           <main>공개 사용자 가이드</main>
@@ -56,6 +61,22 @@ function Harness(): JSX.Element {
 }
 Object.defineProperty(window, 'wiki', {
   value: {
+    admin: {
+      call: async (request: AdminCall): Promise<AdminCallResult> => {
+        if (request.operation !== 'overview')
+          throw new Error(request.operation);
+        return {
+          ok: true,
+          data: {
+            revision: 'a'.repeat(64),
+            tenants: [],
+            users: [],
+            permissions: ['read'],
+            default_permissions: ['read'],
+          },
+        };
+      },
+    },
     connection: {
       getState: async (): Promise<ConnectionResult> => {
         const captured = snapshot;
@@ -113,8 +134,8 @@ Object.defineProperty(window, 'wiki', {
 });
 Object.defineProperty(window, 'assignmentTest', {
   value: {
-    waiting: (): void => {
-      snapshot = waiting;
+    waiting: (isAdmin = false): void => {
+      snapshot = { ...waiting, isAdmin };
       window.dispatchEvent(new Event('wiki-connection-changed'));
     },
     mode: (value: string): void => {
