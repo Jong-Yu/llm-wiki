@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX, SubmitEvent } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { useFieldArray, useForm, useWatch } from 'react-hook-form';
+import { Plus, X } from 'lucide-react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type {
   TemplateDetail,
@@ -17,7 +18,12 @@ import { TextField } from '@renderer/shared/ui/TextField';
 import { TextareaField } from '@renderer/shared/ui/TextareaField';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
-import { templateFormSchema, templateFormValues } from '../model/templateForm';
+import {
+  MAX_EXAMPLES,
+  exampleQuestions,
+  templateFormSchema,
+  templateFormValues,
+} from '../model/templateForm';
 import type { TemplateFormValues } from '../model/templateForm';
 import styles from './TemplateWorkspace.module.scss';
 
@@ -48,6 +54,7 @@ export function TemplateEditor({
     resolver: zodResolver(templateFormSchema),
     defaultValues: templateFormValues(initial),
   });
+  const examples = useFieldArray({ control: form.control, name: 'examples' });
   const filename = useWatch({ control: form.control, name: 'filename' });
   const name = useWatch({ control: form.control, name: 'name' });
   useEffect((): (() => void) => {
@@ -94,6 +101,8 @@ export function TemplateEditor({
     const payload = {
       name: values.name,
       instructions: values.instructions,
+      category: values.category.trim(),
+      exampleQuestions: exampleQuestions(values),
       ...(basis
         ? { templateId: basis.id, expectedRevision: basis.revision }
         : {}),
@@ -210,6 +219,59 @@ export function TemplateEditor({
           '각 화면에 목적과 예외 상태를 포함하세요.\n근거가 없는 내용은 임의로 확정하지 말고 질문하세요.'
         }
       />
+      <TextField
+        label="분류"
+        {...form.register('category')}
+        maxLength={40}
+        placeholder="예: 보고서"
+        description="갤러리에서 같은 분류끼리 거를 수 있습니다."
+        error={form.formState.errors.category?.message}
+      />
+      <fieldset className="grid gap-2">
+        <legend className="mb-2 text-sm font-medium">이렇게 물어보세요</legend>
+        {examples.fields.map(
+          (field: { id: string }, index: number): JSX.Element => (
+            <div key={field.id} className="grid gap-1">
+              <div className="flex items-center gap-2">
+                <input
+                  className={styles.exampleInput}
+                  aria-label={`예시 질문 ${index + 1}`}
+                  maxLength={200}
+                  placeholder="예: 지난주 회의록으로 주간 보고 만들어 줘"
+                  {...form.register(`examples.${index}.text`)}
+                />
+                <button
+                  type="button"
+                  className={styles.starButton}
+                  aria-label={`예시 질문 ${index + 1} 빼기`}
+                  onClick={(): void => examples.remove(index)}
+                >
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              </div>
+              {form.formState.errors.examples?.[index]?.text && (
+                <p className={styles.error} role="alert">
+                  {form.formState.errors.examples[index].text.message}
+                </p>
+              )}
+            </div>
+          ),
+        )}
+        {examples.fields.length < MAX_EXAMPLES && (
+          <Button
+            variant="surface"
+            size="small"
+            className="w-fit"
+            onClick={(): void => examples.append({ text: '' })}
+          >
+            <Plus aria-hidden="true" className="size-4" />
+            예시 질문 더하기
+          </Button>
+        )}
+        <small className={styles.caption}>
+          템플릿 상세에서 누르면 이 템플릿을 고른 채팅 입력창에 넣습니다.
+        </small>
+      </fieldset>
     </>
   );
   return (

@@ -7,6 +7,7 @@ import type {
   TemplateSession,
   TemplateDetail,
   TemplateListResult,
+  TemplateMetadata,
   TemplatesBridge,
 } from '@contracts/templates.contract';
 import {
@@ -59,6 +60,39 @@ export function useTemplateQuery(
       signal.throwIfAborted();
       if (!result.ok) throw new ReadQueryError(result.error);
       return result.data;
+    },
+  });
+}
+
+/**
+ * 판본의 첫 장 그림을 읽습니다. 판본마다 그림이 바뀌지 않으므로 오래 둡니다.
+ * 그림이 없는 판본(thumbnail null)은 묻지 않습니다.
+ */
+export function useTemplateThumbnailQuery(
+  session: TemplateSession,
+  template: Pick<TemplateMetadata, 'id' | 'revision' | 'thumbnail'>,
+  gateway: TemplatesBridge,
+): UseQueryResult<string, Error> {
+  const { cache, snapshot } = useReadQueries();
+  return useQuery({
+    queryKey: cache.key(
+      'template-thumbnail',
+      session,
+      template.id,
+      template.revision,
+    ),
+    enabled: template.thumbnail !== null && !snapshot.failure,
+    staleTime: Infinity,
+    retry: false,
+    queryFn: async ({ signal }: QueryFunctionContext): Promise<string> => {
+      const result = await gateway.thumbnail({
+        ...session,
+        templateId: template.id,
+        revision: template.revision,
+      });
+      signal.throwIfAborted();
+      if (!result.ok) throw new ReadQueryError(result.error);
+      return result.data.dataUrl;
     },
   });
 }

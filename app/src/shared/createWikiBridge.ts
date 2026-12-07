@@ -118,6 +118,9 @@ import {
   templateFileResultSchema,
   templatePreparedResultResultSchema,
   templateDownloadResultSchema,
+  templateStarRequestSchema,
+  templateStarResultSchema,
+  templateThumbnailResultSchema,
 } from '@contracts/templates.contract';
 import type {
   TemplateSession,
@@ -133,6 +136,9 @@ import type {
   TemplateFileResult,
   TemplatePreparedResultResult,
   TemplateDownloadResult,
+  TemplateStarRequest,
+  TemplateStarResult,
+  TemplateThumbnailResult,
 } from '@contracts/templates.contract';
 import type { UpdateResult } from '@contracts/update.contract';
 import {
@@ -426,6 +432,22 @@ export function createWikiBridge(
           await invoke(
             TEMPLATES_CHANNELS.downloadResult,
             templateDownloadResultRequestSchema.parse(request),
+          ),
+        ),
+      star: async (request: TemplateStarRequest): Promise<TemplateStarResult> =>
+        templateStarResultSchema.parse(
+          await invoke(
+            TEMPLATES_CHANNELS.star,
+            templateStarRequestSchema.parse(request),
+          ),
+        ),
+      thumbnail: async (
+        request: TemplateOriginalRequest,
+      ): Promise<TemplateThumbnailResult> =>
+        templateThumbnailResultSchema.parse(
+          await invoke(
+            TEMPLATES_CHANNELS.thumbnail,
+            templateOriginalRequestSchema.parse(request),
           ),
         ),
     },

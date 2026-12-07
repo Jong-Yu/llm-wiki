@@ -64,8 +64,10 @@ export function TemplatesPage(): JSX.Element {
           query.set('mode', location.mode);
         setParams(query);
       }}
-      onUse={(id: string): void => {
-        void navigate(`/chat?templateId=${encodeURIComponent(id)}`);
+      onUse={(id: string, question?: string): void => {
+        const query = new URLSearchParams({ templateId: id });
+        if (question) query.set('question', question);
+        void navigate(`/chat?${query.toString()}`);
       }}
     />
   );

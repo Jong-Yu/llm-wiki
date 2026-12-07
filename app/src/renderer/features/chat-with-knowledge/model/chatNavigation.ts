@@ -2,6 +2,8 @@ import type { ChatThread } from './chatState';
 
 export type ChatLocation = {
   templateId?: string;
+  /** 템플릿의 ‘이렇게 물어보세요’를 눌러 왔을 때 빈 입력창에 넣을 질문입니다. 보내지는 않습니다. */
+  question?: string;
   conversationId?: string;
   questionRunId?: string;
   threadId?: string;
@@ -15,6 +17,7 @@ export type ChatLocation = {
 export function readChatLocation(params: URLSearchParams): ChatLocation {
   return {
     templateId: params.get('templateId') ?? undefined,
+    question: params.get('question')?.slice(0, 200) || undefined,
     conversationId: params.get('conversationId') ?? undefined,
     questionRunId: params.get('questionRunId') ?? undefined,
     threadId: params.get('threadId') ?? undefined,

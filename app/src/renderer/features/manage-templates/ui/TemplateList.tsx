@@ -1,44 +1,69 @@
 import { useState } from 'react';
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
-import type { TemplateSummary } from '@contracts/templates.contract';
+import { Star } from 'lucide-react';
+import type {
+  TemplateSession,
+  TemplateSummary,
+} from '@contracts/templates.contract';
 import { templateFileType } from '@renderer/domains/templates';
+import { cn } from '@renderer/shared/lib/cn';
 import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { SearchInput } from '@renderer/shared/ui/SearchInput';
-import { SelectInput } from '@renderer/shared/ui/SelectInput';
+import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
+import { ToggleGroup, ToggleGroupItem } from '@renderer/shared/ui/kit';
+import { useTemplateStar } from '../model/useTemplateStar';
+import { TemplateThumb } from './TemplateThumb';
 import styles from './TemplateWorkspace.module.scss';
 
 type TemplateListProps = {
+  session: TemplateSession;
   items: TemplateSummary[];
   onOpen: (id: string) => void;
   onRegister?: () => void;
 };
 const PAGE_SIZE = 20;
+const ALL = '__all__';
+const NONE = '__none__';
 
-/** 승인된 세션 행 배치로 이름과 파일명을 각각 한 번 표시합니다. */
+/** 분류 이름. 비어 있으면 ‘분류 없음’입니다. */
+function categoryOf(item: TemplateSummary): string {
+  return item.category.trim() || NONE;
+}
+
+/** 템플릿 갤러리: 첫 장 그림 카드, 별표 · 자주 씀 묶음, 분류 거르기(시안 TP-01). */
 export function TemplateList({
+  session,
   items,
   onOpen,
   onRegister,
 }: TemplateListProps): JSX.Element {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
-  const [format, setFormat] = useState('all');
+  const [category, setCategory] = useState(ALL);
   const [page, setPage] = useState(0);
+  const star = useTemplateStar(session);
   const keyword = search.trim().toLocaleLowerCase();
-  const formats = [
-    ...new Set(
-      items.map((item: TemplateSummary): string =>
-        templateFileType(item.filename),
-      ),
-    ),
-  ].sort();
+  const counts = new Map<string, number>();
+  for (const item of items)
+    counts.set(categoryOf(item), (counts.get(categoryOf(item)) ?? 0) + 1);
+  const categories = [...counts.keys()].sort((a: string, b: string): number =>
+    a === NONE ? 1 : b === NONE ? -1 : a.localeCompare(b, 'ko'),
+  );
   const matches = items.filter(
     (item: TemplateSummary): boolean =>
-      (format === 'all' || templateFileType(item.filename) === format) &&
+      (category === ALL || categoryOf(item) === category) &&
       (!keyword ||
-        `${item.name}\n${item.filename}`.toLocaleLowerCase().includes(keyword)),
+        `${item.name}\n${item.filename}\n${item.category}`
+          .toLocaleLowerCase()
+          .includes(keyword)),
   );
+  const starred = matches
+    .filter((item: TemplateSummary): boolean => item.starred)
+    .sort(
+      (a: TemplateSummary, b: TemplateSummary): number =>
+        b.usageCount - a.usageCount,
+    );
   const current = Math.min(
     page,
     Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1),
@@ -48,11 +73,73 @@ export function TemplateList({
     return (
       <div className={styles.state}>
         <Icon name="file-text" size={24} />
-        <h2>첫 템플릿을 등록해 보세요</h2>
-        <p>양식 파일과 지침을 함께 저장하세요.</p>
+        <h2>아직 템플릿이 없습니다</h2>
+        <p>
+          자주 쓰는 양식(Word · 엑셀 · PPT)을 올리면 AI 채팅에서 그 양식으로
+          답을 받습니다.
+        </p>
         {onRegister && <Button onClick={onRegister}>템플릿 등록</Button>}
       </div>
     );
+  const card = (item: TemplateSummary): JSX.Element => (
+    <li
+      key={item.id}
+      className="group relative grid list-none gap-2 rounded-lg border border-border bg-background p-2 hover:border-primary/40 hover:shadow-sm"
+    >
+      <button
+        type="button"
+        className={cn(styles.cardOpen, 'grid gap-2 text-left')}
+        onClick={(): void => onOpen(item.id)}
+      >
+        <span className="block bg-muted/40 p-3">
+          <TemplateThumb session={session} template={item} />
+        </span>
+        <span className="grid gap-0.5 px-1 pb-1">
+          <span className="truncate text-sm font-medium" title={item.name}>
+            {item.name}
+          </span>
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className={styles.kind}>
+              {templateFileType(item.filename)}
+            </span>
+            {[
+              item.category.trim(),
+              item.usageCount > 0 ? `${item.usageCount}번 쓰임` : '아직 안 씀',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        aria-label={
+          item.starred ? `${item.name} 별표 빼기` : `${item.name} 별표`
+        }
+        aria-pressed={item.starred}
+        disabled={star.pending.has(item.id)}
+        onClick={(): void => {
+          void star.toggle(item.id, !item.starred);
+        }}
+        className={cn(
+          styles.starButton,
+          'absolute right-4 top-4 grid size-7 place-items-center rounded-md',
+          !item.starred &&
+            'opacity-0 group-hover:opacity-100 focus-visible:opacity-100',
+        )}
+      >
+        <Star
+          aria-hidden="true"
+          className={cn(
+            'size-4',
+            item.starred
+              ? 'fill-warning text-warning'
+              : 'text-muted-foreground',
+          )}
+        />
+      </button>
+    </li>
+  );
   return (
     <>
       <section className={styles.finder} aria-label="템플릿 찾기">
@@ -68,7 +155,7 @@ export function TemplateList({
           >
             <SearchInput
               label="템플릿 검색"
-              placeholder="템플릿 이름이나 파일명으로 검색 (Enter)"
+              placeholder="템플릿 이름 · 파일명 · 분류로 찾기 (Enter)"
               maxLength={200}
               value={query}
               onChange={(event: ChangeEvent<HTMLInputElement>): void =>
@@ -76,65 +163,64 @@ export function TemplateList({
               }
             />
           </form>
-          <SelectInput
-            aria-label="템플릿 형식 필터"
-            value={format}
-            onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-              setFormat(event.target.value);
+        </div>
+        {categories.length > 1 && (
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            aria-label="분류 거르기"
+            className="flex-wrap self-start"
+            value={category}
+            onValueChange={(value: string): void => {
+              if (!value) return;
+              setCategory(value);
               setPage(0);
             }}
           >
-            <option value="all">전체 템플릿</option>
-            {formats.map((value: string): JSX.Element => (
-              <option key={value} value={value}>
-                {value}
-              </option>
+            <ToggleGroupItem value={ALL}>전체 {items.length}</ToggleGroupItem>
+            {categories.map((value: string): JSX.Element => (
+              <ToggleGroupItem key={value} value={value}>
+                {value === NONE ? '분류 없음' : value} {counts.get(value)}
+              </ToggleGroupItem>
             ))}
-          </SelectInput>
-        </div>
+          </ToggleGroup>
+        )}
       </section>
+      {star.error && <StatusNotice tone="error">{star.error}</StatusNotice>}
+      {starred.length > 0 && current === 0 && (
+        <section className="grid gap-2" aria-label="별표 · 자주 씀">
+          <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+            <Star aria-hidden="true" className="size-4" />
+            별표 · 자주 씀
+          </h2>
+          <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3 p-0">
+            {starred.map(card)}
+          </ul>
+        </section>
+      )}
       {visible.length > 0 ? (
-        <ul className={styles.list} aria-label="템플릿 목록">
-          {visible.map((item: TemplateSummary): JSX.Element => (
-            <li key={item.id}>
-              <div>
-                <h3>
-                  <span className={styles.kind}>
-                    {templateFileType(item.filename)}
-                  </span>
-                  <button
-                    type="button"
-                    className={styles.title}
-                    title={item.name}
-                    onClick={(): void => onOpen(item.id)}
-                  >
-                    {item.name}
-                  </button>
-                </h3>
-              </div>
-              <span className={styles.fileName}>{item.filename}</span>
-              <button
-                className={styles.textButton}
-                type="button"
-                aria-label={`${item.name} 열기`}
-                onClick={(): void => onOpen(item.id)}
-              >
-                열기 <Icon name="arrow-right" size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
+        <section className="grid gap-2" aria-label="모든 템플릿">
+          <h2 className="text-sm font-medium text-muted-foreground">
+            {category === ALL ? '모든 템플릿' : '고른 분류'} {matches.length}
+          </h2>
+          <ul
+            className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(200px,1fr))] gap-3 p-0"
+            aria-label="템플릿 목록"
+          >
+            {visible.map(card)}
+          </ul>
+        </section>
       ) : (
         <div className={styles.state}>
           <Icon name="search" size={24} />
           <h2>검색 결과가 없습니다</h2>
-          <p>검색어나 형식 필터를 바꿔 주세요.</p>
+          <p>검색어나 분류를 바꿔 주세요.</p>
           <Button
             variant="surface"
             onClick={(): void => {
               setQuery('');
               setSearch('');
-              setFormat('all');
+              setCategory(ALL);
               setPage(0);
             }}
           >
@@ -142,25 +228,27 @@ export function TemplateList({
           </Button>
         </div>
       )}
-      <nav className={styles.pagination} aria-label="템플릿 페이지">
-        <Button
-          variant="surface"
-          aria-label="이전 페이지"
-          disabled={current === 0}
-          onClick={(): void => setPage(current - 1)}
-        >
-          <Icon name="chevron-left" />
-        </Button>
-        <b aria-current="page">{current + 1}</b>
-        <Button
-          variant="surface"
-          aria-label="다음 페이지"
-          disabled={(current + 1) * PAGE_SIZE >= matches.length}
-          onClick={(): void => setPage(current + 1)}
-        >
-          <Icon name="chevron-right" />
-        </Button>
-      </nav>
+      {matches.length > PAGE_SIZE && (
+        <nav className={styles.pagination} aria-label="템플릿 페이지">
+          <Button
+            variant="surface"
+            aria-label="이전 페이지"
+            disabled={current === 0}
+            onClick={(): void => setPage(current - 1)}
+          >
+            <Icon name="chevron-left" />
+          </Button>
+          <b aria-current="page">{current + 1}</b>
+          <Button
+            variant="surface"
+            aria-label="다음 페이지"
+            disabled={(current + 1) * PAGE_SIZE >= matches.length}
+            onClick={(): void => setPage(current + 1)}
+          >
+            <Icon name="chevron-right" />
+          </Button>
+        </nav>
+      )}
     </>
   );
 }

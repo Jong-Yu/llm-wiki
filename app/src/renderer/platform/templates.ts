@@ -12,6 +12,9 @@ import {
   templateFileResultSchema,
   templatePreparedResultResultSchema,
   templateDownloadResultSchema,
+  templateStarRequestSchema,
+  templateStarResultSchema,
+  templateThumbnailResultSchema,
 } from '@contracts/templates.contract';
 import type {
   TemplatesBridge,
@@ -28,6 +31,9 @@ import type {
   TemplateFileResult,
   TemplatePreparedResultResult,
   TemplateDownloadResult,
+  TemplateStarRequest,
+  TemplateStarResult,
+  TemplateThumbnailResult,
 } from '@contracts/templates.contract';
 
 /** 템플릿은 허용된 bridge를 통해서만 읽고 파일 경로·바이트는 main이 관리합니다. */
@@ -86,5 +92,15 @@ export const templatesGateway: TemplatesBridge = {
       await bridge().downloadResult(
         templateDownloadResultRequestSchema.parse(request),
       ),
+    ),
+  star: async (request: TemplateStarRequest): Promise<TemplateStarResult> =>
+    templateStarResultSchema.parse(
+      await bridge().star(templateStarRequestSchema.parse(request)),
+    ),
+  thumbnail: async (
+    request: TemplateOriginalRequest,
+  ): Promise<TemplateThumbnailResult> =>
+    templateThumbnailResultSchema.parse(
+      await bridge().thumbnail(templateOriginalRequestSchema.parse(request)),
     ),
 };

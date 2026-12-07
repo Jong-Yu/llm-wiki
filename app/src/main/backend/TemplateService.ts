@@ -26,6 +26,9 @@ import type {
   TemplateDownloadResult,
   TemplateFile,
   TemplatePreparedResult,
+  TemplateStarRequest,
+  TemplateStarResult,
+  TemplateThumbnailResult,
 } from '@contracts/templates.contract';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import { apiFailure, matchesExpectedScope } from './readApi';
@@ -63,6 +66,15 @@ const metadataSchema = z.object({
   updated_at: z.string(),
   archived: z.boolean(),
   instructions: z.string().optional(),
+  category: z.string().optional(),
+  example_questions: z.array(z.string()).optional(),
+  thumbnail: z
+    .object({ sha256: z.string(), size_bytes: z.number() })
+    .nullable()
+    .optional(),
+  usage_count: z.number().optional(),
+  last_used_at: z.string().nullable().optional(),
+  starred: z.boolean().optional(),
 });
 type TemplateConnection = Pick<
   ConnectionService,
@@ -97,7 +109,7 @@ function changed(): ApiFailure {
     '작업 공간 또는 접근 권한이 바뀌었습니다. 현재 공간에서 다시 확인해 주세요.',
   );
 }
-/** 서버 필드 이름은 이 경계에서만 제품 표시 모델로 바꿉니다. */
+/** 서버 필드 이름은 이 경계에서만 제품 표시 모델로 바꿉니다. 옛 서버가 주지 않는 값은 뺍니다. */
 function metadata(value: unknown): Record<string, unknown> {
   const item = metadataSchema.parse(value);
   return {
@@ -105,8 +117,28 @@ function metadata(value: unknown): Record<string, unknown> {
     sizeBytes: item.size_bytes,
     createdAt: item.created_at,
     updatedAt: item.updated_at,
+    ...(item.example_questions !== undefined
+      ? { exampleQuestions: item.example_questions }
+      : {}),
+    ...(item.thumbnail !== undefined
+      ? {
+          thumbnail: item.thumbnail && {
+            sha256: item.thumbnail.sha256,
+            sizeBytes: item.thumbnail.size_bytes,
+          },
+        }
+      : {}),
+    ...(item.usage_count !== undefined ? { usageCount: item.usage_count } : {}),
+    ...(item.last_used_at !== undefined
+      ? { lastUsedAt: item.last_used_at }
+      : {}),
   };
 }
+/** 첫 장 그림 만들기. PC 앱은 LibreOffice로 만들고, 시험은 가짜를 넣습니다. */
+export type TemplateThumbnailMaker = (
+  filename: string,
+  bytes: Uint8Array,
+) => Promise<Uint8Array | null>;
 /** 로컬 파일 경로와 바이트를 main에 두고 인증된 템플릿 API에만 전달합니다. */
 export class TemplateService {
   #connection: TemplateConnection;
@@ -115,13 +147,21 @@ export class TemplateService {
   #requests = new Set<AbortController>();
   #choosing = false;
   #downloading = false;
+  #makeThumbnail: TemplateThumbnailMaker | null;
+  /** 같은 저장 요청을 다시 보낼 때 같은 그림을 보내도록 요청 번호별로 둡니다. */
+  #thumbnails = new Map<string, Uint8Array | null>();
 
-  constructor(connection: TemplateConnection) {
+  constructor(
+    connection: TemplateConnection,
+    makeThumbnail: TemplateThumbnailMaker | null = null,
+  ) {
     this.#connection = connection;
+    this.#makeThumbnail = makeThumbnail;
     connection.onScopeChanged((): void => {
       for (const request of this.#requests) request.abort();
       this.#selected.clear();
       this.#prepared.clear();
+      this.#thumbnails.clear();
     });
   }
 
@@ -491,11 +531,22 @@ export class TemplateService {
     form.set('profile', context.selection.profile);
     if (request.expectedRevision)
       form.set('expected_revision', request.expectedRevision);
+    if (request.category !== undefined) form.set('category', request.category);
+    if (request.exampleQuestions !== undefined)
+      form.set('example_questions', JSON.stringify(request.exampleQuestions));
     if (selected)
       form.set(
         'file',
         new Blob([Uint8Array.from(selected.bytes)]),
         selected.info.filename,
+      );
+    const thumbnail = await this.#thumbnailFor(request.requestId, selected);
+    if (!this.#connection.isAnalysisCurrent(context)) return changed();
+    if (thumbnail)
+      form.set(
+        'thumbnail',
+        new Blob([Uint8Array.from(thumbnail)], { type: 'image/png' }),
+        'thumbnail.png',
       );
     const result = this.#detail(
       await this.#json(
@@ -510,7 +561,83 @@ export class TemplateService {
       true,
     );
     if (result.ok && request.fileId) this.#selected.delete(request.fileId);
+    if (result.ok || result.error.code !== 'outcome_unknown')
+      this.#thumbnails.delete(request.requestId);
     return result;
+  }
+
+  /** 새 양식 파일의 첫 장 그림을 만듭니다. 만들지 못해도 저장은 그림 없이 진행합니다. */
+  async #thumbnailFor(
+    requestId: string,
+    selected: FileSelection | undefined,
+  ): Promise<Uint8Array | null> {
+    if (!selected || !this.#makeThumbnail) return null;
+    if (this.#thumbnails.has(requestId))
+      return this.#thumbnails.get(requestId) ?? null;
+    let thumbnail: Uint8Array | null = null;
+    try {
+      thumbnail = await this.#makeThumbnail(
+        selected.info.filename,
+        selected.bytes,
+      );
+    } catch {
+      thumbnail = null;
+    }
+    if (this.#thumbnails.size >= 8) {
+      const oldest = this.#thumbnails.keys().next().value;
+      if (oldest) this.#thumbnails.delete(oldest);
+    }
+    this.#thumbnails.set(requestId, thumbnail);
+    return thumbnail;
+  }
+
+  /** 별표는 사람마다 따로 남고 템플릿 판본은 바꾸지 않습니다. */
+  async star(request: TemplateStarRequest): Promise<TemplateStarResult> {
+    const context = await this.#context(request);
+    if ('ok' in context) return context;
+    const result = await this.#json(
+      context,
+      `/${request.templateId}/star`,
+      'POST',
+      { starred: request.starred, profile: context.selection.profile },
+      true,
+    );
+    if (!result.ok) return result;
+    const value = z
+      .object({ template_id: z.string(), starred: z.boolean() })
+      .safeParse(result.value);
+    if (!value.success || value.data.template_id !== request.templateId)
+      return apiFailure('invalid_response', '별표 결과를 확인할 수 없습니다.');
+    return { ok: true, data: { starred: value.data.starred } };
+  }
+
+  /** 판본에 저장된 첫 장 그림을 읽어 PNG인지 확인한 뒤 화면에 넘깁니다. 없으면 thumbnail_missing. */
+  async thumbnail(
+    request: TemplateOriginalRequest,
+  ): Promise<TemplateThumbnailResult> {
+    const context = await this.#context(request);
+    if ('ok' in context) return context;
+    const result = await this.#request(
+      context,
+      `/${request.templateId}/versions/${request.revision}/thumbnail`,
+    );
+    if (!result.ok)
+      return result.error.status === 404
+        ? apiFailure('thumbnail_missing', '첫 장 그림이 없습니다.')
+        : result;
+    const bytes = Buffer.from(result.bytes);
+    if (
+      result.headers.get('x-template-revision') !== request.revision ||
+      bytes.byteLength > 2 * 1024 * 1024 ||
+      !bytes
+        .subarray(0, 8)
+        .equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    )
+      return apiFailure('file_integrity', '첫 장 그림을 확인할 수 없습니다.');
+    return {
+      ok: true,
+      data: { dataUrl: `data:image/png;base64,${bytes.toString('base64')}` },
+    };
   }
 
   /** 보관은 선택 목록에서만 제외하며 과거 요청의 판본은 남깁니다. */

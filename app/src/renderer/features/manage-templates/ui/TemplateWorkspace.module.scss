@@ -323,3 +323,35 @@
   color: var(--wiki-color-text-secondary);
   font-size: 12px;
 }
+// 갤러리 카드: 카드 전체가 여는 단추이고 별표 단추는 그 위에 따로 놓습니다.
+.cardOpen,
+.starButton {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.cardOpen {
+  min-width: 0;
+}
+.starButton {
+  background: var(--wiki-color-surface-panel);
+  &:disabled {
+    cursor: progress;
+  }
+}
+.exampleInput {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  min-height: var(--wiki-component-control-height-small);
+  padding: var(--wiki-space-5) var(--wiki-space-8);
+  border: 1px solid var(--wiki-color-border-control);
+  border-radius: var(--wiki-radius-6);
+  background: var(--wiki-color-surface-panel);
+  color: var(--wiki-color-text-primary);
+  font: inherit;
+}

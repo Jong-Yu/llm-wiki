@@ -76,6 +76,7 @@ import type {
 } from '@contracts/analysis.contract';
 import { ArtifactService } from '@main/backend/ArtifactService';
 import { TemplateService } from '@main/backend/TemplateService';
+import { TemplateThumbnailService } from '@main/backend/TemplateThumbnailService';
 import { registerTemplateHandlers } from './registerTemplateHandlers';
 import {
   ARTIFACTS_CHANNELS,
@@ -212,11 +213,18 @@ export async function registerConnectionHandlers(
     ),
   );
   const workspace = new WorkspaceApiService(service);
+  const templateThumbnails = new TemplateThumbnailService({
+    workRoot: join(app.getPath('userData'), 'template-thumbnails'),
+  });
   const artifacts = new ArtifactService(service);
   registerTemplateHandlers(
     getWindow,
     rendererLocation,
-    new TemplateService(service),
+    new TemplateService(
+      service,
+      (filename: string, bytes: Uint8Array): Promise<Uint8Array | null> =>
+        templateThumbnails.make(filename, bytes),
+    ),
   );
   const taskRecovery = new RecoveryService(
     service,

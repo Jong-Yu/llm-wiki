@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
+import { MessageSquare, Star } from 'lucide-react';
 import type {
   TemplateDetail,
   TemplateSession,
+  TemplateSummary,
 } from '@contracts/templates.contract';
 import {
   useTemplateCatalogQuery,
@@ -26,7 +28,10 @@ import { MetadataPopover } from '@renderer/shared/ui/MetadataPopover';
 import { PropertyItem } from '@renderer/shared/ui/PropertyItem';
 import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { SkeletonList, SkeletonText } from '@renderer/shared/ui/Skeleton';
+import { cn } from '@renderer/shared/lib/cn';
 import { TemplateList } from './TemplateList';
+import { TemplateThumb } from './TemplateThumb';
+import { useTemplateStar } from '../model/useTemplateStar';
 import { TemplateEditor } from './TemplateEditor';
 import { templateBlanks } from '../model/templateBlanks';
 import type { TemplateBlank } from '../model/templateBlanks';
@@ -41,7 +46,8 @@ type TemplateWorkspaceProps = {
   canWrite: boolean;
   location: TemplateLocation;
   onNavigate: (location: TemplateLocation) => void;
-  onUse: (templateId: string) => void;
+  /** AI 채팅으로 갑니다. 예시 질문을 눌렀으면 그 질문을 입력창에 넣습니다. */
+  onUse: (templateId: string, question?: string) => void;
 };
 
 /** 범위별 실제 목록·상세를 연결하고 자료가 없거나 읽지 못한 상태를 구별합니다. */
@@ -126,6 +132,7 @@ export function TemplateWorkspace({
                 </StatusNotice>
               )}
               <TemplateList
+                session={session}
                 items={catalog.data.items}
                 onOpen={open}
                 onRegister={canWrite ? register : undefined}
@@ -197,9 +204,12 @@ export function TemplateWorkspace({
     <TemplateReader
       session={session}
       detail={detail.data}
+      summary={catalog.data?.items.find(
+        (item: TemplateSummary): boolean => item.id === template.id,
+      )}
       canWrite={canWrite}
       onEdit={(): void => onNavigate({ templateId: template.id, mode: 'edit' })}
-      onUse={(): void => onUse(template.id)}
+      onUse={(question?: string): void => onUse(template.id, question)}
       onArchived={list}
     />
   );
@@ -208,9 +218,11 @@ export function TemplateWorkspace({
 type TemplateReaderProps = {
   session: TemplateSession;
   detail: TemplateDetail;
+  /** 목록에서 온 쓰인 횟수·별표(목록에 없으면 표시하지 않음)입니다. */
+  summary: TemplateSummary | undefined;
   canWrite: boolean;
   onEdit: () => void;
-  onUse: () => void;
+  onUse: (question?: string) => void;
   onArchived: () => void;
 };
 
@@ -218,6 +230,7 @@ type TemplateReaderProps = {
 function TemplateReader({
   session,
   detail,
+  summary,
   canWrite,
   onEdit,
   onUse,
@@ -232,6 +245,7 @@ function TemplateReader({
   const alive = useRef(true);
   const lock = useRef(false);
   const archiveRequest = useRef<string | null>(null);
+  const star = useTemplateStar(session);
   useEffect((): (() => void) => {
     alive.current = true;
     return (): void => {
@@ -300,14 +314,53 @@ function TemplateReader({
           </Button>
         )}
         <Button
-          onClick={onUse}
+          onClick={(): void => onUse()}
           disabled={template.archived || !generation.supported || busy}
         >
           AI 채팅에서 사용
         </Button>
       </HeaderActions>
-      {error && <StatusNotice tone="error">{error}</StatusNotice>}
+      {(error || star.error) && (
+        <StatusNotice tone="error">{error || star.error}</StatusNotice>
+      )}
       {notice && <p role="status">{notice}</p>}
+      <div className="flex items-center gap-3">
+        <p className="text-sm text-muted-foreground">
+          {[
+            templateFileType(template.filename),
+            template.category.trim(),
+            summary
+              ? summary.usageCount > 0
+                ? `${summary.usageCount}번 쓰임`
+                : '아직 안 씀'
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </p>
+        {summary && !template.archived && (
+          <button
+            type="button"
+            className={styles.starButton}
+            aria-pressed={summary.starred}
+            aria-label={summary.starred ? '별표 빼기' : '별표'}
+            disabled={star.pending.has(template.id)}
+            onClick={(): void => {
+              void star.toggle(template.id, !summary.starred);
+            }}
+          >
+            <Star
+              aria-hidden="true"
+              className={cn(
+                'size-5',
+                summary.starred
+                  ? 'fill-warning text-warning'
+                  : 'text-muted-foreground',
+              )}
+            />
+          </button>
+        )}
+      </div>
       {template.archived && (
         <StatusNotice tone="info">
           보관된 템플릿입니다. 이전 요청의 파일과 지침은 유지됩니다.
@@ -401,45 +454,84 @@ function TemplateReader({
           새 요청의 목록에서 제외됩니다. 이전 요청의 파일과 지침은 유지됩니다.
         </StatusNotice>
       )}
-      <article className={styles.documentBody} aria-label="지침">
-        <h2>{template.instructions.trim() ? '지침' : '지침이 없습니다'}</h2>
-        <p className={styles.preservedText}>
-          {template.instructions.trim()
-            ? template.instructions
-            : '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
-        </p>
-      </article>
-      {blanks.length > 0 && (
-        <section className={styles.blanks} aria-label="양식 빈칸">
-          <h2>
-            빈칸 {blanks.length}
-            <small>Word 양식의 [ ] 자리</small>
-          </h2>
-          <ul>
-            {blanks.map((blank: TemplateBlank): JSX.Element => (
-              <li
-                key={blank.name}
-                data-explained={blank.explained ? 'true' : 'false'}
-              >
-                <code>[{blank.name}]</code>
-                <span>
-                  {blank.explained
-                    ? '지침에 채우는 법이 있습니다'
-                    : '채우는 법이 지침에 없습니다'}
-                </span>
-              </li>
-            ))}
-          </ul>
-          {blanks.some((blank: TemplateBlank): boolean => !blank.explained) &&
-            canWrite &&
-            !template.archived && (
-              <p className={styles.blankHint}>
-                편집에서 지침에 빈칸 이름과 채우는 법을 적으면 AI가 그 기준으로
-                채웁니다.
-              </p>
-            )}
-        </section>
-      )}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="grid content-start gap-2 rounded-xl bg-muted/50 p-6">
+          <TemplateThumb session={session} template={template} large />
+          <p className="text-center text-xs text-muted-foreground">
+            {template.filename} · 첫 장 ·{' '}
+            {(template.sizeBytes / 1024).toLocaleString('ko-KR', {
+              maximumFractionDigits: 1,
+            })}{' '}
+            KB
+          </p>
+        </div>
+        <aside className="grid content-start gap-4">
+          <article className={styles.documentBody} aria-label="지침">
+            <h2>{template.instructions.trim() ? '지침' : '지침이 없습니다'}</h2>
+            <p className={styles.preservedText}>
+              {template.instructions.trim()
+                ? template.instructions
+                : '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
+            </p>
+          </article>
+          {blanks.length > 0 && (
+            <section className={styles.blanks} aria-label="양식 빈칸">
+              <h2>
+                빈칸 {blanks.length}
+                <small>Word 양식의 [ ] 자리</small>
+              </h2>
+              <ul>
+                {blanks.map((blank: TemplateBlank): JSX.Element => (
+                  <li
+                    key={blank.name}
+                    data-explained={blank.explained ? 'true' : 'false'}
+                  >
+                    <code>[{blank.name}]</code>
+                    <span>
+                      {blank.explained
+                        ? '지침에 채우는 법이 있습니다'
+                        : '채우는 법이 지침에 없습니다'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              {blanks.some(
+                (blank: TemplateBlank): boolean => !blank.explained,
+              ) &&
+                canWrite &&
+                !template.archived && (
+                  <p className={styles.blankHint}>
+                    편집에서 지침에 빈칸 이름과 채우는 법을 적으면 AI가 그
+                    기준으로 채웁니다.
+                  </p>
+                )}
+            </section>
+          )}
+          {template.exampleQuestions.length > 0 && (
+            <section className="grid gap-1" aria-label="이렇게 물어보세요">
+              <h2 className="text-xs text-muted-foreground">
+                이렇게 물어보세요
+              </h2>
+              {template.exampleQuestions.map(
+                (question: string): JSX.Element => (
+                  <Button
+                    key={question}
+                    variant="surface"
+                    className="justify-start text-left"
+                    disabled={
+                      template.archived || !generation.supported || busy
+                    }
+                    onClick={(): void => onUse(question)}
+                  >
+                    <MessageSquare aria-hidden="true" className="size-4" />
+                    {question}
+                  </Button>
+                ),
+              )}
+            </section>
+          )}
+        </aside>
+      </div>
     </section>
   );
 }

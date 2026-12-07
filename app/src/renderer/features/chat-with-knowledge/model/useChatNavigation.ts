@@ -14,6 +14,7 @@ type ChatNavigationOptions = {
     | 'selectChat'
     | 'newChat'
     | 'setTemplate'
+    | 'setDraft'
   >;
   location: ChatLocation;
   active: boolean;
@@ -47,6 +48,7 @@ export function useChatNavigation({
     location.document,
     location.questionRunId,
     location.templateId,
+    location.question,
   ]);
   const applyLocation = useEffectEvent(
     async (serial: number): Promise<void> => {
@@ -74,8 +76,12 @@ export function useChatNavigation({
         target &&
         location.templateId &&
         /^[a-f0-9]{32}$/.test(location.templateId)
-      )
+      ) {
         model.setTemplate(`tpl-${location.templateId}`);
+        // 예시 질문은 입력창이 비어 있을 때만 넣고, 보내기는 사람이 합니다.
+        if (location.question && !target.draft.trim())
+          model.setDraft(location.question);
+      }
       setNavigationError(
         target
           ? ''

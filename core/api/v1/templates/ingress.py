@@ -1,6 +1,7 @@
 """모든 템플릿 형식의 바이트를 보존하며 multipart 경계·필드·용량을 검사한다."""
 
 from contextlib import asynccontextmanager
+import json
 from pydantic import ValidationError
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException
@@ -22,7 +23,7 @@ async def template_input(request, *, updating=False):
         raise TemplateError("unsupported_media_type", "템플릿은 multipart/form-data로 업로드해 주세요.", 415)
     parser = SourceMultipartParser(request.headers, bounded_stream(request, maximum=24 * 1024 * 1024,
         error=TemplateError("request_too_large", "템플릿 요청은 24 MiB 이하여야 합니다.", 413)),
-        max_files=1, max_fields=6, max_part_size=64 * 1024)
+        max_files=2, max_fields=8, max_part_size=64 * 1024)
     try:
         form = await parser.parse()
         if not parser.ended:
@@ -32,7 +33,10 @@ async def template_input(request, *, updating=False):
             raise error
         values = dict(items)
         upload = values.pop("file", None)
+        thumbnail = values.pop("thumbnail", None)
         if upload is not None and not isinstance(upload, UploadFile):
+            raise error
+        if thumbnail is not None and not isinstance(thumbnail, UploadFile):
             raise error
         if not updating and upload is None:
             raise error
@@ -44,7 +48,17 @@ async def template_input(request, *, updating=False):
         except ValidationError:
             raise error from None
         filename = validate_filename(upload.filename or "") if upload is not None else None
-        yield metadata, upload.file if upload is not None else None, filename
+        examples = None
+        if metadata.example_questions is not None:
+            try:
+                examples = json.loads(metadata.example_questions)
+            except ValueError:
+                raise error from None
+            if type(examples) is not list or any(type(item) is not str for item in examples):
+                raise error
+        extras = {"category": metadata.category, "example_questions": examples,
+                  "thumbnail": thumbnail.file if thumbnail is not None else None}
+        yield metadata, upload.file if upload is not None else None, filename, extras
     except MultiPartException:
         raise TemplateError("invalid_template", "템플릿 업로드가 불완전하거나 필드 한도를 넘었습니다.") from None
     except ClientDisconnect:

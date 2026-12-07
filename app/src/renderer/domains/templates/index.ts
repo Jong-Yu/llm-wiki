@@ -1,6 +1,7 @@
 export {
   useTemplateCatalogQuery,
   useTemplateQuery,
+  useTemplateThumbnailQuery,
   templateFileType,
 } from './templates.queries';
 export type {

@@ -10,6 +10,8 @@ export const TEMPLATES_CHANNELS = {
   downloadOriginal: 'templates:download-original',
   prepareResult: 'templates:prepare-result',
   downloadResult: 'templates:download-result',
+  star: 'templates:star',
+  thumbnail: 'templates:thumbnail',
 } as const;
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
@@ -55,6 +57,12 @@ const templateSaveInputSchema = z.strictObject({
   name: z.string().trim().min(1).max(200),
   instructions: z.string().max(12000),
   fileId: id.optional(),
+  // 갤러리용 분류·예시 질문. 빼면 서버가 이전 값을 그대로 둡니다.
+  category: z.string().trim().max(40).optional(),
+  exampleQuestions: z
+    .array(z.string().trim().min(1).max(200))
+    .max(8)
+    .optional(),
 });
 export const templateSaveRequestSchema = templateSaveInputSchema.refine(
   (value: z.infer<typeof templateSaveInputSchema>): boolean =>
@@ -67,6 +75,11 @@ export const templateArchiveRequestSchema = z.strictObject({
   templateId: id,
   expectedRevision: revision,
   requestId: id,
+});
+export const templateStarRequestSchema = z.strictObject({
+  ...scope,
+  templateId: id,
+  starred: z.boolean(),
 });
 export const templateOriginalRequestSchema = z.strictObject({
   ...scope,
@@ -95,10 +108,23 @@ export const templateMetadataSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   archived: z.boolean(),
+  // 옛 서버는 아래 값을 주지 않으므로 빈 값으로 봅니다.
+  category: z.string().max(40).default(''),
+  exampleQuestions: z.array(z.string().max(200)).max(8).default([]),
+  thumbnail: z
+    .object({ sha256: revision, sizeBytes: z.number().int().min(1) })
+    .nullable()
+    .default(null),
 });
-export const templateSummarySchema = templateMetadataSchema.omit({
-  instructions: true,
-});
+export const templateSummarySchema = templateMetadataSchema
+  .omit({
+    instructions: true,
+  })
+  .extend({
+    usageCount: z.number().int().min(0).default(0),
+    lastUsedAt: z.string().nullable().default(null),
+    starred: z.boolean().default(false),
+  });
 export const templateGenerationSchema = z.object({
   supported: z.boolean(),
   format: z.string().nullable(),
@@ -160,6 +186,22 @@ export const templatePreparedResultResultSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), data: templatePreparedResultSchema }),
   failure,
 ]);
+export const templateStarResultSchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), data: z.object({ starred: z.boolean() }) }),
+  failure,
+]);
+export const templateThumbnailResultSchema = z.discriminatedUnion('ok', [
+  z.object({
+    ok: z.literal(true),
+    data: z.object({
+      dataUrl: z
+        .string()
+        .startsWith('data:image/png;base64,')
+        .max(3 * 1024 * 1024),
+    }),
+  }),
+  failure,
+]);
 export const templateDownloadResultSchema = z.discriminatedUnion('ok', [
   z.object({
     ok: z.literal(true),
@@ -175,6 +217,11 @@ export type TemplateReadRequest = z.infer<typeof templateReadRequestSchema>;
 export type TemplateSaveRequest = z.infer<typeof templateSaveRequestSchema>;
 export type TemplateArchiveRequest = z.infer<
   typeof templateArchiveRequestSchema
+>;
+export type TemplateStarRequest = z.infer<typeof templateStarRequestSchema>;
+export type TemplateStarResult = z.infer<typeof templateStarResultSchema>;
+export type TemplateThumbnailResult = z.infer<
+  typeof templateThumbnailResultSchema
 >;
 export type TemplateOriginalRequest = z.infer<
   typeof templateOriginalRequestSchema
@@ -219,4 +266,10 @@ export type TemplatesBridge = {
   downloadResult: (
     request: TemplateDownloadResultRequest,
   ) => Promise<TemplateDownloadResult>;
+  /** 이 사람만의 별표를 켜거나 끕니다. */
+  star: (request: TemplateStarRequest) => Promise<TemplateStarResult>;
+  /** 판본의 첫 장 그림(PC 앱이 만들어 올린 PNG)을 읽습니다. */
+  thumbnail: (
+    request: TemplateOriginalRequest,
+  ) => Promise<TemplateThumbnailResult>;
 };

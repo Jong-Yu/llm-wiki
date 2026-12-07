@@ -360,8 +360,83 @@ async function run(): Promise<void> {
     resultId: prepared.data.resultId,
   });
   assert(!expired.ok && expired.error.code === 'result_expired');
+  // 갤러리: 분류·예시 질문·첫 장 그림·별표·쓰인 횟수(A7).
+  const png = Uint8Array.from([
+    137, 80, 78, 71, 13, 10, 26, 10, ...new Array<number>(24).fill(0),
+  ]);
+  let made = 0;
+  const gallery = new TemplateService(
+    connection,
+    async (): Promise<Uint8Array> => {
+      made += 1;
+      return png;
+    },
+  );
+  const picked = await gallery.selectBytes(request, '보고서.txt', original);
+  assert(picked.ok);
+  const galleryRequest = randomUUID().replaceAll('-', '');
+  const withPicture = await gallery.save({
+    ...request,
+    requestId: galleryRequest,
+    name: '주간 보고',
+    instructions: '',
+    fileId: picked.data.fileId,
+    category: '보고서',
+    exampleQuestions: ['지난주 회의록으로 주간 보고 만들어 줘'],
+  });
+  assert(withPicture.ok, JSON.stringify(withPicture));
+  const saved = withPicture.data.template;
+  assert.equal(saved.category, '보고서');
+  assert.deepEqual(saved.exampleQuestions, [
+    '지난주 회의록으로 주간 보고 만들어 줘',
+  ]);
+  assert.equal(saved.thumbnail?.sizeBytes, png.byteLength);
+  assert.equal(made, 1);
+  const picture = await gallery.thumbnail({
+    ...request,
+    templateId: saved.id,
+    revision: saved.revision,
+  });
+  assert(
+    picture.ok &&
+      picture.data.dataUrl ===
+        `data:image/png;base64,${Buffer.from(png).toString('base64')}`,
+  );
+  const renamed = await gallery.save({
+    ...request,
+    templateId: saved.id,
+    expectedRevision: saved.revision,
+    requestId: randomUUID().replaceAll('-', ''),
+    name: '주간 보고 양식',
+    instructions: '',
+  });
+  assert(renamed.ok);
+  assert.equal(made, 1, 'no new picture without a new file');
+  assert.equal(renamed.data.template.category, '보고서');
+  const missing = await gallery.thumbnail({
+    ...request,
+    templateId: first.id,
+    revision: first.revision,
+  });
+  assert(!missing.ok && missing.error.code === 'thumbnail_missing');
+  const starred = await gallery.star({
+    ...request,
+    templateId: saved.id,
+    starred: true,
+  });
+  assert(starred.ok && starred.data.starred);
+  const galleryList = await gallery.list(request);
+  assert(galleryList.ok);
+  const item = galleryList.data.items.find(
+    (value): boolean => value.id === saved.id,
+  );
+  assert(item?.starred === true && item.usageCount === 0);
+  assert.equal(item.thumbnail?.sizeBytes, png.byteLength);
   process.stdout.write(
     'TemplateService: real HTTP registration/version/CAS/archive/render/download, response-loss idempotency, file preservation, scope and integrity checks passed.\n',
+  );
+  process.stdout.write(
+    'TemplateService gallery: category, example questions, first-page picture, star and usage fields passed.\n',
   );
 }
 

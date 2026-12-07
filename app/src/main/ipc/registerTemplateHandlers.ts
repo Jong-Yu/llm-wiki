@@ -10,6 +10,7 @@ import {
   templateOriginalRequestSchema,
   templatePrepareResultRequestSchema,
   templateDownloadResultRequestSchema,
+  templateStarRequestSchema,
 } from '@contracts/templates.contract';
 import type { TemplateService } from '@main/backend/TemplateService';
 import { isAppSender } from './isAppSender';
@@ -69,6 +70,16 @@ export function registerTemplateHandlers(
           templateDownloadResultRequestSchema.parse(value),
           getWindow() ?? undefined,
         ),
+    ],
+    [
+      TEMPLATES_CHANNELS.star,
+      (value: unknown): Promise<unknown> =>
+        service.star(templateStarRequestSchema.parse(value)),
+    ],
+    [
+      TEMPLATES_CHANNELS.thumbnail,
+      (value: unknown): Promise<unknown> =>
+        service.thumbnail(templateOriginalRequestSchema.parse(value)),
     ],
   ]);
   for (const [channel, operation] of operations) {
