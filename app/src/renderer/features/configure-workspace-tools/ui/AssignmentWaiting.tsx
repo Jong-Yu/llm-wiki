@@ -1,0 +1,110 @@
+import { useEffect, useEffectEvent } from 'react';
+import type { JSX } from 'react';
+import { Link } from 'react-router';
+import { CircleAlertIcon, LogOutIcon, RefreshCwIcon } from 'lucide-react';
+import type { RememberedAccount } from '@contracts/connection.contract';
+import { Button } from '@renderer/shared/ui/kit';
+
+/** 배정 여부를 스스로 다시 확인하는 간격입니다. */
+export const ASSIGNMENT_CHECK_INTERVAL_MS = 60_000;
+
+type AssignmentWaitingProps = {
+  account: RememberedAccount | undefined;
+  checking: boolean;
+  failed: boolean;
+  loggingOut: boolean;
+  onCheck: () => void;
+  onLogout: () => void;
+};
+
+/**
+ * 작업 공간 배정 대기(시안 WT). 1분마다 배정 여부를 읽기로만 다시 확인하고,
+ * 배정되면 로그인 관문이 바로 업무 화면을 엽니다.
+ */
+export function AssignmentWaiting({
+  account,
+  checking,
+  failed,
+  loggingOut,
+  onCheck,
+  onLogout,
+}: AssignmentWaitingProps): JSX.Element {
+  const check = useEffectEvent((): void => {
+    if (!checking && !loggingOut) onCheck();
+  });
+  useEffect((): (() => void) => {
+    const timer = window.setInterval(check, ASSIGNMENT_CHECK_INTERVAL_MS);
+    return (): void => window.clearInterval(timer);
+  }, []);
+  return (
+    <section aria-labelledby="assignment-title" className="grid gap-4">
+      <div className="grid gap-1">
+        <h2 id="assignment-title" className="m-0 text-lg font-semibold">
+          작업 공간 배정을 기다리고 있습니다
+        </h2>
+        <p className="m-0 text-sm text-muted-foreground">
+          로그인했습니다. 관리자가 작업 공간을 배정하면 이 화면이 바로 문서
+          목록으로 바뀝니다.
+        </p>
+      </div>
+      <dl className="m-0 grid gap-2 rounded-lg border border-border p-3 text-sm">
+        {account ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <dt className="w-16 shrink-0 text-muted-foreground">내 계정</dt>
+            <dd className="m-0 min-w-0 truncate">
+              {account.name} ·{' '}
+              {account.serverUrl
+                .replace(/\/api\/v1\/?$/, '')
+                .replace(/^https?:\/\//, '')}
+            </dd>
+          </div>
+        ) : null}
+        <div className="flex min-w-0 items-center gap-2">
+          <dt className="w-16 shrink-0 text-muted-foreground">확인</dt>
+          <dd className="m-0 min-w-0" role="status">
+            {checking ? (
+              <span className="flex items-center gap-1 text-muted-foreground">
+                <RefreshCwIcon className="size-3.5 animate-spin" />
+                배정 확인 중…
+              </span>
+            ) : failed ? (
+              <span className="flex items-center gap-1 text-destructive">
+                <CircleAlertIcon className="size-3.5" />
+                배정 여부를 확인하지 못했습니다
+              </span>
+            ) : (
+              <span className="flex items-center gap-1 text-muted-foreground">
+                <RefreshCwIcon className="size-3.5" />
+                1분마다 자동으로 확인 중
+              </span>
+            )}
+          </dd>
+        </div>
+      </dl>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="link" size="sm" className="px-0" asChild>
+          <Link to="/guide">사용자 가이드</Link>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="ml-auto"
+          disabled={loggingOut}
+          onClick={onLogout}
+        >
+          <LogOutIcon />
+          로그아웃
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={checking || loggingOut}
+          onClick={onCheck}
+        >
+          <RefreshCwIcon />
+          지금 확인
+        </Button>
+      </div>
+    </section>
+  );
+}

@@ -9,6 +9,7 @@ import type {
 } from '@contracts/connection.contract';
 import '@renderer/shared/theme/tokens.css';
 import '@renderer/shared/theme/controls.scss';
+import '@renderer/shared/theme/ui.css';
 let snapshot: ConnectionSnapshot = { status: 'disconnected' };
 let mode = 'waiting';
 let mounts = 0;

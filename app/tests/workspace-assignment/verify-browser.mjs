@@ -18,11 +18,14 @@ page.on('request', (r) => {
 });
 const refresh = () =>
   page.getByRole('button', {
-    name: '워크스페이스 배정 다시 확인',
+    name: '지금 확인',
     exact: true,
   });
 const waiting = () =>
-  page.getByRole('heading', { name: '워크스페이스 배정 대기', exact: true });
+  page.getByRole('heading', {
+    name: '작업 공간 배정을 기다리고 있습니다',
+    exact: true,
+  });
 const shot = async (name) =>
   page.screenshot({
     path: fileURLToPath(new URL(`${name}.png`, out)),
@@ -41,21 +44,16 @@ try {
   );
   await shot('waiting-1280');
   await refresh().focus();
-  await expect(page.getByRole('tooltip')).toHaveText('배정 다시 확인');
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('tooltip')).toHaveCount(0);
   await page.keyboard.press('Enter');
   await expect(refresh()).toBeEnabled();
   assert.equal(
     (await page.evaluate(() => window.assignmentTest.counts())).refreshes,
     1,
   );
-  await page.keyboard.press('Tab');
   await expect(
     page.getByRole('button', { name: '로그아웃', exact: true }),
-  ).toBeFocused();
-  await expect(page.getByRole('tooltip')).toHaveText('로그아웃');
-  await page.keyboard.press('Escape');
+  ).toBeVisible();
+  await expect(page.getByText('1분마다 자동으로 확인 중')).toBeVisible();
   await page.setViewportSize({ width: 320, height: 736 });
   assert.equal(
     await page.evaluate(
@@ -73,8 +71,24 @@ try {
     0,
   );
   checks.push(
-    '기존 로그인 레이아웃·320px·아이콘 focus/tooltip/Escape/Enter/Tab, 대기와 공개 가이드에서 업무 child 0회 mount',
+    '배정 대기 안내·320px·지금 확인 Enter, 대기와 공개 가이드에서 업무 child 0회 mount',
   );
+
+  // 1분마다 스스로 다시 확인합니다(시간을 앞당겨 확인).
+  await page.clock.install();
+  await page.goto('file:///private/tmp/wiki-assignment-current.html');
+  await page.evaluate(() => window.assignmentTest.waiting());
+  await expect(waiting()).toBeVisible();
+  const before = (await page.evaluate(() => window.assignmentTest.counts()))
+    .refreshes;
+  await page.clock.runFor(61_000);
+  await expect
+    .poll(
+      async () =>
+        (await page.evaluate(() => window.assignmentTest.counts())).refreshes,
+    )
+    .toBe(before + 1);
+  checks.push('배정 대기 중 1분마다 자동 재확인');
 
   await page.goto('file:///private/tmp/wiki-assignment-current.html');
   await page.evaluate(() => window.assignmentTest.waiting());
@@ -83,6 +97,9 @@ try {
   await refresh().click();
   await expect(
     page.getByText('서버에 연결하지 못했습니다', { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText('배정 여부를 확인하지 못했습니다', { exact: true }),
   ).toBeVisible();
   await expect(waiting()).toBeVisible();
   assert.equal(

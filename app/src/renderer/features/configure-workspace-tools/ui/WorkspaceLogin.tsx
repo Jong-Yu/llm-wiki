@@ -1,9 +1,7 @@
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
-import { useId, useState } from 'react';
-import type { JSX, KeyboardEvent, ReactNode } from 'react';
+import { useState } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { Link } from 'react-router';
-import { Button } from '@renderer/shared/ui/Button';
-import { Icon } from '@renderer/shared/ui/Icon';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { useWorkspaceTools } from '../model/useWorkspaceTools';
@@ -11,6 +9,7 @@ import type { RememberedAccount } from '@contracts/connection.contract';
 import { ArrowLeftIcon } from 'lucide-react';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { RecentAccounts } from './RecentAccounts';
+import { AssignmentWaiting } from './AssignmentWaiting';
 import { ServerAccessForm } from './ServerAccessForm';
 import styles from './WorkspaceTools.module.scss';
 
@@ -22,10 +21,6 @@ export function WorkspaceLogin({
   publicContent,
 }: WorkspaceLoginProps): JSX.Element {
   const tools = useWorkspaceTools(false);
-  const tooltipId = useId();
-  const [tooltipOpen, setTooltipOpen] = useState<'refresh' | 'logout' | null>(
-    null,
-  );
   // 최근 계정이 있으면 계정 고르기를 먼저 보이고, ‘다른 계정으로 로그인’을 누르면 입력 화면으로 갑니다.
   const [other, setOther] = useState(false);
   const [tried, setTried] = useState<RememberedAccount | null>(null);
@@ -75,101 +70,18 @@ export function WorkspaceLogin({
           </StatusNotice>
         )}
         {waiting ? (
-          <section
-            className={styles.assignmentWaiting}
-            aria-labelledby="assignment-title"
-          >
-            <h2 id="assignment-title">워크스페이스 배정 대기</h2>
-            <p>
-              로그인했습니다. 관리자가 워크스페이스를 배정하면 사용할 수
-              있습니다.
-            </p>
-            <div className={styles.assignmentActions}>
-              <span
-                className={styles.assignmentRefresh}
-                onMouseEnter={(): void => setTooltipOpen('refresh')}
-                onMouseLeave={(): void => setTooltipOpen(null)}
-              >
-                <Button
-                  variant="surface"
-                  size="small"
-                  aria-label="워크스페이스 배정 다시 확인"
-                  aria-describedby={
-                    tooltipOpen === 'refresh' ? tooltipId : undefined
-                  }
-                  disabled={tools.connectionPending !== null}
-                  onFocus={(): void => setTooltipOpen('refresh')}
-                  onBlur={(): void => setTooltipOpen(null)}
-                  onKeyDown={(
-                    event: KeyboardEvent<HTMLButtonElement>,
-                  ): void => {
-                    if (event.key === 'Escape') {
-                      setTooltipOpen(null);
-                      event.preventDefault();
-                    }
-                  }}
-                  onClick={(): void => {
-                    setTooltipOpen(null);
-                    void tools.refresh();
-                  }}
-                >
-                  <Icon name="refresh-cw" />
-                </Button>
-                {tooltipOpen === 'refresh' && (
-                  <span
-                    id={tooltipId}
-                    role="tooltip"
-                    className={styles.assignmentTooltip}
-                  >
-                    배정 다시 확인
-                  </span>
-                )}
-              </span>
-              <span
-                className={styles.assignmentRefresh}
-                onMouseEnter={(): void => setTooltipOpen('logout')}
-                onMouseLeave={(): void => setTooltipOpen(null)}
-              >
-                <Button
-                  variant="surface"
-                  size="small"
-                  aria-label="로그아웃"
-                  aria-describedby={
-                    tooltipOpen === 'logout' ? `${tooltipId}-logout` : undefined
-                  }
-                  disabled={tools.connectionPending === 'disconnect'}
-                  onFocus={(): void => setTooltipOpen('logout')}
-                  onBlur={(): void => setTooltipOpen(null)}
-                  onKeyDown={(
-                    event: KeyboardEvent<HTMLButtonElement>,
-                  ): void => {
-                    if (event.key === 'Escape') {
-                      setTooltipOpen(null);
-                      event.preventDefault();
-                    }
-                  }}
-                  onClick={(): void => {
-                    setTooltipOpen(null);
-                    void tools.disconnect();
-                  }}
-                >
-                  <Icon name="log-out" />
-                </Button>
-                {tooltipOpen === 'logout' && (
-                  <span
-                    id={`${tooltipId}-logout`}
-                    role="tooltip"
-                    className={styles.assignmentTooltip}
-                  >
-                    로그아웃
-                  </span>
-                )}
-              </span>
-              {tools.connectionPending === 'refresh' && (
-                <span role="status">배정 확인 중…</span>
-              )}
-            </div>
-          </section>
+          <AssignmentWaiting
+            account={account}
+            checking={tools.connectionPending === 'refresh'}
+            failed={tools.connectionError !== null}
+            loggingOut={tools.connectionPending === 'disconnect'}
+            onCheck={(): void => {
+              void tools.refresh();
+            }}
+            onLogout={(): void => {
+              void tools.disconnect();
+            }}
+          />
         ) : tools.connection && choosing ? (
           <RecentAccounts
             accounts={recent}
@@ -237,9 +149,11 @@ export function WorkspaceLogin({
             연결 다시 확인
           </button>
         )}
-        <Link to="/guide" className={styles.textButton}>
-          사용자 가이드
-        </Link>
+        {waiting ? null : (
+          <Link to="/guide" className={styles.textButton}>
+            사용자 가이드
+          </Link>
+        )}
       </section>
     </main>
   );
