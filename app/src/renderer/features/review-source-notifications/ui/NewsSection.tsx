@@ -7,8 +7,12 @@ import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { IconButton } from '@renderer/shared/ui/IconButton';
-import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { dismissNews, markNewsSeen, readNews } from '../api/news.api';
+import {
+  NewsError,
+  dismissNews,
+  markNewsSeen,
+  readNews,
+} from '../api/news.api';
 import type { NewsItem, NewsPage } from '../api/news.api';
 import styles from './Notifications.module.scss';
 
@@ -51,6 +55,7 @@ export function NewsSection({ scope }: NewsSectionProps): JSX.Element {
   const [page, setPage] = useState<NewsPage | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unsupported, setUnsupported] = useState(false);
   const live = useRef(true);
   const load = useCallback(async (): Promise<void> => {
     try {
@@ -59,10 +64,14 @@ export function NewsSection({ scope }: NewsSectionProps): JSX.Element {
       setPage(value);
       setError(null);
     } catch (cause: unknown) {
-      if (live.current)
-        setError(
-          cause instanceof Error ? cause.message : '소식을 읽지 못했습니다.',
-        );
+      if (!live.current) return;
+      if (cause instanceof NewsError && cause.unsupported) {
+        setUnsupported(true);
+        return;
+      }
+      setError(
+        cause instanceof Error ? cause.message : '소식을 읽지 못했습니다.',
+      );
     }
   }, [scope]);
   useEffect((): (() => void) => {
@@ -97,6 +106,8 @@ export function NewsSection({ scope }: NewsSectionProps): JSX.Element {
     }
   }
 
+  // 소식 조회가 없는 옛 서버에서는 칸을 숨깁니다.
+  if (unsupported) return <></>;
   return (
     <section aria-label="소식" className="grid gap-2">
       <div className={styles.heading}>
@@ -120,9 +131,8 @@ export function NewsSection({ scope }: NewsSectionProps): JSX.Element {
         </div>
       </div>
       {error && (
-        <StatusNotice tone="error" title="소식을 확인하지 못했습니다">
-          {error}
-        </StatusNotice>
+        // 알림 목록의 오류 안내와 겹치지 않게 소식 오류는 한 줄 글로만 둡니다.
+        <p className={styles.receipt}>소식을 확인하지 못했습니다. {error}</p>
       )}
       {page && (
         <div className={styles.notificationList}>

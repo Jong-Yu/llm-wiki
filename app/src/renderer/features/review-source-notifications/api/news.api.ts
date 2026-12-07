@@ -36,9 +36,13 @@ export type NewsPage = z.infer<typeof newsSchema>;
 
 /** 소식 요청 실패입니다. 화면은 알림 목록과 따로 오류를 보여 줍니다. */
 export class NewsError extends Error {
-  constructor(message: string) {
+  /** 소식 조회가 없는 옛 서버입니다. 화면은 소식 칸을 숨깁니다. */
+  readonly unsupported: boolean;
+
+  constructor(message: string, unsupported: boolean = false) {
     super(message);
     this.name = 'NewsError';
+    this.unsupported = unsupported;
   }
 }
 
@@ -53,7 +57,11 @@ async function run(
     ...notificationSession(scope),
     ...request,
   });
-  if (!result.ok) throw new NewsError(result.error.message);
+  if (!result.ok)
+    throw new NewsError(
+      result.error.message,
+      result.error.status === 404 || result.error.status === 405,
+    );
   return result.data.data;
 }
 

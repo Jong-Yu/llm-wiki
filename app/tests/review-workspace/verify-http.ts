@@ -23,7 +23,7 @@ let stop: (() => Promise<void>) | undefined;
 const requests: string[] = [];
 const originalFetch = globalThis.fetch;
 
-/** 검토함은 읽기 POST만 허용하고 원문·검토·AI 쓰기 요청은 전송 전에 차단합니다. */
+/** 할 일·소식·검토함은 읽기 POST만 허용하고 원문·검토·AI 쓰기 요청은 전송 전에 차단합니다. */
 globalThis.fetch = async (
   input: string | URL | Request,
   init?: RequestInit,
@@ -38,7 +38,9 @@ globalThis.fetch = async (
   if (
     !['GET', 'HEAD'].includes(method) &&
     !path.endsWith('/auth/login') &&
-    !path.endsWith('/review-queue/query')
+    !path.endsWith('/review-queue/query') &&
+    !path.endsWith('/todo/query') &&
+    !path.endsWith('/news/query')
   )
     throw new Error('Unexpected mutation blocked: ' + path);
   return originalFetch(input, init);
@@ -165,7 +167,7 @@ async function run(): Promise<void> {
     );
     assert(
       requests.some((request: string): boolean =>
-        request.endsWith('/review-queue/query'),
+        request.endsWith('/todo/query'),
       ),
     );
     await js(

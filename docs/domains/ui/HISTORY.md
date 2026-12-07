@@ -703,3 +703,9 @@
 - 앱: AI 채팅의 대화 목록에 상태 점을 붙였다. 진행 중(답을 기다리고 실행이 끝나지 않음)·새 답 확인 필요·답을 만들지 못함 세 가지이며, 진행 중·확인 필요를 위로 올린다(시안 CH-21). 고른 대화에 새 답이 있으면 바로 읽음으로 남긴다. 상태를 읽지 못하면 점만 비우고 대화는 그대로 쓴다.
 - 시험 정비: 화면 캡처 장치가 질문 칸을 ‘textbox’로 찾던 것을 이름표로 찾게 고쳤다(‘@문서’를 더한 뒤 질문 칸 역할이 combobox라 C-02·C-08·C-10 등이 시작 전에 멈췄다). 대화 목록 상태 점 장면 C-40을 더했다.
 - 검증: `core.tests.poc_knowledge.test_conversation_status` 2개(네 상태, 읽음 뒤 새 답이면 다시 읽지 않음, 읽음이 대화 판본을 바꾸지 않음, 질문 ID·없는 ID·없는 대화 거부)와 개인 기록을 쓰는 서버 시험 163개 통과. `npm run check` 통과. 실제 앱 캡처 C-10·C-13·C-15·C-40으로 실패한 대화의 빨간 점과 열어 본 대화의 점이 사라지는 것을 확인했다.
+
+## 2026-12-07 — API 후속 A1~A10 통합 검수
+
+- 서버 시험 1864개 중 실패 12·오류 17은 모두 Codex CLI 시험(`test_codex_app_server`·`test_codex_failure_diagnostics`·`test_question_cli_profile`·`test_session_continuation`·`test_web_research`)이며 A1 전 커밋 10ae8dd에서도 똑같이 실패해 이번 작업과 무관하다.
+- 앱 시험 묶음 38개 중 고친 것 두 가지: 알림 화면의 소식 칸이 오류를 별도 알림(alert)으로 띄워 `tests/notifications`가 알림 영역 안 alert 두 개로 멈췄다 → 소식 오류는 한 줄 글로 보이고, 소식 조회가 없는 옛 서버(404·405)면 칸을 숨긴다. `tests/review-workspace/run-http`의 요청 차단기가 A1에서 바뀐 할 일 조회(`/todo/query`)와 A9 소식 조회(`/news/query`)를 쓰기로 보고 막았다 → 읽기 조회로 허용하고 할 일 조회를 확인하도록 고쳤다(10ae8dd에서는 통과, 고친 뒤 통과).
+- 원래부터 실패: `document-comparison`·`document-tasks/run-ui`·`markdown-export`·`session-continuity`. `ontology-exploration`은 끝나지 않는 대화형 서버라 따로 띄워 확인했다.
