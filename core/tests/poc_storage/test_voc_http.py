@@ -1,5 +1,6 @@
 """격리 서버에서 단방향 오류 보고의 인증·보존·실패 경계를 확인한다."""
 
+import base64
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
@@ -163,8 +164,52 @@ class VocHTTP(unittest.TestCase):
         self.assertEqual(set(schema["paths"]["/api/v1/voc"]), {"post"})
         reference = schema["paths"]["/api/v1/voc"]["post"]["requestBody"]["content"]["application/json"]["schema"]["$ref"]
         request = schema["components"]["schemas"][reference.rsplit("/", 1)[1]]
-        self.assertEqual(set(request["properties"]), {"content"})
+        self.assertEqual(set(request["properties"]), {"content", "attachments", "screenshot_png"})
         self.assertFalse(request["additionalProperties"])
+
+    def test_attachments_and_screenshot_are_kept_beside_the_report(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
+        attachments = {"app": "LLM Wiki 1.0 · macOS", "screen": "문서 (/documents)",
+                       "errors": ["저장 실패"], "diagnostics": "AI claude"}
+        response = self.client.post("/api/v1/voc", headers=self.headers, json={
+            "content": "화면이 멈춥니다.", "attachments": attachments,
+            "screenshot_png": base64.b64encode(png).decode()})
+        self.assertEqual(response.status_code, 201, response.text)
+        report_id = response.json()["data"]["report_id"]
+        stored = json.loads((self.directory / (report_id + ".json")).read_text())
+        self.assertEqual(stored["version"], 2)
+        self.assertEqual(stored["attachments"], attachments)
+        self.assertEqual(stored["screenshot"]["size_bytes"], len(png))
+        self.assertEqual((self.directory / (report_id + ".png")).read_bytes(), png)
+        only_info = self.client.post("/api/v1/voc", headers=self.headers, json={
+            "content": "정보만", "attachments": {"app": "LLM Wiki"}}).json()["data"]
+        stored = json.loads((self.directory / (only_info["report_id"] + ".json")).read_text())
+        self.assertIsNone(stored["screenshot"])
+        self.assertFalse((self.directory / (only_info["report_id"] + ".png")).exists())
+
+    def test_bad_screenshot_or_attachments_store_nothing(self):
+        for body in ({"content": "오류", "screenshot_png": base64.b64encode(b"GIF89a" * 4).decode()},
+                     {"content": "오류", "screenshot_png": "not base64!!"},
+                     {"content": "오류", "attachments": {"errors": ["a", "b", "c", "d"]}},
+                     {"content": "오류", "attachments": {"other": "x"}}):
+            with self.subTest(body=str(body)[:60]):
+                response = self.client.post("/api/v1/voc", headers=self.headers, json=body)
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertFalse(self.directory.exists())
+
+    def test_failed_report_publication_removes_its_screenshot(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+        calls = 0
+
+        def second_fails():
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise AccessDenied()
+
+        with self.assertRaises(AccessDenied):
+            save_report(self.root, user_id="u", content="오류", before_commit=second_fails, screenshot=png)
+        self.assertEqual(list(self.directory.iterdir()), [])
 
 
 if __name__ == "__main__":

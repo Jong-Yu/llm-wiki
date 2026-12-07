@@ -97,6 +97,7 @@ export function useReportInfo(from: ReportFrom | null): {
       label: `최근 실패 알림 ${failures.length}건`,
       summary: failures[0],
       detail: failures.join(' / '),
+      values: failures,
     });
   if (loaded?.snapshot) {
     const value = diagnostics(loaded.snapshot);
@@ -107,5 +108,14 @@ export function useReportInfo(from: ReportFrom | null): {
       detail: value,
     });
   }
+  if (from?.screenshot)
+    items.push({
+      key: 'screenshot',
+      label: '화면 사진',
+      summary: '오류 보고를 열기 직전의 앱 화면',
+      detail: '함께 보냄',
+      preview: from.screenshot.preview,
+      defaultOff: true,
+    });
   return { items, loading: loaded === null };
 }

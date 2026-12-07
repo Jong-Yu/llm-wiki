@@ -7,7 +7,11 @@ import {
   Checkbox,
   Textarea,
 } from '@renderer/shared/ui/kit';
-import { composeReport, shortReceipt } from '../model/reportInfo';
+import {
+  composeReport,
+  reportAttachments,
+  shortReceipt,
+} from '../model/reportInfo';
 import type { ReportFrom, ReportInfoItem } from '../model/reportInfo';
 import { useErrorReport } from '../model/useErrorReport';
 import { useReportInfo } from '../model/useReportInfo';
@@ -27,8 +31,9 @@ export function ErrorReportForm({
 }: ErrorReportFormProps): JSX.Element {
   const model = useErrorReport(connectionId);
   const info = useReportInfo(from);
+  // 화면 사진은 처음에 꺼 둡니다(시안 RP). 사용자가 켜야 보냅니다.
   const [off, setOff] = useState<ReadonlySet<ReportInfoItem['key']>>(
-    (): ReadonlySet<ReportInfoItem['key']> => new Set(),
+    (): ReadonlySet<ReportInfoItem['key']> => new Set(['screenshot']),
   );
   const input = useRef<HTMLTextAreaElement>(null);
   const sending = model.state === 'sending';
@@ -53,6 +58,11 @@ export function ErrorReportForm({
             접수 번호 {shortReceipt(model.receipt)}
           </p>
         ) : null}
+        {model.textOnly ? (
+          <p className="m-0 text-sm text-muted-foreground">
+            이 서버는 화면 사진을 받지 않아 글과 함께 보낼 정보만 보냈습니다.
+          </p>
+        ) : null}
         <div className="flex flex-wrap justify-center gap-2">
           {from ? (
             <Button variant="outline" onClick={(): void => onReturn(from.path)}>
@@ -73,7 +83,22 @@ export function ErrorReportForm({
       onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
         event.preventDefault();
         if (!model.content.trim()) input.current?.focus();
-        void model.submit(composeReport(model.content, info.items, chosen));
+        const attachments = reportAttachments(info.items, chosen);
+        void model.submit(
+          composeReport(
+            model.content,
+            info.items.filter(
+              (item: ReportInfoItem): boolean => item.key !== 'screenshot',
+            ),
+            chosen,
+          ),
+          {
+            ...(attachments ? { attachments } : {}),
+            ...(from?.screenshot && chosen.has('screenshot')
+              ? { screenshotId: from.screenshot.id }
+              : {}),
+          },
+        );
       }}
     >
       {model.state === 'failed' ? (
@@ -147,11 +172,18 @@ export function ErrorReportForm({
                   )
                 }
               />
-              <span className="grid min-w-0">
+              <span className="grid min-w-0 gap-1">
                 <span>{item.label}</span>
                 <span className="truncate font-mono text-xs text-muted-foreground">
                   {item.summary}
                 </span>
+                {item.preview ? (
+                  <img
+                    src={item.preview}
+                    alt="함께 보낼 화면 사진 미리 보기"
+                    className="w-40 rounded-sm border border-border"
+                  />
+                ) : null}
               </span>
             </label>
           ))

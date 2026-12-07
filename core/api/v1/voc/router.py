@@ -11,7 +11,7 @@ from core.api.ingress import RequestInputError, read_json_model
 from core.api.operations import body_schema
 from core.api.schemas import Envelope
 from core.modules.access.policy import AccessDenied
-from core.modules.voc.store import save_report
+from core.modules.voc.store import ScreenshotError, decode_screenshot, save_report
 from .schemas import ReportReceipt, ReportRequest
 
 
@@ -25,6 +25,11 @@ async def submit_report(request: Request, token: Annotated[str, Depends(credenti
     if request.query_params:
         raise RequestInputError(422, "invalid_argument", "Error reports do not accept query fields.")
     value = await read_json_model(request, ReportRequest)
+    try:
+        screenshot = decode_screenshot(value.screenshot_png) if value.screenshot_png is not None else None
+    except ScreenshotError as error:
+        raise RequestInputError(422, "invalid_screenshot", str(error)) from None
+    attachments = value.attachments.model_dump(exclude_none=True) if value.attachments else None
 
     def execute():
         policy = request.app.state.policy
@@ -36,7 +41,7 @@ async def submit_report(request: Request, token: Annotated[str, Depends(credenti
                 raise AccessDenied()
 
         return save_report(policy.tenant_root, user_id=user_id, content=value.content,
-            before_commit=before_commit)
+            before_commit=before_commit, attachments=attachments, screenshot=screenshot)
 
     result = await run_owned_thread(execute)
     return JSONResponse(envelope(result), status_code=201, headers={"Cache-Control": "no-store"})

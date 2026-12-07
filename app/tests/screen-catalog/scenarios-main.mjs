@@ -478,6 +478,10 @@ export const scenarios = [
     act: async (page) => { await page.getByLabel('오류 내용').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
   { id: 'G-44', group: '공통', screen: '오류 보고', state: '보고 완료', route: '/report', settle: 1500,
     act: async (page) => { await page.getByLabel('오류 내용').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
+  { id: 'G-51', group: '공통', screen: '오류 보고', state: '화면 사진 찍어 둠(기본 꺼짐)', route: '/documents', settle: 1500,
+    act: async (page) => { await wait(page, 1200); await page.getByRole('button', { name: '도움말' }).click(); await page.getByRole('menuitem', { name: '오류 보고…' }).click(); await wait(page, 1500); } },
+  { id: 'G-52', group: '공통', screen: '오류 보고', state: '화면 사진과 함께 보고 완료', route: '/documents', settle: 1500,
+    act: async (page) => { await wait(page, 1200); await page.getByRole('button', { name: '도움말' }).click(); await page.getByRole('menuitem', { name: '오류 보고…' }).click(); await wait(page, 1500); await page.getByRole('textbox', { name: '무엇이 잘못됐나요?' }).fill('문서 목록 오류'); await page.locator('[data-report-info="screenshot"] button[role="checkbox"]').click(); await button(page, '보고하기').click(); await wait(page, 1500); } },
   { id: 'G-45', group: '공통', screen: '사용자 가이드', state: '화면 크게 보기', route: '/guide', kind: 'overlay', settle: 1200,
     act: async (page) => { await wait(page, 1500); await page.frameLocator('iframe').first().getByText('화면 크게 보기', { exact: true }).first().click(); } },
 

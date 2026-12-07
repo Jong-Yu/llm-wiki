@@ -233,6 +233,8 @@ async function verify(): Promise<void> {
   assert.deepEqual(await js('window.__vocChecks.calls[0]'), {
     connectionId: 'fixture',
     content: `${draft.trimEnd()}\n\n---\n함께 보낸 정보\n- 보고 전 화면: 문서 (/documents)\n`,
+    // 서버가 칸별로 보관하도록 같은 정보를 따로도 보냅니다(A8).
+    attachments: { screen: '문서 (/documents)' },
   });
   assertions += 2;
 

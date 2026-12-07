@@ -919,8 +919,14 @@ export class ConnectionService {
     }
   }
 
-  /** 공간 배정과 관계없이 현재 로그인한 사용자의 텍스트 보고만 서버에 보냅니다. */
-  async submitVoc(request: VocSubmitRequest): Promise<VocSubmitResult> {
+  /**
+   * 공간 배정과 관계없이 현재 로그인한 사용자의 보고를 서버에 보냅니다.
+   * 함께 보낼 정보·화면 사진을 모르는 옛 서버(422)에는 글만 한 번 더 보냅니다(저장 전 거절이라 중복 없음).
+   */
+  async submitVoc(
+    request: VocSubmitRequest,
+    screenshot?: Uint8Array,
+  ): Promise<VocSubmitResult> {
     if (!vocSubmitSchema.safeParse(request).success)
       return apiFailure('invalid_request', '보고 내용을 확인해 주세요.');
     const active = this.#active;
@@ -955,12 +961,34 @@ export class ConnectionService {
         'subject_changed',
         '인증 사용자가 변경되었습니다. 다시 로그인해 주세요.',
       );
-    const result = await readApiJson(
+    const extra = {
+      ...(request.attachments ? { attachments: request.attachments } : {}),
+      ...(screenshot
+        ? { screenshot_png: Buffer.from(screenshot).toString('base64') }
+        : {}),
+    };
+    let textOnly = false;
+    let result = await readApiJson(
       `${active.serverUrl}voc`,
       token,
       controller,
-      { method: 'POST', body: { content: request.content } },
+      {
+        method: 'POST',
+        body: { content: request.content, ...extra },
+      },
     );
+    if (
+      !result.ok &&
+      result.error.status === 422 &&
+      Object.keys(extra).length > 0 &&
+      current()
+    ) {
+      textOnly = true;
+      result = await readApiJson(`${active.serverUrl}voc`, token, controller, {
+        method: 'POST',
+        body: { content: request.content },
+      });
+    }
     // 전송 이후 연결이 바뀐 경우 이전 사용자의 완료를 새 화면에 적용하지 않습니다.
     if (!current()) return changed();
     if (!result.ok)
@@ -984,7 +1012,10 @@ export class ConnectionService {
         'invalid_response',
         '보고 결과를 확인하지 못했습니다. 입력한 내용은 유지됩니다.',
       );
-    return { ok: true, data: parsed.data.data };
+    return {
+      ok: true,
+      data: { ...parsed.data.data, ...(textOnly ? { text_only: true } : {}) },
+    };
   }
 
   /** 현재 소속을 재조회해 작업 공간의 제한 없는 기본 설정만 선택합니다. */

@@ -1,9 +1,13 @@
 import {
   VOC_CHANNELS,
+  vocCaptureResultSchema,
+  vocCaptureSchema,
   vocSubmitSchema,
   vocSubmitResultSchema,
 } from '@contracts/voc.contract';
 import type {
+  VocCaptureRequest,
+  VocCaptureResult,
   VocSubmitRequest,
   VocSubmitResult,
 } from '@contracts/voc.contract';
@@ -361,6 +365,10 @@ export function createWikiBridge(
       submit: async (request: VocSubmitRequest): Promise<VocSubmitResult> =>
         vocSubmitResultSchema.parse(
           await invoke(VOC_CHANNELS.submit, vocSubmitSchema.parse(request)),
+        ),
+      capture: async (request: VocCaptureRequest): Promise<VocCaptureResult> =>
+        vocCaptureResultSchema.parse(
+          await invoke(VOC_CHANNELS.capture, vocCaptureSchema.parse(request)),
         ),
     },
     templates: {

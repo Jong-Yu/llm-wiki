@@ -16,6 +16,7 @@ import {
   DropdownMenuTrigger,
 } from '@renderer/shared/ui/kit';
 import styles from './AppShell.module.scss';
+import { captureScreen } from '@renderer/platform/voc';
 
 type HelpMenuProps = {
   /** 사이드바가 접혀 글자를 숨기는 중인지 */
@@ -67,15 +68,36 @@ export function HelpMenu({ compact, onNavigate }: HelpMenuProps): JSX.Element {
         <DropdownMenuItem
           onSelect={(): void => {
             onNavigate();
-            // 오류 보고에 ‘보고 전 화면’으로 붙일 수 있게 지금 화면 이름과 주소를 넘깁니다.
-            void navigate('/report', {
-              state: {
-                reportFrom: {
-                  path: `${location.pathname}${location.search}`,
-                  screen: document.title.replace(/ · LLM Wiki$/, ''),
-                },
-              },
-            });
+            const from = {
+              path: `${location.pathname}${location.search}`,
+              screen: document.title.replace(/ · LLM Wiki$/, ''),
+            };
+            // 메뉴가 닫힌 뒤 지금 화면을 찍어 두고(보낼지는 보고 화면에서 고름),
+            // ‘보고 전 화면’ 이름·주소와 함께 오류 보고로 넘깁니다.
+            void new Promise<void>((done: () => void): void => {
+              window.setTimeout(done, 180);
+            })
+              .then(captureScreen)
+              .then(
+                (
+                  shot: Awaited<ReturnType<typeof captureScreen>>,
+                ): Promise<void> | void =>
+                  navigate('/report', {
+                    state: {
+                      reportFrom: {
+                        ...from,
+                        ...(shot
+                          ? {
+                              screenshot: {
+                                id: shot.screenshotId,
+                                preview: shot.previewDataUrl,
+                              },
+                            }
+                          : {}),
+                      },
+                    },
+                  }),
+              );
           }}
         >
           <CircleAlertIcon />
