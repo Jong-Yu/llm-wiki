@@ -23,6 +23,7 @@ import {
   useRouteTitle,
 } from '@renderer/shared/lib/routeTitle';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import { recordRecentDocument } from '@renderer/shared/lib/recentDocuments';
 import { useDocumentContent } from '../model/useDocumentContent';
 import { useDocumentEditing } from '../model/useDocumentEditing';
 import { useDocumentExtraction } from '../model/useDocumentExtraction';
@@ -68,7 +69,11 @@ import { SkeletonBar, SkeletonText } from '@renderer/shared/ui/Skeleton';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
 
-type ManageDocumentContentProps = { path: string } & DocumentTabs;
+type ManageDocumentContentProps = {
+  path: string;
+  /** 문서가 없을 때(404) 그릴 안내입니다. 비슷한 이름·휴지통은 문서 목록 기능이 찾으므로 페이지가 넣어 줍니다. */
+  renderMissing?: (path: string, retry: () => void) => ReactNode;
+} & DocumentTabs;
 type LoadedDocumentProps = DocumentTabs & {
   session: ContentSession;
   onInvalidated: () => void;
@@ -136,6 +141,11 @@ function LoadedDocument({
 }: LoadedDocumentProps): JSX.Element {
   const model = useDocumentEditing({ current: session.current, onInvalidated });
   const active = useWorkspaceActivity();
+  const { userId, tenant } = session.current.access;
+  const openedDocument = session.current.document;
+  useEffect((): void => {
+    recordRecentDocument(userId, tenant, openedDocument);
+  }, [userId, tenant, openedDocument]);
   const location = useLocation();
   const handledReceipt = useRef(model.receipt);
   const [parameters, setParameters] = useSearchParams();
@@ -761,6 +771,7 @@ export function ManageDocumentContent({
   path,
   renderSource,
   renderProgress,
+  renderMissing,
 }: ManageDocumentContentProps): JSX.Element {
   const [parameters] = useSearchParams();
   const model = useDocumentContent(path, parameters.get('mode') === 'edit');
@@ -806,6 +817,12 @@ export function ManageDocumentContent({
         </div>
       </div>
     );
+  if (
+    model.state.status === 'error' &&
+    model.state.error.status === 404 &&
+    renderMissing
+  )
+    return <>{renderMissing(path, model.retry)}</>;
   if (model.state.status === 'error')
     return (
       <div className={styles.state}>

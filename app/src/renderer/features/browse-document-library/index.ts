@@ -5,3 +5,4 @@ export type {
   LibraryScope,
   SourceAnalysisStarter,
 } from './model/documentLibrary.types';
+export { MissingDocument } from './ui/MissingDocument';

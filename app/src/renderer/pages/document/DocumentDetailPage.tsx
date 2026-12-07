@@ -1,6 +1,9 @@
 import type { JSX, ReactNode } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
-import { SourceDetail } from '@renderer/features/browse-document-library';
+import {
+  MissingDocument,
+  SourceDetail,
+} from '@renderer/features/browse-document-library';
 import { ManageDocumentContent } from '@renderer/features/manage-document-content';
 import { sourceAnalysisStarter } from '../documents/sourceAnalysisStarter';
 import { DocumentRegistrationTab } from './DocumentRegistrationTab';
@@ -30,6 +33,10 @@ function renderProgress(document: string, sourceId: string | null): ReactNode {
   return <DocumentRegistrationTab document={document} sourceId={sourceId} />;
 }
 
+function renderMissing(path: string, retry: () => void): ReactNode {
+  return <MissingDocument path={path} onRestored={retry} />;
+}
+
 /** 신규 상세 경로의 문서 참조를 읽고 기능에 전달합니다. 인증 선택은 기존 앱 연결을 따릅니다. */
 export function DocumentDetailPage(): JSX.Element {
   const [parameters] = useSearchParams();
@@ -50,6 +57,7 @@ export function DocumentDetailPage(): JSX.Element {
       path={path}
       renderSource={renderSource}
       renderProgress={renderProgress}
+      renderMissing={renderMissing}
     />
   );
 }

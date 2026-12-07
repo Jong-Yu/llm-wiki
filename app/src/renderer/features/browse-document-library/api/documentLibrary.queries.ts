@@ -69,7 +69,7 @@ type SourceMatch = NonNullable<
 >['matches'][number];
 
 /** main이 허용한 사용자·공간·관점을 읽어 응답 대조 기준으로 보존합니다. */
-function selectedScope(result: ConnectionResult): LibraryScope | null {
+export function selectedScope(result: ConnectionResult): LibraryScope | null {
   if (
     !result.ok ||
     result.data.status !== 'connected' ||
@@ -101,7 +101,10 @@ function selectedScope(result: ConnectionResult): LibraryScope | null {
 }
 
 /** 연결·권한 판본·관점이 바뀌면 이전 페이지와 늦은 응답을 숨깁니다. */
-function sameScope(left: LibraryScope, right: LibraryScope | null): boolean {
+export function sameScope(
+  left: LibraryScope,
+  right: LibraryScope | null,
+): boolean {
   return (
     right !== null &&
     left.connectionId === right.connectionId &&
