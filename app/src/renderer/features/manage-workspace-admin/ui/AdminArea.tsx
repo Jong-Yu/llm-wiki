@@ -1,7 +1,9 @@
 import type { JSX, ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { PlusIcon, RefreshCwIcon, ShieldIcon } from 'lucide-react';
+import { ADMIN_PERMISSIONS } from '@contracts/admin.contract';
 import type { AdminOverview } from '@contracts/admin.contract';
+import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
   Badge,
   Button,
@@ -57,6 +59,13 @@ function PermissionBadges({
 }: {
   permissions: readonly string[];
 }): JSX.Element {
+  // 아홉 가지를 모두 가졌으면 한 표시로 줄여 행이 길어지지 않게 합니다.
+  if (
+    ADMIN_PERMISSIONS.every((item: string): boolean =>
+      permissions.includes(item),
+    )
+  )
+    return <Badge variant="soft">모든 권한</Badge>;
   return (
     <span className="flex flex-wrap gap-1">
       {permissions.map((permission: string): JSX.Element => (
@@ -95,9 +104,10 @@ export function AdminArea(): JSX.Element {
           }
           onRetry={admin.error.status === 403 ? undefined : admin.reload}
           icon={admin.error.status === 403 ? ShieldIcon : undefined}
+          className="m-4"
         />
       );
-    return <LoadingRows rows={4} />;
+    return <LoadingRows rows={4} className="m-4" />;
   }
   const workspaceId = params.get('workspace');
   const userId = params.get('user');
@@ -109,17 +119,21 @@ export function AdminArea(): JSX.Element {
     overview.users.find((item: User): boolean => item.id === userId) ?? null;
   const reloadButton = (
     <Button
-      size="sm"
-      variant="ghost"
+      size="icon"
+      variant="outline"
+      aria-label="새로고침"
+      title="새로고침"
       disabled={admin.loading}
       onClick={admin.reload}
     >
       <RefreshCwIcon className={admin.loading ? 'animate-spin' : undefined} />
-      새로 불러오기
     </Button>
   );
   const frame = (children: ReactNode): JSX.Element => (
-    <div className="grid gap-4" data-admin-area>
+    <div
+      className="mx-auto grid w-full max-w-page content-start gap-4 p-4"
+      data-admin-area
+    >
       {admin.error ? (
         <p role="alert" className="m-0 text-sm text-destructive">
           {admin.error.message}
@@ -242,7 +256,7 @@ function AdminLists({ overview, reloadButton }: AdminListsProps): JSX.Element {
       className="grid gap-4"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <TabsList>
+        <TabsList variant="pill">
           <TabsTrigger value="workspaces">
             공간 {overview.tenants.length}
           </TabsTrigger>
@@ -265,19 +279,17 @@ function AdminLists({ overview, reloadButton }: AdminListsProps): JSX.Element {
         <span className="ml-auto flex gap-2">
           {reloadButton}
           {tab === 'workspaces' ? (
-            <Button
-              size="sm"
-              className="no-underline hover:no-underline"
-              asChild
-            >
-              <Link to="/admin?new=workspace">
-                <PlusIcon />새 공간
-              </Link>
-            </Button>
+            <HeaderActions>
+              <Button className="no-underline hover:no-underline" asChild>
+                <Link to="/admin?new=workspace">
+                  <PlusIcon />새 공간
+                </Link>
+              </Button>
+            </HeaderActions>
           ) : null}
         </span>
       </div>
-      <TabsContent value="workspaces">
+      <TabsContent className="mt-0" value="workspaces">
         {overview.tenants.length === 0 ? (
           <EmptyState
             title="공간이 없습니다"
@@ -315,7 +327,7 @@ function AdminLists({ overview, reloadButton }: AdminListsProps): JSX.Element {
           </Table>
         )}
       </TabsContent>
-      <TabsContent value="users">
+      <TabsContent className="mt-0" value="users">
         {overview.users.length === 0 ? (
           <EmptyState title="가입한 사람이 없습니다" />
         ) : (
@@ -362,7 +374,7 @@ function AdminLists({ overview, reloadButton }: AdminListsProps): JSX.Element {
           </Table>
         )}
       </TabsContent>
-      <TabsContent value="waiting">
+      <TabsContent className="mt-0" value="waiting">
         {waiting.length === 0 ? (
           <EmptyState
             title="배정을 기다리는 사람이 없습니다"
@@ -423,7 +435,7 @@ function AdminLists({ overview, reloadButton }: AdminListsProps): JSX.Element {
           </Table>
         )}
       </TabsContent>
-      <TabsContent value="history">
+      <TabsContent className="mt-0" value="history">
         <AdminHistory overview={overview} />
       </TabsContent>
     </Tabs>

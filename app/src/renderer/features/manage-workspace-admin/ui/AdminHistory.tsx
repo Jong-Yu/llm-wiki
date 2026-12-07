@@ -5,7 +5,7 @@ import type {
   AdminHistory as AdminHistoryData,
   AdminOverview,
 } from '@contracts/admin.contract';
-import { EmptyState, ErrorState, LoadingRows } from '@renderer/shared/ui/kit';
+import { ErrorState, LoadingRows } from '@renderer/shared/ui/kit';
 import { readAdminHistory } from '../api/admin.api';
 import type { AdminError } from '../api/admin.api';
 import { asAdminError } from '../model/useAdminOverview';
@@ -56,7 +56,11 @@ export function AdminHistory({
       />
     );
   if (state.events.length === 0)
-    return <EmptyState title="아직 바꾼 기록이 없습니다" />;
+    return (
+      <p className="m-0 text-sm text-muted-foreground">
+        아직 바꾼 기록이 없습니다.
+      </p>
+    );
   return (
     <ol className="m-0 grid list-none gap-0 p-0" aria-label="변경 기록">
       {state.events.map((event: AdminEvent, index: number): JSX.Element => {

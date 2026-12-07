@@ -205,6 +205,7 @@ export function RenameWorkspace({
       <Button
         size="sm"
         variant="outline"
+        className="w-fit"
         onClick={(): void => {
           setName(workspace.display_name);
           change.clear();

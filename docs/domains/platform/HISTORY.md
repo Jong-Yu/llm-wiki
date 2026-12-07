@@ -1,5 +1,11 @@
 # 실행 환경 작업 기록
 
+## 2026-12-07 — UI·API 개선 후 서버 전수 검사
+
+- 개발본 `f98884a`에서 `core/tests/poc_*`의 6개 디렉터리와 148개 테스트 모듈을 격리 자료로 실행했다. 중복 수집 31회를 제외한 1,841개 중 macOS에서 1,837개가 통과했다. Windows 공유 잠금 1개, 파일 보호·하드링크 2개, 프로세스 관리 1개는 Windows 실기 검증이 남았다.
+- `.venv/bin/python -B -m unittest discover -s core/tests/poc_<도메인> -v`로 디렉터리별 수집을 확인했다. 상대 import를 사용하는 XLSX 2건은 패키지명으로 다시 실행했다. 실제 loopback HTTP·MCP stdio와 LibreOffice 옵션 검사까지 포함한다.
+- 실제 FastAPI 라우터의 155개 경로·168개 메서드가 OpenAPI와 일치했다. 작업 ID와 메서드·경로 중복은 0개였고 개선 A1~A11의 대표 작업 26개가 포함됐다. 분석 등록 요청 문서에서는 `#/$defs/SourceRef`와 `#/$defs/ConversionRef`가 해석되지 않았다. 이 참조는 기존 [분석 등록 라우터](../../../core/api/v1/analysis_jobs/router.py)가 생성한다. 실제 API 호출과 앱에서 재현한 결과는 [UI 전수 검사](../ui/HISTORY.md#2026-12-07--uiapi-개선-후-앱-전수-검사)에 기록했다.
+
 ## 2026-12-02 — Windows 포터블 0.6.6 용량 증가와 감축 후보 조사
 
 - 보관된 Windows x64 ZIP 두 개의 SHA-256이 각각 공개 자산과 일치했다. ZIP 크기는 253,765,981 → 579,774,578바이트, 압축 해제 후 일반 파일 크기 합계는 678,354,632 → 1,603,042,587바이트였다. [0.6.5 공개 자산](https://github.com/Jong-Yu/llm-wiki-releases/releases/expanded_assets/app-0.6.5-portable) · [0.6.6 공개 자산](https://github.com/Jong-Yu/llm-wiki-releases/releases/expanded_assets/app-0.6.6-portable)
