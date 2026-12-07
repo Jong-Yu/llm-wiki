@@ -266,6 +266,7 @@ export class ProposalSession {
     const byRead =
       pending.operation === 'prepare' ||
       pending.operation === 'decide' ||
+      pending.operation === 'decide-many' ||
       pending.operation === 'complete';
     await this.run(
       byRead

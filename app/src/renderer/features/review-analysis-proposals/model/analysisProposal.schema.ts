@@ -153,6 +153,8 @@ export const decisionFieldsSchema = z
     evidence: z.string().max(65536),
     replacement: z.string(),
     checkedWhole: z.boolean(),
+    // 아직 판단하지 않은 나머지 사라진 관계에도 같은 판단(제외·다시 추출)을 남깁니다.
+    applyToRest: z.boolean().optional(),
   })
   .superRefine(
     (

@@ -581,6 +581,68 @@ class ProposalStore:
             self._write(path, state)
             return self._view(proposal_id)
 
+    def decide_many(self, proposal_id, request_id, expected_state_revision, candidate_revision, action,
+                    reason, checked_whole, items, *, before_commit):
+        """여러 미발견 관계에 같은 제외·재추출 판단을 한 번에 기록한다. 하나라도 틀리면 아무것도 남기지 않는다.
+
+        복구(keep)는 관계마다 전체 복구 항목이 필요해 한 개씩만 받는다. 각 판단 ID는 나중에 대응을 밝힐 때
+        한 개 판단과 똑같이 쓰인다.
+        """
+        limits.identifier(request_id)
+        if action not in {"exclude", "reextract"}:
+            raise ValueError("Only exclude or reextract can be decided together")
+        if action == "exclude" and not checked_whole:
+            raise ValueError("Exclusion requires whole-source confirmation and no fabricated replacement")
+        if not items or len(items) > 100:
+            raise ValueError("Give 1 to 100 missing claims")
+        ids = [item["decision_id"] for item in items]
+        olds = [item["old_claim_id"] for item in items]
+        for value in ids:
+            limits.identifier(value)
+        if len(set(ids)) != len(ids) or len(set(olds)) != len(olds) or request_id in ids:
+            raise ValueError("Each decision and missing claim must appear once")
+        payload = {"expected_state_revision": expected_state_revision, "candidate_revision": candidate_revision,
+            "action": action, "reason": reason, "checked_whole": checked_whole, "items": items}
+        fingerprint = canonical_json_hash(payload)
+        with source_files.coordination(self.store, create=True):
+            path, _, basis, state = self._load(proposal_id)
+            if request_id in state["applications"]:
+                raise limits.InputConflictError("proposal_request_conflict")
+            if request_id in state["requests"]:
+                if state["requests"][request_id] != fingerprint:
+                    raise limits.InputConflictError("proposal_request_conflict")
+                return self._view(proposal_id, replayed=True)
+            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision)
+            if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
+                raise limits.InputConflictError("proposal_candidate_changed")
+            used = set(state["requests"]) | set(state["applications"]) | {item["decision_id"] for item in state["decisions"]}
+            if used & set(ids):
+                raise limits.InputConflictError("proposal_request_conflict")
+            _, _, normalized = self._read_candidate(path, state["candidate"])
+            current = {item["claim_id"] for item in claims(normalized)}
+            previous = {claim["claim_id"]: claim for claim in basis["previous"]["claims"]}
+            text = self._target(basis)["source"]["content"]
+            decisions = []
+            for item in items:
+                old = previous.get(item["old_claim_id"])
+                if old is None or item["old_claim_id"] in current:
+                    raise ValueError("Select an actually missing prior claim")
+                if item["evidence"] and item["evidence"] not in text:
+                    raise ValueError("Evidence must be a literal quote from the fixed current source")
+                decisions.append({"decision_id": item["decision_id"], "old_claim_id": item["old_claim_id"],
+                    "old_claim": old, "action": action, "reason": reason, "evidence": item["evidence"],
+                    "checked_whole": checked_whole, "source_revision": self._target(basis)["source"]["revision"],
+                    "actor": self.actor, "recorded_at": now(), "candidate_ref": deepcopy(state["candidate"]),
+                    "new_claim_id": None, "scope": "this_proposal_only"})
+            before_commit()
+            for decision in decisions:
+                state["decisions"].append(decision)
+                self._event(state, "missing_decision", decision_id=decision["decision_id"], action=action,
+                            request_id=request_id)
+            state["requests"][request_id] = fingerprint
+            self._write(path, state)
+            return self._view(proposal_id)
+
     def complete(self, proposal_id, request_id, expected_state_revision, expected_review_state_revision,
                  reviewed_claim_ids, reason, *, before_commit):
         """실제 적용된 새 주장과 제외 판단을 대조해 명시된 비교 범위만 완료한다."""

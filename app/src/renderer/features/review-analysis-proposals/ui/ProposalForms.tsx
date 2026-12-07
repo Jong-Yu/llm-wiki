@@ -31,6 +31,8 @@ type DecisionFormProps = {
   claim: ProposalClaim;
   graph: KnowledgeValue | null;
   disabled: boolean;
+  /** 이 관계 말고 아직 판단하지 않은 사라진 관계 수입니다. */
+  restCount: number;
   onDecide: (values: DecisionFields) => void;
 };
 type CompleteFormProps = {
@@ -75,6 +77,7 @@ export function MissingClaimDecisionForm({
   claim,
   graph,
   disabled,
+  restCount,
   onDecide,
 }: DecisionFormProps): JSX.Element {
   const errorId = useId();
@@ -281,6 +284,19 @@ export function MissingClaimDecisionForm({
       )}
       {action === 'keep' && (
         <p>복구 초안을 전체 적용한 뒤 새 버전의 실제 검토가 필요합니다.</p>
+      )}
+      {action !== 'keep' && restCount > 0 && (
+        <label className={styles.check}>
+          <input
+            type="checkbox"
+            {...register('applyToRest')}
+            disabled={disabled}
+          />
+          <span>
+            아직 판단하지 않은 나머지 {restCount}건에도 같은 판단과 이유를
+            남깁니다(인용은 이 관계에만).
+          </span>
+        </label>
       )}
       <Button type="submit" disabled={disabled}>
         미발견 판단 기록

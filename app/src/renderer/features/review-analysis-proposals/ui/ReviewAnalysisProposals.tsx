@@ -362,6 +362,11 @@ function ProposalWorkspace({
                     graph={record.submission}
                     canRestore={canWrite}
                     disabled={controls.decisionDisabled}
+                    restCount={
+                      relations.undecidedIds.filter(
+                        (id: string): boolean => id !== claim.claim_id,
+                      ).length
+                    }
                     onDecide={decide}
                   />
                 )}

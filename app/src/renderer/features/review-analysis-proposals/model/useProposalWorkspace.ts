@@ -227,6 +227,39 @@ export function useProposalWorkspace(
   /** 복구·제외·재추출은 현재 선택한 실제 미발견 claim에만 적용합니다. */
   function decide(values: DecisionFields): void {
     if (!record?.candidate_ref || !selected) return;
+    const rest = relations.undecidedIds.filter(
+      (id: string): boolean => id !== selected.claim_id,
+    );
+    if (values.applyToRest && values.action !== 'keep' && rest.length > 0) {
+      void session.run({
+        ...session.requestFields(),
+        operation: 'decide-many',
+        input: {
+          proposal_id: record.proposal_id,
+          request_id: requestId(),
+          expected_state_revision: record.state_revision,
+          candidate_revision: record.candidate_ref.candidate_revision,
+          action: values.action,
+          reason: values.reason,
+          checked_whole: values.checkedWhole,
+          items: [selected.claim_id, ...rest].slice(0, 100).map(
+            (
+              id: string,
+            ): {
+              decision_id: string;
+              old_claim_id: string;
+              evidence: string;
+            } => ({
+              decision_id: requestId(),
+              old_claim_id: id,
+              // 인용은 지금 고른 관계에만 붙입니다. 다른 관계의 근거로 쓰지 않습니다.
+              evidence: id === selected.claim_id ? values.evidence : '',
+            }),
+          ),
+        },
+      });
+      return;
+    }
     void session.run({
       ...session.requestFields(),
       operation: 'decide',

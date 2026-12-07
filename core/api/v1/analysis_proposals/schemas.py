@@ -54,6 +54,20 @@ class MissingDecision(Apply):
     replacement: dict[str, JsonValue] | None = None
 
 
+class MissingDecisionItem(Model):
+    decision_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    old_claim_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    evidence: str = Field("", max_length=65536)
+
+
+class MissingDecisions(Apply):
+    """여러 미발견 관계에 같은 제외·재추출 판단을 한 번에 남긴다. 이유는 한 개 판단처럼 필수다."""
+    action: Literal["exclude", "reextract"]
+    reason: str = Field(min_length=1, max_length=1000)
+    checked_whole: bool = False
+    items: list[MissingDecisionItem] = Field(min_length=1, max_length=100)
+
+
 class Complete(Change):
     expected_review_state_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
     reviewed_claim_ids: list[str] = Field(default_factory=list, max_length=100)

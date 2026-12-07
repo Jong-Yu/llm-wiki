@@ -273,6 +273,7 @@ function Fixture({ records }: FixtureProps): JSX.Element {
                 decision: 'defer',
               }}
               disabled={false}
+              restCount={2}
               onDecide={(values: DecisionFields): void => {
                 checks.lastDecision = values;
                 checks.calls.push('decision');

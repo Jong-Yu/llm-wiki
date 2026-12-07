@@ -112,6 +112,27 @@ export const analysisProposalRequestSchema = z.discriminatedUnion('operation', [
   }),
   z.strictObject({
     ...base,
+    // 여러 사라진 관계에 같은 제외·재추출 판단을 한 번에 남깁니다. 전부 남거나 하나도 남지 않습니다.
+    operation: z.literal('decide-many'),
+    input: z.strictObject({
+      ...candidate,
+      action: z.enum(['exclude', 'reextract']),
+      reason,
+      checked_whole: z.boolean(),
+      items: z
+        .array(
+          z.strictObject({
+            decision_id: id,
+            old_claim_id: revision,
+            evidence: z.string().max(65536),
+          }),
+        )
+        .min(1)
+        .max(100),
+    }),
+  }),
+  z.strictObject({
+    ...base,
     operation: z.literal('complete'),
     input: z.strictObject({
       ...change,
@@ -180,6 +201,7 @@ const proposalResultSchema = z.discriminatedUnion('ok', [
             'apply',
             'receipt',
             'decide',
+            'decide-many',
             'complete',
             'execution-create',
             'execution-read',

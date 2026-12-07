@@ -96,6 +96,12 @@ export function proposalRoute(request: AnalysisProposalRequest): {
         method: 'POST',
         permission: 'ontology_review',
       };
+    case 'decide-many':
+      return {
+        path: `${path}/missing-decisions/batch`,
+        method: 'POST',
+        permission: 'ontology_review',
+      };
     case 'complete':
       return {
         path: `${path}/completions`,

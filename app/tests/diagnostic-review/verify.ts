@@ -366,6 +366,47 @@ async function run(directory: string): Promise<void> {
     'PASS restoration submits the exact new quotation while preserving the original condition and entity references without a JSON editor',
   );
 
+  // 복구는 한 개씩만: 나머지에 같은 판단 체크는 다시 추출·제외에서만 보입니다.
+  assert.equal(
+    await js(`document.querySelector('input[name="applyToRest"]') === null`),
+    true,
+  );
+  await js(`(() => {
+    const action=document.querySelector('select[name="action"]');
+    action.value='reextract'; action.dispatchEvent(new Event('change',{bubbles:true}));
+  })()`);
+  await until(`!!document.querySelector('input[name="applyToRest"]')`);
+  assert.equal(
+    await js(
+      `document.querySelector('input[name="applyToRest"]').closest('label').textContent.includes('나머지 2건')`,
+    ),
+    true,
+  );
+  await js(`(() => {
+    const reason=document.querySelector('textarea[name="reason"]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(reason,'원문이 바뀌어 다시 추출');
+    reason.dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector('input[name="applyToRest"]').click();
+    window.__diagnosticChecks.lastDecision=null;
+  })()`);
+  await js(
+    "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='미발견 판단 기록').click()",
+  );
+  await until('window.__diagnosticChecks.lastDecision !== null');
+  assert.equal(
+    await js('window.__diagnosticChecks.lastDecision.action'),
+    'reextract',
+  );
+  assert.equal(
+    await js('window.__diagnosticChecks.lastDecision.applyToRest'),
+    true,
+  );
+  await js('window.__diagnosticChecks.calls.length=0');
+  checks++;
+  console.log(
+    'PASS reextract or exclude can carry the same decision to the remaining missing relations; restoration cannot',
+  );
+
   assert.deepEqual(await js('window.__diagnosticChecks.calls'), []);
   window.setContentSize(1440, 960);
   await js(

@@ -125,6 +125,18 @@ async def decide(request: Request, tenant: str, proposal_id: Identifier, token: 
     return await json_operation(request, tenant, token, schemas.MissingDecision, "ontology_review", operation)
 
 
+@router.post("/analysis-proposals/{proposal_id}/missing-decisions/batch", response_model=Response,
+             openapi_extra=body_schema(schemas.MissingDecisions))
+async def decide_many(request: Request, tenant: str, proposal_id: Identifier, token: Annotated[str, Depends(credential)]):
+    """여러 미발견 관계의 제외·재추출 판단을 한 번에 기록한다. 전부 기록하거나 하나도 기록하지 않는다."""
+    def operation(scope, body):
+        return service(request, scope).decide_many(proposal_id, body.request_id, body.expected_state_revision,
+            body.candidate_revision, body.action, body.reason, body.checked_whole,
+            [item.model_dump() for item in body.items],
+            before_commit=guard(request, tenant, token, "ontology_review", scope))
+    return await json_operation(request, tenant, token, schemas.MissingDecisions, "ontology_review", operation)
+
+
 @router.post("/analysis-proposals/{proposal_id}/completions", response_model=Response,
              openapi_extra=body_schema(schemas.Complete))
 async def complete(request: Request, tenant: str, proposal_id: Identifier, token: Annotated[str, Depends(credential)]):
