@@ -1467,6 +1467,11 @@ async function verify(): Promise<void> {
       const previousRequests = (await readFile(requestLog, 'utf8'))
         .trim()
         .split('\n').length;
+      // 방금 로그인한 계정이 최근 계정으로 남아 계정 고르기가 먼저 보이므로 입력 화면으로 갑니다.
+      await waitForRenderer(
+        window,
+        "(() => { const other = [...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '다른 계정으로 로그인'); if (other) other.click(); return document.querySelector('input[value=signup]') !== null; })()",
+      );
       await window.webContents.executeJavaScript(
         "document.querySelector('input[value=signup]').click()",
       );
@@ -1486,7 +1491,7 @@ async function verify(): Promise<void> {
       );
       await waitForRenderer(
         window,
-        "document.body.innerText.includes('워크스페이스 배정 대기')",
+        "document.body.innerText.includes('작업 공간 배정을 기다리고 있습니다')",
       );
       const waiting = connected(
         parseConnectionResult(
@@ -1522,7 +1527,7 @@ async function verify(): Promise<void> {
         waiting.userId,
       );
       await window.webContents.executeJavaScript(
-        'document.querySelector(\'button[aria-label="워크스페이스 배정 다시 확인"]\').click()',
+        "[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '지금 확인').click()",
       );
       await waitForRenderer(
         window,

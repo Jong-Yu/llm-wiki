@@ -205,7 +205,7 @@ export const test = base.extend<
       expect(waiting.unassigned).toBe(true);
       await page.reload();
       await expect(
-        page.getByRole('heading', { name: '워크스페이스 배정 대기' }),
+        page.getByRole('heading', { name: '작업 공간 배정을 기다리고 있습니다' }),
       ).toBeVisible();
       await assignTestWorkspace(
         projectRoot,
@@ -213,7 +213,7 @@ export const test = base.extend<
         waiting.userId,
       );
       await page
-        .getByRole('button', { name: '워크스페이스 배정 다시 확인' })
+        .getByRole('button', { name: '지금 확인', exact: true })
         .click();
       await page.getByRole('link', { name: 'AI 채팅' }).click();
       await expect(

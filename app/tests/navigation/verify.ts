@@ -178,7 +178,7 @@ async function verify(): Promise<void> {
   await input('input[name=serverUrl]', serverUrl);
   await js("document.querySelector('input[value=signup]').click()");
   await click('가입하고 시작');
-  await until("document.body.innerText.includes('워크스페이스 배정 대기')");
+  await until("document.body.innerText.includes('작업 공간 배정을 기다리고 있습니다')");
   const waiting = parseConnectionResult(
     await js('window.wiki.connection.getState()'),
   );
@@ -205,7 +205,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     { cwd: project, env: { ...process.env, PYTHONPATH: project } },
   );
   await js(
-    'document.querySelector(\'button[aria-label="워크스페이스 배정 다시 확인"]\').click()',
+    "[...document.querySelectorAll('button')].find((button) => button.textContent.trim() === '지금 확인').click()",
   );
   await until(`!!document.querySelector(${JSON.stringify(active)})`);
   const assigned = parseConnectionResult(
@@ -245,7 +245,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   );
   // fixture는 화면 밖에서 생성했으므로 실제 화면 재진입으로 빈 목록 조회를 갱신합니다.
   await go('/settings');
-  await until(visibleIncludes('서버'));
+  await until(visibleIncludes('AI 프로그램'));
   await go('/documents');
   await until(
     `!!document.querySelector(${JSON.stringify(active + ' input[aria-label="문서 검색"]')})`,
@@ -380,7 +380,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   await until("location.hash.includes('/ontology?path=navigation-a.md')");
   await until(visibleIncludes('Alpha'));
   await go('/settings');
-  await until(visibleIncludes('서버'));
+  await until(visibleIncludes('AI 프로그램'));
   await go(docA);
   await until(visibleIncludes('문서 A'));
   await click('본문 편집');
@@ -480,7 +480,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     false,
   );
   await go('/settings');
-  await until(visibleIncludes('서버'));
+  await until(visibleIncludes('AI 프로그램'));
   await new Promise<void>((resolve: () => void): void => {
     setTimeout(resolve, 150);
   });
@@ -564,7 +564,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   await click('본문 편집');
   await capture('navigation-draft-preserved');
   await go('/settings');
-  await until(visibleIncludes('서버'));
+  await until(visibleIncludes('AI 프로그램'));
   await click('로그아웃');
   await until("!!document.querySelector('h1#account-title')");
   assert.equal(

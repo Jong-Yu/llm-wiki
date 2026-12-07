@@ -85,7 +85,7 @@ export const authScenarios = [
       await page.getByRole('textbox', { name: '계정 이름' }).fill(ACCOUNT);
       await page.getByRole('textbox', { name: '서버 주소' }).fill(context.serverUrl);
       await page.getByRole('button', { name: '가입하고 시작' }).click();
-      await page.getByRole('heading', { name: '워크스페이스 배정 대기' }).waitFor();
+      await page.getByRole('heading', { name: '작업 공간 배정을 기다리고 있습니다' }).waitFor();
     },
   },
   {
@@ -96,7 +96,7 @@ export const authScenarios = [
     kind: 'overlay',
     required: true,
     act: async (page) => {
-      await page.getByRole('button', { name: '워크스페이스 배정 다시 확인' }).hover();
+      await page.getByRole('button', { name: '지금 확인', exact: true }).hover();
       await page.waitForTimeout(300);
     },
   },
@@ -109,7 +109,7 @@ export const authScenarios = [
     required: true,
     rules: { 'connection:refresh-access': { mode: 'hang' } },
     act: async (page) => {
-      await page.getByRole('button', { name: '워크스페이스 배정 다시 확인' }).click();
+      await page.getByRole('button', { name: '지금 확인', exact: true }).click();
       await page.mouse.move(0, 0);
     },
     after: async (page, context) => {
@@ -118,7 +118,7 @@ export const authScenarios = [
       });
       await page.reload();
       await context.seed();
-      await page.getByRole('button', { name: '워크스페이스 배정 다시 확인' }).click();
+      await page.getByRole('button', { name: '지금 확인', exact: true }).click();
       await page.getByRole('link', { name: '문서', exact: true }).waitFor();
     },
   },
