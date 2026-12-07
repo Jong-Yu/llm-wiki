@@ -192,6 +192,34 @@ class NotificationTest(unittest.TestCase):
             service._event(db, before['workflow'], 'failed', uuid4().hex, notify=True)
         self.assertEqual(len(service.list()['items']), 1)
 
+    def test_read_notifications_are_tidied_after_seven_days_except_waiting_checks(self):
+        from datetime import datetime, timedelta, timezone
+        self.conversion()
+        service = self.service()
+        workflow = service.detail(self.workflow_id)['workflow']
+        with service.database() as db:
+            service._event(db, workflow, 'failed', uuid4().hex, notify=True)
+        items = service.list()['items']
+        self.assertEqual(len(items), 2)
+        unread = next(item for item in items if item['kind'] != 'approval_required')
+        start = datetime.now(timezone.utc)
+        reader = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=lambda: start)
+        reader.read_flags(ReadFlags(notification_ids=[item['notification_id'] for item in items], read=True), self.auth)
+        soon = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=lambda: start + timedelta(days=6))
+        self.assertEqual(len(soon.list()['items']), 2)
+        later = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=lambda: start + timedelta(days=8))
+        before = later.list(filter='all')
+        # 읽은 지 7일 지난 알림은 빠지고, 아직 내용 확인을 기다리는 등록 알림은 남는다.
+        self.assertEqual([item['kind'] for item in before['items']], ['approval_required'])
+        self.assertNotIn(unread['notification_id'], [item['notification_id'] for item in before['items']])
+        self.assertEqual(later.list()['total_count'], 1)
+        with later.database() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM notifications').fetchone()[0], 2)
+        # 다른 사람의 알림 상자는 건드리지 않는다.
+        with later.database() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM notification_dismissals WHERE user_id<>?',
+                                        (self.actor['user_id'],)).fetchone()[0], 0)
+
     def test_dismiss_is_scoped_and_atomic_on_failure(self):
         self.conversion()
         service = self.service()

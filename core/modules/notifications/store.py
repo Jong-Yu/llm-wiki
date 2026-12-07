@@ -21,6 +21,8 @@ from core.modules.analysis_plans.corrections import target, target_key, review_t
 
 LOW = 'ocr_low_or_missing_confidence_text_retained_manual_review_required'
 PAGE = re.compile(r'^page ([1-9][0-9]*): ' + LOW + r'$')
+READ_RETENTION_DAYS = 7
+MAX_TIDY_PER_LIST = 500
 SOURCE_KEYS = ('source_id', 'source_version', 'source_sha256', 'registration_revision')
 
 
@@ -532,6 +534,7 @@ class NotificationStore:
         with self.sources._coordination_lock(create=True):
             self.reconcile_locked()
             with self.database() as db:
+                self._tidy_read(db)
                 visible = (' AND NOT EXISTS (SELECT 1 FROM notification_dismissals d WHERE '
                            'd.tenant=notifications.tenant AND d.user_id=notifications.user_id '
                            'AND d.profile=notifications.profile AND d.notification_id=notifications.notification_id)')
@@ -567,6 +570,36 @@ class NotificationStore:
                 return dict(items=items, next_cursor=next_cursor, total_count=counts['total'], unread_count=counts['unread'],
                             approval_count=approvals, latest_sequence=latest, latest_change_sequence=latest_change,
                             refresh_required=refresh_required)
+
+    def _tidy_read(self, db):
+        """읽은 지 7일이 지난 소식을 목록에서 뺀다. 원래 알림·작업은 그대로 두고 지운 표시만 더한다.
+
+        아직 내용 확인을 기다리는 등록 알림은 읽었어도 남긴다(할 일과 어긋나지 않게).
+        """
+        limit = self.clock().astimezone(timezone.utc) - timedelta(days=READ_RETENTION_DAYS)
+        rows = db.execute(
+            'SELECT n.notification_id, n.read_at FROM notifications n WHERE n.tenant=? AND n.user_id=? AND n.profile=? '
+            'AND n.read_at IS NOT NULL AND n.read_at<? AND NOT EXISTS (SELECT 1 FROM notification_dismissals d WHERE d.tenant=n.tenant '
+            'AND d.user_id=n.user_id AND d.profile=n.profile AND d.notification_id=n.notification_id) '
+            "AND NOT (n.kind='approval_required' AND n.workflow_id IN (SELECT workflow_id FROM workflows "
+            "WHERE tenant=? AND user_id=? AND profile=? AND state='review')) ORDER BY n.sequence LIMIT ?",
+            (*self.scope, limit.isoformat(), *self.scope, MAX_TIDY_PER_LIST)).fetchall()
+        expired = []
+        for row in rows:
+            try:
+                moment = datetime.fromisoformat(row['read_at'])
+            except (TypeError, ValueError):
+                continue
+            if moment.tzinfo is not None and moment < limit:
+                expired.append(row['notification_id'])
+        if not expired:
+            return 0
+        now, change = self.now(), self._changed(db)
+        for identifier in expired:
+            db.execute('INSERT OR IGNORE INTO notification_dismissals VALUES (?,?,?,?,?)', (*self.scope, identifier, now))
+            db.execute('UPDATE notifications SET change_sequence=? WHERE tenant=? AND user_id=? AND profile=? '
+                       'AND notification_id=?', (change, *self.scope, identifier))
+        return len(expired)
 
     def read_flags(self, body, authorize):
         with self.sources._coordination_lock(create=True):

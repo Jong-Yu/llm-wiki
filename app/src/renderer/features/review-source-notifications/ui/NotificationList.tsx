@@ -24,6 +24,7 @@ import {
   notificationWorkflowPath,
   workflowStateLabel,
 } from '../model/notificationView';
+import { NewsSection } from './NewsSection';
 import styles from './Notifications.module.scss';
 
 type NotificationListProps = { scope: SourceConversionScope };
@@ -260,6 +261,7 @@ export function NotificationList({
           />
         </div>
       </div>
+      <NewsSection scope={scope} />
       <FilterGroup
         label="알림 필터"
         options={filters.map(

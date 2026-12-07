@@ -16,6 +16,7 @@ from core.modules.knowledge.catalogue import search_catalogue
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.aggregation import review_queue, history_query, prepare_question
 from core.modules.knowledge.todo import todo_query
+from core.modules.knowledge.news import NewsStore
 from core.modules.notifications.store import NotificationStore
 from core.modules.ontology.status import graph_status
 from core.modules.reviews.store import ReviewStore
@@ -24,6 +25,7 @@ from .schemas import (
     DocumentKnowledge, KnowledgeQuery, SearchQuery, ConnectionsQuery,
     ContextRequest, FindRequest, ConceptRequest, ImpactRequest,
     ReviewQueueRequest, HistoryRequest, QuestionContextRequest, TodoRequest,
+    NewsRequest, NewsSeen, NewsDismiss,
 )
 from .exploration_schemas import (
     OntologySearchRequest, OntologyNeighborsRequest, OntologyTypesRequest, OntologyTypesPage,
@@ -154,6 +156,27 @@ async def todo(request: Request, tenant: str, token: Annotated[str, Depends(cred
         todo_query(scope.store, access_value(scope),
             NotificationStore(scope.store, access_value(scope), rulesets=request.app.state.rulesets),
             **body.model_dump(exclude={"profile"})))
+
+
+@router.post("/news/query", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(NewsRequest))
+async def news(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
+    """최근 7일 안에 다른 사람이 저장한 문서와 관계 추출 요약을 사람마다 모은다. 원래 기록은 읽기만 한다."""
+    return await json_operation(request, tenant, token, NewsRequest, "read", lambda scope, body:
+        NewsStore(scope.store, access_value(scope)).query(limit=body.limit))
+
+
+@router.post("/news/seen", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(NewsSeen))
+async def news_seen(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
+    """지금까지의 소식을 이 사람만 읽음으로 둔다."""
+    return await json_operation(request, tenant, token, NewsSeen, "read", lambda scope, body:
+        NewsStore(scope.store, access_value(scope)).mark_seen())
+
+
+@router.post("/news/dismiss", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(NewsDismiss))
+async def news_dismiss(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
+    """고른 소식을 이 사람의 목록에서만 뺀다."""
+    return await json_operation(request, tenant, token, NewsDismiss, "read", lambda scope, body:
+        NewsStore(scope.store, access_value(scope)).dismiss(body.keys))
 
 
 @router.post("/history/query", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(HistoryRequest))

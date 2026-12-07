@@ -493,6 +493,27 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
+    // 소식: 최근 7일 안에 다른 사람이 저장한 문서와 관계 추출 요약(사람마다 읽음·지움).
+    operation: z.literal('newsQuery'),
+    input: z.strictObject({ limit }),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
+    operation: z.literal('newsSeen'),
+    input: z.strictObject({}),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
+    operation: z.literal('newsDismiss'),
+    input: z.strictObject({
+      keys: z.array(z.string().min(1).max(600)).min(1).max(100),
+    }),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
     operation: z.literal('reviewQueue'),
     input: z
       .strictObject({

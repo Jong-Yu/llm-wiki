@@ -102,6 +102,26 @@ class TodoRequest(ProfileRequest):
     cursor: str | None = Field(None, min_length=1, max_length=16384)
 
 
+class NewsRequest(ProfileRequest):
+    """소식: 최근 7일 안의 다른 사람 저장·관계 추출 요약."""
+    limit: int = Field(50, ge=1, le=100)
+
+
+class NewsSeen(ProfileRequest):
+    """지금까지의 소식을 읽음으로 둔다."""
+
+
+class NewsDismiss(ProfileRequest):
+    keys: list[str] = Field(min_length=1, max_length=100)
+
+    @field_validator("keys")
+    @classmethod
+    def _keys(cls, value):
+        if any(not key or len(key) > 600 for key in value):
+            raise ValueError("Select news to dismiss")
+        return value
+
+
 class HistoryRequest(AggregateRequest):
     job_ids: list[str] = Field(default_factory=list, max_length=8)
 
