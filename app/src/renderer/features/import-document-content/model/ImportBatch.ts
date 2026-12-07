@@ -169,7 +169,7 @@ export class ImportBatch {
     const taken = this.#taken(key);
     const inspection: TargetInspection = taken.has(row.target)
       ? { state: 'exists', source: null }
-      : await inspectTarget(this.scope, row.target);
+      : await inspectTarget(this.scope, row.target, row.title);
     if (!this.#row(key)) return;
     if (inspection.state !== 'exists') {
       this.#patchRow(key, { check: { state: inspection.state } });

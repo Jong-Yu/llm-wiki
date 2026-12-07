@@ -618,6 +618,16 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   }),
   z.strictObject({
     connectionId,
+    expectedScope: workspaceScopeSchema,
+    // 제목이 정확히 같은 등록 원본(휴지통 제외)을 최근 것부터 찾습니다.
+    operation: z.literal('sourcesByTitle'),
+    input: z.strictObject({
+      title: z.string().trim().min(1).max(200),
+      limit: z.number().int().min(1).max(50).optional(),
+    }),
+  }),
+  z.strictObject({
+    connectionId,
     expectedScope,
     operation: z.literal('documentVersion'),
     input: z.strictObject({ document, history_id: historyId }),

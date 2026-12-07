@@ -253,6 +253,7 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
     ['source_id'],
   ],
   sourceTrash: ['GET', 'sources-trash'],
+  sourcesByTitle: ['GET', 'sources', ['title', 'limit']],
   documentVersions: [
     'GET',
     'documents/versions',

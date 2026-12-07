@@ -4,7 +4,7 @@
 """원본 수신 입력과 등록 결과를 손실 없이 표현하는 전송 모델."""
 
 from typing import Literal
-from pydantic import Field, JsonValue
+from pydantic import Field, JsonValue, model_validator
 
 from core.api.schemas import Access, Model, PaginationQuery
 
@@ -25,7 +25,21 @@ class TrashSource(Model):
 
 
 class SourceListQuery(PaginationQuery):
-    pass
+    # title을 주면 목록 대신 제목이 정확히 같은 원본만 돌려준다(같은 이름 등록 확인용, cursor 없음).
+    title: str | None = Field(None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def title_without_cursor(self):
+        if self.title is not None and self.cursor is not None:
+            raise ValueError("cursor cannot be used with title")
+        return self
+
+
+class SourceTitleMatches(Model):
+    matches: list[dict[str, JsonValue]]
+    truncated: bool
+    scanned: int
+    access: Access
 
 
 class TextRegistration(Model):

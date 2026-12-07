@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import type {
   ConnectionResult,
@@ -15,6 +16,7 @@ import type {
 import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
 import { sourcesGateway } from '@renderer/platform/sources';
+import { workspaceGateway } from '@renderer/platform/workspace';
 
 export type ImportScope = SourceConversionScope & {
   canRegister: boolean;
@@ -342,10 +344,73 @@ export type TargetInspection =
   | { state: 'unknown' }
   | { state: 'exists'; source: ExistingSource | null };
 
-/** 저장 이름의 문서가 있는지와, 있으면 그 문서를 만든 원본(새 버전으로 올릴 대상)을 읽기로만 확인합니다. */
+const titleMatchSchema = z.object({
+  matches: z.array(
+    z.object({
+      source_id: z.string().regex(/^[a-f0-9]{32}$/),
+      title: z.string(),
+      current_version: z.string().regex(/^[a-f0-9]{32}$/),
+      registration_revision: z.string().regex(/^[a-f0-9]{64}$/),
+      version_count: z.number().int().min(1),
+      updated_at: z.string(),
+    }),
+  ),
+});
+
+/** 같은 제목의 등록 원본이 하나뿐일 때만 새 버전으로 올릴 대상으로 씁니다. 여럿이면 어느 것인지 정할 수 없어 고르지 않습니다. */
+async function findSourceByTitle(
+  scope: ImportScope,
+  title: string,
+): Promise<ExistingSource | null> {
+  if (!title.trim()) return null;
+  try {
+    const result = await workspaceGateway.execute({
+      connectionId: scope.connectionId,
+      expectedScope: {
+        userId: scope.userId,
+        tenant: scope.tenant,
+        profileId: scope.profileId,
+        policyRevision: scope.policyRevision,
+        ...(scope.accessRevision
+          ? { accessRevision: scope.accessRevision }
+          : {}),
+      },
+      operation: 'sourcesByTitle',
+      input: { title: title.trim().slice(0, 200), limit: 2 },
+    });
+    if (
+      !result.ok ||
+      result.data.connectionId !== scope.connectionId ||
+      result.data.access.userId !== scope.userId ||
+      result.data.access.tenant !== scope.tenant ||
+      result.data.access.profileId !== scope.profileId ||
+      !sameAccessRevision(result.data.access, scope)
+    )
+      return null;
+    const { matches } = titleMatchSchema.parse(result.data.data);
+    const only = matches.length === 1 ? matches[0] : undefined;
+    if (!only) return null;
+    return {
+      replacement: {
+        sourceId: only.source_id,
+        sourceVersion: only.current_version,
+        expectedRegistrationRevision: only.registration_revision,
+        title: only.title,
+      },
+      versionCount: only.version_count,
+      updatedAt: only.updated_at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 저장 이름의 문서가 있는지와, 있으면 그 문서를 만든 원본(새 버전으로 올릴 대상)을 읽기로만 확인합니다.
+ * 문서에 원본 기록이 없으면 같은 제목의 등록 원본을 서버에 물어 찾습니다. */
 export async function inspectTarget(
   scope: ImportScope,
   document: string,
+  title: string = '',
 ): Promise<TargetInspection> {
   let source: unknown;
   try {
@@ -369,7 +434,7 @@ export async function inspectTarget(
     typeof source.id !== 'string' ||
     !/^[a-f0-9]{32}$/.test(source.id)
   )
-    return { state: 'exists', source: null };
+    return { state: 'exists', source: await findSourceByTitle(scope, title) };
   try {
     const result = await sourcesGateway.versions({
       connectionId: scope.connectionId,

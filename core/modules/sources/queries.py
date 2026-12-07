@@ -211,6 +211,27 @@ def search_titles(self, query, limit):
             "truncated": len(matches) > limit, "scanned": len(catalog)}
 
 
+def title_key(value):
+    # 같은 이름 판정: 한글 조합 방식·대소문자·앞뒤 공백이 달라도 같은 제목으로 본다.
+    return unicodedata.normalize("NFC", value).strip().casefold()
+
+
+def find_by_title(self, title, limit):
+    """제목이 정확히 같은 등록 원본(휴지통 제외)을 최근 판본 먼저 돌려준다. 원본 내용은 읽지 않는다."""
+    if type(limit) is not int or not 1 <= limit <= limits.MAX_PAGE_SIZE:
+        raise limits.SourceValidationError("limit must be an integer from 1 to 50.")
+    if type(title) is not str or not title_key(title) or len(title) > 200:
+        raise limits.SourceValidationError("title must be 1 to 200 characters")
+    needle = title_key(title)
+    with self._coordination_lock():
+        catalog = self._capture_catalog_locked()
+    matches = [item for item in catalog if title_key(item["title"]) == needle]
+    matches.sort(key=lambda item: item["versions"][-1]["created_at"], reverse=True)
+    return {"matches": [{**summary(item), "updated_at": item["versions"][-1]["created_at"]}
+                        for item in matches[:limit]],
+            "truncated": len(matches) > limit, "scanned": len(catalog)}
+
+
 def list_item(catalog):
     # 문서 목록의 등록 원본 항목과 같은 모양이라 화면이 목록과 검색 결과를 같은 부품으로 그린다.
     current = next(v for v in catalog["versions"] if v["source_version"] == catalog["current_version"])

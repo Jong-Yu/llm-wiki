@@ -117,6 +117,10 @@ class SourceStore:
         """등록 원본 제목 검색(내용은 읽지 않음)."""
         return queries.search_titles(self, query, limit)
 
+    def find_by_title(self, title, limit=10):
+        """같은 제목의 등록 원본(새 판본으로 올릴 후보)을 찾는다."""
+        return queries.find_by_title(self, title, limit)
+
     def list_sources(self, *, tenant, scope_key, limit=20, cursor=None):
         # cursor는 이전 페이지의 끝 위치다. 조회 권한과 목록 기준이 달라졌다면 이어 읽지 않는다.
         return queries.list_sources(self, tenant=tenant, scope_key=scope_key, limit=limit, cursor=cursor)

@@ -25,7 +25,7 @@ from .download import OriginalResponse
 from .ingress import SourceHttpError, invalid, upload_input
 from .schemas import (
     EmptyQuery, FileRegistration, FileVersion, SourceCatalog, SourceListQuery,
-    SourcePage, SourceReadQuery, SourceResult, TextRegistration, TextVersion,
+    SourcePage, SourceReadQuery, SourceResult, TextRegistration, TextVersion, SourceTitleMatches,
     TrashSource,
 )
 from core.api.operations import json_operation, body_schema, reauthorize
@@ -157,10 +157,13 @@ async def create_version(request: Request, source_id: Identifier,
     return await register(request, scope, token, True, source_id)
 
 
-@router.get("/sources", response_model=Envelope[SourcePage])
+@router.get("/sources", response_model=Envelope[SourcePage | SourceTitleMatches])
 def list_sources(query: Annotated[SourceListQuery, Query()],
                  scope: Annotated[AccessScope, Depends(authorized)]):
     store = SourceStore(scope.store)
+    if query.title is not None:
+        value = store.find_by_title(query.title, query.limit)
+        return envelope({**value, "access": access_value(scope)})
     value = store.list_sources(tenant=scope.tenant, scope_key=scope_key(scope),
                                limit=query.limit, cursor=query.cursor)
     return envelope({**value, "access": access_value(scope)})
