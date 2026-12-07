@@ -5,6 +5,12 @@ import {
   vocSubmitSchema,
   vocSubmitResultSchema,
 } from '@contracts/voc.contract';
+import {
+  ADMIN_CHANNELS,
+  adminCallResultSchema,
+  adminCallSchema,
+} from '@contracts/admin.contract';
+import type { AdminCall, AdminCallResult } from '@contracts/admin.contract';
 import type {
   VocCaptureRequest,
   VocCaptureResult,
@@ -361,6 +367,12 @@ export function createWikiBridge(
   drop?: AttachmentBridge['drop'],
 ): WikiBridge {
   return {
+    admin: {
+      call: async (request: AdminCall): Promise<AdminCallResult> =>
+        adminCallResultSchema.parse(
+          await invoke(ADMIN_CHANNELS.call, adminCallSchema.parse(request)),
+        ),
+    },
     voc: {
       submit: async (request: VocSubmitRequest): Promise<VocSubmitResult> =>
         vocSubmitResultSchema.parse(

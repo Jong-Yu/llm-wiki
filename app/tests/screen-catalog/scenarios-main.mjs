@@ -487,6 +487,53 @@ export const scenarios = [
   { id: 'G-45', group: '공통', screen: '사용자 가이드', state: '화면 크게 보기', route: '/guide', kind: 'overlay', settle: 1200,
     act: async (page) => { await wait(page, 1500); await page.frameLocator('iframe').first().getByText('화면 크게 보기', { exact: true }).first().click(); } },
 
+  // ── 관리자 영역(D-176): 이 계정에 관리자 표시를 주고 실제 서버로 공간·사람을 바꿉니다. ──
+  { id: 'M-01', group: '관리자', screen: '관리자', state: '관리자 메뉴 · 공간 목록', settle: 1500,
+    act: async (page, context) => {
+      await context.admin('admin', '디자인 검토');
+      await context.admin('request', '새 동료', '배터리 문서를 봐야 합니다');
+      await page.evaluate(async () => { await window.wiki.connection.refreshAccess(); });
+      await context.open('/admin');
+      await page.getByRole('table', { name: '공간 목록' }).waitFor();
+    } },
+  { id: 'M-02', group: '관리자', screen: '관리자', state: '사용자 목록', route: '/admin?tab=users', settle: 1500 },
+  { id: 'M-03', group: '관리자', screen: '관리자', state: '배정 대기 · 요청 1건', route: '/admin?tab=waiting', settle: 1500 },
+  { id: 'M-04', group: '관리자', screen: '관리자', state: '공간 상세 · 사람과 권한', route: '/admin?workspace=sdv-platform', settle: 1800 },
+  { id: 'M-05', group: '관리자', screen: '관리자', state: '배정 대기에서 공간에 넣기 · 권한 고르기', route: '/admin?tab=waiting', settle: 800,
+    act: async (page) => {
+      await page.getByRole('link', { name: '공간에 넣기' }).first().click();
+      await page.getByLabel('넣을 공간').selectOption({ label: 'SDV 플랫폼' });
+      await page.getByRole('checkbox', { name: '위키 편집' }).click();
+    } },
+  { id: 'M-06', group: '관리자', screen: '관리자', state: '넣은 뒤 배정 대기 목록', settle: 1500,
+    act: async (page) => {
+      await page.getByRole('button', { name: '넣기', exact: true }).click();
+      await page.getByText('배정을 기다리는 사람이 없습니다').or(page.getByRole('table', { name: '배정 대기 목록' })).first().waitFor();
+    } },
+  { id: 'M-07', group: '관리자', screen: '관리자', state: '새 공간 만들기', route: '/admin?new=workspace', settle: 600,
+    act: async (page) => {
+      await page.getByLabel('공간 이름').fill('배터리 팀');
+      await page.getByLabel('공간 ID').fill('battery-team');
+    } },
+  { id: 'M-08', group: '관리자', screen: '관리자', state: '만든 공간 상세 · 사람 없음', settle: 1500,
+    act: async (page) => {
+      await page.getByRole('button', { name: '공간 만들기' }).click();
+      await page.getByRole('heading', { name: '배터리 팀' }).waitFor();
+    } },
+  { id: 'M-09', group: '관리자', screen: '관리자', state: '사람 상세 · 소속 공간', route: '/admin?tab=users', settle: 1500,
+    act: async (page) => {
+      await page.getByRole('link', { name: '새 동료' }).click();
+      await page.getByRole('table', { name: '소속 공간' }).waitFor();
+    } },
+  { id: 'M-10', group: '관리자', screen: '관리자', state: '변경 기록', route: '/admin?tab=history', settle: 1800 },
+  { id: 'M-11', group: '관리자', screen: '관리자', state: '다른 관리자가 먼저 바꿈(충돌)', route: '/admin?workspace=battery-team', settle: 800,
+    act: async (page, context) => {
+      await page.getByRole('button', { name: '이름 바꾸기' }).click();
+      await page.getByLabel('새 이름').fill('배터리 개발팀');
+      await context.admin('admin', '다른 관리자');
+      await page.getByRole('button', { name: '저장', exact: true }).click();
+      await page.getByText('다른 관리자가 먼저 바꿨습니다').waitFor();
+    } },
   // ── 권한·작업 공간 선택이 다른 경우 ──────────────────────────────────
   { id: 'P-01', group: '권한', screen: '문서 상세', state: '읽기 전용 권한', data: 'altered', route: doc(SENSOR), rules: READ_ONLY, settle: 2000 },
   { id: 'P-02', group: '권한', screen: '문서 등록', state: '등록 권한 없음', data: 'altered', route: '/register', rules: READ_ONLY, settle: 1500 },

@@ -1,6 +1,7 @@
 import { KnowledgeComparisonService } from '@main/backend/KnowledgeComparisonService';
 import type { ComparisonRuntime } from '@main/backend/KnowledgeComparisonService';
 import { VOC_CHANNELS, vocSubmitSchema } from '@contracts/voc.contract';
+import { ADMIN_CHANNELS, adminCallSchema } from '@contracts/admin.contract';
 import {
   KNOWLEDGE_COMPARISON_CHANNELS,
   knowledgeComparisonListSchema,
@@ -342,6 +343,9 @@ export async function createWebServices(
       platform: process.platform,
     },
   }));
+  register(ADMIN_CHANNELS.call, 1, (value: unknown): Promise<unknown> =>
+    connection.adminCall(adminCallSchema.parse(value)),
+  );
   register(VOC_CHANNELS.submit, 1, (value: unknown): Promise<unknown> =>
     connection.submitVoc(vocSubmitSchema.parse(value)),
   );

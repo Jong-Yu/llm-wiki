@@ -101,6 +101,30 @@ export const authScenarios = [
     },
   },
   {
+    id: 'A-13',
+    group: '로그인',
+    screen: '배정 대기',
+    state: '관리자에게 배정 요청 칸',
+    required: true,
+    act: async (page, context) => {
+      await context.admin('admin', '운영 관리자');
+      await page.reload();
+      await page.getByRole('button', { name: '관리자에게 배정 요청' }).waitFor();
+    },
+  },
+  {
+    id: 'A-14',
+    group: '로그인',
+    screen: '배정 대기',
+    state: '배정 요청 보냄 · 다시 알리기 10분 대기',
+    required: true,
+    act: async (page) => {
+      await page.getByLabel('관리자에게 남길 말(선택)').fill('센서 문서를 검토해야 합니다');
+      await page.getByRole('button', { name: '관리자에게 배정 요청' }).click();
+      await page.getByText(/관리자 1명에게 보냄/).waitFor();
+    },
+  },
+  {
     id: 'A-08',
     group: '로그인',
     screen: '배정 대기',

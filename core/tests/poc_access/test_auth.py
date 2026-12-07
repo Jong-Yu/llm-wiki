@@ -95,7 +95,7 @@ class AccessTests(AuthFixture):
         second = self.restart().login("홍길동")
         self.assertEqual(first, second)
         self.assertEqual(set(first), {"token", "user_id", "display_name", "memberships", "default_tenant",
-                                      "policy_revision", "access_revision"})
+                                      "policy_revision", "access_revision", "is_admin"})
         self.assertEqual(first["display_name"], "홍길동")
         self.assertIsNone(first["default_tenant"])
         self.assertEqual(first["memberships"], {})

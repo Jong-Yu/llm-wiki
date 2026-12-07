@@ -4,6 +4,7 @@
 import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
+  adminFixture,
   createRoot,
   launchApp,
   makeFixtures,
@@ -126,6 +127,8 @@ const context = {
     await seed(root, state.data.userId);
   },
   open,
+  /** 관리자 표시·배정 요청 같은 서버 쪽 준비를 합니다. */
+  admin: (action, name, note) => adminFixture(root, action, name, note),
 };
 
 try {

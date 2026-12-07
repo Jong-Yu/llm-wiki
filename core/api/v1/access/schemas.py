@@ -21,6 +21,8 @@ class Membership(Model):
 class AccessContext(Model):
     user_id: str
     display_name: str
+    # 관리자 영역을 열 수 있는 계정인지(D-176). 옛 서버 응답에는 없을 수 있다.
+    is_admin: bool = False
     default_tenant: str | None
     memberships: dict[str, Membership]
     policy_revision: str

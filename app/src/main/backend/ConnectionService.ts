@@ -1,5 +1,10 @@
 import { isServerUnreachable } from './serverReachability';
 import { vocSubmitSchema, vocReceiptSchema } from '@contracts/voc.contract';
+import {
+  adminCallSchema,
+  adminResultDataSchemas,
+} from '@contracts/admin.contract';
+import type { AdminCall, AdminCallResult } from '@contracts/admin.contract';
 import type {
   VocSubmitRequest,
   VocSubmitResult,
@@ -1018,6 +1023,49 @@ export class ConnectionService {
     };
   }
 
+  /**
+   * 관리자 영역과 배정 요청을 현재 로그인 토큰으로 보냅니다(D-176). 공간 선택과 관계없는 서버 단위 요청이며,
+   * 관리자인지는 서버가 매번 다시 확인합니다. 쓰기는 화면이 읽은 정책 판본을 함께 보내 충돌을 서버가 거릅니다.
+   */
+  async adminCall(request: AdminCall): Promise<AdminCallResult> {
+    if (!adminCallSchema.safeParse(request).success)
+      return apiFailure('invalid_request', '입력한 내용을 확인해 주세요.');
+    const active = this.#active;
+    const token = this.#token;
+    if (!active || !token || active.connectionId !== request.connectionId)
+      return apiFailure(
+        'connection_changed',
+        '로그인 상태가 변경되었습니다. 다시 열어 주세요.',
+      );
+    const route = adminRoute(request);
+    const controller = new AbortController();
+    const result = await readApiJson(
+      `${active.serverUrl}${route.path}`,
+      token,
+      controller,
+      route.body === undefined ? {} : { method: 'POST', body: route.body },
+    );
+    // 응답을 기다리는 사이 다른 계정으로 바뀌었으면 이전 사람의 결과를 보이지 않습니다.
+    if (
+      this.#active?.connectionId !== active.connectionId ||
+      this.#token !== token
+    )
+      return apiFailure(
+        'connection_changed',
+        '로그인 상태가 변경되어 결과를 확인할 수 없습니다.',
+      );
+    if (!result.ok) return adminFailure(result, request.operation);
+    const parsed = z
+      .object({ data: adminResultDataSchemas[request.operation] })
+      .safeParse(result.value);
+    if (!parsed.success)
+      return apiFailure(
+        'invalid_response',
+        '서버 응답을 확인하지 못했습니다. 새로 불러와 주세요.',
+      );
+    return { ok: true, data: parsed.data.data };
+  }
+
   /** 현재 소속을 재조회해 작업 공간의 제한 없는 기본 설정만 선택합니다. */
   async selectWorkspace(
     request: SelectWorkspaceRequest,
@@ -1305,4 +1353,94 @@ export class ConnectionService {
   ): Promise<SourcePreviewResult> {
     return this.#documents.readSourcePreview(request);
   }
+}
+
+type AdminRoute = { path: string; body?: Record<string, unknown> };
+
+/** 화면의 동작 이름을 서버의 고정 주소로만 바꿉니다. 주소에 들어가는 값은 계약에서 이미 검사했습니다. */
+function adminRoute(request: AdminCall): AdminRoute {
+  switch (request.operation) {
+    case 'overview':
+      return { path: 'admin/overview' };
+    case 'history': {
+      const query = new URLSearchParams({ limit: String(request.input.limit) });
+      if (request.input.workspaceId)
+        query.set('workspace_id', request.input.workspaceId);
+      if (request.input.userId) query.set('user_id', request.input.userId);
+      return { path: `admin/history?${query.toString()}` };
+    }
+    case 'createWorkspace':
+      return {
+        path: 'admin/workspaces',
+        body: {
+          expected_revision: request.input.expectedRevision,
+          workspace_id: request.input.workspaceId,
+          display_name: request.input.displayName,
+        },
+      };
+    case 'renameWorkspace':
+      return {
+        path: `admin/workspaces/${request.input.workspaceId}/rename`,
+        body: {
+          expected_revision: request.input.expectedRevision,
+          display_name: request.input.displayName,
+        },
+      };
+    case 'setMembership':
+      return {
+        path: 'admin/memberships',
+        body: {
+          expected_revision: request.input.expectedRevision,
+          user_id: request.input.userId,
+          workspace_id: request.input.workspaceId,
+          permissions: request.input.permissions,
+        },
+      };
+    case 'removeMembership':
+      return {
+        path: 'admin/memberships/remove',
+        body: {
+          expected_revision: request.input.expectedRevision,
+          user_id: request.input.userId,
+          workspace_id: request.input.workspaceId,
+        },
+      };
+    case 'requestAccess':
+      return { path: 'access-requests', body: { note: request.input.note } };
+    case 'myRequest':
+      return { path: 'access-requests/me' };
+  }
+}
+
+/** 서버의 고정 오류 코드만 사람이 읽을 문구로 바꿉니다. 서버 문구는 그대로 옮기지 않습니다. */
+function adminFailure(
+  failure: ApiFailure,
+  operation: AdminCall['operation'],
+): ApiFailure {
+  const { code, status, traceId } = failure.error;
+  const message = ((): string => {
+    if (status === 401) return '로그인 상태를 확인한 뒤 다시 열어 주세요.';
+    if (status === 403) return '관리자만 열 수 있습니다.';
+    if (
+      status === 404 &&
+      (operation === 'overview' || operation === 'myRequest')
+    )
+      return '이 서버는 아직 관리자 영역을 지원하지 않습니다.';
+    if (code === 'conflict')
+      return '다른 관리자가 먼저 바꿨습니다. 새로 불러온 뒤 다시 해 주세요.';
+    if (code === 'workspace_exists') return '같은 ID의 공간이 이미 있습니다.';
+    if (code === 'workspace_name_exists')
+      return '같은 이름의 공간이 이미 있습니다.';
+    if (code === 'workspace_folder_in_use')
+      return '같은 ID의 자료 폴더가 이미 있어 만들 수 없습니다. 다른 ID를 써 주세요.';
+    if (code === 'renotify_too_soon')
+      return '다시 알리기는 10분 뒤에 할 수 있습니다.';
+    if (code === 'already_assigned')
+      return '이미 공간에 배정되었습니다. 지금 확인을 눌러 주세요.';
+    if (status === 404)
+      return '사용자나 공간을 찾을 수 없습니다. 새로 불러와 주세요.';
+    if (status === 422) return '입력한 내용을 확인해 주세요.';
+    return failure.error.message;
+  })();
+  return apiFailure(code, message, status, traceId);
 }

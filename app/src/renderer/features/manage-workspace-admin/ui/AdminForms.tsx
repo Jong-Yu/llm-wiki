@@ -1,0 +1,517 @@
+import { useState } from 'react';
+import type { ChangeEvent, SubmitEvent, JSX } from 'react';
+import { useForm } from 'react-hook-form';
+import { zodResolver } from '@hookform/resolvers/zod';
+import { z } from 'zod';
+import { Link, useNavigate } from 'react-router';
+import { ArrowLeftIcon, RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
+import {
+  ADMIN_PERMISSIONS,
+  adminDisplayNameSchema,
+  adminWorkspaceIdSchema,
+} from '@contracts/admin.contract';
+import type { AdminOverview, AdminPermission } from '@contracts/admin.contract';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Checkbox,
+  Field,
+  Input,
+  Label,
+} from '@renderer/shared/ui/kit';
+import {
+  createWorkspace,
+  removeMembership,
+  renameWorkspace,
+  setMembership,
+} from '../api/admin.api';
+import type { AdminError } from '../api/admin.api';
+import { useAdminChange } from '../model/useAdminOverview';
+import {
+  PERMISSION_GROUPS,
+  PERMISSION_LABELS,
+  knownPermissions,
+} from '../model/permissions';
+
+type User = AdminOverview['users'][number];
+type Workspace = AdminOverview['tenants'][number];
+
+type ChangeErrorProps = {
+  error: AdminError | null;
+  historyMissing?: boolean;
+  onReload: () => void;
+};
+
+/** 저장 실패를 보입니다. 다른 관리자가 먼저 바꿨으면 입력을 남긴 채 새로 읽기를 권합니다. */
+export function ChangeError({
+  error,
+  historyMissing = false,
+  onReload,
+}: ChangeErrorProps): JSX.Element | null {
+  if (historyMissing)
+    return (
+      <Alert variant="warning" role="status">
+        <TriangleAlertIcon />
+        <AlertTitle>저장했지만 변경 기록은 남기지 못했습니다</AlertTitle>
+        <AlertDescription>
+          바뀐 내용은 이미 적용되었습니다. 같은 저장을 다시 하지 않아도 됩니다.
+        </AlertDescription>
+      </Alert>
+    );
+  if (!error) return null;
+  const conflict = error.code === 'conflict';
+  return (
+    <Alert variant="destructive" role="alert">
+      <TriangleAlertIcon />
+      <AlertTitle>
+        {conflict ? '다른 관리자가 먼저 바꿨습니다' : '저장하지 못했습니다'}
+      </AlertTitle>
+      <AlertDescription>
+        {conflict
+          ? '입력한 내용은 그대로 있습니다. 새로 불러와 지금 상태를 확인한 뒤 다시 저장해 주세요.'
+          : error.message}
+      </AlertDescription>
+      {conflict ? (
+        <AlertActions>
+          <Button size="sm" variant="outline" onClick={onReload}>
+            <RefreshCwIcon />
+            새로 불러오기
+          </Button>
+        </AlertActions>
+      ) : null}
+    </Alert>
+  );
+}
+
+const newWorkspaceSchema = z.object({
+  displayName: adminDisplayNameSchema,
+  workspaceId: adminWorkspaceIdSchema,
+});
+type NewWorkspaceFields = z.infer<typeof newWorkspaceSchema>;
+
+type NewWorkspaceFormProps = {
+  overview: AdminOverview;
+  onReload: () => void;
+};
+
+/** 새 공간 만들기. 빈 공간이 생기고 사람은 따로 넣습니다. */
+export function NewWorkspaceForm({
+  overview,
+  onReload,
+}: NewWorkspaceFormProps): JSX.Element {
+  const navigate = useNavigate();
+  const change = useAdminChange(onReload);
+  const {
+    register,
+    handleSubmit,
+    formState: { errors },
+  } = useForm<NewWorkspaceFields>({
+    resolver: zodResolver(newWorkspaceSchema),
+    defaultValues: { displayName: '', workspaceId: '' },
+  });
+  const submit = async (fields: NewWorkspaceFields): Promise<void> => {
+    const saved = await change.run((): ReturnType<typeof createWorkspace> =>
+      createWorkspace(
+        overview.revision,
+        fields.workspaceId,
+        fields.displayName.trim(),
+      ),
+    );
+    if (saved)
+      void navigate(
+        `/admin?workspace=${encodeURIComponent(fields.workspaceId)}`,
+      );
+  };
+  return (
+    <form
+      className="grid max-w-[720px] gap-4"
+      aria-label="새 공간"
+      onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
+        void handleSubmit(submit)(event);
+      }}
+    >
+      <BackLink to="/admin?tab=workspaces" label="공간 목록" />
+      <h2 className="m-0 text-lg font-semibold">새 공간</h2>
+      <Field
+        label="공간 이름"
+        htmlFor="admin-workspace-name"
+        error={
+          errors.displayName ? '이름을 160자 안으로 적어 주세요.' : undefined
+        }
+      >
+        <Input
+          id="admin-workspace-name"
+          autoComplete="off"
+          aria-invalid={errors.displayName ? true : undefined}
+          {...register('displayName')}
+        />
+      </Field>
+      <Field
+        label="공간 ID"
+        htmlFor="admin-workspace-id"
+        description="영문 소문자로 시작하고 소문자·숫자·-·_만 씁니다. 자료 폴더 이름이 되며 나중에 바꿀 수 없습니다."
+        error={
+          errors.workspaceId
+            ? '영문 소문자로 시작하는 64자 안의 ID를 적어 주세요.'
+            : undefined
+        }
+      >
+        <Input
+          id="admin-workspace-id"
+          autoComplete="off"
+          spellCheck={false}
+          aria-invalid={errors.workspaceId ? true : undefined}
+          {...register('workspaceId')}
+        />
+      </Field>
+      <ChangeError error={change.error} onReload={onReload} />
+      <div className="flex gap-2">
+        <Button type="submit" disabled={change.pending}>
+          {change.pending ? '만드는 중…' : '공간 만들기'}
+        </Button>
+        <Button
+          variant="ghost"
+          className="no-underline hover:no-underline text-foreground"
+          asChild
+        >
+          <Link to="/admin?tab=workspaces">취소</Link>
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+type RenameWorkspaceProps = {
+  overview: AdminOverview;
+  workspace: Workspace;
+  onReload: () => void;
+};
+
+/** 공간 이름 바꾸기. ID와 자료 폴더는 그대로입니다. */
+export function RenameWorkspace({
+  overview,
+  workspace,
+  onReload,
+}: RenameWorkspaceProps): JSX.Element {
+  const [editing, setEditing] = useState<boolean>(false);
+  const [name, setName] = useState<string>(workspace.display_name);
+  const change = useAdminChange(onReload);
+  const valid = adminDisplayNameSchema.safeParse(name).success;
+  if (!editing)
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        onClick={(): void => {
+          setName(workspace.display_name);
+          change.clear();
+          setEditing(true);
+        }}
+      >
+        이름 바꾸기
+      </Button>
+    );
+  return (
+    <form
+      className="grid w-full max-w-[720px] gap-2"
+      aria-label="공간 이름 바꾸기"
+      onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
+        event.preventDefault();
+        if (!valid) return;
+        void change
+          .run((): ReturnType<typeof renameWorkspace> =>
+            renameWorkspace(overview.revision, workspace.id, name.trim()),
+          )
+          .then((saved: boolean): void => {
+            if (saved) setEditing(false);
+          });
+      }}
+    >
+      <Label htmlFor="admin-rename">새 이름</Label>
+      <div className="flex gap-2">
+        <Input
+          id="admin-rename"
+          value={name}
+          autoComplete="off"
+          aria-invalid={valid ? undefined : true}
+          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+            setName(event.target.value)
+          }
+        />
+        <Button type="submit" disabled={!valid || change.pending}>
+          저장
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={(): void => setEditing(false)}
+        >
+          취소
+        </Button>
+      </div>
+      <ChangeError error={change.error} onReload={onReload} />
+    </form>
+  );
+}
+
+type PermissionPickerProps = {
+  value: readonly AdminPermission[];
+  onChange: (next: AdminPermission[]) => void;
+  disabled?: boolean;
+};
+
+/** 권한을 업무별로 고릅니다. 자료 읽기는 늘 켜져 있고 끌 수 없습니다. */
+export function PermissionPicker({
+  value,
+  onChange,
+  disabled = false,
+}: PermissionPickerProps): JSX.Element {
+  const toggle = (permission: AdminPermission, on: boolean): void => {
+    const next = new Set<AdminPermission>([...value, 'read']);
+    if (on) next.add(permission);
+    else next.delete(permission);
+    onChange(
+      ADMIN_PERMISSIONS.filter((item: AdminPermission): boolean =>
+        next.has(item),
+      ),
+    );
+  };
+  return (
+    <fieldset className="m-0 grid gap-3 border-0 p-0" disabled={disabled}>
+      <legend className="mb-2 text-sm font-medium">권한</legend>
+      <label className="flex items-center gap-2 text-sm">
+        <Checkbox checked disabled aria-describedby="admin-read-note" />
+        {PERMISSION_LABELS.read}
+        <span id="admin-read-note" className="text-xs text-muted-foreground">
+          늘 함께 줍니다
+        </span>
+      </label>
+      {PERMISSION_GROUPS.map(
+        (group: (typeof PERMISSION_GROUPS)[number]): JSX.Element => (
+          <div key={group.title} className="grid gap-2">
+            <p className="m-0 text-xs font-medium text-muted-foreground">
+              {group.title}
+            </p>
+            <div className="flex flex-wrap gap-x-5 gap-y-2">
+              {group.permissions.map(
+                (permission: AdminPermission): JSX.Element => (
+                  <label
+                    key={permission}
+                    className="flex items-center gap-2 text-sm"
+                  >
+                    <Checkbox
+                      checked={value.includes(permission)}
+                      onCheckedChange={(
+                        checked: boolean | 'indeterminate',
+                      ): void => toggle(permission, checked === true)}
+                    />
+                    {PERMISSION_LABELS[permission]}
+                  </label>
+                ),
+              )}
+            </div>
+          </div>
+        ),
+      )}
+    </fieldset>
+  );
+}
+
+type MembershipEditorProps = {
+  overview: AdminOverview;
+  /** 고정된 대상입니다. 공간에서 왔으면 공간, 사용자에게서 왔으면 사용자가 정해져 있습니다. */
+  fixedWorkspace: Workspace | null;
+  fixedUser: User | null;
+  backTo: string;
+  backLabel: string;
+  onReload: () => void;
+};
+
+/**
+ * 한 사람의 한 공간 소속을 정합니다. 새로 넣을 때는 읽기만 골라 둔 채 시작하고,
+ * 이미 있는 소속이면 지금 권한에서 시작해 저장하거나 공간에서 뺍니다.
+ */
+export function MembershipEditor({
+  overview,
+  fixedWorkspace,
+  fixedUser,
+  backTo,
+  backLabel,
+  onReload,
+}: MembershipEditorProps): JSX.Element {
+  const navigate = useNavigate();
+  const [workspaceId, setWorkspaceId] = useState<string>(
+    fixedWorkspace?.id ?? '',
+  );
+  const [userId, setUserId] = useState<string>(fixedUser?.id ?? '');
+  const user = overview.users.find((item: User): boolean => item.id === userId);
+  const current = user?.memberships[workspaceId];
+  const [draft, setDraft] = useState<AdminPermission[] | null>(null);
+  const permissions: AdminPermission[] =
+    draft ??
+    (current
+      ? knownPermissions(current.permissions)
+      : knownPermissions(overview.default_permissions));
+  const [confirmRemove, setConfirmRemove] = useState<boolean>(false);
+  const change = useAdminChange(onReload);
+  const workspace = overview.tenants.find(
+    (item: Workspace): boolean => item.id === workspaceId,
+  );
+  const candidates = fixedWorkspace ? overview.users : overview.tenants;
+  const save = (): void => {
+    if (!user || !workspace) return;
+    void change
+      .run((): ReturnType<typeof setMembership> =>
+        setMembership(overview.revision, user.id, workspace.id, permissions),
+      )
+      .then((saved: boolean): void => {
+        if (saved) void navigate(backTo);
+      });
+  };
+  const remove = (): void => {
+    if (!user || !workspace) return;
+    void change
+      .run((): ReturnType<typeof removeMembership> =>
+        removeMembership(overview.revision, user.id, workspace.id),
+      )
+      .then((saved: boolean): void => {
+        if (saved) void navigate(backTo);
+      });
+  };
+  return (
+    <section className="grid max-w-[720px] gap-4" aria-label="소속과 권한">
+      <BackLink to={backTo} label={backLabel} />
+      <h2 className="m-0 text-lg font-semibold">
+        {current ? '권한 바꾸기' : fixedWorkspace ? '사람 넣기' : '공간에 넣기'}
+      </h2>
+      <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
+        {fixedWorkspace ? (
+          <>
+            <dt className="text-muted-foreground">공간</dt>
+            <dd className="m-0">{fixedWorkspace.display_name}</dd>
+          </>
+        ) : null}
+        {fixedUser ? (
+          <>
+            <dt className="text-muted-foreground">사람</dt>
+            <dd className="m-0">{fixedUser.display_name}</dd>
+          </>
+        ) : null}
+      </dl>
+      {!(fixedWorkspace && fixedUser) ? (
+        <Field
+          label={fixedWorkspace ? '넣을 사람' : '넣을 공간'}
+          htmlFor="admin-member-target"
+        >
+          <select
+            id="admin-member-target"
+            className="focus-ring h-9 rounded-md border border-input bg-background px-3 text-sm"
+            value={fixedWorkspace ? userId : workspaceId}
+            onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
+              if (fixedWorkspace) setUserId(event.target.value);
+              else setWorkspaceId(event.target.value);
+              setDraft(null);
+              setConfirmRemove(false);
+            }}
+          >
+            <option value="">고르기</option>
+            {fixedWorkspace
+              ? overview.users.map((item: User): JSX.Element => (
+                  <option key={item.id} value={item.id}>
+                    {item.display_name}
+                    {item.memberships[fixedWorkspace.id] ? ' (이미 있음)' : ''}
+                  </option>
+                ))
+              : overview.tenants.map((item: Workspace): JSX.Element => (
+                  <option key={item.id} value={item.id}>
+                    {item.display_name}
+                    {fixedUser?.memberships[item.id] ? ' (이미 있음)' : ''}
+                  </option>
+                ))}
+          </select>
+          {candidates.length === 0 ? (
+            <p className="m-0 text-xs text-muted-foreground">
+              {fixedWorkspace
+                ? '가입한 사람이 없습니다.'
+                : '공간이 없습니다. 먼저 공간을 만들어 주세요.'}
+            </p>
+          ) : null}
+        </Field>
+      ) : null}
+      {current ? (
+        <p className="m-0 text-sm text-muted-foreground">
+          이미 이 공간에 있습니다. 지금 권한에서 시작합니다.
+        </p>
+      ) : (
+        <p className="m-0 text-sm text-muted-foreground">
+          새로 넣는 사람은 읽기만 골라 둡니다. 필요한 권한만 더해 주세요.
+        </p>
+      )}
+      <PermissionPicker
+        value={permissions}
+        onChange={setDraft}
+        disabled={!user || !workspace || change.pending}
+      />
+      <ChangeError error={change.error} onReload={onReload} />
+      <div className="flex flex-wrap items-center gap-2">
+        <Button disabled={!user || !workspace || change.pending} onClick={save}>
+          {change.pending ? '저장 중…' : current ? '권한 저장' : '넣기'}
+        </Button>
+        <Button
+          variant="ghost"
+          className="no-underline hover:no-underline text-foreground"
+          asChild
+        >
+          <Link to={backTo}>취소</Link>
+        </Button>
+        {current ? (
+          confirmRemove ? (
+            <span className="ml-auto flex items-center gap-2 text-sm">
+              공간에서 뺄까요? 계정과 자료는 남습니다.
+              <Button
+                size="sm"
+                variant="destructive"
+                disabled={change.pending}
+                onClick={remove}
+              >
+                빼기
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={(): void => setConfirmRemove(false)}
+              >
+                그만두기
+              </Button>
+            </span>
+          ) : (
+            <Button
+              className="ml-auto"
+              variant="outline"
+              onClick={(): void => setConfirmRemove(true)}
+            >
+              공간에서 빼기
+            </Button>
+          )
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
+type BackLinkProps = { to: string; label: string };
+
+/** 관리 화면 안의 위 단계로 돌아가는 고리입니다. */
+export function BackLink({ to, label }: BackLinkProps): JSX.Element {
+  return (
+    <Button variant="link" size="sm" className="w-fit" asChild>
+      <Link to={to}>
+        <ArrowLeftIcon />
+        {label}
+      </Link>
+    </Button>
+  );
+}

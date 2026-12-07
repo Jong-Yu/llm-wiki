@@ -21,6 +21,8 @@ import { UserGuidePage } from '@renderer/pages/guide/UserGuidePage';
 import { ErrorReportPage } from '@renderer/pages/report/ErrorReportPage';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
 import { TemplatesPage } from '@renderer/pages/templates/TemplatesPage';
+import { AdminPage } from '@renderer/pages/admin/AdminPage';
+import { AccessRequestPanel } from '@renderer/features/manage-workspace-admin';
 import { AppShell } from './AppShell';
 import { RetainedWorkspace } from './RetainedWorkspace';
 
@@ -91,6 +93,7 @@ function renderWorkspaceRoutes(location: Location): JSX.Element {
       <Route path="/settings" element={<ConnectionSettingsPage />} />
       <Route path="/guide" element={<UserGuidePage />} />
       <Route path="/report" element={<ErrorReportPage />} />
+      <Route path="/admin" element={<AdminPage />} />
       <Route path="*" element={<MissingPage />} />
     </Routes>
   );
@@ -106,6 +109,10 @@ export function App(): JSX.Element {
           <UserGuidePage standalone />
         ) : undefined
       }
+      adminContent={
+        location.pathname === '/admin' ? <AdminPage standalone /> : undefined
+      }
+      waitingExtra={<AccessRequestPanel />}
     >
       <AppShell>
         <RetainedWorkspace render={renderWorkspaceRoutes} />

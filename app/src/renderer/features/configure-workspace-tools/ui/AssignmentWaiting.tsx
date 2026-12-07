@@ -1,7 +1,12 @@
 import { useEffect, useEffectEvent } from 'react';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { Link } from 'react-router';
-import { CircleAlertIcon, LogOutIcon, RefreshCwIcon } from 'lucide-react';
+import {
+  CircleAlertIcon,
+  LogOutIcon,
+  RefreshCwIcon,
+  ShieldIcon,
+} from 'lucide-react';
 import type { RememberedAccount } from '@contracts/connection.contract';
 import { Button } from '@renderer/shared/ui/kit';
 
@@ -15,6 +20,10 @@ type AssignmentWaitingProps = {
   loggingOut: boolean;
   onCheck: () => void;
   onLogout: () => void;
+  /** 관리자 표시가 있는 계정이면 관리자 영역으로 가는 단추를 보입니다. */
+  admin?: boolean;
+  /** 관리자에게 배정 요청 칸입니다. */
+  extra?: ReactNode;
 };
 
 /**
@@ -28,6 +37,8 @@ export function AssignmentWaiting({
   loggingOut,
   onCheck,
   onLogout,
+  admin = false,
+  extra,
 }: AssignmentWaitingProps): JSX.Element {
   const check = useEffectEvent((): void => {
     if (!checking && !loggingOut) onCheck();
@@ -81,6 +92,16 @@ export function AssignmentWaiting({
           </dd>
         </div>
       </dl>
+      {admin ? (
+        <Button className="w-fit" asChild>
+          <Link to="/admin">
+            <ShieldIcon />
+            관리자 영역 열기
+          </Link>
+        </Button>
+      ) : (
+        extra
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="link" size="sm" className="px-0" asChild>
           <Link to="/guide">사용자 가이드</Link>

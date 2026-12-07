@@ -206,7 +206,9 @@ class AccessPolicy:
         digests, names = set(), set()
         for user_id, user in users.items():
             _id(user_id)
-            _fields(user, {"token_sha256", "memberships"}, {"display_name", "default_tenant", "auth_generation"})
+            _fields(user, {"token_sha256", "memberships"}, {"display_name", "default_tenant", "auth_generation", "admin"})
+            if "admin" in user and user["admin"] is not True:
+                raise ValueError("Invalid admin flag")
             name = user.get("display_name", user_id)
             if normalize_name(name) != name or name in names:
                 raise ValueError("Invalid or duplicate display name")
@@ -309,6 +311,7 @@ class AccessPolicy:
             }
         user = policy["users"][user_id]
         return {"user_id": user_id, "display_name": user.get("display_name", user_id),
+                "is_admin": user.get("admin") is True,
                 "memberships": memberships,
                 "default_tenant": user.get("default_tenant", next(iter(sorted(memberships)), None)),
                 "policy_revision": revision, "access_revision": cls.access_revision(policy, user_id)}

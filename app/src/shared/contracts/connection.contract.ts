@@ -88,6 +88,8 @@ export type ConnectionSnapshot = (
       accessRevision?: string;
       displayName?: string;
       defaultTenant?: string | null;
+      /** 관리자 표시가 있는 계정이면 true입니다. 메뉴 표시용이며 권한 확인은 서버가 합니다. */
+      isAdmin?: boolean;
       workspaces: WorkspaceMembership[];
       selection: { tenant: string; profile: string } | null;
       checkedAt: string;
@@ -131,6 +133,8 @@ export type AccessContext = {
   accessRevision?: string;
   displayName?: string;
   defaultTenant?: string | null;
+  /** 늘 채웁니다. 이전 연결 상태에 덮어써 관리자 해제도 바로 반영합니다. */
+  isAdmin: boolean;
   policyRevision: string;
   workspaces: WorkspaceMembership[];
 };
@@ -308,6 +312,7 @@ export function parseAccessContext(value: unknown): AccessContext {
     ...(data.default_tenant === undefined
       ? {}
       : { defaultTenant: nullableString(data.default_tenant) }),
+    isAdmin: data.is_admin === true,
     policyRevision: string(data.policy_revision),
     workspaces,
   };
@@ -432,6 +437,7 @@ export function parseConnectionResult(value: unknown): ConnectionResult {
       ...(data.defaultTenant === undefined
         ? {}
         : { defaultTenant: nullableString(data.defaultTenant) }),
+      ...(data.isAdmin === true ? { isAdmin: true as const } : {}),
       ...extras,
       workspaces,
       selection,

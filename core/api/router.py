@@ -5,6 +5,7 @@
 
 from fastapi import APIRouter
 from core.api.v1.access.router import router as access
+from core.api.v1.admin.router import router as admin
 from core.api.v1.documents.router import router as documents
 from core.api.v1.knowledge.router import router as knowledge
 from core.api.v1.sources.router import router as sources
@@ -28,6 +29,7 @@ router = APIRouter(prefix="/api/v1", responses={
     code: {"model": ErrorEnvelope} for code in (400, 401, 403, 404, 405, 409, 413, 415, 421, 422, 500, 503)
 })
 router.include_router(access)
+router.include_router(admin)
 router.include_router(voc)
 router.include_router(documents, prefix="/tenants/{tenant}")
 router.include_router(knowledge, prefix="/tenants/{tenant}")

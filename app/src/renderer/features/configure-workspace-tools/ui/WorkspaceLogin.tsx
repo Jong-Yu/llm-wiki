@@ -13,12 +13,21 @@ import { AssignmentWaiting } from './AssignmentWaiting';
 import { ServerAccessForm } from './ServerAccessForm';
 import styles from './WorkspaceTools.module.scss';
 
-type WorkspaceLoginProps = { children: ReactNode; publicContent?: ReactNode };
+type WorkspaceLoginProps = {
+  children: ReactNode;
+  publicContent?: ReactNode;
+  /** 소속 공간이 없는 관리자가 관리자 영역을 열 때 보일 화면입니다. */
+  adminContent?: ReactNode;
+  /** 배정 대기 화면에 덧붙일 칸(관리자에게 배정 요청)입니다. */
+  waitingExtra?: ReactNode;
+};
 
 /** 인증이 없는 동안 자료 화면을 내리고 로그인 또는 공개 가이드를 표시합니다. */
 export function WorkspaceLogin({
   children,
   publicContent,
+  adminContent,
+  waitingExtra,
 }: WorkspaceLoginProps): JSX.Element {
   const tools = useWorkspaceTools(false);
   // 최근 계정이 있으면 계정 고르기를 먼저 보이고, ‘다른 계정으로 로그인’을 누르면 입력 화면으로 갑니다.
@@ -45,6 +54,12 @@ export function WorkspaceLogin({
     );
   }
   if (publicContent) return <>{publicContent}</>;
+  const admin =
+    waiting && tools.connection?.status === 'connected'
+      ? tools.connection.isAdmin === true
+      : false;
+  // 첫 관리자는 아직 어느 공간에도 없으므로 배정 대기 화면에서 관리자 영역을 바로 엽니다.
+  if (admin && adminContent) return <>{adminContent}</>;
   const account = tools.connection?.rememberedAccount;
   const recent = tools.connection?.recentAccounts ?? [];
   const choosing = !waiting && !other && recent.length > 0;
@@ -81,6 +96,8 @@ export function WorkspaceLogin({
             onLogout={(): void => {
               void tools.disconnect();
             }}
+            admin={admin}
+            extra={waitingExtra}
           />
         ) : tools.connection && choosing ? (
           <RecentAccounts

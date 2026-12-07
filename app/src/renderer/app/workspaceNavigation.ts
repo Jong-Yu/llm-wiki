@@ -37,6 +37,7 @@ export function workspacePageKey(pathname: string, search: string): string {
     case '/settings':
     case '/guide':
     case '/report':
+    case '/admin':
     case '/sessions':
     case '/sessions/history':
       return pathname;
@@ -195,6 +196,8 @@ export function workspaceBreadcrumb(
       return [{ label: '사용자 가이드' }];
     case '/report':
       return [{ label: '오류 보고' }];
+    case '/admin':
+      return [{ label: '관리자' }];
     default:
       return [];
   }

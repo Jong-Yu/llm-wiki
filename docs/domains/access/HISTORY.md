@@ -1,5 +1,11 @@
 # 인증·워크스페이스 실행 기록
 
+## 2026-12-07 — D-176 관리자 영역(관리자 표시·공간·소속·배정 요청)
+
+- 서버: 정책 사용자 항목에 `admin`(true만)을 더하고 `access-context`에 `is_admin`을 붙였다. `GET /admin/overview`·`GET /admin/history`·`POST /admin/workspaces`·`POST /admin/workspaces/{id}/rename`·`POST /admin/memberships`·`POST /admin/memberships/remove`와 본인용 `POST /access-requests`·`GET /access-requests/me`를 만들었다(`core/modules/access/admin.py`). 관리자 지정 명령 `tools/access_admin.py`.
+- 검증: `core.tests.poc_access.test_admin` 8개(관리자만 열림 403·401, 만들기·이름 바꾸기·넣기·권한 바꾸기·빼기와 읽기 자동 포함, 기본 공간, 다른 사용자 토큰 보존, 오래된 판본 409와 폴더 미생성, 같은 ID·같은 이름·자료 있는 폴더 거부, 같은 판본 동시 4건 중 1건만 확정, 기록 실패에도 변경 유지, 배정 요청 10분 제한·배정 시 지움, 재시작 뒤 표시 유지·해제, 명령으로 켜기·끄기) 통과. 기존 인증 시험의 응답 칸 기대값에 `is_admin`을 더해 poc_access 38개 통과.
+- 운영 서버에 관리자를 지정하지 않았고 실제 서버 반영·배포는 하지 않았다.
+
 ## 2026-11-19 — 요청한 신규 계정의 SDV 플랫폼 배정
 
 - 명시 요청으로 미배정 계정 하나에 `sdv-platform`의 중립 `default`와 `read`를 부여한 뒤, 후속 요청으로 지원 업무 권한 9종까지 확대했다. 관리자·다른 공간 권한은 추가하지 않았다.

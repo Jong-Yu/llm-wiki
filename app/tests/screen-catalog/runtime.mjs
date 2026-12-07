@@ -58,6 +58,16 @@ export async function seed(root, userId) {
   return stdout.trim();
 }
 
+/** 격리 서버에 관리자 표시를 주거나(admin) 배정 요청을 보낸 대기 계정을 만듭니다(request). */
+export async function adminFixture(root, action, name, note = '') {
+  const { stdout } = await execute(
+    python,
+    [join(appRoot, 'tests/screen-catalog/admin_fixture.py'), join(root, 'server'), action, name, note],
+    { cwd: projectRoot, env: { ...process.env, PYTHONPATH: projectRoot } },
+  );
+  return stdout.trim();
+}
+
 /**
  * 등록 템플릿의 항목별 작성(registered-template-parts) 호출에 답하는 부분입니다.
  * 채팅 E2E 가짜 AI는 이 규약 이전 형식으로만 답하므로 캡처용 복사본에만 덧붙입니다.

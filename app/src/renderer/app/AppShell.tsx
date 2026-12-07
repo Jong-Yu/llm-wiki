@@ -15,6 +15,7 @@ import {
   MessageSquareIcon,
   NetworkIcon,
   SettingsIcon,
+  ShieldIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type {
@@ -133,6 +134,7 @@ const pageTitles: Readonly<Record<string, string>> = {
   '/tasks': '작업',
   '/settings': '연결 설정',
   '/guide': '사용자 가이드',
+  '/admin': '관리자',
 };
 
 /** 하위 영역이 여럿이라 헤더·본문 영역을 각각 별도 패널로 나누는 화면입니다. */
@@ -530,6 +532,21 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               ))}
             </nav>
             <div className={styles.sidebarBottom}>
+              {snapshot?.status === 'connected' && snapshot.isAdmin ? (
+                <Link
+                  to="/admin"
+                  className={styles.settingsLink}
+                  aria-label="관리자"
+                  title="관리자"
+                  aria-current={
+                    location.pathname === '/admin' ? 'page' : undefined
+                  }
+                  onClick={openDestination}
+                >
+                  <ShieldIcon size={18} aria-hidden="true" />
+                  <span className={styles.navigationText}>관리자</span>
+                </Link>
+              ) : null}
               <HelpMenu
                 compact={!sidebarOpen && !hoverOpen}
                 onNavigate={openDestination}
