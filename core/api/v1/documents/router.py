@@ -11,8 +11,13 @@ from core.modules.access.policy import AccessScope
 from core.modules.knowledge.catalogue import list_catalogue
 from core.modules.documents.history import list_versions, read_version, save_content, restore_version
 from core.modules.documents.changes import document_fields
-from .schemas import ContentQuery, DocumentContent, DocumentPage, CatalogueQuery, VersionsQuery, SaveContent, RestoreContent, TrashDocument, TrashQuery
+from .schemas import ContentQuery, DocumentContent, DocumentPage, CatalogueQuery, VersionsQuery, SaveContent, RestoreContent, TrashDocument, TrashQuery, RestoreMany
 from core.modules.documents import trash
+from core.modules.documents.store import RevisionConflictError, StorageBusyError
+from core.modules.access.policy import AccessDenied, PolicyError
+from core.modules.sources import trash as source_trash
+from core.modules.sources.contracts import SourceConflictError
+from core.modules.sources.store import SourceStore
 
 router = APIRouter(tags=["documents"])
 
@@ -39,6 +44,52 @@ async def restore_trashed_document(request: Request, tenant: str, token: Annotat
         return trash.restore(scope.store, body.document, body.expected_revision,
             before_commit=lambda: reauthorize(request, tenant, token, "write", body.profile, expected=scope))
     return await json_operation(request, tenant, token, TrashDocument, "write", operation)
+
+
+def _restore_code(error):
+    """항목 하나의 실패를 공통 오류 코드로 줄인다. 원래 메시지·경로는 내보내지 않는다."""
+    if isinstance(error, (RevisionConflictError, SourceConflictError)):
+        return "conflict"
+    if isinstance(error, StorageBusyError):
+        return "storage_busy"
+    if isinstance(error, (AccessDenied, PolicyError)):
+        return "forbidden"
+    if isinstance(error, FileNotFoundError):
+        return "not_found"
+    return "restore_failed"
+
+
+@router.post("/trash/restore-many", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(RestoreMany))
+async def restore_many(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
+    """휴지통의 Wiki·원본 여러 개를 차례로 복원한다.
+
+    항목마다 기존 한 개 복원과 같은 기준 판본 확인·저장 직전 권한 확인을 거친다. 하나가 실패해도
+    나머지는 계속하되, 권한이 바뀌면 남은 항목은 시도하지 않는다(not_attempted). 자동 재시도는 없다.
+    """
+    def operation(scope, body):
+        results, stopped = [], False
+        for item in body.items:
+            target = {"kind": item.kind, **({"document": item.document} if item.kind == "wiki" else {"source_id": item.source_id})}
+            if stopped:
+                results.append({**target, "ok": False, "code": "not_attempted"})
+                continue
+            try:
+                if item.kind == "wiki":
+                    value = trash.restore(scope.store, item.document, item.expected_revision,
+                        before_commit=lambda: reauthorize(request, tenant, token, "write", body.profile, expected=scope))
+                else:
+                    value = source_trash.set_state(SourceStore(scope.store), item.source_id,
+                        item.expected_registration_revision, restore=True,
+                        authorize=lambda: access_value(reauthorize(request, tenant, token, "source_write", body.profile, expected=scope)))
+                results.append({**target, "ok": True, "state": value.get("state", "restored"),
+                                "cleanup_failures": value.get("cleanup_failures", [])})
+            except Exception as error:  # 항목별로 결과를 남기고 다음 항목으로 간다.
+                code = _restore_code(error)
+                stopped = code == "forbidden"
+                results.append({**target, "ok": False, "code": code})
+        restored = sum(1 for value in results if value["ok"])
+        return {"items": results, "restored": restored, "failed": len(results) - restored}
+    return await json_operation(request, tenant, token, RestoreMany, "read", operation)
 
 
 @router.get("/documents", response_model=Envelope[DocumentPage])

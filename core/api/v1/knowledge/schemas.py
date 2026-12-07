@@ -19,6 +19,8 @@ class SearchQuery(Model):
     limit: int = Field(20, ge=1, le=50, strict=False)
     profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
     group_sources: bool = Field(False, strict=False)
+    # 검색 결과에도 목록처럼 문서마다 추출 상태(ready·stale·missing·unknown)를 붙인다.
+    include_status: bool = Field(False, strict=False)
 
     @field_validator("limit", mode="before")
     @classmethod

@@ -207,7 +207,11 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
     'GET',
     ['analysis-jobs', 'job_id', 'artifacts/requests', 'request_id'],
   ],
-  search: ['GET', 'documents/search', ['query', 'limit', 'group_sources']],
+  search: [
+    'GET',
+    'documents/search',
+    ['query', 'limit', 'group_sources', 'include_status'],
+  ],
   ontology: ['GET', 'documents/ontology', ['document']],
   connections: ['GET', 'documents/connections', ['document', 'limit']],
   context: ['POST', 'knowledge/context/query'],
@@ -225,6 +229,17 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   trashDocument: ['POST', 'documents/trash', 'write'],
   restoreTrashedDocument: ['POST', 'documents/trash/restore', 'write'],
   documentTrash: ['GET', 'documents/trash'],
+  restoreTrashMany: [
+    'POST',
+    'trash/restore-many',
+    (input: Inputs['restoreTrashMany']): string =>
+      input.items.every(
+        (item: Inputs['restoreTrashMany']['items'][number]): boolean =>
+          item.kind === 'source',
+      )
+        ? 'source_write'
+        : 'write',
+  ],
   trashSource: [
     'POST',
     ['sources', 'source_id', 'trash'],

@@ -387,6 +387,7 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
     input: z.strictObject({
       query: z.string().min(1).max(200),
       group_sources: z.boolean().optional(),
+      include_status: z.boolean().optional(),
       limit: z.number().int().min(1).max(50).optional(),
     }),
   }),
@@ -576,6 +577,31 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
     input: z.strictObject({
       source_id: id,
       expected_registration_revision: revision,
+    }),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope: workspaceScopeSchema,
+    // 휴지통 여러 개를 한 요청으로 복원합니다. 서버가 항목마다 따로 처리·보고합니다.
+    operation: z.literal('restoreTrashMany'),
+    input: z.strictObject({
+      items: z
+        .array(
+          z.union([
+            z.strictObject({
+              kind: z.literal('wiki'),
+              document,
+              expected_revision: revision,
+            }),
+            z.strictObject({
+              kind: z.literal('source'),
+              source_id: id,
+              expected_registration_revision: revision,
+            }),
+          ]),
+        )
+        .min(1)
+        .max(50),
     }),
   }),
   z.strictObject({

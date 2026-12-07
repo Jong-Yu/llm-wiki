@@ -39,6 +39,8 @@ const searchSchema = z.object({
       document: z.string().min(1).max(4096).refine(isDocumentPath),
       revision: z.string().regex(/^[a-f0-9]{64}$/),
       snippet: z.string(),
+      // include_status로 요청하면 목록처럼 추출 상태가 함께 옵니다(옛 서버는 주지 않음).
+      graph_status: z.enum(['ready', 'stale', 'missing', 'unknown']).optional(),
     }),
   ),
   truncated: z.boolean(),
@@ -331,7 +333,12 @@ export async function queryDocumentLibrary(
             : {}),
         },
         operation: 'search',
-        input: { query: request.query, limit: 50, group_sources: true },
+        input: {
+          query: request.query,
+          limit: 50,
+          group_sources: true,
+          include_status: true,
+        },
       });
       if (!response.ok)
         return {
@@ -362,6 +369,7 @@ export async function queryDocumentLibrary(
           document: match.document,
           revision: match.revision,
           sourceStatus: 'unknown',
+          ...(match.graph_status ? { graphStatus: match.graph_status } : {}),
         }),
       );
       const sourceMatches = data.sources?.matches ?? [];

@@ -203,7 +203,7 @@ def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sou
                     "requires_refresh": False}
 
 
-def search_catalogue(store, query, limit, *, scope_key):
+def search_catalogue(store, query, limit, *, scope_key, include_status=False):
     """기존 검색 한도·부분 표시를 유지하고 정확한 현재 원본 계보별 결과를 묶는다."""
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
         raise ValueError("Invalid page size.")
@@ -224,7 +224,7 @@ def search_catalogue(store, query, limit, *, scope_key):
             selected.update(source_id for source_id, documents in linked.items()
                             if any(document in matches for document in documents))
             source_matches = [_with_documents(store, catalog["item"], linked[catalog["source_id"]],
-                                               skipped, matches)
+                                               skipped, matches, include_status)
                               for catalog in catalogs if catalog["source_id"] in selected]
             grouped = {item["document"] for source in source_matches for item in source["documents"]}
             return {**value, "matches": [item for item in value["matches"] if item["document"] not in grouped],

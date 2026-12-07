@@ -2,7 +2,7 @@
 # cursor는 다음 목록 페이지를 이어 읽는 표식이고 revision은 읽은 내용의 버전 지문이다.
 
 from typing import Literal
-from pydantic import Field, JsonValue, model_serializer
+from pydantic import Field, JsonValue, model_serializer, model_validator
 from core.api.schemas import Access, Model, PaginationQuery
 
 
@@ -49,6 +49,29 @@ class RestoreContent(Model):
     expected_revision: str = Field(pattern=r"^[a-f0-9]{64}$")
     profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
     reason: str | None = Field(None, max_length=2000)
+
+
+class RestoreItem(Model):
+    """여러 개 복원의 한 항목: Wiki는 경로·판본, 원본은 ID·등록 판본(목록에서 읽은 값)."""
+    kind: Literal["wiki", "source"]
+    document: str | None = Field(None, min_length=1, max_length=4096)
+    expected_revision: str | None = Field(None, pattern=r"^[a-f0-9]{64}$")
+    source_id: str | None = Field(None, pattern=r"^[a-f0-9]{32}$")
+    expected_registration_revision: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_validator(mode="after")
+    def matching_fields(self):
+        wiki = self.document is not None and self.expected_revision is not None
+        source = self.source_id is not None and self.expected_registration_revision is not None
+        if (self.kind == "wiki") != wiki or (self.kind == "source") != source or (wiki and source):
+            raise ValueError("Give the fields of the selected kind only")
+        return self
+
+
+class RestoreMany(Model):
+    """휴지통 여러 개를 한 요청으로 복원한다. 항목마다 따로 처리하고 따로 결과를 준다."""
+    items: list[RestoreItem] = Field(min_length=1, max_length=50)
+    profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
 
 
 class TrashDocument(Model):

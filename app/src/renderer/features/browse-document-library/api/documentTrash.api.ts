@@ -168,3 +168,83 @@ export async function changeDocumentTrash(
     );
   return result.cleanup_failures.length;
 }
+
+/** 여러 개 복원의 항목별 결과입니다. */
+export type RestoreManyResult = {
+  restored: number;
+  failed: number;
+  warnings: number;
+  codes: string[];
+};
+
+/** 고른 항목을 한 요청으로 복원합니다. 서버가 항목마다 같은 기준 판본으로 처리하며 자동 재시도는 없습니다. */
+export async function restoreTrashItems(
+  scope: TrashScope,
+  targets: readonly TrashItem[],
+): Promise<RestoreManyResult> {
+  const items = targets.map(
+    (
+      target: TrashItem,
+    ):
+      | { kind: 'wiki'; document: string; expected_revision: string }
+      | {
+          kind: 'source';
+          source_id: string;
+          expected_registration_revision: string;
+        } => {
+      const item = trashTarget(target);
+      return item.kind === 'wiki'
+        ? { kind: 'wiki', document: item.id, expected_revision: item.revision }
+        : {
+            kind: 'source',
+            source_id: item.id,
+            expected_registration_revision: item.revision,
+          };
+    },
+  );
+  const value = z
+    .object({
+      items: z.array(
+        z.object({
+          ok: z.boolean(),
+          code: z.string().optional(),
+          cleanup_failures: z.array(z.unknown()).optional(),
+        }),
+      ),
+      restored: z.number().int().nonnegative(),
+      failed: z.number().int().nonnegative(),
+    })
+    .parse(
+      await execute(scope, {
+        connectionId: scope.connectionId,
+        expectedScope: {
+          userId: scope.userId,
+          tenant: scope.tenant,
+          profileId: scope.profileId,
+          policyRevision: scope.policyRevision,
+          ...(scope.accessRevision
+            ? { accessRevision: scope.accessRevision }
+            : {}),
+        },
+        operation: 'restoreTrashMany',
+        input: { items },
+      }),
+    );
+  if (value.items.length !== items.length)
+    throw new Error(
+      '복원 결과를 확인할 수 없습니다. 목록과 휴지통을 다시 확인해 주세요.',
+    );
+  return {
+    restored: value.restored,
+    failed: value.failed,
+    warnings: value.items.reduce(
+      (sum: number, item: (typeof value.items)[number]): number =>
+        sum + (item.cleanup_failures?.length ?? 0),
+      0,
+    ),
+    codes: value.items.flatMap(
+      (item: (typeof value.items)[number]): string[] =>
+        item.ok || !item.code ? [] : [item.code],
+    ),
+  };
+}

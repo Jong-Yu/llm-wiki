@@ -316,6 +316,44 @@ class TrashApiTests(ServerFixture):
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(self.scope.store.read("example.md").content, "Exact body\r\n")
 
+    def test_restore_many_keeps_going_after_one_failure_and_stops_when_access_is_lost(self):
+        second = self.scope.store.save("second.md", "Second\n", expected_revision=None)
+        for document, revision in (("example.md", self.saved.revision), ("second.md", second.revision)):
+            moved = self.client.post(self.prefix + "/documents/trash", json={"document": document, "expected_revision": revision}, headers=self.headers())
+            self.assertEqual(moved.status_code, 200, moved.text)
+        source = self.client.post(self.prefix + "/sources", json={"request_id": uuid4().hex,
+            "title": "Original", "format": "txt", "content": "Preserve"}, headers=self.headers()).json()["data"]
+        body = {"expected_registration_revision": source["registration_revision"]}
+        self.assertEqual(self.client.post(self.prefix + "/sources/" + source["source_id"] + "/trash", json=body, headers=self.headers()).status_code, 200)
+        items = [{"kind": "wiki", "document": "example.md", "expected_revision": self.saved.revision},
+                 {"kind": "wiki", "document": "second.md", "expected_revision": "0" * 64},
+                 {"kind": "source", "source_id": source["source_id"], **body},
+                 {"kind": "wiki", "document": "missing.md", "expected_revision": "1" * 64}]
+        response = self.client.post(self.prefix + "/trash/restore-many", json={"items": items}, headers=self.headers())
+        self.assertEqual(response.status_code, 200, response.text)
+        value = response.json()["data"]
+        self.assertEqual([item["ok"] for item in value["items"]], [True, False, True, False])
+        self.assertEqual(value["items"][1]["code"], "conflict")
+        self.assertEqual(value["items"][3]["code"], "not_found")
+        self.assertEqual((value["restored"], value["failed"]), (2, 2))
+        self.assertEqual(self.scope.store.read("example.md").content, "Exact body\r\n")
+        self.assertEqual(self.client.get(self.prefix + "/sources/" + source["source_id"], headers=self.headers()).status_code, 200)
+        # 잘못 섞인 항목은 요청 전체를 거부한다.
+        mixed = self.client.post(self.prefix + "/trash/restore-many", json={"items": [{"kind": "wiki", "source_id": "a" * 32,
+            "expected_registration_revision": "b" * 64}]}, headers=self.headers())
+        self.assertEqual(mixed.status_code, 422)
+        # 쓰기 권한이 없으면 첫 항목에서 멈추고 나머지는 시도하지 않는다.
+        def read_only(value):
+            value["users"][self.user["user_id"]]["memberships"][self.tenant]["permissions"] = ["read"]
+        self.change_policy(read_only)
+        denied = self.client.post(self.prefix + "/trash/restore-many", json={"items": [
+            {"kind": "wiki", "document": "second.md", "expected_revision": second.revision},
+            {"kind": "wiki", "document": "second.md", "expected_revision": second.revision}]}, headers=self.headers())
+        self.assertEqual(denied.status_code, 200, denied.text)
+        self.assertEqual([item.get("code") for item in denied.json()["data"]["items"]], ["forbidden", "not_attempted"])
+        with self.assertRaises(FileNotFoundError):
+            self.scope.store.read("second.md")
+
 
 if __name__ == "__main__":
     unittest.main()

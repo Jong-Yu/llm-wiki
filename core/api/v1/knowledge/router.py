@@ -17,6 +17,7 @@ from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.aggregation import review_queue, history_query, prepare_question
 from core.modules.knowledge.todo import todo_query
 from core.modules.notifications.store import NotificationStore
+from core.modules.ontology.status import graph_status
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
 from .schemas import (
@@ -44,12 +45,21 @@ def knowledge(query: Annotated[KnowledgeQuery, Query()], scope: Annotated[Access
 def search(query: Annotated[SearchQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
     """허용 저장소에서 원문 문자열을 찾고 읽지 못한 항목·탐색 한도를 그대로 알린다."""
     if query.group_sources:
-        value = search_catalogue(scope.store, query.query, query.limit, scope_key=scope_key(scope))
-        return envelope({**value, "access": access_value(scope)})
+        value = search_catalogue(scope.store, query.query, query.limit, scope_key=scope_key(scope),
+                                 include_status=query.include_status)
+        return envelope({**_with_status(scope.store, value, query.include_status), "access": access_value(scope)})
     value = search_documents(scope.store, query.query, query.limit, read_error_code=_error_code)
     # 목록에는 아직 위키로 변환되지 않은 등록 원본도 보이므로 제목 검색 결과를 따로 덧붙인다.
     sources = SourceStore(scope.store).search_titles(query.query, query.limit)
-    return envelope({**value, "sources": sources, "access": access_value(scope)})
+    return envelope({**_with_status(scope.store, value, query.include_status), "sources": sources, "access": access_value(scope)})
+
+
+def _with_status(store, value, include_status):
+    """찾은 판본 기준의 추출 상태를 붙인다. 앱이 문서마다 지식을 따로 묻지 않게 한다."""
+    if not include_status:
+        return value
+    return {**value, "matches": [{**match, "graph_status": graph_status(store, match["document"], match["revision"])}
+                                 for match in value["matches"]]}
 
 
 @router.get("/documents/ontology", response_model=Envelope[dict[str, JsonValue]])
