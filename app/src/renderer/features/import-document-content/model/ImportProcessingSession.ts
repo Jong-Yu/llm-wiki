@@ -286,7 +286,7 @@ export class ImportProcessingSession {
     )
       return false;
     return report.unread_ranges.every((range: string): boolean => {
-      const scope = /^(page|slide) ([1-9][0-9]*):/.exec(range);
+      const scope = /^(page|slide|frame) ([1-9][0-9]*):/.exec(range);
       if (!scope) return false;
       const position = Number(scope[2]);
       const matches = report.units.filter(
@@ -304,6 +304,8 @@ export class ImportProcessingSession {
         Number.isSafeInteger(position) &&
         matches.length === 1 &&
         !!found?.content.trim() &&
+        (scope[1] !== 'frame' ||
+          (report.method === 'ocr' && found.unit_id === `frame-${position}`)) &&
         (found.location.kind === 'pages' || found.location.kind === 'slides') &&
         found.location.start === position &&
         found.location.end === position

@@ -33,7 +33,7 @@ export function createOcrNotifications(
       tenant: scope.tenant,
       profile_id: scope.profileId,
       policy_revision: scope.policyRevision,
-      access_revision: scope.accessRevision,
+      ...(scope.accessRevision ? { access_revision: scope.accessRevision } : {}),
     };
   }
   return {
@@ -68,14 +68,24 @@ export function createOcrNotifications(
         registration_revision: task.source.registrationRevision,
       };
       const pages = report.unread_ranges.map((range: string) => {
-        const match = /^page (\d+): /.exec(range);
-        if (!match)
+        const match = /^(page|frame) (\d+): /.exec(range);
+        const page = Number(match?.[2]);
+        if (
+          !match ||
+          (match[1] === 'frame' &&
+            !report.units.some(
+              (unit) =>
+                unit.unit_id === `frame-${page}` &&
+                unit.location.kind === 'pages' &&
+                unit.location.start === page &&
+                unit.location.end === page,
+            ))
+        )
           return {
             whole_document: true,
             state: 'pending',
             input_required: true,
           };
-        const page = Number(match[1]);
         const text = report.units.find(
           (unit) =>
             unit.location.kind === 'pages' &&
@@ -172,7 +182,10 @@ export function createOcrNotifications(
     correct: unexpected('correct'),
     retryPage: unexpected('retryPage'),
     cancelRetry: unexpected('cancelRetry'),
-    decide: unexpected('decide'),
+    decide: async (request) => {
+      Reflect.set(window, '__ocrDecisions', request.decisions);
+      return unexpected('decide')();
+    },
     approve: unexpected('approve'),
     continue: unexpected('continue'),
   };

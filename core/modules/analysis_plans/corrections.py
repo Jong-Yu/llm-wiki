@@ -50,11 +50,15 @@ def range_target(manifest, components, value):
     match = UNIT_RANGE.fullmatch(value)
     if match:
         kind, number = match[1] + 's', int(match[2])
-        matches = [unit for unit in manifest['units'] if unit['location'].get('kind') == kind
+        # 이미지 OCR은 경고에 frame N을, 저장 단위에는 pages N과 frame-N을 쓴다.
+        kinds = (kind, 'pages') if kind == 'frames' and manifest.get('method') == 'ocr' else (kind,)
+        matches = [unit for unit in manifest['units'] if unit['location'].get('kind') in kinds
                    and unit['location']['start'] <= number <= unit['location']['end']]
         if (len(matches) == 1 and matches[0]['unit_id'] in components
                 and matches[0]['location']['start'] == matches[0]['location']['end'] == number):
-            return dict(unit_id=matches[0]['unit_id'])
+            unit = matches[0]
+            if unit['location']['kind'] != 'pages' or (number <= 1000000 and unit['unit_id'] == f'frame-{number}'):
+                return unit_target(unit)
     return dict(whole_document=True)
 
 

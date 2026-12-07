@@ -269,10 +269,11 @@ function NotificationWorkflowContent({
     (unit: ConversionUnit): boolean => unit.unit_id === selected?.unit_id,
   )?.location;
   const visualPage =
-    selectedLocation?.kind === 'slides' &&
+    selected?.page ??
+    (selectedLocation?.kind === 'slides' &&
     selectedLocation.start === selectedLocation.end
       ? (selectedLocation.start ?? undefined)
-      : undefined;
+      : undefined);
   const index = visible.findIndex(
     (unit: RegistrationUnit): boolean => unit.key === selected?.key,
   );

@@ -297,6 +297,31 @@ class RegistrationContentTests(unittest.TestCase):
         report['components']['retained-image'] = ''
         self.assertTrue(corrections.needs_input(report, selected))
 
+    def test_stored_ocr_frames_use_their_physical_page_after_reopening(self):
+        units = [dict(self.page(i, text), unit_id=f'frame-{i}') for i, text in
+                 enumerate(['Retained first frame.', '접수 번호 2512'], 1)]
+        with patch('core.modules.notifications.store.review_targets', return_value=[dict(whole_document=True)]):
+            self.report(units=units, unread=[f'frame 2: {LOW}'])
+            self.assertTrue(self.detail()['pages'][0]['whole_document'])
+        before = self.original_bytes()
+        pages = self.detail()['pages']
+        self.assertEqual([corrections.target(item) for item in pages], [dict(page=2)])
+        self.assertFalse(pages[0]['input_required'])
+        self.mutate('pages', PageDecisions, decisions=[dict(page=2, state='usable')])
+        markdown, _ = self.frozen()
+        self.assertIn('Retained first frame.', markdown)
+        self.assertIn('접수 번호 2512', markdown)
+        self.assertEqual(self.original_bytes(), before)
+
+    def test_frame_warning_does_not_select_an_unrelated_or_ambiguous_page(self):
+        frame = dict(unit_id='frame-1', location=dict(kind='pages', start=1, end=1))
+        page = dict(frame, unit_id='page-1')
+        for method, units in [('ocr', [page]), ('pdf_text', [frame]), ('ocr', [frame, page])]:
+            manifest = dict(method=method, complete=False, units=units, unread_ranges=[f'frame 1: {LOW}'])
+            with self.subTest(method=method, units=units):
+                self.assertEqual(corrections.review_targets(manifest, {u['unit_id']: 'text' for u in units}),
+                                 [dict(whole_document=True)])
+
     def test_whole_document_replaces_selection_without_rewriting_original(self):
         self.report(units=[self.page(1, 'Original first page.')], unread=['PDF: unsupported embedded content'])
         before = self.original_bytes()

@@ -256,6 +256,28 @@ class RegionOcrTests(unittest.TestCase):
         self.assertEqual(text, '선박 장비 점검 기록입니다')
         self.assertIn('ocr_single_block_used_after_empty_page_layout', notes)
 
+    def test_short_line_after_empty_layout_needs_matching_readings_and_review(self):
+        from PIL import Image
+        content = '접수 번호 2512\n'
+        block = (content, 97.0, 8, 0, 6)
+        for label, single_line, accepted in [
+            ('exact', (content, 96.0, 8, 0, 7), True),
+            ('different digit', ('접수 번호 2513\n', 96.0, 8, 0, 7), False),
+            ('low confidence', (content, 51.0, 8, 3, 7), False),
+            ('timed out', formats.OcrFailure('ocr_timeout'), False),
+        ]:
+            with self.subTest(label=label):
+                notes = []
+                with patch.object(formats, 'ocr_engine', return_value={}), \
+                        patch.object(formats, '_ocr_orientation', return_value=(None, None)), \
+                        patch.object(formats, '_ocr_attempt',
+                                     side_effect=[('', None, 0, 0, 3), block, single_line]) as attempt:
+                    text = formats.ocr_image(Image.new('RGB', (200, 100), 'white'), 'kor+eng',
+                                             note=lambda c, **kw: notes.append((c, kw['unread'])))
+                self.assertEqual(attempt.call_args.kwargs['psm'], 7)
+                self.assertEqual(text, content if accepted else '')
+                self.assertEqual((formats.LOW_CONFIDENCE, True) in notes, accepted)
+
 
 def attempt_with_words(text, words, psm=3):
     """words: (문자, 신뢰도, 줄 번호) 목록. 위치는 왼쪽부터 차례로 둔다."""

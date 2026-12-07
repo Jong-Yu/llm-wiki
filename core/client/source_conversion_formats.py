@@ -389,6 +389,7 @@ def ocr_image(image, language, *, note=None):
             selected = _ocr_fragmented_retry(baseline, normalized, engine, language, directory, deadline, note)
         if confidence is None or confidence < 15 or rotation != applied:
             note("ocr_orientation_uncertain_manual_review_required", unread=False)
+        short_for_review = False
         if not selected[0].strip():
             # 자동 단락 나누기(psm 3)가 테두리 상자 안 문자를 통째로 놓치는 경우가 있다(D-159).
             # 한 덩어리 읽기 결과는 충분한 신뢰도일 때만 쓴다.
@@ -398,15 +399,25 @@ def ocr_image(image, language, *, note=None):
                 if candidate[1] is not None and candidate[1] >= 70 and candidate[2] >= 12:
                     note("ocr_single_block_used_after_empty_page_layout", unread=False)
                     selected, selected_image = candidate, source
+                elif (candidate[1] is not None and candidate[1] >= 70 and 4 <= candidate[2] < 12
+                      and candidate[3] == 0 and len(candidate[0].strip().splitlines()) == 1
+                      and any(char.isalnum() for char in candidate[0])):
+                    # 짧은 표제·접수 번호는 한 줄 읽기까지 일치해야 내용 확인용 후보로 보존한다.
+                    line = _ocr_attempt(source, engine, language, directory, deadline, psm=7)
+                    if (line[1] is not None and line[1] >= 70 and line[3] == 0
+                            and line[0].strip() == candidate[0].strip()):
+                        selected, selected_image = candidate, source
+                        short_for_review = True
+                        note("ocr_short_line_agreement_retained_for_review", unread=False)
             except (OcrFailure, OutputLimit, OSError, UnicodeError):
                 note("ocr_single_block_retry_failed_empty_result_retained", unread=False)
         text, score, count, weak, psm = selected
-        if text.strip():
+        if text.strip() and not short_for_review:
             text, reread = _reread_hangul_words(selected, selected_image, engine, language, directory, deadline)
             if reread:
                 note(f"ocr_hangul_words_reread_with_korean_model={reread}", unread=False)
-        if text.strip() and (score is None or score < 60 or weak > count * .3):
-            note("ocr_low_or_missing_confidence_text_retained_manual_review_required", unread=True)
+        if text.strip() and (short_for_review or score is None or score < 60 or weak > count * .3):
+            note(LOW_CONFIDENCE, unread=True)
         note(f"ocr_exif={exif if exif in range(1, 9) else 'unknown'};osd_clockwise={rotation};"
              f"osd_confidence={confidence};applied_clockwise={applied};psm={psm};"
              f"mean_word_confidence={None if score is None else round(score, 2)};"

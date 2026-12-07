@@ -160,6 +160,36 @@ export async function verifyImportProcessing(
   assert.equal(frameSession.getSnapshot().canPrepare, false);
   assert.equal(frameSession.getSnapshot().canRetryConversion, true);
   assert.equal(frameSession.getSnapshot().canExecute, false);
+  assert.ok(frameReview.report);
+  const ocrFrame = new ImportProcessingSession(
+    scope,
+    { item: { ...task.item, format: 'png' }, cleanupWarningCount: 0 },
+    task.targetDocument,
+    true,
+    api,
+    {
+      task: { ...task, item: { ...task.item, format: 'png' } },
+      conversion: {
+        ...frameReview,
+        report: {
+          ...frameReview.report,
+          method: 'ocr',
+          units: [
+            {
+              unit_id: 'frame-1',
+              location: { kind: 'pages', start: 1, end: 1 },
+              content: '접수 번호 2512\n',
+            },
+          ],
+        },
+      },
+      analysis: null,
+      errors: [],
+    },
+  );
+  assert.equal(ocrFrame.getSnapshot().phase, 'conversion_review');
+  assert.equal(ocrFrame.getSnapshot().canRetryConversion, false);
+  assert.equal(ocrFrame.getSnapshot().canExecute, false);
   const reviewReport = review.report;
   assert.ok(reviewReport && review.reference);
   const slides = [121, 122, 124, 128, 136];

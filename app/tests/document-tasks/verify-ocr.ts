@@ -143,9 +143,13 @@ export async function verifyOcr({
   );
 
   await scenario('text-review-frame');
+  assert.equal(
+    await js(`document.querySelector('${link}').textContent.trim()`),
+    '등록할 내용 확인',
+  );
   await enter();
   await until(
-    `document.querySelector('${editor}').getAttribute('aria-label')==='문서 전체 등록할 내용'`,
+    `document.querySelector('${editor}').getAttribute('aria-label')==='2페이지 등록할 내용'`,
   );
   assert.equal(
     await js(`!!document.querySelector('${workflow} img[alt*="PDF"]')`),
@@ -153,13 +157,29 @@ export async function verifyOcr({
   );
   assert.equal(
     await js(
-      `!!document.querySelector('${workflow} [aria-label="원본에서 빈 페이지입니다"]')`,
+      `document.querySelector('${workflow} [aria-label="원본 이미지 번호"]').value`,
     ),
-    false,
+    '2',
+  );
+  assert.equal(
+    await js(
+      `document.querySelector('${workflow} [aria-label="원본에서 빈 페이지입니다"]').getAttribute('aria-checked')`,
+    ),
+    'false',
   );
   await unchanged();
+  assert.equal(
+    await js(`document.querySelector('${editor}').value`),
+    '접수 번호 2512\n',
+  );
+  await click('이 내용으로 등록 계속');
+  await until("window.__ocrWrites.includes('decide')");
+  assert.deepEqual(await js('window.__ocrDecisions'), [
+    { page: 2, state: 'usable' },
+  ]);
+  assert.deepEqual(await js('window.__ocrWrites'), ['decide']);
   console.log(
-    'PASS image frame review opens whole-document input without a PDF preview or PDF blank-page decision',
+    'PASS TIFF frame 2 matches the selected original image and a single click accepts the retained second-frame OCR',
   );
 
   await scenario('text-review-read-only');

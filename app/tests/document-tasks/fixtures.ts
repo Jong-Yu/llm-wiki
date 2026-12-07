@@ -221,16 +221,27 @@ function textReviewConversion(
   });
 }
 
-/** 이미지 프레임 경고는 PDF 쪽 승인 경로로 연결하지 않는 회귀 자료입니다. */
+/** 첫 장과 구별되는 둘째 TIFF 프레임의 OCR 원문 대조용 자료입니다. */
 function frameReviewConversion(
   task: DocumentTask,
 ): z.infer<typeof sourceConversionRunSchema> {
   const result = textReviewConversion(task);
-  result.format = 'png';
+  result.format = 'tiff';
   result.diagnosticCodes.push('fixture_frame_review');
   if (result.report) {
-    result.report.unread_ranges = [`frame 1: ${confidenceWarning}`];
-    result.report.units = result.report.units.slice(0, 1);
+    result.report.unread_ranges = [`frame 2: ${confidenceWarning}`];
+    result.report.units = [
+      {
+        unit_id: 'frame-1',
+        location: { kind: 'pages', start: 1, end: 1 },
+        content: '첫 번째 이미지입니다.',
+      },
+      {
+        unit_id: 'frame-2',
+        location: { kind: 'pages', start: 2, end: 2 },
+        content: '접수 번호 2512\n',
+      },
+    ];
   }
   return result;
 }
@@ -410,7 +421,7 @@ function scenario(mode: FixtureScenario): void {
           ? frameReviewConversion(task)
           : textReviewConversion(task),
       ];
-      if (mode === 'text-review-frame') task.item.format = 'png';
+      if (mode === 'text-review-frame') task.item.format = 'tiff';
       if (mode === 'review-then-failed') runs.push(failedConversion(task, 4));
       task.conversions = runs.map(
         (
