@@ -365,7 +365,10 @@ export function useNotificationWorkflow(
         return null;
       if (!result.ok) {
         if (notificationAccessLost(result.error)) invalidate();
-        throw new Error(result.error.message);
+        // 실패 원인을 전달받을 수 있도록 원인 코드를 문구 뒤에 함께 보여 줍니다.
+        throw new Error(
+          `${result.error.message} (원인 코드: ${result.error.code})`,
+        );
       }
       if (!result.data.units.length) {
         setRecoveryMessage(

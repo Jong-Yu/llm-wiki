@@ -212,7 +212,39 @@ if mode == 'exit-error': raise SystemExit(1)
     assert.ok(!JSON.stringify(result).includes('private raw'));
     if (value === 'error' && !result.ok)
       assert.equal(result.error.code, 'ai_unavailable');
+    // 실패한 단계를 원인 코드로 구분하고 막연한 실패 코드로 뭉개지 않습니다.
+    const expected: Record<string, string> = {
+      'output-limit': 'image_recovery_output_too_large',
+      invalid: 'image_recovery_invalid_output',
+      'duplicate-terminal': 'image_recovery_invalid_output',
+      'wrong-provider': 'image_recovery_result_mismatch',
+      'wrong-source': 'image_recovery_result_mismatch',
+      'exit-error': 'image_recovery_result_mismatch',
+    };
+    if (!result.ok) {
+      assert.notEqual(result.error.code, 'image_recovery_failed', value);
+      if (expected[value])
+        assert.equal(result.error.code, expected[value], value);
+    }
   }
+  // 성공·실패마다 본문·토큰 없이 단계와 원인 코드만 이 PC에 남깁니다.
+  const log = (await readFile(`${privateRoot}-log.jsonl`, 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line: string): Record<string, unknown> => JSON.parse(line));
+  assert.ok(log.length > 1 && log.length <= 50);
+  assert.equal(log.at(-1)?.outcome, 'image_recovery_output_too_large');
+  assert.equal(log.at(-1)?.stage, 'output_limit');
+  assert.deepEqual(log.at(-1)?.slides, [1, 2, 3, 4, 5, 6]);
+  assert.ok(
+    log.some(
+      (entry: Record<string, unknown>): boolean => entry.outcome === 'ok',
+    ),
+  );
+  assert.ok(
+    !JSON.stringify(log).includes('보관한 슬라이드') &&
+      !JSON.stringify(log).includes('private raw'),
+  );
   await mode('wait');
   const abort = new AbortController();
   const running = service.run(context, input, requestId, abort.signal);

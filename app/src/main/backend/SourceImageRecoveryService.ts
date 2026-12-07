@@ -1,5 +1,12 @@
-import { access, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import {
+  access,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import {
   notificationConversionRefSchema,
@@ -81,6 +88,66 @@ type Connection = Pick<
   'isAnalysisCurrent' | 'onScopeChanged'
 >;
 type Options = { workRoot: string; projectRoot?: string; python?: string };
+/** 실패가 난 단계입니다. 원인 코드와 이 PC의 실행 기록에 함께 남깁니다. */
+type Stage =
+  | 'runtime'
+  | 'ai'
+  | 'prepare'
+  | 'launch'
+  | 'timeout'
+  | 'output_limit'
+  | 'output'
+  | 'mismatch'
+  | 'cli'
+  | 'done';
+/** 단계별 원인 코드와 화면 문구입니다. 외부 오류 원문은 담지 않습니다. */
+const stageFailures: Record<
+  Exclude<Stage, 'cli' | 'done'>,
+  { code: string; message: string }
+> = {
+  runtime: {
+    code: 'image_recovery_runtime_unavailable',
+    message:
+      '이 PC의 문서 처리 프로그램(Python)을 실행할 수 없어 그림 문자를 복구하지 못했습니다. 원래 내용은 보존됩니다.',
+  },
+  ai: {
+    code: 'image_recovery_ai_unavailable',
+    message:
+      '사용 중인 개인 AI를 찾지 못해 그림 문자를 복구하지 못했습니다. AI 설정을 확인해 주세요. 원래 내용은 보존됩니다.',
+  },
+  prepare: {
+    code: 'image_recovery_prepare_failed',
+    message:
+      '복구 작업 폴더나 인증 파일을 준비하지 못했습니다. 원래 내용은 보존됩니다.',
+  },
+  launch: {
+    code: 'image_recovery_launch_failed',
+    message:
+      '그림 문자 복구 프로그램을 시작하지 못했습니다. 원래 내용은 보존됩니다.',
+  },
+  timeout: {
+    code: 'image_recovery_timeout',
+    message:
+      '그림 문자 복구가 제한 시간(약 4분) 안에 끝나지 않았습니다. 원래 내용은 보존됩니다.',
+  },
+  output_limit: {
+    code: 'image_recovery_output_too_large',
+    message:
+      '그림 문자 복구 결과가 허용 크기를 넘어 적용하지 않았습니다. 원래 내용은 보존됩니다.',
+  },
+  output: {
+    code: 'image_recovery_invalid_output',
+    message:
+      '그림 문자 복구 프로그램의 응답을 읽지 못했습니다. 원래 내용은 보존됩니다.',
+  },
+  mismatch: {
+    code: 'image_recovery_result_mismatch',
+    message:
+      '그림 문자 복구 결과가 요청한 원본·슬라이드와 맞지 않아 적용하지 않았습니다. 원래 내용은 보존됩니다.',
+  },
+};
+/** 이 PC에 남기는 실행 기록의 최대 줄 수입니다. 오래된 줄부터 지웁니다. */
+const MAX_LOG_LINES = 50;
 type Dependencies = {
   selectAi?: typeof personalAi;
   createExecution?: typeof createPrivateExecution;
@@ -169,6 +236,10 @@ export class SourceImageRecoveryService {
     signal?.addEventListener('abort', cancel);
     let execution: PrivateExecution | undefined;
     let cleanupMessage = '';
+    let stage: Stage = 'runtime';
+    let provider: string | null = null;
+    let exitCode: number | null = null;
+    const started = Date.now();
     let result: NotificationRecoverImagesResult = apiFailure(
       'image_recovery_failed',
       '그림 문자를 복구하지 못했습니다. 원래 내용은 보존되며 직접 수정할 수 있습니다.',
@@ -194,9 +265,12 @@ export class SourceImageRecoveryService {
       await access(python);
       await access(join(projectRoot, 'tools/source_image_recovery_cli.py'));
       await assertPersonalRuntime(runtime);
+      stage = 'ai';
       const ai = await (this.#dependencies.selectAi ?? personalAi)('analysis');
+      provider = ai.provider;
       if (this.#cancelRequested || controller.signal.aborted)
         throw new Error('cancelled');
+      stage = 'prepare';
       execution = await (
         this.#dependencies.createExecution ?? createPrivateExecution
       )(runtime, this.#options.workRoot, context.token);
@@ -212,6 +286,7 @@ export class SourceImageRecoveryService {
         !this.#connection.isAnalysisCurrent(context)
       )
         throw new Error('cancelled');
+      stage = 'launch';
       const output = await runPersonalCommand(
         runtime,
         [
@@ -244,7 +319,16 @@ export class SourceImageRecoveryService {
           signal: controller.signal,
         },
       );
-      if (output.timedOut || output.tooLarge) throw new Error('output_limit');
+      exitCode = output.exitCode;
+      if (output.timedOut) {
+        stage = 'timeout';
+        throw new Error('timeout');
+      }
+      if (output.tooLarge) {
+        stage = 'output_limit';
+        throw new Error('output_limit');
+      }
+      stage = 'output';
       const lines = output.output
         .split('\n')
         .filter((line: string): boolean => !!line.trim());
@@ -253,12 +337,14 @@ export class SourceImageRecoveryService {
       if (!line) throw new Error('missing_terminal');
       const terminal = terminalSchema.parse(JSON.parse(line));
       if (terminal.type === 'error') {
+        stage = 'cli';
         // 진단 코드만 제한적으로 전달하며 stderr·실행기 설명·토큰은 공개하지 않습니다.
         result = apiFailure(
           terminal.error.code,
           '그림 문자 복구를 완료하지 못했습니다. 원래 내용은 보존됩니다.',
         );
       } else {
+        stage = 'mismatch';
         if (
           output.exitCode !== 0 ||
           JSON.stringify(terminal.source_ref) !==
@@ -280,9 +366,14 @@ export class SourceImageRecoveryService {
           ok: true,
           data: notificationRecoverImagesDataSchema.parse(terminal),
         };
+        stage = 'done';
       }
     } catch {
-      // 외부 오류 원문은 후보·UI로 전달하지 않고 실패 시 기존 내용을 유지합니다.
+      // 외부 오류 원문은 후보·UI로 전달하지 않고, 실패한 단계의 원인 코드만 남깁니다.
+      if (stage !== 'cli' && stage !== 'done') {
+        const failure = stageFailures[stage];
+        result = apiFailure(failure.code, failure.message);
+      }
     } finally {
       const cleanupWarnings: string[] = [];
       // 고정 본문은 이번 실행의 대조용 사본이므로 자식 종료 뒤 제거합니다.
@@ -318,17 +409,57 @@ export class SourceImageRecoveryService {
     }
     // 인증 정리를 기다리던 취소·범위 변경도 늦은 후보가 화면에 들어가지 못하게 합니다.
     if (!this.#connection.isAnalysisCurrent(context))
-      return apiFailure(
+      result = apiFailure(
         'scope_changed',
         '작업 공간이나 연결이 변경되어 복구 결과를 사용하지 않았습니다.' +
           cleanupMessage,
       );
-    if (this.#cancelRequested || controller.signal.aborted || signal?.aborted)
-      return apiFailure(
+    else if (
+      this.#cancelRequested ||
+      controller.signal.aborted ||
+      signal?.aborted
+    )
+      result = apiFailure(
         'image_recovery_cancelled',
         '그림 문자 복구를 취소했습니다. 원래 내용은 보존됩니다.' +
           cleanupMessage,
       );
+    await this.#record({
+      at: new Date(started).toISOString(),
+      elapsed_ms: Date.now() - started,
+      outcome: result.ok ? 'ok' : result.error.code,
+      stage,
+      platform: process.platform,
+      provider,
+      model: result.ok ? result.data.model : null,
+      exit_code: exitCode,
+      source_id: fixed.source_ref.source_id,
+      slides: fixed.units.map(
+        (unit: ImageRecoveryUnit): number => unit.location.start,
+      ),
+    });
     return result;
+  }
+
+  /**
+   * 성공·실패를 이 PC의 작업 폴더 옆 기록 파일에 한 줄씩 남겨 나중에 원인을 확인할 수 있게 합니다.
+   * 문서 본문·토큰·경로는 넣지 않으며, 기록 실패는 복구 결과를 바꾸지 않습니다.
+   */
+  async #record(entry: Record<string, unknown>): Promise<void> {
+    // 실행 폴더들과 섞이지 않도록 작업 폴더 옆에 둡니다.
+    const file = `${this.#options.workRoot}-log.jsonl`;
+    try {
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 });
+      const previous = await readFile(file, 'utf8').catch((): string => '');
+      const lines = [
+        ...previous.split('\n').filter((line: string): boolean => !!line),
+        JSON.stringify(entry),
+      ].slice(-MAX_LOG_LINES);
+      const temporary = `${file}.${process.pid}.tmp`;
+      await writeFile(temporary, lines.join('\n') + '\n', { mode: 0o600 });
+      await rename(temporary, file);
+    } catch {
+      // 기록은 진단 보조입니다. 실패해도 복구 결과와 기존 내용은 그대로 둡니다.
+    }
   }
 }
