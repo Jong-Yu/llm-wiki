@@ -95,7 +95,7 @@ export function WorkspaceDetail({
   };
   return (
     <div
-      className="mx-auto grid w-full max-w-page px-4"
+      className="mx-auto grid w-full max-w-page"
       aria-label={workspace.display_name}
       role="region"
     >
@@ -108,6 +108,7 @@ export function WorkspaceDetail({
       </HeaderActions>
       <PageSection
         titleId="admin-workspace-info"
+        className="pt-4"
         title="공간 정보"
         description="이름은 바꿀 수 있고, ID는 자료 폴더 이름이라 그대로 둡니다."
       >
@@ -238,7 +239,7 @@ export function UserDetail({
   };
   return (
     <div
-      className="mx-auto grid w-full max-w-page px-4"
+      className="mx-auto grid w-full max-w-page"
       aria-label={user.display_name}
       role="region"
     >
@@ -251,6 +252,7 @@ export function UserDetail({
       </HeaderActions>
       <PageSection
         titleId="admin-user-info"
+        className="pt-4"
         title="사람 정보"
         description="관리자 표시는 서버 운영자가 정합니다."
       >

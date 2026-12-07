@@ -220,7 +220,7 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
     <div className="grid content-start gap-4" data-admin-area>
       {standalone && inDetail ? (
         // 앱 틀 밖에서는 머리글 위치 경로가 없으므로 목록으로 돌아가는 단추를 둡니다.
-        <div className="mx-auto w-full max-w-page px-4">
+        <div className="mx-auto w-full max-w-page">
           <Button
             variant="ghost"
             size="sm"
@@ -238,7 +238,7 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
       {admin.error ? (
         <p
           role="alert"
-          className="mx-auto m-0 w-full max-w-page px-4 text-sm text-destructive"
+          className="mx-auto m-0 w-full max-w-page text-sm text-destructive"
         >
           {admin.error.message}
         </p>
