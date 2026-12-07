@@ -108,7 +108,7 @@ export function WorkspaceTools({
 
   return (
     <div className={styles.layout}>
-      <div className={cn(styles.main, 'mx-auto w-full max-w-page px-4')}>
+      <div className={cn(styles.main, 'mx-auto w-full max-w-page')}>
         <SettingsSection
           id="account"
           title="계정"

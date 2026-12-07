@@ -1,7 +1,6 @@
 .root {
   box-sizing: border-box;
   width: 100%;
-  padding: var(--wiki-space-24);
   font: var(--wiki-font-size-13) / var(--wiki-component-control-line-height)
     var(--wiki-font-family-ui);
   color: var(--wiki-color-text-primary);
@@ -527,9 +526,6 @@
 }
 
 @media (max-width: 900px) {
-  .root {
-    padding: var(--wiki-space-16);
-  }
   .table {
     th:nth-child(3),
     td:nth-child(3) {
@@ -545,9 +541,6 @@
 }
 
 @media (max-width: 600px) {
-  .root {
-    padding: var(--wiki-space-16);
-  }
   .search {
     width: 100%;
   }

@@ -4,7 +4,6 @@
   max-width: 1024px;
   min-width: 0;
   margin-inline: auto;
-  padding: var(--wiki-space-24);
   display: grid;
   gap: var(--wiki-space-32);
   color: var(--wiki-color-text-primary);
@@ -248,7 +247,6 @@
 
 @media (max-width: 720px) {
   .root {
-    padding: var(--wiki-space-16);
     gap: var(--wiki-space-24);
   }
 }

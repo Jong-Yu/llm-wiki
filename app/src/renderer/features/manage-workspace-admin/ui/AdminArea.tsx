@@ -11,6 +11,7 @@ import {
   UserPlusIcon,
 } from 'lucide-react';
 import type { AdminOverview } from '@contracts/admin.contract';
+import { cn } from '@renderer/shared/lib/cn';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
   Badge,
@@ -217,7 +218,11 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
 
   const inDetail = Boolean(workspaceId) || Boolean(userId && !fromWaiting);
   return (
-    <div className="grid content-start gap-4 p-4" data-admin-area>
+    <div
+      // 앱 틀 안에서는 화면 칸이 페이지 여백을 넣습니다. 앱 틀 밖(단독)에서만 직접 둡니다.
+      className={cn('grid content-start gap-4', standalone && 'p-6')}
+      data-admin-area
+    >
       {standalone && inDetail ? (
         // 앱 틀 밖에서는 머리글 위치 경로가 없으므로 목록으로 돌아가는 단추를 둡니다.
         <div className="mx-auto w-full max-w-page">

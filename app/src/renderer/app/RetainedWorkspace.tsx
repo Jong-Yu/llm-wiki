@@ -3,7 +3,7 @@ import type { JSX, ReactNode, UIEvent } from 'react';
 import { useLocation } from 'react-router';
 import type { Location } from 'react-router';
 import { WorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import { workspacePageKey } from './workspaceNavigation';
+import { workspacePageBleeds, workspacePageKey } from './workspaceNavigation';
 import styles from './RetainedWorkspace.module.scss';
 
 type RetainedLocation = { id: string; location: Location };
@@ -15,11 +15,13 @@ type RetainedWorkspaceProps = { render: (location: Location) => ReactNode };
 type PageSlotProps = {
   active: boolean;
   id: string;
+  /** 페이지 여백 없이 끝까지 붙이는 화면입니다. */
+  bleed: boolean;
   children: ReactNode;
 };
 
 /** 각 화면의 스크롤과 입력은 실행 중 메모리에만 보관하며 숨긴 화면은 접근성 트리에서도 제외합니다. */
-function PageSlot({ active, id, children }: PageSlotProps): JSX.Element {
+function PageSlot({ active, id, bleed, children }: PageSlotProps): JSX.Element {
   const element = useRef<HTMLDivElement>(null);
   const scroll = useRef({ left: 0, top: 0 });
   useLayoutEffect((): (() => void) | undefined => {
@@ -38,6 +40,7 @@ function PageSlot({ active, id, children }: PageSlotProps): JSX.Element {
       className={styles.page}
       data-workspace-route={id}
       data-active={active ? 'true' : 'false'}
+      data-bleed={bleed || undefined}
       onScroll={(event: UIEvent<HTMLDivElement>): void => {
         if (active)
           scroll.current = {
@@ -80,7 +83,12 @@ export function RetainedWorkspace({
   return (
     <>
       {stored.pages.map((page: RetainedLocation): JSX.Element => (
-        <PageSlot key={page.id} id={page.id} active={page.id === id}>
+        <PageSlot
+          key={page.id}
+          id={page.id}
+          active={page.id === id}
+          bleed={workspacePageBleeds(page.location.pathname)}
+        >
           {render(page.location)}
         </PageSlot>
       ))}

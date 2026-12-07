@@ -1,7 +1,6 @@
 .root {
   box-sizing: border-box;
   width: 100%;
-  padding: var(--wiki-space-24);
   font: var(--wiki-font-size-13) / var(--wiki-component-control-line-height)
     var(--wiki-font-family-ui);
   min-width: 0;
@@ -469,11 +468,6 @@
 .root :is(button, a, select, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
   outline-offset: 2px;
-}
-@container workspace (width < 900px) {
-  .root {
-    padding: var(--wiki-space-16);
-  }
 }
 @container workspace (width < 720px) {
   .list li {

@@ -1,11 +1,9 @@
 @use '../../../shared/ui/button';
 .root {
-  --page-gutter: var(--wiki-space-24);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
   min-height: 0;
-  padding: var(--page-gutter);
   color: var(--wiki-color-text-primary);
   background: var(--wiki-color-surface-canvas);
   font: var(--wiki-font-size-13) / var(--wiki-font-line-height-ui)
@@ -327,9 +325,6 @@
 @container workspace (width < 900px) {
   .metadataFields {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .root {
-    --page-gutter: var(--wiki-space-16);
   }
   .actions,
   .footer {

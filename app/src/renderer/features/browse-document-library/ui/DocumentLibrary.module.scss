@@ -1,11 +1,9 @@
 @use '../../../shared/ui/button';
 @use '../../../shared/ui/search-input';
 .library {
-  --page-gutter: var(--wiki-space-24);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: var(--page-gutter);
   color: var(--wiki-color-text-primary);
   font: var(--wiki-font-size-13) / var(--wiki-font-line-height-ui)
     var(--wiki-font-family-ui);
@@ -423,9 +421,6 @@
   white-space: nowrap;
 }
 @container workspace (width < 900px) {
-  .library {
-    --page-gutter: var(--wiki-space-16);
-  }
   .table {
     display: block;
     thead {

@@ -48,6 +48,20 @@ export function workspacePageKey(pathname: string, search: string): string {
   }
 }
 
+/**
+ * 화면 칸이 페이지 여백 없이 끝까지 붙는 화면입니다. 높이를 꽉 채워 칸을 나누는 지도·검토·채팅·비교·가이드가 해당하며
+ * 이 화면들은 안쪽 여백을 스스로 정합니다. 나머지 화면은 칸이 넣는 공통 여백을 씁니다(UI RULES 3.1).
+ */
+export function workspacePageBleeds(pathname: string): boolean {
+  return [
+    '/ontology',
+    '/review',
+    '/chat',
+    '/analysis-proposals',
+    '/guide',
+  ].includes(pathname);
+}
+
 /** 직접 주소 진입에서는 대상의 상위 화면을 명시적으로 선택합니다. */
 export function workspaceParentLocation(
   pathname: string,

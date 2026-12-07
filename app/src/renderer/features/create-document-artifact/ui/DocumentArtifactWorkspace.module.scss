@@ -2,7 +2,6 @@
 .root {
   container-type: inline-size;
   box-sizing: border-box;
-  padding: var(--wiki-space-24);
   width: 100%;
   min-width: 0;
   color: var(--wiki-color-text-primary);
@@ -341,9 +340,6 @@
   }
 }
 @container workspace (width < 900px) {
-  .root {
-    padding: var(--wiki-space-16);
-  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }

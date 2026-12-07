@@ -3,11 +3,9 @@
 
 // 승인 시안이 사용하는 문서 목록·등록·세션 행의 토큰과 치수를 유지합니다.
 .root {
-  --page-gutter: var(--wiki-space-24);
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  padding: var(--page-gutter);
   color: var(--wiki-color-text-primary);
   font: var(--wiki-font-size-13) / var(--wiki-font-line-height-ui)
     var(--wiki-font-family-ui);
@@ -253,11 +251,6 @@
 .preservedText {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-@container workspace (width < 900px) {
-  .root {
-    --page-gutter: var(--wiki-space-16);
-  }
 }
 @container workspace (width < 720px) {
   .list li {

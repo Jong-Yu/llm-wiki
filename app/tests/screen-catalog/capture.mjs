@@ -61,6 +61,8 @@ async function capture(scenario) {
     await writeFile(join(output, file), Buffer.from(png, 'base64'));
   } else {
     await page.screenshot({ path: join(output, file), animations: 'disabled', caret: 'hide' });
+    // CATALOG_GUTTER=1이면 화면 본문(현재 화면 칸)과 첫 내용 사이 여백을 재어 남깁니다(페이지 여백 검수용).
+    if (process.env.CATALOG_GUTTER) gutters[scenario.id] = await page.evaluate(measureGutter);
     // 확대 장면은 좌표가 사진과 어긋나므로 요소 수집에서 뺍니다.
     if (process.env.CATALOG_ELEMENTS)
       await writeFile(join(output, `${scenario.id}.elements.json`), JSON.stringify(await page.evaluate(collectElements)));
@@ -76,6 +78,35 @@ async function capture(scenario) {
     note: scenario.note ?? '',
     file,
   });
+}
+
+const gutters = {};
+
+/** 현재 화면 칸 안에서 보이는 내용(글자·테두리·배경)이 시작하는 왼쪽·위 거리(px)를 잽니다. */
+function measureGutter() {
+  const slot = document.querySelector('[data-workspace-route][data-active="true"]');
+  if (!slot) return null;
+  const box = slot.getBoundingClientRect();
+  // 본문 카드와 같은 바탕색은 눈에 보이는 경계가 아니므로 셈에서 뺍니다.
+  const canvas = getComputedStyle(document.getElementById('app-content') ?? slot).backgroundColor;
+  let left = Infinity;
+  let top = Infinity;
+  for (const element of slot.querySelectorAll('*')) {
+    const rect = element.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    const style = getComputedStyle(element);
+    if (style.visibility === 'hidden' || style.display === 'contents') continue;
+    const painted =
+      [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent.trim()) ||
+      parseFloat(style.borderLeftWidth) > 0 ||
+      parseFloat(style.borderTopWidth) > 0 ||
+      (style.backgroundColor !== 'rgba(0, 0, 0, 0)' && style.backgroundColor !== canvas) ||
+      ['svg', 'img', 'input', 'textarea', 'canvas'].includes(element.tagName.toLowerCase());
+    if (!painted) continue;
+    left = Math.min(left, rect.left - box.left);
+    top = Math.min(top, rect.top - box.top);
+  }
+  return { left: Math.round(left), top: Math.round(top), width: Math.round(box.width) };
 }
 
 /** 시나리오 하나를 실행합니다. 실패해도 나머지 캡처를 계속하고 실패 목록에 남깁니다. */
@@ -137,6 +168,7 @@ try {
   for (const scenario of scenarios) await run(scenario, context);
 } finally {
   await writeFile(join(output, 'manifest.json'), JSON.stringify({ manifest, failures }, null, 2));
+  if (process.env.CATALOG_GUTTER) await writeFile(join(output, 'gutters.json'), JSON.stringify(gutters, null, 2));
   await application.close().catch(() => undefined);
   // 가짜 AI 호출 기록은 AI 관련 실패를 진단할 때만 남깁니다.
   if (failures.length) await cp(join(root, 'fake-ai'), join(output, 'fake-ai'), { recursive: true }).catch(() => undefined);

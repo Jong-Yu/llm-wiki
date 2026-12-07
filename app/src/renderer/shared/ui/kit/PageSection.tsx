@@ -31,7 +31,7 @@ export function PageSection({
     <section
       aria-labelledby={titleId}
       className={cn(
-        'relative grid scroll-mt-4 gap-4 border-b border-border py-6 last:border-b-0 md:grid-cols-[220px_minmax(0,1fr)] md:gap-8',
+        'relative grid scroll-mt-4 gap-4 border-b border-border py-6 first:pt-0 last:border-b-0 md:grid-cols-[220px_minmax(0,1fr)] md:gap-8',
         highlighted &&
           'before:absolute before:inset-y-4 before:-left-4 before:w-1 before:rounded-full before:bg-primary',
         className,

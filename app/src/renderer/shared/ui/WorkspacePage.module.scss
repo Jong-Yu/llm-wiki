@@ -18,6 +18,11 @@
   }
 }
 
+/* 앱 화면 칸 안에서는 칸이 이미 페이지 여백을 넣으므로 단독 화면 여백을 겹쳐 두지 않습니다. */
+[data-workspace-route] .root[data-standalone] {
+  padding: 0;
+}
+
 .heading {
   display: grid;
   gap: var(--wiki-space-12);

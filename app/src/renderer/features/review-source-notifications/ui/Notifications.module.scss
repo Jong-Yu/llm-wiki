@@ -1,7 +1,6 @@
 .page {
   width: 100%;
   min-width: 0;
-  padding: 24px;
   display: flex;
   flex-direction: column;
   gap: 20px;
@@ -194,11 +193,6 @@
   }
   .notificationActions {
     justify-self: start;
-  }
-}
-@container workspace (max-width: 900px) {
-  .page {
-    padding: 16px;
   }
 }
 
