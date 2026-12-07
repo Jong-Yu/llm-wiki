@@ -27,7 +27,7 @@ export function AdminPage({ standalone = false }: AdminPageProps): JSX.Element {
           배정 대기 화면으로
         </Link>
       </header>
-      <AdminArea />
+      <AdminArea standalone />
     </main>
   );
 }

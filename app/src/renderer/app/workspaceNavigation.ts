@@ -1,4 +1,6 @@
 import {
+  adminUserTitleKey,
+  adminWorkspaceTitleKey,
   artifactTitleKey,
   documentTitleKey,
   sourceTitleKey,
@@ -196,8 +198,22 @@ export function workspaceBreadcrumb(
       return [{ label: '사용자 가이드' }];
     case '/report':
       return [{ label: '오류 보고' }];
-    case '/admin':
+    case '/admin': {
+      // 공간·사람 상세는 관리자 목록 아래 한 단계입니다. 소속 편집·새 공간은 창으로 열려 위치가 그대로입니다.
+      const workspaceId = query.get('workspace');
+      const userId = query.get('user');
+      if (workspaceId)
+        return [
+          { label: '관리자', to: '/admin?tab=workspaces' },
+          { label: titleOf(adminWorkspaceTitleKey(workspaceId)) ?? '공간' },
+        ];
+      if (userId && query.get('from') !== 'waiting')
+        return [
+          { label: '관리자', to: '/admin?tab=users' },
+          { label: titleOf(adminUserTitleKey(userId)) ?? '사람' },
+        ];
       return [{ label: '관리자' }];
+    }
     default:
       return [];
   }

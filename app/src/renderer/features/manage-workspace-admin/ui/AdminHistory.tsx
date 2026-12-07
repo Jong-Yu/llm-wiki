@@ -5,11 +5,38 @@ import type {
   AdminHistory as AdminHistoryData,
   AdminOverview,
 } from '@contracts/admin.contract';
-import { ErrorState, LoadingRows } from '@renderer/shared/ui/kit';
+import {
+  FolderPenIcon,
+  FolderPlusIcon,
+  UserCogIcon,
+  UserMinusIcon,
+  UserPlusIcon,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import {
+  EmptyState,
+  ErrorState,
+  LoadingRows,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@renderer/shared/ui/kit';
 import { readAdminHistory } from '../api/admin.api';
 import type { AdminError } from '../api/admin.api';
 import { asAdminError } from '../model/useAdminOverview';
 import { describeEvent, shortTime } from '../model/permissions';
+
+/** 기록 종류마다 행 앞에 붙는 아이콘입니다. */
+const EVENT_ICONS: Readonly<Record<AdminEvent['kind'], LucideIcon>> = {
+  workspace_created: FolderPlusIcon,
+  workspace_renamed: FolderPenIcon,
+  membership_added: UserPlusIcon,
+  membership_changed: UserCogIcon,
+  membership_removed: UserMinusIcon,
+};
 
 type AdminHistoryProps = {
   overview: AdminOverview;
@@ -57,30 +84,53 @@ export function AdminHistory({
     );
   if (state.events.length === 0)
     return (
-      <p className="m-0 text-sm text-muted-foreground">
-        아직 바꾼 기록이 없습니다.
-      </p>
+      <EmptyState
+        title="아직 바꾼 기록이 없습니다"
+        description="공간을 만들거나 사람·권한을 바꾸면 여기에 남습니다."
+      />
     );
   return (
-    <ol className="m-0 grid list-none gap-0 p-0" aria-label="변경 기록">
-      {state.events.map((event: AdminEvent, index: number): JSX.Element => {
-        const text = describeEvent(event, overview);
-        return (
-          <li
-            key={`${event.at}:${index}`}
-            className="grid gap-0.5 border-b border-border py-2 text-sm last:border-b-0"
-          >
-            <span>
-              <strong className="font-medium">{text.who}</strong>님이{' '}
-              {text.what}
-            </span>
-            <span className="text-xs text-muted-foreground">
-              {shortTime(event.at)}
-              {text.change ? ` · ${text.change}` : ''}
-            </span>
-          </li>
-        );
-      })}
-    </ol>
+    <Table aria-label="변경 기록">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead>바꾼 내용</TableHead>
+          <TableHead className="w-48">때</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {state.events.map((event: AdminEvent, index: number): JSX.Element => {
+          const text = describeEvent(event, overview);
+          const Icon = EVENT_ICONS[event.kind];
+          return (
+            <TableRow key={`${event.at}:${index}`}>
+              <TableCell>
+                <div className="flex items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground"
+                  >
+                    <Icon className="size-4" />
+                  </span>
+                  <div className="grid min-w-0">
+                    <span className="truncate">
+                      <strong className="font-medium">{text.who}</strong>님이{' '}
+                      {text.what}
+                    </span>
+                    {text.change ? (
+                      <span className="truncate text-sm text-muted-foreground">
+                        {text.change}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </TableCell>
+              <TableCell className="text-sm text-muted-foreground">
+                {shortTime(event.at)}
+              </TableCell>
+            </TableRow>
+          );
+        })}
+      </TableBody>
+    </Table>
   );
 }

@@ -102,6 +102,8 @@ export { Kbd } from './Kbd';
 export { Label } from './Label';
 export { LoadingProse, LoadingRows, Pending } from './LoadingState';
 export { Mark } from './Mark';
+export { PageSection } from './PageSection';
+export type { PageSectionProps } from './PageSection';
 export { Pagination } from './Pagination';
 export { PermissionNotice } from './PermissionNotice';
 export {

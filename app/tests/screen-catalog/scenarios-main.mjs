@@ -501,12 +501,18 @@ export const scenarios = [
   { id: 'M-04', group: '관리자', screen: '관리자', state: '공간 상세 · 사람과 권한', route: '/admin?workspace=sdv-platform', settle: 1800 },
   { id: 'M-05', group: '관리자', screen: '관리자', state: '배정 대기에서 공간에 넣기 · 권한 고르기', route: '/admin?tab=waiting', settle: 800,
     act: async (page) => {
-      await page.getByRole('link', { name: '공간에 넣기' }).first().click();
-      await page.getByLabel('넣을 공간').selectOption({ label: 'SDV 플랫폼' });
+      await page.getByRole('button', { name: '공간에 넣기' }).first().click();
+      await page.getByRole('combobox', { name: '넣을 공간' }).click();
+      await page.getByRole('option', { name: 'SDV 플랫폼' }).click();
       await page.getByRole('checkbox', { name: '위키 편집' }).click();
     } },
-  { id: 'M-06', group: '관리자', screen: '관리자', state: '넣은 뒤 배정 대기 목록', settle: 1500,
+  // 캡처 뒤 Escape가 창을 닫으므로 창이 필요한 다음 장면은 창을 다시 열어 이어 갑니다.
+  { id: 'M-06', group: '관리자', screen: '관리자', state: '넣은 뒤 배정 대기 목록', route: '/admin?tab=waiting', settle: 1500,
     act: async (page) => {
+      await page.getByRole('button', { name: '공간에 넣기' }).first().click();
+      await page.getByRole('combobox', { name: '넣을 공간' }).click();
+      await page.getByRole('option', { name: 'SDV 플랫폼' }).click();
+      await page.getByRole('checkbox', { name: '위키 편집' }).click();
       await page.getByRole('button', { name: '넣기', exact: true }).click();
       await page.getByText('배정을 기다리는 사람이 없습니다').or(page.getByRole('table', { name: '배정 대기 목록' })).first().waitFor();
     } },
@@ -515,14 +521,17 @@ export const scenarios = [
       await page.getByLabel('공간 이름').fill('배터리 팀');
       await page.getByLabel('공간 ID').fill('battery-team');
     } },
-  { id: 'M-08', group: '관리자', screen: '관리자', state: '만든 공간 상세 · 사람 없음', settle: 1500,
+  { id: 'M-08', group: '관리자', screen: '관리자', state: '만든 공간 상세 · 사람 없음', route: '/admin?new=workspace', settle: 1500,
     act: async (page) => {
+      await page.getByLabel('공간 이름').fill('배터리 팀');
+      await page.getByLabel('공간 ID').fill('battery-team');
       await page.getByRole('button', { name: '공간 만들기' }).click();
-      await page.getByRole('heading', { name: '배터리 팀' }).waitFor();
+      await page.getByRole('heading', { name: '배터리 팀' }).first().waitFor();
+      await page.getByText('아직 이 공간에 사람이 없습니다').waitFor();
     } },
   { id: 'M-09', group: '관리자', screen: '관리자', state: '사람 상세 · 소속 공간', route: '/admin?tab=users', settle: 1500,
     act: async (page) => {
-      await page.getByRole('link', { name: '새 동료' }).click();
+      await page.getByRole('button', { name: '새 동료', exact: true }).click();
       await page.getByRole('table', { name: '소속 공간' }).waitFor();
     } },
   { id: 'M-10', group: '관리자', screen: '관리자', state: '변경 기록', route: '/admin?tab=history', settle: 1800 },
@@ -533,6 +542,11 @@ export const scenarios = [
       await context.admin('admin', '다른 관리자');
       await page.getByRole('button', { name: '저장', exact: true }).click();
       await page.getByText('다른 관리자가 먼저 바꿨습니다').waitFor();
+    } },
+  { id: 'M-12', group: '관리자', screen: '관리자', state: '공간 상세에서 권한 바꾸기 창', route: '/admin?workspace=sdv-platform', settle: 600,
+    act: async (page) => {
+      await page.getByRole('button', { name: '새 동료 권한 바꾸기' }).click();
+      await page.getByRole('button', { name: '공간에서 빼기' }).waitFor();
     } },
   // ── 권한·작업 공간 선택이 다른 경우 ──────────────────────────────────
   { id: 'P-01', group: '권한', screen: '문서 상세', state: '읽기 전용 권한', data: 'altered', route: doc(SENSOR), rules: READ_ONLY, settle: 2000 },

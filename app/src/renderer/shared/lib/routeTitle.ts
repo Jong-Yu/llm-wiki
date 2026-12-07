@@ -37,6 +37,16 @@ export function artifactTitleKey(artifactId: string): string {
   return `artifact:${artifactId}`;
 }
 
+/** 관리자 영역의 공간 상세가 공간 이름을 알리는 키입니다. */
+export function adminWorkspaceTitleKey(workspaceId: string): string {
+  return `admin-workspace:${workspaceId}`;
+}
+
+/** 관리자 영역의 사람 상세가 표시 이름을 알리는 키입니다. */
+export function adminUserTitleKey(userId: string): string {
+  return `admin-user:${userId}`;
+}
+
 /** 화면 쪽: 제목이 있을 때만 알리고, 언마운트·키 변경 때 자기 항목만 해제합니다. */
 export function useRouteTitle(key: string, title: string | null): void {
   useEffect((): (() => void) | undefined => {

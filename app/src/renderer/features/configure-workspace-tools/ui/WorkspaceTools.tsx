@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import type { WorkspaceMembership } from '@contracts/connection.contract';
 import { cn } from '@renderer/shared/lib/cn';
+import { PageSection } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { useWorkspaceTools } from '../model/useWorkspaceTools';
@@ -29,7 +30,7 @@ type SettingsSectionProps = {
   children: ReactNode;
 };
 
-/** 설정 한 칸입니다. 왼쪽에 이름, 오른쪽에 내용을 두고 주소로 고른 칸은 왼쪽 줄로 표시합니다. */
+/** 설정 한 칸입니다. 주소로 고른 칸은 왼쪽 줄로 표시합니다. */
 function SettingsSection({
   id,
   title,
@@ -39,27 +40,17 @@ function SettingsSection({
   children,
 }: SettingsSectionProps): JSX.Element {
   return (
-    <section
+    <PageSection
       id={`settings-${id}`}
       data-settings-section={id}
-      aria-labelledby={`settings-${id}-title`}
+      titleId={`settings-${id}-title`}
+      title={title}
+      description={description}
+      highlighted={highlighted}
       aria-busy={busy}
-      className={cn(
-        'relative grid scroll-mt-4 gap-4 border-b border-border py-6 last:border-b-0 md:grid-cols-[220px_minmax(0,1fr)] md:gap-8',
-        highlighted &&
-          'before:absolute before:inset-y-4 before:-left-4 before:w-1 before:rounded-full before:bg-primary',
-      )}
     >
-      <div className="grid content-start gap-1">
-        <h2 id={`settings-${id}-title`} className="m-0 text-base font-semibold">
-          {title}
-        </h2>
-        {description ? (
-          <p className="m-0 text-sm text-muted-foreground">{description}</p>
-        ) : null}
-      </div>
-      <div className="grid min-w-0 content-start gap-3">{children}</div>
-    </section>
+      {children}
+    </PageSection>
   );
 }
 
