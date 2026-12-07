@@ -38,6 +38,17 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat()
 
 
+def conversation_summary(value):
+    """대화 목록의 상태: 비어 있음·답 기다림(waiting)·답함(answered)·실패(failed)와 마지막 답 ID."""
+    events = value["events"]
+    last = events[-1] if events else None
+    answers = [event for event in events if event.get("role") == "assistant"]
+    status = ("empty" if last is None else "waiting" if last.get("role") == "user"
+              else "failed" if last.get("status") == "failed" else "answered")
+    return {"status": status, "updated_at": last["recorded_at"] if last else value["created_at"],
+            "turn_count": len(events), "last_answer_id": answers[-1]["id"] if answers else None}
+
+
 class PersonalStore:
     """인가된 scope의 사용자 폴더에서만 기록을 읽고 추가한다."""
 
@@ -115,11 +126,13 @@ class PersonalStore:
             raise ValueError("Invalid personal listing")
         with self._coordination():
             names = self._names(kind)
-            values = []
+            values, summaries = [], {}
             for name in names:
                 if not name.endswith(".json"):
                     raise PersonalCorruptError("Unexpected personal record")
                 value = self._read(kind, name[:-5])
+                if kind == "conversations":
+                    summaries[value["id"]] = conversation_summary(value)
                 values.append({"id": value["id"], "title": value["data"].get("title", ""),
                     "created_at": value["created_at"], "revision": canonical_json_hash(value), "kind": kind})
             basis = canonical_json_hash(values)
@@ -131,13 +144,50 @@ class PersonalStore:
                     raise CatalogChangedError()
                 after = decoded["after"]
             remaining = [item for item in values if item["id"] > after]
-            page = remaining[:limit]
+            page = [dict(item) for item in remaining[:limit]]
+            if kind == "conversations":
+                reads = self._read_marks()
+                for item in page:
+                    summary = summaries[item["id"]]
+                    item.update(summary, read_answer_id=reads.get(item["id"]),
+                                unread=summary["last_answer_id"] is not None
+                                and reads.get(item["id"]) != summary["last_answer_id"])
             next_cursor = None
             if len(remaining) > limit:
                 next_cursor = _encode_cursor({"version": 1, "tenant": self.scope.tenant, "scope": scope,
                     "catalog": basis, "after": page[-1]["id"]})
             return {"items": page, "next_cursor": next_cursor, "complete": True,
                     "truncated": False, "skipped": [], "scope": "current_user_only", "catalog_revision": basis}
+
+    def _reads_path(self):
+        return files.checked(self.store, self.root / "conversation-reads.json")
+
+    def _read_marks(self):
+        """사람마다 대화별로 마지막으로 본 답 ID. 대화 기록 자체는 바꾸지 않는다."""
+        path = self._reads_path()
+        if not path.exists():
+            return {}
+        value = files.read_json(self.store, path)
+        if (type(value) is not dict or set(value) != {"schema_version", "reads"} or value["schema_version"] != 1
+                or type(value["reads"]) is not dict or len(value["reads"]) > MAX_RECORDS
+                or any(type(key) is not str or type(item) is not str for key, item in value["reads"].items())):
+            raise PersonalCorruptError("Conversation read marks are inconsistent")
+        return value["reads"]
+
+    def mark_read(self, record_id, answer_id):
+        """대화의 답 하나를 읽음으로 둔다. 그 대화에 실제 있는 답만 받으며 없는 대화의 표시는 정리한다."""
+        identifier(answer_id)
+        with self._coordination(create=True):
+            record = self._read("conversations", record_id)
+            if not any(event["id"] == answer_id and event.get("role") == "assistant" for event in record["events"]):
+                raise ValueError("The referenced answer does not exist")
+            reads = self._read_marks()
+            present = {name[:-5] for name in self._names("conversations")}
+            updated = {key: item for key, item in reads.items() if key in present}
+            updated[record_id] = answer_id
+            if updated != reads:
+                files.write_json(self.store, self._reads_path(), {"schema_version": 1, "reads": updated})
+            return {"record_id": record_id, "read_answer_id": answer_id, "changed": updated != reads}
 
     def create(self, kind, request_id, payload, data, actor, *, before_commit):
         """같은 요청 ID의 결과를 확인하도록 생성 ID를 요청에서 안정적으로 계산한다."""

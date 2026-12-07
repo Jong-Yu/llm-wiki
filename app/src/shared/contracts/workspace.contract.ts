@@ -729,6 +729,13 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
+    // 대화의 마지막 답을 이 사람만 읽음으로 둡니다(대화 기록은 바뀌지 않음).
+    operation: z.literal('conversationRead'),
+    input: z.strictObject({ record_id: id, answer_id: id }),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
     operation: z.literal('createConversation'),
     input: z.strictObject(creation),
   }),

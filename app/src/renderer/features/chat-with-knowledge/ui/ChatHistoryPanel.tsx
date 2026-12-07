@@ -1,8 +1,15 @@
 import type { Ref, JSX } from 'react';
 import type { ChatThread } from '../model/chatState';
+import type { ThreadMark } from '../model/useConversationStatus';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { SectionHeader } from '@renderer/shared/ui/SectionHeader';
 import styles from './KnowledgeChat.module.scss';
+
+const MARK_LABELS: Record<NonNullable<ThreadMark>, string> = {
+  running: '진행 중',
+  unread: '새 답 확인 필요',
+  failed: '답을 만들지 못함',
+};
 
 type ChatHistoryPanelProps = {
   panelRef: Ref<HTMLElement>;
@@ -10,6 +17,8 @@ type ChatHistoryPanelProps = {
   narrow: boolean;
   disabled: boolean;
   threads: ChatThread[];
+  /** 대화 상태 점(진행 중 · 확인 필요 · 실패)입니다. */
+  mark?: (thread: ChatThread) => ThreadMark;
   selected: string | null;
   onClose: () => void;
   onNew: () => void;
@@ -22,6 +31,7 @@ export function ChatHistoryPanel({
   narrow,
   disabled,
   threads,
+  mark,
   selected,
   onClose,
   onNew,
@@ -75,6 +85,7 @@ export function ChatHistoryPanel({
       <div className={styles.history}>
         {threads.map((item: ChatThread): JSX.Element => {
           const hasDraft = Boolean(item.draft.trim());
+          const state = mark?.(item) ?? null;
           return (
             <button
               type="button"
@@ -89,6 +100,15 @@ export function ChatHistoryPanel({
               <span className={styles.historyTitle}>{item.title}</span>
               {hasDraft && (
                 <small className={styles.historyDraft}>작성 중</small>
+              )}
+              {state && (
+                <span
+                  className={styles.historyMark}
+                  data-mark={state}
+                  role="img"
+                  aria-label={MARK_LABELS[state]}
+                  title={MARK_LABELS[state]}
+                />
               )}
             </button>
           );

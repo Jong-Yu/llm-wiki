@@ -102,7 +102,7 @@ const wait = (page, ms) => page.waitForTimeout(ms);
 
 /** AI 채팅에서 질문을 보냅니다. 가짜 AI는 #키워드로 응답 방식을 고릅니다. */
 async function ask(page, question) {
-  const box = page.getByRole('textbox', { name: /^(질문|답변)$/ });
+  const box = page.getByLabel(/^(질문|답변)$/).first();
   await box.fill(question);
   await box.press('Enter');
 }
@@ -392,7 +392,7 @@ export const scenarios = [
 
   // ── AI 채팅 ────────────────────────────────────────────────────────
   { id: 'C-02', group: 'AI 채팅', screen: 'AI 채팅', state: '질문 입력 중', route: '/chat', settle: 600,
-    act: async (page) => { await page.getByRole('textbox', { name: '질문' }).fill('센서 경고가 발생하는 조건을 정리해줘'); } },
+    act: async (page) => { await page.getByLabel('질문', { exact: true }).fill('센서 경고가 발생하는 조건을 정리해줘'); } },
   { id: 'C-03', group: 'AI 채팅', screen: 'AI 채팅', state: '+ 옵션 메뉴', route: '/chat', kind: 'overlay', settle: 600,
     act: async (page) => { await button(page, '옵션 열기').click(); } },
   { id: 'C-04', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 선택 메뉴', route: '/chat', kind: 'overlay', settle: 800,
@@ -400,7 +400,7 @@ export const scenarios = [
   { id: 'C-05', group: 'AI 채팅', screen: 'AI 채팅', state: '자료 붙여넣기 창', route: '/chat', kind: 'overlay', settle: 600,
     act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); } },
   { id: 'C-07', group: 'AI 채팅', screen: 'AI 채팅', state: '붙여넣은 자료 칩 · 웹 검색 켬', route: '/chat', settle: 800,
-    act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); await page.getByLabel('붙여넣을 글').fill('보도자료: 새 SDV 플랫폼은 무선 업데이트를 지원한다.\n'.repeat(8)); await button(page, '첨부에 추가').click(); await button(page, '웹 검색').click(); await page.getByRole('textbox', { name: '질문' }).fill('첨부한 자료와 위키를 비교해 줘'); } },
+    act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); await page.getByLabel('붙여넣을 글').fill('보도자료: 새 SDV 플랫폼은 무선 업데이트를 지원한다.\n'.repeat(8)); await button(page, '첨부에 추가').click(); await button(page, '웹 검색').click(); await page.getByLabel('질문', { exact: true }).fill('첨부한 자료와 위키를 비교해 줘'); } },
   { id: 'C-08', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 작성 중', route: '/chat', settle: 2500,
     act: async (page) => { await freshChat(page); await ask(page, '센서 경고 조건을 정리해줘 #느림'); } },
   { id: 'C-09', group: 'AI 채팅', screen: 'AI 채팅', state: '응답 중단 후', settle: 1500,
@@ -418,6 +418,8 @@ export const scenarios = [
     act: async (page) => { await freshChat(page); await ask(page, '보고서 형식을 골라줘 #추가질문'); await text(page, '답변을 기다리고 있어요').waitFor({ timeout: 60000 }); } },
   { id: 'C-15', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 실패(실행 비정상 종료)', route: '/chat', settle: 1000,
     act: async (page) => { await freshChat(page); await ask(page, '센서 상태 #비정상종료'); await page.locator('[data-chat-run-failure]').waitFor({ timeout: 60000 }); } },
+  { id: 'C-40', group: 'AI 채팅', screen: 'AI 채팅', state: '대화 목록 상태 점(실패 · 새 답)', route: '/chat', kind: 'overlay', settle: 1500,
+    act: async (page) => { await freshChat(page); await wait(page, 1500); await button(page, '대화 목록 열기').click(); } },
   { id: 'C-16', group: 'AI 채팅', screen: 'AI 채팅', state: '도구 실행 차단', route: '/chat', settle: 1000,
     act: async (page) => { await freshChat(page); await ask(page, '센서 상태 #도구호출'); await page.locator('[data-chat-run-failure]').waitFor({ timeout: 60000 }); } },
   { id: 'C-17', group: 'AI 채팅', screen: 'AI 채팅', state: 'AI 로그인 실패', route: '/chat', settle: 1000,
@@ -613,7 +615,7 @@ export const scenarios = [
   { id: 'C-36', group: 'AI 채팅', screen: 'AI 채팅', state: '질문 작성 중 대화가 갱신됨', data: 'altered', route: '/chat', settle: 2000,
     act: async (page, context) => {
       await freshChat(page); await ask(page, '온도 센서 측정 주기를 알려줘'); await waitAnswer(page); await wait(page, 2500);
-      await page.getByRole('textbox', { name: /^(질문|답변)$/ }).fill('경고 해제 기준도 함께 정리해줘'); await wait(page, 1500);
+      await page.getByLabel(/^(질문|답변)$/).first().fill('경고 해제 기준도 함께 정리해줘'); await wait(page, 1500);
       // 다른 기기가 같은 대화를 바꾼 것처럼 대화 판본만 바꿔 돌려줍니다.
       await context.rules({ 'workspace:execute': { mode: 'transform', fn: "if (value && value.ok && args[0].operation === 'conversation') value.data.data.revision = 'f'.repeat(64); return value;" } });
       await context.open('/chat'); await wait(page, 2500);

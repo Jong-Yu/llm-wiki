@@ -16,6 +16,11 @@ class PersonalList(PersonalProfile):
     integer_query = field_validator("limit", mode="before")(SearchQuery.integer_query.__func__)
 
 
+class ConversationRead(PersonalProfile):
+    """대화에서 마지막으로 본 답 ID입니다."""
+    answer_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class PersonalReceipt(PersonalProfile):
     record_id: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
 

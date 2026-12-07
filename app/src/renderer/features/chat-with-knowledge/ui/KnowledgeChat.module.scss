@@ -771,6 +771,19 @@ article.assistant > .answer {
   text-overflow: ellipsis;
   font-weight: 400;
 }
+.historyMark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: var(--wiki-color-action-primary);
+}
+.historyMark[data-mark='running'] {
+  background-color: var(--wiki-color-status-warning);
+}
+.historyMark[data-mark='failed'] {
+  background-color: var(--wiki-color-status-danger);
+}
 .historyDraft {
   flex: none;
   font-size: 10px;

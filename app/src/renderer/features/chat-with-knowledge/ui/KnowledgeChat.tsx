@@ -58,6 +58,10 @@ import { ChatClarification } from './ChatClarification';
 import { ChatQuestionMessage } from './ChatQuestionMessage';
 import { useChatPanes } from './useChatPanes';
 import { ChatHistoryPanel } from './ChatHistoryPanel';
+import {
+  sortThreads,
+  useConversationStatus,
+} from '../model/useConversationStatus';
 import { ChatEvidencePanel } from './ChatEvidencePanel';
 import { SkeletonBar } from '@renderer/shared/ui/Skeleton';
 import { ChatSkeleton } from './ChatSkeleton';
@@ -246,9 +250,16 @@ function ConnectedKnowledgeChat({
     [turns, model.run?.answers],
   );
   // 아직 보내지 않은 빈 대화는 목록에 쌓지 않습니다.
-  const savedThreads = model.threads.filter(
+  const listedThreads = model.threads.filter(
     (item: ChatThread): boolean => !!item.conversationId || !!item.draft,
   );
+  const status = useConversationStatus(
+    access,
+    listedThreads,
+    navigationError ? null : model.thread,
+    model.conversation?.revision ?? '',
+  );
+  const savedThreads = sortThreads(listedThreads, status.mark);
   const selectedMessage = transcript.find(
     (item: ChatMessage): boolean => item.turn.id === location.answer,
   );
@@ -465,6 +476,7 @@ function ConnectedKnowledgeChat({
         narrow={layout === 'narrow'}
         disabled={disabled || !!model.pending}
         threads={savedThreads}
+        mark={status.mark}
         selected={navigationError ? null : model.thread.id}
         onClose={(): void => setHistoryOpen(false)}
         onSelect={selectThread}

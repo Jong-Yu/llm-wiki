@@ -142,6 +142,12 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
     'conversation_write',
     ['record_id'],
   ],
+  conversationRead: [
+    'POST',
+    ['conversations', 'record_id', 'read'],
+    'read',
+    ['record_id'],
+  ],
   savedResults: ['GET', 'saved-results', ['limit', 'cursor']],
   savedResult: ['GET', ['saved-results', 'record_id']],
   createSavedResult: ['POST', 'saved-results', 'result_write'],

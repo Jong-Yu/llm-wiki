@@ -19,7 +19,7 @@ from core.modules.personal.question_interaction import pending_clarification
 from core.modules.personal.workflow_io import materialize_basis, observe_basis
 from core.modules.knowledge.aggregation import prepare_question
 from core.modules.reviews.store import ReviewStore
-from .schemas import (PersonalProfile, PersonalList, PersonalReceipt, CreateConversation, AppendTurn,
+from .schemas import (ConversationRead, PersonalProfile, PersonalList, PersonalReceipt, CreateConversation, AppendTurn,
     CreateSavedResult, CreateComparison, CompleteComparison)
 from .comparison_router import router as comparison_router
 
@@ -93,6 +93,13 @@ def conversations(query: Annotated[PersonalList, Query()], scope=Depends(authori
 def conversation(record_id: RecordId, query: Annotated[PersonalProfile, Query()], scope=Depends(authorized)):
     """대화와 질문 당시의 전체 근거를 읽는다."""
     return _read("conversations", scope, record_id)
+
+
+@router.post("/conversations/{record_id}/read", response_model=Response, openapi_extra=body_schema(ConversationRead))
+async def read_conversation(request: Request, tenant: str, record_id: RecordId, token: Annotated[str, Depends(credential)]):
+    """대화의 답을 이 사람만 읽음으로 둔다. 대화 기록은 바꾸지 않는다."""
+    return await json_operation(request, tenant, token, ConversationRead, "read", lambda scope, body:
+        PersonalStore(scope).mark_read(record_id, body.answer_id))
 
 
 @router.post("/conversations", status_code=201, response_model=Response,
