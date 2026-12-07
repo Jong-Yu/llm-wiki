@@ -297,6 +297,80 @@ async function verify(): Promise<void> {
     },
   );
   await check(
+    'recent accounts keep previous logins on this PC, survive restart and drop one on request',
+    async (): Promise<void> => {
+      const names = (result: ConnectionResult): string[] =>
+        result.ok
+          ? (result.data.recentAccounts ?? []).map(
+              (item: { name: string }): string => item.name,
+            )
+          : [];
+      let recent = service('recent', cipher);
+      connected(
+        await recent.authenticate({
+          name: 'UI 다른 사용자',
+          serverUrl,
+          mode: 'signup',
+        }),
+      );
+      connected(
+        await recent.authenticate({
+          name: 'UI 검증 사용자',
+          serverUrl,
+          mode: 'login',
+        }),
+      );
+      assert.deepEqual(names(recent.getState()), [
+        'UI 검증 사용자',
+        'UI 다른 사용자',
+      ]);
+      // 서버가 받아 주지 않은 이름은 최근 계정에 남지 않습니다.
+      const rejected = await recent.authenticate({
+        name: 'UI 없는 사용자',
+        serverUrl,
+        mode: 'login',
+      });
+      assert.equal(rejected.ok, false);
+      assert.deepEqual(names(recent.getState()), [
+        'UI 검증 사용자',
+        'UI 다른 사용자',
+      ]);
+      connected(
+        await recent.authenticate({
+          name: 'UI 검증 사용자',
+          serverUrl,
+          mode: 'login',
+        }),
+      );
+      recent.disconnect();
+      recent = service('recent', cipher);
+      assert.deepEqual(names(await recent.initialize()), [
+        'UI 검증 사용자',
+        'UI 다른 사용자',
+      ]);
+      const listed = recent.getState();
+      const [first, second] = listed.ok
+        ? (listed.data.recentAccounts ?? [])
+        : [];
+      assert.ok(first && second);
+      // 지금 기억한 계정은 목록에서 뺄 수 없습니다.
+      assert.equal((await recent.forgetRecent(first)).ok, false);
+      assert.deepEqual(
+        names(await recent.forgetRecent(second)),
+        ['UI 검증 사용자'],
+      );
+      recent.disconnect();
+      recent = service('recent', cipher);
+      assert.deepEqual(names(await recent.initialize()), ['UI 검증 사용자']);
+      const saved = JSON.parse(
+        await readFile(join(root, 'recent/account.json'), 'utf8'),
+      ) as { recent?: unknown[] };
+      assert.equal(saved.recent?.length, 1);
+      assert.equal(JSON.stringify(saved).includes('token'), false);
+      recent.disconnect();
+    },
+  );
+  await check(
     'other signup changes audit policy without invalidating current access',
     async (): Promise<void> => {
       const active = connected(connection.getState());

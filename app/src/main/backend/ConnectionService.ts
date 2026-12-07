@@ -4,6 +4,7 @@ import type {
   VocSubmitRequest,
   VocSubmitResult,
 } from '@contracts/voc.contract';
+import { mergeRecentAccounts } from './AccountPreferencesStore';
 import type { AccountPreferencesStore } from './AccountPreferencesStore';
 import { z } from 'zod';
 import { randomUUID } from 'node:crypto';
@@ -130,6 +131,8 @@ export class ConnectionService {
   #protectionGeneration = 0;
   #restoreIssue: ConnectionProtection['issue'] = 'none';
   #account: RememberedAccount | undefined;
+  /** 파일에 남은 최근 계정입니다. 지금 계정은 getState에서 맨 앞에 붙입니다. */
+  #recent: RememberedAccount[] = [];
   #warning: string | undefined;
   #autoRestore = true;
   #active: Connected | null = null;
@@ -169,6 +172,10 @@ export class ConnectionService {
         if (account) {
           this.#account = { name: account.name, serverUrl: account.serverUrl };
           this.#autoRestore = account.autoRestore;
+          // 최근 목록이 없는 옛 파일은 기억한 계정 하나를 최근 계정으로 봅니다.
+          this.#recent = account.recent ?? [
+            { name: account.name, serverUrl: account.serverUrl },
+          ];
         }
       } catch {
         this.#autoRestore = false;
@@ -275,7 +282,8 @@ export class ConnectionService {
       };
       this.#token = entry.token;
       if (result.displayName)
-        this.#account = { name: result.displayName, serverUrl };
+        this.#setAccount({ name: result.displayName, serverUrl });
+      if (this.#account) this.#markRecent(this.#account);
       this.#rememberRequested = true;
       this.#remembered = true;
       if (entry.awaitingWorkspaceAssignment || result.workspaces.length === 0)
@@ -338,7 +346,12 @@ export class ConnectionService {
       // 인증 파일 확정 뒤에만 복원을 허용해 이전 계정이 되살아나지 않게 합니다.
       if (saved && this.#account && this.preferences) {
         const enabled = await this.preferences.save(
-          { version: 1, ...this.#account, autoRestore: true },
+          {
+            version: 1,
+            ...this.#account,
+            autoRestore: true,
+            recent: this.#recent,
+          },
           current,
         );
         if (current()) {
@@ -350,6 +363,57 @@ export class ConnectionService {
         }
       }
     }
+  }
+
+  /** 이름·주소를 기억합니다. 최근 계정 목록에는 로그인에 성공했을 때만 넣습니다(#markRecent). */
+  #setAccount(next: RememberedAccount): void {
+    this.#account = next;
+  }
+
+  /** 서버가 로그인을 받아 준 계정만 최근 목록 맨 앞에 둡니다. 실패한 이름은 남기지 않습니다. */
+  #markRecent(account: RememberedAccount): void {
+    this.#recent = mergeRecentAccounts(account, this.#recent);
+  }
+
+  #recentAccounts(): RememberedAccount[] {
+    return this.#recent;
+  }
+
+  /** 최근 계정 목록에서 한 계정을 뺍니다. 지금 기억한 계정과 자동 로그인 설정은 그대로 둡니다. */
+  async forgetRecent(account: RememberedAccount): Promise<ConnectionResult> {
+    const same = (item: RememberedAccount): boolean =>
+      item.name === account.name && item.serverUrl === account.serverUrl;
+    if (this.#account && same(this.#account))
+      return apiFailure(
+        'invalid_request',
+        '지금 계정은 목록에서 뺄 수 없습니다. 로그아웃한 뒤 다른 계정으로 로그인해 주세요.',
+      );
+    const remaining = this.#recent.filter(
+      (item: RememberedAccount): boolean => !same(item),
+    );
+    if (this.#account && this.preferences) {
+      const generation = this.#generation;
+      let autoRestore = false;
+      try {
+        autoRestore = (await this.preferences.load())?.autoRestore ?? false;
+      } catch {
+        return apiFailure(
+          'account_storage_unavailable',
+          '계정 기억 파일을 읽지 못해 목록을 바꾸지 않았습니다.',
+        );
+      }
+      const saved = await this.preferences.save(
+        { version: 1, ...this.#account, autoRestore, recent: remaining },
+        (): boolean => generation === this.#generation,
+      );
+      if (!saved)
+        return apiFailure(
+          'account_storage_unavailable',
+          '최근 계정 목록을 저장하지 못했습니다. 목록은 그대로입니다.',
+        );
+    }
+    this.#recent = remaining;
+    return this.getState();
   }
 
   /** 저장된 인증정보만 명시 삭제하며 현재 세션과 서버 자료는 유지합니다. */
@@ -380,7 +444,12 @@ export class ConnectionService {
     const blocked =
       this.#account && this.preferences
         ? await this.preferences.save(
-            { version: 1, ...this.#account, autoRestore: false },
+            {
+              version: 1,
+              ...this.#account,
+              autoRestore: false,
+              recent: this.#recent,
+            },
             current,
           )
         : false;
@@ -552,6 +621,9 @@ export class ConnectionService {
       data: {
         ...(this.#active ?? { status: 'disconnected' }),
         ...(this.#account ? { rememberedAccount: this.#account } : {}),
+        ...(this.#recentAccounts().length > 0
+          ? { recentAccounts: this.#recentAccounts() }
+          : {}),
         ...(this.#warning ? { warning: this.#warning } : {}),
         ...(this.#active && isServerUnreachable()
           ? { serverUnreachable: true }
@@ -638,13 +710,14 @@ export class ConnectionService {
       this.#pending = null;
       return apiFailure('invalid_url', 'HTTPS 서버 주소를 확인해 주세요.');
     }
-    this.#account = { name: request.name, serverUrl };
+    const account = { name: request.name, serverUrl };
+    this.#setAccount(account);
     this.#warning = undefined;
     this.#autoRestore = false;
     if (
       this.preferences &&
       !(await this.preferences.save(
-        { version: 1, ...this.#account, autoRestore: false },
+        { version: 1, ...account, autoRestore: false, recent: this.#recent },
         current,
       ))
     ) {
@@ -711,7 +784,8 @@ export class ConnectionService {
         checkedAt: new Date().toISOString(),
       };
       this.#token = parsed.data.token;
-      this.#account = { name: parsed.data.display_name, serverUrl };
+      this.#setAccount({ name: parsed.data.display_name, serverUrl });
+      this.#markRecent({ name: parsed.data.display_name, serverUrl });
       this.#rememberRequested = true;
       this.#restoreIssue = 'none';
       this.#protectionGeneration += 1;

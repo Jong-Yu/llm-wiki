@@ -3,14 +3,38 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { RECENT_ACCOUNT_LIMIT } from '@contracts/connection.contract';
 
+const accountSchema = z.strictObject({
+  name: z.string().min(1).max(160),
+  serverUrl: z.string().min(1).max(2048),
+});
 const preferencesSchema = z.strictObject({
   version: z.literal(1),
   name: z.string().min(1).max(160),
   serverUrl: z.string().min(1).max(2048),
   autoRestore: z.boolean(),
+  /** 최근 로그인한 계정(최근 것부터). 이 항목이 없는 옛 파일도 그대로 읽습니다. */
+  recent: z.array(accountSchema).max(RECENT_ACCOUNT_LIMIT).optional(),
 });
 export type AccountPreferences = z.infer<typeof preferencesSchema>;
+type Account = z.infer<typeof accountSchema>;
+
+/** 지금 계정을 맨 앞에 두고 같은 이름·주소는 한 번만 남겨 최대 5개로 자릅니다. */
+export function mergeRecentAccounts(
+  current: Account,
+  previous: readonly Account[],
+): Account[] {
+  const seen = new Set<string>();
+  const merged: Account[] = [];
+  for (const account of [current, ...previous]) {
+    const key = JSON.stringify([account.name, account.serverUrl]);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push({ name: account.name, serverUrl: account.serverUrl });
+  }
+  return merged.slice(0, RECENT_ACCOUNT_LIMIT);
+}
 
 /** 이름·주소와 자동 복원 허용만 저장합니다. 토큰은 이 파일에 들어갈 수 없습니다. */
 export class AccountPreferencesStore {
@@ -71,7 +95,10 @@ export class AccountPreferencesStore {
     }
   }
 
-  /** 로그아웃 차단 기록을 원자적으로 확정하고 늦은 로그인 저장은 버립니다. */
+  /**
+   * 로그아웃 차단 기록을 원자적으로 확정하고 늦은 로그인 저장은 버립니다.
+   * 최근 계정은 entry.recent가 있으면 그것을, 없으면 저장된 목록을 그대로 둡니다.
+   */
   save(entry: AccountPreferences, current: () => boolean): Promise<boolean> {
     const task = this.#queue.then(async (): Promise<boolean> => {
       let temporary: string | null = null;
@@ -85,12 +112,18 @@ export class AccountPreferencesStore {
             ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()))
         )
           return false;
-        await this.load();
+        const existing = await this.load();
         if (!current()) return false;
+        const recent = (entry.recent ?? existing?.recent ?? []).slice(
+          0,
+          RECENT_ACCOUNT_LIMIT,
+        );
         temporary = join(this.directory, `.account-${randomUUID()}.tmp`);
         const file = await open(temporary, 'wx', 0o600);
         try {
-          await file.writeFile(JSON.stringify(preferencesSchema.parse(entry)));
+          await file.writeFile(
+            JSON.stringify(preferencesSchema.parse({ ...entry, recent })),
+          );
           await file.sync();
         } finally {
           await file.close();

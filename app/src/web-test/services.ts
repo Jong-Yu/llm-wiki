@@ -17,6 +17,7 @@ import { IPC_CHANNELS } from '@contracts/app.contract';
 import {
   CONNECTION_CHANNELS,
   parseAccountRequest,
+  parseRememberedAccount,
   parseConnectRequest,
   parseSelectWorkspaceRequest,
 } from '@contracts/connection.contract';
@@ -390,6 +391,12 @@ export async function createWebServices(
   );
   register(CONNECTION_CHANNELS.forgetSaved, 0, (): Promise<unknown> =>
     connection.forgetSaved(),
+  );
+  register(
+    CONNECTION_CHANNELS.forgetRecent,
+    1,
+    (value: unknown): Promise<unknown> =>
+      connection.forgetRecent(parseRememberedAccount(value)),
   );
   register(DOCUMENT_CHANNELS.list, 1, (value: unknown): Promise<unknown> =>
     connection.listDocuments(parseDocumentListRequest(value)),

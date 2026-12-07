@@ -3,6 +3,7 @@ import type {
   AccountRequest,
   ConnectionResult,
   ConnectionSnapshot,
+  RememberedAccount,
   SelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 import type {
@@ -12,6 +13,7 @@ import type {
 import {
   connectToolsServer,
   disconnectToolsServer,
+  forgetRecentAccount,
   readToolsConnection,
   refreshToolsAccess,
   requestToolsRuntime,
@@ -28,7 +30,8 @@ type ConnectionOperation =
   | 'connect'
   | 'select'
   | 'restore'
-  | 'disconnect';
+  | 'disconnect'
+  | 'forget-recent';
 type WorkspaceToolsState = {
   connection: ConnectionSnapshot | null;
   connectionPending: ConnectionOperation | null;
@@ -42,6 +45,8 @@ type WorkspaceToolsState = {
   refresh: () => Promise<void>;
   restore: () => Promise<void>;
   disconnect: () => Promise<void>;
+  /** 최근 계정 목록에서 한 계정을 뺍니다. */
+  forgetRecent: (account: RememberedAccount) => Promise<void>;
   runRuntime: (request: RuntimeRequest) => Promise<void>;
 };
 
@@ -286,6 +291,10 @@ export function useWorkspaceTools(
       runConnection('restore', restoreToolsConnection),
     disconnect: (): Promise<void> =>
       runConnection('disconnect', disconnectToolsServer),
+    forgetRecent: (account: RememberedAccount): Promise<void> =>
+      runConnection('forget-recent', (): Promise<ConnectionResult> =>
+        forgetRecentAccount(account),
+      ),
     runRuntime,
   };
 }

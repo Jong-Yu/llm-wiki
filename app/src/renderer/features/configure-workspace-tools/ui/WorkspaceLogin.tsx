@@ -7,6 +7,10 @@ import { Icon } from '@renderer/shared/ui/Icon';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { useWorkspaceTools } from '../model/useWorkspaceTools';
+import type { RememberedAccount } from '@contracts/connection.contract';
+import { ArrowLeftIcon } from 'lucide-react';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
+import { RecentAccounts } from './RecentAccounts';
 import { ServerAccessForm } from './ServerAccessForm';
 import styles from './WorkspaceTools.module.scss';
 
@@ -22,6 +26,9 @@ export function WorkspaceLogin({
   const [tooltipOpen, setTooltipOpen] = useState<'refresh' | 'logout' | null>(
     null,
   );
+  // 최근 계정이 있으면 계정 고르기를 먼저 보이고, ‘다른 계정으로 로그인’을 누르면 입력 화면으로 갑니다.
+  const [other, setOther] = useState(false);
+  const [tried, setTried] = useState<RememberedAccount | null>(null);
   const waiting =
     tools.connection?.status === 'connected' &&
     tools.connection.workspaces.length === 0;
@@ -44,6 +51,9 @@ export function WorkspaceLogin({
   }
   if (publicContent) return <>{publicContent}</>;
   const account = tools.connection?.rememberedAccount;
+  const recent = tools.connection?.recentAccounts ?? [];
+  const choosing = !waiting && !other && recent.length > 0;
+  const inlineError = choosing && tried !== null;
   return (
     <main className={`wiki-theme ${styles.loginPage}`} data-wiki-theme="light">
       <section
@@ -54,7 +64,7 @@ export function WorkspaceLogin({
           <BrandMark className={styles.loginMark} />
           LLM Wiki
         </h1>
-        {tools.connectionError && (
+        {tools.connectionError && !inlineError && (
           <StatusNotice tone="error" title={tools.connectionError.title}>
             {tools.connectionError.detail}
           </StatusNotice>
@@ -160,16 +170,54 @@ export function WorkspaceLogin({
               )}
             </div>
           </section>
-        ) : tools.connection ? (
-          <ServerAccessForm
-            remembered
-            name={account?.name ?? ''}
-            serverUrl={account?.serverUrl ?? ''}
+        ) : tools.connection && choosing ? (
+          <RecentAccounts
+            accounts={recent}
+            remembered={account}
+            tried={tried}
             busy={tools.connectionPending !== null}
-            isConnecting={tools.connectionPending === 'connect'}
-            onConnect={tools.connect}
-            onModeChange={tools.clearConnectionError}
+            connecting={tools.connectionPending === 'connect'}
+            error={tools.connectionError}
+            onLogin={(next: RememberedAccount): void => {
+              setTried(next);
+              void tools.connect({ ...next, mode: 'login' });
+            }}
+            onForget={(next: RememberedAccount): void => {
+              void tools.forgetRecent(next);
+            }}
+            onOther={(): void => {
+              tools.clearConnectionError();
+              setOther(true);
+            }}
           />
+        ) : tools.connection ? (
+          <>
+            {recent.length > 0 && !waiting ? (
+              <KitButton
+                variant="ghost"
+                size="sm"
+                className="-ml-2 w-fit text-muted-foreground"
+                disabled={tools.connectionPending !== null}
+                onClick={(): void => {
+                  tools.clearConnectionError();
+                  setTried(null);
+                  setOther(false);
+                }}
+              >
+                <ArrowLeftIcon />
+                최근 계정
+              </KitButton>
+            ) : null}
+            <ServerAccessForm
+              remembered
+              name={account?.name ?? ''}
+              serverUrl={account?.serverUrl ?? ''}
+              busy={tools.connectionPending !== null}
+              isConnecting={tools.connectionPending === 'connect'}
+              onConnect={tools.connect}
+              onModeChange={tools.clearConnectionError}
+            />
+          </>
         ) : (
           <p role={tools.connectionPending !== null ? 'status' : undefined}>
             {tools.connectionPending !== null
@@ -177,7 +225,7 @@ export function WorkspaceLogin({
               : '로그인 상태를 불러오지 못했습니다.'}
           </p>
         )}
-        {tools.connectionError && !waiting && (
+        {tools.connectionError && !waiting && !inlineError && (
           <button
             type="button"
             className={styles.textButton}

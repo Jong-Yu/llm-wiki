@@ -7,7 +7,11 @@ export const CONNECTION_CHANNELS = {
   disconnect: 'connection:disconnect',
   restoreSaved: 'connection:restore-saved',
   forgetSaved: 'connection:forget-saved',
+  forgetRecent: 'connection:forget-recent',
 } as const;
+
+/** 이 PC가 기억하는 최근 계정 수입니다. 이름·주소만 남기고 토큰은 넣지 않습니다. */
+export const RECENT_ACCOUNT_LIMIT = 5;
 
 export type AccountRequest = {
   serverUrl: string;
@@ -91,6 +95,8 @@ export type ConnectionSnapshot = (
 ) & {
   protection?: ConnectionProtection;
   rememberedAccount?: RememberedAccount;
+  /** 최근에 로그인한 계정입니다(최근 것부터, 최대 5개). 이름·주소뿐입니다. */
+  recentAccounts?: RememberedAccount[];
   warning?: string;
   /** 읽기 요청이 연속으로 서버에 닿지 못했을 때만 true입니다. 로그인 여부와는 별개입니다. */
   serverUnreachable?: true;
@@ -117,6 +123,8 @@ export type ConnectionBridge = {
   disconnect: () => Promise<ConnectionResult>;
   restoreSaved: () => Promise<ConnectionResult>;
   forgetSaved: () => Promise<ConnectionResult>;
+  /** 최근 계정 목록에서 한 계정을 뺍니다. 지금 기억한 계정은 뺄 수 없습니다. */
+  forgetRecent: (account: RememberedAccount) => Promise<ConnectionResult>;
 };
 export type AccessContext = {
   userId: string;
@@ -192,6 +200,17 @@ function membership(value: unknown): WorkspaceMembership {
 }
 
 /** 이름과 주소만 받아 토큰이 renderer 입력에 포함되지 않게 합니다. */
+/** 최근 계정 목록에서 뺄 계정입니다. 이름과 주소 두 칸만 받습니다. */
+export function parseRememberedAccount(value: unknown): RememberedAccount {
+  const data = record(value);
+  if (Object.keys(data).sort().join(',') !== 'name,serverUrl')
+    throw new Error('invalid_request');
+  return {
+    name: string(data.name, 160),
+    serverUrl: string(data.serverUrl, 2048),
+  };
+}
+
 export function parseAccountRequest(value: unknown): AccountRequest {
   const data = record(value);
   if (
@@ -342,6 +361,16 @@ export function parseConnectionResult(value: unknown): ConnectionResult {
           },
         }
       : {}),
+    ...(data.recentAccounts === undefined
+      ? {}
+      : {
+          recentAccounts: (Array.isArray(data.recentAccounts)
+            ? data.recentAccounts
+            : []
+          )
+            .slice(0, RECENT_ACCOUNT_LIMIT)
+            .map(parseRememberedAccount),
+        }),
     ...(data.warning === undefined ? {} : { warning: string(data.warning) }),
     ...(data.serverUnreachable === true
       ? { serverUnreachable: true as const }

@@ -1,6 +1,7 @@
 import type {
   AccountRequest,
   ConnectionResult,
+  RememberedAccount,
   SelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 import type {
@@ -42,6 +43,13 @@ export function restoreToolsConnection(): Promise<ConnectionResult> {
 /** 현재 연결과 로컬 복구 자료에 영향을 주는 명시 로그아웃만 전달합니다. */
 export function disconnectToolsServer(): Promise<ConnectionResult> {
   return connectionGateway.disconnect();
+}
+
+/** 최근 계정 목록에서 이름·주소 한 쌍을 뺍니다. 로그인 상태는 바꾸지 않습니다. */
+export function forgetRecentAccount(
+  account: RememberedAccount,
+): Promise<ConnectionResult> {
+  return connectionGateway.forgetRecent(account);
 }
 
 /** 실행 파일 선택·진단·저장은 기존 main 계약을 사용합니다. */

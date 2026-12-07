@@ -3,6 +3,7 @@ import type {
   AccountRequest,
   ConnectionBridge,
   ConnectionResult,
+  RememberedAccount,
   SelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 
@@ -32,6 +33,8 @@ export const connectionGateway: ConnectionBridge = {
     changed(getConnectionBridge().restoreSaved()),
   forgetSaved: async (): Promise<ConnectionResult> =>
     getConnectionBridge().forgetSaved(),
+  forgetRecent: async (account: RememberedAccount): Promise<ConnectionResult> =>
+    getConnectionBridge().forgetRecent(account),
   connect: async (request: ConnectRequest): Promise<ConnectionResult> =>
     getConnectionBridge().connect(request),
   getState: async (): Promise<ConnectionResult> =>

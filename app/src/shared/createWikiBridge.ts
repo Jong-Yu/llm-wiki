@@ -323,6 +323,7 @@ import type {
   ConnectRequest,
   AccountRequest,
   ConnectionResult,
+  RememberedAccount,
   SelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 import {
@@ -980,6 +981,13 @@ export function createWikiBridge(
       /** 활성 연결과 별도로 OS 보호 저장의 자격증명을 삭제합니다. */
       forgetSaved: async (): Promise<ConnectionResult> =>
         parseConnectionResult(await invoke(CONNECTION_CHANNELS.forgetSaved)),
+      /** 최근 계정 목록에서 이름·주소 한 쌍만 뺍니다. */
+      forgetRecent: async (
+        account: RememberedAccount,
+      ): Promise<ConnectionResult> =>
+        parseConnectionResult(
+          await invoke(CONNECTION_CHANNELS.forgetRecent, account),
+        ),
       /** 서버 연결 요청과 비밀 없는 응답만 지정된 채널로 전달합니다. */
       connect: async (request: ConnectRequest): Promise<ConnectionResult> =>
         parseConnectionResult(

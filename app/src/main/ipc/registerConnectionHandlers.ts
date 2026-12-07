@@ -104,6 +104,7 @@ import {
   CONNECTION_CHANNELS,
   parseConnectRequest,
   parseAccountRequest,
+  parseRememberedAccount,
   parseSelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 import type { ConnectionResult } from '@contracts/connection.contract';
@@ -388,6 +389,12 @@ export async function registerConnectionHandlers(
   );
   register(CONNECTION_CHANNELS.forgetSaved, 0, (): Promise<ConnectionResult> =>
     service.forgetSaved(),
+  );
+  register(
+    CONNECTION_CHANNELS.forgetRecent,
+    1,
+    (value: unknown): Promise<ConnectionResult> =>
+      service.forgetRecent(parseRememberedAccount(value)),
   );
   register(
     DOCUMENT_CHANNELS.list,
