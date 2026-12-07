@@ -20,6 +20,7 @@ from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
 from core.runtime.application import create_application
+from core.tests.poc_access.fixtures import grant_test_membership
 
 
 LOGIN = "지도 탐색 검증"
@@ -45,7 +46,7 @@ def save_graph(wiki, ontology, document, title, body, entities, relations, *, ca
 
 def seed(policy, root):
     """세 문서·동명 개체·페이지를 넘는 직접 관계와 한정어를 실제 저장한다."""
-    account = AuthService(policy).signup(LOGIN)
+    account = grant_test_membership(policy, AuthService(policy).signup(LOGIN))
     scope = policy.authorize(account["token"], account["default_tenant"], "read")
     wiki = WikiStore(root / "data" / scope.tenant)
     ontology = OntologyStore(wiki)
@@ -122,7 +123,7 @@ def seed(policy, root):
 
 def seed_recent(policy, root):
     """승인 시안과 같은10문서·500개념을 실제 격리 저장소에 준비한다."""
-    account = AuthService(policy).signup(LOGIN)
+    account = grant_test_membership(policy, AuthService(policy).signup(LOGIN))
     scope = policy.authorize(account["token"], account["default_tenant"], "read")
     wiki = WikiStore(root / "data" / scope.tenant)
     ontology = OntologyStore(wiki)
@@ -160,7 +161,7 @@ def seed_recent(policy, root):
 
 def seed_display_issues(policy, root):
     """범위가 다른 관계·긴 원문 위치·문서별 경고·원본 연결을 격리 재현한다."""
-    account = AuthService(policy).signup(LOGIN)
+    account = grant_test_membership(policy, AuthService(policy).signup(LOGIN))
     scope = policy.authorize(account["token"], account["default_tenant"], "read")
     wiki = WikiStore(root / "data" / scope.tenant)
     ontology = OntologyStore(wiki)

@@ -1,5 +1,12 @@
 # 구현·검증 기록
 
+## 2026-12-07 — 개념 유형 개수·개념 표·이웃 넓히기 단계
+
+- `POST /ontology/types`를 더했다. 허용 공간(또는 한 문서)의 개념 수를 유형 9가지별로 세고, 그 밖의 유형은 `other`, 문서 수는 `documents`로 준다. 지도 색인의 개념 행 revision 칸에 유형을 넣어 SQL로만 센다(색인 판 3으로 올려 처음 조회 때 다시 만든다, 원본 자료는 바꾸지 않음).
+- `POST /ontology/search`에 `concept_type`(kind=concept일 때만, 9유형만)을 더해 개념 표를 거르고, 개념 항목에 `pending_count`(아무 판단 없는 관계 수, 200개를 넘으면 null)를 붙였다. 같은 이름이라도 문서마다 따로 센다(문서 간 개념 합치지 않음 규칙 유지).
+- `POST /ontology/neighbors`에 `depth`(1~3)를 더했다. 1은 지금과 같고(이어 읽기 가능), 2~3은 같은 문서 안에서 가까운 단계부터 최대 limit개 관계를 모아 한 번에 준다(이어 읽기 없음, 더 있으면 total이 limit+1). 원문 근거 끝점은 더 넓히지 않는다.
+- 검증: `core.tests.poc_knowledge.test_ontology_structure` 4개(유형 개수 공간·문서, 유형 거르기·관계 수·판단 대기·판단 뒤 줄어듦·잘못된 거르기 거부, 단계 1·2·3·limit 잘림·잘못된 depth/cursor 거부, HTTP 경로 3개) 통과. 기존 `test_ontology_exploration` 22개 통과.
+
 ## 2026-12-07 — 할 일 묶음 조회(`POST /todo/query`)
 
 - 공간 검토함(관계 판단·추출 상태·이전 검토·문서 대응)과 요청자 본인의 내용 확인(등록 알림 중 확인 대기, 작업마다 최근 1건)을 한 목록으로 합쳤다. 거르기는 종류(relation·content·extract)·문서·글자(문서 주소·제목·주장 값, 대소문자 무시, 200자)와 기존 상태(states)다. 개수 `kind_counts`는 문서·글자 거르기 뒤·종류 거르기 전에, 문서 칩 `documents`(최대 50)는 글자 거르기만 적용해 센다. 순서는 최근 먼저(내용 확인은 알림 시각, 문서·대응은 그 자료의 마지막 기록 시각, 시각이 없으면 뒤). cursor는 기존 집계 cursor 규칙(범위·거르기·스냅샷이 다르면 `invalid_cursor`/`catalog_changed`)을 그대로 쓴다. 내용 확인은 states에 `unreviewed`가 있을 때만 넣고, 알림을 500건 넘게 훑으면 `notification_scan_limit`으로 누락을 밝힌다. 공간 탐색은 검토함과 같은 `tenant_collect`로 나눠 같은 한도·누락 표시를 쓴다. 읽기 전용이며 MCP 도구는 더하지 않았다.

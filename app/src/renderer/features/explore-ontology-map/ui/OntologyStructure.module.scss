@@ -1,0 +1,21 @@
+// 지도 화면 공통 단추 모양(:where)이 표·유형 목록에 테두리를 그리지 않게 합니다.
+.typeItem {
+  border: 0;
+  background: transparent;
+  padding: 6px 8px;
+  &[aria-pressed='true'] {
+    background: var(--wiki-color-surface-hover);
+    font-weight: 600;
+  }
+}
+.conceptName {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-weight: 600;
+  text-align: left;
+  &:hover:not(:disabled) {
+    background: transparent;
+    text-decoration: underline;
+  }
+}

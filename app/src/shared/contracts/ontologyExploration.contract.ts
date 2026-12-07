@@ -17,11 +17,27 @@ const qualifications = {
   conditional: z.boolean(),
 };
 
+/** 서버가 허용하는 개념 유형 9가지입니다. 개념 표 거르기는 이 값만 보냅니다. */
+export const conceptTypeSchema = z.enum([
+  'person',
+  'organization',
+  'system',
+  'physical_object',
+  'substance',
+  'place',
+  'process',
+  'concept',
+  'document',
+]);
+export type ConceptType = z.infer<typeof conceptTypeSchema>;
+
 /** 검색·최근 항목은 같은 서버 색인에서 찾고 임의 HTTP 범위를 받지 않습니다. */
 export const ontologySearchInputSchema = z.strictObject({
   text: z.string().max(200).optional(),
   kind: z.enum(['all', 'concept', 'document']).optional(),
   document: document.optional(),
+  // 개념 표: kind=concept와 함께 유형으로 거릅니다.
+  concept_type: conceptTypeSchema.optional(),
   cursor: cursor.optional(),
   limit: z.number().int().min(1).max(50).optional(),
 });
@@ -34,6 +50,8 @@ export const ontologyNeighborsInputSchema = z.strictObject({
   expected_state_revision: revision,
   cursor: cursor.optional(),
   limit: z.number().int().min(1).max(50).optional(),
+  // 2~3이면 그 단계까지 넓혀 한 번에 받습니다(이어 읽기 없음).
+  depth: z.number().int().min(1).max(3).optional(),
 });
 export type OntologyNeighborsInput = z.infer<
   typeof ontologyNeighborsInputSchema
@@ -130,6 +148,8 @@ export const ontologySearchItemSchema = z.discriminatedUnion('kind', [
     concept: ontologyMapConceptSchema,
     concept_count: count,
     relation_count: count,
+    // 아무 판단도 없는 관계 수. 너무 많아 다 세지 못하면 null, 옛 서버는 주지 않습니다.
+    pending_count: count.nullable().optional(),
     previews: z.array(ontologyMapPreviewSchema).max(2),
   }),
   z.strictObject({
@@ -166,6 +186,24 @@ const page = {
   access,
 };
 
+/** 유형 트리용 입력: 문서를 주지 않으면 허용 공간 전체를 셉니다. */
+export const ontologyTypesInputSchema = z.strictObject({
+  document: document.optional(),
+});
+export type OntologyTypesInput = z.infer<typeof ontologyTypesInputSchema>;
+
+/** 유형 9가지별 개념 수와 그 밖의 유형 수입니다. */
+export const ontologyTypesPageSchema = z.strictObject({
+  types: z.array(z.strictObject({ type: conceptTypeSchema, count })).length(9),
+  other: count,
+  total: count,
+  documents: count,
+  index_revision: revision,
+  coverage,
+  access,
+});
+export type OntologyTypesPage = z.infer<typeof ontologyTypesPageSchema>;
+
 /** 전체 지식·인용 없이 검색에 필요한 실제 개념과 부분 범위만 검사합니다. */
 export const ontologySearchPageSchema = z.strictObject({
   ...page,
@@ -175,6 +213,7 @@ export type OntologySearchPage = z.infer<typeof ontologySearchPageSchema>;
 
 const ontologyNeighborPage = z.strictObject({
   ...page,
+  depth: z.number().int().min(1).max(3).optional(),
   document: ontologyDocumentRefSchema,
   entity_id: text,
   concepts: z.array(ontologyMapConceptSchema),

@@ -10,6 +10,7 @@ import type {
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import {
   ontologySearchPageSchema,
+  ontologyTypesPageSchema,
   ontologyNeighborPageSchema,
   ontologyGlossaryCardSchema,
 } from '@contracts/ontologyExploration.contract';
@@ -218,6 +219,7 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   conceptFind: ['POST', 'concepts/find'],
   conceptQuery: ['POST', 'concepts/query'],
   ontologySearch: ['POST', 'ontology/search'],
+  ontologyTypes: ['POST', 'ontology/types'],
   ontologyNeighbors: ['POST', 'ontology/neighbors'],
   ontologyGlossary: ['POST', 'ontology/glossary'],
   impact: ['POST', 'documents/impact/query'],
@@ -578,6 +580,8 @@ export class WorkspaceApiService {
       // 지도 페이지는 전체 지식 JSON으로 위장하지 않고 별도 경량 계약까지 검사합니다.
       if (request.operation === 'ontologySearch')
         ontologySearchPageSchema.parse(parsed.data);
+      if (request.operation === 'ontologyTypes')
+        ontologyTypesPageSchema.parse(parsed.data);
       if (request.operation === 'ontologyNeighbors')
         ontologyNeighborPageSchema.parse(parsed.data);
       if (request.operation === 'ontologyGlossary') {

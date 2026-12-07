@@ -37,6 +37,8 @@ import type { OntologyGraphView } from './OntologyGraphCanvas';
 import { OntologySearchPanel } from './OntologySearchPanel';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
 import { OntologySelectionBar } from './OntologySelectionBar';
+import { OntologyStructure } from './OntologyStructure';
+import { ToggleGroup, ToggleGroupItem } from '@renderer/shared/ui/kit';
 import { explorationTopicKey } from '../model/explorationSeeds';
 import common from './OntologyMapWorkspace.module.scss';
 import styles from './OntologyExplorer.module.scss';
@@ -94,6 +96,8 @@ export function OntologyExplorer({
     active && workspaceActive,
     documentFilter,
   );
+  // ‘지도 | 구조’: 구조는 유형 트리와 개념 표입니다. 표에서 고른 개념은 지도로 엽니다.
+  const [view, setView] = useState<'map' | 'structure'>('map');
   const [searchOpen, setSearchOpen] = useState(false);
   const [hasExplored, setHasExplored] = useState(false);
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -548,7 +552,29 @@ export function OntologyExplorer({
 
   return (
     <div className={`${common.root} ${styles.root}`}>
-      {removed && (
+      <ToggleGroup
+        type="single"
+        variant="outline"
+        aria-label="보기 바꾸기"
+        className="self-start"
+        value={view}
+        onValueChange={(value: string): void => {
+          if (value === 'map' || value === 'structure') setView(value);
+        }}
+      >
+        <ToggleGroupItem value="map">지도</ToggleGroupItem>
+        <ToggleGroupItem value="structure">구조</ToggleGroupItem>
+      </ToggleGroup>
+      {view === 'structure' && (
+        <OntologyStructure
+          scope={model.scope}
+          onOpen={(concept: OntologyMapConcept): void => {
+            setView('map');
+            add(concept);
+          }}
+        />
+      )}
+      {view === 'map' && removed && (
         <div className={styles.removedNotice} role="status">
           <span>
             {removed.concept.name}을 함께 보기에서 뺐습니다.
@@ -569,7 +595,7 @@ export function OntologyExplorer({
           </button>
         </div>
       )}
-      {model.error && (
+      {view === 'map' && model.error && (
         <div className={styles.notice} role="alert">
           <span>
             {model.error.code === 'catalog_changed'
@@ -581,7 +607,7 @@ export function OntologyExplorer({
           </button>
         </div>
       )}
-      {focus ? (
+      {view === 'structure' ? null : focus ? (
         <div className={styles.mapArea} data-search-open={searchOpen}>
           {searchOpen && (
             <aside className={styles.searchAside}>{resultPanel}</aside>

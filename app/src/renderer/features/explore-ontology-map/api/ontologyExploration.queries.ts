@@ -9,6 +9,7 @@ import type {
   OntologyNeighborPage,
   OntologySearchInput,
   OntologySearchPage,
+  OntologyTypesPage,
 } from '@contracts/ontologyExploration.contract';
 import type {
   OntologyFailure,
@@ -17,6 +18,7 @@ import type {
 } from '../model/ontologyMap.types';
 import {
   loadOntologyNeighbors,
+  loadOntologyTypes,
   searchOntology,
 } from './ontologyExploration.api';
 
@@ -97,6 +99,28 @@ export function ontologySearchOptions(
     },
     getNextPageParam: (last: OntologySearchPage): string | null =>
       last.next_cursor,
+  };
+}
+
+/** 유형 트리의 유형별 개념 수를 화면 수명 안에서만 보관합니다. */
+export function ontologyTypesOptions(scope: OntologyScope | null): {
+  queryKey: readonly unknown[];
+  queryFn: () => Promise<OntologyTypesPage>;
+  enabled: boolean;
+} {
+  return {
+    queryKey: [...scopeKey(scope), 'types'],
+    enabled: scope !== null,
+    queryFn: async (): Promise<OntologyTypesPage> => {
+      if (!scope)
+        throw new OntologyQueryError({
+          code: 'selection_required',
+          message: '현재 작업 공간을 확인해 주세요.',
+        });
+      const result = await loadOntologyTypes(scope, {});
+      if (!result.ok) throw new OntologyQueryError(result.error);
+      return result.data;
+    },
   };
 }
 

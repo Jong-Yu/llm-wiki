@@ -4,6 +4,7 @@ import { knowledgeValueSchema } from './knowledge.contract';
 import { webEvidenceInputSchema } from './webEvidence.contract';
 import {
   ontologySearchInputSchema,
+  ontologyTypesInputSchema,
   ontologyNeighborsInputSchema,
   ontologyGlossaryInputSchema,
 } from './ontologyExploration.contract';
@@ -424,6 +425,12 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
     expectedScope,
     operation: z.literal('ontologySearch'),
     input: ontologySearchInputSchema,
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
+    operation: z.literal('ontologyTypes'),
+    input: ontologyTypesInputSchema,
   }),
   z.strictObject({
     connectionId,

@@ -9,6 +9,8 @@ from .schemas import ProfileRequest
 Revision = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Text = Annotated[str, Field(min_length=1, max_length=4096)]
 Cursor = Annotated[str, Field(min_length=1, max_length=16384)]
+ConceptType = Literal["person", "organization", "system", "physical_object", "substance", "place",
+                      "process", "concept", "document"]
 
 
 class OntologySearchRequest(ProfileRequest):
@@ -16,8 +18,15 @@ class OntologySearchRequest(ProfileRequest):
     text: str = Field("", max_length=200)
     kind: Literal["all", "concept", "document"] = "all"
     document: Text | None = None
+    # 개념 표: kind=concept와 함께 유형 9가지 중 하나로 거른다.
+    concept_type: ConceptType | None = None
     cursor: Cursor | None = None
     limit: int = Field(20, ge=1, le=50)
+
+
+class OntologyTypesRequest(ProfileRequest):
+    """유형 트리용: 허용 공간(또는 한 문서)의 유형별 개념 수."""
+    document: Text | None = None
 
 
 class OntologyNeighborsRequest(ProfileRequest):
@@ -27,6 +36,8 @@ class OntologyNeighborsRequest(ProfileRequest):
     expected_state_revision: Revision
     cursor: Cursor | None = None
     limit: int = Field(20, ge=1, le=50)
+    # 1이면 지금처럼 직접 관계만(페이지 이어 읽기 가능). 2~3이면 그 단계까지 넓혀 한 번에(이어 읽기 없음).
+    depth: int = Field(1, ge=1, le=3)
 
 
 class OntologyDocumentRef(Model):
@@ -106,6 +117,8 @@ class OntologyConceptItem(Model):
     concept: OntologyMapConcept
     concept_count: int = Field(ge=0)
     relation_count: int = Field(ge=0)
+    # 아무 판단도 없는 관계 수. 관계가 너무 많아 다 세지 못하면 None.
+    pending_count: int | None = Field(None, ge=0)
     previews: list[OntologyMapPreview] = Field(max_length=2)
 
 
@@ -142,7 +155,23 @@ class OntologySearchPage(OntologyProjectionPage):
     items: list[Annotated[OntologyConceptItem | OntologyDocumentItem, Field(discriminator="kind")]] = Field(max_length=50)
 
 
+class OntologyTypeCount(Model):
+    type: ConceptType
+    count: int = Field(ge=0)
+
+
+class OntologyTypesPage(Model):
+    types: list[OntologyTypeCount] = Field(min_length=9, max_length=9)
+    other: int = Field(ge=0)
+    total: int = Field(ge=0)
+    documents: int = Field(ge=0)
+    index_revision: Revision
+    coverage: OntologyCoverage
+    access: Access
+
+
 class OntologyNeighborPage(OntologyProjectionPage):
+    depth: int = Field(1, ge=1, le=3)
     document: OntologyDocumentRef
     entity_id: Text
     concepts: list[OntologyMapConcept]

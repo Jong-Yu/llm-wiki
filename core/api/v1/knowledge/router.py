@@ -26,7 +26,7 @@ from .schemas import (
     ReviewQueueRequest, HistoryRequest, QuestionContextRequest, TodoRequest,
 )
 from .exploration_schemas import (
-    OntologySearchRequest, OntologyNeighborsRequest,
+    OntologySearchRequest, OntologyNeighborsRequest, OntologyTypesRequest, OntologyTypesPage,
     OntologySearchPage, OntologyNeighborPage,
 )
 from .glossary_schemas import GlossaryRequest, GlossaryCard
@@ -108,6 +108,13 @@ async def ontology_search(request: Request, tenant: str, token: Annotated[str, D
     """현재 허용 공간의 검색·최근 항목을 전체 문서 지식과 구분한 페이지로 읽는다."""
     return await json_operation(request, tenant, token, OntologySearchRequest, "read", lambda scope, body:
         ConceptStore(scope.store, actor=access_value(scope)).explore_search(**body.model_dump(exclude={"profile"})))
+
+
+@router.post("/ontology/types", response_model=Envelope[OntologyTypesPage], openapi_extra=body_schema(OntologyTypesRequest))
+async def ontology_types(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
+    """유형 트리용으로 허용 공간(또는 한 문서)의 개념 수를 유형 9가지별로 센다."""
+    return await json_operation(request, tenant, token, OntologyTypesRequest, "read", lambda scope, body:
+        ConceptStore(scope.store, actor=access_value(scope)).explore_types(document=body.document))
 
 
 @router.post("/ontology/neighbors", response_model=Envelope[OntologyNeighborPage], openapi_extra=body_schema(OntologyNeighborsRequest))

@@ -86,13 +86,19 @@ class ConceptStore:
         # 문자열과 명시 범위에서 발견 목록을 반환한다. 실제 검색/출처 조립은 discovery.py를 읽는다.
         return discovery.find(self, text, documents=documents, include_history=include_history, application_context=application_context, as_of=as_of, limit=limit, policy_revision=policy_revision, profile=profile, tenant=tenant)
 
-    def explore_search(self, text="", *, kind="all", document=None, cursor=None, limit=20):
+    def explore_search(self, text="", *, kind="all", document=None, concept_type=None, cursor=None, limit=20):
         from .ontology_exploration import explore_search
-        return explore_search(self, text, kind=kind, document=document, cursor=cursor, limit=limit)
+        return explore_search(self, text, kind=kind, document=document, concept_type=concept_type,
+                              cursor=cursor, limit=limit)
 
-    def explore_neighbors(self, document, entity_id, expected_state_revision, *, cursor=None, limit=20):
+    def explore_types(self, *, document=None):
+        from .ontology_exploration import explore_types
+        return explore_types(self, document=document)
+
+    def explore_neighbors(self, document, entity_id, expected_state_revision, *, cursor=None, limit=20, depth=1):
         from .ontology_exploration import explore_neighbors
-        return explore_neighbors(self, document, entity_id, expected_state_revision, cursor=cursor, limit=limit)
+        return explore_neighbors(self, document, entity_id, expected_state_revision, cursor=cursor, limit=limit,
+                                 depth=depth)
 
     def glossary(self, document, entity_id, expected_state_revision, *, limit=10):
         from .glossary import glossary

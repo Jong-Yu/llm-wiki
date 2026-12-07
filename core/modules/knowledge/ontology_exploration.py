@@ -23,6 +23,13 @@ from .values import _display_collection
 
 
 _RETRY_CAPTURE_CODES = frozenset({"read_error", "permission_denied", "not_found", "observation_failed"})
+# 서버가 허용하는 개념 유형 9가지. 유형별 개수·개념 표 거르기는 이 값만 받는다.
+CONCEPT_TYPES = ("person", "organization", "system", "physical_object", "substance", "place",
+                 "process", "concept", "document")
+# 이웃 넓히기에서 한 번에 펼칠 수 있는 최대 단계.
+MAX_NEIGHBOR_DEPTH = 3
+# 판단 대기 수를 셀 때 개념 하나에서 살펴볼 관계 수 상한.
+PENDING_SCAN = 200
 
 
 def _normalized(value):
@@ -131,7 +138,8 @@ def _project(owner, document, stamp):
     for identifier, concept in concepts.items():
         rows.append(_row(recent + "n:" + document + ":" + identifier, document, "concept",
             {"kind": "concept", "concept": concept, "concept_count": len(concepts)},
-            title=concept["name"] + " " + concept["type"] + " " + title, subject=identifier))
+            title=concept["name"] + " " + concept["type"] + " " + title, subject=identifier,
+            object_id=concept["type"]))
     for edge in edges:
         rows.append(_row("e:" + edge["key"], document, "edge", edge,
                          subject=_endpoint_lookup(edge["subject"]), object_id=_endpoint_lookup(edge["object"])))
@@ -188,7 +196,7 @@ def _ensure(owner, index, scope, should_stop=None):
     unique = {(item["document"], item["code"]): item for item in skipped}
     coverage = {"complete": not unique, "skipped": [unique[key] for key in sorted(unique)],
                 "truncated": any(value["truncated"] for _, value in manifests.values())}
-    revision = canonical_json_hash({"version": 2, "scope": scope,
+    revision = canonical_json_hash({"version": 3, "scope": scope,
         "documents": [(key, sig) for key, (sig, _) in sorted(manifests.items())], "coverage": coverage})
     return revision, coverage, manifests
 
@@ -213,7 +221,8 @@ def _arguments(owner, limit, document=None):
         raise ConceptValidationError("limit must be an integer from 1 to 100")
     if document is not None:
         owner.store._document_path(owner.store.wiki_dir, document)
-    return canonical_json_hash({"actor": actor_basis(owner.actor), "version": 2})
+    # version 3: 개념 행의 revision 칸에 유형을 넣는다(유형 개수·거르기). 바뀌면 파생 색인을 새로 만든다.
+    return canonical_json_hash({"actor": actor_basis(owner.actor), "version": 3})
 
 
 def _position(owner, cursor, scope, revision):
@@ -264,17 +273,45 @@ def _previews(index, scope, document, entity_id=None):
     return previews
 
 
-def explore_search(owner, text="", *, kind="all", document=None, cursor=None, limit=20):
+def _pending(index, scope, document, entity_id):
+    """개념에 닿은 관계 중 아직 아무 판단도 없는(AI 추출 그대로인) 것의 수. 상한을 넘으면 None."""
+    edges = index.page(NAMESPACE, scope, limit=PENDING_SCAN + 1, **_edge_options(document, entity_id))
+    if len(edges) > PENDING_SCAN:
+        return None
+    return sum(1 for _, payload in edges if payload["item"]["origin"] == "machine")
+
+
+def explore_types(owner, *, document=None):
+    """허용 공간(또는 한 문서)의 개념 수를 유형 9가지별로 센다. 그 밖의 유형은 other로 묶는다."""
+    scope = _arguments(owner, 1, document)
+    with owner.store._write_lock(), read_index(owner.store) as index:
+        revision, coverage, _ = _ensure(owner, index, scope)
+        base = {"state": "concept", **({"owner": document} if document is not None else {})}
+        total = index.count(NAMESPACE, scope, filters=base)
+        counts = [{"type": value, "count": index.count(NAMESPACE, scope, filters={**base, "revision": value})}
+                  for value in CONCEPT_TYPES]
+        documents = index.count(NAMESPACE, scope, filters={"state": "document",
+            **({"owner": document} if document is not None else {})})
+        return {"types": counts, "other": total - sum(item["count"] for item in counts), "total": total,
+                "documents": documents, "index_revision": revision, "coverage": coverage}
+
+
+def explore_search(owner, text="", *, kind="all", document=None, concept_type=None, cursor=None, limit=20):
     scope = _arguments(owner, limit, document)
     if type(text) is not str or len(text) > 4000 or kind not in {"all", "concept", "document"}:
         raise ConceptValidationError("Invalid ontology exploration search")
+    if concept_type is not None and (concept_type not in CONCEPT_TYPES or kind != "concept"):
+        raise ConceptValidationError("A concept type filter needs kind=concept and one of the nine types")
     needle = _normalized(text.strip())
-    cursor_scope = canonical_json_hash({"scope": scope, "text": needle, "kind": kind, "document": document})
+    cursor_scope = canonical_json_hash({"scope": scope, "text": needle, "kind": kind, "document": document,
+                                       "type": concept_type})
     with owner.store._write_lock(), read_index(owner.store) as index:
         revision, coverage, _ = _ensure(owner, index, scope)
         filters = {"state": ["document", "concept"] if kind == "all" else kind}
         if document is not None:
             filters["owner"] = document
+        if concept_type is not None:
+            filters["revision"] = concept_type
         rows, total, next_cursor = _page(owner, index, scope, revision, cursor_scope, cursor, limit,
                                         filters=filters, search=needle or None)
         items = []
@@ -285,6 +322,7 @@ def explore_search(owner, text="", *, kind="all", document=None, cursor=None, li
             item["previews"] = _previews(index, scope, doc, entity)
             if entity is not None:
                 item["relation_count"] = index.count(NAMESPACE, scope, **_edge_options(doc, entity))
+                item["pending_count"] = _pending(index, scope, doc, entity)
             else:
                 item["concepts"] = [row[1]["item"]["concept"] for row in index.page(
                     NAMESPACE, scope, limit=5, filters={"state": "concept", "owner": doc})]
@@ -293,10 +331,12 @@ def explore_search(owner, text="", *, kind="all", document=None, cursor=None, li
                 "total": total, "coverage": coverage}
 
 
-def explore_neighbors(owner, document, entity_id, expected_state_revision, *, cursor=None, limit=20):
+def explore_neighbors(owner, document, entity_id, expected_state_revision, *, cursor=None, limit=20, depth=1):
     scope = _arguments(owner, limit, document)
     if type(entity_id) is not str or not entity_id or type(expected_state_revision) is not str:
         raise ConceptValidationError("An entity and its current state revision are required")
+    if type(depth) is not int or not 1 <= depth <= MAX_NEIGHBOR_DEPTH or (depth > 1 and cursor is not None):
+        raise ConceptValidationError("depth must be 1 to 3; a cursor can only continue depth 1")
     revision_token(expected_state_revision, "expected_state_revision")
     cursor_scope = canonical_json_hash({"scope": scope, "document": document, "entity_id": entity_id,
                                        "expected_state_revision": expected_state_revision})
@@ -317,9 +357,13 @@ def explore_neighbors(owner, document, entity_id, expected_state_revision, *, cu
                              filters={"owner": document, "state": "concept", "source_id": entity_id})
         if not selected:
             raise InvalidCursorError("The selected ontology entity is unavailable; search again")
-        rows, total, next_cursor = _page(owner, index, scope, revision, cursor_scope, cursor, limit,
-                                        **_edge_options(document, entity_id))
-        edges = [payload["item"] for _, payload in rows]
+        if depth == 1:
+            rows, total, next_cursor = _page(owner, index, scope, revision, cursor_scope, cursor, limit,
+                                            **_edge_options(document, entity_id))
+            edges = [payload["item"] for _, payload in rows]
+        else:
+            edges, total = _expand(index, scope, document, entity_id, depth, limit)
+            next_cursor = None
         endpoints = [edge[side] for edge in edges for side in ("subject", "object")]
         identifiers = {entity_id, *(item["entity_id"] for item in endpoints if "entity_id" in item)}
         anchor_ids = {item["anchor_id"] for item in endpoints if "anchor_id" in item}
@@ -330,4 +374,38 @@ def explore_neighbors(owner, document, entity_id, expected_state_revision, *, cu
             anchors = [payload["item"] for _, payload in index.page(NAMESPACE, scope,
                 limit=len(anchor_ids), filters={"owner": document, "state": "anchor", "source_id": sorted(anchor_ids)})]
         return {"document": ref, "entity_id": entity_id, "concepts": concepts, "anchors": anchors, "edges": edges,
-                "index_revision": revision, "next_cursor": next_cursor, "total": total, "coverage": coverage}
+                "index_revision": revision, "next_cursor": next_cursor, "total": total, "coverage": coverage,
+                "depth": depth}
+
+
+def _expand(index, scope, document, entity_id, depth, limit):
+    """고른 개념에서 depth 단계까지 같은 문서의 관계를 넓혀 가며 모은다(가까운 단계 먼저, 최대 limit개).
+
+    원문 근거(앵커) 끝점은 더 넓히지 않는다. total은 모은 관계 수이며, 더 있었으면 limit+1로 알린다.
+    """
+    seen, edges, frontier, more = set(), [], [entity_id], False
+    for _ in range(depth):
+        following = []
+        for current in frontier:
+            for _, payload in index.page(NAMESPACE, scope, limit=limit + 1, **_edge_options(document, current)):
+                edge = payload["item"]
+                if edge["key"] in seen:
+                    continue
+                if len(edges) >= limit:
+                    more = True
+                    break
+                seen.add(edge["key"])
+                edges.append(edge)
+                for side in ("subject", "object"):
+                    other = edge[side].get("entity_id")
+                    if other is not None and other != current:
+                        following.append(other)
+            if more:
+                break
+        if more:
+            break
+        visited = {entity_id, *frontier}
+        frontier = [value for value in dict.fromkeys(following) if value not in visited]
+        if not frontier:
+            break
+    return edges, len(edges) + (1 if more else 0)

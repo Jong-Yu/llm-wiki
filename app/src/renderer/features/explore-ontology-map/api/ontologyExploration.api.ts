@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import {
   ontologyNeighborPageSchema,
   ontologySearchPageSchema,
+  ontologyTypesPageSchema,
   ontologyGlossaryCardSchema,
 } from '@contracts/ontologyExploration.contract';
 import type {
@@ -9,6 +10,8 @@ import type {
   OntologyNeighborPage,
   OntologySearchInput,
   OntologySearchPage,
+  OntologyTypesInput,
+  OntologyTypesPage,
   OntologyGlossaryInput,
   OntologyGlossaryCard,
 } from '@contracts/ontologyExploration.contract';
@@ -26,7 +29,13 @@ import type {
 
 type ExplorationRequest = Extract<
   WorkspaceRequest,
-  { operation: 'ontologySearch' | 'ontologyNeighbors' | 'ontologyGlossary' }
+  {
+    operation:
+      | 'ontologySearch'
+      | 'ontologyTypes'
+      | 'ontologyNeighbors'
+      | 'ontologyGlossary';
+  }
 >;
 
 /** 응답의 페이지와 권한을 함께 검사하고 늦은 범위의 자료는 반환하지 않습니다. */
@@ -126,6 +135,18 @@ export function searchOntology(
     scope,
     { connectionId: scope.connectionId, operation: 'ontologySearch', input },
     ontologySearchPageSchema,
+  );
+}
+
+/** 유형 트리용으로 유형 9가지별 개념 수를 읽습니다. */
+export function loadOntologyTypes(
+  scope: OntologyScope,
+  input: OntologyTypesInput,
+): Promise<OntologyOutcome<OntologyTypesPage>> {
+  return executePage(
+    scope,
+    { connectionId: scope.connectionId, operation: 'ontologyTypes', input },
+    ontologyTypesPageSchema,
   );
 }
 
