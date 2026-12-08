@@ -120,7 +120,7 @@ WIKI_A11Y=1 WIKI_A11Y_REPORT_DIR=/private/tmp/wiki-a11y-check/document \
   node tests/document-comparison/run.mjs
 ```
 
-보고서 경로는 `/private/tmp/wiki-a11y-`로 시작하는 검사 전용 폴더를 사용합니다. 화면별 JSON과 간격·확대 캡처를 남기며, 위반·페이지 가로 넘침·숨은 요소의 초점이 있으면 실패합니다. `incomplete`와 `clippedControls`는 수동 검토 후보이므로 0건의 자동 위반을 전체 적합성으로 간주하지 않습니다. 실제 키보드 순서·초점 가시성·축소된 패널의 행동 접근과 화면 읽기 프로그램 발표를 따로 확인해야 합니다. 초기 진단에서만 `WIKI_A11Y_REPORT_ONLY=1`로 실패를 모아 볼 수 있으며 완료 검증에서는 이 옵션을 제외합니다. [검수 범위와 결과](../docs/domains/ui/HISTORY.md#2026-10-31--접근성-검수와-실제-결함-보완)를 참고합니다.
+보고서 경로는 `/private/tmp/wiki-a11y-`로 시작하는 검사 전용 폴더를 사용합니다. 화면별 JSON과 간격·확대 캡처를 남기며, 위반·페이지 가로 넘침·숨은 요소의 초점이 있으면 실패합니다. `incomplete`와 `clippedControls`는 수동 검토 후보이므로 0건의 자동 위반을 전체 적합성으로 간주하지 않습니다. 실제 키보드 순서·초점 가시성·축소된 패널의 행동 접근과 화면 읽기 프로그램 발표를 따로 확인해야 합니다. 초기 진단에서만 `WIKI_A11Y_REPORT_ONLY=1`로 실패를 모아 볼 수 있으며 완료 검증에서는 이 옵션을 제외합니다. [검수 범위와 결과](../docs/domains/ui/HISTORY.md#2026-10-2811-03--문서-편집검토와-앱의-기본-화면)를 참고합니다.
 
 다중 실행·개별 중단·연결 변경·창 숨김/종료는 `node tests/session-runtime/run.mjs`, 헤더 한도·대조 결과·이동은 `node tests/session-continuity/run.mjs`, 대조 재실행의 실제 HTTP/프로세스·판본 충돌·저장 응답 유실 복구는 `node tests/knowledge-comparisons/run.mjs`로 확인합니다. 임시 자료와 모의 AI 실행기를 사용합니다. 실제 Codex 계정 한도 읽기는 `node tests/session-runtime/run.mjs --live-usage`로 별도 확인하며 모델 호출과 구별합니다.
 
@@ -188,13 +188,13 @@ npm run package               # 현재 OS: macOS DMG/ZIP, Windows NSIS, Linux ta
 
 현재 Windows 포터블은 [0.6.6 Windows 포터블](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.6.6-portable)입니다. 같은 사용자의 등록 재개에서 실행권이 빠져 승인·현재 PC 오류를 내던 경로와 Windows 미리보기 실행을 수정했습니다. Python/OCR·한영 데이터·Office 렌더러를 포함하므로 LibreOffice를 별도로 설치하지 않아도 됩니다. PPTX 그림 문자 복구와 보호 초안·사용자 편집 보존도 포함합니다. 기존 앱을 종료한 뒤 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. 기존 로그인·설정·자료는 지우지 않습니다. 개인 AI CLI 설치·로그인은 별도입니다. 공개 ZIP의 Windows 보호 실행기와 Office 원본 렌더링은 합성 문서로 검증했으며 실제 사용자 기기의 Electron 전체등록·두PC·개인AI 호출과 구별합니다. 큰 문서 자동 분할 분석은 비활성이며 설치형 업데이트 대상은 변경하지 않았습니다.
 
-Mac0.6.1 패키지는 로컬에서 검증했으나 공개하지 않았으며 현재 설치본 교체는 기존 앱 정상 종료 대기입니다. [공개·검증 기록](../docs/domains/platform/HISTORY.md#2026-11-26--화면-수정-061-windows-포터블-공개)을 따릅니다.
+Mac0.6.1 패키지는 로컬에서 검증했으나 공개하지 않았으며 현재 설치본 교체는 기존 앱 정상 종료 대기입니다. [공개·검증 기록](../docs/domains/platform/HISTORY.md#2026-11-26--등록-재설계와-060064-배포)을 따릅니다.
 
 Windows 변환 중단 진단과 분석 재시도·진행 표시 보완은 [0.1.3-rc.1 포터블 사전 릴리스](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.3-rc.1-portable)에서 확인할 수 있습니다. 기존 0.1.2에 이번 수정만 포함한 후보판이며, 실제 Windows의 동일 문서 전체 처리와 원인 확정은 아직 남아 있습니다. 전체 변환 120초 제한·부분 입력의 분석 차단은 유지하며, 정식 최신판과 자동 업데이트 대상은 바꾸지 않습니다. ZIP 전체를 새 폴더에 풀어 사용하고 기존 자료·설정을 삭제하지 않습니다.
 
 기존0.1.0 포터블은 [GitHub 포터블 Release](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.0-portable)에서 ZIP·SHA256을 내려받습니다. 기존 설치판 Release는 게시 후 파일 추가가 잠겨 있어 별도 포터블 배포를 만들었으며, 현재 설치판의 최신 업데이트 대상은 [0.1.2](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.2)입니다. 해당 0.1.0 Mac 포터블의 개인 실행기 ZIP은 당시 공개 파일을 재사용하며 내부 파일 내용이 포터블 빌드와 같음을 확인했습니다. GitHub 게시는 OS의 실행 파일 서명·공증을 대신하지 않습니다.
 
-Windows 0.1.0 포터블의 공개 수정본은 [포터블 fix4](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.0-portable-windows-fix4)입니다. fix3에서 남은 Claude 첫 안내 메시지 거부를 고치고([D-143](../docs/domains/platform/DECISIONS.md#d-143--claude-상태-알림과-실행-환경-진단의-호환-2026-11-22)), 회사 프록시·인증서·Git Bash 설정을 Claude에 넘기며, 이전 포터블의 실행기 경로를 자동으로 바꿉니다([D-144](../docs/domains/platform/DECISIONS.md#d-144--이전-앱-사본의-실행기-경로를-현재-앱-실행기로-바꾸기-2026-11-22)). fix1~3과 달리 현재 작업 트리 전체로 다시 빌드한 사전 릴리스입니다. 실제 Windows 호출 성공 확인은 남아 있습니다. 이전 수정본의 원인은 [실행 기록](../docs/domains/platform/HISTORY.md#2026-11-19--windows-진단의-createjobobject-typeerror와-fix3-준비)을 따릅니다.
+Windows 0.1.0 포터블의 공개 수정본은 [포터블 fix4](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.0-portable-windows-fix4)입니다. fix3에서 남은 Claude 첫 안내 메시지 거부를 고치고([D-143](../docs/domains/platform/DECISIONS.md#d-143--claude-상태-알림과-실행-환경-진단의-호환-2026-11-22)), 회사 프록시·인증서·Git Bash 설정을 Claude에 넘기며, 이전 포터블의 실행기 경로를 자동으로 바꿉니다([D-144](../docs/domains/platform/DECISIONS.md#d-144--이전-앱-사본의-실행기-경로를-현재-앱-실행기로-바꾸기-2026-11-22)). fix1~3과 달리 현재 작업 트리 전체로 다시 빌드한 사전 릴리스입니다. 실제 Windows 호출 성공 확인은 남아 있습니다. 이전 수정본의 원인은 [실행 기록](../docs/domains/platform/HISTORY.md#2026-11-0922--windows-개인-실행기-fix14)을 따릅니다.
 
 새 ZIP을 별도 폴더에 모두 풀어 실행하면, 저장된 실행기 경로가 이전 포터블 폴더의 `resources/personal-runtime`일 때 이 앱의 실행기로 자동으로 바꿔 저장합니다. 직접 고른 외부 실행기(개발 폴더의 `.venv` 등)는 그대로 둡니다. 기존 설정·로그인·사용자 자료를 삭제할 필요는 없습니다.
 

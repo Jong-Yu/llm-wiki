@@ -139,7 +139,7 @@ entrypoint는 **처음 실행하는 문과 같은 파일 또는 함수**입니�
 
 예를 들어 `tools/runtime_doctor.py`는 환경 진단 명령이고, `mcp/tools/documents.py`는 AI 클라이언트의 문서 도구 요청을 처리합니다. 루트 `tools` 중 질문·분석·변환 명령은 Electron도 실행하므로 개발용 파일로만 분류하지 않습니다.
 
-## 5. Python 본체, .venv, 두 runtime
+## 5. Python 본체와 프로젝트 가상환경
 
 Python으로 만든 프로그램에는 **Python 본체**와 **추가 패키지**가 필요합니다.
 
@@ -151,18 +151,16 @@ Python 본체             Python 문장을 실제로 실행하는 프로그램 +
 
 비유하면 Python 본체는 작업자, 추가 패키지는 작업 도구, `.py` 파일은 작업 지시서입니다. `.venv`는 이 프로젝트용 작업 도구와 어떤 작업자를 사용할지 정해 둔 공간입니다.
 
-현재 이 컴퓨터에서는 다음과 같이 나뉩니다.
+이 Mac은 Homebrew로 Python 3.12를 관리합니다. 서버와 로컬 개발 명령은 프로젝트의 `.venv/bin/python`으로 실행합니다.
 
 | 위치 | 실제 내용 |
 | --- | --- |
-| `.local/python-recovery-20261027/runtime/` | Python 3.12 본체와 표준 라이브러리 |
+| `/opt/homebrew/opt/python@3.12/` | Homebrew가 관리하는 Python 3.12 본체와 표준 라이브러리 |
 | `.venv/lib/python3.12/site-packages/` | FastAPI·MCP·문서 변환 등 추가 패키지 |
 | `.venv/bin/python` | 위 Python 본체로 연결되는 실행 경로 |
 | `core/runtime/` | 우리가 작성한 프로그램 시작·설정 코드 |
 
-복구용 runtime은 같은 Python을 한 번 더 실행하는 서버가 아닙니다. 현재 `.venv`가 의존하는 Python 본체입니다. 기존 공유 Python을 건드리지 않고 프로젝트 안에 본체를 복사해 연결한 구성이어서 별도 폴더가 남았습니다.
-
-일반적인 다른 구성은 컴퓨터에 별도로 설치한 Python 본체를 사용하고, 프로젝트에는 `.venv`만 두는 것입니다. 그 구성으로 바꾸려면 사용할 Python을 확인하고 가상환경을 다시 구성해야 합니다. 현재 `.venv`만 남기고 본체 폴더를 지우면 연결 대상이 없어져 실행할 수 없습니다. [Python 공식 venv 설명](https://docs.python.org/3/library/venv.html)
+환경을 새로 만들 때는 Homebrew의 `/opt/homebrew/opt/python@3.12/bin/python3.12`를 사용합니다. 서버와 개인 실행기용 설치 명령은 [프로젝트 README](../README.md#python-실행-환경)에 있습니다.
 
 ## 6. 이 문서 다음에 읽을 곳
 

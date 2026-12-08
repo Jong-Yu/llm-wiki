@@ -13,7 +13,8 @@ Python 코드의 위치와 실행 흐름은 [core 길잡이](core/README.md)에�
 - `app/`: Electron 소스, 의존성, 빌드 설정과 `out/` 실행 결과.
 - `data/<workspaceId>/`: 현재 자료, 원본 판본, 문서 전체 이력과 업무 원장.
 - `.local/tenancy/access.json`, `.local/tenancy/credentials/`: 현재 권한 정책과 개인 인증정보.
-- `.venv/`, `.local/python-recovery-20261027/runtime/`: 현재 이 컴퓨터의 Python 실행 환경. `.venv/bin/python3`는 해당 runtime을 가리킵니다.
+- `.local/extraction-rules/`에는 서버가 읽는 원문 해석·Wiki 작성·온톨로지 추출 규약과 제출 스키마가 있습니다. Mac 런처는 `.local/server-rulesets.json`에서 규약과 허용 정책의 위치를 읽습니다.
+- `.venv/`는 프로젝트의 Python 가상환경입니다. 이 Mac에서는 Homebrew의 `python@3.12`를 본체로 사용합니다.
 - `.agent/`, `.agents/`, `.codex/`: 분석 의미 지침, 연결된 AI 스킬·역할과 로컬 MCP 연결 설정.
 - `docs/domains/`: AI 스킬과 작업 규칙에서 참조하는 현재 계약·규칙·계획.
 
@@ -36,12 +37,14 @@ Python 코드의 위치와 실행 흐름은 [core 길잡이](core/README.md)에�
 
 ## Python 실행 환경
 
-Python 3.12 이상을 사용합니다. 기존 프로젝트에서는 현재 `.venv`를 사용합니다. 새 환경을 설치할 때는 역할에 맞춰 다음 중 하나를 실행합니다.
+프로젝트는 `.venv`의 Python으로 실행합니다. 이 Mac(Apple Silicon)에 서버 환경을 처음 준비할 때는 프로젝트 루트에서 다음 명령을 실행합니다.
 
 ```sh
-python3 -m tools.setup_runtime --role personal
-python3 -m tools.setup_runtime --role server
+brew install python@3.12
+/opt/homebrew/opt/python@3.12/bin/python3.12 -m tools.setup_runtime --role server
 ```
+
+개인 실행기용 환경은 같은 설치 명령에 `--role personal`을 지정합니다. 다른 컴퓨터에서는 설치된 Python 3.12 이상의 실행 경로를 사용합니다. 설치 도구는 기존 `.venv`가 있으면 재사용하고, 프로젝트 의존성은 `requirements.lock`에 고정된 버전으로 설치합니다.
 
 현재 환경과 문서 변환·OCR 준비 상태를 진단합니다.
 
@@ -136,7 +139,7 @@ MCP 프롬프트 메뉴에서 아래 `wiki_<task>`를 선택하면 공통 규칙
 | `extract` | 원본 등록·분석 작업·온톨로지 추출 | 22 | 약37% |
 | `review` | 검토·정책·관계·문서 대응·Clean Up·영향 | 29 | 약52% |
 
-토큰 효과는 클라이언트의 도구 적재 방식에 따라 다릅니다. [실측](evals/2026-11-19-toolset-cache-measurement/REPORT.md)에서 Codex 0.169와 기본 Claude Code는 MCP 도구를 필요할 때만 불러와 묶음 간 차이가 거의 없었고, 도구를 미리 싣는 연결(내장 도구를 끈 Claude Code)에서는 `ask`가 MCP 몫을 약68% 줄였습니다.
+토큰 효과는 클라이언트의 도구 적재 방식에 따라 다릅니다. [실측](docs/domains/platform/HISTORY.md#2026-11-19--도구-묶음-실측과-로컬-codex-연결-변경)에서 Codex 0.169와 기본 Claude Code는 MCP 도구를 필요할 때만 불러와 묶음 간 차이가 거의 없었고, 도구를 미리 싣는 연결(내장 도구를 끈 Claude Code)에서는 `ask`가 MCP 몫을 약68% 줄였습니다.
 
 - stdio: `core.runtime.mcp_cli` 또는 `core.personal_launcher` 인수에 `--toolset ask`처럼 추가합니다. 시작 시 고른 묶음은 요청으로 넓힐 수 없습니다.
 - HTTP: 기본 `all` 서버의 주소에 `/mcp?toolset=ask`처럼 붙입니다. 알 수 없는 이름은 오류입니다.
@@ -147,7 +150,7 @@ MCP 프롬프트 메뉴에서 아래 `wiki_<task>`를 선택하면 공통 규칙
 
 여러 업무가 섞인 요청을 조각으로 나누고 조각 사이에 식별자만 넘기는 절차는 [wiki-route 스킬](.agents/skills/wiki-route/SKILL.md)을 따릅니다.
 
-개인 분석 CLI에는 `--rules-view stage-v1`을 추가하면 전체 고정 원문·규약은 검증·보존하면서 현재 단계의 지침만 모델에 전달합니다. 동일한 구조화 출력 스키마의 본문 중복도 제외합니다. `--rules-view full`은 이전 전체 지침 조립을 사용합니다. 명시 기능 선택에는 별도의 AI 분류 호출이 필요하지 않습니다. 실제 절감·품질·반복 비교 범위는 [검증 보고서](evals/2026-11-18-modular-guidance/REPORT.md)를 참고합니다.
+개인 분석 CLI에는 `--rules-view stage-v1`을 추가하면 전체 고정 원문·규약은 검증·보존하면서 현재 단계의 지침만 모델에 전달합니다. 동일한 구조화 출력 스키마의 본문 중복도 제외합니다. `--rules-view full`은 이전 전체 지침 조립을 사용합니다. 명시 기능 선택에는 별도의 AI 분류 호출이 필요하지 않습니다. 실제 절감·품질·반복 비교 범위는 [검증 기록](docs/domains/analysis/HISTORY.md#2026-11-18--승인-후-추출-반복-비교와-기본값-유지)를 참고합니다.
 
 실제 비교에서 본문 단계의 핵심 보존과 토큰 절감은 확인했지만, 추출 및 명령 계획의 품질·일관성 유지 조건을 충족하지 못해 기본값은 `full`로 유지합니다. 추출 비교에 사용한 공통 스키마 호환 전송은 평가 전용이며 제품 Codex 어댑터에 적용하지 않았습니다.
 
@@ -197,7 +200,7 @@ tenant MCP에서는 `wiki_list`로 등록 원본과 Wiki 목록, `wiki_versions`
 
 용어가 낯설 때는 `ontology_concept_find`에서 현재 선택 가능한 개체를 고르고, 같은 tenant/profile의 `ontology_glossary_query`에 그 `document/entity_id/state_revision`을 `expected_state_revision`으로 전달합니다. 원문 문맥·업무 범위·식별자·현재 속성/관계를 읽으며 `source_passage_status`, `totals`, `coverage`로 생략 범위를 확인합니다. 등장 구절이 정의문이라는 보장은 없습니다. 지도에서 개체를 선택해도 같은 카드를 볼 수 있습니다. 별도 생성/저장·필수 검토 업무·기본 채팅의 추가 입력은 없으며, LLM이 선택 조회한 요청/응답에는 토큰이 들 수 있습니다([D-107](docs/domains/knowledge/DECISIONS.md#d-107--기존-근거에서-읽는-선택-용어-카드와-기본-채팅-분리-2026-11-06)).
 
-개발본의 새 앱 질문은 `mode: "on_demand"`로 접수합니다. 전체 근거는 서버에 보존하고 대화에는 참조를 저장하며, 개인 AI 실행기는 필요한 원문·관계·검토 이력을 최대6회 읽은 뒤 답변합니다. 근거가 부족하거나 조회가 제한되면 그 범위를 답변에 남깁니다. HTTP에서 mode를 생략한 기존 전체 입력과 기존 질문의 복구는 유지합니다. 실제 읽은 항목만 인용할 수 있고 응답 손실은 같은 요청 영수증으로 확인합니다. 인용 번호는 실제 근거 ID에서 자동 생성하며 요청 줄 수와 실제 읽은 범위를 구분합니다. 추가 AI 답변 검사는 기본에서 실행하지 않습니다. 운영/설치 반영 여부와 검증 범위는 [D-108 실행 기록](docs/domains/knowledge/HISTORY.md#2026-11-06--필요한-근거만-읽는-채팅-d-108)과 [D-109 후속 결과](docs/domains/knowledge/HISTORY.md#2026-11-06--인용과-읽기-방식-개선-및-추가-검사-기본-도입-보류-d-109)를 따릅니다.
+개발본의 새 앱 질문은 `mode: "on_demand"`로 접수합니다. 전체 근거는 서버에 보존하고 대화에는 참조를 저장하며, 개인 AI 실행기는 필요한 원문·관계·검토 이력을 최대6회 읽은 뒤 답변합니다. 근거가 부족하거나 조회가 제한되면 그 범위를 답변에 남깁니다. HTTP에서 mode를 생략한 기존 전체 입력과 기존 질문의 복구는 유지합니다. 실제 읽은 항목만 인용할 수 있고 응답 손실은 같은 요청 영수증으로 확인합니다. 인용 번호는 실제 근거 ID에서 자동 생성하며 요청 줄 수와 실제 읽은 범위를 구분합니다. 추가 AI 답변 검사는 기본에서 실행하지 않습니다. 운영/설치 반영 여부와 검증 범위는 [D-108 실행 기록](docs/domains/knowledge/HISTORY.md#2026-11-06--해상-자료의-채팅-근거인용용어-카드)과 [D-109 후속 결과](docs/domains/knowledge/HISTORY.md#2026-11-06--해상-자료의-채팅-근거인용용어-카드)를 따릅니다.
 
 기본 분석은 원본 등록 뒤 `analysis_registration_create` 또는 `POST /api/v1/tenants/{tenant}/analysis-jobs/registrations`로 접수합니다. 하나의 MD를 만들고 기존 claim/input/result 도구로 그래프를 저장합니다. 접수·입력 준비·CLI 진행 보고와 실제 문서/그래프 영수증을 구별합니다.
 
