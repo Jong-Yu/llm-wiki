@@ -33,12 +33,12 @@ class ExcerptMatchingTests(unittest.TestCase):
             with self.subTest(excerpt=excerpt):
                 content, report = check_excerpts(f"문장. [[s1:2:2|{excerpt}]]", REGISTRY)
                 self.assertEqual(content, "문장. [[s1:2:2]]" + UNVERIFIED_NOTE)
-                self.assertEqual(report["counts"], {"mismatch": 1})
+                self.assertEqual(report["counts"], {"not_found": 1})
 
     def test_missing_excerpt_is_flagged_but_quoteless_evidence_is_not(self):
         content, report = check_excerpts("A [[s1:2:2]] B [[r1:1]] C [[r1:1|anything]]", REGISTRY)
         self.assertEqual(content, f"A [[s1:2:2]]{UNVERIFIED_NOTE} B [[r1:1]] C [[r1:1]]")
-        self.assertEqual(report["counts"], {"no_excerpt": 1, "unverifiable": 2})
+        self.assertEqual(report["counts"], {"no_excerpt": 1, "no_quote": 2})
 
     def test_excerpt_ending_with_a_markdown_link_bracket_is_read_to_the_last_brackets(self):
         registry = {"s1:9:9": {"kind": "document", "quote": "그사이 자료가 바뀌면 [D-009](#d-009)의 충돌로 처리한다."}}
@@ -90,7 +90,7 @@ class GroundedQuoteCheckTests(unittest.IsolatedAsyncioTestCase):
         result, _ = await run_grounded_model(owner, adapter, self.handoff, check_quotes=True)
         self.assertEqual(result["value"]["content"],
                          f"키가 필요합니다. [1] 서명 없는 파일은 삭제합니다. [2]{UNVERIFIED_NOTE}")
-        self.assertEqual(result["execution"]["question_quote_check"], {"verified": 1, "mismatch": 1})
+        self.assertEqual(result["execution"]["question_quote_check"], {"verified": 1, "not_found": 1})
         self.assertEqual(result["evidence_ids"], ["s1:2:2", "s1:3:3"])
         self.assertTrue((self.root / "run" / "evidence-quote-check-02.json").exists())
 

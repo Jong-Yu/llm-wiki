@@ -593,6 +593,8 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                 owner.emit("phase", phase="answer_checking", saved=False)
                 continue
             output = {"content": rendered["content"], "citations": rendered["citations"]}
+            uses = (quote_check.citation_uses(step["content"], quote_report, rendered)
+                    if quote_report is not None and clarification is None else None)
             if clarification is not None:
                 try:
                     output["clarification"] = interaction.clarification(
@@ -627,7 +629,11 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                 metadata["question_coverage"] = coverage.prompt_state()
                 metadata["value_derivation"] = "Assemble each frozen question part and render actual served IDs; structural coverage is not semantic validation."
             owner.emit("answer_preview", content=rendered["content"], saved=False, origin="client_reported")
-            return {"value": output, "execution": metadata, "evidence_ids": rendered["evidence_ids"]}, prompt
+            answer = {"value": output, "execution": metadata, "evidence_ids": rendered["evidence_ids"]}
+            if uses is not None:
+                # 서버가 같은 기준으로 다시 대조해 인용 번호마다 저장한다(D-178).
+                answer["citation_uses"] = uses
+            return answer, prompt
         if step["content"] is not None or step["evidence_ids"]:
             raise AIAdapterError("ai_invalid_result")
         if coverage is not None:
