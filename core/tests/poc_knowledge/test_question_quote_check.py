@@ -1,0 +1,112 @@
+"""인용 구절을 실제 제공 근거와 글자로 대조하고 못 찾은 인용만 표시하는지 확인한다."""
+
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from core.client.ai.contracts import AIAdapterError
+from core.client.question_grounding import grounding_prompt, run_grounded_model
+from core.client.question_quote_check import UNVERIFIED_NOTE, check_excerpts
+from core.tests.poc_knowledge.test_question_grounding_client import (
+    FakeAdapter, FakeOwner, evidence, handoff_fixture, step)
+
+
+QUOTE = "Verification is enabled only when a key is configured."
+REGISTRY = {"s1:2:2": {"kind": "document", "quote": QUOTE},
+            "r1:1": {"kind": "review", "ledger": "review"}}
+
+
+class ExcerptMatchingTests(unittest.TestCase):
+    def test_verbatim_excerpt_is_verified_and_removed(self):
+        content, report = check_excerpts("키가 있어야 합니다. [[s1:2:2|enabled only when a key]]", REGISTRY)
+        self.assertEqual(content, "키가 있어야 합니다. [[s1:2:2]]")
+        self.assertEqual(report["counts"], {"verified": 1})
+        self.assertEqual(report["occurrences"][0]["excerpt"], "enabled only when a key")
+
+    def test_spacing_case_quotes_and_ellipsis_are_tolerated(self):
+        content, report = check_excerpts('[[s1:2:2|"VERIFICATION  is enabled ... key is  configured"]]', REGISTRY)
+        self.assertEqual(content, "[[s1:2:2]]")
+        self.assertEqual(report["counts"], {"verified": 1})
+
+    def test_paraphrase_out_of_order_and_too_short_are_flagged(self):
+        for excerpt in ("verification needs a key", "key is configured ... Verification is", "key"):
+            with self.subTest(excerpt=excerpt):
+                content, report = check_excerpts(f"문장. [[s1:2:2|{excerpt}]]", REGISTRY)
+                self.assertEqual(content, "문장. [[s1:2:2]]" + UNVERIFIED_NOTE)
+                self.assertEqual(report["counts"], {"mismatch": 1})
+
+    def test_missing_excerpt_is_flagged_but_quoteless_evidence_is_not(self):
+        content, report = check_excerpts("A [[s1:2:2]] B [[r1:1]] C [[r1:1|anything]]", REGISTRY)
+        self.assertEqual(content, f"A [[s1:2:2]]{UNVERIFIED_NOTE} B [[r1:1]] C [[r1:1]]")
+        self.assertEqual(report["counts"], {"no_excerpt": 1, "unverifiable": 2})
+
+    def test_excerpt_ending_with_a_markdown_link_bracket_is_read_to_the_last_brackets(self):
+        registry = {"s1:9:9": {"kind": "document", "quote": "그사이 자료가 바뀌면 [D-009](#d-009)의 충돌로 처리한다."}}
+        content, report = check_excerpts("충돌입니다. [[s1:9:9|그사이 자료가 바뀌면 [D-009]]] 끝", registry)
+        self.assertEqual(content, "충돌입니다. [[s1:9:9]] 끝")
+        self.assertEqual(report["counts"], {"verified": 1})
+
+    def test_unclosed_excerpt_is_flagged_instead_of_failing_the_answer(self):
+        content, report = check_excerpts("A [[s1:2:2|enabled only\nB", REGISTRY)
+        self.assertEqual(content, f"A [[s1:2:2]]{UNVERIFIED_NOTE}\nB")
+        self.assertEqual(report["counts"], {"unparsed": 1})
+
+    def test_excerpt_used_inside_a_sentence_is_shown_in_quotes(self):
+        content, report = check_excerpts("규칙은 [[s1:2:2|enabled only when a key]]고 되어 있습니다.", REGISTRY)
+        self.assertEqual(content, "규칙은 “enabled only when a key” [[s1:2:2]]고 되어 있습니다.")
+        self.assertTrue(report["occurrences"][0]["shown_inline"])
+        content, _ = check_excerpts("한도는 다음과 같습니다: [[s1:2:2|enabled only when a key]].", REGISTRY)
+        self.assertEqual(content, "한도는 다음과 같습니다: “enabled only when a key” [[s1:2:2]].")
+        content, report = check_excerpts("키가 필요합니다 [[s1:2:2|enabled only when a key]].", REGISTRY)
+        self.assertEqual(content, "키가 필요합니다 [[s1:2:2]].")
+        self.assertNotIn("shown_inline", report["occurrences"][0])
+
+    def test_unknown_id_is_left_for_the_citation_renderer_to_reject(self):
+        content, report = check_excerpts("A [[s9:1:1|whatever text]]", REGISTRY)
+        self.assertEqual(content, "A [[s9:1:1|whatever text]]")
+        self.assertEqual(report["occurrences"], [])
+
+
+class GroundedQuoteCheckTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.handoff = handoff_fixture()
+
+    def test_guide_is_only_in_the_option_prompt(self):
+        self.assertNotIn("[[ID|excerpt]]", grounding_prompt(self.handoff, []))
+        self.assertIn("[[ID|excerpt]]", grounding_prompt(self.handoff, [], check_quotes=True))
+        self.assertIn("[[ID|excerpt]]", grounding_prompt(self.handoff, [], select_tools=True, check_quotes=True))
+
+    async def test_answer_renders_numbers_and_flags_only_the_unfound_excerpt(self):
+        second = "Unsigned artifacts abort under that configuration."
+        owner = FakeOwner(self.root / "run", [evidence("s1:2:2"), evidence("s1:3:3", second)])
+        adapter = FakeAdapter([step("read", material_id="d1", start_line=2, line_count=1),
+            step("read", material_id="d1", start_line=3, line_count=1),
+            step("answer", content="키가 필요합니다. [[s1:2:2|only when a key is configured]] "
+                                   "서명 없는 파일은 삭제합니다. [[s1:3:3|unsigned files are deleted]]",
+                 evidence_ids=["s1:2:2", "s1:3:3"])])
+        result, _ = await run_grounded_model(owner, adapter, self.handoff, check_quotes=True)
+        self.assertEqual(result["value"]["content"],
+                         f"키가 필요합니다. [1] 서명 없는 파일은 삭제합니다. [2]{UNVERIFIED_NOTE}")
+        self.assertEqual(result["execution"]["question_quote_check"], {"verified": 1, "mismatch": 1})
+        self.assertEqual(result["evidence_ids"], ["s1:2:2", "s1:3:3"])
+        self.assertTrue((self.root / "run" / "evidence-quote-check-02.json").exists())
+
+    async def test_default_path_is_unchanged(self):
+        owner = FakeOwner(self.root / "run", [evidence("s1:2:2")])
+        adapter = FakeAdapter([step("read", material_id="d1", start_line=2, line_count=1),
+            step("answer", content="키가 필요합니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])])
+        result, _ = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertEqual(result["value"]["content"], "키가 필요합니다. [1]")
+        self.assertNotIn("question_quote_check", result["execution"])
+
+    async def test_option_cannot_be_combined_with_draft_check(self):
+        with self.assertRaises(AIAdapterError):
+            await run_grounded_model(FakeOwner(self.root / "run"), FakeAdapter([]), self.handoff,
+                                     check_quotes=True, check_draft=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

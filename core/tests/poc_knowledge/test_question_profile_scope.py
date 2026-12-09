@@ -177,7 +177,8 @@ class ScopeTests(unittest.IsolatedAsyncioTestCase):
                 if provider == "codex":
                     grounded.assert_awaited_once_with(owner, adapter, handoff, select_tools=True)
                 else:
-                    grounded.assert_awaited_once_with(owner, adapter, handoff)
+                    # 인용 구절 대조는 평가를 마친 Claude에만 켠다(D-177).
+                    grounded.assert_awaited_once_with(owner, adapter, handoff, check_quotes=provider == "claude")
             self.assertEqual(adapter.calls, [])
             self.assertIs(adapter.on_event, original_callback)
             self.assertFalse(hasattr(adapter, "select_tools"))

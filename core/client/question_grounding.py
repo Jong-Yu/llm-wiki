@@ -8,6 +8,7 @@ from core.common.json_codec import canonical_json_hash
 from core.common.evidence_transport import expand_initial_citations
 from core.client.ai.contracts import AIAdapterError
 from core.client.question_citations import render_evidence_citations
+from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
 from core.client.question_source_prefetch import (
     evidence_read_limit, check_prefetch_eligibility, prefetch_selected_sources, source_answer_budget)
@@ -232,11 +233,13 @@ def _tool_selection_instruction(handoff, reads, answer_format, *, precise_search
 
 
 def grounding_prompt(handoff, reads, draft=None, *, check_draft=False, coverage=None, select_tools=False,
-                     precise_search=False, versions=None, version_disclosure=True, source_budget=None):
+                     precise_search=False, versions=None, version_disclosure=True, source_budget=None,
+                     check_quotes=False):
     """원문 전체 대신 실제 읽은 항목만 누적하고 부족한 근거의 추가 읽기를 허용한다."""
     if (type(select_tools) is not bool or type(precise_search) is not bool
             or precise_search and not select_tools
-            or select_tools and (check_draft or coverage is not None or draft is not None)):
+            or select_tools and (check_draft or coverage is not None or draft is not None)
+            or type(check_quotes) is not bool or check_quotes and (check_draft or coverage is not None)):
         raise AIAdapterError("ai_invalid_result")
     available = 0 if source_budget is not None else evidence_read_limit(handoff) - len(reads)
     answer_format = (
@@ -246,6 +249,7 @@ def grounding_prompt(handoff, reads, draft=None, *, check_draft=False, coverage=
         "never assign numeric citation markers yourself. Every declared ID must be used inline and "
         "every inline ID must be declared; repeat the same marker when reusing the same evidence. "
         "For other actions content is null and evidence_ids is empty. "
+        + (quote_check.PROMPT_GUIDE if check_quotes else "")
     ) if coverage is None else (
         "On the first step, set parts to the distinct requests made by the user, in question order "
         "(1..8 short labels). Keep related conditions with their request; do not invent background tasks. "
@@ -411,7 +415,7 @@ def _draft_max_characters(handoff, reads, registry):
 
 
 async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cover_question=False, batch_queries=False,
-                             select_tools=False, precise_search=False, compact_versions=False):
+                             select_tools=False, precise_search=False, compact_versions=False, check_quotes=False):
     """모든 조회·모델 호출을 기록하고 같은 요청/출력을 몰래 다시 실행하지 않는다."""
     try:
         interaction.validate_input(handoff)
@@ -422,8 +426,13 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
             or precise_search and not select_tools or check_draft and cover_question
             or batch_queries and (check_draft or cover_question)
             or select_tools and (check_draft or cover_question or batch_queries)
-            or compact_versions and (check_draft or cover_question or batch_queries)):
+            or compact_versions and (check_draft or cover_question or batch_queries)
+            or type(check_quotes) is not bool
+            or check_quotes and (check_draft or cover_question or batch_queries or compact_versions)):
         raise AIAdapterError("ai_invalid_result")
+    if handoff.get("template_ref") is not None:
+        # 등록 양식은 출력 예산이 따로 있어 구절 대조를 붙이지 않는다.
+        check_quotes = False
     if interaction.enabled(handoff) and (cover_question or batch_queries):
         # 두 개발용 출력 계약은 확인 질문의 content/미사용 필드 계약과 호환되지 않는다.
         raise AIAdapterError("ai_invalid_input")
@@ -485,7 +494,8 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                 " The model-call budget is exhausted. Return answer now and state any unresolved evidence limitation; do not request another action."}
         prompt = grounding_prompt(prompt_handoff, reads, draft, check_draft=check_draft, coverage=coverage,
                                   select_tools=select_tools, precise_search=precise_search, versions=versions,
-                                  version_disclosure=not final_model_step and len(reads) < max_reads)
+                                  version_disclosure=not final_model_step and len(reads) < max_reads,
+                                  check_quotes=check_quotes)
         if batching is not None:
             prompt = batching.batch_grounding_prompt(prompt, MAX_CONTEXT_BYTES)
         # 실험용 초안 검사/coverage/batch/판본 공개 계약은 그대로 둔다.
@@ -494,7 +504,8 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                          else None)
         if source_budget is not None:
             prompt = grounding_prompt(prompt_handoff, reads, select_tools=select_tools,
-                                      precise_search=precise_search, source_budget=source_budget)
+                                      precise_search=precise_search, source_budget=source_budget,
+                                      check_quotes=check_quotes)
         allow_not_checked = not has_materials or len(reads) == max_reads
         schema = coverage.schema(STEP_SCHEMA, allow_not_checked=allow_not_checked) if coverage is not None else deepcopy(STEP_SCHEMA)
         if batching is not None:
@@ -568,6 +579,11 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                         step["content"], step["clarification_options"], step.get("clarification_option_details"))
                 except (ValueError, KeyError) as error:
                     raise AIAdapterError("ai_invalid_result") from error
+            quote_report = None
+            if check_quotes:
+                checked, quote_report = quote_check.check_excerpts(step["content"], registry)
+                owner.record(f"evidence-quote-check-{step_index:02d}.json", quote_report)
+                step = {**step, "content": checked}
             rendered = (coverage.render(step, registry, allow_not_checked=allow_not_checked)
                         if coverage is not None and clarification is None
                         else render_evidence_citations(step["content"], step["evidence_ids"], registry))
@@ -590,6 +606,10 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                     "independent_expert_validation": False},
                 "value_derivation": ("Render cited evidence IDs in first-appearance order; raw steps retained. "
                                      + ("A bounded draft check was requested." if check_draft else "No extra model check."))}
+            if quote_report is not None:
+                metadata["question_quote_check"] = quote_report["counts"]
+                metadata["value_derivation"] += (" Each cited excerpt was matched as text against its served evidence;"
+                                                 " a match is not semantic validation.")
             if automatic_reads:
                 metadata["question_automatic_reads"] = automatic_reads
             if context_limits:
