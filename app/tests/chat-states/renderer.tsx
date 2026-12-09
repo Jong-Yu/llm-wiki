@@ -15,6 +15,7 @@ import type {
 import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { KnowledgeChatPage } from '@renderer/pages/chat/KnowledgeChatPage';
 import { AppShell } from '@renderer/app/AppShell';
+import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
 import { emptyChat } from '@renderer/features/chat-with-knowledge/model/chatState';
 import type { ChatTurn } from '@renderer/features/chat-with-knowledge/model/chatState';
 import {
@@ -29,6 +30,7 @@ type State =
   | 'empty'
   | 'noai'
   | 'answer'
+  | 'excerpts'
   | 'nowiki'
   | 'file'
   | 'chips'
@@ -46,6 +48,7 @@ const states: readonly State[] = [
   'empty',
   'noai',
   'answer',
+  'excerpts',
   'nowiki',
   'file',
   'chips',
@@ -64,6 +67,7 @@ const stateNames: Record<State, string> = {
   empty: '첫 화면 · 질문 작성',
   noai: 'AI 연결 전',
   answer: '근거가 있는 답변',
+  excerpts: '인용 번호별 근거 구절',
   nowiki: '관련 문서 없음',
   file: '파일 답변',
   chips: '첨부한 질문',
@@ -99,6 +103,7 @@ const hasConversation =
   state !== 'empty' && state !== 'noai' && state !== 'chips';
 const hasAnswer =
   state === 'answer' ||
+  state === 'excerpts' ||
   state === 'reload' ||
   state === 'nowiki' ||
   state === 'file' ||
@@ -298,13 +303,52 @@ const conversationRequests = new Map<string, string>();
 const runReceipts: QuestionReceipt[] = [];
 if (hasConversation) events.push({ id: q, role: 'user', content: question });
 if (hasConversation) conversationRequests.set(q, rev);
+// 같은 근거 번호를 여러 문장이 쓰고, 마지막 문장은 서버가 구절을 찾지 못한 경우입니다(모의 자료).
+const excerptText =
+  '센서는 온도가 설정 범위를 벗어나면 경고를 보냅니다 [1]. 범위를 벗어난 판단은 설정값을 기준으로 합니다 [1]. 운전 모드가 바뀌는 동안에는 기존 경고를 유지합니다 [2]. 모드 전환이 끝나면 경고를 자동으로 지웁니다 [2] (근거 구절 확인 안 됨).';
+/** 모의 본문에서 n번째 `[k]` 위치를 찾습니다. */
+function labelAt(text: string, label: string, nth: number): number {
+  let at = -1;
+  for (let i = 0; i <= nth; i += 1) at = text.indexOf(label, at + 1);
+  return at;
+}
 if (hasAnswer)
   events.push({
     id: '3'.repeat(32),
     role: 'assistant',
     reply_to: q,
-    content: answerText,
+    content: state === 'excerpts' ? excerptText : answerText,
     citations,
+    ...(state === 'excerpts'
+      ? {
+          citation_uses: [
+            {
+              citation: 1,
+              at: labelAt(excerptText, '[1]', 0),
+              excerpt: '경고 신호를 보낸다',
+              match: 'verified' as const,
+            },
+            {
+              citation: 1,
+              at: labelAt(excerptText, '[1]', 1),
+              excerpt: '설정 범위를 벗어나면',
+              match: 'verified' as const,
+            },
+            {
+              citation: 2,
+              at: labelAt(excerptText, '[2]', 0),
+              excerpt: '전환되는 동안 기존 경고 상태를 유지한다',
+              match: 'verified' as const,
+            },
+            {
+              citation: 2,
+              at: labelAt(excerptText, '[2]', 1),
+              excerpt: '전환이 끝나면 경고를 해제한다',
+              match: 'not_found' as const,
+            },
+          ],
+        }
+      : {}),
   });
 if (hasAnswer) runReceipts.push(completedReceipt('3'.repeat(32)));
 /** 저장 완료된 답변과 대화 판본을 연결하여 후속 초안을 안전하게 유지합니다. */
@@ -637,11 +681,13 @@ createRoot(root).render(
       </label>
     </nav>
     <div className="preview-app">
-      <HashRouter>
-        <AppShell>
-          <KnowledgeChatPage />
-        </AppShell>
-      </HashRouter>
+      <ReadQueriesProvider identity="chat-states">
+        <HashRouter>
+          <AppShell>
+            <KnowledgeChatPage />
+          </AppShell>
+        </HashRouter>
+      </ReadQueriesProvider>
     </div>
   </StrictMode>,
 );

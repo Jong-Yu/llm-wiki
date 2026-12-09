@@ -10,6 +10,8 @@ export type ChatLocation = {
   document?: string;
   answer?: string;
   evidence?: string;
+  /** 답변 본문에서 누른 인용 번호의 순번입니다. 근거 패널이 그 문장의 구절을 칠합니다. */
+  use?: string;
   panel?: 'history';
 };
 
@@ -24,6 +26,7 @@ export function readChatLocation(params: URLSearchParams): ChatLocation {
     document: params.get('document') ?? params.get('path') ?? undefined,
     answer: params.get('answer') ?? undefined,
     evidence: params.get('evidence') ?? undefined,
+    use: params.get('use') ?? undefined,
     panel: params.get('panel') === 'history' ? 'history' : undefined,
   };
 }

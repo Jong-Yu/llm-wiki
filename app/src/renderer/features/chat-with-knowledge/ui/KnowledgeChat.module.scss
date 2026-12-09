@@ -633,6 +633,13 @@ article.assistant > .answer {
     border-left: 2px solid var(--wiki-color-action-primary);
     font-size: var(--wiki-font-size-13);
     line-height: var(--wiki-font-line-height-ui);
+    // 누른 인용 번호의 문장이 기댄 구절만 칠합니다.
+    mark {
+      color: inherit;
+      background: var(--wiki-color-status-warning-surface);
+      text-decoration: underline;
+      text-decoration-thickness: 2px;
+    }
   }
   dl {
     margin: 16px 0;

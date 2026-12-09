@@ -120,3 +120,27 @@
     border-bottom: 0;
   }
 }
+
+// 본문 인용 번호: 누르면 그 문장의 근거 구절을 패널에서 칠합니다.
+.citationUse {
+  padding: 0 var(--wiki-space-2);
+  border: 0;
+  border-radius: var(--wiki-radius-4);
+  background: transparent;
+  color: var(--wiki-color-action-primary);
+  font: inherit;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--wiki-color-action-primary);
+    outline-offset: 1px;
+  }
+  &[aria-pressed='true'] {
+    background: var(--wiki-color-status-warning-surface);
+    color: inherit;
+    font-weight: 600;
+  }
+}

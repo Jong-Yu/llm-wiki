@@ -17,6 +17,7 @@ import {
   citationText,
   webBasisSummary,
 } from '../model/chatCitations';
+import { validUses } from '../model/citationUses';
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import { AnswerActions } from './AnswerActions';
@@ -35,7 +36,9 @@ type ChatReplyProps = {
   disabled: boolean;
   downloading: boolean;
   onAsk: () => void;
-  onEvidence: (index: number) => void;
+  /** 근거 패널에 연 본문 인용 번호의 순번입니다. */
+  selectedUse?: number;
+  onEvidence: (index: number, use?: number) => void;
   onDownload: (format: ExportFormat) => void;
   onCopyError: () => void;
   templateSnapshot?: TemplateSnapshot;
@@ -52,6 +55,7 @@ export function ChatReply({
   disabled,
   downloading,
   onAsk,
+  selectedUse,
   onEvidence,
   onDownload,
   onCopyError,
@@ -67,6 +71,11 @@ export function ChatReply({
     [body, suggested],
   );
   const summary = format ? leadSentence(body) : '';
+  // 저장 위치는 저장된 본문 기준이므로 본문을 그대로 보여 줄 때만 인용 번호를 누를 수 있게 합니다.
+  const uses =
+    !summary && body === turn.content
+      ? validUses(turn.content, turn.citation_uses, citations.length)
+      : [];
   const webSummary = webBasisSummary(turn.basis);
   const webIncluded = webSummary !== null;
   const showEvidence = !noWiki || webIncluded;
@@ -132,6 +141,12 @@ export function ChatReply({
       <ChatAnswer
         content={summary || body}
         secondaryEnding={(noWiki && !webIncluded) || endsWithLimitation}
+        citationUses={uses}
+        selectedUse={selectedUse}
+        triggerPrefix={turn.id}
+        onCitation={(use: number): void =>
+          onEvidence(uses[use].citation - 1, use)
+        }
       />
       {turn.status === 'failed' && (
         <StatusNotice variant="box" tone="warning">

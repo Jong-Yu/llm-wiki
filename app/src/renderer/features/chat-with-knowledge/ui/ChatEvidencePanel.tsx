@@ -12,6 +12,9 @@ import { SectionHeader } from '@renderer/shared/ui/SectionHeader';
 import { Link } from 'react-router';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import styles from './KnowledgeChat.module.scss';
+import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
+import { excerptRanges } from '../model/citationUses';
+import type { CitationUse } from '../model/citationUses';
 
 type ChatEvidencePanelProps = {
   panelRef: Ref<HTMLElement>;
@@ -23,9 +26,56 @@ type ChatEvidencePanelProps = {
   all: boolean;
   total: number;
   loading: boolean;
+  /** 답변 본문의 인용 번호로 열었을 때 그 자리의 구절과 서버 대조 결과입니다. */
+  use?: CitationUse;
   onClose: () => void;
   onSelect: (index?: number) => void;
 };
+/** 서버가 찾은 구절만 칠합니다. 화면에서 다시 찾지 못하면 칠하지 않고 원문을 그대로 둡니다. */
+function QuoteText({
+  quote,
+  excerpt,
+}: {
+  quote: string;
+  excerpt: string | null;
+}): JSX.Element {
+  const ranges = excerpt ? excerptRanges(quote, excerpt) : [];
+  if (!ranges.length) return <>{quote}</>;
+  const parts: JSX.Element[] = [];
+  let position = 0;
+  ranges.forEach(
+    (range: { start: number; end: number }, index: number): void => {
+      parts.push(
+        <span key={`t${index}`}>{quote.slice(position, range.start)}</span>,
+      );
+      parts.push(
+        <mark key={`m${index}`}>{quote.slice(range.start, range.end)}</mark>,
+      );
+      position = range.end;
+    },
+  );
+  parts.push(<span key="tail">{quote.slice(position)}</span>);
+  return <>{parts}</>;
+}
+/** 구절 대조에 실패했거나 구절이 없을 때만 알립니다. 찾은 구절은 칠하기만 합니다. */
+function ExcerptNotice({ use }: { use: CitationUse }): JSX.Element | null {
+  if (use.match === 'verified' || use.match === 'no_quote') return null;
+  return (
+    <StatusNotice
+      variant="box"
+      tone="warning"
+      title={
+        use.match === 'not_found'
+          ? 'AI가 적은 구절을 이 근거에서 찾지 못했어요'
+          : 'AI가 이 문장의 근거 구절을 적지 않았어요'
+      }
+    >
+      {use.match === 'not_found' && use.excerpt
+        ? `AI가 적은 구절: “${use.excerpt}”`
+        : '이 문장이 아래 근거와 맞는지 직접 확인해 주세요.'}
+    </StatusNotice>
+  );
+}
 /** 주소에서 선택한 답변의 근거만 읽고 원문으로 이동합니다. */
 export function ChatEvidencePanel({
   panelRef,
@@ -37,6 +87,7 @@ export function ChatEvidencePanel({
   all,
   total,
   loading,
+  use,
   onClose,
   onSelect,
 }: ChatEvidencePanelProps): JSX.Element {
@@ -124,7 +175,17 @@ export function ChatEvidencePanel({
               {citationText(citation, 'kind') !== 'policy' &&
                 citationText(citation, 'kind') !== 'review' &&
                 citationText(citation, 'quote') && (
-                  <blockquote>{citationText(citation, 'quote')}</blockquote>
+                  <>
+                    {!all && use && <ExcerptNotice use={use} />}
+                    <blockquote>
+                      <QuoteText
+                        quote={citationText(citation, 'quote')}
+                        excerpt={
+                          !all && use?.match === 'verified' ? use.excerpt : null
+                        }
+                      />
+                    </blockquote>
+                  </>
                 )}
               {(citationText(citation, 'start_line') ||
                 citationText(citation, 'end_line')) && (

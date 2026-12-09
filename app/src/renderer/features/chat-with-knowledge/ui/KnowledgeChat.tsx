@@ -63,6 +63,7 @@ import {
   useConversationStatus,
 } from '../model/useConversationStatus';
 import { ChatEvidencePanel } from './ChatEvidencePanel';
+import { validUses } from '../model/citationUses';
 import { SkeletonBar } from '@renderer/shared/ui/Skeleton';
 import { ChatSkeleton } from './ChatSkeleton';
 import composerStyles from './ChatComposer.module.scss';
@@ -273,6 +274,21 @@ function ConnectedKnowledgeChat({
     evidenceIndex >= 0
       ? selectedCitations[evidenceIndex]
       : undefined;
+  // 본문의 인용 번호로 열었으면 그 자리의 구절을 함께 넘깁니다. 번호가 다른 근거를 가리키면 무시합니다.
+  const usedAt = selectedTurn
+    ? validUses(
+        selectedTurn.content,
+        selectedTurn.citation_uses,
+        selectedCitations.length,
+      )[Number(location.use)]
+    : undefined;
+  const selectedUse =
+    location.use !== undefined &&
+    usedAt &&
+    evidenceIndex !== null &&
+    usedAt.citation === evidenceIndex + 1
+      ? usedAt
+      : undefined;
   const evidence = location.answer
     ? {
         title:
@@ -435,12 +451,18 @@ function ConnectedKnowledgeChat({
     }
   }
   /** 현재 대화의 근거 선택만 바꾸고 대화 입력이나 실행 상태는 건드리지 않습니다. */
-  function selectEvidence(turn: ChatTurn, index?: number): void {
-    rememberEvidence(`${turn.id}:${index === undefined ? 'all' : index}`);
+  function selectEvidence(turn: ChatTurn, index?: number, use?: number): void {
+    // 닫으면 누른 자리(본문 인용 번호 또는 아래 근거 칩)로 초점을 돌려줍니다.
+    rememberEvidence(
+      use === undefined
+        ? `${turn.id}:${index === undefined ? 'all' : index}`
+        : `${turn.id}:use:${use}`,
+    );
     onNavigate({
       ...chatLocationForThread(model.thread),
       answer: turn.id,
       evidence: index === undefined ? 'all' : String(index),
+      use: use === undefined ? undefined : String(use),
     });
   }
   /** 명시 대화 선택은 허용된 전환일 때만 주소에 추가합니다. */
@@ -673,8 +695,13 @@ function ConnectedKnowledgeChat({
                         );
                       textarea.current?.focus();
                     }}
-                    onEvidence={(index: number): void =>
-                      selectEvidence(turn, index)
+                    selectedUse={
+                      location.answer === turn.id && selectedUse
+                        ? Number(location.use)
+                        : undefined
+                    }
+                    onEvidence={(index: number, use?: number): void =>
+                      selectEvidence(turn, index, use)
                     }
                     onDownload={(format: ExportFormat): void => {
                       void downloadAnswer(turn, format);
@@ -921,6 +948,7 @@ function ConnectedKnowledgeChat({
           citations={evidence.citations}
           total={selectedCitations.length}
           all={location.evidence === 'all'}
+          use={selectedUse}
           loading={model.loading}
           onClose={closeEvidence}
           onSelect={(index?: number): void => {

@@ -4,6 +4,7 @@ import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import { questionClarificationSchema } from '@contracts/questionRuns.contract';
 import { isDocumentPath } from '@contracts/documents.contract';
+import { citationUseSchema } from './citationUses';
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -20,6 +21,7 @@ export const chatTurnSchema = z.object({
   content: z.string(),
   status: z.enum(['complete', 'failed']).optional(),
   citations: z.array(knowledgeValueSchema).optional(),
+  citation_uses: z.array(citationUseSchema).max(1024).optional(),
   basis: knowledgeValueSchema.optional(),
   reply_to: id.nullable().optional(),
   clarification: questionClarificationSchema.optional(),
