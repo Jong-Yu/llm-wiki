@@ -47,7 +47,7 @@ def check_excerpts(content, registry):
             occurrences.append({"evidence_id": identifier, "excerpt": None, "status": "unparsed"})
             return f"[[{identifier}]]" + UNVERIFIED_NOTE
         identifier = match.group("id").strip()
-        excerpt = match.group("excerpt").strip() if match.group("excerpt") is not None else None
+        excerpt = (match.group("excerpt") or "").strip() or None
         if identifier not in registry:
             return match.group(0)
         status = excerpt_match(excerpt, registry[identifier])

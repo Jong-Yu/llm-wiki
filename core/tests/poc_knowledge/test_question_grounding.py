@@ -290,6 +290,29 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.post(f"/question-runs/{execution['run_id']}/evidence", self.evidence_payload(execution), 404, token=other["token"])
         self.get(f"/question-runs/{execution['run_id']}/evidence/{payload['request_id']}", 404, token=other["token"])
 
+    def test_citation_uses_are_rematched_by_server_and_stored_with_answer(self):
+        execution = self.start()
+        _, served = self.evidence(execution)
+
+        def payload_with(uses, content="A는 B를 사용한다 [1]. 다른 말 [1]."):
+            payload = self.answer_payload(execution, served)
+            payload["content"] = content
+            payload["execution"]["output_sha256"] = sha256(content.encode()).hexdigest()
+            payload["citation_uses"] = uses
+            return payload
+
+        quote = served["evidence"]["citations"][0]["citation"]["quote"]
+        excerpt = " ".join(quote.split())[:12]
+        claimed = [{"citation": 1, "at": 11, "excerpt": excerpt, "match": "not_found"},
+                   {"citation": 1, "at": 21, "excerpt": "원문에 없는 구절입니다", "match": "verified"}]
+        for wrong in ([{**claimed[0], "at": 10}], [{**claimed[0], "citation": 2}], [claimed[1], claimed[0]]):
+            self.post(f"/question-runs/{execution['run_id']}/answers", payload_with(wrong), 422)
+        self.submit(execution, payload_with(claimed))
+        stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")["record"]["events"][-1]
+        # 클라이언트가 보낸 판정이 아니라 서버가 다시 대조한 결과를 저장한다.
+        self.assertEqual([use["match"] for use in stored["citation_uses"]], ["verified", "not_found"])
+        self.assertEqual(stored["excerpt_validation"], "server_text_match")
+
     def test_answer_cannot_forge_unread_id_mismatched_quote_or_duplicate_id(self):
         execution = self.start()
         _, result = self.evidence(execution, line_count=1)

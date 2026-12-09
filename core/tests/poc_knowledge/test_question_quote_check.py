@@ -93,6 +93,12 @@ class GroundedQuoteCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["execution"]["question_quote_check"], {"verified": 1, "not_found": 1})
         self.assertEqual(result["evidence_ids"], ["s1:2:2", "s1:3:3"])
         self.assertTrue((self.root / "run" / "evidence-quote-check-02.json").exists())
+        self.assertEqual(result["citation_uses"], [
+            {"citation": 1, "at": 10, "excerpt": "only when a key is configured", "match": "verified"},
+            {"citation": 2, "at": 31, "excerpt": "unsigned files are deleted", "match": "not_found"}])
+        for use in result["citation_uses"]:
+            label = f"[{use['citation']}]"
+            self.assertEqual(result["value"]["content"][use["at"]:use["at"] + len(label)], label)
 
     async def test_default_path_is_unchanged(self):
         owner = FakeOwner(self.root / "run", [evidence("s1:2:2")])
@@ -101,6 +107,7 @@ class GroundedQuoteCheckTests(unittest.IsolatedAsyncioTestCase):
         result, _ = await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(result["value"]["content"], "키가 필요합니다. [1]")
         self.assertNotIn("question_quote_check", result["execution"])
+        self.assertNotIn("citation_uses", result)
 
     async def test_option_cannot_be_combined_with_draft_check(self):
         with self.assertRaises(AIAdapterError):

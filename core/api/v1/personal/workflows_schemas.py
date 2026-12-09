@@ -186,6 +186,14 @@ class Clarification(Model):
         return value
 
 
+class CitationUse(Model):
+    """본문 인용 번호 한 곳과 AI가 옮겨 적은 구절. 대조 결과는 서버가 다시 계산한다."""
+    citation: int = Field(ge=1, le=100, strict=True)
+    at: int = Field(ge=0, le=65536, strict=True)
+    excerpt: str | None = Field(None, min_length=1, max_length=1000)
+    match: Literal["verified", "not_found", "no_excerpt", "unparsed", "no_quote"]
+
+
 class RunAnswer(RunCommand):
     run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     expected_conversation_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -194,6 +202,7 @@ class RunAnswer(RunCommand):
     execution: AnswerExecution
     evidence_ids: list[str] | None = Field(None, max_length=64)
     clarification: Clarification | None = None
+    citation_uses: list[CitationUse] | None = Field(None, max_length=1024)
 
     @model_validator(mode="after")
     def clarification_content(self):
@@ -209,4 +218,6 @@ class RunAnswer(RunCommand):
             value.pop("evidence_ids", None)
         if self.clarification is None:
             value.pop("clarification", None)
+        if self.citation_uses is None:
+            value.pop("citation_uses", None)
         return value

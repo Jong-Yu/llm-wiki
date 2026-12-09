@@ -10,6 +10,7 @@ from hashlib import sha256
 from uuid import uuid4
 from core.common.json_codec import canonical_json_hash
 from core.common.evidence_transport import INITIAL_CITATION_ENCODING, initial_citation_encoding
+from core.common.excerpt_match import excerpt_match
 from core.modules.sources import files
 from core.modules.personal.store import PersonalStore, PersonalConflictError
 from core.modules.documents.store import StorageBusyError
@@ -343,6 +344,7 @@ class QuestionRunStore(QuestionGrounding):
             resolved = self._grounded_citations(record, payload)
             citations = self._validate_citations(self._full_basis(record["data"]["basis"]), resolved,
                 allow_review=record["data"]["input_contract_version"] in GROUNDED_CONTRACTS)
+            uses = self._citation_uses(record, payload, citations)
             conversation_id = record["data"]["conversation_id"]
             conversation = self.personal._read("conversations", conversation_id)
             if canonical_json_hash(conversation) != payload["expected_conversation_revision"]:
@@ -365,6 +367,9 @@ class QuestionRunStore(QuestionGrounding):
                 "semantic_validation": "not_run", "citation_validation": "frozen_source_and_policy_references"}
             if clarification is not None:
                 event["clarification"] = deepcopy(clarification)
+            if uses is not None:
+                event["citation_uses"] = uses
+                event["excerpt_validation"] = "server_text_match"
             try:
                 # 근거를 마지막으로 검사한 뒤 답변이 기록될 때까지 원문·그래프 쓰기를 막는다.
                 with self.scope.store._write_lock():
@@ -393,6 +398,31 @@ class QuestionRunStore(QuestionGrounding):
             except (OSError, ValueError, PersonalConflictError, AccessDenied, PolicyError, StorageBusyError):
                 return {**receipt, "state": "pending_reconcile", "run_state_update": "unconfirmed"}
             return receipt
+
+    @staticmethod
+    def _citation_uses(record, payload, citations):
+        """인용 번호 위치마다 AI 구절을 서버 정본 인용문과 다시 글자 대조한다(D-178).
+
+        위치가 본문의 실제 `[n]`과 다르거나 순서가 어긋나면 답변을 거부한다. 일치는 의미 검증이 아니다.
+        """
+        supplied = payload.get("citation_uses")
+        if supplied is None:
+            return None
+        if (record["data"]["input_contract_version"] not in GROUNDED_CONTRACTS
+                or payload.get("clarification") is not None):
+            raise ValueError("Citation uses need a grounded answer")
+        content, uses, previous = payload["content"], [], -1
+        for item in supplied:
+            number, at, excerpt = item["citation"], item["at"], item.get("excerpt")
+            label = f"[{number}]"
+            if number > len(citations) or at <= previous or content[at:at + len(label)] != label:
+                raise ValueError("Citation uses must point at the answer's citation numbers")
+            previous = at
+            match = excerpt_match(excerpt, citations[number - 1])
+            if match == "no_excerpt" and item["match"] == "unparsed":
+                match = "unparsed"
+            uses.append({"citation": number, "at": at, "excerpt": excerpt, "match": match})
+        return uses
 
     @staticmethod
     def _validate_citations(basis, citations, *, allow_review=False):

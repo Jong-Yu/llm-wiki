@@ -177,6 +177,8 @@ def answer_payload(result, *, handoff, prompt):
         payload = {**value, "execution": execution}
         if handoff["contract_version"] in {"personal-question-v5", "personal-question-v6"}:
             payload["evidence_ids"] = result["evidence_ids"]
+            if "citation_uses" in result:
+                payload["citation_uses"] = result["citation_uses"]
         return payload
     except (KeyError, TypeError, ValueError) as error:
         raise AnalysisClientError("ai_invalid_result") from error
