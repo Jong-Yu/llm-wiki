@@ -257,6 +257,9 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                     extraction_options["extraction_profile"] = True
                 if images:
                     extraction_options["images"] = images
+                if getattr(underlying_adapter, "supports_cache_prefix", False):
+                    # 공통 지침·규약 앞부분만 캐시 표시한다(D-181). 수정 호출도 이 앞부분은 같다.
+                    extraction_options["cache_prefix_characters"] = assembled["cache_prefix_characters"]
                 if hasattr(underlying_adapter, "persist_session"):
                     underlying_adapter.persist_session = stage == "extract_ontology"
                 for repair_number in range(MAX_DRAFT_REPAIRS + 1):

@@ -212,7 +212,7 @@ def with_section(prompt, images):
     """안내와 첨부 순서표를 지침 부분 끝(자료 시작 앞)에 넣는다. 자료 뒤에 지시를 덧붙이지 않는다."""
     order = [{"image": index, "location": image["location"]} for index, image in enumerate(images, 1)]
     section = "\n" + GUIDANCE + "\nPAGE_IMAGES_ORDER\n" + json.dumps(order, ensure_ascii=False)
-    found = [index for index in (prompt.find("\nSOURCE_LINE_REFERENCE\n"), prompt.find("\nPUBLISHED_RULES\n"))
+    found = [index for index in (prompt.find("\nSOURCE_LINE_REFERENCE\n"), prompt.find("\nFIXED_INPUT_DATA\n"))
              if index >= 0]
     if not found:
         raise AnalysisClientError("invalid_stage_input")

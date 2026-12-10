@@ -302,6 +302,8 @@ class ClaudeAdapter(CodexAdapter):
         self._question_profile_checked = True
 
     supports_images = True
+    # 앞부분 고정 글을 따로 캐시 표시할 수 있다(D-181). 다른 제공자에는 넘기지 않는다.
+    supports_cache_prefix = True
     _image_help = ("--help",)
     _image_flag = b"--input-format"
 
@@ -309,7 +311,7 @@ class ClaudeAdapter(CodexAdapter):
         return await _execute(arguments, directory=None, environment=environment())
 
     async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None, web_search=False,
-                  question_profile=False, stream_answer=False, images=None):
+                  question_profile=False, stream_answer=False, images=None, cache_prefix_characters=None):
         if (not isinstance(prompt, str) or not isinstance(schema, dict)
                 or output_schema is not None and not isinstance(output_schema, dict)
                 or type(web_search) is not bool or web_search and (session_id is not None or self.persist_session)
@@ -317,7 +319,9 @@ class ClaudeAdapter(CodexAdapter):
                 or type(stream_answer) is not bool
                 or stream_answer and not question_profile
                 or question_profile and (session_id is not None or self.persist_session or web_search)
-                or images is not None and (session_id is not None or web_search or question_profile)):
+                or images is not None and (session_id is not None or web_search or question_profile)
+                or cache_prefix_characters is not None and (type(cache_prefix_characters) is not int
+                    or not 0 < cache_prefix_characters < len(prompt) or session_id is not None)):
             raise AIAdapterError("ai_invalid_input")
         prompt_bytes, original_schema = prompt.encode("utf-8"), canonical_json_bytes(schema)
         effective_schema = schema if output_schema is None else output_schema
@@ -326,11 +330,23 @@ class ClaudeAdapter(CodexAdapter):
             raise AIAdapterError("ai_input_limit")
         attached = read_images(images)
         stdin = prompt_bytes
-        if attached:
+        cache_prefix_skipped = False
+        if cache_prefix_characters is not None and not await self.image_input_available():
+            # stream-json 입력을 받지 못하는 CLI면 표시 없이 한 덩어리로 보낸다.
+            cache_prefix_characters, cache_prefix_skipped = None, True
+        streamed = bool(attached) or cache_prefix_characters is not None
+        if streamed:
             # 그림은 stream-json 사용자 메시지 한 개에 글과 함께 담는다(D-169). 도구 금지·격리 옵션은 그대로다.
             content = [{"type": "image", "source": {"type": "base64", "media_type": item["media_type"],
                         "data": base64.b64encode(item["raw"]).decode("ascii")}} for item in attached]
-            content.append({"type": "text", "text": prompt})
+            if cache_prefix_characters is None:
+                content.append({"type": "text", "text": prompt})
+            else:
+                # 고정 앞부분을 첫 덩어리로 떼어 캐시 표시를 붙인다(D-181). 모델이 받는 글은 그대로다.
+                # Claude Code 자체 캐시가 1시간이어서 같은 기간으로 맞춘다. 더 짧으면 API가 거부한다.
+                content.insert(0, {"type": "text", "text": prompt[:cache_prefix_characters],
+                                   "cache_control": {"type": "ephemeral", "ttl": "1h"}})
+                content.append({"type": "text", "text": prompt[cache_prefix_characters:]})
             stdin = json.dumps({"type": "user", "message": {"role": "user", "content": content}},
                                ensure_ascii=False).encode("utf-8") + b"\n"
             if len(stdin) > _MAX_STDIN_BYTES:
@@ -338,7 +354,7 @@ class ClaudeAdapter(CodexAdapter):
         env = environment()
         await self.preflight()
         executable, version = self._capabilities
-        arguments = [*executable, "--print", *(("--input-format", "stream-json") if attached else ()),
+        arguments = [*executable, "--print", *(("--input-format", "stream-json") if streamed else ()),
             "--output-format", "stream-json", "--verbose", *_ISOLATION,
             "--tools", "WebSearch" if web_search else "", "--disable-slash-commands", "--no-chrome",
             "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disallowedTools", "mcp__*",
@@ -390,8 +406,14 @@ class ClaudeAdapter(CodexAdapter):
             metadata["answer_stream"] = {"transport": "stream-json", "partial_messages": True}
         if attached:
             metadata["input_images"] = [{key: item[key] for key in ("media_type", "sha256", "bytes")} for item in attached]
+        if streamed:
             metadata["prompt_transport"] = "stream-json"
             metadata["stdin_sha256"] = sha256(stdin).hexdigest()
+        if cache_prefix_characters is not None:
+            metadata["cache_prefix"] = {"characters": cache_prefix_characters, "ttl": "1h",
+                "utf8_bytes": len(prompt[:cache_prefix_characters].encode("utf-8"))}
+        elif cache_prefix_skipped:
+            metadata["cache_prefix"] = {"skipped": "stream_json_input_unavailable"}
         events, started = _Events(web_search=web_search, stream_answer=stream_answer), time.monotonic()
         callback = on_event if on_event is not None else self.on_event
         try:

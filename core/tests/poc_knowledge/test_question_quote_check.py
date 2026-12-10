@@ -124,6 +124,23 @@ class GroundedQuoteCheckTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("support", call["schema"]["required"])
             self.assertIn("support_gaps", call["prompt"])
 
+    async def test_cache_layout_keeps_the_front_identical_and_moves_reads_and_counter_back(self):
+        from core.client.question_grounding import CACHE_BOUNDARY
+        owner = FakeOwner(self.root / "run", [evidence("s1:2:2")])
+        adapter = FakeAdapter([step("read", material_id="d1", start_line=2, line_count=1),
+            step("answer", content="키가 필요합니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])])
+        result, _ = await run_grounded_model(owner, adapter, self.handoff, cache_layout=True)
+        self.assertEqual(result["value"]["content"], "키가 필요합니다. [1]")
+        first, second = (call["prompt"] for call in adapter.calls)
+        front = first[:first.index(CACHE_BOUNDARY)]
+        self.assertEqual(second[:second.index(CACHE_BOUNDARY)], front)
+        self.assertNotIn("further evidence queries", front)
+        self.assertNotIn("evidence_reads", front)
+        self.assertIn("s1:2:2", second[second.index(CACHE_BOUNDARY):])
+        self.assertEqual(adapter.calls[0]["options"]["cache_prefix_characters"], len(front))
+        with self.assertRaises(AIAdapterError):
+            grounding_prompt(self.handoff, [], select_tools=True, cache_layout=True)
+
     async def test_support_report_is_off_by_default_and_not_with_draft_check(self):
         owner = FakeOwner(self.root / "run", [evidence("s1:2:2")])
         adapter = FakeAdapter([step("read", material_id="d1", start_line=2, line_count=1),

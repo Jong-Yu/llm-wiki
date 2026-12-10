@@ -174,11 +174,13 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
     task = STAGE_INSTRUCTIONS[stage]
     if stage == "extract_ontology":
         task += "\n" + DIAGNOSTIC_GUIDANCE + "\n" + SOURCE_LINE_REFERENCE_GUIDANCE
-    instructions = (COMMON_INSTRUCTIONS +
-        f"작업 단계: {stage}\n대상 문서: {json.dumps(target_document, ensure_ascii=False)}\n{task}\n"
-    )
+    # 문서마다 같은 공통 지침·단계 지침·발행 규약을 맨 앞에 두고 캐시 표시를 붙일 수 있게 한다(D-181).
+    # 대상 문서와 그 문서에만 해당하는 안내·자료는 그 뒤에 둔다.
+    common = COMMON_INSTRUCTIONS + f"작업 단계: {stage}\n{task}\n"
     if rules_audit is not None:
-        instructions += SELECTION_GUIDANCE
+        common += SELECTION_GUIDANCE
+    common += "\nPUBLISHED_RULES\n" + canonical_json_bytes(trusted).decode("utf-8") + "\n"
+    instructions = f"대상 문서: {json.dumps(target_document, ensure_ascii=False)}\n"
     reporting = None
     if view_audit is not None:
         reporting = {"policy": views.reporting_configuration(input_view),
@@ -187,8 +189,9 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
                          + canonical_json_bytes(reporting).decode("utf-8") + "\n")
     # JSON 문자열 안에 자료를 넣어 원문에 구분자/명령처럼 보이는 글이 있어도
     # 자료와 조립 메타데이터를 구분해 전달한다. 실제 의미 이해를 증명하는 장치는 아니다.
-    fixed_sections = ("\nPUBLISHED_RULES\n" + canonical_json_bytes(trusted).decode("utf-8")
-                      + "\nFIXED_INPUT_DATA\n" + canonical_json_bytes({"manifest": view_manifest, "components": view_data}).decode("utf-8"))
+    fixed_sections = ("\nFIXED_INPUT_DATA\n"
+                      + canonical_json_bytes({"manifest": view_manifest, "components": view_data}).decode("utf-8"))
+    instructions = common + instructions
     prompt = instructions + fixed_sections
     if len(prompt.encode("utf-8")) > MAX_INPUT_BYTES:
         raise AnalysisClientError("analysis_prompt_limit")
@@ -213,7 +216,8 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
         "schema_sha256": sha256(canonical_json_bytes(schema)).hexdigest(), "schema_origin": origin,
         "published_schema_sha256": (sha256(components["rules/submission.schema.json"].encode()).hexdigest()
                                      if stage == "extract_ontology" else None),
-        "observation": "client_assembled_input", "model_execution_certified": False}
+        "observation": "client_assembled_input", "model_execution_certified": False,
+        "cache_prefix_characters": len(common)}
     if stage == "extract_ontology":
         assembly["diagnostic_guidance"] = diagnostic_guidance_configuration()
         assembly["source_line_reference"] = line_reference
@@ -232,4 +236,4 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
                          "full_data_utf8_bytes": len(full_data), "supplied_data_utf8_bytes": len(supplied_data),
                          "token_estimate": None, "actual_token_usage": None}
     return {"prompt": prompt, "schema": schema, "cli_schema": cli_schema,
-            "manifest": manifest, "assembly": assembly}
+            "manifest": manifest, "assembly": assembly, "cache_prefix_characters": len(common)}

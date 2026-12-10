@@ -46,7 +46,7 @@ class SourceLineReferenceTests(unittest.TestCase):
 
     def reference(self):
         prompt = self.assemble()['prompt']
-        return json.loads(prompt.split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nPUBLISHED_RULES\n', 1)[0])
+        return json.loads(prompt.split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nFIXED_INPUT_DATA\n', 1)[0])
 
     def check_quote(self, quote, start, end, diagnostic_start, diagnostic_end):
         anchor = {'kind': 'source_anchor', 'document': 'target.md',
@@ -65,7 +65,7 @@ class SourceLineReferenceTests(unittest.TestCase):
     def test_exact_reconstruction_source_only_and_original_bundle_unchanged(self):
         before = deepcopy(self.captured)
         result = self.assemble()
-        view = json.loads(result['prompt'].split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nPUBLISHED_RULES\n', 1)[0])
+        view = json.loads(result['prompt'].split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nFIXED_INPUT_DATA\n', 1)[0])
         self.assertEqual(view['document'], 'target.md')
         self.assertEqual([row['number'] for row in view['lines']], [1, 2, 3, 4])
         self.assertEqual([row['text'] for row in view['lines']], ['---\r\n', '한국어 😀\n', '\n', '마지막 줄'])
@@ -126,10 +126,18 @@ class SourceLineReferenceTests(unittest.TestCase):
         self.assertEqual(view['body_start_line'], 1)
         self.assertNotIn('source_anchor_body_start_line', view)
 
+    def test_cache_prefix_holds_only_common_instructions_and_published_rules(self):
+        result = self.assemble()
+        front = result['prompt'][:result['cache_prefix_characters']]
+        self.assertEqual(result['assembly']['cache_prefix_characters'], len(front))
+        self.assertTrue(front.endswith('\n') and '\nPUBLISHED_RULES\n' in front)
+        for document_specific in ('target.md', '\nSOURCE_LINE_REFERENCE\n', '\nFIXED_INPUT_DATA\n'):
+            self.assertNotIn(document_specific, front)
+
     def test_whole_reference_is_omitted_when_only_base_prompt_fits(self):
         included = self.assemble()
         start = included['prompt'].index('\nSOURCE_LINE_REFERENCE\n')
-        end = included['prompt'].index('\nPUBLISHED_RULES\n')
+        end = included['prompt'].index('\nFIXED_INPUT_DATA\n')
         base = included['prompt'][:start] + included['prompt'][end:]
         with patch.object(assembly, 'MAX_INPUT_BYTES', len(base.encode())):
             omitted = self.assemble()

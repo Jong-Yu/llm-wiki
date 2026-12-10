@@ -225,7 +225,7 @@ class _QuestionExecution:
                 next_heartbeat = asyncio.get_running_loop().time() + self.heartbeat_seconds
 
     async def guarded_model(self, adapter, prompt, schema, *, directory=None, session_id=None, allow_preview=True,
-                            stream_answer=False, output_schema=None):
+                            stream_answer=False, output_schema=None, cache_prefix_characters=None):
         """취소/원격 취소/사용권 실패가 먼저 오면 어댑터가 자기 자식만 종료할 때까지 기다린다."""
         # 일반 v5/v6의 답변 단계만 별도 파서로 부분 표시한다. 초안/조회/원시 ID는 내보내지 않는다.
         # 공개 작업 설명과 기존 v1~v4 미리보기 계약은 그대로 둔다.
@@ -238,6 +238,8 @@ class _QuestionExecution:
         if output_schema is not None and ("output_schema" in parameters or any(
                 parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())):
             options["output_schema"] = output_schema
+        if cache_prefix_characters is not None and getattr(adapter, "supports_cache_prefix", False):
+            options["cache_prefix_characters"] = cache_prefix_characters
         state = self.state if isinstance(self.state, dict) else {}
         data = state.get("record", {}).get("data", {})
         contract = data.get("input_contract_version")
@@ -291,7 +293,8 @@ class _QuestionExecution:
                 return await run_grounded_model(self, adapter, handoff, select_tools=True)
             # 인용 구절 글자 대조(D-177)와 근거 상태 자기 보고(D-180)는 실제 평가를 마친 Claude에만 적용한다.
             claude = self.provider == "claude"
-            return await run_grounded_model(self, adapter, handoff, check_quotes=claude, report_support=claude)
+            return await run_grounded_model(self, adapter, handoff, check_quotes=claude, report_support=claude,
+                                            cache_layout=claude)
         schema = question_answer_schema(handoff)
         sessions = self.sessions
         context = handoff.get("conversation_context")
