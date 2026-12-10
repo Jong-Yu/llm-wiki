@@ -370,6 +370,14 @@ class QuestionRunStore(QuestionGrounding):
             if uses is not None:
                 event["citation_uses"] = uses
                 event["excerpt_validation"] = "server_text_match"
+            support = payload.get("support")
+            if support is not None:
+                # AI 자기 보고를 그대로 보관한다(D-180). 근거·권한 검증을 대신하지 않는다.
+                if (record["data"]["input_contract_version"] not in GROUNDED_CONTRACTS
+                        or payload.get("clarification") is not None):
+                    raise ValueError("Answer support needs a grounded answer")
+                event["support"] = {"level": support["level"], "gaps": list(support.get("gaps") or []),
+                                    "origin": "model_self_report"}
             try:
                 # 근거를 마지막으로 검사한 뒤 답변이 기록될 때까지 원문·그래프 쓰기를 막는다.
                 with self.scope.store._write_lock():

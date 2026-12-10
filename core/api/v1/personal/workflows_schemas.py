@@ -5,7 +5,7 @@ revision은 '읽었던 내용이 아직 같은가'를 확인하는 지문이다.
 """
 
 from typing import Annotated, Literal
-from pydantic import Field, model_validator, model_serializer
+from pydantic import Field, field_validator, model_validator, model_serializer
 from core.api.schemas import Model
 from core.modules.personal.web_evidence import public_web_url, web_retrieved_at
 from core.modules.personal.question_interaction import validate_clarification
@@ -194,6 +194,19 @@ class CitationUse(Model):
     match: Literal["verified", "not_found", "no_excerpt", "unparsed", "no_quote"]
 
 
+class AnswerSupport(Model):
+    """AI가 스스로 밝힌 근거 충분 정도(D-180). 의미 검증이 아니다."""
+    level: Literal["full", "partial", "none"]
+    gaps: list[str] = Field(default_factory=list, max_length=5)
+
+    @field_validator("gaps")
+    @classmethod
+    def gap_text(cls, value):
+        if any(not item.strip() or len(item) > 300 for item in value):
+            raise ValueError("Support gaps must be 1-300 characters")
+        return value
+
+
 class RunAnswer(RunCommand):
     run_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     expected_conversation_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
@@ -203,6 +216,7 @@ class RunAnswer(RunCommand):
     evidence_ids: list[str] | None = Field(None, max_length=64)
     clarification: Clarification | None = None
     citation_uses: list[CitationUse] | None = Field(None, max_length=1024)
+    support: AnswerSupport | None = None
 
     @model_validator(mode="after")
     def clarification_content(self):
@@ -220,4 +234,6 @@ class RunAnswer(RunCommand):
             value.pop("clarification", None)
         if self.citation_uses is None:
             value.pop("citation_uses", None)
+        if self.support is None:
+            value.pop("support", None)
         return value

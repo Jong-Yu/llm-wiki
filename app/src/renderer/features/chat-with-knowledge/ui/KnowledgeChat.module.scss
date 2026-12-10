@@ -1044,3 +1044,12 @@ article.assistant > .answer {
 .templateInstructions {
   white-space: pre-wrap;
 }
+
+// AI가 밝힌 근거 부족 안내(D-180): 제목 한 줄과 빠진 부분 목록
+.supportTitle {
+  margin: 0;
+}
+.supportGaps {
+  margin: var(--wiki-space-4) 0 0;
+  padding-left: var(--wiki-space-16);
+}

@@ -8,6 +8,7 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-180 | `knowledge` | [Claude 답변이 근거 충분 정도를 밝히고 앱이 부족한 부분을 알리기](domains/knowledge/DECISIONS.md#d-180--claude-답변이-근거-충분-정도를-밝히고-앱이-부족한-부분을-알리기-2026-12-10) |
 | D-179 | `knowledge` | [Claude 질문 답변의 추론 강도를 low로 요청하기](domains/knowledge/DECISIONS.md#d-179--claude-질문-답변의-추론-강도를-low로-요청하기-2026-12-10) |
 | D-178 | `knowledge` | [인용 번호마다 구절을 답변과 함께 저장하고 근거 패널에서 칠하기](domains/knowledge/DECISIONS.md#d-178--인용-번호마다-구절을-답변과-함께-저장하고-근거-패널에서-칠하기-2026-12-10) |
 | D-177 | `knowledge` | [채팅 인용마다 원문 구절을 받아 글자로 대조하기](domains/knowledge/DECISIONS.md#d-177--채팅-인용마다-원문-구절을-받아-글자로-대조하기-2026-12-09) |

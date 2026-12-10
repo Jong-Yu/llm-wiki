@@ -109,6 +109,32 @@ class GroundedQuoteCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("question_quote_check", result["execution"])
         self.assertNotIn("citation_uses", result)
 
+    async def test_support_report_is_returned_only_for_the_final_answer(self):
+        owner = FakeOwner(self.root / "run", [evidence("s1:2:2")])
+        adapter = FakeAdapter([
+            {**step("read", material_id="d1", start_line=2, line_count=1), "support": None, "support_gaps": []},
+            {**step("answer", content="키가 필요합니다. [[s1:2:2]] 이메일 알림은 자료에 없습니다.",
+                    evidence_ids=["s1:2:2"]), "support": "partial", "support_gaps": [" 이메일 알림 여부 ", " "]}])
+        result, _ = await run_grounded_model(owner, adapter, self.handoff, report_support=True)
+        self.assertEqual(result["support"], {"level": "partial", "gaps": ["이메일 알림 여부"]})
+        self.assertEqual(result["execution"]["question_support"],
+                         {"level": "partial", "gaps": 1, "origin": "model_self_report"})
+        self.assertNotIn("support", result["value"])
+        for call in adapter.calls:
+            self.assertIn("support", call["schema"]["required"])
+            self.assertIn("support_gaps", call["prompt"])
+
+    async def test_support_report_is_off_by_default_and_not_with_draft_check(self):
+        owner = FakeOwner(self.root / "run", [evidence("s1:2:2")])
+        adapter = FakeAdapter([step("read", material_id="d1", start_line=2, line_count=1),
+            step("answer", content="키가 필요합니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])])
+        result, _ = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertNotIn("support", result)
+        self.assertNotIn("support", adapter.calls[0]["schema"]["properties"])
+        with self.assertRaises(AIAdapterError):
+            await run_grounded_model(FakeOwner(self.root / "other"), FakeAdapter([]), self.handoff,
+                                     report_support=True, check_draft=True)
+
     async def test_option_cannot_be_combined_with_draft_check(self):
         with self.assertRaises(AIAdapterError):
             await run_grounded_model(FakeOwner(self.root / "run"), FakeAdapter([]), self.handoff,

@@ -289,8 +289,9 @@ class _QuestionExecution:
             from .question_grounding import run_grounded_model
             if self.provider == "codex":
                 return await run_grounded_model(self, adapter, handoff, select_tools=True)
-            # 인용 구절 글자 대조는 실제 평가를 마친 Claude에만 적용한다(D-177).
-            return await run_grounded_model(self, adapter, handoff, check_quotes=self.provider == "claude")
+            # 인용 구절 글자 대조(D-177)와 근거 상태 자기 보고(D-180)는 실제 평가를 마친 Claude에만 적용한다.
+            claude = self.provider == "claude"
+            return await run_grounded_model(self, adapter, handoff, check_quotes=claude, report_support=claude)
         schema = question_answer_schema(handoff)
         sessions = self.sessions
         context = handoff.get("conversation_context")

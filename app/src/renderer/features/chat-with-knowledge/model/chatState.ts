@@ -22,6 +22,13 @@ export const chatTurnSchema = z.object({
   status: z.enum(['complete', 'failed']).optional(),
   citations: z.array(knowledgeValueSchema).optional(),
   citation_uses: z.array(citationUseSchema).max(1024).optional(),
+  /** AI가 스스로 밝힌 근거 충분 정도(D-180). 의미 검증이 아니며 없으면 표시하지 않습니다. */
+  support: z
+    .object({
+      level: z.enum(['full', 'partial', 'none']),
+      gaps: z.array(z.string().min(1).max(300)).max(5),
+    })
+    .optional(),
   basis: knowledgeValueSchema.optional(),
   reply_to: id.nullable().optional(),
   clarification: questionClarificationSchema.optional(),

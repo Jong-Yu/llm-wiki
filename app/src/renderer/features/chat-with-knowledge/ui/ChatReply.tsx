@@ -26,6 +26,29 @@ import { TemplateAnswerFile } from './TemplateAnswerFile';
 import { splitTemplateResult } from '../model/templateSnapshot';
 import type { TemplateSnapshot } from '../model/templateSnapshot';
 import type { TemplateSession } from '@contracts/templates.contract';
+type SupportNoticeProps = {
+  support: NonNullable<ChatTurn['support']>;
+};
+/** AI가 자료에서 답을 찾지 못했다고 밝힌 부분을 답변 바로 아래에 알립니다(D-180). */
+function SupportNotice({ support }: SupportNoticeProps): JSX.Element {
+  const none = support.level === 'none';
+  return (
+    <StatusNotice variant="box" tone={none ? 'warning' : 'info'}>
+      <p className={styles.supportTitle}>
+        {none
+          ? '자료에서 이 질문의 답을 찾지 못했어요.'
+          : '질문의 일부는 자료에서 확인되지 않았어요.'}
+      </p>
+      {support.gaps.length > 0 && (
+        <ul className={styles.supportGaps}>
+          {support.gaps.map((gap: string, index: number): JSX.Element => (
+            <li key={index}>{gap}</li>
+          ))}
+        </ul>
+      )}
+    </StatusNotice>
+  );
+}
 type ChatReplyProps = {
   turn: ChatTurn;
   citations: KnowledgeValue[];
@@ -148,6 +171,9 @@ export function ChatReply({
           onEvidence(uses[use].citation - 1, use)
         }
       />
+      {turn.support && turn.support.level !== 'full' && (
+        <SupportNotice support={turn.support} />
+      )}
       {turn.status === 'failed' && (
         <StatusNotice variant="box" tone="warning">
           이 답변은 실패 상태로 저장되었어요.

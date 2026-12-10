@@ -38,6 +38,27 @@ STEP_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "required": ["action", "query", "material_id", "start_line", "line_count", "offset", "limit", "start_character", "character_count", "content", "evidence_ids"]}
 
 
+# 답변이 근거로 얼마나 뒷받침되는지 모델이 직접 밝히는 칸(D-180). 의미 검증이 아니라 자기 보고다.
+SUPPORT_LEVELS = ("full", "partial", "none")
+MAX_SUPPORT_GAPS = 5
+SUPPORT_GUIDE = (
+    "For action=answer also set support: full when the served evidence supports every part of the answer, "
+    "partial when some requested part is missing from or only indirectly covered by the evidence, none when the "
+    "evidence does not answer the question at all. It is fine to say the materials do not contain the answer; "
+    "never fill a gap with outside knowledge or a guess. In support_gaps list each requested part the evidence "
+    "does not answer, as short phrases in the question's language (empty when support is full). "
+    "For other actions support is null and support_gaps is empty. "
+)
+
+
+def _support_schema(schema):
+    schema["properties"]["support"] = {"type": ["string", "null"], "enum": [*SUPPORT_LEVELS, None]}
+    schema["properties"]["support_gaps"] = {"type": "array", "maxItems": MAX_SUPPORT_GAPS,
+                                            "items": {"type": "string", "minLength": 1, "maxLength": 300}}
+    schema["required"] = [*schema["required"], "support", "support_gaps"]
+    return schema
+
+
 def _automatic_completion_query(catalog, query, response, reads_used, raw_step):
     """명시한 짧은 문서 전문의 남은 한 페이지만 다음 모델 호출 전에 읽는다."""
     if not (isinstance(catalog, dict) and isinstance(query, dict) and isinstance(response, dict)
@@ -234,12 +255,13 @@ def _tool_selection_instruction(handoff, reads, answer_format, *, precise_search
 
 def grounding_prompt(handoff, reads, draft=None, *, check_draft=False, coverage=None, select_tools=False,
                      precise_search=False, versions=None, version_disclosure=True, source_budget=None,
-                     check_quotes=False):
+                     check_quotes=False, report_support=False):
     """원문 전체 대신 실제 읽은 항목만 누적하고 부족한 근거의 추가 읽기를 허용한다."""
     if (type(select_tools) is not bool or type(precise_search) is not bool
             or precise_search and not select_tools
             or select_tools and (check_draft or coverage is not None or draft is not None)
-            or type(check_quotes) is not bool or check_quotes and (check_draft or coverage is not None)):
+            or type(check_quotes) is not bool or check_quotes and (check_draft or coverage is not None)
+            or type(report_support) is not bool or report_support and (check_draft or coverage is not None)):
         raise AIAdapterError("ai_invalid_result")
     available = 0 if source_budget is not None else evidence_read_limit(handoff) - len(reads)
     answer_format = (
@@ -250,6 +272,7 @@ def grounding_prompt(handoff, reads, draft=None, *, check_draft=False, coverage=
         "every inline ID must be declared; repeat the same marker when reusing the same evidence. "
         "For other actions content is null and evidence_ids is empty. "
         + (quote_check.PROMPT_GUIDE if check_quotes else "")
+        + (SUPPORT_GUIDE if report_support else "")
     ) if coverage is None else (
         "On the first step, set parts to the distinct requests made by the user, in question order "
         "(1..8 short labels). Keep related conditions with their request; do not invent background tasks. "
@@ -415,7 +438,8 @@ def _draft_max_characters(handoff, reads, registry):
 
 
 async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cover_question=False, batch_queries=False,
-                             select_tools=False, precise_search=False, compact_versions=False, check_quotes=False):
+                             select_tools=False, precise_search=False, compact_versions=False, check_quotes=False,
+                             report_support=False):
     """모든 조회·모델 호출을 기록하고 같은 요청/출력을 몰래 다시 실행하지 않는다."""
     try:
         interaction.validate_input(handoff)
@@ -428,11 +452,13 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
             or select_tools and (check_draft or cover_question or batch_queries)
             or compact_versions and (check_draft or cover_question or batch_queries)
             or type(check_quotes) is not bool
-            or check_quotes and (check_draft or cover_question or batch_queries or compact_versions)):
+            or check_quotes and (check_draft or cover_question or batch_queries or compact_versions)
+            or type(report_support) is not bool
+            or report_support and (check_draft or cover_question or batch_queries or compact_versions)):
         raise AIAdapterError("ai_invalid_result")
     if handoff.get("template_ref") is not None:
-        # 등록 양식은 출력 예산이 따로 있어 구절 대조를 붙이지 않는다.
-        check_quotes = False
+        # 등록 양식은 출력 예산이 따로 있어 구절 대조·근거 상태를 붙이지 않는다.
+        check_quotes = report_support = False
     if interaction.enabled(handoff) and (cover_question or batch_queries):
         # 두 개발용 출력 계약은 확인 질문의 content/미사용 필드 계약과 호환되지 않는다.
         raise AIAdapterError("ai_invalid_input")
@@ -495,7 +521,7 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
         prompt = grounding_prompt(prompt_handoff, reads, draft, check_draft=check_draft, coverage=coverage,
                                   select_tools=select_tools, precise_search=precise_search, versions=versions,
                                   version_disclosure=not final_model_step and len(reads) < max_reads,
-                                  check_quotes=check_quotes)
+                                  check_quotes=check_quotes, report_support=report_support)
         if batching is not None:
             prompt = batching.batch_grounding_prompt(prompt, MAX_CONTEXT_BYTES)
         # 실험용 초안 검사/coverage/batch/판본 공개 계약은 그대로 둔다.
@@ -505,7 +531,7 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
         if source_budget is not None:
             prompt = grounding_prompt(prompt_handoff, reads, select_tools=select_tools,
                                       precise_search=precise_search, source_budget=source_budget,
-                                      check_quotes=check_quotes)
+                                      check_quotes=check_quotes, report_support=report_support)
         allow_not_checked = not has_materials or len(reads) == max_reads
         schema = coverage.schema(STEP_SCHEMA, allow_not_checked=allow_not_checked) if coverage is not None else deepcopy(STEP_SCHEMA)
         if batching is not None:
@@ -518,6 +544,8 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
             schema["properties"]["action"]["enum"] = ["answer"]
         elif versions is not None and versions.can_disclose:
             schema["properties"]["action"]["enum"].append("revisions")
+        if report_support:
+            schema = _support_schema(schema)
         schema = interaction.step_schema(schema, handoff)
         directory = owner.directory / f"evidence-step-{step_index:02d}"
         if source_budget is not None:
@@ -549,6 +577,12 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                 if next(Draft202012Validator(schema).iter_errors(step), None) is not None:
                     raise AIAdapterError("ai_invalid_result")
             planned = [step]
+        support = None
+        if report_support:
+            # 자기 보고 칸은 다른 동작 검사에 섞이지 않게 먼저 떼어 낸다. 답이 아닌 단계의 값은 무시한다.
+            level, gaps = step.pop("support", None), step.pop("support_gaps", [])
+            if step["action"] == "answer":
+                support = {"level": level, "gaps": [gap.strip() for gap in gaps if gap.strip()][:MAX_SUPPORT_GAPS]}
         invocations.append({key: execution.get(key) for key in (
             "provider", "cli_version", "requested_model", "reported_model", "prompt_sha256", "output_sha256", "token_usage")})
         report = execution.get("token_usage")
@@ -633,6 +667,10 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
             if uses is not None:
                 # 서버가 같은 기준으로 다시 대조해 인용 번호마다 저장한다(D-178).
                 answer["citation_uses"] = uses
+            if support is not None and support["level"] is not None and clarification is None:
+                answer["support"] = support
+                metadata["question_support"] = {"level": support["level"], "gaps": len(support["gaps"]),
+                                                "origin": "model_self_report"}
             return answer, prompt
         if step["content"] is not None or step["evidence_ids"]:
             raise AIAdapterError("ai_invalid_result")
