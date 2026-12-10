@@ -418,9 +418,24 @@ class QuestionCliProfileTests(unittest.IsolatedAsyncioTestCase):
             profile = result["execution"]["question_profile"]
             self.assertEqual(profile, {"version": VERSION, "instructions_file": FILENAME,
                 "instructions_sha256": sha256(INSTRUCTIONS.encode()).hexdigest(),
-                "instructions_argument": "--append-system-prompt", "feature_support_checked": True})
+                "instructions_argument": "--append-system-prompt", "feature_support_checked": True, "effort": None})
+            self.assertNotIn("--effort", arguments)
             self.assertEqual(result["execution"]["prompt_sha256"], sha256(b"frozen").hexdigest())
             self.assertEqual(json.loads((directory / "execution.json").read_bytes())["question_profile"], profile)
+
+    async def test_claude_profile_requests_low_effort_only_for_question_answers(self):
+        calls = []
+        help_output = b"--append-system-prompt <prompt> --effort <level>"
+        with TemporaryDirectory() as root, patch("core.client.ai.claude._execute",
+                mock_claude_execute(calls, help_output=help_output)):
+            adapter = claude()
+            result = await adapter.run(prompt="frozen", schema=SCHEMA, directory=Path(root).resolve() / "question",
+                                       question_profile=True)
+            arguments = calls[1][0]
+            self.assertEqual(arguments[arguments.index("--effort") + 1], "low")
+            self.assertEqual(result["execution"]["question_profile"]["effort"], "low")
+            await adapter.run(prompt="frozen", schema=SCHEMA, directory=Path(root).resolve() / "plain")
+            self.assertNotIn("--effort", calls[-1][0])
 
     async def test_claude_profile_requires_boolean_and_refuses_sessions_and_web_before_execution(self):
         calls = []

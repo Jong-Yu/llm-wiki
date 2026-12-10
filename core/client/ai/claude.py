@@ -298,6 +298,7 @@ class ClaudeAdapter(CodexAdapter):
             raise AIAdapterError("ai_cli_incompatible") from error
         if code != 0 or not supported:
             raise AIAdapterError("ai_cli_incompatible")
+        self._question_effort_supported = "--effort" in output.decode("utf-8").split()
         self._question_profile_checked = True
 
     supports_images = True
@@ -397,6 +398,12 @@ class ClaudeAdapter(CodexAdapter):
             if question_profile:
                 await self._check_question_profile(executable, env)
                 metadata["question_profile"]["feature_support_checked"] = True
+                # 질문 답변에만 추론 강도를 요청한다(D-179). 추출·대조 등 다른 호출은 바꾸지 않는다.
+                from .question_profile import CLAUDE_EFFORT
+                effort = CLAUDE_EFFORT if getattr(self, "_question_effort_supported", False) else None
+                if effort is not None:
+                    arguments.extend(["--effort", effort])
+                metadata["question_profile"]["effort"] = effort
             if stream_answer and not getattr(self, "_answer_stream_checked", False):
                 code, help_output, _ = await _execute([*executable, "--help"], directory=None, environment=env)
                 if code != 0 or b"--include-partial-messages" not in help_output:

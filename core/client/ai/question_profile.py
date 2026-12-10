@@ -31,6 +31,10 @@ SETTINGS = (
     "include_environment_context_time",
 )
 
+# Claude 질문 답변의 추론 강도(D-179). 이미 고정된 근거를 정리하는 일이라 low에서 품질은 같고
+# 토큰·시간이 약 1/3 줄었다. CLI가 --effort를 모르면 요청하지 않고 기록에 남긴다.
+CLAUDE_EFFORT = "low"
+
 # Large registered-template responses share output capacity with reasoning.
 # This explicit request is observable; it does not assert a provider default
 # change, a larger token allowance, or that the provider honored the request.
