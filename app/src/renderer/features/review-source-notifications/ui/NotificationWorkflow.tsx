@@ -376,6 +376,32 @@ function NotificationWorkflowContent({
     isDocumentPath(targetDocument) &&
     !!inspection?.ready &&
     ((reviewing && supported) || (resumable && !missingContent));
+  // 단추가 왜 눌리지 않는지 항상 보이는 줄에 밝힙니다. 이전에는 화면 아래에 가려 이유 없이 막힌 것처럼 보였습니다.
+  const readinessBlocker =
+    model.readinessError ??
+    (inspection && !inspection.ready ? inspection.blockers.join(' ') : null);
+  const continueBlocker =
+    canContinue ||
+    phase ||
+    submitted ||
+    resuming ||
+    !detail ||
+    error ||
+    changed ||
+    mixedDrafts ||
+    !((reviewing && supported) || (resumable && !missingContent))
+      ? null
+      : !scope.canPrepare
+        ? '문서 쓰기 권한이 없어 등록을 이어갈 수 없습니다.'
+        : readinessBlocker
+          ? readinessBlocker
+          : !inspection
+            ? 'AI 실행 준비를 확인하고 있습니다. 잠시 뒤에도 그대로면 오른쪽 위 새로고침을 눌러 주세요.'
+            : !draft.ready
+              ? '이 기기의 초안을 확인하고 있습니다. 잠시 뒤에도 그대로면 오른쪽 위 새로고침을 눌러 주세요.'
+              : (reviewing || resumable) && !isDocumentPath(targetDocument)
+                ? '아래에 문서 저장 이름(.md)을 입력해 주세요.'
+                : null;
   const status =
     inputError ??
     error ??
@@ -580,10 +606,7 @@ function NotificationWorkflowContent({
   const savedDraft =
     draft.status === '수정한 내용은 이 기기에 자동 저장됩니다.' ||
     draft.status === '이 기기에 초안 저장됨';
-  const footer =
-    !!model.readinessError ||
-    (!!inspection && !inspection.ready) ||
-    (!workflow?.target_document && !verifiedTarget && reviewing);
+  const footer = !workflow?.target_document && !verifiedTarget && reviewing;
   const originalPane = (
     <section
       className="flex h-full min-h-0 min-w-0 flex-col bg-muted/50"
@@ -1065,6 +1088,22 @@ function NotificationWorkflowContent({
               : (error ?? '원본과 보관한 내용을 불러오고 있습니다.')}
           </span>
         </div>
+        {continueBlocker && (
+          <p
+            role="alert"
+            className="flex min-h-10 shrink-0 items-center gap-2 border-b bg-destructive-soft px-4 py-2 text-sm"
+          >
+            <TriangleAlertIcon className="size-4 shrink-0 text-destructive" />
+            <span className="min-w-0">
+              ‘이 내용으로 등록 계속’을 아직 누를 수 없습니다. {continueBlocker}{' '}
+              {readinessBlocker && (
+                <Link className="underline" to="/settings">
+                  AI 연결 설정
+                </Link>
+              )}
+            </span>
+          </p>
+        )}
         <ResizablePanelGroup
           key={narrow ? 'vertical' : 'horizontal'}
           orientation={narrow ? 'vertical' : 'horizontal'}
@@ -1080,14 +1119,6 @@ function NotificationWorkflowContent({
         </ResizablePanelGroup>
         {footer && (
           <div className="flex shrink-0 flex-wrap items-center gap-3 border-t px-4 py-3 text-sm">
-            {(model.readinessError || (inspection && !inspection.ready)) && (
-              <p role="alert" className="text-destructive">
-                {model.readinessError ?? inspection?.blockers.join(' ')}{' '}
-                <Link className="underline" to="/settings">
-                  AI 연결 설정
-                </Link>
-              </p>
-            )}
             {!workflow?.target_document && !verifiedTarget && reviewing && (
               <label className="flex items-center gap-2">
                 문서 저장 이름
