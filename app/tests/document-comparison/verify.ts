@@ -112,6 +112,12 @@ async function click(label: string): Promise<void> {
     'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
   );
 }
+/** 버전 보기의 되돌리기(‘버전 N로 되돌리기’)를 누릅니다. */
+async function clickRestore(): Promise<void> {
+  await until(
+    `(() => { const b = document.querySelector('button[data-version-restore]'); if (!b || b.disabled || !b.getBoundingClientRect().width) return false; b.click(); return true; })()`,
+  );
+}
 /** 접혀 있는 편집 화면의 문서 정보(제목·태그·설명) 입력란을 펼칩니다. */
 async function openMetadata(): Promise<void> {
   await until(
@@ -456,7 +462,7 @@ async function verifyOverlappingHistoryReads(): Promise<void> {
     );
     await click('본문 편집');
     await input('textarea[name=document-markdown]', '새로 저장한 본문\n');
-    await click('변경 내용 확인');
+    await click('변경 확인');
     assert.equal(requests, 1);
     await click('저장');
     await until("document.body.innerText.includes('본문 저장 완료')");
@@ -552,6 +558,7 @@ async function verifyHistoryRetry(): Promise<void> {
     ),
     '저장하지 않은 내 초안',
   );
+  await click('변경 확인');
   await click('저장');
   await until(
     "document.body.innerText.includes('다른 사람이 먼저 본문을 수정했습니다')",
@@ -720,12 +727,12 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   const success = await restoreFixture('restore-success.md');
   await selectRestore(success);
   await js(
-    "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='이 버전으로 복원').scrollIntoView({block:'end'})",
+    "document.querySelector('button[data-version-restore]').scrollIntoView({block:'end'})",
   );
   await capture('restore-comparison-wide');
   window.setContentSize(480, 820);
   await js(
-    "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='이 버전으로 복원').scrollIntoView({block:'end'})",
+    "document.querySelector('button[data-version-restore]').scrollIntoView({block:'end'})",
   );
   await capture('restore-comparison-narrow');
   assert.ok(
@@ -735,7 +742,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   );
   window.setContentSize(1440, 960);
   let requests = restorationRequests;
-  await click('이 버전으로 복원');
+  await clickRestore();
   await assertRestored(success);
   assert.equal(restorationRequests, requests + 1);
   await capture('restore-success');
@@ -783,7 +790,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   requests = restorationRequests;
   assert.ok(
     await js(
-      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='이 버전으로 복원' && b.disabled)",
+      "[...document.querySelectorAll('button[data-version-restore]')].some(b=>b.disabled)",
     ),
   );
   assert.equal((await read(dirty.document)).content, dirty.current.content);
@@ -810,7 +817,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   });
   const remote = await read(conflict.document);
   requests = restorationRequests;
-  await click('이 버전으로 복원');
+  await clickRestore();
   await until(
     "document.body.innerText.includes('복원 전에 본문이 변경되었습니다')",
   );
@@ -827,7 +834,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   assert.equal(restorationRequests, requests + 1);
   assert.equal((await read(conflict.document)).content, remote.content);
   await capture('restore-conflict-recompare');
-  await click('이 버전으로 복원');
+  await clickRestore();
   await assertRestored({ ...conflict, current: remote });
   assert.equal(restorationRequests, requests + 2);
   console.log(
@@ -881,11 +888,11 @@ async function verifyReadOnlyRestore(fixture: RestoreFixture): Promise<void> {
   await selectRestore(fixture);
   // 비활성 단추 옆에는 문구를 두지 않으므로 이유는 단추의 title로 확인합니다.
   await until(
-    "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='이 버전으로 복원' && b.disabled && b.title==='읽기 전용 권한에서는 버전을 복원할 수 없습니다.')",
+    "[...document.querySelectorAll('button[data-version-restore]')].some(b=>b.disabled && b.title==='읽기 전용 권한에서는 버전을 복원할 수 없습니다.')",
   );
   assert.ok(
     await js(
-      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='이 버전으로 복원' && b.disabled)",
+      "[...document.querySelectorAll('button[data-version-restore]')].some(b=>b.disabled)",
     ),
   );
   assert.equal((await read(fixture.document)).content, before.content);
@@ -1036,7 +1043,7 @@ async function verify(): Promise<void> {
   await input('input[name=description]', '적용 버튼 없이 보존한 설명');
   await input('input[name=title]', '비교 검증 제목');
   await input('input[placeholder^="태그 입력"]', '한글, 검증');
-  await click('변경 내용 확인');
+  await click('변경 확인');
   await js(
     'document.querySelector(\'[aria-label="문서 정보 비교"] summary\').click()',
   );
@@ -1059,7 +1066,7 @@ async function verify(): Promise<void> {
       "document.querySelector('[aria-label=\"본문 비교\"]').innerText.includes('변경 없음')",
     ),
   );
-  await click('계속 편집');
+  await click('편집으로');
   await openMetadata();
   assert.equal(
     await js("document.querySelector('input[name=description]').value"),
@@ -1073,7 +1080,7 @@ async function verify(): Promise<void> {
     '비교 검증 제목',
   );
   await input('input[name=title]', '');
-  await click('변경 내용 확인');
+  await click('변경 확인');
   await openMetadata();
   assert.equal(
     await js("document.querySelector('input[name=title]').value"),
@@ -1087,7 +1094,7 @@ async function verify(): Promise<void> {
     '',
   );
   await input('input[name=title]', '비교 검증 제목');
-  await click('변경 내용 확인');
+  await click('변경 확인');
   await click('저장');
   await until("document.body.innerText.includes('본문 저장 완료')");
   let saved = await read();
@@ -1129,7 +1136,7 @@ async function verify(): Promise<void> {
       .replace('문장 50 ', '수정 50 ')
       .replace('문장 130 ', '수정 130 '),
   );
-  await click('변경 내용 확인');
+  await click('변경 확인');
   await until(
     "document.querySelector('[aria-label=\"본문 비교\"]').innerText.includes('1 / 2 변경 구간')",
   );
@@ -1187,7 +1194,7 @@ async function verify(): Promise<void> {
   });
   await click('저장');
   await until("document.body.innerText.includes('다른 사람이 먼저')");
-  await click('최신 본문과 내 초안 비교');
+  await click('최신 내용과 비교');
   await until("!!document.querySelector('textarea[name=reconciled-document]')");
   assert.ok(
     await js(
@@ -1590,7 +1597,7 @@ async function verify(): Promise<void> {
   await js("location.hash='#/document?path=empty-fixture.md'");
   await until('!!document.querySelector(\'[aria-label="문서 본문"]\')');
   await click('본문 편집');
-  await click('변경 내용 확인');
+  await click('변경 확인');
   await until("document.body.innerText.includes('두 본문 모두 비어 있습니다')");
   assert.ok(
     await js("document.body.innerText.includes('빈 본문을 저장합니다')"),

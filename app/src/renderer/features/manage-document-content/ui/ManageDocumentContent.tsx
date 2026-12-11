@@ -473,44 +473,50 @@ function LoadedDocument({
           )}
         </HeaderActions>
         {!editing && !session.canWrite && <PermissionNotice what="본문 편집" />}
-        {!editing && (
-          <header className="grid gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold" data-slot="title">
-                {displayName}
-              </h1>
-              <KitBadge variant={badge.variant}>
-                {badge.variant === 'success' && <CheckIcon />}
-                {badge.label}
-              </KitBadge>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Markdown ·{' '}
-              {(bytes / 1024).toLocaleString('ko-KR', {
-                maximumFractionDigits: 1,
-              })}{' '}
-              KB
-              {versionCount ? ` · 버전 ${versionCount}` : ''}
-              {sourceRef ? ' · 원본 연결됨' : ''}
-            </p>
-          </header>
-        )}
-        <Tabs value={view} onValueChange={changeView} className="grid gap-4">
-          {!editing && !versionId && (
-            <TabsList>
-              <TabsTrigger value="body">본문</TabsTrigger>
-              {sourceRef && <TabsTrigger value="source">원본</TabsTrigger>}
-              <TabsTrigger value="progress">등록 진행</TabsTrigger>
-              <TabsTrigger value="relations">
-                관계
-                {relationValue && relationValue.rows.length > 0 && (
-                  <KitBadge variant="neutral" className="px-1">
-                    {relationValue.rows.length}
-                  </KitBadge>
-                )}
+        <header className="grid gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold" data-slot="title">
+              {displayName}
+            </h1>
+            <KitBadge variant={badge.variant}>
+              {badge.variant === 'success' && <CheckIcon />}
+              {badge.label}
+            </KitBadge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Markdown ·{' '}
+            {(bytes / 1024).toLocaleString('ko-KR', {
+              maximumFractionDigits: 1,
+            })}{' '}
+            KB
+            {versionCount ? ` · 버전 ${versionCount}` : ''}
+            {sourceRef ? ' · 원본 연결됨' : ''}
+          </p>
+        </header>
+        <Tabs
+          value={view}
+          onValueChange={changeView}
+          className="grid min-w-0 gap-4"
+        >
+          <TabsList className="max-w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+            <TabsTrigger value="body">본문</TabsTrigger>
+            {sourceRef && (
+              <TabsTrigger value="source" disabled={editing || !!versionId}>
+                원본
               </TabsTrigger>
-            </TabsList>
-          )}
+            )}
+            <TabsTrigger value="progress" disabled={editing || !!versionId}>
+              등록 진행
+            </TabsTrigger>
+            <TabsTrigger value="relations" disabled={editing || !!versionId}>
+              관계
+              {relationValue && relationValue.rows.length > 0 && (
+                <KitBadge variant="neutral" className="px-1">
+                  {relationValue.rows.length}
+                </KitBadge>
+              )}
+            </TabsTrigger>
+          </TabsList>
           <TabsContent value="body" className="mt-0 grid gap-4">
             {!editing && !versionId && relationStatus === 'stale' && (
               <Alert variant="warning">

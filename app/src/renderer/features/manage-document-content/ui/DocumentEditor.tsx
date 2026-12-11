@@ -1,4 +1,3 @@
-import { Spinner } from '@renderer/shared/ui/Spinner';
 import { Button } from '@renderer/shared/ui/Button';
 import type { EditableMetadata } from '../model/documentMetadata';
 import {
@@ -12,7 +11,18 @@ import { useId } from 'react';
 import type { DocumentEditingModel } from '../model/useDocumentEditing';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { DocumentComparison } from './DocumentComparison';
-import chips from './DocumentChips.module.scss';
+import { compareLines } from '@renderer/shared/lib/lineComparison';
+import { CircleQuestionMarkIcon } from 'lucide-react';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button as KitButton,
+  ConflictNotice,
+  Spinner,
+  Textarea,
+} from '@renderer/shared/ui/kit';
 import styles from './ManageDocumentContent.module.scss';
 
 /** 편집기 크기 표시: 1 KiB 미만은 바이트, 그 이상은 KB로 보입니다. */
@@ -20,6 +30,12 @@ function formatSize(bytes: number): string {
   return bytes < 1024
     ? `${bytes.toLocaleString('ko-KR')} B`
     : `${(bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`;
+}
+/** 머리 상태 줄의 ‘N줄 바뀜’: 삭제·추가 중 많은 쪽 줄 수입니다. */
+function changedLines(before: string, after: string): number {
+  if (before === after) return 0;
+  const { added, removed } = compareLines(before, after);
+  return Math.max(added, removed, 1);
 }
 type DocumentEditorActionsProps = {
   model: DocumentEditingModel;
@@ -33,44 +49,37 @@ export function DocumentEditorActions({
 }: DocumentEditorActionsProps): JSX.Element {
   const { draft, busy } = model;
   const disabled = busy || model.restoration !== null;
+  const changed =
+    draft.phase === 'edit' || draft.phase === 'compare'
+      ? changedLines(
+          draftParts(draft.base, draft.base.content).body,
+          draftParts(draft.base, draft.content).body,
+        )
+      : 0;
   return (
-    <div className={styles.actions}>
-      <Button
-        variant="surface"
-        type="submit"
-        className={styles.button}
-        onClick={onClose}
-        disabled={disabled}
-      >
-        취소
-      </Button>
-      {draft.phase === 'compare' && (
-        <Button
-          variant="surface"
-          type="submit"
-          className={styles.button}
-          onClick={model.edit}
-          disabled={disabled}
-        >
-          계속 편집
-        </Button>
+    <div className="flex flex-wrap items-center gap-2">
+      {changed > 0 && (
+        <span className="text-sm text-muted-foreground">
+          <span className="mr-1 inline-block size-2 rounded-full bg-warning" />
+          저장 안 함 · {changed}줄 바뀜
+        </span>
+      )}
+      {draft.phase === 'compare' ? (
+        <KitButton variant="ghost" onClick={model.edit} disabled={disabled}>
+          편집으로
+        </KitButton>
+      ) : (
+        <KitButton variant="ghost" onClick={onClose} disabled={disabled}>
+          취소
+        </KitButton>
       )}
       {draft.phase === 'edit' && (
-        <Button
-          variant="surface"
-          type="submit"
-          className={styles.button}
-          onClick={model.compare}
-          disabled={disabled}
-        >
-          변경 내용 확인
-        </Button>
+        <KitButton onClick={model.compare} disabled={disabled}>
+          변경 확인
+        </KitButton>
       )}
-      {(draft.phase === 'edit' || draft.phase === 'compare') && (
-        <Button
-          variant="primary"
-          type="submit"
-          className={styles.primaryButton}
+      {draft.phase === 'compare' && (
+        <KitButton
           onClick={(): void => {
             void model.save();
           }}
@@ -78,7 +87,7 @@ export function DocumentEditorActions({
         >
           {busy && <Spinner />}
           {busy ? '저장 중…' : '저장'}
-        </Button>
+        </KitButton>
       )}
     </div>
   );
@@ -92,25 +101,28 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
   const resolving = draft.phase === 'conflict' || draft.phase === 'unknown';
   const body =
     draft.phase === 'edit' ? draftParts(draft.base, draft.content).body : '';
-  const lineCount = body.split('\n').length;
+  const compareLatest = (
+    <KitButton
+      size="sm"
+      disabled={disabled}
+      onClick={(): void => {
+        void model.loadLatest();
+      }}
+    >
+      {busy && <Spinner />}
+      {busy ? '최신 본문 확인 중…' : '최신 내용과 비교'}
+    </KitButton>
+  );
   return (
     <section
       className={styles.editor}
       aria-label="Markdown 편집"
       aria-busy={busy}
     >
-      <div className={styles.editToolbar}>
-        <div className={chips.editHeader}>
-          <strong>
-            {resolving
-              ? '최신 본문에 수정안 반영'
-              : draft.phase === 'compare'
-                ? '변경 내용 확인'
-                : '수정 중'}
-          </strong>
-        </div>
-      </div>
-      {model.error && (
+      {resolving && (
+        <h2 className="m-0 text-md font-semibold">최신 본문에 수정안 반영</h2>
+      )}
+      {model.error && !(resolving && model.error.code === 'conflict') && (
         <StatusNotice
           tone="error"
           title={
@@ -141,29 +153,35 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
       )}
       {resolving ? (
         <>
-          <StatusNotice
-            tone="warning"
-            title={
-              draft.phase === 'unknown'
-                ? '저장 완료 여부를 확인하지 못했습니다'
-                : '다른 사람이 먼저 본문을 수정했습니다'
-            }
-          >
-            내 초안은 보관되어 있습니다. 최신 본문과 비교하고 필요한 수정을 옮긴
-            뒤 저장해 주세요.
-          </StatusNotice>
-          {!draft.latest && (
-            <Button
-              variant="surface"
-              type="submit"
-              className={styles.button}
-              disabled={disabled}
-              onClick={(): void => {
-                void model.loadLatest();
-              }}
-            >
-              {busy ? '최신 본문 확인 중…' : '최신 본문과 내 초안 비교'}
-            </Button>
+          {draft.phase === 'unknown' ? (
+            <Alert variant="warning">
+              <CircleQuestionMarkIcon />
+              <AlertTitle>저장 완료 여부를 확인하지 못했습니다</AlertTitle>
+              <AlertDescription>
+                내 초안은 보관되어 있습니다. 최신 본문과 비교하고 필요한 수정을
+                옮긴 뒤 저장해 주세요.
+              </AlertDescription>
+              {!draft.latest && <AlertActions>{compareLatest}</AlertActions>}
+            </Alert>
+          ) : (
+            <ConflictNotice
+              actions={
+                <>
+                  {!draft.latest && compareLatest}
+                  <KitButton
+                    size="sm"
+                    variant="outline"
+                    onClick={(): void => {
+                      void navigator.clipboard?.writeText(
+                        draftParts(draft.base, draft.content).body,
+                      );
+                    }}
+                  >
+                    내 입력 복사
+                  </KitButton>
+                </>
+              }
+            />
           )}
           {draft.latest && (
             <>
@@ -261,44 +279,32 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
             onChange={model.changeMetadata}
             collapsible
           />
-          <label className={styles.editorLabel} htmlFor={editorId}>
+          <label className="sr-only" htmlFor={editorId}>
             Markdown 본문
           </label>
-          <div className={chips.editorBody}>
-            <pre className={chips.gutter} aria-hidden="true">
-              {Array.from(
-                { length: Math.max(lineCount, 20) },
-                (_: unknown, index: number): number => index + 1,
-              ).join('\n')}
-            </pre>
-            <textarea
-              id={editorId}
-              name="document-markdown"
-              className={chips.lineEditor}
-              value={body}
-              rows={Math.max(lineCount, 20)}
-              onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-                model.change(
-                  replaceBody(
-                    draft.base,
-                    draft.content,
-                    event.currentTarget.value,
-                  ),
-                )
-              }
-              spellCheck={false}
-              wrap="off"
-              disabled={disabled}
-            />
-          </div>
-          <div className={styles.footer}>
-            <span className={styles.hint}>
+          <Textarea
+            id={editorId}
+            name="document-markdown"
+            className="min-h-[360px] font-mono text-sm leading-7"
+            value={body}
+            onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+              model.change(
+                replaceBody(
+                  draft.base,
+                  draft.content,
+                  event.currentTarget.value,
+                ),
+              )
+            }
+            spellCheck={false}
+            disabled={disabled}
+          />
+          <p className="m-0 flex justify-between gap-2 text-xs text-muted-foreground">
+            <span>
               {formatSize(new TextEncoder().encode(draft.content).byteLength)}
             </span>
-            <span className={styles.hint}>
-              저장하지 않은 초안은 앱을 종료하면 사라집니다
-            </span>
-          </div>
+            <span>저장하지 않은 초안은 앱을 종료하면 사라집니다</span>
+          </p>
         </>
       )}
       {draft.preserved.map(

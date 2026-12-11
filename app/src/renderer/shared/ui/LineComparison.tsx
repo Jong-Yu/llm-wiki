@@ -37,6 +37,7 @@ function LineCell({
       className={styles.cell}
       data-side={side}
       data-changed={changed && !!line}
+      data-absent={!line}
     >
       <span className={styles.number}>
         <span className={styles.srOnly}>

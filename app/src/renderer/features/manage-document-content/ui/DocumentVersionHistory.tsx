@@ -1,8 +1,10 @@
-import { Button } from '@renderer/shared/ui/Button';
 import type { JSX } from 'react';
-import { Icon } from '@renderer/shared/ui/Icon';
+import { ArrowLeftIcon, RotateCcwIcon } from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
-import { Button as KitButton } from '@renderer/shared/ui/kit';
+import {
+  Badge as KitBadge,
+  Button as KitButton,
+} from '@renderer/shared/ui/kit';
 import {
   formatTimestamp,
   formatTimestampWithZone,
@@ -15,7 +17,6 @@ import type {
 } from '../api/documentContent.api';
 import type { DocumentHistoryModel } from '../model/useDocumentHistory';
 import { DocumentComparison } from './DocumentComparison';
-import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
 
 export type VersionComparisonTarget = 'previous' | 'current';
@@ -66,6 +67,10 @@ type DocumentVersionViewProps = {
   restoreDisabledReason: string | null;
   onRestore: (historical: HistoricalContent) => Promise<void>;
 };
+/** 숫자 뒤 ‘로/으로’: 끝자리가 0·3·6이면 ‘으로’, 나머지는 ‘로’(일로·이로·칠로·팔로). */
+function withRo(value: number): string {
+  return [0, 3, 6].includes(value % 10) ? '으로' : '로';
+}
 /** 본문 자리에서 선택한 버전의 변경을 보여 주며 복원은 기존 규칙을 따릅니다. */
 export function DocumentVersionView({
   current,
@@ -84,74 +89,75 @@ export function DocumentVersionView({
   const selectedNumber = versionNumber(model.page, selectedId);
   const previousNumber =
     selectedNumber !== null && selectedNumber > 1 ? selectedNumber - 1 : null;
+  const selectedLabel =
+    selectedNumber !== null ? `버전 ${selectedNumber}` : '선택한 버전';
+  const currentNumber =
+    model.page && !model.page.next_cursor ? model.page.items.length + 1 : null;
   const mode: VersionComparisonTarget =
     against === 'previous' && canPrevious ? 'previous' : 'current';
   return (
     <section aria-label="버전 변경 보기" aria-busy={model.busy}>
-      <div className={chips.versionBar}>
-        <div className={chips.versionHead}>
-          <h3>
-            {selected
-              ? selectedNumber !== null
-                ? `버전 ${selectedNumber}`
-                : '선택한 버전'
-              : '버전을 불러오는 중'}
-          </h3>
-          {selected && (
-            <span>{historyTime(selected.archived_at)}에 저장됨</span>
-          )}
+      {/* 시안 DH-05: 한 줄 머리(비교 대상 배지 · 바뀐 줄 수 · 되돌리기) 아래에 한 줄 흐름 비교를 둡니다. */}
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+        <KitBadge variant="outline">
+          {!selected
+            ? '버전을 불러오는 중'
+            : mode === 'previous'
+              ? `${previousNumber !== null ? `버전 ${previousNumber}` : '바로 앞 버전'} → ${selectedLabel}`
+              : `${selectedLabel} → 현재${currentNumber !== null ? `(버전 ${currentNumber})` : ''}`}
+        </KitBadge>
+        {selected && (
+          <span className="text-muted-foreground">
+            {historyTime(selected.archived_at)}에 저장됨
+          </span>
+        )}
+        <div
+          className="ml-auto inline-flex max-w-full flex-wrap rounded-md border"
+          role="group"
+          aria-label="비교 대상"
+        >
+          <KitButton
+            size="sm"
+            variant="ghost"
+            className="rounded-r-none aria-pressed:bg-primary-soft aria-pressed:text-primary"
+            aria-pressed={mode === 'previous'}
+            disabled={!selected || !canPrevious}
+            onClick={(): void => onAgainst('previous')}
+          >
+            {previousNumber !== null
+              ? `버전 ${previousNumber}과 비교`
+              : '바로 앞 버전과 비교'}
+          </KitButton>
+          <KitButton
+            size="sm"
+            variant="ghost"
+            className="rounded-l-none border-l aria-pressed:bg-primary-soft aria-pressed:text-primary"
+            aria-pressed={mode === 'current'}
+            disabled={!selected}
+            onClick={(): void => onAgainst('current')}
+          >
+            현재 본문과 비교
+          </KitButton>
         </div>
-        <div className={chips.versionControls}>
-          <div className={chips.segment} role="group" aria-label="비교 대상">
-            <button
-              type="button"
-              className={chips.chip}
-              data-active={mode === 'previous'}
-              aria-pressed={mode === 'previous'}
-              disabled={!selected || !canPrevious}
-              onClick={(): void => onAgainst('previous')}
-            >
-              {previousNumber !== null
-                ? `버전 ${previousNumber}과 비교`
-                : '바로 앞 버전과 비교'}
-            </button>
-            <button
-              type="button"
-              className={chips.chip}
-              data-active={mode === 'current'}
-              aria-pressed={mode === 'current'}
-              disabled={!selected}
-              onClick={(): void => onAgainst('current')}
-            >
-              현재 본문과 비교
-            </button>
-          </div>
-          <div className={chips.versionActions}>
-            <Button
-              variant="surface"
-              type="button"
-              className={styles.button}
-              onClick={onClose}
-            >
-              <Icon name="arrow-left" />
-              현재 본문으로 돌아가기
-            </Button>
-            <Button
-              variant="primary"
-              type="button"
-              className={styles.primaryButton}
-              disabled={
-                !selected || model.busy || restoreDisabledReason !== null
-              }
-              title={restoreDisabledReason ?? undefined}
-              onClick={(): void => {
-                if (selected) void onRestore(selected);
-              }}
-            >
-              이 버전으로 복원
-            </Button>
-          </div>
-        </div>
+        <KitButton size="sm" variant="ghost" onClick={onClose}>
+          <ArrowLeftIcon />
+          현재 본문으로 돌아가기
+        </KitButton>
+        <KitButton
+          size="sm"
+          variant="outline"
+          data-version-restore=""
+          disabled={!selected || model.busy || restoreDisabledReason !== null}
+          title={restoreDisabledReason ?? undefined}
+          onClick={(): void => {
+            if (selected) void onRestore(selected);
+          }}
+        >
+          <RotateCcwIcon />
+          {selectedNumber !== null
+            ? `버전 ${selectedNumber}${withRo(selectedNumber)} 되돌리기`
+            : '이 버전으로 되돌리기'}
+        </KitButton>
       </div>
       {model.page && model.page.current.revision !== current.revision && (
         <StatusNotice tone="warning" title="현재 본문이 변경되었습니다">

@@ -132,7 +132,8 @@
 }
 .rows {
   font-family: var(--wiki-font-family-mono);
-  font-size: var(--wiki-font-size-12);
+  font-size: var(--wiki-font-size-13);
+  line-height: 22px;
 }
 .number {
   text-align: right;
@@ -185,18 +186,35 @@
   gap: var(--wiki-space-12);
   padding: var(--wiki-space-12);
 }
-@container (max-width: 640px) {
-  .titles {
-    display: flex;
-    flex-wrap: wrap;
-  }
-  .row {
-    display: block;
-  }
-  .row[data-kind='equal'] .cell[data-side='before'] {
-    display: none;
-  }
-  .cell[data-side='after'] {
-    border-left: 0;
-  }
+// 시안 Diff: 한 줄 흐름으로 같은 줄은 한 번, 바뀐 줄은 삭제(−) 다음 추가(+)로 보입니다.
+.titles {
+  display: flex;
+  flex-wrap: wrap;
+}
+.row {
+  display: block;
+}
+.row[data-kind='equal'] .cell[data-side='before'],
+.cell[data-absent='true'] {
+  display: none;
+}
+.cell[data-side='after'] {
+  border-left: 0;
+}
+.cell {
+  border-bottom: 0;
+  padding-block: 2px;
+}
+.cell[data-changed='false'] .ending {
+  display: none;
+}
+.cell[data-changed='true'][data-side='before'] code {
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--wiki-color-status-danger) 40%, transparent);
+}
+.cell[data-changed='true'][data-side='before'] .sign {
+  color: var(--wiki-color-status-danger);
+}
+.cell[data-changed='true'][data-side='after'] .sign {
+  color: var(--wiki-color-status-success);
 }
