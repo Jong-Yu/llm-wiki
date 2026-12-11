@@ -20,7 +20,7 @@ Python 코드의 위치와 실행 흐름은 [core 길잡이](core/README.md)에�
 
 비밀 값과 개인 자료는 Git에 포함하지 않습니다. 새 컴퓨터의 실행 환경은 아래 설치 명령으로 준비하며 기존 자료·정책·토큰은 자동으로 대체하지 않습니다.
 
-현재 Windows 포터블은 [LLM Wiki 0.6.6](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.6.6-portable)입니다. 같은 사용자의 등록 재개에서 승인·현재 PC 오류가 발생하던 경로와 원본 미리보기를 수정했습니다. Windows는 Python·OCR·Office 원본 렌더러를 포함하므로 LibreOffice를 따로 설치하지 않아도 됩니다. PPTX 그림 문자 복구와 기존 원문·본문·초안 보존을 유지합니다. 기존 앱을 종료하고 ZIP 전체를 새 폴더에 풀어 실행하세요. 개인 AI CLI 설치·로그인은 별도이며 실제 검증 범위는 릴리스 설명을 따릅니다.
+Windows x64 포터블 0.7.0은 채팅 인용 번호에서 문장별 원문 구절을 확인하고 여러 파일을 한 번에 등록할 수 있습니다. 기존 앱을 종료한 뒤 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 별도 설치·로그인이 필요합니다. [다운로드와 변경 사항](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.0-portable)
 
 ## 프로젝트 스킬
 

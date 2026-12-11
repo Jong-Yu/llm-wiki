@@ -1,8 +1,8 @@
 # Electron UI 계획
 
-## 현재 공개 앱 — 등록 재개·원본 미리보기 0.6.6 (2026-11-26)
+## 현재 공개 앱 — Windows 포터블 0.7.0 (2026-12-11)
 
-[0.6.6 Windows 포터블](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.6.6-portable)에 실행권 누락으로 같은 사용자에게 승인·현재PC 오류를 내던 등록 재개와 원본 미리보기 실행을 수정했습니다. 별도 사용자 승인·PC 선택 없이 기존 등록을 이어가며 Windows에 원본 렌더러를 포함합니다. 실제 PPT170장·문제5장과 원본/편집 대조 화면, [Windows의 번들 렌더 실행](https://github.com/Jong-Yu/llm-wiki/actions/runs/45779875623)을 검증했습니다. 실제 사용자 PC의 Electron 전체 흐름·개인 AI·두PC 사용은 별도입니다. [공개 기록](HISTORY.md#2026-11-26--등록-재개원본-미리보기-066-공개).
+채팅 인용의 문장별 구절 강조, 다중 파일 등록, 할 일·최근 소식, 템플릿 즐겨찾기, 관리자 화면을 포함합니다. [0.7.0 다운로드](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.0-portable) · [배포 검증](../platform/HISTORY.md#2026-12-11--windows-포터블-070과-mac-서버)
 
 ## 문서 등록 목표와 개발 반영
 

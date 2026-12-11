@@ -186,7 +186,7 @@ npm run package               # 현재 OS: macOS DMG/ZIP, Windows NSIS, Linux ta
 
 0.3.0은 [0.1.3-rc.2](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.3-rc.2-portable)의 실시간 AI 답변·추가 질문 카드·상황별 설명/추천·AI 호출 확인 복원과 변환/분석 재시도 보완을 이어받았습니다. 이번 작업 화면은 기존 서버 API를 사용하므로 rc.2에서 새 서버 계약을 추가하지 않습니다. 구버전·다른 기기의 분석은 **AI 실행 기록**에서 찾습니다.
 
-현재 Windows 포터블은 [0.6.6 Windows 포터블](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.6.6-portable)입니다. 같은 사용자의 등록 재개에서 실행권이 빠져 승인·현재 PC 오류를 내던 경로와 Windows 미리보기 실행을 수정했습니다. Python/OCR·한영 데이터·Office 렌더러를 포함하므로 LibreOffice를 별도로 설치하지 않아도 됩니다. PPTX 그림 문자 복구와 보호 초안·사용자 편집 보존도 포함합니다. 기존 앱을 종료한 뒤 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. 기존 로그인·설정·자료는 지우지 않습니다. 개인 AI CLI 설치·로그인은 별도입니다. 공개 ZIP의 Windows 보호 실행기와 Office 원본 렌더링은 합성 문서로 검증했으며 실제 사용자 기기의 Electron 전체등록·두PC·개인AI 호출과 구별합니다. 큰 문서 자동 분할 분석은 비활성이며 설치형 업데이트 대상은 변경하지 않았습니다.
+Windows x64 포터블 0.7.0에서 채팅 답변의 인용 번호를 누르면 해당 문장의 근거 구절을 확인할 수 있습니다. 여러 파일 등록, 템플릿 즐겨찾기, 공간과 사용자 관리 화면도 포함합니다. 기존 앱을 완전히 종료하고 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 따로 설치하고 로그인합니다. [Windows 포터블과 SHA-256](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.0-portable)
 
 Mac0.6.1 패키지는 로컬에서 검증했으나 공개하지 않았으며 현재 설치본 교체는 기존 앱 정상 종료 대기입니다. [공개·검증 기록](../docs/domains/platform/HISTORY.md#2026-11-26--등록-재설계와-060064-배포)을 따릅니다.
 

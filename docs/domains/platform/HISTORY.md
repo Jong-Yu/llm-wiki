@@ -2,6 +2,14 @@
 
 [현재 배포·미검증 환경](PLAN.md) · [플랫폼 결정](DECISIONS.md)
 
+## 2026-12-11 — Windows 포터블 0.7.0과 Mac 서버
+
+기존 `main`에 `claude/project-thread-s1v2w7`의 인용 대조·구절 저장·강조 4개 커밋을 병합했다. `claude/project-thread-ldjbze`에만 있던 작업은 제외했다. Windows x64 배포판과 Mac 서버의 제품 소스는 `3b07611`(`v0.7.0`)이다. [Windows 포터블](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.0-portable)
+
+- 빌드에서 타입·린트·포맷·디자인 토큰 검사를 통과했다. 인용 관련 Python 46건, 앱 인용 3건, 릴리스 70건, 격리 API·MCP 174건이 통과했다.
+- ZIP은 531,847,237바이트이며 SHA-256은 `5bd108c0d92615cabf7cee1cc477c37289cce6c07d10520c4b555f783df910be`이다. 로컬에서 ZIP의 16,965개 파일을 빌드 출력과 대조했다. Windows Server 2022에서 공개 ZIP, 실행기 파일 16,892개, 보호 폴더 생성·재사용, Windows Job, 번들 LibreOffice의 합성 PPTX 3쪽 렌더와 숨김 슬라이드를 확인했다. 개인 Windows PC의 Electron 전체 흐름·AI 로그인은 검사하지 않았다. [Windows 실행 결과](https://github.com/Jong-Yu/llm-wiki/actions/runs/48702589175)
+- Mac에서는 기존 자료·정책을 사용해 배포 전용 워크트리의 코드를 8766 포트에 기동했다. 로컬 `/api/v1/access-context`와 `/mcp`에서 인증 없는 요청에 각각 401을 확인했다. Cloudflare Quick Tunnel의 요청 제한(429)으로 API·MCP와 터널을 별도 프로세스로 실행했다.
+
 ## 2026-12-08 — SDV 공간 자료와 로컬 검증 산출물 정리
 
 요청에 따라 `data/sdv-platform`을 공간 생성 직후의 빈 디렉터리로 초기화했다. 접근 정책과 기본 추출 규약 조회를 검증했고, 앱·서버에서 참조하지 않는 QA 결과와 Windows 인수인계 ZIP이 있던 `output/`을 삭제했다.
