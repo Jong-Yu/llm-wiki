@@ -94,9 +94,14 @@
 .markdown {
   max-width: var(--wiki-layout-content-reading-width);
   padding-bottom: var(--wiki-space-24);
+  // 시안 DH: 본문은 16px · 줄 높이 28px, 줄마다 한 줄로 보입니다(원문 줄바꿈 유지).
   font-size: var(--wiki-font-size-16);
-  line-height: var(--wiki-font-line-height-reading);
+  line-height: 28px;
   white-space: normal;
+  // 머리에 문서 제목이 있으므로 본문 첫 줄의 같은 제목(# 제목)은 다시 보이지 않습니다.
+  > h1:first-child {
+    display: none;
+  }
   h1 {
     font-size: var(--wiki-font-size-27);
     line-height: 1.35;
@@ -113,7 +118,8 @@
     margin: 24px 0 12px;
   }
   p {
-    margin: 0 0 16px;
+    margin: 0 0 12px;
+    white-space: pre-line;
   }
   ul,
   ol {

@@ -1,6 +1,8 @@
 import { Button } from '@renderer/shared/ui/Button';
 import type { JSX } from 'react';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { cn } from '@renderer/shared/lib/cn';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import {
   formatTimestamp,
   formatTimestampWithZone,
@@ -12,7 +14,6 @@ import type {
   HistoryPage,
 } from '../api/documentContent.api';
 import type { DocumentHistoryModel } from '../model/useDocumentHistory';
-import { DocumentChipPopover } from './DocumentChipPopover';
 import { DocumentComparison } from './DocumentComparison';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
@@ -55,102 +56,6 @@ type DocumentVersionMenuProps = {
   selectedId: string | null;
   onSelect: (historyId: string | null) => void;
 };
-/** 요약 줄의 버전 칩: 저장된 이력 수를 항상 보여 주고 누르면 버전을 고릅니다. */
-export function DocumentVersionMenu({
-  model,
-  selectedId,
-  onSelect,
-}: DocumentVersionMenuProps): JSX.Element {
-  const page = model.page;
-  const count = page
-    ? `${page.items.length + 1}${page.next_cursor ? '+' : ''}`
-    : null;
-  const selected = page?.items.find(
-    (item: VersionItem): boolean => item.history_id === selectedId,
-  );
-  const label = !page
-    ? model.error
-      ? '버전 확인 불가'
-      : '버전 확인 중'
-    : `버전 ${count}개 ${selected ? historyTime(selected.archived_at) : '현재'}`;
-  return (
-    <DocumentChipPopover
-      icon="clock"
-      label={label}
-      popoverLabel="버전 선택"
-      active={selectedId !== null}
-      accent
-      disabled={!page || (page.items.length === 0 && !page.next_cursor)}
-    >
-      {(close: () => void): JSX.Element => (
-        <>
-          <ul className={chips.versionList}>
-            <li>
-              <button
-                type="button"
-                className={chips.versionChoice}
-                aria-current={selectedId === null}
-                onClick={(): void => {
-                  onSelect(null);
-                  close();
-                }}
-              >
-                <b>현재 버전</b>
-              </button>
-            </li>
-            {page?.items.map((item: VersionItem): JSX.Element => (
-              <li key={item.history_id}>
-                <button
-                  type="button"
-                  className={chips.versionChoice}
-                  aria-current={selectedId === item.history_id}
-                  title={
-                    item.archived_at
-                      ? formatTimestampWithZone(item.archived_at)
-                      : undefined
-                  }
-                  onClick={(): void => {
-                    onSelect(item.history_id);
-                    close();
-                  }}
-                >
-                  <b>
-                    {versionNumber(page, item.history_id) !== null
-                      ? `버전 ${versionNumber(page, item.history_id)}`
-                      : historyTime(item.archived_at)}
-                  </b>
-                  {versionNumber(page, item.history_id) !== null && (
-                    <small>{historyTime(item.archived_at)}</small>
-                  )}
-                  {historyAuthor(item) && <small>{historyAuthor(item)}</small>}
-                  {item.reason && <small>{item.reason}</small>}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {page?.next_cursor && (
-            <Button
-              variant="surface"
-              type="button"
-              className={styles.button}
-              disabled={model.busy || page.requires_refresh}
-              onClick={(): void => {
-                void model.load(page.next_cursor);
-              }}
-            >
-              이전 버전 더 보기
-            </Button>
-          )}
-          <p className={chips.popoverNote}>
-            버전을 고르면 그 저장에서 바뀐 내용(바로 앞 버전과 비교)을 보여
-            줍니다.
-          </p>
-        </>
-      )}
-    </DocumentChipPopover>
-  );
-}
-
 type DocumentVersionViewProps = {
   current: DocumentContent;
   model: DocumentHistoryModel;
@@ -308,5 +213,117 @@ export function DocumentVersionView({
         </>
       )}
     </section>
+  );
+}
+
+/** 문서 정보 칸의 버전 목록(시안 DH-04): 현재 버전을 칠하고 이전 버전마다 ‘비교’를 둡니다. */
+export function DocumentVersionList({
+  model,
+  selectedId,
+  onSelect,
+}: DocumentVersionMenuProps): JSX.Element {
+  const page = model.page;
+  if (!page)
+    return (
+      <p className="text-sm text-muted-foreground">
+        {model.error
+          ? '버전을 확인하지 못했습니다'
+          : '버전을 확인하고 있습니다'}
+      </p>
+    );
+  const count = `${page.items.length + 1}${page.next_cursor ? '+' : ''}`;
+  const latest = page.items[0];
+  return (
+    <div className="grid gap-1">
+      <h3 className="m-0 text-sm font-semibold">버전 {count}</h3>
+      <ul className="m-0 grid list-none gap-1 p-0" aria-label="버전">
+        <li
+          className={cn(
+            'flex items-center gap-3 rounded-md px-2 py-2',
+            selectedId === null && 'bg-primary-soft/60',
+          )}
+          aria-current={selectedId === null}
+        >
+          <span className="grid flex-1">
+            <span className="text-sm font-medium">현재 버전</span>
+            {latest && (
+              <span className="text-xs text-muted-foreground">
+                {historyTime(latest.archived_at)} 이후
+              </span>
+            )}
+          </span>
+          {selectedId !== null && (
+            <KitButton
+              size="sm"
+              variant="ghost"
+              onClick={(): void => onSelect(null)}
+            >
+              보기
+            </KitButton>
+          )}
+        </li>
+        {page.items.map((item: VersionItem): JSX.Element => {
+          const number = versionNumber(page, item.history_id);
+          const sub = [
+            historyTime(item.archived_at),
+            historyAuthor(item),
+            item.reason ?? '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+          const on = selectedId === item.history_id;
+          return (
+            <li
+              key={item.history_id}
+              className={cn(
+                'flex items-center gap-3 rounded-md px-2 py-2',
+                on && 'bg-primary-soft/60',
+              )}
+              aria-current={on}
+            >
+              <span className="grid min-w-0 flex-1">
+                <span className="text-sm font-medium">
+                  {number !== null
+                    ? `버전 ${number}`
+                    : historyTime(item.archived_at)}
+                </span>
+                <span
+                  className="truncate text-xs text-muted-foreground"
+                  title={
+                    item.archived_at
+                      ? formatTimestampWithZone(item.archived_at)
+                      : undefined
+                  }
+                >
+                  {sub}
+                </span>
+              </span>
+              {!on && (
+                <KitButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label={`${number !== null ? `버전 ${number}` : historyTime(item.archived_at)} 비교`}
+                  onClick={(): void => onSelect(item.history_id)}
+                >
+                  비교
+                </KitButton>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {page.next_cursor && (
+        <KitButton
+          size="sm"
+          variant="outline"
+          disabled={model.busy || page.requires_refresh}
+          onClick={(): void => {
+            void model.load(page.next_cursor);
+          }}
+        >
+          이전 버전 더 보기
+        </KitButton>
+      )}
+    </div>
   );
 }

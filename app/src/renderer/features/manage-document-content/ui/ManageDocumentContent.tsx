@@ -37,7 +37,14 @@ import type {
   DocumentRelations,
   DocumentRelationStatus,
 } from '../api/documentContent.api';
-import { CheckIcon, InfoIcon, NetworkIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  InfoIcon,
+  NetworkIcon,
+  PencilIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
 import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
 import {
@@ -48,6 +55,8 @@ import {
   Button as KitButton,
   EmptyState,
   Hint,
+  LoadingProse,
+  PermissionNotice,
   Separator,
   Tabs,
   TabsContent,
@@ -58,14 +67,13 @@ import { DocumentMarkdown } from './DocumentMarkdown';
 import { DocumentEditor, DocumentEditorActions } from './DocumentEditor';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
-  DocumentVersionMenu,
+  DocumentVersionList,
   DocumentVersionView,
 } from './DocumentVersionHistory';
 import {
   DocumentExtractionBanner,
   DocumentExtractionButton,
 } from './DocumentExtraction';
-import { SkeletonBar, SkeletonText } from '@renderer/shared/ui/Skeleton';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
 
@@ -363,6 +371,12 @@ function LoadedDocument({
   const extractionBlocked =
     !session.canExtract || model.restoration !== null || editing;
   const relationValue = relationChecked ? relations?.value : undefined;
+  const relationStatus: DocumentRelationStatus = relationChecked
+    ? (relationValue?.status ?? 'unknown')
+    : 'unknown';
+  const relationNeedsRun =
+    relationStatus === 'stale' || relationStatus === 'missing';
+  const bodyText = (current.body ?? current.content).trim();
   const badge = relationBadge(
     relationChecked,
     relationValue?.status ?? 'unknown',
@@ -412,6 +426,8 @@ function LoadedDocument({
               model={model}
               onClose={(): void => setEditing(false)}
             />
+          ) : !session.canWrite ? (
+            <KitBadge variant="neutral">읽기 전용 · 편집 권한 없음</KitBadge>
           ) : (
             <>
               {dirty && (
@@ -436,19 +452,11 @@ function LoadedDocument({
                   <InfoIcon />
                 </KitButton>
               </Hint>
-              <DocumentExtractionButton
-                model={extraction}
-                disabled={extractionBlocked}
-              />
               <Button
-                variant="primary"
+                variant={relationNeedsRun ? 'surface' : 'primary'}
                 type="submit"
-                className={styles.primaryButton}
                 disabled={
-                  !session.canWrite ||
-                  model.busy ||
-                  model.restoration !== null ||
-                  versionId !== null
+                  model.busy || model.restoration !== null || versionId !== null
                 }
                 onClick={(): void => {
                   setEditing(true);
@@ -456,9 +464,15 @@ function LoadedDocument({
               >
                 <Icon name="pencil" /> 본문 편집
               </Button>
+              <DocumentExtractionButton
+                model={extraction}
+                disabled={extractionBlocked}
+                relationStatus={relationStatus}
+              />
             </>
           )}
         </HeaderActions>
+        {!editing && !session.canWrite && <PermissionNotice what="본문 편집" />}
         {!editing && (
           <header className="grid gap-1">
             <div className="flex flex-wrap items-center gap-2">
@@ -498,10 +512,16 @@ function LoadedDocument({
             </TabsList>
           )}
           <TabsContent value="body" className="mt-0 grid gap-4">
-            {!session.canWrite && (
-              <StatusNotice title="읽기 전용 문서">
-                현재 권한에는 본문 수정이 포함되어 있지 않습니다.
-              </StatusNotice>
+            {!editing && !versionId && relationStatus === 'stale' && (
+              <Alert variant="warning">
+                <TriangleAlertIcon />
+                <AlertTitle>
+                  본문이 바뀌어 관계를 다시 추출해야 합니다
+                </AlertTitle>
+                <AlertDescription>
+                  지금 관계는 이전 버전 본문 기준입니다.
+                </AlertDescription>
+              </Alert>
             )}
             {model.receipt && (
               <StatusNotice
@@ -639,6 +659,23 @@ function LoadedDocument({
                 restoreDisabledReason={restoreDisabledReason}
                 onRestore={model.restore}
               />
+            ) : bodyText === '' || bodyText === `# ${displayName}` ? (
+              <EmptyState
+                icon={InfoIcon}
+                title="본문이 비어 있습니다"
+                description="원본에서 글을 만들지 못했거나 모두 지운 상태입니다."
+              >
+                {session.canWrite && (
+                  <KitButton
+                    variant="outline"
+                    disabled={model.busy || model.restoration !== null}
+                    onClick={(): void => setEditing(true)}
+                  >
+                    <PencilIcon />
+                    본문 쓰기
+                  </KitButton>
+                )}
+              </EmptyState>
             ) : (
               <section className={styles.documentBody} aria-label="문서 본문">
                 <DocumentMarkdown
@@ -732,11 +769,27 @@ function LoadedDocument({
       {panelOpen && (
         <aside
           aria-label="문서 정보"
-          className="top-0 grid grid-cols-1 gap-4 rounded-lg border bg-card p-4 @min-[900px]/workspace:sticky"
+          className="grid grid-cols-1 content-start gap-4 border-t pt-4 @min-[900px]/workspace:sticky @min-[900px]/workspace:top-[calc(-1*var(--page-gutter,24px))] @min-[900px]/workspace:-my-[var(--page-gutter,24px)] @min-[900px]/workspace:-mr-[var(--page-gutter,24px)] @min-[900px]/workspace:min-h-[calc(100vh-120px)] @min-[900px]/workspace:border-t-0 @min-[900px]/workspace:border-l @min-[900px]/workspace:bg-card @min-[900px]/workspace:p-4"
         >
-          <div>
-            <h2 className="text-md font-semibold">문서 정보</h2>
-            <p className="text-xs text-muted-foreground">속성 · 원본 · 버전</p>
+          <div className="flex items-start gap-2">
+            <div className="grid flex-1">
+              <h2 className="m-0 text-md font-semibold">문서 정보</h2>
+              <p className="m-0 text-xs text-muted-foreground">
+                속성 · 원본 · 버전
+              </p>
+            </div>
+            <KitButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="문서 정보 닫기"
+              onClick={(): void =>
+                updateParameters((next: URLSearchParams): void => {
+                  next.delete('panel');
+                })
+              }
+            >
+              <XIcon />
+            </KitButton>
           </div>
           <PropertyList>
             <PropertyItem
@@ -769,14 +822,11 @@ function LoadedDocument({
             <PropertyItem label="저장 경로">{current.document}</PropertyItem>
           </PropertyList>
           <Separator />
-          <div className="grid grid-cols-1 gap-2 [&_button]:max-w-full">
-            <h3 className="text-sm font-semibold">버전</h3>
-            <DocumentVersionMenu
-              model={history}
-              selectedId={versionId}
-              onSelect={selectVersion}
-            />
-          </div>
+          <DocumentVersionList
+            model={history}
+            selectedId={versionId}
+            onSelect={selectVersion}
+          />
         </aside>
       )}
     </div>
@@ -804,34 +854,33 @@ export function ManageDocumentContent({
         </Link>
       </div>
     );
+  // 불러오는 동안에도 문서 이름 · 탭을 먼저 보이고 본문 자리만 뼈대로 둡니다(시안 DH-10).
   if (model.state.status === 'loading')
     return (
       <div
-        className={styles.root}
+        className="grid gap-4"
         role="status"
         aria-busy="true"
         aria-label="본문을 불러오고 있습니다"
       >
-        <div className={chips.chipRow} aria-hidden="true">
-          <span className={chips.chip}>
-            <SkeletonBar shape="badge" />
-          </span>
-          <span className={chips.chip}>
-            <SkeletonBar shape="badge" />
-          </span>
-          <span className={chips.chip}>
-            <SkeletonBar shape="badge" />
-          </span>
-        </div>
-        <div
-          className={`${styles.documentBody} ${chips.skeleton}`}
-          aria-hidden="true"
-        >
-          <SkeletonBar shape="heading" />
-          <SkeletonText lines={4} />
-          <SkeletonBar shape="title" />
-          <SkeletonText lines={5} />
-        </div>
+        <header className="grid gap-1">
+          <h1 className="text-2xl font-semibold" data-slot="title">
+            {documentDisplayName(path)}
+          </h1>
+          <p className="text-sm text-muted-foreground">Markdown</p>
+        </header>
+        <Tabs value="body">
+          <TabsList aria-hidden="true">
+            <TabsTrigger value="body">본문</TabsTrigger>
+            <TabsTrigger value="progress" disabled>
+              등록 진행
+            </TabsTrigger>
+            <TabsTrigger value="relations" disabled>
+              관계
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <LoadingProse />
       </div>
     );
   if (

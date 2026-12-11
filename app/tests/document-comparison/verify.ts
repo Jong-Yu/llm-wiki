@@ -465,7 +465,7 @@ async function verifyOverlappingHistoryReads(): Promise<void> {
     )
       await click('문서 정보');
     await until(
-      "[...document.querySelectorAll('aside button')].some(b=>!b.disabled && b.textContent.includes('버전 2개'))",
+      "[...document.querySelectorAll('aside h3')].some(h=>h.textContent.trim()==='버전 2')",
     );
     assert.ok(requests >= 2);
     assert.ok(resume);
@@ -478,19 +478,18 @@ async function verifyOverlappingHistoryReads(): Promise<void> {
     );
     assert.ok(
       await js(
-        "[...document.querySelectorAll('aside button')].some(b=>!b.disabled && b.textContent.includes('버전 2개'))",
+        "[...document.querySelectorAll('aside h3')].some(h=>h.textContent.trim()==='버전 2')",
       ),
     );
   } finally {
     beforeHistoryRead = undefined;
     resume?.();
   }
-  await click('버전 2개 현재');
   await until(
-    '!!document.querySelector(\'[aria-label="버전 선택"] li:nth-child(2) button\')',
+    '!!document.querySelector(\'aside ul[aria-label="버전"] li:nth-child(2) button\')',
   );
   await js(
-    'document.querySelector(\'[aria-label="버전 선택"] li:nth-child(2) button\').click()',
+    'document.querySelector(\'aside ul[aria-label="버전"] li:nth-child(2) button\').click()',
   );
   await until(
     "document.querySelector('[aria-label=\"버전 변경 보기\"]')?.innerText.includes('저장 전 본문')",
@@ -1235,12 +1234,10 @@ async function verify(): Promise<void> {
     'PASS actual concurrent writer/CAS conflict, explicit rebase with metadata and full history retained',
   );
   await click('문서 정보');
-  // 버전 칩의 말풍선에서 저장 이력을 고르면 본문 자리에 그 버전의 변경 보기가 열립니다.
+  // 문서 정보 칸의 버전 목록에서 ‘비교’를 누르면 본문 자리에 그 버전의 변경 보기가 열립니다(시안 DH-04).
   const openVersionMenu = (): Promise<void> =>
-    until(
-      "(() => { const b = [...document.querySelectorAll('aside button')].find(b => /^버전 \\d+\\+?개/.test(b.textContent.trim()) && !b.disabled); if (!b) return false; b.click(); return true; })()",
-    );
-  const menu = '[aria-label="버전 선택"]';
+    until("!!document.querySelector('aside ul[aria-label=\"버전\"]')");
+  const menu = 'aside ul[aria-label="버전"]';
   const comparison = '[aria-label="버전 변경 보기"]';
   await openVersionMenu();
   await until(`document.querySelectorAll('${menu} li').length === 21`);
@@ -1268,7 +1265,7 @@ async function verify(): Promise<void> {
   await openVersionMenu();
   await until(`!!document.querySelector('${menu} li:nth-child(2) button')`);
   await js(
-    'document.querySelector(\'[aria-label="버전 선택"] li:nth-child(2) button\').click()',
+    'document.querySelector(\'aside ul[aria-label="버전"] li:nth-child(2) button\').click()',
   );
   await until(
     `document.querySelector('${comparison} [aria-label="본문 비교"]')?.innerText.includes('다른 사람 수정')`,
@@ -1276,10 +1273,6 @@ async function verify(): Promise<void> {
   assert.ok(
     await js("location.hash.includes('version=')"),
     'selected version is addressable',
-  );
-  assert.equal(
-    await js('document.querySelectorAll(\'[aria-label="버전 선택"]\').length'),
-    0,
   );
   await capture('history');
   window.setContentSize(480, 820);
@@ -1294,9 +1287,7 @@ async function verify(): Promise<void> {
     await js(`(() => {
       const page = document.querySelector('[data-workspace-route][data-active="true"]');
       const panel = document.querySelector('aside[aria-label="문서 정보"]');
-      const versions = panel && [...panel.querySelectorAll('button')].find(button =>
-        /^버전 /.test(button.textContent.trim())
-      );
+      const versions = panel && panel.querySelector('ul[aria-label="버전"]');
       if (!page || !panel || !versions || page.scrollWidth > page.clientWidth + 1) return false;
       const area = page.getBoundingClientRect();
       return [panel, versions].every(element => {
