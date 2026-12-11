@@ -8,7 +8,7 @@
 
 - 빌드에서 타입·린트·포맷·디자인 토큰 검사를 통과했다. 인용 관련 Python 46건, 앱 인용 3건, 릴리스 70건, 격리 API·MCP 174건이 통과했다.
 - ZIP은 531,847,237바이트이며 SHA-256은 `5bd108c0d92615cabf7cee1cc477c37289cce6c07d10520c4b555f783df910be`이다. 로컬에서 ZIP의 16,965개 파일을 빌드 출력과 대조했다. Windows Server 2022에서 공개 ZIP, 실행기 파일 16,892개, 보호 폴더 생성·재사용, Windows Job, 번들 LibreOffice의 합성 PPTX 3쪽 렌더와 숨김 슬라이드를 확인했다. 개인 Windows PC의 Electron 전체 흐름·AI 로그인은 검사하지 않았다. [Windows 실행 결과](https://github.com/Jong-Yu/llm-wiki/actions/runs/48702589175)
-- Mac에서는 기존 자료·정책을 사용해 배포 전용 워크트리의 코드를 8766 포트에 기동했다. 로컬 `/api/v1/access-context`와 `/mcp`에서 인증 없는 요청에 각각 401을 확인했다. Cloudflare Quick Tunnel의 요청 제한(429)으로 API·MCP와 터널을 별도 프로세스로 실행했다.
+- Mac에서는 기존 자료·정책을 사용해 배포 전용 워크트리의 코드를 8766 포트에 기동했다. 로컬 `/api/v1/access-context`와 `/mcp`에서 인증 없는 요청에 각각 401을 확인했다. Cloudflare Quick Tunnel의 요청 제한(429)으로 API·MCP와 터널을 별도 프로세스로 실행했다. 재시도 뒤 외부 주소의 두 경로에서도 401을 확인하고 기존 비공개 주소 메모의 갱신을 검증했다.
 
 ## 2026-12-08 — SDV 공간 자료와 로컬 검증 산출물 정리
 
