@@ -1,3 +1,4 @@
+import { fetchServerApi } from './serverFetch';
 import { matchesExpectedScope } from './readApi';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { createHash } from 'node:crypto';
@@ -238,7 +239,7 @@ export class ResultDraftService {
     const controller = new AbortController();
     this.#requests.add(controller);
     try {
-      const response = await fetch(url, {
+      const response = await fetchServerApi(url, {
         method: route.method,
         redirect: 'error',
         cache: 'no-store',

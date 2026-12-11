@@ -7,6 +7,10 @@ on:
         description: Public portable release tag (for example app-0.6.6-portable)
         required: true
         type: string
+      proxy_login:
+        description: Also test the packaged app login through a local proxy
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -31,6 +35,14 @@ jobs:
           --release-tag "$env:RELEASE_TAG"
           --work-dir "$env:RUNNER_TEMP\wiki-runtime-smoke"
           --output "$env:GITHUB_WORKSPACE\artifacts\windows-runtime-smoke"
+      - name: Verify the Windows app login and authenticated access through a proxy
+        if: inputs.proxy_login
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          $apps = @(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP\wiki-runtime-smoke\extracted" -Filter 'LLM Wiki.exe' -Recurse -File)
+          if ($apps.Count -ne 1) { throw "Expected one packaged LLM Wiki.exe" }
+          node --experimental-websocket app/tests/windows-proxy-login.mjs ($apps[0].FullName) "$env:GITHUB_WORKSPACE\artifacts\windows-runtime-smoke\proxy-login.json"
       - name: Keep synthetic verification results
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

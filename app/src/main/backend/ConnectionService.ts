@@ -734,17 +734,33 @@ export class ConnectionService {
       `${serverUrl}auth/${request.mode}`,
       null,
       controller,
-      { method: 'POST', body: { name: request.name } },
+      {
+        method: 'POST',
+        body: { name: request.name },
+        loginDiagnostics: request.mode === 'login',
+      },
     );
     if (!current()) return superseded();
     this.#pending = null;
     if (!response.ok) {
-      if (!response.error.status || response.error.status >= 500)
+      const { status, traceId } = response.error;
+      if (
+        request.mode === 'login' &&
+        response.error.code === 'auth_outcome_unknown' &&
+        (status === undefined || status < 300)
+      )
+        return response;
+      if (request.mode === 'login' && status !== undefined && status >= 500)
         return apiFailure(
           'auth_outcome_unknown',
-          request.mode === 'signup'
-            ? '가입 결과를 확인하지 못했습니다. 같은 이름으로 로그인해 가입 여부를 확인하세요. 자동으로 다시 가입하지 않습니다.'
-            : '로그인 결과를 확인하지 못했습니다. 서버 상태를 확인하고 다시 로그인하세요.',
+          `로그인 요청에 HTTP ${status} 오류 응답을 받았습니다.`,
+          status,
+          traceId,
+        );
+      if (request.mode === 'signup' && (!status || status >= 500))
+        return apiFailure(
+          'auth_outcome_unknown',
+          '가입 결과를 확인하지 못했습니다. 같은 이름으로 로그인해 가입 여부를 확인하세요. 자동으로 다시 가입하지 않습니다.',
         );
       return apiFailure(
         response.error.code,

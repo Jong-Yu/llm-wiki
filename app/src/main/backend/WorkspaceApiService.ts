@@ -1,3 +1,4 @@
+import { fetchServerApi } from './serverFetch';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
@@ -548,7 +549,7 @@ export class WorkspaceApiService {
     const timeout = AbortSignal.timeout(15_000);
     this.#requests.add(controller);
     try {
-      const response = await fetch(url.href, {
+      const response = await fetchServerApi(url.href, {
         method: selectedRoute.method,
         redirect: 'error',
         cache: 'no-store',

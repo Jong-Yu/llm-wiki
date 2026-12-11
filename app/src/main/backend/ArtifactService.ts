@@ -1,3 +1,4 @@
+import { fetchServerApi } from './serverFetch';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -548,7 +549,7 @@ export class ArtifactService {
       );
       if (!this.#connection.isAnalysisCurrent(context)) return changed();
       dispatched = true;
-      const response = await fetch(
+      const response = await fetchServerApi(
         `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/analysis-jobs/${request.jobId}/artifacts`,
         {
           method: 'POST',
@@ -682,7 +683,7 @@ export class ArtifactService {
       );
       url.searchParams.set('job_id', request.jobId);
       url.searchParams.set('profile', context.selection.profile);
-      const response = await fetch(url, {
+      const response = await fetchServerApi(url, {
         headers: {
           Authorization: `Bearer ${context.token}`,
           Accept: 'application/octet-stream',

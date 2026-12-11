@@ -14,6 +14,7 @@ import { watchSystemIconTheme } from './windows/watchSystemIconTheme';
 import { getRendererLocation } from './windows/rendererLocation';
 import { createAppUpdater } from './updates/AppUpdater';
 import { registerUpdateHandlers } from './ipc/registerUpdateHandlers';
+import { useServerApiSession } from './backend/serverFetch';
 
 /** Electron 시작·종료와 창/IPC 조립의 진입점입니다. */
 async function startApp(): Promise<void> {
@@ -21,6 +22,10 @@ async function startApp(): Promise<void> {
   if (process.platform === 'win32')
     app.setAppUserModelId('local.llm-wiki.desktop');
   await app.whenReady();
+  if (process.platform === 'win32')
+    useServerApiSession(
+      session.fromPartition('wiki-server-api', { cache: false }),
+    );
   // 실행 중 Dock은 시스템 테마를 따르며 Finder의 정적 번들 아이콘은 별도입니다.
   if (process.platform === 'darwin') {
     const stopTheme = watchSystemIconTheme((dark: boolean): void => {

@@ -1,3 +1,4 @@
+import { fetchServerApi } from './serverFetch';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -208,7 +209,7 @@ export class TemplateService {
         method === 'GET'
           ? `?${new URLSearchParams({ profile: context.selection.profile }).toString()}`
           : '';
-      const response = await fetch(
+      const response = await fetchServerApi(
         `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/templates${path}${query}`,
         {
           method,

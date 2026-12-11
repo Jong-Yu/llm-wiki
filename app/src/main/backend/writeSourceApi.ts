@@ -1,3 +1,4 @@
+import { fetchServerApi } from './serverFetch';
 import { z } from 'zod';
 import { apiFailure, readApiJsonBody } from './readApi';
 import type { ApiFailure, ReadApiResult } from './readApi';
@@ -25,7 +26,7 @@ export async function writeSourceApi(
   controller: AbortController,
 ): Promise<ReadApiResult> {
   try {
-    const response = await fetch(url, {
+    const response = await fetchServerApi(url, {
       method: 'POST',
       redirect: 'error',
       cache: 'no-store',

@@ -1,3 +1,4 @@
+import { fetchServerApi } from './serverFetch';
 import type { ConnectionResult } from '@contracts/connection.contract';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { createHash } from 'node:crypto';
@@ -23,6 +24,7 @@ export type ReadApiResult = { ok: true; value: unknown } | ApiFailure;
 type ReadApiOptions = {
   maxResponseBytes?: number;
   timeoutMs?: number;
+  loginDiagnostics?: boolean;
   method?: 'GET' | 'POST';
   body?: unknown;
 };
@@ -219,7 +221,67 @@ function errorMetadata(value: unknown): { code?: string; traceId?: string } {
   return { code, traceId };
 }
 
-/** main이 정한 API 주소로만 인증된 GET을 보내며 크기·시간·redirect 제한을 공유합니다. */
+const LOGIN_NETWORK_CODES = new Set([
+  'net::ERR_NAME_NOT_RESOLVED',
+  'net::ERR_INTERNET_DISCONNECTED',
+  'net::ERR_ADDRESS_UNREACHABLE',
+  'net::ERR_CONNECTION_REFUSED',
+  'net::ERR_CONNECTION_RESET',
+  'net::ERR_CONNECTION_CLOSED',
+  'net::ERR_CONNECTION_TIMED_OUT',
+  'net::ERR_TIMED_OUT',
+  'net::ERR_PROXY_CONNECTION_FAILED',
+  'net::ERR_TUNNEL_CONNECTION_FAILED',
+  'net::ERR_CERT_AUTHORITY_INVALID',
+  'net::ERR_CERT_DATE_INVALID',
+  'net::ERR_CERT_COMMON_NAME_INVALID',
+  'net::ERR_SSL_PROTOCOL_ERROR',
+  'ENOTFOUND',
+  'ECONNRESET',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+]);
+
+/** 주소와 원격 오류 본문을 노출하지 않고 앱이 읽은 상태와 고정 전송 코드만 표시합니다. */
+function loginReadFailure(
+  error: unknown,
+  status: number | undefined,
+  timedOut: boolean,
+): ApiFailure {
+  const message =
+    status === undefined
+      ? '앱에서 로그인 요청의 HTTP 응답 상태를 확인하지 못했습니다.'
+      : `로그인 요청에 HTTP ${status} 응답을 받았습니다.`;
+  let detail = '';
+  if (timedOut) detail = '응답을 기다리는 시간이 초과되었습니다.';
+  else if (error instanceof Error) {
+    if (error.message === 'invalid_response')
+      detail = '응답을 JSON으로 읽을 수 없습니다.';
+    else if (error.message === 'response_too_large')
+      detail = '응답이 앱의 허용 크기를 초과했습니다.';
+    else {
+      const cause = error.cause;
+      const code =
+        typeof cause === 'object' &&
+        cause !== null &&
+        'code' in cause &&
+        typeof cause.code === 'string'
+          ? cause.code
+          : error.message;
+      if (LOGIN_NETWORK_CODES.has(code)) detail = `통신 오류 (${code})`;
+    }
+  }
+  if (!detail && status !== undefined) detail = '응답 본문을 읽지 못했습니다.';
+  return apiFailure(
+    'auth_outcome_unknown',
+    detail ? `${message} ${detail}` : message,
+    status,
+  );
+}
+
+/** main이 정한 API 주소로만 요청을 보내며 크기·시간·redirect 제한을 공유합니다. */
 async function readApi(
   url: string,
   token: string | null,
@@ -230,8 +292,9 @@ async function readApi(
 ): Promise<ReadApiResult> {
   const timeout = AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS);
   const signal = AbortSignal.any([controller.signal, timeout]);
+  let status: number | undefined;
   try {
-    const response = await fetch(url, {
+    const response = await fetchServerApi(url, {
       method: options.method ?? 'GET',
       redirect: 'error',
       cache: 'no-store',
@@ -247,7 +310,8 @@ async function readApi(
         ? { body: JSON.stringify(options.body) }
         : {}),
     });
-    // 응답 본문이 어떻든 서버에 닿았다는 뜻이라 끊김 판단을 지웁니다.
+    status = response.status;
+    // HTTP 응답을 받으면 끊김 판단을 지웁니다.
     recordServerResponse();
     if (
       options.method === 'POST'
@@ -347,6 +411,8 @@ async function readApi(
       )
         recordServerFailure();
     }
+    if (options.loginDiagnostics)
+      return loginReadFailure(error, status, timeout.aborted);
     if (timeout.aborted)
       return apiFailure(
         'timeout',
