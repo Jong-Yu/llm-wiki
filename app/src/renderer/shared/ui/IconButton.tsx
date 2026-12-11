@@ -1,10 +1,9 @@
 import type { JSX } from 'react';
-import { Button } from './Button';
+import { Button as KitButton } from './kit/Button';
 import type { ButtonProps } from './Button';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { Tooltip } from './Tooltip';
-import styles from './IconButton.module.scss';
 
 export type IconButtonProps = Omit<ButtonProps, 'children' | 'aria-label'> & {
   icon: IconName;
@@ -25,17 +24,17 @@ export function IconButton({
   return (
     <Tooltip label={description ?? label}>
       {(descriptionId: string | undefined): JSX.Element => (
-        <Button
+        <KitButton
           {...props}
-          size={size}
-          variant={variant}
-          className={[styles.button, className].filter(Boolean).join(' ')}
-          data-icon-size={size}
+          type={props.type ?? 'button'}
+          size={size === 'small' ? 'icon-sm' : 'icon'}
+          variant={variant === 'primary' ? 'default' : 'outline'}
+          className={className}
           aria-label={label}
           aria-describedby={descriptionId}
         >
           <Icon name={icon} />
-        </Button>
+        </KitButton>
       )}
     </Tooltip>
   );

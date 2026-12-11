@@ -29,15 +29,16 @@
     box-sizing: border-box;
   }
   // 공통 부품(data-slot)은 Tailwind 층의 색을 쓰므로 층 밖 규칙으로 덮지 않습니다.
-  :where(button, input, textarea, select):not([data-slot]) {
+  // 초기화는 세부도 0(:where)으로 두어 각 부품의 클래스(예: 주 단추의 흰 글자)를 덮지 않게 합니다.
+  :where(button, input, textarea, select):where(:not([data-slot])) {
     font: inherit;
     color: inherit;
   }
-  :where(a):not([data-slot]) {
+  :where(a):where(:not([data-slot])) {
     color: inherit;
     text-decoration: none;
   }
-  :where(a:hover):not([data-slot]) {
+  :where(a:hover):where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
   }
   :where(h1, h2, h3, p) {
