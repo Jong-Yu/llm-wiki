@@ -155,11 +155,12 @@ export async function verifyOcr({
     await js(`!!document.querySelector('${workflow} img[alt*="PDF"]')`),
     false,
   );
+  // 시안 CR: 원본 칸은 따로 번호 입력 없이 머리에 지금 보는 쪽을 함께 보입니다(위치 이동은 한 곳).
   assert.equal(
     await js(
-      `document.querySelector('${workflow} [aria-label="원본 이미지 번호"]').value`,
+      `document.querySelector('${workflow} section[aria-label="원본"] > div > span').textContent.trim()`,
     ),
-    '2',
+    '원본 · 2페이지',
   );
   assert.equal(
     await js(
