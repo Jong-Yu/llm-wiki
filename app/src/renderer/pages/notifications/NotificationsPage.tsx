@@ -26,12 +26,10 @@ export function NotificationsPage(): JSX.Element {
       </WorkspacePage>
     );
   return (
-    <div className="grid content-start gap-4">
-      <TodoTabs tab="news" count={todoCount} />
-      <NotificationList
-        key={importScopeKey(model.state.scope)}
-        scope={model.state.scope}
-      />
-    </div>
+    <NotificationList
+      key={importScopeKey(model.state.scope)}
+      scope={model.state.scope}
+      tabs={<TodoTabs tab="news" count={todoCount} />}
+    />
   );
 }

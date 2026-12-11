@@ -1,22 +1,43 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { JSX } from 'react';
+import type { ChangeEvent, JSX, ReactNode } from 'react';
 import { useNavigate } from 'react-router';
+import {
+  ArrowRightIcon,
+  BellIcon,
+  CheckCheckIcon,
+  CheckIcon,
+  CircleXIcon,
+  FileWarningIcon,
+  NetworkIcon,
+  PencilIcon,
+  RefreshCwIcon,
+  SearchIcon,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import type {
   NotificationItem,
-  NotificationListRequest,
   NotificationListResult,
 } from '@contracts/notifications.contract';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
-import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import { cn } from '@renderer/shared/lib/cn';
 import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
-import { Button } from '@renderer/shared/ui/Button';
-import { FilterGroup } from '@renderer/shared/ui/FilterGroup';
-import type { FilterOption } from '@renderer/shared/ui/FilterGroup';
-import { Icon } from '@renderer/shared/ui/Icon';
+import { friendlyError } from '@renderer/shared/lib/friendlyError';
+import { shortAgo } from '@renderer/shared/lib/shortAgo';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { IconButton } from '@renderer/shared/ui/IconButton';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  EmptyState,
+  ErrorState,
+  InputGroup,
+  LoadingRows,
+} from '@renderer/shared/ui/kit';
 import { Tooltip } from '@renderer/shared/ui/Tooltip';
-import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { notificationsApi } from '../api/notifications.api';
+import type { NewsItem } from '../api/news.api';
 import {
   notificationAccessLost,
   notificationEventLabel,
@@ -24,32 +45,63 @@ import {
   notificationWorkflowPath,
   workflowStateLabel,
 } from '../model/notificationView';
-import { NewsSection } from './NewsSection';
-import styles from './Notifications.module.scss';
+import { newsText, useNews } from '../model/useNews';
 
-type NotificationListProps = { scope: SourceConversionScope };
+type NotificationListProps = {
+  scope: SourceConversionScope;
+  /** 할 일 머리(처리할 일 | 소식) — 도구줄 왼쪽에 둡니다(시안 TD-05). */
+  tabs?: ReactNode;
+};
 type ListData = Extract<NotificationListResult, { ok: true }>['data'];
-type ListCounts = Pick<
-  ListData,
-  'total_count' | 'unread_count' | 'approval_count'
->;
-type Filter = NonNullable<NotificationListRequest['filter']>;
-type NotificationFilter = FilterOption<Filter> & { countKey: keyof ListCounts };
-const filters: readonly NotificationFilter[] = [
-  { value: 'all', label: '전체', countKey: 'total_count' },
-  { value: 'unread', label: '읽지 않음', countKey: 'unread_count' },
-  { value: 'approval', label: '내용 확인 필요', countKey: 'approval_count' },
-];
+
+/** 알림과 소식을 한 목록의 줄로 맞춥니다(시안 TD-05). */
+type FeedRow = {
+  key: string;
+  time: string;
+  unread: boolean;
+  title: string;
+  meta: string;
+  icon: LucideIcon;
+  tone: string;
+  openLabel: string;
+  open: () => void;
+  deleteLabel: string;
+  remove: () => void;
+  source: 'notification' | 'news';
+};
+
+/** 등록 알림의 아이콘과 색: 완료=초록 체크, 실패·중단=빨간 X, 확인 필요=경고. */
+function notificationLook(item: NotificationItem): [LucideIcon, string] {
+  if (item.kind === 'completed') return [CheckIcon, 'text-success'];
+  if (item.kind === 'failed' || item.kind === 'stopped')
+    return [CircleXIcon, 'text-destructive'];
+  if (item.state === 'review') return [FileWarningIcon, 'text-warning'];
+  return [BellIcon, 'text-muted-foreground'];
+}
+
+/** 알림 설명: 사건 · 쪽 확인 · 현재 상태(사건과 다를 때만). */
+function notificationMeta(item: NotificationItem): string {
+  const event = notificationEventLabel(item.kind);
+  const state = workflowStateLabel(item.state, item.blocked_reason);
+  return [
+    event,
+    item.warning_count > 0 ? `${item.warning_count}쪽 확인` : '',
+    state !== event ? state : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
 
 /** 서버 알림을 현재 허용 범위에서 읽으며 읽음 처리와 승인을 분리합니다. */
 export function NotificationList({
   scope,
+  tabs,
 }: NotificationListProps): JSX.Element {
   const navigate = useNavigate();
   const active = useWorkspaceActivity();
-  const [filter, setFilter] = useState<Filter>('all');
+  const news = useNews(scope);
+  const [query, setQuery] = useState('');
   const [data, setData] = useState<ListData | null>(null);
-  const [counts, setCounts] = useState<ListCounts | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [receivedAt, setReceivedAt] = useState<string | null>(null);
@@ -65,23 +117,15 @@ export function NotificationList({
       try {
         const result = await notificationsApi.list({
           ...notificationSession(scope),
-          filter,
+          filter: 'all',
           cursor,
           limit: 50,
         });
         if (!live.current || request !== generation.current) return;
         if (!result.ok) {
-          if (notificationAccessLost(result.error)) {
-            setData(null);
-            setCounts(null);
-          }
+          if (notificationAccessLost(result.error)) setData(null);
           throw new Error(result.error.message);
         }
-        setCounts({
-          total_count: result.data.total_count,
-          unread_count: result.data.unread_count,
-          approval_count: result.data.approval_count,
-        });
         setData((previous: ListData | null): ListData => {
           if (!cursor || !previous) return result.data;
           const items = new Map(
@@ -111,7 +155,7 @@ export function NotificationList({
         if (live.current && request === generation.current) setBusy(false);
       }
     },
-    [filter, scope],
+    [scope],
   );
 
   useEffect((): (() => void) => {
@@ -156,10 +200,7 @@ export function NotificationList({
         });
         if (!live.current) return;
         if (!result.ok) {
-          if (notificationAccessLost(result.error)) {
-            setData(null);
-            setCounts(null);
-          }
+          if (notificationAccessLost(result.error)) setData(null);
           throw new Error(result.error.message);
         }
       }
@@ -193,10 +234,7 @@ export function NotificationList({
       });
       if (!live.current) return;
       if (!result.ok) {
-        if (notificationAccessLost(result.error)) {
-          setData(null);
-          setCounts(null);
-        }
+        if (notificationAccessLost(result.error)) setData(null);
         throw new Error(result.error.message);
       }
       setData((previous: ListData | null): ListData | null =>
@@ -228,178 +266,215 @@ export function NotificationList({
     }
   }
 
+  const notificationRows: FeedRow[] = (data?.items ?? []).map(
+    (item: NotificationItem): FeedRow => {
+      const [icon, tone] = notificationLook(item);
+      return {
+        key: `n:${item.notification_id}`,
+        time: item.created_at,
+        unread: !item.read_at,
+        title: item.title,
+        meta: notificationMeta(item),
+        icon,
+        tone,
+        openLabel: item.state === 'review' ? '내용 확인' : '열기',
+        open: (): void => {
+          void markRead([item]);
+          void navigate(notificationWorkflowPath(item.workflow_id));
+        },
+        deleteLabel: `${item.title} 알림 삭제`,
+        remove: (): void => {
+          void dismiss(item);
+        },
+        source: 'notification',
+      };
+    },
+  );
+  const newsRows: FeedRow[] = (news.page?.items ?? []).map(
+    (item: NewsItem): FeedRow => {
+      const text = newsText(item);
+      return {
+        key: `s:${item.key}`,
+        time: item.time,
+        unread: item.unread,
+        title: text.title,
+        meta: text.meta,
+        icon: item.kind === 'relations_ready' ? NetworkIcon : PencilIcon,
+        tone: 'text-muted-foreground',
+        openLabel: '열기',
+        open: (): void => {
+          void navigate(
+            item.kind === 'relations_ready'
+              ? '/review'
+              : `/document?path=${encodeURIComponent(item.document)}`,
+          );
+        },
+        deleteLabel: `${text.title} 소식 지우기`,
+        remove: (): void => {
+          void news.dismiss(item.key);
+        },
+        source: 'news',
+      };
+    },
+  );
+  const needle = query.trim().toLocaleLowerCase('ko-KR');
+  const rows = [...notificationRows, ...newsRows]
+    .filter(
+      (row: FeedRow): boolean =>
+        !needle ||
+        `${row.title} ${row.meta}`.toLocaleLowerCase('ko-KR').includes(needle),
+    )
+    .sort((a: FeedRow, b: FeedRow): number => b.time.localeCompare(a.time));
+  const working = busy || news.busy;
+  const anyUnread = rows.some((row: FeedRow): boolean => row.unread);
+  const refresh = (): void => {
+    void load();
+    void news.reload();
+  };
+
   return (
-    <section className={styles.page} aria-label="알림">
-      <div className={styles.heading}>
-        <div>
-          <h1>알림</h1>
-          <p>작업 공간의 문자 검토 요청과 처리 결과를 확인합니다.</p>
-        </div>
-        <div className={styles.actions}>
-          <IconButton
-            size="small"
-            icon="check-check"
-            label="표시된 알림 읽음"
-            disabled={
-              busy ||
-              !data?.items.some(
-                (item: NotificationItem): boolean => !item.read_at,
-              )
+    <section aria-label="알림" className="grid content-start gap-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {tabs}
+        <div className="ml-auto flex items-center gap-2">
+          <InputGroup
+            icon={SearchIcon}
+            type="search"
+            aria-label="소식 찾기"
+            placeholder="개념 · 문서로 찾기"
+            containerClassName="h-8 w-64"
+            value={query}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              setQuery(event.target.value)
             }
+          />
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="표시된 알림 읽음"
+            title="표시된 알림 읽음"
+            disabled={working || !anyUnread}
             onClick={(): void => {
               if (data) void markRead(data.items);
+              if (news.page?.unread_count) void news.markSeen();
             }}
-          />
-          <IconButton
-            size="small"
-            icon="refresh-cw"
-            label="새로고침"
-            disabled={busy}
-            onClick={(): void => {
-              void load();
-            }}
-          />
+          >
+            <CheckCheckIcon />
+          </Button>
+          <Button
+            variant="outline"
+            size="icon-sm"
+            aria-label="새로고침"
+            title="새로고침"
+            disabled={working}
+            onClick={refresh}
+          >
+            <RefreshCwIcon className={cn(working && 'animate-spin')} />
+          </Button>
         </div>
       </div>
-      <NewsSection scope={scope} />
-      <FilterGroup
-        label="알림 필터"
-        options={filters.map(
-          (item: NotificationFilter): FilterOption<Filter> => ({
-            value: item.value,
-            label: item.label,
-            count: counts?.[item.countKey] ?? null,
-          }),
-        )}
-        value={filter}
-        onValueChange={(value: Filter): void => {
-          setFilter(value);
-          setData(null);
-          setReceivedAt(null);
-        }}
-        disabled={busy}
-        size="small"
-      >
-        <IconButton
-          icon="circle-help"
-          label="알림 필터 설명"
-          description="읽지 않음은 아직 읽음 처리하지 않은 알림입니다. 내용 확인 필요는 등록할 문자의 검토가 남은 문서이며, 알림을 읽어도 유지됩니다."
-        />
-      </FilterGroup>
-      {error && (
-        <StatusNotice tone="error" title="알림 상태를 확인하지 못했습니다">
-          {error}
-          {data && (
-            <p>
-              아래는 마지막으로 받은 기록입니다. 최신 상태는 다시 확인해 주세요.
-            </p>
-          )}
-        </StatusNotice>
+      {error && data && (
+        <Alert variant="destructive">
+          <AlertTitle>소식을 새로 확인하지 못했습니다</AlertTitle>
+          <AlertDescription>
+            {friendlyError(error)} 아래는 마지막으로 받은 기록입니다.
+          </AlertDescription>
+        </Alert>
       )}
-      <p className={styles.receipt} role="status">
-        {busy
-          ? '알림을 확인하고 있습니다…'
-          : receivedAt
-            ? `마지막 수신 ${formatTimestamp(receivedAt)} · 서버에 보관된 알림`
-            : error
-              ? '수신 상태 미확인'
-              : '알림을 불러오고 있습니다…'}
-      </p>
-      {data && (
-        <div className={styles.notificationList}>
-          {!data.items.length && (
-            <p className={styles.empty}>
-              {filter === 'approval'
-                ? '내용을 확인할 문서가 없습니다.'
-                : filter === 'unread'
-                  ? '읽지 않은 알림이 없습니다.'
-                  : '보관된 알림이 없습니다.'}
-            </p>
-          )}
-          {data.items.map((item: NotificationItem): JSX.Element => (
-            <article
-              key={item.notification_id}
-              className={styles.notification}
-              data-notification-row
-            >
-              <span
-                className={styles.eventIcon}
-                data-complete={item.kind === 'completed'}
+      {news.error && (
+        <p className="text-sm text-muted-foreground">
+          다른 사람의 저장 소식을 확인하지 못했습니다. {news.error}
+        </p>
+      )}
+      {!data && error ? (
+        <ErrorState
+          title="소식을 불러오지 못했습니다"
+          description={friendlyError(error)}
+          onRetry={refresh}
+          retryLabel="다시 불러오기"
+        />
+      ) : !data ? (
+        <LoadingRows rows={5} />
+      ) : rows.length === 0 ? (
+        <EmptyState
+          icon={BellIcon}
+          title={needle ? '찾는 소식이 없습니다' : '새 소식이 없습니다'}
+          description={
+            needle
+              ? '다른 말로 찾아 보세요.'
+              : '등록 완료 · 답변 완료 · 멈춘 작업 같은 알림이 여기에 쌓입니다.'
+          }
+        />
+      ) : (
+        <ul className="m-0 grid list-none gap-1 p-0">
+          {rows.map((row: FeedRow): JSX.Element => {
+            const RowIcon = row.icon;
+            return (
+              <li
+                key={row.key}
+                {...(row.source === 'notification'
+                  ? { 'data-notification-row': '' }
+                  : { 'data-news-row': '' })}
+                className={cn(
+                  'flex items-center gap-3 rounded-lg px-3 py-2 hover:bg-muted/50',
+                  !row.unread && 'opacity-70',
+                )}
               >
-                <Icon
-                  name={
-                    item.kind === 'completed'
-                      ? 'circle-check'
-                      : 'triangle-alert'
-                  }
-                  size={16}
+                <span className="w-2 shrink-0">
+                  {row.unread && (
+                    <span
+                      className="block size-2 rounded-full bg-primary"
+                      role="img"
+                      aria-label="읽지 않음"
+                    />
+                  )}
+                </span>
+                <RowIcon
+                  className={cn('size-4 shrink-0', row.tone)}
+                  aria-hidden="true"
                 />
-              </span>
-              <div className={styles.notificationBody}>
-                <h2>
-                  <Tooltip label={item.title} className={styles.titleTooltip}>
-                    {(descriptionId: string | undefined): JSX.Element => (
-                      <span
-                        tabIndex={0}
-                        className={styles.notificationTitle}
-                        aria-describedby={descriptionId}
-                      >
-                        {item.title}
-                      </span>
-                    )}
-                  </Tooltip>
-                </h2>
-                <div className={styles.notificationMeta}>
-                  <span>{notificationEventLabel(item.kind)}</span>
-                  {item.warning_count > 0 && (
-                    <span>{item.warning_count}쪽 확인</span>
-                  )}
-                  {workflowStateLabel(item.state, item.blocked_reason) !==
-                    notificationEventLabel(item.kind) && (
-                    <span>
-                      {workflowStateLabel(item.state, item.blocked_reason)}
-                    </span>
-                  )}
-                  {!item.read_at && (
-                    <span className={styles.unread}>읽지 않음</span>
-                  )}
-                </div>
-              </div>
-              <time
-                className={styles.notificationTime}
-                dateTime={item.created_at}
-              >
-                {formatTimestamp(item.created_at)}
-              </time>
-              <div className={styles.notificationActions}>
-                <Button
-                  size="small"
-                  variant="secondary"
-                  onClick={(): void => {
-                    void markRead([item]);
-                    void navigate(notificationWorkflowPath(item.workflow_id));
-                  }}
+                <span className="grid min-w-0 flex-1">
+                  <h2 className="m-0 truncate text-sm font-medium">
+                    <Tooltip label={row.title}>
+                      {(descriptionId: string | undefined): JSX.Element => (
+                        <span tabIndex={0} aria-describedby={descriptionId}>
+                          {row.title}
+                        </span>
+                      )}
+                    </Tooltip>
+                  </h2>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {row.meta}
+                  </span>
+                </span>
+                <time
+                  className="shrink-0 text-xs text-muted-foreground"
+                  dateTime={row.time}
+                  title={formatTimestamp(row.time)}
                 >
-                  {item.state === 'review' ? '내용 확인' : '문서 보기'}
+                  {shortAgo(row.time)}
+                </time>
+                <Button size="sm" variant="ghost" onClick={row.open}>
+                  {row.openLabel}
+                  <ArrowRightIcon />
                 </Button>
                 <IconButton
-                  size="small"
                   icon="trash-2"
-                  disabled={busy}
-                  label={`${item.title} 알림 삭제`}
-                  onClick={(): void => {
-                    void dismiss(item);
-                  }}
+                  variant="ghost"
+                  disabled={working}
+                  label={row.deleteLabel}
+                  onClick={row.remove}
                 />
-              </div>
-            </article>
-          ))}
-        </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
       {data?.next_cursor && (
         <Button
-          variant="secondary"
-          disabled={busy}
+          variant="outline"
+          className="justify-self-center"
+          disabled={working}
           onClick={(): void => {
             void load(data.next_cursor);
           }}
@@ -407,6 +482,18 @@ export function NotificationList({
           이전 알림 더 보기
         </Button>
       )}
+      <p
+        className={cn('text-xs text-muted-foreground', !data && 'sr-only')}
+        role="status"
+      >
+        {busy
+          ? '알림을 확인하고 있습니다…'
+          : receivedAt
+            ? `마지막 수신 ${formatTimestamp(receivedAt)} · 읽은 소식은 7일 뒤 정리됩니다.`
+            : error
+              ? '수신 상태 미확인'
+              : '알림을 불러오고 있습니다…'}
+      </p>
     </section>
   );
 }

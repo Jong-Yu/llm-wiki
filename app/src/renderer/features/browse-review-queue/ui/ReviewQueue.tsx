@@ -33,6 +33,7 @@ import {
 } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
 import { friendlyError } from '@renderer/shared/lib/friendlyError';
+import { shortAgo } from '@renderer/shared/lib/shortAgo';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { useReviewQueue } from '../model/useReviewQueue';
 import { TodoTabs } from './TodoTabs';
@@ -156,18 +157,6 @@ function ReviewState({ item }: { item: ReviewQueueItem }): JSX.Element {
       {item.statusLabel}
     </span>
   );
-}
-
-/** 알림처럼 시각이 있는 항목은 ‘3분 전’처럼 짧게 보여 줍니다. */
-function shortAgo(value: string): string {
-  const time = Date.parse(value);
-  if (Number.isNaN(time)) return '';
-  const minutes = Math.max(0, Math.round((Date.now() - time) / 60000));
-  if (minutes < 1) return '방금';
-  if (minutes < 60) return `${minutes}분 전`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 24) return `${hours}시간 전`;
-  return hours < 48 ? '어제' : `${Math.round(hours / 24)}일 전`;
 }
 
 /** 줄 아래 보조 한 줄 — 문서 이름 · 근거 위치 */

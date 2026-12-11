@@ -28,7 +28,13 @@ export function IconButton({
           {...props}
           type={props.type ?? 'button'}
           size={size === 'small' ? 'icon-sm' : 'icon'}
-          variant={variant === 'primary' ? 'default' : 'outline'}
+          variant={
+            variant === 'primary'
+              ? 'default'
+              : variant === 'ghost'
+                ? 'ghost'
+                : 'outline'
+          }
           className={className}
           aria-label={label}
           aria-describedby={descriptionId}

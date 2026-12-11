@@ -456,12 +456,8 @@ export const scenarios = [
 
   // ── 알림 ───────────────────────────────────────────────────────────
   { id: 'N-02', group: '알림', screen: '알림', state: '등록 후 목록', route: '/notifications', settle: 2500 },
-  { id: 'N-03', group: '알림', screen: '알림', state: '필터 설명', route: '/notifications', kind: 'overlay', settle: 600,
-    act: async (page) => { await wait(page, 1200); await page.getByRole('button', { name: '알림 필터 설명' }).click(); } },
   { id: 'N-04', group: '알림', screen: '알림', state: '불러오는 중', data: 'altered', route: '/notifications', rules: { 'notifications:list': hang }, settle: 600 },
   { id: 'N-05', group: '알림', screen: '알림', state: '불러오기 실패', data: 'altered', route: '/notifications', rules: { 'notifications:list': fail('서버에 연결할 수 없습니다.') }, settle: 1500 },
-  { id: 'N-06', group: '알림', screen: '알림', state: '읽지 않음 필터', route: '/notifications', settle: 1200,
-    act: async (page) => { await wait(page, 1200); await page.getByRole('button', { name: /읽지 않음/ }).first().click(); } },
 
   // ── 설정 ───────────────────────────────────────────────────────────
   { id: 'G-12', group: '설정', screen: '설정', state: 'AI 실행 · 호출 확인됨', data: 'altered', route: '/settings?section=ai', rules: AI_VERIFIED, settle: 1800 },
