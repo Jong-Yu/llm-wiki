@@ -490,8 +490,19 @@ export function useKnowledgeChat(
       const web = thread.webEnabled
         ? (await chatRunsApi.webSearch({ ...session, question })).web
         : null;
+      setPhase('질문을 문서에 쓰인 말로 바꾸고 있어요');
+      // 일상어 질문도 정답 문서를 찾도록 질문 문장만 AI에 보내 검색어로 풀어 옵니다(D-182).
+      // 실패·시간 초과는 빈 목록이며, 그때는 원래 질문으로 서버 색인이 문서를 고릅니다.
+      const terms =
+        question.trim().length <= 2000
+          ? (
+              await chatRunsApi
+                .searchTerms({ ...session, question })
+                .catch((): { terms: string[] } => ({ terms: [] }))
+            ).terms
+          : [];
+      const searchTerms = terms.join(' ').slice(0, 2000).trim();
       setPhase('관련 문서와 연결된 근거를 찾고 있어요');
-      // 별도 AI 검색어 확장 없이 서버의 질문 색인이 관련 문서와 예외를 함께 찾는다.
       patchThread({
         noEvidenceQuestion: null,
         searchNotice: '관련 문서와 검토 근거를 준비하고 있어요.',
@@ -503,6 +514,7 @@ export function useKnowledgeChat(
         mode: 'on_demand',
         retrieval_scope: 'workspace',
         lookup_question: question,
+        ...(searchTerms ? { search_terms: searchTerms } : {}),
         documents: thread.documents,
         required_documents: thread.documents,
         allow_empty: true,

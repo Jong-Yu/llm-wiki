@@ -221,11 +221,18 @@ def _body_scores(postings, term_counts, k1=1.2, b=0.3):
     return scores
 
 
-def discover(store, actor, question, documents, required_documents):
-    """현재 허용 공간의 후보를 선택하고 제한·미확인 범위를 표시한다."""
+def discover(store, actor, question, documents, required_documents, *, search_text=None, limit=8):
+    """현재 허용 공간의 후보를 선택하고 제한·미확인 범위를 표시한다.
+
+    search_text가 있으면 순위는 그 검색어(AI가 문서 용어로 바꾼 질문)로 매긴다(D-182).
+    """
     anchors = list(dict.fromkeys(required_documents))
     if len(anchors) > 8:
         raise ValueError("Select at most eight unique question documents")
+    if type(limit) is not int or not 8 <= limit <= 16:
+        raise ValueError("Select from 8 to 16 question documents")
+    if search_text is not None:
+        question = search_text
     query_terms = sorted(terms(question))
     with store._write_lock(), read_index(store) as index:
         observed, manifests = ensure_locked(store, actor, index)
@@ -264,10 +271,10 @@ def discover(store, actor, question, documents, required_documents):
             for doc in (graph_doc, body_doc):
                 if doc not in merged:
                     merged.append(doc)
-        chosen = list(dict.fromkeys([*anchors, *merged]))[:8]
+        chosen = list(dict.fromkeys([*anchors, *merged]))[:limit]
         skipped = [*observed["skipped"], *(s for _, m in manifests.values() for s in m["skipped"])]
         limited = (len(query_terms) > MAX_QUERY_TERMS or len(postings) > MAX_POSTINGS
-                   or relation_limited or len(set([*anchors, *ranked])) > 8
+                   or relation_limited or len(set([*anchors, *ranked])) > limit
                    or any(m["truncated"] for _, m in manifests.values()))
         return {"documents": chosen, "catalog_revision": catalog_revision(store, observed),
             "coverage": "authorized_workspace", "complete": not skipped and not limited,

@@ -218,6 +218,9 @@ def history_query(store, actor, *, documents, correspondence_ids, job_ids, limit
 
 
 MAX_LOOKUP_DOCUMENTS = 8
+# 앱 질문의 허용 공간 검색은 일상어 질문의 정답 문서를 놓치지 않게 16개까지 고른다(D-182).
+QUESTION_WORKSPACE_DOCUMENTS = 16
+MAX_SEARCH_TERMS_CHARACTERS = 2000
 
 
 def lookup_question(store, actor, *, question, documents, max_documents):
@@ -288,21 +291,28 @@ def lookup_view(value, question):
 
 
 def prepare_question(store, actor, *, documents, required_documents, claims, source_refs, allow_empty=False, web=None,
-                     retrieval_scope=None, lookup_question=None):
+                     retrieval_scope=None, lookup_question=None, search_terms=None):
     """선택 근거의 전체 본문·현재 판단·고정 원본을 읽어 질문 준비값을 반환한다.
 
     snapshot_revision은 이 조회의 내용 지문이다. 영구 보관이나 쓰기 CAS가 아니며
     다음 질문/저장 때는 해당 자료의 현재 권한과 판본을 다시 검사해야 한다.
     """
     retrieval = None
+    if search_terms is not None and (retrieval_scope != "workspace" or not isinstance(search_terms, str)
+                                     or not search_terms.strip() or len(search_terms) > MAX_SEARCH_TERMS_CHARACTERS):
+        raise ValueError("Search terms need workspace retrieval and 1-2000 characters")
     if retrieval_scope is not None:
         if retrieval_scope not in {"selected", "workspace"} or not isinstance(lookup_question, str) or not lookup_question.strip():
             raise ValueError("Question retrieval requires an explicit scope and question")
         if retrieval_scope == "workspace":
             from .question_index import discover
             pinned = list(dict.fromkeys([*required_documents, *(c["document"] for c in claims)]))
-            retrieval = discover(store, actor, lookup_question, documents, pinned)
+            # AI가 만든 검색어는 문서 순위에만 쓰고, 고른 수는 질문 전용 한도까지 넓힌다(D-182).
+            retrieval = discover(store, actor, lookup_question, documents, pinned, search_text=search_terms,
+                                 limit=QUESTION_WORKSPACE_DOCUMENTS)
             documents = retrieval.pop("documents")
+            if search_terms is not None:
+                retrieval["search_terms_sha256"] = sha256(search_terms.encode()).hexdigest()
             allow_empty = allow_empty or not documents
         else:
             retrieval = {"coverage": "explicit_selection_only", "complete": True, "truncated": False,
@@ -322,7 +332,8 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
     selected = list(dict.fromkeys([*documents, *required_documents]))
     # 아직 파생 위키가 없는 원본만으로도 질문할 수 있다. 빈 전체 범위는 허용하지 않는다.
     if selected:
-        validate_documents(selected, store)
+        validate_documents(selected, store,
+                           maximum=QUESTION_WORKSPACE_DOCUMENTS if retrieval_scope == "workspace" else 8)
     elif not source_refs and not allow_empty:
         raise ValueError("Select documents or original source references")
     for claim in claims:
@@ -417,6 +428,16 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
             skipped.append({"kind": "source", "reference": reference, "code": error.code})
         except (OSError, ValueError) as error:
             skipped.append({"kind": "source", "reference": reference, "code": _error_code(error)})
+    if retrieval_scope == "workspace":
+        # 기존 8개를 넘어 넓힌 후보가 전체 크기 한도를 넘으면 실패로 만들지 않고 빼고 남긴다(D-182).
+        extra = set(documents[8:]) - set(required_documents)
+        dropped = [item["reference"] for item in skipped
+                   if item["kind"] == "document" and item["code"] == "capture_limit" and item["reference"] in extra]
+        if dropped:
+            skipped = [item for item in skipped if not (item["kind"] == "document" and item["reference"] in dropped)]
+            documents = [document for document in documents if document not in dropped]
+            retrieval["not_prepared_over_budget"] = dropped
+            retrieval["complete"] = False
     scope = {"documents": documents, "required_documents": required_documents, "claims": claims,
         "source_refs": source_refs, "coverage": "explicit_selection_only", "profile": actor}
     if allow_empty and not selected and not source_refs:

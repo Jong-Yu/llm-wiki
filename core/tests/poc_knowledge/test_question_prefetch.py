@@ -113,6 +113,45 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertFalse(result["complete"])
 
+    def test_search_terms_rank_documents_and_workspace_question_takes_sixteen(self):
+        # D-182: 일상어 질문은 문서와 겹치는 말이 없어도 AI 검색어로 정답 문서를 고른다.
+        self.document("trash.md", body="Trash retention purges items after thirty days.\n")
+        plain = self.basis("how long do deleted things stay?")
+        self.assertNotIn("trash.md", plain["scope"]["documents"])
+        rewritten = prepare_question(self.wiki, ACTOR, documents=[], required_documents=[], claims=[], source_refs=[],
+            retrieval_scope="workspace", lookup_question="how long do deleted things stay?",
+            search_terms="trash retention purge")
+        self.assertIn("trash.md", rewritten["scope"]["documents"])
+        self.assertEqual(len(rewritten["retrieval"]["search_terms_sha256"]), 64)
+        for n in range(20):
+            self.document(f"extra-{n}.md", body="A uses B.\n")
+        wide = prepare_question(self.wiki, ACTOR, documents=[], required_documents=[], claims=[], source_refs=[],
+            retrieval_scope="workspace", lookup_question="A B")
+        self.assertEqual(len(wide["scope"]["documents"]), 16)
+        self.assertTrue(wide["complete"])
+        self.assertEqual(len(discover(self.wiki, ACTOR, "A B", [], [])["documents"]), 8)
+        for bad in ("", " ", "x" * 2001):
+            with self.assertRaises(ValueError):
+                prepare_question(self.wiki, ACTOR, documents=[], required_documents=[], claims=[], source_refs=[],
+                    retrieval_scope="workspace", lookup_question="A B", search_terms=bad)
+        with self.assertRaises(ValueError):
+            prepare_question(self.wiki, ACTOR, documents=["a.md"], required_documents=[], claims=[], source_refs=[],
+                retrieval_scope="selected", lookup_question="A B", search_terms="A")
+
+    def test_extra_candidates_over_size_budget_are_left_out_not_failed(self):
+        from core.modules.knowledge import aggregation
+        for n in range(15):
+            self.document(f"extra-{n}.md", body="A uses B. " * 50 + "\n")
+        with patch.object(aggregation, "MAX_AGGREGATE_BYTES", 40000):
+            basis = prepare_question(self.wiki, ACTOR, documents=[], required_documents=[], claims=[], source_refs=[],
+                retrieval_scope="workspace", lookup_question="A B", allow_empty=True)
+        self.assertTrue(basis["can_prepare"])
+        self.assertEqual(basis["skipped"], [])
+        dropped = basis["retrieval"]["not_prepared_over_budget"]
+        self.assertTrue(dropped)
+        self.assertFalse(set(dropped) & set(basis["scope"]["documents"]))
+        self.assertFalse(basis["retrieval"]["complete"])
+
     def test_index_failure_is_not_empty_success_and_actor_scopes_are_separate(self):
         self.basis()
         with self.wiki._write_lock(), read_index(self.wiki) as index:

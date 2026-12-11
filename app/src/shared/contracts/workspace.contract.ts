@@ -77,6 +77,8 @@ const questionContextInput = z.strictObject({
   mode: z.enum(['full', 'on_demand']).optional(),
   retrieval_scope: z.enum(['selected', 'workspace']).optional(),
   lookup_question: z.string().min(1).max(65536).optional(),
+  /** 이 PC의 AI가 질문을 문서 용어로 풀어 낸 검색어입니다. 문서 순위에만 쓰입니다(D-182). */
+  search_terms: z.string().min(1).max(2000).optional(),
   web: webEvidenceInputSchema.optional(),
   documents: z.array(document).max(8).optional(),
   required_documents: z.array(document).max(8).optional(),
