@@ -2,6 +2,14 @@
 
 [현재 배포·미검증 환경](PLAN.md) · [플랫폼 결정](DECISIONS.md)
 
+## 2026-12-11 — Windows 포터블 0.7.1 로그인 전송
+
+Windows에서 이름 로그인과 후속 Wiki API 요청이 시스템 프록시 설정을 사용하는 Electron 세션을 거치도록 수정했다. 시간 초과, JSON 해석 실패, 서버 5xx, 확인 가능한 DNS·인증서 오류를 로그인 화면에 표시한다. 소스는 `b1e9ef4` (`v0.7.1`)이다. [Windows 포터블과 SHA-256](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.1-portable)
+
+- 격리된 Electron 프록시에서 로그인 POST와 Bearer 인증 조회, 쿠키 미전송, 파일 업로드, 리디렉션 차단 및 취소 시 재전송 방지를 확인했다. 포터블 빌드에서 타입·린트·포맷·디자인 토큰 검사를 통과했다.
+- 공개 ZIP은 531,848,132바이트이며 SHA-256은 `781c9c2e2c4acccc4dd162d7b616596fb1700bb2db7ce5a6871a606ffec05e76`이다. ZIP의 16,965개 파일을 빌드 결과와 대조했다.
+- Windows Server 2022에서 공개 ZIP의 실제 실행 파일에 합성 계정으로 로그인했다. 로컬 프록시가 로그인 1회와 Bearer 인증 후속 조회 1회를 받았다. 직접 경로 요청은 0건이었다. 실제 사용자 PC에서의 결과는 별도 확인이 필요하다. [Windows 검사 결과](https://github.com/Jong-Yu/llm-wiki/actions/runs/48713618834)
+
 ## 2026-12-11 — Windows 포터블 0.7.0과 Mac 서버
 
 기존 `main`에 `claude/project-thread-s1v2w7`의 인용 대조·구절 저장·강조 4개 커밋을 병합했다. `claude/project-thread-ldjbze`에만 있던 작업은 제외했다. Windows x64 배포판과 Mac 서버의 제품 소스는 `3b07611`(`v0.7.0`)이다. [Windows 포터블](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.0-portable)

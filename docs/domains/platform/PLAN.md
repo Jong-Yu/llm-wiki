@@ -1,8 +1,8 @@
 # API·MCP·실행 환경 계획
 
-## 현재 배포 — Windows 포터블 0.7.0과 Mac 서버 (2026-12-11)
+## 현재 배포 — Windows 포터블 0.7.1과 Mac 서버 0.7.0 (2026-12-11)
 
-Windows 포터블과 Mac API·MCP 서버 버전은 `v0.7.0`(`3b07611`)입니다. Windows Server 2022에서 공개 ZIP의 체크섬, 보호 실행기, 숨김 슬라이드를 포함한 Office 렌더링을 검증했습니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.0-portable) · [서버 실행과 검증 범위](HISTORY.md#2026-12-11--windows-포터블-070과-mac-서버)
+Windows 포터블 0.7.1은 시스템 프록시 설정을 사용해 로그인하고 같은 경로로 인증된 Wiki API를 호출합니다. Mac API·MCP 서버는 0.7.0입니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.1-portable) · [로그인 전송 검증](HISTORY.md#2026-12-11--windows-포터블-071-로그인-전송)
 
 ## 현재 상태
 
