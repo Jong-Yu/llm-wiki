@@ -4,6 +4,7 @@ import {
   CircleHelpIcon,
   EllipsisIcon,
   FileTextIcon,
+  InfoIcon,
   FileType2Icon,
   Link2Icon,
   LoaderCircleIcon,
@@ -270,6 +271,10 @@ export function DocumentLibrary({
     !library.request.query &&
     !ready.incomplete;
   const trashCount = trash.page?.items.length;
+  // 탭의 문서 수는 마지막으로 전체 목록을 읽었을 때의 수를 다시 읽거나 검색하는 동안에도 둡니다(시안 DL-02 · DL-04).
+  const [docCount, setDocCount] = useState<number | null>(null);
+  const fullCount = singlePage ? rows.length : null;
+  if (fullCount !== null && fullCount !== docCount) setDocCount(fullCount);
   const refreshing = tab === 'trash' ? trash.loading : library.refreshing;
 
   /** 탭은 주소(?tab=trash)에 남겨 뒤로가기·다시 열기에서도 같은 탭을 엽니다. */
@@ -342,7 +347,7 @@ export function DocumentLibrary({
           <div className="flex flex-wrap items-center gap-2">
             <TabsList variant="pill">
               <TabsTrigger value="docs">
-                문서{singlePage ? ` ${rows.length}` : ''}
+                문서{docCount !== null ? ` ${docCount}` : ''}
               </TabsTrigger>
               <TabsTrigger value="trash">
                 <Trash2Icon />
@@ -381,52 +386,50 @@ export function DocumentLibrary({
                 />
               </div>
             ) : (
-              !isEmpty && (
-                <>
-                  <form
-                    className="relative ml-auto w-72 max-w-full"
-                    onSubmit={search}
-                    role="search"
-                  >
-                    <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      ref={input}
-                      className="pl-9"
-                      aria-label="문서 검색"
-                      placeholder="문서 이름이나 내용으로 검색 (Enter)"
-                      value={query}
-                      maxLength={200}
-                      onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                        setQuery(event.target.value)
-                      }
-                    />
-                  </form>
-                  <Select value={filter} onValueChange={setFilter}>
-                    <SelectTrigger className="w-44" aria-label="문서 상태 필터">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {filters.map(
-                        (option: {
-                          value: StateFilter;
-                          label: string;
-                        }): JSX.Element => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label}
-                          </SelectItem>
-                        ),
-                      )}
-                    </SelectContent>
-                  </Select>
-                </>
-              )
+              <>
+                <form
+                  className="relative ml-auto w-72 max-w-full"
+                  onSubmit={search}
+                  role="search"
+                >
+                  <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    ref={input}
+                    className="pl-9"
+                    aria-label="문서 검색"
+                    placeholder="문서 이름이나 내용으로 검색"
+                    value={query}
+                    maxLength={200}
+                    onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                      setQuery(event.target.value)
+                    }
+                  />
+                </form>
+                <Select value={filter} onValueChange={setFilter}>
+                  <SelectTrigger className="w-44" aria-label="문서 상태 필터">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {filters.map(
+                      (option: {
+                        value: StateFilter;
+                        label: string;
+                      }): JSX.Element => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              </>
             )}
             <Hint label={refreshing ? '새로 불러오는 중' : '새로고침'}>
               <Button
                 variant="outline"
                 size="icon"
                 aria-label="새로고침"
-                className={tab === 'trash' || isEmpty ? 'ml-auto' : undefined}
+                className={tab === 'trash' ? 'ml-auto' : undefined}
                 disabled={refreshing}
                 onClick={tab === 'trash' ? trash.refresh : library.refresh}
               >
@@ -449,16 +452,11 @@ export function DocumentLibrary({
                 description={library.state.message}
                 onRetry={library.refresh}
                 retryLabel="다시 불러오기"
-                secondary={
-                  <Button variant="outline" asChild>
-                    <Link to="/settings">연결하기</Link>
-                  </Button>
-                }
               />
             )}
             {isEmpty && (
               <EmptyState
-                icon={FileTextIcon}
+                icon={InfoIcon}
                 title="아직 문서가 없습니다"
                 description="PDF · Word · 엑셀 · 그림을 올리면 Wiki 문서와 개념 지도가 만들어집니다."
               >
@@ -473,10 +471,7 @@ export function DocumentLibrary({
             {ready && !isEmpty && (
               <>
                 {library.request.query && (
-                  <p
-                    className="flex items-center gap-2 px-1 text-sm text-muted-foreground"
-                    aria-live="polite"
-                  >
+                  <p className="sr-only" aria-live="polite">
                     “{library.request.query}” 검색 결과 · 문서 {rows.length}개
                   </p>
                 )}
@@ -644,7 +639,7 @@ export function DocumentLibrary({
                   <NoResults
                     query={library.request.query || undefined}
                     onClear={reset}
-                    clearLabel="검색 조건 초기화"
+                    clearLabel="검색어 지우기"
                   />
                 )}
                 {ready.incomplete && (

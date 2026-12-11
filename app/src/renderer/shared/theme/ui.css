@@ -134,6 +134,12 @@
   button[data-slot]:disabled {
     cursor: not-allowed;
   }
+  /* 시안 표는 줄 사이 가는 선(tr의 border-b)을 씁니다. 초기화가 없으면 tr 테두리가 그려지지 않습니다. */
+  table[data-slot] {
+    border-collapse: collapse;
+    border-spacing: 0;
+    text-indent: 0;
+  }
   /* 제목처럼 tabindex=-1로 초점을 옮기는 요소에는 초점 표시를 그리지 않습니다. */
   [data-slot][tabindex='-1']:focus-visible {
     outline: none;
