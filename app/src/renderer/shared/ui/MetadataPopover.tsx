@@ -16,6 +16,10 @@ export type MetadataPopoverProps = {
   active?: boolean;
   accent?: boolean;
   control?: boolean;
+  /** 이전·다음 단추 사이에 끼우는 칸처럼 테두리 없이 그립니다. */
+  segment?: boolean;
+  /** 이름 앞에 덧붙이는 표시(예: 확인 필요 1 / 3). 단추의 접근 이름은 label만 씁니다. */
+  prefix?: ReactNode;
   children: (close: () => void) => ReactNode;
 };
 
@@ -28,6 +32,8 @@ export function MetadataPopover({
   active = false,
   accent = false,
   control = false,
+  segment = false,
+  prefix,
   children,
 }: MetadataPopoverProps): JSX.Element {
   const id = useId();
@@ -81,15 +87,20 @@ export function MetadataPopover({
         type="button"
         className={styles.chip}
         data-control={control}
+        data-segment={segment || undefined}
         data-active={active || shown}
         data-accent={accent && !disabled}
         disabled={disabled}
         aria-expanded={shown}
         aria-controls={shown ? id : undefined}
+        aria-label={prefix ? label : undefined}
         onClick={(): void => setOpen(!open)}
       >
         {icon && <Icon name={icon} size={16} />}
-        <span className={styles.label}>{label}</span>
+        {prefix}
+        <span className={styles.label} data-muted={prefix ? true : undefined}>
+          {prefix ? `· ${label}` : label}
+        </span>
         <Icon name="chevron-down" size={14} className={styles.chevron} />
       </button>
       {shown &&

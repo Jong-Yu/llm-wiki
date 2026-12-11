@@ -87,3 +87,22 @@
   line-height: var(--wiki-component-control-line-height);
   white-space: nowrap;
 }
+
+/* 이전·다음 단추 묶음 가운데 칸(시안 CR 머리줄): 테두리는 묶음이 그립니다. */
+.chip[data-segment='true'] {
+  max-width: min(320px, calc(100vw - 180px));
+  min-height: 32px;
+  height: 32px;
+  gap: 8px;
+  padding: 0 12px;
+  border: 0;
+  border-left: 1px solid var(--wiki-color-border-default);
+  border-right: 1px solid var(--wiki-color-border-default);
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--wiki-font-size-14);
+  white-space: nowrap;
+}
+.label[data-muted] {
+  color: var(--wiki-color-text-secondary);
+}

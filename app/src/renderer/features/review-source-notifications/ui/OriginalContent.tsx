@@ -24,6 +24,8 @@ type OriginalContentProps = {
   returnTo?: string;
   onAvailable: (available: boolean) => void;
   onAccessLost: () => void;
+  /** 내용 확인 화면처럼 바깥 칸 머리에서 확대를 정하면 자체 머리·이동줄 없이 원본만 그립니다. */
+  zoom?: boolean;
 };
 type Preview = Extract<SourceVisualPreviewResult, { ok: true }>['data'];
 
@@ -37,6 +39,7 @@ export function OriginalContent({
   returnTo,
   onAvailable,
   onAccessLost,
+  zoom: embeddedZoom,
 }: OriginalContentProps): JSX.Element {
   const active = useWorkspaceActivity();
   const {
@@ -83,7 +86,9 @@ export function OriginalContent({
     message: string;
   } | null>(null);
   const [retry, setRetry] = useState(0);
-  const [zoom, setZoom] = useState(false);
+  const [ownZoom, setZoom] = useState(false);
+  const embedded = embeddedZoom !== undefined;
+  const zoom = embeddedZoom ?? ownZoom;
   const [activity, setActivity] = useState({ active, epoch: 0 });
   const activityEpoch = activity.epoch + (activity.active === active ? 0 : 1);
   // 보관 화면을 다시 열 때 이전 인증 확인의 이미지를 순간 재표시하지 않습니다.
@@ -181,6 +186,98 @@ export function OriginalContent({
     setNavigation({ basis: navigationBasis, page: next, number: String(next) });
   };
 
+  const navigationBar = (
+    <div className={previewStyles.toolbar}>
+      <span>{unit}</span>
+      <IconButton
+        icon="chevron-left"
+        size="small"
+        label={`이전 ${unit}`}
+        disabled={page <= 1 || !image}
+        onClick={(): void => {
+          move(page - 1);
+        }}
+      />
+      <input
+        aria-label={`원본 ${unit} 번호`}
+        type="number"
+        min={1}
+        max={count || undefined}
+        value={number}
+        disabled={!count}
+        onChange={(event: ChangeEvent<HTMLInputElement>): void => {
+          setNavigation({
+            basis: navigationBasis,
+            page,
+            number: event.target.value,
+          });
+        }}
+        onBlur={(): void => {
+          move(Number(number));
+        }}
+        onKeyDown={(event: KeyboardEvent<HTMLInputElement>): void => {
+          if (event.key === 'Enter') move(Number(number));
+        }}
+      />
+      <span className={previewStyles.count}>/ {count || '—'}</span>
+      <IconButton
+        icon="chevron-right"
+        size="small"
+        label={`다음 ${unit}`}
+        disabled={!count || page >= count || !image}
+        onClick={(): void => {
+          move(page + 1);
+        }}
+      />
+    </div>
+  );
+  if (embedded)
+    return (
+      <div className="flex h-full min-h-0 flex-col gap-2">
+        {/* 슬라이드 하나로 정해지지 않는 위치(셀·문단 등)는 원본 쪽을 따로 넘겨 봅니다. */}
+        {selectedPage === undefined && navigationBar}
+        <div
+          className="min-h-0 flex-1 overflow-auto rounded-md border border-border bg-background p-4 shadow-sm [&_img]:block [&_img]:h-auto [&_img]:w-full [&_img[data-zoom=true]]:w-[900px] [&_img[data-zoom=true]]:max-w-none"
+          tabIndex={0}
+          aria-label={`원본 ${unit} ${page} 보기`}
+          aria-busy={!image && !error}
+        >
+          {error ? (
+            <div role="alert">
+              <p>{error}</p>
+              <Button
+                variant="secondary"
+                size="small"
+                onClick={(): void => {
+                  setData(null);
+                  setRetry(retry + 1);
+                }}
+              >
+                원본 다시 불러오기
+              </Button>
+            </div>
+          ) : image ? (
+            <img
+              src={image}
+              alt={`등록한 원본의 ${unit} ${page}`}
+              data-zoom={zoom}
+              onLoad={(): void => {
+                onAvailable(true);
+              }}
+              onError={(): void => {
+                setFailure({
+                  basis,
+                  message: '원본 이미지를 표시하지 못했습니다.',
+                });
+                onAvailable(false);
+              }}
+            />
+          ) : (
+            <p role="status">원본 미리보기를 준비하고 있습니다…</p>
+          )}
+        </div>
+      </div>
+    );
   return (
     <>
       <div className={styles.paneHeading}>
@@ -204,49 +301,7 @@ export function OriginalContent({
           }}
         />
       </div>
-      <div className={previewStyles.toolbar}>
-        <span>{unit}</span>
-        <IconButton
-          icon="chevron-left"
-          size="small"
-          label={`이전 ${unit}`}
-          disabled={page <= 1 || !image}
-          onClick={(): void => {
-            move(page - 1);
-          }}
-        />
-        <input
-          aria-label={`원본 ${unit} 번호`}
-          type="number"
-          min={1}
-          max={count || undefined}
-          value={number}
-          disabled={!count}
-          onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-            setNavigation({
-              basis: navigationBasis,
-              page,
-              number: event.target.value,
-            });
-          }}
-          onBlur={(): void => {
-            move(Number(number));
-          }}
-          onKeyDown={(event: KeyboardEvent<HTMLInputElement>): void => {
-            if (event.key === 'Enter') move(Number(number));
-          }}
-        />
-        <span className={previewStyles.count}>/ {count || '—'}</span>
-        <IconButton
-          icon="chevron-right"
-          size="small"
-          label={`다음 ${unit}`}
-          disabled={!count || page >= count || !image}
-          onClick={(): void => {
-            move(page + 1);
-          }}
-        />
-      </div>
+      {navigationBar}
       <p className={previewStyles.notice}>
         {office
           ? sourceFormat === 'xlsx'

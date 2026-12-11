@@ -61,7 +61,10 @@ export function RetainedWorkspace({
   const location = useLocation();
   const id = workspacePageKey(location.pathname, location.search);
   const [stored, setStored] = useState<RetainedWorkspaceState>(
-    (): RetainedWorkspaceState => ({ location, pages: [{ id, location }] }),
+    (): RetainedWorkspaceState => ({
+      location,
+      pages: [{ id, location }],
+    }),
   );
   // 새 주소를 같은 렌더에서 반영해 이전 대상의 순간 표시와 중복 마운트를 막습니다.
   if (stored.location !== location) {
@@ -87,7 +90,10 @@ export function RetainedWorkspace({
           key={page.id}
           id={page.id}
           active={page.id === id}
-          bleed={workspacePageBleeds(page.location.pathname)}
+          bleed={workspacePageBleeds(
+            page.location.pathname,
+            page.location.search,
+          )}
         >
           {render(page.location)}
         </PageSlot>
