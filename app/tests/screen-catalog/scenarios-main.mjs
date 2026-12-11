@@ -392,9 +392,10 @@ export const scenarios = [
   { id: 'R-07', group: '검토함', screen: '검토함', state: '관계 추출 상태 확인 항목 선택', route: '/review', settle: 1500,
     act: async (page) => { await wait(page, 1500); await page.getByText('관계 추출 상태 확인', { exact: true }).first().click(); } },
   { id: 'R-03', group: '검토함', screen: '검토함', state: '판단 · 수정 선택', route: '/review', settle: 1500,
-    act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); await wait(page, 1200); await button(page, '수정').click(); } },
-  { id: 'R-04', group: '검토함', screen: '검토함', state: '보류 필터', route: '/review', settle: 1500,
-    act: async (page) => { await page.getByLabel('검토 상태 필터').selectOption('defer'); } },
+    act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); await wait(page, 1200); await page.getByRole('radio', { name: '수정' }).click(); } },
+  { id: 'R-04', group: '검토함', screen: '검토함', state: '추출 상태로 거름', route: '/review', settle: 1500,
+    act: async (page) => { await wait(page, 1200); await page.getByRole('radio', { name: /^추출 상태/ }).click(); } },
+  { id: 'R-0A', group: '검토함', screen: '검토함', state: '문서로 거름', route: '/review?document=' + encodeURIComponent('설계/온도-센서-인터페이스.md'), settle: 2000 },
   { id: 'R-05', group: '검토함', screen: '검토함', state: '불러오는 중', data: 'altered', route: '/review', rules: { 'workspace:execute': opHang('todo') }, settle: 600 },
   { id: 'R-06', group: '검토함', screen: '검토함', state: '불러오기 실패', data: 'altered', route: '/review', rules: { 'workspace:execute': opFail('todo', '서버에 연결할 수 없습니다.') }, settle: 1500 },
 

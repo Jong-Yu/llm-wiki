@@ -45,7 +45,6 @@ import { workflowReturnTo } from '@renderer/shared/lib/workflowNavigation';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
 import { HelpMenu } from './HelpMenu';
 import { AiStatusMenu } from './AiStatusMenu';
-import { SectionTabs } from './SectionTabs';
 import {
   workspaceBreadcrumb,
   workspaceParentLocation,
@@ -138,7 +137,7 @@ const pageTitles: Readonly<Record<string, string>> = {
 };
 
 /** 하위 영역이 여럿이라 헤더·본문 영역을 각각 별도 패널로 나누는 화면입니다. */
-const splitPanelRoutes: readonly string[] = ['/review', '/ontology'];
+const splitPanelRoutes: readonly string[] = ['/ontology'];
 
 /** 공개 연결 상태만 관찰하며 화면의 권한·자료 조회는 각 feature에 맡깁니다. */
 function useConnectionDisplay(path: string): ConnectionDisplay {
@@ -627,10 +626,6 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   </ol>
                 </nav>
               )}
-              <SectionTabs
-                pathname={location.pathname}
-                search={location.search}
-              />
               <div
                 className={styles.topbarActionsSlot}
                 ref={(host: HTMLDivElement | null): void => {

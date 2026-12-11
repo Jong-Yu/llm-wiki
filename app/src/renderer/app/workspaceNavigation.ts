@@ -62,13 +62,9 @@ export function workspacePageBleeds(
     new URLSearchParams(search).has('workflowId')
   )
     return true;
-  return [
-    '/ontology',
-    '/review',
-    '/chat',
-    '/analysis-proposals',
-    '/guide',
-  ].includes(pathname);
+  return ['/ontology', '/chat', '/analysis-proposals', '/guide'].includes(
+    pathname,
+  );
 }
 
 /** 직접 주소 진입에서는 대상의 상위 화면을 명시적으로 선택합니다. */

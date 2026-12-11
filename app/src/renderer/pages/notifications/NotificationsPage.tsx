@@ -5,11 +5,13 @@ import {
   useImportScope,
 } from '@renderer/features/import-document-content';
 import { NotificationList } from '@renderer/features/review-source-notifications';
+import { TodoTabs, useTodoCount } from '@renderer/features/browse-review-queue';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
 
 /** 현재 계정·작업 공간을 확인한 후 그 범위의 서버 알림만 표시합니다. */
 export function NotificationsPage(): JSX.Element {
   const model = useImportScope();
+  const todoCount = useTodoCount();
   if (model.state.status !== 'ready')
     return (
       <WorkspacePage title="알림">
@@ -24,9 +26,12 @@ export function NotificationsPage(): JSX.Element {
       </WorkspacePage>
     );
   return (
-    <NotificationList
-      key={importScopeKey(model.state.scope)}
-      scope={model.state.scope}
-    />
+    <div className="grid content-start gap-4">
+      <TodoTabs tab="news" count={todoCount} />
+      <NotificationList
+        key={importScopeKey(model.state.scope)}
+        scope={model.state.scope}
+      />
+    </div>
   );
 }
