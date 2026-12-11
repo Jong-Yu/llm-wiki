@@ -137,6 +137,8 @@ async function run(scenario, context) {
   } finally {
     if (scenario.size) await resize(application, { width: 1280, height: 900 });
     if (scenario.zoom) await zoom(1);
+    // 장면이 고르지 않은 파일이 남으면 다음 장면의 파일 선택이 엉뚱한 파일을 받으므로 비웁니다.
+    await application.evaluate(() => { globalThis.__catalogFiles.length = 0; }).catch(() => undefined);
     await page.keyboard.press('Escape').catch(() => undefined);
   }
 }
