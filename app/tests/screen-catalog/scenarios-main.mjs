@@ -364,6 +364,8 @@ export const scenarios = [
     act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도'); await box.press('Enter'); await wait(page, 1800); const boxes = page.getByRole('checkbox', { name: /함께 보기로 고르기/ }); await boxes.nth(0).click(); await boxes.nth(2).click(); } },
   { id: 'O-02B', group: '온톨로지', screen: '개념 탐색', state: '여러 개념 함께 지도', route: '/ontology', settle: 3000,
     act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도'); await box.press('Enter'); await wait(page, 1800); const boxes = page.getByRole('checkbox', { name: /함께 보기로 고르기/ }); await boxes.nth(0).click(); await boxes.nth(2).click(); await page.getByRole('button', { name: '함께 지도로 보기' }).click(); } },
+  { id: 'O-02C', group: '온톨로지', screen: '구조 보기', state: '유형별 개념 표', route: '/ontology', settle: 2500,
+    act: async (page) => { await wait(page, 1500); await page.getByRole('radio', { name: '구조' }).or(page.getByRole('button', { name: '구조', exact: true })).first().click(); } },
   { id: 'O-03', group: '온톨로지', screen: '개념 탐색', state: '검색 결과 없음', route: '/ontology', settle: 1800,
     act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('브레이크'); await box.press('Enter'); } },
   { id: 'O-04', group: '온톨로지', screen: '개념 지도', state: '개념 하나 추가', route: '/ontology', settle: 2500,

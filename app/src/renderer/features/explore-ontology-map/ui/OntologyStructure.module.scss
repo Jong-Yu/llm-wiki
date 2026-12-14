@@ -4,15 +4,16 @@
   background: transparent;
   padding: 6px 8px;
   &[aria-pressed='true'] {
-    background: var(--wiki-color-surface-hover);
-    font-weight: 600;
+    background: var(--wiki-color-ui-primary-soft);
+    color: var(--wiki-color-action-primary);
+    font-weight: 500;
   }
 }
 .conceptName {
   border: 0;
   background: transparent;
   padding: 0;
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
   &:hover:not(:disabled) {
     background: transparent;

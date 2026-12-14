@@ -12,6 +12,7 @@ import type {
 import { documentDisplayName } from '@renderer/domains/documents';
 import { cn } from '@renderer/shared/lib/cn';
 import {
+  Badge,
   Button,
   ErrorState,
   LoadingRows,
@@ -30,6 +31,7 @@ import {
 import { ontologyTypes } from '../model/ontologyLabels';
 import type { OntologyScope } from '../model/ontologyMap.types';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
+import { typeColor, typeIcon } from './OntologyGraphCanvas';
 import styles from './OntologyStructure.module.scss';
 
 type OntologyStructureProps = {
@@ -84,11 +86,15 @@ export function OntologyStructure({
   const total = concepts.data?.pages[0]?.total ?? 0;
   const coverage = types.data?.coverage;
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)] gap-4 overflow-hidden rounded-lg border bg-card p-4">
-      <nav aria-label="개념 유형" className="flex min-h-0 flex-col gap-1">
-        <p className="mb-1 text-sm text-muted-foreground">
+    // 시안 OE-05: 왼쪽 유형 목록과 오른쪽 표를 세로 선으로 나눈 한 판입니다.
+    <div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)] divide-x overflow-hidden rounded-lg border bg-card">
+      <nav
+        aria-label="개념 유형"
+        className="flex min-h-0 flex-col gap-0.5 overflow-auto p-3"
+      >
+        <p className="mb-1 px-2 text-xs text-muted-foreground">
           {types.data
-            ? `문서 ${types.data.documents}개 · 개념 ${types.data.total}개`
+            ? `유형 · 개념 ${types.data.total} · 문서 ${types.data.documents}`
             : '유형별 개수를 세는 중'}
         </p>
         {[
@@ -102,44 +108,48 @@ export function OntologyStructure({
               count: countOf(types.data, item.value),
             }),
           ),
-        ].map(
-          (item: {
-            value: ConceptType | null;
-            label: string;
-            count: number;
-          }): JSX.Element => (
-            <button
-              key={item.value ?? 'all'}
-              type="button"
-              aria-pressed={selected === item.value}
-              disabled={item.value !== null && item.count === 0}
-              onClick={(): void => setSelected(item.value)}
-              className={cn(
-                styles.typeItem,
-                'flex items-center justify-between rounded-md text-left text-sm',
-              )}
-            >
-              <span className="flex items-center gap-2">
-                {item.value !== null && (
-                  <span
-                    aria-hidden="true"
-                    className="size-2.5 rounded-full"
-                    style={{
-                      background: ontologyTypes.find(
-                        (type: (typeof ontologyTypes)[number]): boolean =>
-                          type.value === item.value,
-                      )?.color,
-                    }}
-                  />
-                )}
-                {item.label}
-              </span>
-              <span className="tabular-nums text-muted-foreground">
-                {item.count}
-              </span>
-            </button>
-          ),
-        )}
+        ]
+          // 시안처럼 개념이 있는 유형만 보입니다.
+          .filter(
+            (item: { value: ConceptType | null; count: number }): boolean =>
+              item.value === null || item.count > 0,
+          )
+          .map(
+            (item: {
+              value: ConceptType | null;
+              label: string;
+              count: number;
+            }): JSX.Element => {
+              const TypeIcon = item.value ? typeIcon(item.value) : null;
+              return (
+                <button
+                  key={item.value ?? 'all'}
+                  type="button"
+                  aria-pressed={selected === item.value}
+                  disabled={item.value !== null && item.count === 0}
+                  onClick={(): void => setSelected(item.value)}
+                  className={cn(
+                    styles.typeItem,
+                    'flex items-center justify-between rounded-md text-left text-sm',
+                  )}
+                >
+                  <span className="flex items-center gap-2">
+                    {TypeIcon && item.value && (
+                      <TypeIcon
+                        aria-hidden="true"
+                        className="size-4"
+                        style={{ color: typeColor(item.value) }}
+                      />
+                    )}
+                    {item.label}
+                  </span>
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {item.count}
+                  </span>
+                </button>
+              );
+            },
+          )}
         {types.data && types.data.other > 0 && (
           <p className="mt-1 text-sm text-muted-foreground">
             그 밖의 유형 {types.data.other}개
@@ -148,7 +158,7 @@ export function OntologyStructure({
       </nav>
       <section
         aria-label="개념 표"
-        className="flex min-h-0 flex-col gap-2 overflow-auto"
+        className="flex min-h-0 flex-col gap-2 overflow-auto p-4"
       >
         {coverage && (
           <OntologyCoverageNotice coverage={coverage} scope="유형별 개수" />
@@ -169,11 +179,16 @@ export function OntologyStructure({
           <NoResults />
         ) : (
           <>
-            <p className="text-sm text-muted-foreground">
-              {selected ? typeLabel(selected) : '전체'} {total}개 중{' '}
-              {rows.length}개 · 같은 이름이라도 문서마다 따로 셉니다
+            <p className="flex items-baseline gap-2 text-sm">
+              <span className="font-semibold">
+                {selected ? typeLabel(selected) : '전체'}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                개념 {total}개 중 {rows.length}개 · 같은 이름이라도 문서마다
+                따로 셉니다
+              </span>
             </p>
-            <Table>
+            <Table className="text-sm">
               <TableHeader>
                 <TableRow>
                   <TableHead>개념</TableHead>
@@ -187,6 +202,7 @@ export function OntologyStructure({
                 {rows.map((row: ConceptRow): JSX.Element => (
                   <TableRow
                     key={`${row.concept.document}:${row.concept.entity_id}`}
+                    className="[&>td]:py-1.5"
                   >
                     <TableCell>
                       <button
@@ -197,24 +213,39 @@ export function OntologyStructure({
                         {row.concept.name}
                       </button>
                     </TableCell>
-                    <TableCell>{typeLabel(row.concept.type)}</TableCell>
+                    <TableCell>
+                      <span
+                        className="inline-flex items-center gap-1 text-xs"
+                        style={{ color: typeColor(row.concept.type) }}
+                      >
+                        {((): JSX.Element => {
+                          const RowIcon = typeIcon(row.concept.type);
+                          return (
+                            <RowIcon aria-hidden="true" className="size-3.5" />
+                          );
+                        })()}
+                        {typeLabel(row.concept.type)}
+                      </span>
+                    </TableCell>
                     <TableCell className="text-muted-foreground">
                       {documentDisplayName(row.concept.document)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {row.relation_count}
                     </TableCell>
-                    <TableCell
-                      className={cn(
-                        'text-right tabular-nums',
-                        (row.pending_count ?? 0) > 0 && 'text-warning',
+                    <TableCell className="text-right tabular-nums">
+                      {row.pending_count === undefined ? (
+                        <span className="text-muted-foreground">—</span>
+                      ) : (row.pending_count ?? 1) > 0 ? (
+                        // 시안 OE-05: 판단 대기는 작은 노란 표시입니다.
+                        <Badge variant="warning">
+                          {row.pending_count === null
+                            ? '많음'
+                            : row.pending_count}
+                        </Badge>
+                      ) : (
+                        <span className="text-muted-foreground">0</span>
                       )}
-                    >
-                      {row.pending_count === undefined
-                        ? '—'
-                        : row.pending_count === null
-                          ? '많음'
-                          : row.pending_count}
                     </TableCell>
                   </TableRow>
                 ))}

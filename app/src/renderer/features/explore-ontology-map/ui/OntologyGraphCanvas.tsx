@@ -99,7 +99,7 @@ function isKnownType(type: string): boolean {
   );
 }
 /** 고정 9가지 유형은 정해진 색을, 그 밖의 이름은 이름에서 만든 색을 씁니다. 같은 종류끼리 같은 색 타일을 갖게 합니다. */
-function typeColor(type: string): string {
+export function typeColor(type: string): string {
   const known = ontologyTypes.find(
     (item: { value: string }): boolean => item.value === type,
   );
@@ -120,7 +120,7 @@ const typeIcons: Record<string, LucideIcon> = {
   document: FileText,
 };
 /** 유형은 색만으로 구분하지 않도록 아이콘과 글자를 함께 씁니다(시안 OE). */
-function typeIcon(type: string): LucideIcon {
+export function typeIcon(type: string): LucideIcon {
   return typeIcons[type] ?? Shapes;
 }
 type ViewPosition = {
