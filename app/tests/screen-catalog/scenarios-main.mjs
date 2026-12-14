@@ -288,6 +288,10 @@ export const scenarios = [
     act: async (page) => { const area = page.locator('#registration-content'); await area.click(); await area.press('ControlOrMeta+End'); await area.pressSequentially('\n(확인) 냉각수 온도 경고 3회 발생'); } },
   { id: 'D-82', group: '문서', screen: '내용 확인', state: '위치 선택 팝오버', kind: 'overlay', settle: 800,
     act: async (page) => { await page.locator('button[aria-expanded]').filter({ hasText: /페이지|이미지|구간|슬라이드|문서 전체/ }).first().click(); } },
+  // 시안 CR-03: 빈 쪽으로 표시한 모습을 찍고 되돌려 다음 장면(D-83)에 영향이 없게 합니다.
+  { id: 'D-84', group: '문서', screen: '내용 확인', state: '빈 쪽으로 표시', settle: 800,
+    act: async (page) => { await page.keyboard.press('Escape'); await page.locator('#registration-blank').click(); },
+    after: async (page) => { await page.locator('#registration-blank').click(); } },
   { id: 'D-83', group: '문서', screen: '내용 확인', state: '이 내용으로 등록 계속 누른 뒤', settle: 4000,
     act: async (page) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: /등록 계속/ }).first().click(); } },
   { id: 'D-24', group: '문서', screen: '문서 등록', state: '이름이 겹칩니다 확인', route: '/register', settle: 1500,
@@ -640,6 +644,14 @@ export const scenarios = [
   { id: 'S-09', group: 'AI 세션', screen: 'AI 세션', state: '문서에서 들어왔지만 걸린 작업 없음', route: '/sessions?document=' + encodeURIComponent('센서-점검-기준.md'), settle: 2000 },
   { id: 'S-0A', group: 'AI 세션', screen: '분석 작업 상세', state: 'AI 세션에서 연 문서 분석(실제 기록)', route: '/sessions', settle: 2500,
     act: async (page, context) => { await wait(page, 1500); const href = await page.evaluate(() => [...document.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '').find((h) => h.includes('jobId'))); if (!href) throw new Error('분석 작업 링크 없음'); await context.open(href.replace(/^#/, '')); } },
+  // ── 12-15 시안 대조용으로 새로 만든 장면 ──────────────────────────────
+  { id: 'G-60', group: '공통', screen: '앱 틀', state: '진행 중 작업 트레이', route: '/chat', kind: 'overlay', settle: 800,
+    act: async (page, context) => { await freshChat(page); await ask(page, '배터리 관리 기준을 정리해줘 #느림'); await wait(page, 1500); await context.open('/documents'); await wait(page, 1500); await page.getByRole('button', { name: /^작업 트레이/ }).click(); } },
+  { id: 'G-61', group: '공통', screen: '앱 틀', state: 'AI 단추 메뉴', route: '/documents', kind: 'overlay', settle: 800,
+    act: async (page) => { await wait(page, 1500); await page.locator('[data-slot=ai-status-trigger]').click(); } },
+  { id: 'G-62', group: '공통', screen: '앱 틀', state: '도움말 메뉴', route: '/documents', kind: 'overlay', settle: 800,
+    act: async (page) => { await wait(page, 1500); await button(page, '도움말').click(); } },
+  { id: 'S-0B', group: 'AI 세션', screen: '분석 작업 상세', state: '불러오는 중', data: 'altered', route: '/jobs?jobId=' + 'a'.repeat(32), rules: { 'analysis:read': hang }, settle: 800 },
   { id: 'C-24', group: 'AI 채팅', screen: 'AI 채팅', state: '모델 선택 메뉴(Claude)', data: 'altered', route: '/chat', kind: 'overlay', settle: 800,
     rules: { 'runtime:execute': { mode: 'transform', fn: "if (value && value.ok) { value.data.activeProvider = 'claude'; } return value;" } },
     act: async (page) => { /* 시안 CH-09: 입력칸 도구 줄의 모델 단추에서 고릅니다. */ await page.getByRole('button', { name: /모델 고르기/ }).click(); } },
@@ -668,6 +680,13 @@ export const scenarios = [
   // ── 남은 상태(2026-11-27): 로그인 경고·상태줄·목록 갱신·등록 범위·관계 판단 저장·검토함 조회 안내·채팅·산출물·세션·설정 ──
   { id: 'A-12', group: '로그인', screen: '로그인', state: '저장한 로그인에 경고가 있음', data: 'altered', route: '/documents', settle: 1500,
     rules: { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; return { ok: true, data: { status: 'disconnected', ...(value.data.rememberedAccount ? { rememberedAccount: value.data.rememberedAccount } : {}), warning: '계정 기억 파일을 읽지 못해 자동 로그인을 차단했습니다.' } };" } } },
+  // 시안 LG-01: 이 PC에 로그인한 기록이 있으면 최근 계정을 먼저 보입니다.
+  { id: 'A-13', group: '로그인', screen: '로그인', state: '최근 계정 고르기(기록 있음)', data: 'altered', route: '/documents', settle: 1500,
+    rules: { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; const server = (value.data.rememberedAccount && value.data.rememberedAccount.serverUrl) || 'http://127.0.0.1:8787'; return { ok: true, data: { status: 'disconnected', recentAccounts: [{ name: '디자인 검토', serverUrl: server }, { name: '품질 검토', serverUrl: server }] } };" } } },
+  { id: 'A-15', group: '로그인', screen: '로그인', state: '최근 계정에서 다른 계정으로 로그인', data: 'altered', route: '/documents', settle: 1000,
+    rules: { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; const server = (value.data.rememberedAccount && value.data.rememberedAccount.serverUrl) || 'http://127.0.0.1:8787'; return { ok: true, data: { status: 'disconnected', recentAccounts: [{ name: '디자인 검토', serverUrl: server }] } };" } },
+    act: async (page) => { await wait(page, 1200); await button(page, '다른 계정으로 로그인').click(); } },
+  { id: 'G-63', group: '공통', screen: '사용자 가이드', state: '따라 하기', route: '/guide?mode=do', settle: 1500 },
   { id: 'G-48', group: '앱 틀', screen: '상태줄', state: '연결 확인 중', data: 'altered', route: '/documents', settle: 1200,
     // 시안 FR-10: 목록을 연 뒤 다시 확인하는 동안의 모습입니다. 그 뒤의 상태 조회만 멈춥니다.
     act: async (page, context) => { await wait(page, 1500); await context.rules({ 'connection:get-state': hang }); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); } },

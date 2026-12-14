@@ -88,6 +88,23 @@ export function WorkspaceLogin({
         className={`${styles.section} ${styles.login}`}
         aria-labelledby="account-title"
       >
+        {/* 시안 LG-04: 입력 화면의 ‘← 최근 계정’은 로고 위에 둡니다. */}
+        {formShown && recent.length > 0 ? (
+          <KitButton
+            variant="ghost"
+            size="sm"
+            className="-ml-2 w-fit text-muted-foreground"
+            disabled={tools.connectionPending !== null}
+            onClick={(): void => {
+              tools.clearConnectionError();
+              setTried(null);
+              setOther(false);
+            }}
+          >
+            <ArrowLeftIcon />
+            최근 계정
+          </KitButton>
+        ) : null}
         <h1 id="account-title" className={styles.loginBrand}>
           <BrandMark className={styles.loginMark} />
           LLM Wiki
@@ -137,22 +154,6 @@ export function WorkspaceLogin({
           />
         ) : tools.connection ? (
           <>
-            {recent.length > 0 && !waiting ? (
-              <KitButton
-                variant="ghost"
-                size="sm"
-                className="-ml-2 w-fit text-muted-foreground"
-                disabled={tools.connectionPending !== null}
-                onClick={(): void => {
-                  tools.clearConnectionError();
-                  setTried(null);
-                  setOther(false);
-                }}
-              >
-                <ArrowLeftIcon />
-                최근 계정
-              </KitButton>
-            ) : null}
             <ServerAccessForm
               remembered
               name={account?.name ?? ''}
