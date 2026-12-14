@@ -666,13 +666,14 @@ export const scenarios = [
   // ── 남은 상태(2026-11-27): 로그인 경고·상태줄·목록 갱신·등록 범위·관계 판단 저장·검토함 조회 안내·채팅·산출물·세션·설정 ──
   { id: 'A-12', group: '로그인', screen: '로그인', state: '저장한 로그인에 경고가 있음', data: 'altered', route: '/documents', settle: 1500,
     rules: { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; return { ok: true, data: { status: 'disconnected', ...(value.data.rememberedAccount ? { rememberedAccount: value.data.rememberedAccount } : {}), warning: '계정 기억 파일을 읽지 못해 자동 로그인을 차단했습니다.' } };" } } },
-  { id: 'G-48', group: '앱 틀', screen: '상태줄', state: '연결 확인 중', data: 'altered', route: '/documents', settle: 1500,
-    // 첫 조회(로그인 확인)는 통과시키고 앱 틀의 상태 조회부터 멈춥니다.
-    rules: { 'connection:get-state': { mode: 'replace', fn: 'const s = globalThis.__catalogState; s.calls = (s.calls ?? 0) + 1; return s.calls > 1 ? new Promise(() => {}) : next();' } } },
+  { id: 'G-48', group: '앱 틀', screen: '상태줄', state: '연결 확인 중', data: 'altered', route: '/documents', settle: 1200,
+    // 시안 FR-10: 목록을 연 뒤 다시 확인하는 동안의 모습입니다. 그 뒤의 상태 조회만 멈춥니다.
+    act: async (page, context) => { await wait(page, 1500); await context.rules({ 'connection:get-state': hang }); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); } },
   { id: 'G-49', group: '앱 틀', screen: '상태줄', state: '연결 상태 확인 실패', data: 'altered', route: '/documents', settle: 1200,
     act: async (page, context) => { await wait(page, 1500); await context.rules({ 'connection:get-state': fail('연결 상태를 읽지 못했습니다.', 'connection_state_failed') }); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); } },
-  { id: 'G-4A', group: '앱 틀', screen: '상태줄', state: '연결되지 않음', data: 'altered', route: '/documents', settle: 1200,
-    act: async (page, context) => { await wait(page, 1500); await context.rules({ 'connection:get-state': { mode: 'replace', fn: "return { ok: true, data: { status: 'disconnected' } };" } }); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); } },
+  { id: 'G-4A', group: '앱 틀', screen: '상태줄', state: '서버 연결 끊김', data: 'altered', route: '/documents', settle: 1200,
+    // 시안 FR-11: 연결 설정은 그대로이고 서버에 닿지 못하는 상태입니다.
+    act: async (page, context) => { await wait(page, 1500); await context.rules({ 'connection:get-state': { mode: 'replace', fn: "return next().then((value) => value && value.ok && value.data.status === 'connected' ? { ...value, data: { ...value.data, serverUnreachable: true } } : value);" } }); await page.evaluate(() => window.dispatchEvent(new Event('focus'))); } },
   { id: 'D-13', group: '문서', screen: '문서 목록', state: '목록 갱신 중(이전 목록 유지)', data: 'altered', route: '/documents', settle: 500,
     act: async (page, context) => { await wait(page, 1800); await context.rules({ 'documents:list': hang }); const box = page.getByLabel('문서 검색').first(); await box.fill(''); await box.press('Enter'); } },
   { id: 'D-17', group: '문서', screen: '문서 목록', state: '목록 갱신 실패(이전 목록 유지)', data: 'altered', route: '/documents', settle: 1500,
