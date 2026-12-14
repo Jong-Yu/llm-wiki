@@ -1,6 +1,5 @@
 import { useId, useRef, useState } from 'react';
 import type { JSX, ReactNode, SubmitEvent } from 'react';
-import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
@@ -254,14 +253,7 @@ export function OntologyClaimJudgment({
               </p>
             )}
             <div className="flex items-center justify-end gap-2">
-              {permissions.includes('ontology_policy') && (
-                <Link
-                  className="mr-auto text-xs text-primary hover:underline"
-                  to={`/ontology?view=relation-new&document=${encodeURIComponent(basis.assertion.document)}`}
-                >
-                  전문가 의견으로 추가
-                </Link>
-              )}
+              {/* 시안 TD-01: 새 관계 추가는 온톨로지 화면의 ‘새 관계’에서만 엽니다. */}
               {onSkip && (
                 <Button
                   type="button"
