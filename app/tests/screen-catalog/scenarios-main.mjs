@@ -646,7 +646,9 @@ export const scenarios = [
     act: async (page, context) => { await wait(page, 1500); const href = await page.evaluate(() => [...document.querySelectorAll('a')].map((a) => a.getAttribute('href') ?? '').find((h) => h.includes('jobId'))); if (!href) throw new Error('분석 작업 링크 없음'); await context.open(href.replace(/^#/, '')); } },
   // ── 12-15 시안 대조용으로 새로 만든 장면 ──────────────────────────────
   { id: 'G-60', group: '공통', screen: '앱 틀', state: '진행 중 작업 트레이', route: '/chat', kind: 'overlay', settle: 800,
-    act: async (page, context) => { await freshChat(page); await ask(page, '배터리 관리 기준을 정리해줘 #느림'); await wait(page, 1500); await context.open('/documents'); await wait(page, 1500); await page.getByRole('button', { name: /^작업 트레이/ }).click(); } },
+    act: async (page, context) => { await freshChat(page); await ask(page, '배터리 관리 기준을 정리해줘 #느림'); await wait(page, 1500); await context.open('/documents'); await wait(page, 1500); await page.getByRole('button', { name: /^작업 트레이/ }).click(); },
+    // 뒤 장면(C-24 모델 메뉴)이 답변 중이라 막히지 않게 느린 질문을 멈춥니다.
+    after: async (page, context) => { await page.keyboard.press('Escape'); await context.open('/chat'); await wait(page, 1000); await button(page, '응답 중단').click(); await wait(page, 2000); } },
   { id: 'G-61', group: '공통', screen: '앱 틀', state: 'AI 단추 메뉴', route: '/documents', kind: 'overlay', settle: 800,
     act: async (page) => { await wait(page, 1500); await page.locator('[data-slot=ai-status-trigger]').click(); } },
   { id: 'G-62', group: '공통', screen: '앱 틀', state: '도움말 메뉴', route: '/documents', kind: 'overlay', settle: 800,
