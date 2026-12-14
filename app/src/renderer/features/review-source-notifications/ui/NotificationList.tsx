@@ -416,7 +416,7 @@ export function NotificationList({
                   ? { 'data-notification-row': '' }
                   : { 'data-news-row': '' })}
                 className={cn(
-                  'flex items-center gap-3 rounded-lg px-3 py-2 hover:bg-muted/50',
+                  'group flex items-center gap-3 rounded-lg px-3 py-2 hover:bg-muted/50',
                   !row.unread && 'opacity-70',
                 )}
               >
@@ -458,13 +458,16 @@ export function NotificationList({
                   {row.openLabel}
                   <ArrowRightIcon />
                 </Button>
-                <IconButton
-                  icon="trash-2"
-                  variant="ghost"
-                  disabled={working}
-                  label={row.deleteLabel}
-                  onClick={row.remove}
-                />
+                {/* 시안 TD-05: 지우기는 줄에 마우스를 올리거나 초점이 갈 때만 보입니다. */}
+                <span className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <IconButton
+                    icon="trash-2"
+                    variant="ghost"
+                    disabled={working}
+                    label={row.deleteLabel}
+                    onClick={row.remove}
+                  />
+                </span>
               </li>
             );
           })}

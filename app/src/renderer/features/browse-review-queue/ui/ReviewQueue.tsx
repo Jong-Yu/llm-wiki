@@ -232,6 +232,7 @@ function ReviewQueueDetail({
   onClose,
 }: ReviewQueueDetailProps): JSX.Element {
   const kind = todoKind(item.kind);
+  const graph = item.kind === 'document_graph';
   return (
     <>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -261,10 +262,13 @@ function ReviewQueueDetail({
         </Button>
       </div>
       <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
-        {item.title}
+        {graph && item.document
+          ? documentDisplayName(item.document)
+          : item.title}
       </h2>
+      {graph && <p className="text-sm text-muted-foreground">{item.title}</p>}
       {notices}
-      {item.document ? (
+      {graph ? null : item.document ? (
         <Link
           to={`/document?path=${encodeURIComponent(item.document)}`}
           className="focus-ring inline-flex w-fit items-center gap-1 text-sm text-primary hover:underline"
@@ -297,12 +301,16 @@ function ReviewQueueDetail({
       {item.kind !== 'correspondence_judgment' &&
         item.href &&
         item.actionLabel && (
-          <Button asChild className="w-fit">
-            <Link to={item.href} data-review-action="">
-              {item.actionLabel}
-              <ArrowRightIcon />
-            </Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            {/* 관계 추출은 문서 화면에서 실행하므로 단추 하나로 그곳에 갑니다. */}
+            <Button asChild className="w-fit">
+              <Link to={item.href} data-review-action="">
+                {graph && <RefreshCwIcon />}
+                {item.actionLabel}
+                {!graph && <ArrowRightIcon />}
+              </Link>
+            </Button>
+          </div>
         )}
     </>
   );

@@ -398,7 +398,7 @@ export const scenarios = [
   { id: 'R-02', group: '검토함', screen: '검토함', state: '항목 선택 · 판단 입력', route: '/review', settle: 2000,
     act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); } },
   { id: 'R-07', group: '검토함', screen: '검토함', state: '관계 추출 상태 확인 항목 선택', route: '/review', settle: 1500,
-    act: async (page) => { await wait(page, 1500); await page.getByText('관계 추출 상태 확인', { exact: true }).first().click(); } },
+    act: async (page) => { await wait(page, 1500); await page.getByText(/^(관계 추출 전|원문이 바뀌어 관계를 다시 추출해야 함|추출 결과 확인 (가능|필요))$/).first().click(); } },
   { id: 'R-03', group: '검토함', screen: '검토함', state: '판단 · 수정 선택', route: '/review', settle: 1500,
     act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); await wait(page, 1200); await page.getByRole('radio', { name: '수정' }).click(); } },
   { id: 'R-04', group: '검토함', screen: '검토함', state: '추출 상태로 거름', route: '/review', settle: 1500,
