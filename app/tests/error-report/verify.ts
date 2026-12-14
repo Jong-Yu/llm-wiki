@@ -272,7 +272,7 @@ async function verify(): Promise<void> {
     "window.__vocChecks.finish({ok:true,data:{report_id:'a'.repeat(32),created_at:'2026-11-26T00:00:00Z'}})",
   );
   await navigate('오류 보고', '/report');
-  await until("document.body.innerText.includes('오류를 보고했습니다')");
+  await until("document.body.innerText.includes('보고했습니다')");
   assert.equal(
     await js("document.body.innerText.includes('접수 번호 AAAAAAAA')"),
     true,
@@ -307,7 +307,7 @@ async function verify(): Promise<void> {
   window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
   await until(
-    "window.__vocChecks.calls.length===4 && document.body.innerText.includes('오류를 보고했습니다')",
+    "window.__vocChecks.calls.length===4 && document.body.innerText.includes('보고했습니다')",
   );
   assert.deepEqual(rendererErrors, []);
   assertions += 2;

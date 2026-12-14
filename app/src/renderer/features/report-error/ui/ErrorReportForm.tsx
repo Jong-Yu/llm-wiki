@@ -52,10 +52,11 @@ export function ErrorReportForm({
         <span className="flex size-12 items-center justify-center rounded-full bg-success-soft">
           <CheckIcon className="size-6 text-success" />
         </span>
-        <h2 className="m-0 text-xl font-semibold">오류를 보고했습니다</h2>
+        <h2 className="m-0 text-xl font-semibold">보고했습니다</h2>
         {model.receipt ? (
           <p className="m-0 text-sm text-muted-foreground">
-            접수 번호 {shortReceipt(model.receipt)}
+            접수 번호 {shortReceipt(model.receipt)} · 답이 오면 할 일 › 소식에
+            알려 드립니다.
           </p>
         ) : null}
         {model.textOnly ? (
