@@ -96,8 +96,9 @@ export function OntologyClaimJudgment({
   const claim = basis.assertion.claim;
   const knowledge = basis.assertion.knowledge;
   const permissions = basis.scope.permissions;
+  const hasReviewPermission = permissions.includes('ontology_review');
   const canReview =
-    permissions.includes('ontology_review') &&
+    hasReviewPermission &&
     !!claim &&
     !claim.ambiguous &&
     knowledge.status === 'ready' &&
@@ -171,8 +172,8 @@ export function OntologyClaimJudgment({
   const reasonError = form.formState.errors.reason;
   return (
     <div className="grid gap-4" aria-label="판단">
-      {!permissions.includes('ontology_review') && (
-        // 시안 TD-10: 판단 권한이 없으면 단추를 흐리게 두는 대신 맨 위에서 알립니다.
+      {!hasReviewPermission && (
+        // 시안 TD-10: 판단 권한이 없으면 판단 단추·이유 칸을 숨기고 맨 위에서 알립니다.
         <PermissionNotice what="관계 판단" />
       )}
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -189,92 +190,99 @@ export function OntologyClaimJudgment({
         {object}
       </h2>
       {source}
-      <form
-        className="grid gap-3"
-        onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
-          void form.handleSubmit(submit)(event);
-        }}
-      >
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          aria-label="판단 선택"
-          className="w-full"
-          value={chosen ?? ''}
-          disabled={!canReview}
-          onValueChange={(value: string): void => {
-            if (value) choose(value as Judgment);
+      {hasReviewPermission && (
+        <form
+          className="grid gap-3"
+          onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
+            void form.handleSubmit(submit)(event);
           }}
         >
-          {judgments.map((item: (typeof judgments)[number]): JSX.Element => {
-            const JudgmentIcon = item.icon;
-            return (
-              <ToggleGroupItem
-                key={item.action}
-                value={item.action}
-                data-action={item.action}
-                className="flex-1"
-              >
-                <JudgmentIcon />
-                {item.label}
-              </ToggleGroupItem>
-            );
-          })}
-        </ToggleGroup>
-        <fieldset
-          disabled={!canReview}
-          className="m-0 grid min-w-0 gap-3 border-0 p-0"
-        >
-          {chosen === 'edit' && (
-            <OntologyAssertionFields
-              leaves={leaves}
-              form={form}
-              entities={entities}
+          <ToggleGroup
+            type="single"
+            variant="outline"
+            size="sm"
+            aria-label="판단 선택"
+            className="w-full"
+            value={chosen ?? ''}
+            disabled={!canReview}
+            onValueChange={(value: string): void => {
+              if (value) choose(value as Judgment);
+            }}
+          >
+            {judgments.map((item: (typeof judgments)[number]): JSX.Element => {
+              const JudgmentIcon = item.icon;
+              return (
+                <ToggleGroupItem
+                  key={item.action}
+                  value={item.action}
+                  data-action={item.action}
+                  className="flex-1"
+                >
+                  <JudgmentIcon />
+                  {item.label}
+                </ToggleGroupItem>
+              );
+            })}
+          </ToggleGroup>
+          <fieldset
+            disabled={!canReview}
+            className="m-0 grid min-w-0 gap-3 border-0 p-0"
+          >
+            {chosen === 'edit' && (
+              <OntologyAssertionFields
+                leaves={leaves}
+                form={form}
+                entities={entities}
+              />
+            )}
+            <Textarea
+              {...form.register('reason')}
+              rows={3}
+              placeholder="이유"
+              aria-label="이유"
+              aria-invalid={!!reasonError}
+              aria-describedby={reasonError ? errorId : undefined}
             />
-          )}
-          <Textarea
-            {...form.register('reason')}
-            rows={3}
-            placeholder="이유"
-            aria-label="이유"
-            aria-invalid={!!reasonError}
-            aria-describedby={reasonError ? errorId : undefined}
-          />
-          {reasonError && (
-            <p role="alert" id={errorId} className="text-sm text-destructive">
-              {reasonError.message}
-            </p>
-          )}
-          {inputError && (
-            <p role="alert" className="text-sm text-destructive">
-              {inputError}
-            </p>
-          )}
-          <div className="flex items-center justify-end gap-2">
-            {permissions.includes('ontology_policy') && (
-              <Link
-                className="mr-auto text-xs text-primary hover:underline"
-                to={`/ontology?view=relation-new&document=${encodeURIComponent(basis.assertion.document)}`}
+            {reasonError && (
+              <p role="alert" id={errorId} className="text-sm text-destructive">
+                {reasonError.message}
+              </p>
+            )}
+            {inputError && (
+              <p role="alert" className="text-sm text-destructive">
+                {inputError}
+              </p>
+            )}
+            <div className="flex items-center justify-end gap-2">
+              {permissions.includes('ontology_policy') && (
+                <Link
+                  className="mr-auto text-xs text-primary hover:underline"
+                  to={`/ontology?view=relation-new&document=${encodeURIComponent(basis.assertion.document)}`}
+                >
+                  전문가 의견으로 추가
+                </Link>
+              )}
+              {onSkip && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={onSkip}
+                >
+                  건너뛰기
+                </Button>
+              )}
+              <Button
+                type="submit"
+                size="sm"
+                disabled={!chosen || model.state.phase === 'saving'}
               >
-                전문가 의견으로 추가
-              </Link>
-            )}
-            {onSkip && (
-              <Button type="button" variant="ghost" size="sm" onClick={onSkip}>
-                건너뛰기
+                판단 저장 · 다음
               </Button>
-            )}
-            <Button
-              type="submit"
-              size="sm"
-              disabled={!chosen || model.state.phase === 'saving'}
-            >
-              판단 저장 · 다음
-            </Button>
-          </div>
-        </fieldset>
-      </form>
+            </div>
+          </fieldset>
+        </form>
+      )}
       {model.state.phase === 'error' && (
         <p role="alert" className="text-sm text-destructive">
           {model.state.error.message}
