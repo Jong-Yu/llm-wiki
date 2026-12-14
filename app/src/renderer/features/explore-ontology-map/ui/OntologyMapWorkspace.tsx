@@ -19,7 +19,12 @@ import {
   ErrorState,
   toast,
 } from '@renderer/shared/ui/kit';
-import { CircleAlertIcon, RefreshCwIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  CircleAlertIcon,
+  PencilIcon,
+  RefreshCwIcon,
+} from 'lucide-react';
 import { EmptyState } from '@renderer/shared/ui/PageNotice';
 import { Tabs } from '@renderer/shared/ui/Tabs';
 import type {
@@ -63,6 +68,27 @@ import { ontologyTermLabel } from '../model/ontologyLabels';
 import { OntologyCleanupPage } from './OntologyCleanupPage';
 import styles from './OntologyMapWorkspace.module.scss';
 
+const EDGE_ORIGIN_LABELS: Record<MapEdge['origin'], string> = {
+  machine: 'AI 추출',
+  expert: '전문가 판단',
+  candidate: '연결 후보',
+};
+
+/** 관계선 판단 칸에 보일 원문 인용과 줄 번호를 꺼냅니다. */
+function edgeEvidence(assertion: MapAssertion): {
+  quote: string | null;
+  line: number | null;
+} {
+  const evidence = assertion.value.evidence;
+  if (typeof evidence === 'string') return { quote: evidence, line: null };
+  if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence))
+    return { quote: null, line: null };
+  const record = evidence as Record<string, unknown>;
+  const quote = typeof record.quote === 'string' ? record.quote : null;
+  const raw = record.line ?? record.start_line ?? record.line_start;
+  return { quote, line: typeof raw === 'number' ? raw : null };
+}
+
 type OntologyDraft = {
   key: string;
   kind: OntologyDraftKind;
@@ -99,6 +125,8 @@ export function OntologyMapWorkspace(): JSX.Element {
     explicitScopeDocument ?? (multiDocumentTask ? null : targetDocument);
   const [query, setQuery] = useState('');
   const [indexOpen, setIndexOpen] = useState(false);
+  // 시안 OD-01: 관계선을 누르면 오른쪽 상세 대신 선 아래 판단 칸만 엽니다. ‘자세히’로 상세를 엽니다.
+  const [peekKey, setPeekKey] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<OntologyDraft[]>([]);
   const [cleanupWorkspaces, setCleanupWorkspaces] = useState<
     CleanupWorkspace[]
@@ -1017,20 +1045,94 @@ export function OntologyMapWorkspace(): JSX.Element {
                     memory={graphMemory}
                     graph={graph}
                     focus={focus}
-                    selectedKey={selectedAssertion?.key || null}
+                    selectedKey={selectedAssertion?.key || peekKey}
                     selectedConceptKey={selectedConceptKey}
                     coveredRight={inspectorVisible ? 372 : 0}
                     onSelectAssertion={(edge: MapEdge): void => {
+                      if (!relationPanelOpen && !inspectorVisible) {
+                        setPeekKey(edge.key === peekKey ? null : edge.key);
+                        return;
+                      }
                       const assertion = graph.assertions.find(
                         (item: MapAssertion): boolean => item.key === edge.key,
                       );
                       if (assertion) selectAssertion(assertion);
                     }}
+                    edgePopover={
+                      relationPanelOpen
+                        ? undefined
+                        : (edge: MapEdge): JSX.Element | null => {
+                            // 시안 OD-01: 고른 관계선 아래에서 근거 한 줄을 보고 바로 판단으로 갑니다.
+                            const assertion = graph.assertions.find(
+                              (item: MapAssertion): boolean =>
+                                item.key === edge.key,
+                            );
+                            if (!assertion || edge.key !== peekKey) return null;
+                            const { quote, line } = edgeEvidence(assertion);
+                            const correctable =
+                              !candidate &&
+                              !policy &&
+                              !assertion.claim?.authored_event_id &&
+                              !!model.snapshot?.scope.permissions.includes(
+                                'ontology_review',
+                              );
+                            return (
+                              <>
+                                <p className="text-xs text-muted-foreground">
+                                  {EDGE_ORIGIN_LABELS[assertion.origin]}
+                                  {line ? ` · 근거 ${line}행` : ''}
+                                </p>
+                                <p className="line-clamp-3 text-sm">
+                                  {quote
+                                    ? `“${quote}”`
+                                    : '확인 가능한 원문 인용이 없습니다.'}
+                                </p>
+                                <div className="flex items-center gap-1.5">
+                                  <KitButton
+                                    size="sm"
+                                    className="flex-1"
+                                    disabled={loadingBasis || !assertion.claim}
+                                    onClick={(): void => beginReview(assertion)}
+                                  >
+                                    <CheckIcon />
+                                    검토·판단
+                                  </KitButton>
+                                  {correctable && (
+                                    <KitButton
+                                      size="icon-sm"
+                                      variant="outline"
+                                      aria-label="원문 근거 정정"
+                                      title="원문 근거 정정"
+                                      disabled={loadingBasis}
+                                      onClick={(): void => {
+                                        setPeekKey(null);
+                                        beginCorrection(assertion);
+                                      }}
+                                    >
+                                      <PencilIcon />
+                                    </KitButton>
+                                  )}
+                                  <KitButton
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={(): void => {
+                                      setPeekKey(null);
+                                      selectAssertion(assertion);
+                                    }}
+                                  >
+                                    자세히
+                                  </KitButton>
+                                </div>
+                              </>
+                            );
+                          }
+                    }
                     onSelectConcept={
                       relationPanelOpen ? pickRelationConcept : inspectConcept
                     }
                     onMoveConcept={moveFocus}
                     onClearSelection={(): void => {
+                      setPeekKey(null);
                       if (inspectorOpen && !relationPanelOpen) closeDetails();
                     }}
                   />

@@ -373,6 +373,8 @@ export const scenarios = [
 
   // ── 온톨로지: 문서별 지도와 작업 화면 ───────────────────────────────
   { id: 'O-10', group: '온톨로지', screen: '문서별 지도', state: '기본', route: map(SENSOR), settle: 3000 },
+  { id: 'O-10A', group: '온톨로지', screen: '문서별 지도', state: '관계선 판단 칸', route: map(SENSOR), settle: 1500,
+    act: async (page) => { await wait(page, 2500); await page.getByRole('button', { name: /측정/ }).first().click(); } },
   { id: 'O-11', group: '온톨로지', screen: '문서별 지도', state: '개념 목록 열림', route: map(SENSOR), settle: 1500,
     act: async (page) => { await wait(page, 2000); await button(page, '개념 목록 열기').click(); } },
   { id: 'O-19', group: '온톨로지', screen: '문서별 지도', state: '개념 선택 · 상세 패널', route: map(SENSOR), settle: 1800,

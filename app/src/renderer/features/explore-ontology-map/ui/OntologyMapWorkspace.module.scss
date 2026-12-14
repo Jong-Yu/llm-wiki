@@ -8,23 +8,23 @@
   // 안쪽 패널 사이 간격은 공통 틀 배경이 보이도록 투명하게 둡니다.
   background-color: transparent;
   font: 13px/20px var(--wiki-font-family-ui);
-  :where(&) :where(button, input, select, textarea) {
+  :where(&) :where(button, input, select, textarea):where(:not([data-slot])) {
     font-family: inherit;
     font-size: inherit;
     line-height: var(--wiki-component-control-line-height);
     color: inherit;
   }
-  :where(&) :where(button) {
+  :where(&) :where(button):where(:not([data-slot])) {
     cursor: pointer;
     background-color: var(--wiki-color-surface-canvas);
     border: 1px solid var(--wiki-color-border-default);
     border-radius: var(--wiki-component-control-radius);
     padding: 7px 12px;
   }
-  :where(&) :where(button:hover:not(:disabled)) {
+  :where(&) :where(button:hover:not(:disabled)):where(:not([data-slot])) {
     background-color: var(--wiki-color-surface-hover);
   }
-  :where(&) :where(button:disabled) {
+  :where(&) :where(button:disabled):where(:not([data-slot])) {
     cursor: default;
     opacity: 0.5;
   }
