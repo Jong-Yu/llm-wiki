@@ -2,7 +2,7 @@ import { documentDisplayName } from '@renderer/domains/documents';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
-import { FileQuestionIcon, RefreshCwIcon } from 'lucide-react';
+import { FileQuestionIcon, RefreshCwIcon, TriangleAlert } from 'lucide-react';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { formatTimestampWithZone } from '@renderer/shared/lib/formatTimestamp';
 import type {
@@ -14,6 +14,9 @@ import type { QuestionSession } from '@contracts/questionRuns.contract';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
   Badge,
   Button,
   EmptyState,
@@ -37,6 +40,11 @@ import {
   AnalysisReceiptDetails,
 } from './AnalysisReceiptDetails';
 
+/** 자주 나오는 작업 막힘 사유의 쉬운 말입니다. 모르는 사유는 원래 이름을 보입니다. */
+const BLOCKER_LABELS: Record<string, string> = {
+  input_revalidation_required: '원본이 바뀌었는지 다시 확인해야 합니다',
+  personal_ai_execution_required: '이 PC의 AI로 다시 실행해야 합니다',
+};
 type AnalysisJobWorkspaceProps = {
   jobId: string | null;
   embedded?: boolean;
@@ -342,7 +350,9 @@ export function AnalysisJobWorkspace({
                   </dd>
                 </dl>
                 <div className="flex flex-wrap gap-2 [&>button]:inline-flex [&>button]:h-8 [&>button]:items-center [&>button]:rounded-md [&>button]:border [&>button]:px-3 [&>button]:text-sm disabled:[&>button]:opacity-50">
-                  <button
+                  <Button
+                    variant="outline"
+                    size="sm"
                     type="button"
                     disabled={
                       busy ||
@@ -354,9 +364,11 @@ export function AnalysisJobWorkspace({
                     }}
                   >
                     실행 가능 여부 확인
-                  </button>
+                  </Button>
                   {allowExecution && detail.local.status === 'running' && (
-                    <button
+                    <Button
+                      variant="outline"
+                      size="sm"
                       type="button"
                       disabled={busy}
                       onClick={(): void => {
@@ -364,12 +376,14 @@ export function AnalysisJobWorkspace({
                       }}
                     >
                       이 기기의 실행 중단
-                    </button>
+                    </Button>
                   )}
                   {allowExecution &&
                     detail.job.state !== 'cancelled' &&
                     detail.job.result_summary.status !== 'complete' && (
-                      <button
+                      <Button
+                        variant="outline"
+                        size="sm"
                         ref={cancelTrigger}
                         type="button"
                         disabled={busy}
@@ -380,21 +394,26 @@ export function AnalysisJobWorkspace({
                         onClick={(): void => setConfirmCancel(true)}
                       >
                         작업 취소 검토
-                      </button>
+                      </Button>
                     )}
                 </div>
                 {detail.job.blockers.length > 0 &&
                   detail.job.result_summary.status !== 'complete' && (
-                    <section className={styles.todo} aria-label="필요한 작업">
-                      <h3>필요한 작업</h3>
-                      <ul className={styles.checkList}>
-                        {detail.job.blockers.map(
-                          (blocker: string): JSX.Element => (
-                            <li key={blocker}>{blocker}</li>
-                          ),
-                        )}
-                      </ul>
-                    </section>
+                    <Alert variant="warning" aria-label="필요한 작업">
+                      <TriangleAlert />
+                      <AlertTitle>필요한 작업</AlertTitle>
+                      <AlertDescription>
+                        <ul className="m-0 grid list-disc gap-1 pl-4">
+                          {detail.job.blockers.map(
+                            (blocker: string): JSX.Element => (
+                              <li key={blocker}>
+                                {BLOCKER_LABELS[blocker] ?? blocker}
+                              </li>
+                            ),
+                          )}
+                        </ul>
+                      </AlertDescription>
+                    </Alert>
                   )}
                 {allowExecution && inspection && (
                   <section
@@ -420,9 +439,11 @@ export function AnalysisJobWorkspace({
                       </p>
                     )}
                     {inspection.mode && (
-                      <button
+                      <Button
+                        variant="default"
+                        size="sm"
                         type="button"
-                        className={styles.primaryAction}
+
                         disabled={busy || inspection.blockers.length > 0}
                         onClick={(): void => {
                           void operate('execute');
@@ -431,7 +452,7 @@ export function AnalysisJobWorkspace({
                         {inspection.mode === 'resume'
                           ? '이 작업 이어서 실행'
                           : '이 작업 실행'}
-                      </button>
+                      </Button>
                     )}
                   </section>
                 )}
@@ -449,7 +470,9 @@ export function AnalysisJobWorkspace({
                       결과는 보존됩니다.
                     </p>
                     <div className={styles.actions}>
-                      <button
+                      <Button
+                        variant="outline"
+                        size="sm"
                         type="button"
                         disabled={busy}
                         onClick={(): void => {
@@ -457,8 +480,10 @@ export function AnalysisJobWorkspace({
                         }}
                       >
                         이 작업 취소
-                      </button>
-                      <button
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
                         type="button"
                         onClick={(): void => {
                           setConfirmCancel(false);
@@ -466,7 +491,7 @@ export function AnalysisJobWorkspace({
                         }}
                       >
                         돌아가기
-                      </button>
+                      </Button>
                     </div>
                   </section>
                 )}
