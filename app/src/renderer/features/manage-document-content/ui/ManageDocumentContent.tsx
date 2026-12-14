@@ -376,6 +376,24 @@ function LoadedDocument({
     : 'unknown';
   const relationNeedsRun =
     relationStatus === 'stale' || relationStatus === 'missing';
+  // 할 일의 ‘관계 추출’(시안 TD-04)은 extract=1로 이 화면을 열고, 관계 상태를 읽은 뒤 한 번만 추출을 시작합니다.
+  const extractRequested = parameters.get('extract') === '1';
+  const startRequestedExtraction = useEffectEvent((): void => {
+    const next = new URLSearchParams(parameters);
+    next.delete('extract');
+    setParameters(next, { replace: true });
+    if (
+      relationNeedsRun &&
+      !extractionBlocked &&
+      !aiRequired &&
+      extraction.canPrepare
+    )
+      void extraction.run();
+  });
+  useEffect((): void => {
+    if (active && extractRequested && relationChecked)
+      startRequestedExtraction();
+  }, [active, extractRequested, relationChecked]);
   const bodyText = (current.body ?? current.content).trim();
   const badge = relationBadge(
     relationChecked,

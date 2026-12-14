@@ -244,7 +244,7 @@ async function review(): Promise<void> {
     await js(
       `${active}.querySelector('[data-review-action]')?.getAttribute('href')`,
     ),
-    `#/document?path=${encodeURIComponent('변경 문서.md')}`,
+    `#/document?path=${encodeURIComponent('변경 문서.md')}&extract=1`,
   );
   await selectReview('correspondence_judgment');
   assert.equal(

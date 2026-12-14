@@ -302,14 +302,22 @@ function ReviewQueueDetail({
         item.href &&
         item.actionLabel && (
           <div className="flex flex-wrap gap-2">
-            {/* 관계 추출은 문서 화면에서 실행하므로 단추 하나로 그곳에 갑니다. */}
-            <Button asChild className="w-fit">
-              <Link to={item.href} data-review-action="">
+            {/* 시안 TD-04: ‘관계 추출’은 문서 화면을 열며 바로 추출을 시작하고, ‘문서 열기’는 문서만 엽니다. */}
+            <Button asChild size="sm" className="w-fit">
+              <Link
+                to={graph ? `${item.href}&extract=1` : item.href}
+                data-review-action=""
+              >
                 {graph && <RefreshCwIcon />}
                 {item.actionLabel}
                 {!graph && <ArrowRightIcon />}
               </Link>
             </Button>
+            {graph && (
+              <Button asChild size="sm" variant="outline" className="w-fit">
+                <Link to={item.href}>문서 열기</Link>
+              </Button>
+            )}
           </div>
         )}
     </>

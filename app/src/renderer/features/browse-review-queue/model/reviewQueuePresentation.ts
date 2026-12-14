@@ -119,7 +119,7 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
       title: graphStatusTitle(item.graph_status),
       detail: `${graphStatusLabel(item.graph_status)}. 문서에서 저장된 본문과 기존 추출 결과를 확인한 뒤 관계를 다시 추출할 수 있습니다.`,
       href: `/document?path=${path}`,
-      actionLabel: '문서에서 관계 추출',
+      actionLabel: stale ? '관계 다시 추출' : '관계 추출',
     };
   }
   if (item.kind === 'pending_document_event')
