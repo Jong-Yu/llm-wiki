@@ -1,9 +1,9 @@
-import { Button } from '@renderer/shared/ui/Button';
 import { useEffect, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import type { WorkspaceMembership } from '@contracts/connection.contract';
 import { cn } from '@renderer/shared/lib/cn';
-import { PageSection } from '@renderer/shared/ui/kit';
+import { LogOut, RefreshCw } from 'lucide-react';
+import { Button as KitButton, PageSection } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { useWorkspaceTools } from '../model/useWorkspaceTools';
@@ -116,44 +116,51 @@ export function WorkspaceTools({
           busy={busy}
         >
           {connected ? (
-            <div className={styles.card}>
-              <span className={styles.avatar} aria-hidden="true">
-                {Array.from(connected.displayName ?? '사')[0]}
-              </span>
-              <div>
-                <strong>{connected.displayName ?? '로그인한 사용자'}</strong>
-                <div className={styles.note}>
-                  {connected.serverUrl.replace(/api\/v1\/$/, '')}
-                </div>
-              </div>
-              <div className={styles.cardActions}>
-                <span className={styles.goodBadge}>
-                  {busy ? '확인 중' : '연결됨'}
+            // 시안 ST-01: 머리글자 · 이름 · 주소와 연결 상태 한 줄, 오른쪽에 연결 확인 · 로그아웃입니다.
+            <div className="grid gap-3">
+              <div className="flex items-center gap-3">
+                <span
+                  className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-soft text-sm font-medium text-primary"
+                  aria-hidden="true"
+                >
+                  {Array.from(connected.displayName ?? '사')[0]}
                 </span>
-                <button
-                  type="button"
-                  className={styles.textButton}
+                <div className="grid min-w-0 flex-1 gap-0.5">
+                  <strong className="truncate text-sm font-medium">
+                    {connected.displayName ?? '로그인한 사용자'}
+                  </strong>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {connected.serverUrl.replace(/api\/v1\/$/, '')} ·{' '}
+                    <span className="text-success">
+                      {busy ? '확인 중' : '연결됨'}
+                    </span>
+                  </span>
+                </div>
+                <KitButton
+                  variant="ghost"
+                  size="sm"
                   disabled={busy}
                   onClick={(): void => {
                     void tools.refresh();
                   }}
                 >
+                  <RefreshCw />
                   연결 확인
-                </button>
-                <Button
-                  variant="surface"
-                  type="button"
-                  className={styles.button}
+                </KitButton>
+                <KitButton
+                  variant="ghost"
+                  size="sm"
                   disabled={busy}
                   onClick={(): void => {
                     void tools.disconnect();
                   }}
                 >
+                  <LogOut />
                   로그아웃
-                </Button>
+                </KitButton>
               </div>
-              <div className={styles.cardFooter}>
-                <p className={styles.note}>
+              <div className="grid gap-2">
+                <p className="m-0 text-xs text-muted-foreground">
                   현재 작업 공간{' '}
                   <strong>
                     {connected.workspaces.find(

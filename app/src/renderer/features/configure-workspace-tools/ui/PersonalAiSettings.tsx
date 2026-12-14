@@ -139,19 +139,19 @@ export function PersonalAiSettings({
           </Button>
         </div>
       )}
-      <div
-        className={styles.providers}
-        role="group"
-        aria-label="연결할 AI 선택"
-      >
-        {(['claude', 'codex'] as const).map(
-          (provider: AiProvider): JSX.Element => (
+      {/* 시안 ST-01: AI마다 카드 한 장. 쓰는 AI는 상태·행동까지, 다른 AI는 누르면 바꿉니다. */}
+      <div className="grid gap-2" role="group" aria-label="연결할 AI 선택">
+        {(selected === 'codex'
+          ? (['codex', 'claude'] as const)
+          : (['claude', 'codex'] as const)
+        ).map((provider: AiProvider): JSX.Element => {
+          const pick = (
             <button
-              key={provider}
               type="button"
-              className={styles.provider}
+              data-slot="provider-pick"
               aria-pressed={selected === provider}
               disabled={busy || !state}
+              className="rounded-sm bg-transparent p-0 text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-100"
               onClick={(): void => {
                 if (provider !== selected)
                   void onRequest({ operation: 'select-provider', provider });
@@ -159,26 +159,50 @@ export function PersonalAiSettings({
             >
               {providers[provider]}
             </button>
-          ),
-        )}
+          );
+          if (state && provider === selected)
+            return (
+              <AiStatusCard
+                key={provider}
+                level={level}
+                providerName={providers[selected]}
+                name={pick}
+                connection={
+                  connection?.provider === selected ? connection : undefined
+                }
+                busy={busy}
+                issue={Boolean(state.issue)}
+                onRequest={onRequest}
+                onChangePath={openPaths}
+                advancedId={advancedId}
+                canDiagnose={
+                  selected === 'claude' && state.platform === 'win32'
+                }
+                diagnosing={pending === 'diagnose-claude'}
+                diagnosticReport={state.diagnosticReport}
+              />
+            );
+          return (
+            <div
+              key={provider}
+              className="relative flex items-center gap-3 rounded-lg border p-3 hover:bg-accent/40"
+            >
+              <span
+                aria-hidden="true"
+                className="size-4 shrink-0 rounded-full border border-input"
+              />
+              <div className="grid min-w-0 flex-1 gap-0.5 text-sm font-medium [&>button]:after:absolute [&>button]:after:inset-0">
+                {pick}
+                <span className="text-xs font-normal text-muted-foreground">
+                  고르면 이 AI로 질문과 문서 분석을 합니다
+                </span>
+              </div>
+            </div>
+          );
+        })}
       </div>
       {state && selected && (
         <>
-          <AiStatusCard
-            level={level}
-            providerName={providers[selected]}
-            connection={
-              connection?.provider === selected ? connection : undefined
-            }
-            busy={busy}
-            issue={Boolean(state.issue)}
-            onRequest={onRequest}
-            onChangePath={openPaths}
-            advancedId={advancedId}
-            canDiagnose={selected === 'claude' && state.platform === 'win32'}
-            diagnosing={pending === 'diagnose-claude'}
-            diagnosticReport={state.diagnosticReport}
-          />
           {connected && pathsNeeded && (
             <StatusNotice
               tone="warning"

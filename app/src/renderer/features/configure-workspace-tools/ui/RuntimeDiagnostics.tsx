@@ -1,4 +1,5 @@
-import { Button } from '@renderer/shared/ui/Button';
+import { Check, Minus, RefreshCw, Search } from 'lucide-react';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import type { JSX, Ref } from 'react';
 import type {
   RuntimeCheck,
@@ -104,10 +105,12 @@ export function RuntimeDiagnostics({
 
   return (
     <>
-      <section className={styles.processingStatus} aria-label="문서 처리 상태">
-        <h3>문서 처리 상태</h3>
+      <section className="grid gap-1" aria-label="문서 처리 상태">
+        <h3 className="m-0 text-sm font-medium">문서 처리 상태</h3>
         {state.checks.length === 0 && (
-          <p className={styles.note}>문서 처리 진단 미실행</p>
+          <p className="m-0 text-xs text-muted-foreground">
+            아직 확인하지 않았습니다. 아래 ‘문서 처리 환경 확인’을 누르세요.
+          </p>
         )}
         {state.saved && (
           <p className={styles.note} role="status">
@@ -122,83 +125,104 @@ export function RuntimeDiagnostics({
           </details>
         )}
       </section>
-      <div className={styles.panel}>
-        <h3>프로그램 위치 변경</h3>
-        <button
-          type="button"
-          className={styles.textButton}
-          disabled={disabled}
-          onClick={(): void => {
-            void onRequest({ operation: 'discover-cli' });
-          }}
-        >
-          {pending === 'discover-cli'
-            ? '실행 파일을 찾고 있습니다…'
-            : 'AI 프로그램 자동으로 찾기'}
-        </button>
-        <dl className={styles.paths}>
+      {/* 시안 ST-01: 프로그램마다 한 줄(확인 표시 · 이름 · 위치 · 위치 바꾸기)입니다. */}
+      <section className="grid gap-1" aria-label="프로그램 위치 변경">
+        <h3 className="m-0 text-sm font-medium">프로그램 위치</h3>
+        <ul className="m-0 grid list-none divide-y p-0">
           {paths.map(
             ({
               kind,
               label,
               description,
-            }: RuntimePathDescription): JSX.Element => (
-              <div key={kind}>
-                <dt>{label}</dt>
-                <dd>
-                  <code>{state.settings[kind] || '설정하지 않음'}</code>
-                  <Button
-                    variant="surface"
-                    type="button"
-                    className={styles.button}
-                    disabled={disabled}
-                    onClick={(): void => {
-                      void onRequest({ operation: 'choose', kind });
-                    }}
-                    ref={
-                      kind === selectedProvider ? providerPathRef : undefined
-                    }
-                    aria-label={`${label} 선택`}
-                  >
-                    {kind === 'root' || kind === 'tessdata'
-                      ? '폴더 선택'
-                      : '파일 선택'}
-                  </Button>
-                </dd>
-                <dd>
-                  <p className={styles.note}>{description}</p>
-                </dd>
-              </div>
-            ),
+            }: RuntimePathDescription): JSX.Element => {
+              const value = state.settings[kind];
+              return (
+                <li key={kind} className="grid gap-0.5 py-2">
+                  <div className="flex items-center gap-3">
+                    {value ? (
+                      <Check
+                        aria-label="설정됨"
+                        className="size-4 shrink-0 text-success"
+                      />
+                    ) : (
+                      <Minus
+                        aria-label="설정하지 않음"
+                        className="size-4 shrink-0 text-muted-foreground"
+                      />
+                    )}
+                    <span className="w-44 shrink-0 text-sm text-muted-foreground">
+                      {label}
+                    </span>
+                    <code
+                      className="min-w-0 flex-1 truncate font-mono text-xs"
+                      title={value || undefined}
+                    >
+                      {value || '설정하지 않음'}
+                    </code>
+                    <KitButton
+                      variant="outline"
+                      size="sm"
+                      disabled={disabled}
+                      onClick={(): void => {
+                        void onRequest({ operation: 'choose', kind });
+                      }}
+                      ref={
+                        kind === selectedProvider ? providerPathRef : undefined
+                      }
+                      aria-label={`${label} 선택`}
+                    >
+                      위치 바꾸기
+                    </KitButton>
+                  </div>
+                  {!value && (
+                    <p className="m-0 pl-7 text-xs text-muted-foreground">
+                      {description}
+                    </p>
+                  )}
+                </li>
+              );
+            },
           )}
-        </dl>
-        <div className={styles.actionRow}>
-          <Button
-            variant="surface"
-            type="button"
-            className={styles.button}
-            disabled={disabled}
-            onClick={(): void => {
-              void onRequest({ operation: 'diagnose' });
-            }}
-          >
-            {pending === 'diagnose'
-              ? '문서 처리 환경 확인 중…'
-              : '문서 처리 환경 확인'}
-          </Button>
-          <Button
-            variant="surface"
-            type="button"
-            className={styles.button}
+        </ul>
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <KitButton
+            variant="outline"
+            size="sm"
             disabled={disabled || Boolean(state.issue)}
             onClick={(): void => {
               void onRequest({ operation: 'save' });
             }}
           >
             {pending === 'save' ? '저장 중…' : '변경한 위치 저장'}
-          </Button>
+          </KitButton>
+          <KitButton
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={(): void => {
+              void onRequest({ operation: 'diagnose' });
+            }}
+          >
+            <RefreshCw />
+            {pending === 'diagnose'
+              ? '문서 처리 환경 확인 중…'
+              : '문서 처리 환경 확인'}
+          </KitButton>
+          <KitButton
+            variant="ghost"
+            size="sm"
+            disabled={disabled}
+            onClick={(): void => {
+              void onRequest({ operation: 'discover-cli' });
+            }}
+          >
+            <Search />
+            {pending === 'discover-cli'
+              ? '실행 파일을 찾고 있습니다…'
+              : 'AI 프로그램 자동으로 찾기'}
+          </KitButton>
         </div>
-      </div>
+      </section>
     </>
   );
 }

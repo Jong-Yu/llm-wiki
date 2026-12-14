@@ -1,5 +1,5 @@
 import { Button } from '@renderer/shared/ui/Button';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import type {
   RuntimeRequest,
   CliConnection,
@@ -10,15 +10,17 @@ import {
   formatTimestamp,
   formatTimestampWithZone,
 } from '@renderer/shared/lib/formatTimestamp';
-import { Icon } from '@renderer/shared/ui/Icon';
-import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import type { StatusNoticeProps } from '@renderer/shared/ui/StatusNotice';
+import { CheckCircle2 } from 'lucide-react';
+import { cn } from '@renderer/shared/lib/cn';
+import { Badge, Button as KitButton } from '@renderer/shared/ui/kit';
 import styles from './WorkspaceTools.module.scss';
 import cardStyles from './AiStatusCard.module.scss';
 
 type AiStatusCardProps = {
   level: AiConnectionLevel;
   providerName: string;
+  /** 이름 자리(제공자 고르기 단추)입니다. 없으면 이름 글자만 보입니다. */
+  name?: ReactNode;
   connection?: CliConnection;
   busy: boolean;
   issue: boolean;
@@ -30,14 +32,14 @@ type AiStatusCardProps = {
   diagnosing: boolean;
   diagnosticReport?: DiagnosticReport;
 };
-const tones: Record<AiConnectionLevel, StatusNoticeProps['tone']> = {
-  verified: 'success',
-  login: 'info',
-  required: 'warning',
-  waiting: 'warning',
-  checking: 'info',
-  error: 'error',
-  unknown: 'warning',
+const DOT: Record<AiConnectionLevel, string> = {
+  verified: 'bg-success',
+  login: 'bg-info',
+  required: 'bg-destructive',
+  waiting: 'bg-warning',
+  checking: 'bg-info',
+  error: 'bg-destructive',
+  unknown: 'bg-warning',
 };
 
 /** 오늘 확인한 호출은 시각만 짧게 보이고, 지난 호출은 날짜까지 보존합니다. */
@@ -52,6 +54,7 @@ function verifiedTimeLabel(value: string): string {
 export function AiStatusCard({
   level,
   providerName,
+  name,
   connection,
   busy,
   issue,
@@ -109,17 +112,16 @@ export function AiStatusCard({
     blocked: boolean = false,
   ): JSX.Element {
     return (
-      <Button
-        variant={primary ? 'primary' : 'surface'}
-        type="button"
-        className={`${primary ? styles.primaryButton : styles.button} ${cardStyles.actionButton}`}
+      <KitButton
+        variant={primary ? 'default' : 'outline'}
+        size="sm"
         disabled={busy || blocked}
         onClick={(): void => {
           void onRequest(request);
         }}
       >
         {label}
-      </Button>
+      </KitButton>
     );
   }
 
@@ -144,32 +146,36 @@ export function AiStatusCard({
   }[level];
   return (
     <>
-      <StatusNotice
-        variant="box"
+      {/* 시안 ST-01: 쓰는 AI는 주황 테두리 카드 한 장에 이름 · 상태 줄 · 오른쪽 행동을 둡니다. */}
+      <div
         data-level={level}
-        tone={tones[level]}
-        title={
-          <>
-            <span className={cardStyles.mark} aria-hidden="true">
-              {level === 'verified' ? (
-                <Icon name="check" size={16} />
-              ) : level === 'error' ? (
-                '×'
-              ) : level === 'checking' || level === 'waiting' ? (
-                <Icon name="clock" size={16} />
-              ) : level === 'login' ? (
-                'i'
-              ) : (
-                '!'
-              )}
-            </span>
-            {title}
-          </>
-        }
-        className={cardStyles.card}
-        action={action}
+        role={level === 'error' ? 'alert' : 'status'}
+        className="grid gap-2 rounded-lg border border-primary/40 bg-primary-soft/30 p-3"
       >
-        {description}
+        <div className="flex items-center gap-3">
+          <CheckCircle2
+            aria-hidden="true"
+            className="size-5 shrink-0 fill-primary text-background"
+          />
+          <div className="grid min-w-0 flex-1 gap-0.5">
+            <p className="m-0 flex items-center gap-2 text-sm font-medium">
+              {name ?? providerName}
+              <Badge variant="neutral" className="text-primary">
+                쓰는 중
+              </Badge>
+            </p>
+            <p className="m-0 flex items-center gap-1.5 text-xs text-muted-foreground">
+              <span
+                aria-hidden="true"
+                className={cn('size-1.5 shrink-0 rounded-full', DOT[level])}
+              />
+              <strong className="font-medium text-foreground">{title}</strong>
+              <span aria-hidden="true">·</span>
+              <span className="min-w-0 truncate">{description}</span>
+            </p>
+          </div>
+          {action}
+        </div>
         {level === 'verified' && code === 'ai_verification_not_saved' && (
           <p role="status">{connection?.message}</p>
         )}
@@ -216,7 +222,7 @@ export function AiStatusCard({
             )}
           </details>
         )}
-      </StatusNotice>
+      </div>
       {(level === 'required' || level === 'unknown') && (
         <button
           type="button"
