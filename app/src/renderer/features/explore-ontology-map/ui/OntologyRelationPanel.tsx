@@ -212,52 +212,57 @@ export function OntologyRelationPanel({
               />
             )}
           />
-          <label>
-            관계
-            <select
-              {...form.register('predicate')}
-              aria-invalid={!!form.formState.errors.predicate}
-              aria-describedby={
-                form.formState.errors.predicate
-                  ? `${errorId}-predicate`
-                  : undefined
-              }
-            >
-              <option value="">관계 선택</option>
-              {relationPredicates.map((predicate: string): JSX.Element => (
-                <option key={predicate} value={predicate}>
-                  {relationPredicateLabel(predicate)}
-                </option>
-              ))}
-            </select>
-          </label>
-          <Controller
-            control={form.control}
-            name="object"
-            render={({
-              field,
-            }: {
-              field: ControllerRenderProps<RelationValues, 'object'>;
-            }): JSX.Element => (
-              <ConceptPicker
-                name="object"
-                value={field.value}
-                options={concepts}
-                documentName={documentName}
-                invalid={!!form.formState.errors.object}
-                describedBy={
-                  form.formState.errors.object ? `${errorId}-object` : undefined
+          {/* 시안 OD-02: 관계와 대상은 한 줄에 나란히 둡니다. */}
+          <div className="grid grid-cols-2 gap-3">
+            <label>
+              관계
+              <select
+                {...form.register('predicate')}
+                aria-invalid={!!form.formState.errors.predicate}
+                aria-describedby={
+                  form.formState.errors.predicate
+                    ? `${errorId}-predicate`
+                    : undefined
                 }
-                onChange={field.onChange}
-              />
-            )}
-          />
+              >
+                <option value="">관계 선택</option>
+                {relationPredicates.map((predicate: string): JSX.Element => (
+                  <option key={predicate} value={predicate}>
+                    {relationPredicateLabel(predicate)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Controller
+              control={form.control}
+              name="object"
+              render={({
+                field,
+              }: {
+                field: ControllerRenderProps<RelationValues, 'object'>;
+              }): JSX.Element => (
+                <ConceptPicker
+                  name="object"
+                  value={field.value}
+                  options={concepts}
+                  documentName={documentName}
+                  invalid={!!form.formState.errors.object}
+                  describedBy={
+                    form.formState.errors.object
+                      ? `${errorId}-object`
+                      : undefined
+                  }
+                  onChange={field.onChange}
+                />
+              )}
+            />
+          </div>
           <label>
-            이유
+            근거
             <textarea
               {...form.register('reason')}
               rows={4}
-              placeholder="왜 이 관계를 추가하나요? 근거가 되는 자료나 내용을 적어도 됩니다."
+              placeholder="두 개념이 이렇게 이어진다는 문장이나 자료를 적어 주세요."
               aria-invalid={!!form.formState.errors.reason}
               aria-describedby={
                 form.formState.errors.reason ? `${errorId}-reason` : undefined
@@ -292,7 +297,7 @@ export function OntologyRelationPanel({
               </p>
             ),
           )}
-          <div className={styles.actions}>
+          <div className="mt-2 flex items-center justify-end gap-2 border-t pt-4">
             <KitButton
               variant="ghost"
               disabled={model.state.phase === 'saving'}
