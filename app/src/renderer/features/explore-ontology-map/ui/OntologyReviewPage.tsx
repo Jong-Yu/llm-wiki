@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import type { JSX } from 'react';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button,
+} from '@renderer/shared/ui/kit';
+import { CheckCircle2, RefreshCw, TriangleAlert } from 'lucide-react';
 import { Tabs } from '@renderer/shared/ui/Tabs';
 import type {
   CorrectionBasis,
@@ -71,46 +79,65 @@ export function OntologyReviewPage({
         />
       </div>
       {!canWrite && !authored && (
-        <p className={styles.notice}>
-          현재 원문·추출 기준에서 저장할 수 없습니다. 과거 기록을 조회하고 최신
-          추출을 확인해 주세요.
-        </p>
+        <Alert variant="warning">
+          <TriangleAlert />
+          <AlertDescription>
+            현재 원문·추출 기준에서 저장할 수 없습니다. 과거 기록을 조회하고
+            최신 추출을 확인해 주세요.
+          </AlertDescription>
+        </Alert>
       )}
       {model.state.phase === 'error' && (
-        <div role="alert" className={styles.error}>
-          <strong>
+        // 시안 OD-04 · 06: 결과 확인이 필요하면 노란, 실패면 붉은 알림 칸입니다.
+        <Alert
+          role="alert"
+          variant={
+            model.state.error.code === 'outcome_unknown'
+              ? 'warning'
+              : 'destructive'
+          }
+        >
+          <TriangleAlert />
+          <AlertTitle>
             {model.state.error.code === 'outcome_unknown'
-              ? '저장 여부를 확인하지 못했습니다.'
-              : '판단을 기록하지 못했습니다.'}
-          </strong>
-          <p>{model.state.error.message}</p>
+              ? '저장 여부를 확인하지 못했습니다'
+              : '판단을 기록하지 못했습니다'}
+          </AlertTitle>
+          <AlertDescription>
+            <p>{model.state.error.message}</p>
+            <p>
+              작성한 초안과 기준 버전을 보존했습니다. 충돌·응답 유실 뒤에는 새로
+              조회한 기록과 대조해 주세요.
+            </p>
+          </AlertDescription>
           {model.requestId && model.state.error.code === 'outcome_unknown' && (
-            <button
-              type="button"
-              onClick={(): void => {
-                if (model.requestId) void model.reconcile(model.requestId);
-              }}
-            >
-              추가 요청 저장 여부 확인
-            </button>
+            <AlertActions>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={(): void => {
+                  if (model.requestId) void model.reconcile(model.requestId);
+                }}
+              >
+                <RefreshCw />
+                추가 요청 저장 여부 확인
+              </Button>
+            </AlertActions>
           )}
-          <p>
-            작성한 초안과 기준 버전을 보존했습니다. 충돌·응답 유실 뒤에는 새로
-            조회한 기록과 대조해 주세요.
-          </p>
-        </div>
+        </Alert>
       )}
       {model.state.phase === 'saved' && (
-        <div role="status" className={styles.notice}>
-          <strong>판단이 저장되었습니다.</strong>
+        <Alert variant="success" role="status">
+          <CheckCircle2 />
+          <AlertTitle>판단이 저장되었습니다</AlertTitle>
           {model.state.receipt.cleanupWarningCount > 0 && (
-            <p>
+            <AlertDescription>
               저장은 완료됐지만 임시 파일 정리 경고{' '}
               {model.state.receipt.cleanupWarningCount}건이 있습니다. 다시
               저장하지 마세요.
-            </p>
+            </AlertDescription>
           )}
-        </div>
+        </Alert>
       )}
       <Tabs
         label="관계 검토 내용"
