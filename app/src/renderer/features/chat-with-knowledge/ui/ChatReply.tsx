@@ -18,6 +18,13 @@ import {
   webBasisSummary,
 } from '../model/chatCitations';
 import { validUses } from '../model/citationUses';
+import { BookOpen, ChevronRight, FileText, Globe } from 'lucide-react';
+import {
+  Badge,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from '@renderer/shared/ui/kit';
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import { AnswerActions } from './AnswerActions';
@@ -120,23 +127,88 @@ export function ChatReply({
       )
       .filter(Boolean),
   ).size;
+  // 시안 CH-12·13 Sources: 같은 문서의 근거를 한 줄로 묶고, 펼치면 근거마다 눌러 원문을 엽니다.
+  const groups = new Map<string, { web: boolean; items: number[] }>();
+  citations.forEach((item: KnowledgeValue, index: number): void => {
+    const web = citationText(item, 'kind') === 'web';
+    const name = citationChip(item).split(' · ')[web ? 1 : 0] || '근거 자료';
+    const key = (web ? 'web:' : '') + name;
+    const group = groups.get(key) ?? { web, items: [] };
+    group.items.push(index);
+    groups.set(key, group);
+  });
   const evidence = citations.length ? (
-    <div className={styles.evidenceActions}>
-      <span className={styles.evidenceLabel}>근거 {citations.length}개</span>
-      {citations.map((citation: KnowledgeValue, index: number): JSX.Element => (
-        <button
-          key={index}
-          type="button"
-          className={styles.citation}
-          data-chat-evidence-trigger={turn.id + ':' + index}
-          aria-label={`근거 ${index + 1} 확인 · ${citationChip(citation)}`}
-          title="인용문과 출처 보기"
-          onClick={(): void => onEvidence(index)}
-        >
-          {citationChip(citation)}
-        </button>
-      ))}
-    </div>
+    <Collapsible className="grid gap-2">
+      <CollapsibleTrigger
+        data-chat-sources
+        className="group flex w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <BookOpen className="size-4" aria-hidden="true" />
+        {webIncluded && groups.size === 1
+          ? '웹 자료'
+          : `문서 ${groups.size}개`}{' '}
+        · 근거 {citations.length}개
+        <ChevronRight
+          className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
+          aria-hidden="true"
+        />
+      </CollapsibleTrigger>
+      <CollapsibleContent className="grid gap-2">
+        {[...groups].map(
+          ([key, group]: [string, { web: boolean; items: number[] }]) => {
+            const Glyph = group.web ? Globe : FileText;
+            return (
+              <div
+                key={key}
+                className="flex min-w-0 items-start gap-3 rounded-lg border bg-muted/40 p-3 text-sm"
+              >
+                <span
+                  className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  <Glyph className="size-4" />
+                </span>
+                <span className="grid min-w-0 flex-1 gap-1.5">
+                  <span className="truncate font-medium">
+                    {key.replace(/^web:/, '')}
+                  </span>
+                  <span className="flex flex-wrap gap-1">
+                    {group.items.map((index: number): JSX.Element => (
+                      <button
+                        key={index}
+                        type="button"
+                        data-slot="citation-chip"
+                        className="inline-flex h-6 items-center rounded-sm bg-background px-1.5 text-xs text-muted-foreground hover:bg-primary-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                        data-chat-evidence-trigger={turn.id + ':' + index}
+                        aria-label={`근거 ${index + 1} 확인 · ${citationChip(citations[index])}`}
+                        title="인용문과 출처 보기"
+                        onClick={(): void => onEvidence(index)}
+                      >
+                        {citationChip(citations[index]).includes(' · ') ? (
+                          <>
+                            <span className="sr-only">
+                              {citationChip(citations[index]).split(' · ')[0]}
+                              {' · '}
+                            </span>
+                            {citationChip(citations[index])
+                              .split(' · ')
+                              .slice(1)
+                              .join(' · ')}
+                          </>
+                        ) : (
+                          citationChip(citations[index])
+                        )}
+                      </button>
+                    ))}
+                  </span>
+                </span>
+                <Badge variant="outline">근거 {group.items.length}</Badge>
+              </div>
+            );
+          },
+        )}
+      </CollapsibleContent>
+    </Collapsible>
   ) : (
     <StatusNotice variant="box" tone="warning">
       이 답변에는 저장된 인용이 없어요. 확인된 근거로 단정할 수 없어요.
@@ -164,8 +236,16 @@ export function ChatReply({
       <ChatAnswer
         content={summary || body}
         secondaryEnding={(noWiki && !webIncluded) || endsWithLimitation}
+        hideCitationNumbers={citations.length}
         citationUses={uses}
         selectedUse={selectedUse}
+        citationLabel={(citation: number): string =>
+          citations[citation - 1]
+            ? (citationChip(citations[citation - 1]).split(' · ')[
+                citationText(citations[citation - 1], 'kind') === 'web' ? 1 : 0
+              ] ?? `근거 ${citation}`)
+            : `근거 ${citation}`
+        }
         triggerPrefix={turn.id}
         onCitation={(use: number): void =>
           onEvidence(uses[use].citation - 1, use)
@@ -193,6 +273,7 @@ export function ChatReply({
           title={answerFileTitle(body, title)}
           sources={sources}
           preview={Boolean(summary)}
+          recommended={recommended}
           downloading={downloading}
           onDownload={onDownload}
         />
@@ -210,13 +291,8 @@ export function ChatReply({
       {(showEvidence || file) && !templateSnapshot && (
         <AnswerActions
           body={body}
-          fileFormat={format}
-          recommended={recommended}
-          failed={turn.status === 'failed'}
-          downloading={downloading}
           canAsk={!disabled}
           onAsk={onAsk}
-          onDownload={onDownload}
           onCopyError={onCopyError}
         />
       )}

@@ -73,7 +73,7 @@
     font-size: var(--wiki-font-size-12);
     color: var(--wiki-color-text-secondary);
   }
-  textarea {
+  textarea:where(:not([data-slot])) {
     box-sizing: border-box;
     width: 100%;
     resize: vertical;
@@ -85,7 +85,7 @@
   display: flex;
   justify-content: flex-end;
   gap: var(--wiki-space-8);
-  button {
+  button:where(:not([data-slot])) {
     padding: 4px 12px;
     border: 1px solid var(--wiki-color-border-control);
     border-radius: 8px;

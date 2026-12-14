@@ -111,6 +111,7 @@ test.describe('선택한 외부 웹 근거', () => {
     await ask(page, '위키에 없는 주제의 외부 의견도 확인해 줘 #근거');
     const answer = await answered(page);
     await expect(answer).toContainText('외부 웹 자료 1개 확인');
+    await answer.locator('[data-chat-sources]').click();
     await expect(
       answer.getByRole('button', { name: /근거 1 확인 · 웹/ }),
     ).toBeVisible();

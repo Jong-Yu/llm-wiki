@@ -4,6 +4,7 @@ import Markdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import styles from './ChatAnswer.module.scss';
+import { FileText } from 'lucide-react';
 import { citationUseIndex, linkCitationUses } from '../model/citationUses';
 import type { CitationUse } from '../model/citationUses';
 
@@ -15,6 +16,10 @@ type ChatAnswerProps = {
   selectedUse?: number;
   triggerPrefix?: string;
   onCitation?: (use: number) => void;
+  /** 인용 번호 대신 보일 문서 이름(시안 CH-12 Inline Citation)입니다. */
+  citationLabel?: (citation: number) => string;
+  /** 누를 수 없는 `[n]` 표시(n ≤ 이 수)는 본문에서 숨깁니다. 근거는 아래 근거 목록에 모입니다. */
+  hideCitationNumbers?: number;
 };
 /** 답변에 들어 있는 외부 링크를 실행하거나 미디어를 자동 전송하지 않습니다. */
 function AnswerLink({ children }: ComponentPropsWithoutRef<'a'>): JSX.Element {
@@ -39,12 +44,14 @@ type CitationContext = {
   selected?: number;
   prefix: string;
   onCitation?: (use: number) => void;
+  label?: (citation: number) => string;
 };
 const CitationUses = createContext<CitationContext>({ uses: [], prefix: '' });
 /** 본문이 만든 링크는 실행하지 않고, 서버 위치와 맞춘 인용 번호만 버튼으로 바꿉니다.
  * 선택이 바뀌어도 버튼을 다시 만들지 않도록 문맥으로 상태를 받습니다(초점 유지). */
 function CitationLink(props: ComponentPropsWithoutRef<'a'>): JSX.Element {
-  const { uses, selected, prefix, onCitation } = useContext(CitationUses);
+  const { uses, selected, prefix, onCitation, label } =
+    useContext(CitationUses);
   const index = citationUseIndex(props.href);
   const use = index === null ? undefined : uses[index];
   if (index === null || !use || !onCitation) return <AnswerLink {...props} />;
@@ -58,7 +65,14 @@ function CitationLink(props: ComponentPropsWithoutRef<'a'>): JSX.Element {
       data-chat-evidence-trigger={`${prefix}:use:${index}`}
       onClick={(): void => onCitation(index)}
     >
-      [{use.citation}]
+      {label ? (
+        <>
+          <FileText aria-hidden="true" />
+          {label(use.citation)}
+        </>
+      ) : (
+        `[${use.citation}]`
+      )}
     </button>
   );
 }
@@ -76,12 +90,28 @@ export function ChatAnswer({
   selectedUse,
   triggerPrefix = '',
   onCitation,
+  citationLabel,
+  hideCitationNumbers = 0,
 }: ChatAnswerProps): JSX.Element {
   const clickable = !!onCitation && citationUses.length > 0;
   const source = useMemo(
     (): string =>
-      clickable ? linkCitationUses(content, citationUses) : content,
-    [clickable, content, citationUses],
+      clickable
+        ? linkCitationUses(content, citationUses)
+        : hideCitationNumbers > 0
+          ? content.replace(
+              /(?:[ \t]*\[(\d{1,3})\])+/g,
+              (run: string): string =>
+                [...run.matchAll(/\[(\d{1,3})\]/g)].every(
+                  (match: RegExpMatchArray): boolean =>
+                    Number(match[1]) >= 1 &&
+                    Number(match[1]) <= hideCitationNumbers,
+                )
+                  ? ''
+                  : run,
+            )
+          : content,
+    [clickable, content, citationUses, hideCitationNumbers],
   );
   const citation = useMemo(
     (): CitationContext => ({
@@ -89,8 +119,9 @@ export function ChatAnswer({
       selected: selectedUse,
       prefix: triggerPrefix,
       onCitation,
+      label: citationLabel,
     }),
-    [citationUses, selectedUse, triggerPrefix, onCitation],
+    [citationUses, selectedUse, triggerPrefix, onCitation, citationLabel],
   );
   return (
     <div

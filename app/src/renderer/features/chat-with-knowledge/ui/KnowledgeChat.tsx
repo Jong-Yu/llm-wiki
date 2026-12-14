@@ -16,6 +16,10 @@ import {
 } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import { Link } from 'react-router';
+import { PanelLeft, PanelRight, Plus, Sparkles } from 'lucide-react';
+import { HeaderActions } from '@renderer/shared/lib/headerActions';
+import { chatTitleKey, useRouteTitle } from '@renderer/shared/lib/routeTitle';
+import { Button as KitButton, Hint } from '@renderer/shared/ui/kit';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { aiModelOptions } from '../model/aiModelOptions';
 import {
@@ -50,7 +54,6 @@ import { chatLocationForThread } from '../model/chatNavigation';
 import type { ChatLocation } from '../model/chatNavigation';
 import { ChatRunFeedback, ChatRunNotice, chatProblem } from './ChatRunFeedback';
 import { splitQuestion } from '../model/externalMaterial';
-import { getAiConnectionPresentation } from '@renderer/shared/lib/useAiConnection';
 import { sessionContinuationHint } from '../model/sessionContinuation';
 import { ChatComposer } from './ChatComposer';
 import { ChatReply } from './ChatReply';
@@ -80,6 +83,7 @@ const EXAMPLE_QUESTIONS: readonly string[] = [
   '최근에 바뀐 문서가 뭐야?',
   '두 문서를 비교해 줘',
   '이 위키에 어떤 내용이 있어?',
+  '판단 대기 관계를 정리해 줘',
 ];
 
 export function KnowledgeChat({
@@ -354,9 +358,12 @@ function ConnectedKnowledgeChat({
   const answerCount = model.run?.answers.length ?? 0;
   const working = running || (model.busy && Boolean(model.phase));
   const problem = chatProblem(model, uncertain, failedRun, aiUnavailable);
-  const headerStatus = getAiConnectionPresentation(ai.level, provider);
   const idle = !working && !aiUnavailable && !problem;
-  const failedHeader = failedRun && !aiUnavailable && !working;
+  // 시안 CH: 앱 머리글이 ‘AI 채팅 › 대화 제목’을 보입니다.
+  useRouteTitle(
+    chatTitleKey,
+    navigationError || !locationMatches ? null : model.thread.title,
+  );
   const showStart =
     !disabled && idle && turns.length === 0 && !model.submittedQuestion;
   const showRetry =
@@ -465,6 +472,14 @@ function ConnectedKnowledgeChat({
       use: use === undefined ? undefined : String(use),
     });
   }
+  /** 새 대화를 열고 입력칸에 초점을 둡니다. */
+  function startNewChat(): void {
+    const target = model.newChat();
+    if (target) {
+      onNavigate(chatLocationForThread(target));
+      textarea.current?.focus();
+    }
+  }
   /** 명시 대화 선택은 허용된 전환일 때만 주소에 추가합니다. */
   function selectThread(id: string): void {
     const target = model.selectChat(id);
@@ -502,13 +517,7 @@ function ConnectedKnowledgeChat({
         selected={navigationError ? null : model.thread.id}
         onClose={(): void => setHistoryOpen(false)}
         onSelect={selectThread}
-        onNew={(): void => {
-          const target = model.newChat();
-          if (target) {
-            onNavigate(chatLocationForThread(target));
-            textarea.current?.focus();
-          }
-        }}
+        onNew={startNewChat}
       />
       <div
         ref={conversationPane}
@@ -546,47 +555,46 @@ function ConnectedKnowledgeChat({
           </>
         ) : (
           <>
-            <header className={styles.header}>
-              <div className={styles.titleGroup}>
-                {!historyVisible && (
-                  <button
-                    className={`${styles.ghost} ${styles.iconButton}`}
-                    type="button"
-                    aria-label="대화 목록 열기"
-                    title="대화 목록 열기"
-                    aria-expanded={historyVisible}
-                    aria-controls="chat-history"
-                    onClick={(): void => setHistoryOpen(true)}
-                  >
-                    <Icon name="panel-left" />
-                  </button>
-                )}
-                <h1 className={styles.title}>{model.thread.title}</h1>
-              </div>
-              <div className={styles.actions}>
-                <span
-                  className={`${styles.status} ${styles[failedHeader ? 'bad' : headerStatus.tone]}`}
-                >
-                  <i aria-hidden="true" />
-                  {failedHeader ? '응답 오류' : headerStatus.word}
-                </span>
-                {evidence && !evidenceVisible && (
-                  <button
-                    className={`${styles.ghost} ${styles.iconButton}`}
-                    type="button"
+            <HeaderActions>
+              {evidence && !evidenceVisible && (
+                <Hint label="선택한 답변 근거 열기">
+                  <KitButton
+                    variant="ghost"
+                    size="icon-sm"
                     aria-label="선택한 답변 근거 열기"
-                    title="선택한 답변 근거 열기"
                     aria-expanded={evidenceVisible}
                     aria-controls="chat-evidence"
                     onClick={(): void => {
                       openEvidence();
                     }}
                   >
-                    <Icon name="panel-right" />
-                  </button>
-                )}
-              </div>
-            </header>
+                    <PanelRight />
+                  </KitButton>
+                </Hint>
+              )}
+              {!historyVisible && (
+                <Hint label="대화 목록">
+                  <KitButton
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="대화 목록 열기"
+                    aria-expanded={historyVisible}
+                    aria-controls="chat-history"
+                    onClick={(): void => setHistoryOpen(true)}
+                  >
+                    <PanelLeft />
+                  </KitButton>
+                </Hint>
+              )}
+              <KitButton
+                variant="outline"
+                size="sm"
+                disabled={disabled || !!model.pending}
+                onClick={startNewChat}
+              >
+                <Plus />새 대화
+              </KitButton>
+            </HeaderActions>
             <div
               className={styles.messages}
               ref={messages}
@@ -610,15 +618,25 @@ function ConnectedKnowledgeChat({
             >
               {loading && <ChatSkeleton />}
               {showStart && (
-                <div className={styles.empty}>
-                  <h2>무엇을 찾아볼까요?</h2>
-                  <p>위키에 저장된 문서에서 근거를 찾아 답합니다.</p>
-                  <div className={styles.examples}>
+                <div className="flex flex-1 flex-col items-center justify-center gap-4 p-8 text-center">
+                  <div className="flex size-12 items-center justify-center rounded-xl bg-primary-soft text-primary [&_svg]:size-6">
+                    <Sparkles aria-hidden="true" />
+                  </div>
+                  <div className="grid gap-1">
+                    <h2 className="m-0 text-xl font-semibold">
+                      무엇을 찾아볼까요?
+                    </h2>
+                    <p className="m-0 text-muted-foreground">
+                      위키 문서에서 근거를 찾아 답합니다.
+                    </p>
+                  </div>
+                  <div className="flex w-full max-w-form flex-wrap justify-center gap-2">
                     {EXAMPLE_QUESTIONS.map((text: string): JSX.Element => (
-                      <button
+                      <KitButton
                         key={text}
-                        type="button"
-                        className={styles.example}
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full"
                         disabled={actionsDisabled}
                         onClick={(): void => {
                           model.setDraft(text);
@@ -626,7 +644,7 @@ function ConnectedKnowledgeChat({
                         }}
                       >
                         {text}
-                      </button>
+                      </KitButton>
                     ))}
                   </div>
                 </div>

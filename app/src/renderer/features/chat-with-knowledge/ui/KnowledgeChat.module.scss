@@ -3,13 +3,13 @@
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--wiki-layout-workbench-panel-gap);
+  gap: 0;
   flex: 1;
   min-width: 0;
   min-height: 0;
   height: 100%;
   overflow: hidden;
-  padding: var(--wiki-layout-workbench-panel-gap);
+  padding: 0;
   background-color: var(--wiki-color-surface-canvas);
   color: var(--wiki-color-text-primary);
   font: 13px/20px var(--wiki-font-family-ui);
@@ -17,10 +17,10 @@
     font: inherit;
     outline-offset: 2px;
   }
-  button {
+  button:where(:not([data-slot])) {
     cursor: pointer;
   }
-  button:disabled {
+  button:where(:not([data-slot])):disabled {
     opacity: var(--wiki-opacity-disabled);
     cursor: not-allowed;
   }
@@ -36,13 +36,13 @@
     display: none !important;
   }
   &[data-history='true'] {
-    grid-template-columns: 216px minmax(0, 1fr);
+    grid-template-columns: 280px minmax(0, 1fr);
   }
   &[data-evidence='true'] {
     grid-template-columns: minmax(0, 1fr) 360px;
   }
   &[data-history='true'][data-evidence='true'] {
-    grid-template-columns: 216px minmax(0, 1fr) 360px;
+    grid-template-columns: 280px minmax(0, 1fr) 360px;
   }
   &[data-layout='narrow'] {
     grid-template-columns: minmax(0, 1fr);
@@ -54,10 +54,15 @@
   min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: 8px;
   background-color: var(--wiki-color-surface-canvas);
   padding: var(--wiki-space-16);
+}
+// 시안 CH: 옆 칸은 본문과 선 하나로만 나눕니다.
+.historyPanel {
+  border-right: 1px solid var(--wiki-color-border-default);
+}
+.evidencePanel {
+  border-left: 1px solid var(--wiki-color-border-default);
 }
 .panelHeader {
   justify-content: space-between;
@@ -75,32 +80,23 @@
   min-height: 0;
   min-width: 0;
   width: 100%;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: 10px;
-  padding: 0 var(--wiki-space-16) var(--wiki-space-12);
-  // 질문·답변·입력과 안내를 같은 읽기 열에 모으고 헤더만 패널 폭을 채웁니다.
-  > :not(.header) {
+  padding: 0 var(--wiki-space-16) var(--wiki-space-16);
+  // 시안 CH: 질문·답변은 720px 읽기 열, 입력칸은 화면 아래에 같은 폭으로 붙습니다.
+  > * {
     box-sizing: border-box;
     width: 100%;
-    max-width: 960px;
+    max-width: 720px;
     margin-inline: auto;
   }
-  // 첫 질문을 쓰는 동안에도 안내와 입력이 하나의 중앙 묶음으로 유지됩니다.
-  &[data-start='true'] {
-    overflow-y: auto;
-    .messages {
-      flex: none;
-      overflow: visible;
-      margin-top: auto;
-      padding-block: var(--wiki-space-24);
-    }
-    .empty {
-      min-height: 0;
-      padding: 0;
-    }
-    > :last-child {
-      margin-bottom: auto;
-    }
+  > .messages {
+    max-width: none;
+    margin-inline: -16px;
+    width: auto;
+    padding-inline: max(16px, calc((100% - 720px) / 2 + 16px));
+  }
+  &[data-start='true'] .messages {
+    display: flex;
+    flex-direction: column;
   }
 }
 .header {
@@ -226,16 +222,16 @@
   margin-top: var(--wiki-space-24);
 }
 .user {
-  margin: 0 0 var(--wiki-space-24) auto;
+  margin: 0 0 var(--wiki-space-32) auto;
   width: fit-content;
-  max-width: 78%;
+  max-width: 80%;
   font-size: var(--wiki-font-size-14);
   line-height: var(--wiki-font-line-height-body);
 }
 .questionBubble {
   background-color: var(--wiki-color-surface-hover);
   padding: var(--wiki-space-12) var(--wiki-space-16);
-  border-radius: 14px 14px 4px 14px;
+  border-radius: 12px;
 }
 .questionText {
   white-space: pre-wrap;
@@ -267,8 +263,8 @@
 }
 .assistant {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 10px;
+  grid-template-columns: 28px minmax(0, 1fr);
+  gap: var(--wiki-space-12);
   align-items: start;
   margin-bottom: var(--wiki-space-32);
   font-size: var(--wiki-font-size-14);
@@ -277,13 +273,13 @@
 .avatar {
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
   background-color: var(--wiki-color-button-primary-background);
   color: var(--wiki-color-button-primary-foreground);
-  font-size: 10px;
-  font-weight: 700;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1;
 }
 .previewStatus {
@@ -367,7 +363,7 @@
   border-radius: var(--wiki-component-control-radius);
   overflow-wrap: anywhere;
   cursor: pointer;
-  > input {
+  > input:where(:not([data-slot])) {
     width: 16px;
     height: 16px;
     margin: 2px 0 0;
@@ -383,7 +379,7 @@
   &:has(input:focus-visible) {
     outline: 2px solid var(--wiki-color-action-primary);
     outline-offset: 2px;
-    input {
+    input:where(:not([data-slot])) {
       outline: none;
     }
   }
@@ -423,7 +419,7 @@
 }
 .clarificationInput {
   margin-top: var(--wiki-space-12);
-  > textarea {
+  > textarea:where(:not([data-slot])) {
     display: block;
     box-sizing: border-box;
     width: 100%;

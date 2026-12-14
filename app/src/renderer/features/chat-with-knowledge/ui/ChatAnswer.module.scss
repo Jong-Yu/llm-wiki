@@ -123,24 +123,36 @@
 
 // 본문 인용 번호: 누르면 그 문장의 근거 구절을 패널에서 칠합니다.
 .citationUse {
-  padding: 0 var(--wiki-space-2);
+  // 시안 CH-12 Inline Citation: 문장 끝의 작은 문서 칩.
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-inline: 2px;
+  padding: 0 4px;
   border: 0;
-  border-radius: var(--wiki-radius-4);
-  background: transparent;
-  color: var(--wiki-color-action-primary);
-  font: inherit;
+  border-radius: 4px;
+  background: var(--wiki-color-ui-secondary, var(--wiki-color-surface-hover));
+  color: var(--wiki-color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  vertical-align: baseline;
   cursor: pointer;
-
-  &:hover {
-    text-decoration: underline;
+  svg {
+    width: 12px;
+    height: 12px;
+  }
+  &:hover,
+  &[aria-pressed='true'] {
+    background: var(
+      --wiki-color-ui-primary-soft,
+      var(--wiki-color-action-surface)
+    );
+    color: var(--wiki-color-action-primary);
   }
   &:focus-visible {
-    outline: 2px solid var(--wiki-color-action-primary);
+    outline: 2px solid var(--wiki-color-ui-ring);
     outline-offset: 1px;
-  }
-  &[aria-pressed='true'] {
-    background: var(--wiki-color-status-warning-surface);
-    color: inherit;
-    font-weight: 600;
   }
 }

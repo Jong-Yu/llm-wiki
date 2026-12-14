@@ -26,6 +26,71 @@ import { AttachmentChips } from './AttachmentChips';
 import { ComposerMenu } from './ComposerMenu';
 import { ComposerWebSearch } from './ComposerWebSearch';
 import styles from './ChatComposer.module.scss';
+import { ChevronDown } from 'lucide-react';
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@renderer/shared/ui/kit';
+
+type ComposerModelProps = {
+  providerName: string;
+  models: readonly AiModelOption[];
+  currentModel: string;
+  onModel: (value: string) => void;
+  disabled: boolean;
+  locked: boolean;
+};
+/** 시안 CH-09: 입력칸 도구 줄의 ‘● Codex ⌄’에서 모델을 고릅니다. 답할 AI 자체는 설정에서 바꿉니다. */
+function ComposerModel({
+  providerName,
+  models,
+  currentModel,
+  onModel,
+  disabled,
+  locked,
+}: ComposerModelProps): JSX.Element {
+  const label = (option: AiModelOption): string =>
+    option.value === 'default' ? '기본 설정' : option.label;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1.5 rounded-full px-2.5 text-muted-foreground"
+          aria-label={`모델 고르기 · ${providerName}`}
+          disabled={disabled}
+        >
+          <span
+            aria-hidden="true"
+            className={`size-2 rounded-full ${locked ? 'bg-muted-foreground' : 'bg-success'}`}
+          />
+          {providerName}
+          {currentModel !== 'default' && (
+            <span className="text-xs">· {currentModel}</span>
+          )}
+          <ChevronDown />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-56">
+        <DropdownMenuLabel>모델 · {providerName}</DropdownMenuLabel>
+        <DropdownMenuRadioGroup value={currentModel} onValueChange={onModel}>
+          {models.map((option: AiModelOption): JSX.Element => (
+            <DropdownMenuRadioItem key={option.value} value={option.value}>
+              {label(option)}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 type AddResult = 'added' | 'truncated' | 'full';
 type ChatComposerProps = {
@@ -219,6 +284,13 @@ export function ChatComposer({
       (item: TemplateSummary): boolean => `tpl-${item.id}` === template,
     ) ?? templateById(template);
   const modelLabel = currentModel === 'default' ? '' : ` · ${currentModel}`;
+  // 시안 CH: 평소 안내(Enter 전송…)는 입력칸 밑에 띄우지 않고 읽기 도구에만 남깁니다.
+  const defaultHint =
+    !sessionHint &&
+    !running &&
+    !locked &&
+    attachments.length === 0 &&
+    !fileHint;
 
   const fileActions = [onPickFile && '＋', onDropFiles && '끌어다 놓기']
     .filter(Boolean)
@@ -422,10 +494,6 @@ export function ChatComposer({
             registeredTemplates={registeredTemplates}
             templateNotice={templateNotice}
             onTemplate={onTemplate}
-            models={models}
-            currentModel={currentModel}
-            onModel={onModel}
-            modelDisabled={modelDisabled}
             onPasteText={addText}
             onPickFile={
               onPickFile &&
@@ -441,6 +509,14 @@ export function ChatComposer({
               onEnabledChange={onWebEnabled}
             />
           )}
+          <ComposerModel
+            providerName={providerName}
+            models={models}
+            currentModel={currentModel}
+            onModel={onModel}
+            disabled={modelDisabled || optionsDisabled}
+            locked={locked}
+          />
           {attachments.length > 0 && (
             <span className={styles.counter}>
               합계 {total.toLocaleString()} /{' '}
@@ -471,7 +547,12 @@ export function ChatComposer({
           )}
         </div>
       </form>
-      <p id="knowledge-chat-hint" className={styles.hint}>
+      <p
+        id="knowledge-chat-hint"
+        className={
+          defaultHint && !answeringClarification ? styles.srOnly : styles.hint
+        }
+      >
         {answeringClarification
           ? '답변을 보내면 이어서 진행해요. 자료·양식 변경은 새 대화에서 해 주세요.'
           : (sessionHint ??

@@ -39,6 +39,7 @@ test.describe('정상 흐름', () => {
     await expect(conversation(page).getByText('검색으로 찾은 3개 문서')).toHaveCount(0);
     await expect(composer(page)).toHaveValue('');
     await shot(page, '근거-답변');
+    await answer.locator('[data-chat-sources]').click();
     await answer.getByRole('button', {name: /근거 1 확인/}).click();
     await expect(page.getByRole('complementary', {name: '답변 근거'}).getByText(/관련 문서 3개와 검토 근거/)).toBeVisible();
     const calls = await aiCalls();
@@ -52,6 +53,7 @@ test.describe('정상 흐름', () => {
     await seedWiki();
     await ask(page, '센서 경고 온도 조건은? #근거');
     const answer = await answered(page);
+    await answer.locator('[data-chat-sources]').click();
     await answer.getByRole('button', { name: /근거 1 확인/ }).click();
     await shot(page, '근거-열림');
     await expect(page.getByText(/기준값은 설정 화면에서 바꿉니다|발췌/).first()).toBeVisible();

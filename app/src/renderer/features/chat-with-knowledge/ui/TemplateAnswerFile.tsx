@@ -5,8 +5,14 @@ import type {
   TemplateSession,
 } from '@contracts/templates.contract';
 import { templatesGateway } from '@renderer/platform/templates';
-import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { Button } from '@renderer/shared/ui/Button';
+import { AlertTriangle, Download, FileText, RefreshCw } from 'lucide-react';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button,
+} from '@renderer/shared/ui/kit';
 import { ChatAnswer } from './ChatAnswer';
 import { splitTemplateResult } from '../model/templateSnapshot';
 import type { TemplateSnapshot } from '../model/templateSnapshot';
@@ -101,32 +107,39 @@ export function TemplateAnswerFile({
         </p>
       )}
       {file && (
-        <div className={styles.fileCard}>
-          <span className={styles.fileTile} aria-hidden="true">
-            {snapshot.generation.format?.toUpperCase() ?? '파일'}
+        <div className="flex max-w-md min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3">
+          <span
+            className="flex size-10 shrink-0 items-center justify-center rounded-md bg-background text-primary"
+            aria-hidden="true"
+          >
+            <FileText className="size-5" />
           </span>
-          <span className={styles.fileText}>
+          <span className="grid min-w-0 flex-1">
             <button
               type="button"
-              className={styles.previewTrigger}
+              data-slot="file-preview"
+              className="truncate text-left font-medium hover:underline"
               aria-expanded={expanded}
               aria-controls={previewId}
               onClick={(): void => setExpanded(!expanded)}
             >
               {file.filename}
             </button>
-            <small>
+            <span className="truncate text-xs text-muted-foreground">
+              {snapshot.template.name} 템플릿 ·{' '}
               {Math.max(1, Math.ceil(file.sizeBytes / 1024)).toLocaleString()}{' '}
-              KB · {snapshot.template.name}
-            </small>
+              KB
+            </span>
           </span>
           <Button
-            size="small"
+            size="sm"
+            variant="outline"
             disabled={downloading}
             onClick={(): void => {
               void download();
             }}
           >
+            <Download />
             {downloading ? '내려받는 중…' : '내려받기'}
           </Button>
         </div>
@@ -137,21 +150,32 @@ export function TemplateAnswerFile({
         </div>
       )}
       {error && (
-        <StatusNotice tone="warning" variant="box">
-          {error}{' '}
+        <Alert variant="destructive">
+          <AlertTriangle />
+          <AlertTitle>
+            {file
+              ? '내려받기를 확인해 주세요'
+              : '템플릿 파일을 만들지 못했습니다'}
+          </AlertTitle>
+          <AlertDescription>
+            {error.replace(/^템플릿 파일을 만들지 못했습니다\.?\s*/, '') ||
+              error}
+          </AlertDescription>
           {!file && (
-            <Button
-              variant="secondary"
-              size="small"
-              onClick={(): void => {
-                setError('');
-                setAttempt(attempt + 1);
-              }}
-            >
-              파일 다시 만들기
-            </Button>
+            <AlertActions>
+              <Button
+                size="sm"
+                onClick={(): void => {
+                  setError('');
+                  setAttempt(attempt + 1);
+                }}
+              >
+                <RefreshCw />
+                파일 다시 만들기
+              </Button>
+            </AlertActions>
           )}
-        </StatusNotice>
+        </Alert>
       )}
     </>
   );

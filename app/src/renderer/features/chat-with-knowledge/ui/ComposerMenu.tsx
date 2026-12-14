@@ -1,7 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, KeyboardEvent } from 'react';
 import { Icon } from '@renderer/shared/ui/Icon';
-import type { AiModelOption } from '../model/aiModelOptions';
 import { ANSWER_TEMPLATES, templateById } from '../model/answerTemplates';
 import type { TemplateSummary } from '@contracts/templates.contract';
 import styles from './ComposerMenu.module.scss';
@@ -12,14 +11,10 @@ type ComposerMenuProps = {
   registeredTemplates?: readonly TemplateSummary[];
   templateNotice?: string;
   onTemplate: (id: string) => void;
-  models: readonly AiModelOption[];
-  currentModel: string;
-  onModel: (value: string) => void;
-  modelDisabled: boolean;
   onPasteText: (text: string) => void;
   onPickFile?: () => void;
 };
-type Panel = 'main' | 'template' | 'model' | 'paste';
+type Panel = 'main' | 'template' | 'paste';
 type Choice = { id: string; name: string; description?: string };
 const builtinTemplates: readonly Choice[] = [
   { id: '', name: '기본 답변', description: 'AI가 알아서 씁니다' },
@@ -33,10 +28,6 @@ export function ComposerMenu({
   registeredTemplates = [],
   templateNotice,
   onTemplate,
-  models,
-  currentModel,
-  onModel,
-  modelDisabled,
   onPasteText,
   onPickFile,
 }: ComposerMenuProps): JSX.Element {
@@ -59,12 +50,6 @@ export function ComposerMenu({
     templates.find(
       (item: Choice): boolean => item.id === template && item.id !== '',
     ) ?? templateById(template);
-  const selectedModel =
-    currentModel === 'default'
-      ? '기본 설정'
-      : (models.find(
-          (option: AiModelOption): boolean => option.value === currentModel,
-        )?.label ?? currentModel);
 
   // 첨부 읽기나 응답 생성으로 잠기면 열려 있던 메뉴만 닫고 붙여넣기 초안은 남깁니다.
   if (disabled && panel !== null) setPanel(null);
@@ -243,25 +228,6 @@ export function ComposerMenu({
                   <small>DOCX · XLSX · PDF · 그림</small>
                 </button>
               )}
-              {models.length > 1 && (
-                <>
-                  <hr />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className={styles.menuRow}
-                    disabled={modelDisabled}
-                    onClick={(): void => setPanel('model')}
-                  >
-                    <span>모델</span>
-                    <small>
-                      {selectedModel}
-                      <Icon name="chevron-right" size={12} />
-                    </small>
-                  </button>
-                </>
-              )}
             </>
           )}
           {panel === 'template' && (
@@ -270,16 +236,6 @@ export function ComposerMenu({
               {templateNotice && <p role="status">{templateNotice}</p>}
             </>
           )}
-          {panel === 'model' &&
-            choices(
-              '모델',
-              models.map((option: AiModelOption): Choice => ({
-                id: option.value,
-                name: option.value === 'default' ? '기본 설정' : option.label,
-              })),
-              currentModel,
-              onModel,
-            )}
           {panel === 'paste' && (
             <div className={styles.pastePanel}>
               <label htmlFor={`${popupId}-paste`}>붙여넣을 글</label>

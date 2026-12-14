@@ -12,6 +12,14 @@ import {
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
+import { Bot } from 'lucide-react';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button,
+} from '@renderer/shared/ui/kit';
 
 type Problem =
   | 'pending'
@@ -113,50 +121,48 @@ function FailureNotice({
     recovery: fallback,
     other: fallback,
   };
-  const classes = {
-    primary: `${styles.button} ${styles.primaryAction}`,
-    secondary: styles.button,
-  };
+  // 시안 CH-25: 답 자리 안에 오류 상자(아이콘 · 제목 · 이유)와 행동 단추를 함께 둡니다.
   return (
-    <div role="alert" data-chat-run-failure>
-      <StatusNotice
-        role="presentation"
-        variant="box"
-        tone="error"
-        title={problem === 'failed' ? failure.title : titles[problem]}
-      >
-        {problem === 'failed' || (problem === 'connection' && errorCode)
-          ? failure.message
-          : model.error || reasons[problem]}
-      </StatusNotice>
-      <div className={styles.answerActions}>
-        {actions[problem].map(
-          (id: FailureActionId, index: number): JSX.Element => {
-            const action = failureActions[id];
-            // 행동이 retry→refresh로 갱신돼도 같은 역할의 버튼과 키보드 초점을 유지합니다.
-            const slot = index === 0 ? 'primary' : 'secondary';
-            const className = classes[slot];
-            return 'command' in action ? (
-              <button
-                key={slot}
-                className={className}
-                disabled={disabled}
-                type="button"
-                onClick={(): void => {
-                  void model[action.command]();
-                }}
-              >
-                {action.label}
-              </button>
-            ) : (
-              <Link key={slot} className={className} to={action.to}>
-                {action.label}
-              </Link>
-            );
-          },
-        )}
-      </div>
-    </div>
+    <AssistantMessage>
+      <Alert variant="destructive" role="alert" data-chat-run-failure>
+        <Bot />
+        <AlertTitle>
+          {problem === 'failed' ? failure.title : titles[problem]}
+        </AlertTitle>
+        <AlertDescription>
+          {problem === 'failed' || (problem === 'connection' && errorCode)
+            ? failure.message
+            : model.error || reasons[problem]}
+        </AlertDescription>
+        <AlertActions>
+          {actions[problem].map(
+            (id: FailureActionId, index: number): JSX.Element => {
+              const action = failureActions[id];
+              // 행동이 retry→refresh로 갱신돼도 같은 역할의 버튼과 키보드 초점을 유지합니다.
+              const slot = index === 0 ? 'primary' : 'secondary';
+              const variant = index === 0 ? 'default' : 'outline';
+              return 'command' in action ? (
+                <Button
+                  key={slot}
+                  size="sm"
+                  variant={variant}
+                  disabled={disabled}
+                  onClick={(): void => {
+                    void model[action.command]();
+                  }}
+                >
+                  {action.label}
+                </Button>
+              ) : (
+                <Button key={slot} size="sm" variant={variant} asChild>
+                  <Link to={action.to}>{action.label}</Link>
+                </Button>
+              );
+            },
+          )}
+        </AlertActions>
+      </Alert>
+    </AssistantMessage>
   );
 }
 type ChatRunNoticeProps = { notice: ChatRunNoticeValue };
