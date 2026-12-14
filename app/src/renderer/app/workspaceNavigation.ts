@@ -3,6 +3,8 @@ import {
   adminWorkspaceTitleKey,
   artifactTitleKey,
   documentTitleKey,
+  ontologyViewTitleKey,
+  chatTitleKey,
   sourceTitleKey,
   templateTitleKey,
 } from '@renderer/shared/lib/routeTitle';
@@ -199,12 +201,30 @@ export function workspaceBreadcrumb(
       ];
     case '/notifications':
       return [{ label: '할 일' }];
-    case '/ontology':
-      return [{ label: '온톨로지' }];
+    case '/ontology': {
+      // 시안 OE·OD: ‘온톨로지 › 경고 관리자 중심’ · ‘온톨로지 › 문서 이름’
+      const document = query.get('path');
+      if (document)
+        return [
+          { label: '온톨로지', to: '/ontology' },
+          {
+            label:
+              titleOf(documentTitleKey(document)) ?? documentLabel(document),
+          },
+        ];
+      const view = titleOf(ontologyViewTitleKey);
+      return view
+        ? [{ label: '온톨로지' }, { label: view }]
+        : [{ label: '온톨로지' }];
+    }
     case '/review':
       return [{ label: '할 일' }];
-    case '/chat':
-      return [{ label: 'AI 채팅' }];
+    case '/chat': {
+      const conversation = titleOf(chatTitleKey);
+      return conversation
+        ? [{ label: 'AI 채팅' }, { label: conversation }]
+        : [{ label: 'AI 채팅' }];
+    }
     case '/sessions':
       return [{ label: 'AI 세션' }];
     case '/sessions/history':

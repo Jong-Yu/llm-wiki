@@ -10,6 +10,8 @@ export type OntologyMapLayoutProps = {
   children: ReactNode;
   details: ReactNode;
   detailsLabel: string;
+  /** 머리에 보이는 제목입니다. 없으면 detailsLabel을 씁니다(시안 SidePanel: 유형 · 이름). */
+  detailsTitle?: { kicker: string; title: string } | null;
   closeLabel: string;
   detailsOpen: boolean;
   /** 참이면 상세를 지도 위에 겹쳐 열어 지도 폭을 유지합니다. */
@@ -29,6 +31,7 @@ export function OntologyMapLayout({
   children,
   details,
   detailsLabel,
+  detailsTitle,
   closeLabel,
   detailsOpen,
   overlayDetails,
@@ -50,12 +53,14 @@ export function OntologyMapLayout({
         {index}
       </section>
       <div className={styles.center}>
-        <header
-          className={`${styles.panel} ${styles.header}`}
-          data-scoped={scoped}
-        >
-          {header}
-        </header>
+        {header && (
+          <header
+            className={`${styles.panel} ${styles.header}`}
+            data-scoped={scoped}
+          >
+            {header}
+          </header>
+        )}
         <section
           className={`${styles.panel} ${styles.graph}`}
           aria-label="그래프"
@@ -71,7 +76,16 @@ export function OntologyMapLayout({
         hidden={!detailsOpen}
       >
         <header className={styles.detailsHeading}>
-          <h2>{detailsLabel}</h2>
+          {detailsTitle ? (
+            <div className="grid min-w-0 gap-0.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                {detailsTitle.kicker}
+              </span>
+              <h2 className="truncate">{detailsTitle.title}</h2>
+            </div>
+          ) : (
+            <h2>{detailsLabel}</h2>
+          )}
           <button
             type="button"
             onClick={onCloseDetails}

@@ -1,7 +1,22 @@
 import type { JSX } from 'react';
 import { Link, useLocation } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
-import { Icon } from '@renderer/shared/ui/Icon';
+import {
+  ArrowRight,
+  Check,
+  CircleHelp,
+  FileText,
+  Sparkles,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import {
+  Button,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from '@renderer/shared/ui/kit';
+import { cn } from '@renderer/shared/lib/cn';
 import { documentEvidenceLink } from '@renderer/shared/lib/documentEvidence';
 import type {
   DocumentKnowledge,
@@ -15,16 +30,13 @@ import type {
 import { OntologyGlossaryCard } from './OntologyGlossaryCard';
 import { OntologyValue } from './OntologyValue';
 import { sourceAnchorValue } from '../model/sourceAnchors';
-import { ontologyQualifications } from '../model/ontologyQualifications';
-import { valueObject } from '../model/buildOntologyGraph';
+import { conceptKey, valueObject } from '../model/buildOntologyGraph';
 import {
   ontologyClaimLabel,
   ontologyProvenanceValue,
   ontologyValueLabel,
-  ontologyTermLabel,
   ontologyQualifierSummary,
 } from '../model/ontologyLabels';
-import styles from './OntologyMapWorkspace.module.scss';
 
 type OntologyConceptDetailsProps = {
   concept: MapConcept;
@@ -92,146 +104,225 @@ export function OntologyConceptDetails({
         ].includes(key),
     ),
   );
+  /** 관계의 반대편 개념 이름입니다. 지도에 없는 끝점은 관계 문장으로 대신합니다. */
+  function otherName(assertion: MapAssertion): string {
+    const other =
+      assertion.subject === concept.key ? assertion.object : assertion.subject;
+    const entity = assertion.knowledge.effectiveGraph.entities.find(
+      (item: { id: string }): boolean =>
+        conceptKey(assertion.document, item.id) === other,
+    );
+    return entity?.label ?? '';
+  }
+  const groups: [string, MapAssertion[]][] = [
+    [
+      '들어오는 관계',
+      relations.filter(
+        (assertion: MapAssertion): boolean =>
+          assertion.origin !== 'candidate' && assertion.subject !== concept.key,
+      ),
+    ],
+    [
+      '나가는 관계',
+      relations.filter(
+        (assertion: MapAssertion): boolean =>
+          assertion.origin !== 'candidate' && assertion.subject === concept.key,
+      ),
+    ],
+    [
+      '후보',
+      relations.filter(
+        (assertion: MapAssertion): boolean => assertion.origin === 'candidate',
+      ),
+    ],
+  ];
   return (
-    <div className={styles.conceptDetail}>
-      <div className={styles.conceptHeading}>
-        <h3>{concept.entity.label}</h3>
-        <span>{ontologyTermLabel(concept.entity.type)}</span>
-        <Link {...evidenceLink}>
-          <Icon name="file-text" size={14} />
-          {documentDisplayName(concept.document)}
-        </Link>
-      </div>
-      {onMove && (
-        <div className={styles.goMove}>
-          <button type="button" onClick={(): void => onMove(concept)}>
-            이 개념 중심으로 보기
-          </button>
+    <Tabs defaultValue="summary" className="grid gap-3">
+      <TabsList>
+        <TabsTrigger value="summary">개요</TabsTrigger>
+        <TabsTrigger value="attributes">속성 {attributes.length}</TabsTrigger>
+        <TabsTrigger value="relations">관계 {relations.length}</TabsTrigger>
+      </TabsList>
+      <TabsContent value="summary" className="grid gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            {...evidenceLink}
+            className="inline-flex items-center gap-1 text-primary hover:underline"
+          >
+            <FileText className="size-3.5" aria-hidden="true" />
+            {documentDisplayName(concept.document)}
+          </Link>
+          {onMove && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="ml-auto"
+              onClick={(): void => onMove(concept)}
+            >
+              이 개념 중심으로 보기
+            </Button>
+          )}
         </div>
-      )}
-      {anchor ? (
-        <section aria-label="원문 근거 내용">
-          <h3>원문 근거</h3>
-          <p className={styles.muted}>
-            이 표시는 문서의 원문 위치를 가리킵니다.
-          </p>
-          {anchorValue !== null && typeof anchorValue === 'object' ? (
-            <details className={styles.referenceDisclosure}>
-              <summary>원문 메타데이터 보기</summary>
-              <OntologyValue value={anchorValue} />
-            </details>
-          ) : (
-            <blockquote className={styles.anchorQuote}>
-              <OntologyValue value={anchorValue} />
-            </blockquote>
+        {anchor ? (
+          <section aria-label="원문 근거 내용" className="grid gap-2">
+            <h3 className="m-0 text-xs font-medium text-muted-foreground">
+              원문 근거
+            </h3>
+            <p className="m-0 text-muted-foreground">
+              이 표시는 문서의 원문 위치를 가리킵니다.
+            </p>
+            {anchorValue !== null && typeof anchorValue === 'object' ? (
+              <details>
+                <summary className="cursor-pointer">
+                  원문 메타데이터 보기
+                </summary>
+                <OntologyValue value={anchorValue} />
+              </details>
+            ) : (
+              <blockquote className="m-0 border-l-2 border-primary pl-3 leading-6">
+                <OntologyValue value={anchorValue} />
+              </blockquote>
+            )}
+          </section>
+        ) : (
+          <OntologyGlossaryCard
+            concept={concept}
+            knowledge={knowledge}
+            scope={scope}
+            active={active}
+            onScopeInvalidated={onScopeInvalidated}
+          />
+        )}
+        {provenance && (
+          <section aria-label="출처와 귀속" className="grid gap-1">
+            <h3 className="m-0 text-xs font-medium text-muted-foreground">
+              출처와 귀속
+            </h3>
+            <OntologyValue value={provenance} />
+          </section>
+        )}
+        {Object.keys(additional).length > 0 && (
+          <section aria-label="추가 개념 정보" className="grid gap-1">
+            <h3 className="m-0 text-xs font-medium text-muted-foreground">
+              추가 개념 정보
+            </h3>
+            <OntologyValue value={additional} />
+          </section>
+        )}
+      </TabsContent>
+      <TabsContent value="attributes">
+        <section aria-label="속성 주장" className="grid gap-1">
+          {attributes.map((assertion: MapAssertion): JSX.Element => (
+            <button
+              key={assertion.key}
+              type="button"
+              className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={(): void => onSelectAssertion(assertion)}
+            >
+              <span className="text-muted-foreground">{assertion.label}</span>
+              <span className="font-mono text-xs">
+                {ontologyValueLabel(assertion.value.value)}
+                {assertion.value.unit != null
+                  ? ` ${ontologyValueLabel(assertion.value.unit)}`
+                  : ''}
+              </span>
+            </button>
+          ))}
+          {attributes.length === 0 && (
+            <p className="m-0 text-muted-foreground">
+              현재 조회 범위에 속성 주장이 없습니다.
+            </p>
           )}
         </section>
-      ) : (
-        <OntologyGlossaryCard
-          concept={concept}
-          knowledge={knowledge}
-          scope={scope}
-          active={active}
-          onScopeInvalidated={onScopeInvalidated}
-        />
-      )}
-      {provenance && (
-        <section aria-label="출처와 귀속">
-          <h3>출처와 귀속</h3>
-          <OntologyValue value={provenance} />
+      </TabsContent>
+      <TabsContent value="relations">
+        <section aria-label="연결된 관계" className="grid gap-4">
+          {groups
+            .filter(
+              ([, rows]: [string, MapAssertion[]]): boolean => rows.length > 0,
+            )
+            .map(([title, rows]: [string, MapAssertion[]]): JSX.Element => (
+              <div key={title} className="grid gap-1">
+                <h3 className="m-0 text-xs font-medium text-muted-foreground">
+                  {title}
+                </h3>
+                {rows.map((assertion: MapAssertion): JSX.Element => {
+                  const sentence = ontologyClaimLabel(
+                    assertion.value,
+                    assertion.knowledge.effectiveGraph.entities,
+                  );
+                  const qualifier = ontologyQualifierSummary(assertion.value);
+                  const candidate = assertion.origin === 'candidate';
+                  const OriginIcon = originIcon[assertion.origin];
+                  return (
+                    <button
+                      key={assertion.key}
+                      type="button"
+                      aria-label={
+                        qualifier ? `${sentence} · ${qualifier}` : sentence
+                      }
+                      title={
+                        qualifier ? `${sentence} · ${qualifier}` : sentence
+                      }
+                      className={cn(
+                        'flex min-w-0 items-center gap-2 rounded-md border px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        candidate && 'border-dashed',
+                      )}
+                      onClick={(): void => onSelectAssertion(assertion)}
+                    >
+                      <span className="truncate font-medium">
+                        {otherName(assertion) || sentence}
+                      </span>
+                      <ArrowRight
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{assertion.label}</span>
+                      {candidate ? (
+                        <span className="ml-auto shrink-0 text-xs text-primary">
+                          판단하기
+                        </span>
+                      ) : (
+                        <span
+                          className={cn(
+                            'ml-auto flex shrink-0 items-center gap-1 rounded-full border px-1.5 text-xs',
+                            originChip[assertion.origin],
+                          )}
+                        >
+                          <OriginIcon className="size-3" aria-hidden="true" />
+                          {assertion.claim?.authored_kind === 'source'
+                            ? '원문 추가'
+                            : originText[assertion.origin]}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
+          {relations.length === 0 && (
+            <p className="m-0 text-muted-foreground">
+              현재 조회 범위에 연결된 관계가 없습니다.
+            </p>
+          )}
         </section>
-      )}
-      {Object.keys(additional).length > 0 && (
-        <section aria-label="추가 개념 정보">
-          <h3>추가 개념 정보</h3>
-          <OntologyValue value={additional} />
-        </section>
-      )}
-      <section aria-label="연결된 관계">
-        <h3>
-          연결된 관계 <span>{relations.length}</span>
-        </h3>
-        <ul className={styles.connectionList}>
-          {relations.map((assertion: MapAssertion): JSX.Element => (
-            <li key={assertion.key}>
-              <button
-                type="button"
-                onClick={(): void => onSelectAssertion(assertion)}
-              >
-                <span className={styles.connectionText}>
-                  <strong>
-                    {ontologyClaimLabel(
-                      assertion.value,
-                      assertion.knowledge.effectiveGraph.entities,
-                    )}
-                  </strong>
-                  {ontologyQualifierSummary(assertion.value) && (
-                    <span className={styles.conditionSummary}>
-                      {ontologyQualifierSummary(assertion.value)}
-                    </span>
-                  )}
-                  <small className={styles.connectionMeta}>
-                    <span className={styles[assertion.origin]}>
-                      {assertion.claim?.authored_kind === 'source'
-                        ? '원문 근거 추가'
-                        : assertion.origin === 'candidate'
-                          ? '연결 후보 · 미확정'
-                          : assertion.origin === 'expert'
-                            ? '검토·판단 반영'
-                            : 'AI 추출'}
-                    </span>
-                    {ontologyQualifications(
-                      valueObject(assertion.value.qualifiers),
-                    ).map((label: string): JSX.Element => (
-                      <span key={label}>{label}</span>
-                    ))}
-                    <span>
-                      {assertion.subject === concept.key
-                        ? '나가는 관계'
-                        : '들어오는 관계'}
-                    </span>
-                  </small>
-                </span>
-                <Icon name="chevron-right" size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
-        {relations.length === 0 && (
-          <p className={styles.muted}>
-            현재 조회 범위에 연결된 관계가 없습니다.
-          </p>
-        )}
-      </section>
-      <section aria-label="속성 주장">
-        <h3>
-          속성 <span>{attributes.length}</span>
-        </h3>
-        <ul className={styles.connectionList}>
-          {attributes.map((assertion: MapAssertion): JSX.Element => (
-            <li key={assertion.key}>
-              <button
-                type="button"
-                onClick={(): void => onSelectAssertion(assertion)}
-              >
-                <span className={styles.connectionText}>
-                  <strong>{assertion.label}</strong>
-                  <small>
-                    {ontologyValueLabel(assertion.value.value)}{' '}
-                    {assertion.value.unit != null
-                      ? ontologyValueLabel(assertion.value.unit)
-                      : ''}
-                  </small>
-                </span>
-                <Icon name="chevron-right" size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
-        {attributes.length === 0 && (
-          <p className={styles.muted}>현재 조회 범위에 속성 주장이 없습니다.</p>
-        )}
-      </section>
-    </div>
+      </TabsContent>
+    </Tabs>
   );
 }
+
+const originText: Record<MapAssertion['origin'], string> = {
+  machine: 'AI 추출',
+  expert: '전문가 판단',
+  candidate: '후보',
+};
+const originIcon: Record<MapAssertion['origin'], LucideIcon> = {
+  machine: Sparkles,
+  expert: Check,
+  candidate: CircleHelp,
+};
+const originChip: Record<MapAssertion['origin'], string> = {
+  machine: 'border-info/40 bg-info-soft text-info',
+  expert: 'border-expert/50 bg-expert-soft text-expert',
+  candidate: 'border-candidate/50 bg-candidate-soft text-candidate',
+};

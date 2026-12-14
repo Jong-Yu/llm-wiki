@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import { useWatch } from 'react-hook-form';
 import type { UseFormReturn } from 'react-hook-form';
+import { cn } from '@renderer/shared/lib/cn';
 import type { KnowledgeEntity } from '@contracts/knowledge.contract';
 import type { ReviewFormValues, ReviewLeaf } from '../model/ontologyReviewForm';
 import {
@@ -17,6 +18,8 @@ type OntologyAssertionFieldsProps = {
 type AssertionFieldProps = Omit<OntologyAssertionFieldsProps, 'leaves'> & {
   leaf: ReviewLeaf;
 };
+const control =
+  'w-full min-w-0 rounded-md border border-input bg-transparent px-3 py-2 text-sm shadow-xs focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50';
 const choices: Record<string, string[]> = {
   polarity: ['positive', 'negative'],
   modality: ['asserted', 'possible', 'capability', 'planned', 'hypothetical'],
@@ -58,11 +61,11 @@ function AssertionField({
         leaf.path[0] === 'provenance' &&
         (last === 'source_entity' || last === 'attributed_to')));
   return (
-    <div>
-      <label>
+    <div className="grid gap-1.5">
+      <label className="grid gap-1.5 text-sm font-medium">
         {leaf.label}
         {endpoint ? (
-          <select {...input} disabled={disabled}>
+          <select {...input} disabled={disabled} className={control}>
             <option value="">개념 선택</option>
             {leaf.value &&
               !entities.some(
@@ -75,7 +78,7 @@ function AssertionField({
             ))}
           </select>
         ) : values ? (
-          <select {...input} disabled={disabled}>
+          <select {...input} disabled={disabled} className={control}>
             {!values.includes(leaf.value) && (
               <option value={leaf.value}>
                 {choiceLabel(last, leaf.value)}
@@ -92,12 +95,14 @@ function AssertionField({
             {...input}
             rows={last === 'evidence' ? 3 : 1}
             disabled={disabled}
+            className={cn(control, 'resize-y font-normal leading-6')}
           />
         )}
       </label>
       {leaf.kind === 'nullable' && (
-        <label>
+        <label className="flex items-center gap-2 text-sm text-muted-foreground">
           <input
+            className="size-4 accent-primary"
             type="checkbox"
             {...form.register(`nulls.${leaf.id}`)}
             disabled={lockContext === true && leaf.path[0] === 'context'}
@@ -126,20 +131,22 @@ export function OntologyAssertionFields(
     (leaf: ReviewLeaf): boolean => !leaf.primary,
   );
   return (
-    <>
+    <div className="grid gap-4">
       {leaves
         .filter((leaf: ReviewLeaf): boolean => leaf.primary)
         .map((leaf: ReviewLeaf): JSX.Element => (
           <AssertionField key={leaf.id} {...props} leaf={leaf} />
         ))}
       {additional.length > 0 && (
-        <details>
-          <summary>추가 출처 정보</summary>
+        <details className="grid gap-3">
+          <summary className="cursor-pointer text-sm text-muted-foreground">
+            추가 출처 정보
+          </summary>
           {additional.map((leaf: ReviewLeaf): JSX.Element => (
             <AssertionField key={leaf.id} {...props} leaf={leaf} />
           ))}
         </details>
       )}
-    </>
+    </div>
   );
 }

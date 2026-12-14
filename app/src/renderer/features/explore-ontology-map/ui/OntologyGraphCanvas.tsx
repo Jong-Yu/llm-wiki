@@ -1,4 +1,27 @@
-import { Icon } from '@renderer/shared/ui/Icon';
+import {
+  ArrowLeft,
+  Box,
+  Building2,
+  Check,
+  CircleHelp,
+  Cpu,
+  Eye,
+  EyeOff,
+  FileText,
+  FlaskConical,
+  Lightbulb,
+  ListTree,
+  MapPin,
+  Maximize,
+  Minus,
+  Network,
+  Plus,
+  Shapes,
+  Sparkles,
+  User,
+  Workflow,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { documentDisplayName } from '@renderer/domains/documents';
 import {
   useEffect,
@@ -9,6 +32,7 @@ import {
   useState,
 } from 'react';
 import type {
+  ChangeEvent,
   CSSProperties,
   FocusEvent,
   JSX,
@@ -34,8 +58,8 @@ import type {
   OntologyLayout,
   RelationCount,
 } from '../model/buildOntologyLayout';
-import styles from './OntologyGraphCanvas.module.scss';
-import { OntologyMinimap } from './OntologyMinimap';
+import { Button, ToggleGroup, ToggleGroupItem } from '@renderer/shared/ui/kit';
+import { cn } from '@renderer/shared/lib/cn';
 
 export type OntologyGraphCanvasProps = {
   /** 지도 머리글 왼쪽에 놓는 선택 개념 표시입니다. */
@@ -66,6 +90,8 @@ export type OntologyGraphCanvasProps = {
   /** 관계 이름 걸러보기를 바꾸면 사라질 수 있는 선택을 닫습니다. */
   onClearSelection: () => void;
   memory: Map<string, OntologyGraphView>;
+  /** 고른 관계 이름 아래에 띄우는 판단 칸입니다(시안 OD-01 선 위에서 판단). */
+  edgePopover?: (edge: MapEdge) => ReactNode;
 };
 function isKnownType(type: string): boolean {
   return ontologyTypes.some(
@@ -82,6 +108,21 @@ function typeColor(type: string): string {
   for (const char of type) hash = (hash * 31 + char.charCodeAt(0)) % 360;
   return `hsl(${hash} 55% 42%)`;
 }
+const typeIcons: Record<string, LucideIcon> = {
+  person: User,
+  organization: Building2,
+  system: Cpu,
+  physical_object: Box,
+  substance: FlaskConical,
+  place: MapPin,
+  process: Workflow,
+  concept: Lightbulb,
+  document: FileText,
+};
+/** 유형은 색만으로 구분하지 않도록 아이콘과 글자를 함께 씁니다(시안 OE). */
+function typeIcon(type: string): LucideIcon {
+  return typeIcons[type] ?? Shapes;
+}
 type ViewPosition = {
   x: number;
   y: number;
@@ -89,24 +130,39 @@ type ViewPosition = {
   fit: boolean;
   fitAll?: boolean;
 };
+type Direction = 'in' | 'out' | 'all';
 export type OntologyGraphView = {
   view: ViewPosition;
   depth: OntologyDepth;
   relations: string[];
+  direction?: Direction;
+  hiddenOrigins?: MapEdge['origin'][];
+  hiddenTypes?: string[];
 };
 type DragPosition = { x: number; y: number; view: ViewPosition };
 type Origin = MapEdge['origin'];
 const origins: Origin[] = ['machine', 'expert', 'candidate'];
 const originLabels: Record<Origin, string> = {
   machine: 'AI 추출',
-  expert: '검토·판단 반영',
-  candidate: '연결 후보',
+  expert: '전문가 판단',
+  candidate: '후보',
 };
-const depthOptions: { value: OntologyDepth; label: string }[] = [
-  { value: 1, label: '직접 연결' },
-  { value: 2, label: '한 단계 더' },
-];
-const maxFitZoom = 1.5;
+const originIcons: Record<Origin, LucideIcon> = {
+  machine: Sparkles,
+  expert: Check,
+  candidate: CircleHelp,
+};
+const originStroke: Record<Origin, string> = {
+  machine: 'var(--wiki-color-ui-info)',
+  expert: 'var(--wiki-color-ui-expert)',
+  candidate: 'var(--wiki-color-ui-candidate)',
+};
+const originChip: Record<Origin, string> = {
+  machine: 'border-info/40 bg-info-soft text-info',
+  expert: 'border-expert/50 bg-expert-soft text-expert',
+  candidate: 'border-candidate/50 bg-candidate-soft text-candidate',
+};
+const maxFitZoom = 1.1;
 const maxZoom = 2;
 /** 단일 클릭은 더블클릭과 구분하려고 짧게 기다린 뒤 상세를 엽니다. */
 const clickDelay = 180;
@@ -150,6 +206,7 @@ function OntologyGraphViewport({
   onMoveConcept,
   onClearSelection,
   memory,
+  edgePopover,
 }: OntologyGraphCanvasProps): JSX.Element {
   const memoryKey = exploration ? 'exploration' : focus.key;
   const remembered = memory.get(memoryKey);
@@ -166,15 +223,38 @@ function OntologyGraphViewport({
       fitAll: Boolean(exploration),
     },
   );
+  const [direction, setDirection] = useState<Direction>(
+    remembered?.direction ?? 'all',
+  );
+  const [hiddenOrigins, setHiddenOrigins] = useState<Origin[]>(
+    remembered?.hiddenOrigins ?? [],
+  );
+  const [hiddenTypes, setHiddenTypes] = useState<string[]>(
+    remembered?.hiddenTypes ?? [],
+  );
   useEffect((): void => {
-    memory.set(memoryKey, { view, depth, relations });
-  }, [memory, memoryKey, view, depth, relations]);
+    memory.set(memoryKey, {
+      view,
+      depth,
+      relations,
+      direction,
+      hiddenOrigins,
+      hiddenTypes,
+    });
+  }, [
+    memory,
+    memoryKey,
+    view,
+    depth,
+    relations,
+    direction,
+    hiddenOrigins,
+    hiddenTypes,
+  ]);
   const [size, setSize] = useState({ width: 1, height: 1 });
   const [isPanning, setIsPanning] = useState(false);
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
-  /** 범례에서 고른 유형입니다. 다른 유형의 개념은 흐리게 둡니다(시안 OE 범례 겸 거르기). */
-  const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const drag = useRef<DragPosition | null>(null);
   const nodeElements = useRef(new Map<string, HTMLButtonElement>());
@@ -182,8 +262,6 @@ function OntologyGraphViewport({
   const nodeLeaveTimer = useRef<number | undefined>(undefined);
   const edgeLeaveTimer = useRef<number | undefined>(undefined);
   const marker = useId();
-  const settingsRef = useRef<HTMLDetailsElement>(null);
-  const minimapRef = useRef<HTMLElement>(null);
   const previousFocus = useRef(focus.key);
   const previousTopicCount = useRef(exploration?.seeds.length ?? 0);
   const previousCoveredRight = useRef(coveredRight);
@@ -191,19 +269,79 @@ function OntologyGraphViewport({
     (): Set<string> => new Set(relations),
     [relations],
   );
+  const seedKeys = exploration?.seeds;
+  /** 방향·선 종류·유형 숨김은 그리기 전에 걸러 배치가 빈자리 없이 다시 잡히게 합니다. 원본 그래프는 바꾸지 않습니다. */
+  const shownGraph = useMemo((): OntologyCanvasGraph => {
+    if (
+      direction === 'all' &&
+      hiddenOrigins.length === 0 &&
+      hiddenTypes.length === 0
+    )
+      return graph;
+    const centers = new Set([focus.key, ...(seedKeys ?? [])]);
+    const concepts = graph.concepts.filter(
+      (concept: MapConcept): boolean =>
+        centers.has(concept.key) || !hiddenTypes.includes(concept.entity.type),
+    );
+    const kept = new Set(
+      concepts.map((concept: MapConcept): string => concept.key),
+    );
+    return {
+      ...graph,
+      concepts,
+      assertions: graph.assertions.filter((edge: MapEdge): boolean => {
+        if (edge.collection === 'attributes') return true;
+        if (hiddenOrigins.includes(edge.origin)) return false;
+        if (!kept.has(edge.subject)) return false;
+        if (edge.object !== null && !kept.has(edge.object)) return false;
+        if (direction === 'in' && centers.has(edge.subject)) return false;
+        if (
+          direction === 'out' &&
+          edge.object !== null &&
+          centers.has(edge.object)
+        )
+          return false;
+        return true;
+      }),
+    };
+  }, [graph, focus.key, seedKeys, direction, hiddenOrigins, hiddenTypes]);
   const layout = useMemo(
     (): OntologyLayout =>
       exploration
         ? buildExplorationLayout(
-            graph,
+            shownGraph,
             focus,
             exploration.seeds,
             depth,
             selectedRelations,
           )
-        : buildOntologyLayout(graph, focus, depth, selectedRelations),
-    [graph, focus, depth, selectedRelations, exploration],
+        : buildOntologyLayout(shownGraph, focus, depth, selectedRelations),
+    [shownGraph, focus, depth, selectedRelations, exploration],
   );
+  /** 카드 아래 줄의 관계·속성 수입니다. 부분 조회가 알려 준 전체 수가 있으면 그것을 씁니다. */
+  const { degree, attributeCounts } = useMemo((): {
+    degree: Map<string, number>;
+    attributeCounts: Map<string, number>;
+  } => {
+    const degree = new Map<string, number>();
+    const attributeCounts = new Map<string, number>();
+    const seen = new Set<string>();
+    for (const edge of graph.assertions) {
+      if (seen.has(edge.key)) continue;
+      seen.add(edge.key);
+      if (edge.collection === 'attributes') {
+        attributeCounts.set(
+          edge.subject,
+          (attributeCounts.get(edge.subject) ?? 0) + 1,
+        );
+        continue;
+      }
+      degree.set(edge.subject, (degree.get(edge.subject) ?? 0) + 1);
+      if (edge.object !== null && edge.object !== edge.subject)
+        degree.set(edge.object, (degree.get(edge.object) ?? 0) + 1);
+    }
+    return { degree, attributeCounts };
+  }, [graph]);
   const zoom = view.fit
     ? Math.min(
         maxFitZoom,
@@ -250,25 +388,6 @@ function OntologyGraphViewport({
         }
       : { x: -coveredRight / 2, y: 0 }
     : view;
-  const origin = exploration
-    ? { x: anchor.x + anchor.width / 2, y: anchor.y + anchor.height / 2 }
-    : { x: layout.width / 2, y: layout.height / 2 };
-  const visibleWidth = Math.max(0, size.width - coveredRight);
-  const visible = {
-    x: origin.x - (size.width / 2 + position.x) / zoom,
-    y: origin.y - (size.height / 2 + position.y) / zoom,
-    width: visibleWidth / zoom,
-    height: size.height / zoom,
-  };
-  /** 미니맵의 위치를 실제로 보이는 지도 영역 중앙에 맞추고 현재 배율을 보존합니다. */
-  function navigateMinimap(x: number, y: number): void {
-    setView({
-      x: (origin.x - x) * zoom - coveredRight / 2,
-      y: (origin.y - y) * zoom,
-      zoom,
-      fit: false,
-    });
-  }
   /** 새 시작점으로 이동할 때만 그 카드를 드러내며 관계 페이지 추가는 카메라를 건드리지 않습니다. */
   const revealFocus = useEffectEvent((): void => {
     if (!exploration) return;
@@ -300,13 +419,19 @@ function OntologyGraphViewport({
       setView({ x: 0, y: 0, zoom: 1, fit: true, fitAll: true });
     previousTopicCount.current = topicCount;
   }, [topicCount]);
-  const attributes =
-    focus.attributeCount ??
-    graph.assertions.filter(
-      (assertion: MapEdge): boolean =>
-        assertion.collection === 'attributes' &&
-        assertion.subject === focus.key,
-    ).length;
+  const presentTypes = [...typeCounts.keys()].sort(
+    (a: string, b: string): number => {
+      const order = (type: string): number => {
+        const index = ontologyTypes.findIndex(
+          (item: { value: string }): boolean => item.value === type,
+        );
+        return index < 0 ? ontologyTypes.length : index;
+      };
+      return order(a) - order(b) || a.localeCompare(b);
+    },
+  );
+  // 지도에 이미 가져온 개념 중 지금 범위·조건 때문에 보이지 않는 개수입니다.
+  const hiddenCount = Math.max(0, graph.concepts.length - layout.nodes.length);
   // 강조 기준은 마우스를 올린 개념, 없으면 상세에 열어 둔 개념입니다.
   const emphasis = hoverNode ?? selectedConceptKey;
   const picked = layout.edges.find(
@@ -349,33 +474,6 @@ function OntologyGraphViewport({
     [],
   );
 
-  /** 바깥 누름과 Escape는 보기 설정만 닫고 지도 선택과 배율을 보존합니다. */
-  useEffect((): (() => void) => {
-    const closeOutside = (event: globalThis.PointerEvent): void => {
-      const settings = settingsRef.current;
-      if (
-        settings?.open &&
-        event.target instanceof Node &&
-        !settings.contains(event.target)
-      )
-        settings.open = false;
-    };
-    const closeWithEscape = (event: globalThis.KeyboardEvent): void => {
-      const settings = settingsRef.current;
-      if (event.key === 'Escape' && settings?.open) {
-        event.stopPropagation();
-        settings.open = false;
-        settings.querySelector('summary')?.focus();
-      }
-    };
-    document.addEventListener('pointerdown', closeOutside);
-    document.addEventListener('keydown', closeWithEscape);
-    return (): void => {
-      document.removeEventListener('pointerdown', closeOutside);
-      document.removeEventListener('keydown', closeWithEscape);
-    };
-  }, []);
-
   /** 상세가 지도 위에 겹쳐 열리면 가려지는 카드만 그만큼 옆으로 밀어 보이게 합니다. */
   const revealCovered = useEffectEvent((key: string): void => {
     const element = nodeElements.current.get(key);
@@ -413,6 +511,29 @@ function OntologyGraphViewport({
       current.includes(label)
         ? current.filter((item: string): boolean => item !== label)
         : [...current, label],
+    );
+    resetView();
+  }
+  function changeDirection(next: Direction): void {
+    onClearSelection();
+    setDirection(next);
+    resetView();
+  }
+  function toggleOrigin(origin: Origin): void {
+    onClearSelection();
+    setHiddenOrigins((current: Origin[]): Origin[] =>
+      current.includes(origin)
+        ? current.filter((item: Origin): boolean => item !== origin)
+        : [...current, origin],
+    );
+    resetView();
+  }
+  function toggleType(type: string): void {
+    onClearSelection();
+    setHiddenTypes((current: string[]): string[] =>
+      current.includes(type)
+        ? current.filter((item: string): boolean => item !== type)
+        : [...current, type],
     );
     resetView();
   }
@@ -548,28 +669,12 @@ function OntologyGraphViewport({
         : target.right > frame.right - margin
           ? frame.right - margin - target.right
           : 0;
-    let dy =
+    const dy =
       target.top < frame.top + margin
         ? frame.top + margin - target.top
         : target.bottom > frame.bottom - margin
           ? frame.bottom - margin - target.bottom
           : 0;
-    const overview = minimapRef.current?.getBoundingClientRect();
-    // 고정 미니맵 뒤로 초점이 들어가면 위·아래의 빈 지도 영역으로 카드를 드러냅니다.
-    if (
-      overview &&
-      overview.width > 0 &&
-      overview.height > 0 &&
-      target.right + dx > overview.left &&
-      target.left + dx < overview.right &&
-      target.bottom + dy > overview.top &&
-      target.top + dy < overview.bottom
-    ) {
-      dy =
-        overview.top - frame.top > frame.height / 2
-          ? overview.top - margin - target.bottom
-          : overview.bottom + margin - target.top;
-    }
     if (dx || dy)
       setView({ x: position.x + dx, y: position.y + dy, zoom, fit: false });
   }
@@ -627,11 +732,20 @@ function OntologyGraphViewport({
     }
   }
 
-  /** 노드는 같은 문서·개체 참조를 상세 선택으로 전달합니다. */
+  /** 노드는 같은 문서·개체 참조를 상세 선택으로 전달합니다. 시안 OE: 유형 머리 · 이름 · 관계/속성 수. */
   function renderConcept(node: LayoutNode): JSX.Element {
-    const dim =
-      (filtering && !active.has(node.key) && !node.topic) ||
-      (typeFilter !== null && node.concept.entity.type !== typeFilter);
+    const dim = filtering && !active.has(node.key) && !node.topic;
+    const known = isKnownType(node.concept.entity.type);
+    const color =
+      mixedTypes || known
+        ? typeColor(node.concept.entity.type)
+        : 'var(--wiki-color-text-secondary)';
+    const TypeIcon = typeIcon(node.concept.entity.type);
+    const picked = selectedConceptKey === node.key;
+    const relationTotal =
+      node.concept.relationCount ?? degree.get(node.key) ?? 0;
+    const attributeTotal =
+      node.concept.attributeCount ?? attributeCounts.get(node.key) ?? 0;
     return (
       <button
         key={node.key}
@@ -640,9 +754,15 @@ function OntologyGraphViewport({
           else nodeElements.current.delete(node.key);
         }}
         type="button"
-        className={`${styles.node} ${node.topic ? styles.topic : ''} ${selectedConceptKey === node.key ? styles.picked : ''} ${dim ? styles.dim : ''}`}
+        className={cn(
+          'absolute flex flex-col overflow-hidden rounded-lg border bg-card p-0 text-left text-foreground shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          (node.topic || picked) &&
+            'border-primary shadow-md ring-2 ring-primary/30',
+          dim && 'opacity-30',
+        )}
         style={rectangleStyle(node)}
-        aria-pressed={selectedConceptKey === node.key}
+        aria-pressed={picked}
+        data-topic={node.topic || undefined}
         onClick={(): void => clickConcept(node.concept)}
         onDoubleClick={(): void => doubleClickConcept(node.concept)}
         onKeyDown={(event: KeyboardEvent<HTMLButtonElement>): void =>
@@ -654,236 +774,54 @@ function OntologyGraphViewport({
         onBlur={leaveNode}
         title={`${node.concept.entity.label} · ${node.concept.document}`}
       >
-        <i
-          className={styles.avatar}
+        <span
+          className="flex h-7 shrink-0 items-center gap-2 px-3 text-xs font-medium"
           style={{
-            // 고정 유형은 범례와 같은 색을 늘 씁니다. 모르는 유형은 섞여 있을 때만 색으로 구분합니다.
-            backgroundColor:
-              mixedTypes || isKnownType(node.concept.entity.type)
-                ? typeColor(node.concept.entity.type)
-                : 'var(--wiki-color-text-secondary)',
+            color,
+            backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)`,
           }}
-          aria-hidden="true"
         >
-          {node.concept.entity.label.slice(0, 1)}
-        </i>
-        <span className={styles.nodeText}>
-          {node.topic && (
-            <small>
-              {exploration
-                ? `${documentDisplayName(node.concept.document)} · 탐색 주제`
-                : '선택한 개념'}
-            </small>
+          <TypeIcon className="size-3.5" aria-hidden="true" />
+          <span className="truncate">
+            {ontologyTermLabel(node.concept.entity.type)}
+          </span>
+          {node.topic && exploration && (
+            <span className="ml-auto truncate font-normal text-muted-foreground">
+              {documentDisplayName(node.concept.document)}
+            </span>
           )}
-          <strong>{node.concept.entity.label}</strong>
-          <span>
-            {node.topic
-              ? exploration
-                ? `연결 ${graph.assertions.filter((edge: MapEdge): boolean => edge.collection !== 'attributes' && (edge.subject === node.key || edge.object === node.key)).length}${node.concept.relationCount === undefined ? '' : ` / ${node.concept.relationCount}`}개 · 속성 ${node.concept.attributeCount ?? 0}`
-                : `직접 관계 ${layout.directCount} · 속성 ${attributes}`
-              : exploration
-                ? `${ontologyTermLabel(node.concept.entity.type)} · ${documentDisplayName(node.concept.document)}`
-                : ontologyTermLabel(node.concept.entity.type)}
+        </span>
+        <strong className="flex min-h-0 flex-1 items-center truncate px-3 font-semibold">
+          <span className="truncate">{node.concept.entity.label}</span>
+        </strong>
+        <span className="flex h-7 shrink-0 items-center gap-3 border-t bg-muted/30 px-3 text-xs text-muted-foreground">
+          <span className="flex items-center gap-1">
+            <Network className="size-3" aria-hidden="true" />
+            관계 {relationTotal}
+          </span>
+          <span className="flex items-center gap-1">
+            <ListTree className="size-3" aria-hidden="true" />
+            속성 {attributeTotal}
           </span>
         </span>
       </button>
     );
   }
 
-  const rangeControls = (
-    <div className={styles.segment} role="group" aria-label="보이는 범위">
-      {depthOptions.map(
-        (option: { value: OntologyDepth; label: string }): JSX.Element => (
-          <button
-            key={option.value}
-            type="button"
-            aria-pressed={depth === option.value}
-            onClick={(): void => changeDepth(option.value)}
-          >
-            {option.label}
-          </button>
-        ),
-      )}
-    </div>
-  );
-  const relationControls =
-    layout.relationCounts.length > 0 ? (
-      <div
-        className={styles.chips}
-        role="group"
-        aria-label="관계 이름으로 걸러 보기"
-      >
-        <span>
-          {exploration
-            ? '관계 종류'
-            : '관계 이름(고르면 그 관계로 이어진 개념만 남습니다)'}
-        </span>
-        {layout.relationCounts.map((item: RelationCount): JSX.Element => (
-          <button
-            key={item.label}
-            type="button"
-            className={styles.chip}
-            aria-pressed={relations.includes(item.label)}
-            onClick={(): void => toggleRelation(item.label)}
-          >
-            {item.label}
-            <small>{item.count}</small>
-          </button>
-        ))}
-        {relations.length > 0 && (
-          <button
-            type="button"
-            className={styles.chip}
-            onClick={clearRelations}
-          >
-            선택 풀기
-          </button>
-        )}
-      </div>
-    ) : null;
-  const appliedCount = relations.length + (depth > 1 ? 1 : 0);
+  const appliedHidden = hiddenOrigins.length + hiddenTypes.length;
   return (
     <section
-      className={`${styles.root} ${exploration ? styles.exploration : ''}`}
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       aria-label="온톨로지 연결 지도"
     >
-      <div className={styles.focusbar}>
-        <div className={styles.heading}>{heading}</div>
-        {exploration ? (
-          <div className={styles.tools}>
-            {exploration.toolbar}
-            {exploration.onPrevious && (
-              <button
-                type="button"
-                className={styles.tool}
-                disabled={!exploration.previousName}
-                aria-label={
-                  exploration.previousName
-                    ? `이전 개념 ${exploration.previousName}으로 돌아가기`
-                    : '이전 개념으로 돌아가기'
-                }
-                title={
-                  exploration.previousName
-                    ? `${exploration.previousName}으로 돌아가기`
-                    : '이전 개념으로 돌아가기'
-                }
-                onClick={exploration.onPrevious}
-              >
-                <Icon name="arrow-left" />
-              </button>
-            )}
-            <button
-              type="button"
-              className={styles.tool}
-              onClick={exploration.onSearch}
-              aria-label="개념 추가"
-            >
-              <Icon name="plus" />
-              <span>개념 추가</span>
-            </button>
-            <details className={styles.settings} ref={settingsRef}>
-              <summary
-                className={styles.tool}
-                aria-label={`지도 보기 설정${appliedCount > 0 ? `, ${appliedCount}개 적용` : ''}`}
-              >
-                <Icon name="filter" />
-                <span>보기 · {depth > 1 ? '한 단계 더' : '직접 연결'}</span>
-                {relations.length > 0 && <small>관계 {relations.length}</small>}
-              </summary>
-              <div className={styles.options} aria-label="지도 보기 설정">
-                <div className={styles.optionsHeading}>
-                  <strong>보이는 범위</strong>
-                  <button
-                    type="button"
-                    className={styles.close}
-                    aria-label="보기 설정 닫기"
-                    onClick={(): void => {
-                      if (settingsRef.current) {
-                        settingsRef.current.open = false;
-                        settingsRef.current.querySelector('summary')?.focus();
-                      }
-                    }}
-                  >
-                    <Icon name="x" />
-                  </button>
-                </div>
-                {rangeControls}
-                <p className={styles.rangeHint}>
-                  이미 지도에 가져온 연결 안에서 표시합니다.
-                </p>
-                {relationControls}
-              </div>
-            </details>
-          </div>
-        ) : (
-          rangeControls
-        )}
-      </div>
-      {notices && <div className={styles.notices}>{notices}</div>}
-      {!exploration && relationControls}
-      <div className={styles.stage}>
-        {graph.concepts.length > 0 && (
-          <div
-            className={styles.typeLegend}
-            role="group"
-            aria-label="유형으로 걸러 보기"
-          >
-            {[
-              { value: null, label: '전체', color: null },
-              ...ontologyTypes,
-            ].map(
-              (item: {
-                value: string | null;
-                label: string;
-                color: string | null;
-              }): JSX.Element => {
-                const count =
-                  item.value === null
-                    ? graph.concepts.length
-                    : (typeCounts.get(item.value) ?? 0);
-                return (
-                  <button
-                    key={item.label}
-                    type="button"
-                    aria-pressed={typeFilter === item.value}
-                    disabled={item.value !== null && count === 0}
-                    onClick={(): void =>
-                      setTypeFilter(
-                        typeFilter === item.value ? null : item.value,
-                      )
-                    }
-                  >
-                    {item.color && (
-                      <i
-                        style={{ backgroundColor: item.color }}
-                        aria-hidden="true"
-                      />
-                    )}
-                    {item.label}
-                    <span>{count}</span>
-                  </button>
-                );
-              },
-            )}
-          </div>
-        )}
-        <div className={styles.legend} aria-label="선 종류 범례">
-          <span className={styles.machine}>
-            <i />
-            AI 추출
-          </span>
-          <span className={styles.expert}>
-            <i />
-            검토·판단 반영
-          </span>
-          <span className={styles.candidate}>
-            <i />
-            연결 후보 · 미확정
-          </span>
-        </div>
+      {notices && <div className="grid gap-2 pb-2">{notices}</div>}
+      <div className="relative min-h-96 flex-1 overflow-hidden bg-background">
         <div
           ref={viewport}
-          className={`${styles.viewport} ${isPanning ? styles.panning : ''}`}
+          className={cn(
+            'absolute inset-0 overflow-hidden outline-none [background-image:radial-gradient(var(--wiki-color-border-default)_1px,transparent_1px)] [background-size:16px_16px] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
+            isPanning ? 'cursor-grabbing' : 'cursor-grab',
+          )}
           tabIndex={0}
           role="group"
           aria-label="그래프 이동 영역. 방향키, 빈 곳 드래그, 두 손가락 스크롤로 이동하고 핀치로 확대·축소"
@@ -897,17 +835,18 @@ function OntologyGraphViewport({
           onFocusCapture={revealFocusedControl}
         >
           <div
-            className={styles.world}
+            className="absolute left-1/2 top-1/2 origin-center"
             style={{
               width: layout.width,
               height: layout.height,
               transform: exploration
                 ? `translate(${position.x}px, ${position.y}px) scale(${zoom}) translate(${-anchor.x - anchor.width / 2}px, ${-anchor.y - anchor.height / 2}px)`
                 : `translate(calc(-50% + ${position.x}px), calc(-50% + ${position.y}px)) scale(${zoom})`,
+              transformOrigin: exploration ? '0 0' : undefined,
             }}
           >
             <svg
-              className={styles.wires}
+              className="pointer-events-none absolute inset-0 size-full overflow-visible"
               viewBox={`0 0 ${layout.width} ${layout.height}`}
             >
               <defs>
@@ -915,37 +854,43 @@ function OntologyGraphViewport({
                   <marker
                     key={origin}
                     id={`${marker}-${origin}`}
-                    viewBox="0 0 8 8"
-                    refX="7"
-                    refY="4"
-                    markerWidth="6"
-                    markerHeight="6"
+                    viewBox="0 0 10 10"
+                    refX="9"
+                    refY="5"
+                    markerWidth="7"
+                    markerHeight="7"
                     orient="auto"
                   >
-                    <path
-                      d="M0 0 L8 4 L0 8 Z"
-                      className={styles[origin]}
-                      fill="currentColor"
-                    />
+                    <path d="M0 0L10 5L0 10z" fill={originStroke[origin]} />
                   </marker>
                 ))}
               </defs>
               {layout.edges.map((edge: LayoutEdge): JSX.Element => {
                 const state = states.get(edge.key);
                 const on = state?.on ?? true;
-                const hot = filtering && on;
+                const strong =
+                  hoverEdge === edge.key || selectedKey === edge.key;
                 return (
-                  <g
-                    key={edge.key}
-                    className={`${styles.wire} ${styles[edge.assertion.origin]} ${edge.far ? styles.far : ''} ${on ? '' : styles.off} ${hot ? styles.hot : ''}`}
-                  >
+                  <g key={edge.key}>
                     <path
                       d={edge.path}
+                      fill="none"
+                      stroke={originStroke[edge.assertion.origin]}
+                      strokeOpacity={on ? (edge.far ? 0.55 : 1) : 0.15}
+                      strokeWidth={strong ? 3 : 2}
+                      strokeDasharray={
+                        edge.assertion.origin === 'candidate'
+                          ? '6 4'
+                          : undefined
+                      }
                       markerEnd={`url(#${marker}-${edge.assertion.origin})`}
                     />
                     <path
                       d={edge.path}
-                      className={styles.hit}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={14}
+                      className="pointer-events-auto cursor-pointer"
                       data-hit="true"
                       onMouseEnter={(): void => enterEdge(edge.key)}
                       onMouseLeave={leaveEdge}
@@ -960,96 +905,345 @@ function OntologyGraphViewport({
               const state = states.get(edge.key);
               const show = state?.show ?? true;
               const selected = selectedKey === edge.key;
+              const origin = edge.assertion.origin;
+              const OriginIcon = originIcons[origin];
               return (
-                <button
+                <div
                   key={edge.key}
-                  type="button"
-                  className={`${styles.relation} ${styles[edge.assertion.origin]} ${selected ? styles.selected : ''} ${show ? '' : styles.hidden} ${state?.on === false ? styles.off : ''}`}
-                  style={rectangleStyle(edge.pill)}
-                  aria-pressed={selected}
-                  tabIndex={show ? 0 : -1}
-                  title={
-                    edge.assertion.description ??
-                    `${edge.assertion.label} · ${originLabels[edge.assertion.origin]}`
-                  }
-                  aria-label={
-                    edge.assertion.description ?? edge.assertion.label
-                  }
-                  onClick={(): void => onSelectAssertion(edge.assertion)}
-                  onMouseEnter={(): void => enterEdge(edge.key)}
-                  onMouseLeave={leaveEdge}
+                  className={cn(
+                    'absolute -translate-x-1/2 -translate-y-1/2',
+                    selected ? 'z-20' : 'z-10',
+                    !show && 'invisible',
+                    state?.on === false && 'opacity-20',
+                  )}
+                  style={{
+                    left: edge.pill.x + edge.pill.width / 2,
+                    top: edge.pill.y + edge.pill.height / 2,
+                  }}
                 >
-                  {edge.assertion.label}
-                </button>
+                  <button
+                    type="button"
+                    className={cn(
+                      'flex max-w-40 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      originChip[origin],
+                      (selected || hoverEdge === edge.key) &&
+                        'ring-2 ring-ring/40',
+                    )}
+                    aria-pressed={selected}
+                    tabIndex={show ? 0 : -1}
+                    title={
+                      edge.assertion.description ??
+                      `${edge.assertion.label} · ${originLabels[origin]}`
+                    }
+                    aria-label={
+                      edge.assertion.description ?? edge.assertion.label
+                    }
+                    onClick={(): void => onSelectAssertion(edge.assertion)}
+                    onMouseEnter={(): void => enterEdge(edge.key)}
+                    onMouseLeave={leaveEdge}
+                  >
+                    <OriginIcon
+                      className="size-3 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{edge.assertion.label}</span>
+                  </button>
+                  {selected && edgePopover && (
+                    <div className="absolute left-1/2 top-full z-30 mt-2 grid w-64 -translate-x-1/2 gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-lg">
+                      {edgePopover(edge.assertion)}
+                    </div>
+                  )}
+                </div>
               );
             })}
           </div>
         </div>
-        {visibleWidth > 0 && size.height > 0 && (
-          <OntologyMinimap
-            ref={minimapRef}
-            layout={layout}
-            visible={visible}
-            coveredRight={coveredRight}
-            selectedConceptKey={selectedConceptKey}
-            onNavigate={navigateMinimap}
-          />
-        )}
-      </div>
-      {layout.edges.length === 0 && (
-        <div className={styles.empty} role="status">
-          <strong>
-            {relations.length > 0
-              ? '선택한 관계 종류에 해당하는 연결이 없습니다'
-              : '이 개념에 연결된 관계가 없습니다'}
-          </strong>
-          <p>개념을 선택하면 속성과 출처를 확인할 수 있습니다.</p>
+
+        {/* 왼쪽 위: 중심과 보이는 범위 (시안 OE-02 · 03) */}
+        <div className="absolute left-4 right-4 top-4 flex flex-wrap items-start gap-2">
+          <div
+            className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border bg-popover p-1.5 pl-3 text-sm shadow-md"
+            aria-label="지도 중심"
+            role="group"
+          >
+            <span className="flex min-w-0 items-center gap-1">
+              <span className="shrink-0 text-muted-foreground">중심</span>
+              {heading}
+            </span>
+            <span
+              className="flex items-center rounded-md border"
+              role="group"
+              aria-label="보이는 범위"
+            >
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="한 단계 줄이기"
+                disabled={depth <= 1}
+                onClick={(): void => changeDepth(1)}
+              >
+                <Minus />
+              </Button>
+              <span
+                className="w-14 text-center tabular-nums"
+                aria-live="polite"
+              >
+                {depth}단계
+              </span>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="한 단계 넓히기"
+                disabled={depth >= 2}
+                onClick={(): void => changeDepth(2)}
+              >
+                <Plus />
+              </Button>
+            </span>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              aria-label="관계 방향"
+              value={direction}
+              onValueChange={(value: string): void => {
+                if (value === 'in' || value === 'out' || value === 'all')
+                  changeDirection(value);
+              }}
+            >
+              <ToggleGroupItem value="in">들어오는</ToggleGroupItem>
+              <ToggleGroupItem value="out">나가는</ToggleGroupItem>
+              <ToggleGroupItem value="all">모두</ToggleGroupItem>
+            </ToggleGroup>
+            {hiddenCount > 0 && (
+              <span className="text-xs text-muted-foreground">
+                {depth === 1
+                  ? `나머지 ${hiddenCount}개 숨김`
+                  : '2단계는 흐리게'}
+              </span>
+            )}
+            {exploration?.onPrevious && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                disabled={!exploration.previousName}
+                aria-label={
+                  exploration.previousName
+                    ? `이전 개념 ${exploration.previousName}으로 돌아가기`
+                    : '이전 개념으로 돌아가기'
+                }
+                title={
+                  exploration.previousName
+                    ? `${exploration.previousName}으로 돌아가기`
+                    : '이전 개념으로 돌아가기'
+                }
+                onClick={exploration.onPrevious}
+              >
+                <ArrowLeft />
+              </Button>
+            )}
+            {exploration && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={exploration.onSearch}
+                aria-label="개념 추가"
+              >
+                <Plus />
+                개념 추가
+              </Button>
+            )}
+            {exploration?.toolbar}
+          </div>
         </div>
-      )}
-      <footer className={styles.footer}>
-        <span className={styles.hint}>
-          드래그나 두 손가락 스크롤로 이동 · 핀치로 확대·축소
-          {layout.unresolvedCount > 0
-            ? ` · 끝점 미확인 ${layout.unresolvedCount}개`
-            : ''}
-        </span>
-        <div className={styles.controls}>
-          <button
-            type="button"
+
+        {/* 왼쪽 아래: 보기 · 누르면 숨김 (시안 OE-01) */}
+        <div className="absolute bottom-4 left-4 grid max-w-[min(420px,calc(100%-2rem))] gap-2 rounded-lg border bg-popover p-3 text-xs shadow-md">
+          <span className="font-medium">
+            보기 · 누르면 숨김
+            {appliedHidden > 0 && (
+              <span className="font-normal text-muted-foreground">
+                {' '}
+                · {appliedHidden}개 숨김
+              </span>
+            )}
+          </span>
+          {presentTypes.length > 1 && (
+            <div
+              className="flex flex-wrap gap-1"
+              role="group"
+              aria-label="유형으로 걸러 보기"
+            >
+              {presentTypes.map((type: string): JSX.Element => {
+                const TypeIcon = typeIcon(type);
+                const off = hiddenTypes.includes(type);
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    aria-pressed={!off}
+                    className={cn(
+                      'flex items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-accent',
+                      off && 'text-muted-foreground line-through',
+                    )}
+                    onClick={(): void => toggleType(type)}
+                  >
+                    <TypeIcon
+                      className="size-3"
+                      style={off ? undefined : { color: typeColor(type) }}
+                      aria-hidden="true"
+                    />
+                    {ontologyTermLabel(type)}
+                    <span className="text-muted-foreground">
+                      {typeCounts.get(type) ?? 0}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <div
+            className="flex flex-wrap gap-1"
+            role="group"
+            aria-label="선 종류로 걸러 보기"
+          >
+            {origins.map((origin: Origin): JSX.Element => {
+              const off = hiddenOrigins.includes(origin);
+              return (
+                <button
+                  key={origin}
+                  type="button"
+                  aria-pressed={!off}
+                  className={cn(
+                    'flex items-center gap-1 rounded-full border px-2 py-0.5',
+                    off
+                      ? 'text-muted-foreground line-through'
+                      : originChip[origin],
+                  )}
+                  onClick={(): void => toggleOrigin(origin)}
+                >
+                  {off ? (
+                    <EyeOff className="size-3" aria-hidden="true" />
+                  ) : (
+                    <Eye className="size-3" aria-hidden="true" />
+                  )}
+                  {originLabels[origin]}
+                </button>
+              );
+            })}
+          </div>
+          {layout.relationCounts.length > 1 && (
+            <div
+              className="flex flex-wrap items-center gap-1"
+              role="group"
+              aria-label="관계 이름으로 걸러 보기"
+            >
+              <span className="mr-1 text-muted-foreground">관계 종류</span>
+              {layout.relationCounts.map((item: RelationCount): JSX.Element => (
+                <button
+                  key={item.label}
+                  type="button"
+                  aria-pressed={relations.includes(item.label)}
+                  className={cn(
+                    'flex items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-accent',
+                    relations.includes(item.label) &&
+                      'border-primary/50 bg-primary-soft text-primary',
+                  )}
+                  onClick={(): void => toggleRelation(item.label)}
+                >
+                  {item.label}
+                  <small className="text-muted-foreground">{item.count}</small>
+                </button>
+              ))}
+              {relations.length > 0 && (
+                <button
+                  type="button"
+                  className="px-1 text-primary hover:underline"
+                  onClick={clearRelations}
+                >
+                  선택 풀기
+                </button>
+              )}
+            </div>
+          )}
+          {layout.unresolvedCount > 0 && appliedHidden === 0 && (
+            <span className="text-muted-foreground">
+              끝점 미확인 {layout.unresolvedCount}개
+            </span>
+          )}
+        </div>
+
+        {/* 오른쪽 아래: 배율 (시안 OE-01) */}
+        <div
+          className="absolute bottom-4 flex items-center gap-2 rounded-lg border bg-popover p-1.5 shadow-md"
+          style={{ right: 16 + coveredRight }}
+        >
+          <Button
+            variant="ghost"
+            size="icon-sm"
             aria-label="그래프 축소"
             onClick={(): void => changeZoom(zoom - 0.1)}
           >
-            <Icon name="minus" />
-          </button>
+            <Minus />
+          </Button>
+          <input
+            type="range"
+            min={10}
+            max={maxZoom * 100}
+            step={5}
+            value={Math.round(zoom * 100)}
+            aria-label="그래프 배율"
+            className="h-1.5 w-24 cursor-pointer accent-primary"
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              changeZoom(Number(event.target.value) / 100)
+            }
+          />
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label="그래프 확대"
+            onClick={(): void => changeZoom(zoom + 0.1)}
+          >
+            <Plus />
+          </Button>
           <button
             type="button"
-            className={styles.zoomValue}
+            className="w-11 rounded-sm text-right text-xs tabular-nums hover:text-primary"
             aria-label={`그래프 배율 ${Math.round(zoom * 100)}%, 누르면 100%`}
             title="누르면 100%"
             onClick={(): void => changeZoom(1)}
           >
             {Math.round(zoom * 100)}%
           </button>
-          <button
-            type="button"
-            aria-label="그래프 확대"
-            onClick={(): void => changeZoom(zoom + 0.1)}
-          >
-            <Icon name="plus" />
-          </button>
-          <button
-            type="button"
+          <Button
+            variant="ghost"
+            size="icon-sm"
             aria-label="화면에 맞춤"
             title="화면에 맞춤"
             onClick={(): void =>
               setView({ x: 0, y: 0, zoom: 1, fit: true, fitAll: true })
             }
           >
-            <Icon name="maximize-2" />
-            <span className={styles.fitLabel}>화면에 맞춤</span>
-          </button>
+            <Maximize />
+          </Button>
         </div>
-      </footer>
+
+        {layout.edges.length === 0 && (
+          <div
+            className="pointer-events-none absolute inset-x-0 top-1/2 mt-16 grid justify-items-center gap-1 text-center text-sm"
+            role="status"
+          >
+            <strong className="font-medium">
+              {relations.length > 0 || appliedHidden > 0 || direction !== 'all'
+                ? '고른 조건에 맞는 연결이 없습니다'
+                : '이 개념에 연결된 관계가 없습니다'}
+            </strong>
+            <p className="m-0 text-muted-foreground">
+              개념을 누르면 속성과 근거를 볼 수 있습니다.
+            </p>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

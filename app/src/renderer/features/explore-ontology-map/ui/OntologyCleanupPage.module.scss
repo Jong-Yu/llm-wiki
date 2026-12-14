@@ -12,8 +12,8 @@
 .root h3 {
   margin: 0;
 }
-.root select,
-.root textarea {
+.root select:where(:not([data-slot])),
+.root textarea:where(:not([data-slot])) {
   width: 100%;
   box-sizing: border-box;
   padding: 7px 12px;
@@ -29,8 +29,8 @@
   display: grid;
   gap: 6px;
 }
-.root > button,
-.form button {
+.root > button:where(:not([data-slot])),
+.form button:where(:not([data-slot])) {
   justify-self: start;
 }
 .toolbar {
@@ -43,7 +43,7 @@
     max-width: 480px;
     min-width: 0;
   }
-  button {
+  button:where(:not([data-slot])) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -112,7 +112,7 @@
   background-color: var(--wiki-color-action-surface);
   box-shadow: inset 3px 0 var(--wiki-color-action-primary);
 }
-.items input {
+.items input:where(:not([data-slot])) {
   width: 16px;
   height: 16px;
   margin: 4px 0;
@@ -187,7 +187,7 @@
   border-top: 1px solid var(--wiki-color-border-default);
   padding-top: 16px;
 }
-.form button[type='submit'] {
+.form button:where(:not([data-slot]))[type='submit'] {
   min-height: 36px;
   line-height: 20px;
   background-color: var(--wiki-color-button-primary-background);
@@ -225,7 +225,7 @@
   line-height: 20px;
 }
 
-.root select {
+.root select:where(:not([data-slot])) {
   min-height: var(--wiki-component-control-height);
   padding-right: 36px;
 }

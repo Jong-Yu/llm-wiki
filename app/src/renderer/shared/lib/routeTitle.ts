@@ -47,6 +47,12 @@ export function adminUserTitleKey(userId: string): string {
   return `admin-user:${userId}`;
 }
 
+/** 개념 탐색이 지금 보는 것(‘…중심’, ‘구조’, ‘‘검색어’ 검색’)을 알리는 키입니다. 시안 OE의 둘째 위치입니다. */
+export const ontologyViewTitleKey = 'ontology:view';
+
+/** AI 채팅이 지금 연 대화 제목을 알리는 키입니다. 시안 CH의 ‘AI 채팅 › 대화 제목’입니다. */
+export const chatTitleKey = 'chat:title';
+
 /** 화면 쪽: 제목이 있을 때만 알리고, 언마운트·키 변경 때 자기 항목만 해제합니다. */
 export function useRouteTitle(key: string, title: string | null): void {
   useEffect((): (() => void) | undefined => {

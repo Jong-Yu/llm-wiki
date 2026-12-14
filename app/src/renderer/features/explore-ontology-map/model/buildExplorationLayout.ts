@@ -11,9 +11,9 @@ import type {
   RelationCount,
 } from './buildOntologyLayout';
 
-const cardWidth = 208;
-const cardHeight = 64;
-const rowSpan = 100;
+const cardWidth = 220;
+const cardHeight = 100;
+const rowSpan = 140;
 const columnSpan = 382;
 
 /** 시작점에서 이미 읽은 끝점만 따라가며 새 자료를 자동으로 요청하지 않습니다. */
@@ -189,7 +189,7 @@ export function buildExplorationLayout(
     const lane = lanes.get(pair) ?? 0;
     lanes.set(pair, lane + 1);
     const offset = lane * 24;
-    const w = Math.min(146, 28 + edge.label.length * 12);
+    const w = Math.min(160, 44 + edge.label.length * 12);
     let path: string;
     let pillX: number;
     let pillY: number;

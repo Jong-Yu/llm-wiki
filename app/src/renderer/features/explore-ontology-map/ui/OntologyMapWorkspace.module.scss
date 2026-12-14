@@ -28,10 +28,10 @@
     cursor: default;
     opacity: 0.5;
   }
-  a {
+  a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
   }
-  :focus-visible {
+  :focus-visible:not([tabindex='-1']) {
     outline: 2px solid var(--wiki-color-action-primary);
     outline-offset: 2px;
   }
@@ -97,14 +97,6 @@
   width: 32px;
   padding-inline: 0;
 }
-.newRelation {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background-color: var(--wiki-color-action-surface);
-  border-color: var(--wiki-color-action-primary);
-  color: var(--wiki-color-action-primary);
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -129,7 +121,7 @@
     font-size: 12px;
     margin-bottom: 6px;
   }
-  input {
+  input:where(:not([data-slot])) {
     width: 100%;
     box-sizing: border-box;
     background-color: var(--wiki-color-surface-canvas);
@@ -165,7 +157,7 @@
     }
   }
   // 개념은 둥근 행으로 나누고 선택한 개념은 왼쪽 막대로 표시합니다.
-  button {
+  button:where(:not([data-slot])) {
     display: flex;
     align-items: center;
     width: calc(100% - 16px);
@@ -206,7 +198,7 @@
   border-top: 1px solid var(--wiki-color-border-default);
   font-size: 12px;
   color: var(--wiki-color-text-secondary);
-  button {
+  button:where(:not([data-slot])) {
     margin-top: 8px;
     width: 100%;
   }
@@ -245,7 +237,7 @@
     font-size: 12px;
     color: var(--wiki-color-text-secondary);
   }
-  > button {
+  > button:where(:not([data-slot])) {
     flex: none;
   }
 }
@@ -352,26 +344,26 @@
     line-height: 20px;
     font-weight: 600;
   }
-  button,
-  input,
-  select,
-  textarea {
+  button:where(:not([data-slot])),
+  input:where(:not([data-slot])),
+  select:where(:not([data-slot])),
+  textarea:where(:not([data-slot])) {
     font-family: inherit;
     font-size: inherit;
     color: inherit;
   }
-  button:not([role='tab']) {
+  button:where(:not([data-slot])):not([role='tab']) {
     border: 1px solid var(--wiki-color-border-default);
     background-color: var(--wiki-color-surface-canvas);
     padding: 7px 12px;
     border-radius: var(--wiki-component-control-radius);
     cursor: pointer;
   }
-  button:disabled {
+  button:where(:not([data-slot])):disabled {
     opacity: 0.5;
     cursor: default;
   }
-  a {
+  a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
   }
 }
@@ -420,7 +412,7 @@
     border-left: 2px solid var(--wiki-color-action-primary);
     white-space: pre-wrap;
   }
-  a,
+  a:where(:not([data-slot])),
   details {
     font-size: 12px;
   }
@@ -447,9 +439,9 @@
     gap: 6px;
     margin: 16px 0;
   }
-  input,
-  select,
-  textarea {
+  input:where(:not([data-slot])),
+  select:where(:not([data-slot])),
+  textarea:where(:not([data-slot])) {
     width: 100%;
     box-sizing: border-box;
     background-color: var(--wiki-color-surface-canvas);
@@ -457,7 +449,7 @@
     border-radius: var(--wiki-component-control-radius);
     padding: 7px 12px;
   }
-  textarea {
+  textarea:where(:not([data-slot])) {
     resize: vertical;
   }
   .actions {
@@ -493,7 +485,7 @@
   min-height: 32px;
   gap: 8px;
 }
-.form input[type='checkbox'] {
+.form input:where(:not([data-slot]))[type='checkbox'] {
   width: 16px;
   height: 16px;
   margin: 2px 0;
@@ -590,9 +582,9 @@
   margin-block: 0;
 }
 
-.actions button,
-.inspector button:not([role='tab']),
-.form button {
+.actions button:not([data-slot]),
+.inspector button:not([role='tab']):not([data-slot]),
+.form button:not([data-slot]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -600,23 +592,23 @@
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
 }
-.search input,
-.form input:not([type='checkbox']),
-.form select {
+.search input:where(:not([data-slot])),
+.form input:where(:not([data-slot])):not([type='checkbox']),
+.form select:where(:not([data-slot])) {
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
 }
-.form select {
+.form select:where(:not([data-slot])) {
   padding-right: 36px;
 }
 
-.actions button,
-.inspector button:not([role='tab']),
-.form button,
-.search input,
-.form input:not([type='checkbox']),
-.form select,
-.form textarea {
+.actions button:not([data-slot]),
+.inspector button:not([role='tab']):not([data-slot]),
+.form button:not([data-slot]),
+.search input:where(:not([data-slot])),
+.form input:where(:not([data-slot])):not([type='checkbox']),
+.form select:where(:not([data-slot])),
+.form textarea:where(:not([data-slot])) {
   border-color: var(--wiki-color-border-control);
 }
 .inspectorActions {
@@ -695,7 +687,7 @@
   color: var(--wiki-color-text-secondary);
   font: 13px/20px var(--wiki-font-family-ui);
 }
-.editorPane button[type='submit'] {
+.editorPane button:where(:not([data-slot]))[type='submit'] {
   background-color: var(--wiki-color-button-primary-background);
   border-color: var(--wiki-color-button-primary-background);
   color: var(--wiki-color-button-primary-foreground);
@@ -719,7 +711,7 @@
     color: var(--wiki-color-text-secondary);
     font-size: 12px;
   }
-  > a {
+  > a:where(:not([data-slot])) {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -749,7 +741,7 @@
     border-top: 1px solid var(--wiki-color-border-default);
   }
 }
-.connectionList button {
+.connectionList button:where(:not([data-slot])) {
   display: flex;
   align-items: center;
   justify-content: space-between;

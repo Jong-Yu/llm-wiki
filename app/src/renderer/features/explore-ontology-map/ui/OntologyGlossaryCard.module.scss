@@ -17,7 +17,7 @@
   gap: 4px 12px;
   color: var(--wiki-color-text-secondary);
   font-size: 12px;
-  a {
+  a:where(:not([data-slot])) {
     display: inline-flex;
     align-items: center;
     min-height: 24px;

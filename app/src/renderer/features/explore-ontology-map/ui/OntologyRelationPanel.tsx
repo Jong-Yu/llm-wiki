@@ -26,6 +26,7 @@ import { useOntologyDecision } from '../model/useOntologyDecision';
 import { ConceptPicker } from './ConceptPicker';
 import type { ConceptOption } from './ConceptPicker';
 import styles from './OntologyMapWorkspace.module.scss';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import panelStyles from './OntologyRelationPanel.module.scss';
 
 type OntologyRelationPanelProps = {
@@ -292,16 +293,16 @@ export function OntologyRelationPanel({
             ),
           )}
           <div className={styles.actions}>
-            <button type="submit" disabled={!allowed || !filled}>
-              저장
-            </button>
-            <button
-              type="button"
+            <KitButton
+              variant="ghost"
               disabled={model.state.phase === 'saving'}
               onClick={onDiscard}
             >
               {model.state.phase === 'saved' ? '닫기' : '취소'}
-            </button>
+            </KitButton>
+            <KitButton type="submit" disabled={!allowed || !filled}>
+              저장
+            </KitButton>
           </div>
         </fieldset>
       </form>

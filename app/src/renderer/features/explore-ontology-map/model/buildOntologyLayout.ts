@@ -44,12 +44,12 @@ export type OntologyLayout = {
 };
 export type OntologyDepth = 1 | 2;
 
-const nodeWidth = 208;
-const nodeHeight = 64;
-const rowGap = 84;
+const nodeWidth = 220;
+const nodeHeight = 100;
+const rowGap = 130;
 const columnGap = 150;
 const pillHeight = 22;
-const pillMaxWidth = 128;
+const pillMaxWidth = 144;
 
 /** 속성을 제외하고 양쪽 끝이 모두 개념으로 확인되는 관계만 지도에 그립니다. */
 function drawableAssertions(graph: OntologyCanvasGraph): MapEdge[] {
@@ -79,7 +79,7 @@ export function connectedAssertions(
 
 /** 알약 글자 수에 맞춰 폭을 정하되 인접한 카드 사이 통로를 넘지 않게 제한합니다. */
 function pillWidth(label: string): number {
-  return Math.min(pillMaxWidth, 26 + label.length * 12);
+  return Math.min(pillMaxWidth, 42 + label.length * 12);
 }
 
 /**

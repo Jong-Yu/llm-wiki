@@ -10,8 +10,16 @@ import {
 } from 'react';
 import type { ChangeEvent, JSX } from 'react';
 import { Link, useSearchParams } from 'react-router';
-import { Button } from '@renderer/shared/ui/Button';
-import { toast } from '@renderer/shared/ui/kit';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button as KitButton,
+  ErrorState,
+  toast,
+} from '@renderer/shared/ui/kit';
+import { CircleAlertIcon, RefreshCwIcon } from 'lucide-react';
 import { EmptyState } from '@renderer/shared/ui/PageNotice';
 import { Tabs } from '@renderer/shared/ui/Tabs';
 import type {
@@ -529,7 +537,41 @@ export function OntologyMapWorkspace(): JSX.Element {
         )}
       </div>
     );
-  // 헤더는 제목과 "새 관계" 하나만 둡니다. 정리·문서별 검토는 직접 주소로만 열립니다.
+  // 앱 Header 오른쪽에는 "새 관계" 하나만 둡니다(시안 OD). 정리·문서별 검토는 직접 주소로만 열립니다.
+  const headerActions = (
+    <HeaderActions>
+      <KitButton
+        variant="outline"
+        disabled={model.loading || !model.snapshot}
+        onClick={(): void => {
+          navigateTo({
+            view: 'relation-new',
+            document: scopeDocument || relationDefaultDocument,
+            claim: null,
+            concept: null,
+            mode: null,
+            saved: null,
+          });
+        }}
+      >
+        <Icon name="plus" />
+        새 관계
+      </KitButton>
+    </HeaderActions>
+  );
+  const indexToggle = (
+    <button
+      type="button"
+      className="flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+      aria-expanded={indexOpen}
+      disabled={!focus}
+      aria-label={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
+      title={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
+      onClick={(): void => setIndexOpen(!indexOpen)}
+    >
+      <Icon name="panel-left" />
+    </button>
+  );
   const workspaceHeader = (
     <div className={styles.header}>
       <div>
@@ -558,25 +600,6 @@ export function OntologyMapWorkspace(): JSX.Element {
           </Link>
         )}
       </div>
-      <HeaderActions>
-        <Button
-          variant="secondary"
-          className={styles.newRelation}
-          disabled={model.loading || !model.snapshot}
-          onClick={(): void => {
-            navigateTo({
-              view: 'relation-new',
-              document: scopeDocument || relationDefaultDocument,
-              claim: null,
-              concept: null,
-              mode: null,
-              saved: null,
-            });
-          }}
-        >
-          <Icon name="plus" /> 새 관계
-        </Button>
-      </HeaderActions>
     </div>
   );
   const hasNotices = Boolean(
@@ -588,21 +611,24 @@ export function OntologyMapWorkspace(): JSX.Element {
   const workspaceNotices = hasNotices ? (
     <>
       {model.error && model.snapshot && (
-        <div role="alert" className={styles.error}>
-          <strong>온톨로지를 불러오지 못했습니다.</strong>{' '}
-          <span>{model.error.message}</span>
-          {model.snapshot && <span> 이전 그래프를 표시하고 있습니다.</span>}
-          <div className={styles.actions}>
-            <button
-              type="button"
+        <Alert variant="destructive">
+          <CircleAlertIcon />
+          <AlertTitle>온톨로지를 불러오지 못했습니다</AlertTitle>
+          <AlertDescription role="alert">
+            {model.error.message} 이전 그래프를 표시하고 있습니다.
+          </AlertDescription>
+          <AlertActions>
+            <KitButton
+              size="sm"
+              variant="outline"
               onClick={model.reload}
               disabled={model.loading}
             >
+              <RefreshCwIcon />
               다시 불러오기
-            </button>
-            <Link to="/settings">연결하기</Link>
-          </div>
-        </div>
+            </KitButton>
+          </AlertActions>
+        </Alert>
       )}
       {outdated.length > 0 && (
         <div className={styles.notice} role="status">
@@ -633,6 +659,7 @@ export function OntologyMapWorkspace(): JSX.Element {
   ) : null;
   return (
     <section className={styles.root} aria-label="온톨로지 탐색">
+      {headerActions}
       <div className={styles.mapWorkspace} hidden={pageTaskOpen}>
         {!focus && (
           <header
@@ -644,23 +671,11 @@ export function OntologyMapWorkspace(): JSX.Element {
         )}
         {/* 읽은 그래프가 없으면 뒤 바탕만 보이지 않도록 본문 자리를 카드로 채웁니다. */}
         {model.error && !model.snapshot && (
-          <EmptyState
-            framed
-            title="온톨로지를 불러오지 못했습니다"
+          <ErrorState
+            title="개념 지도를 불러오지 못했습니다"
             description={model.error.message}
-            action={
-              <>
-                <Button
-                  variant="secondary"
-                  size="small"
-                  onClick={model.reload}
-                  disabled={model.loading}
-                >
-                  다시 불러오기
-                </Button>
-                <Link to="/settings">연결하기</Link>
-              </>
-            }
+            retryLabel="다시 불러오기"
+            onRetry={model.reload}
           />
         )}
         {!focus && hasNotices && (
@@ -702,7 +717,7 @@ export function OntologyMapWorkspace(): JSX.Element {
         )}
         {focus && (
           <OntologyMapLayout
-            header={workspaceHeader}
+            header={null}
             scoped={Boolean(scopeDocument)}
             detailsLabel={
               relationPanelOpen
@@ -710,6 +725,14 @@ export function OntologyMapWorkspace(): JSX.Element {
                 : selection?.kind === 'concept'
                   ? '개념 정보'
                   : '관계·속성 상세'
+            }
+            detailsTitle={
+              !relationPanelOpen && selection?.kind === 'concept'
+                ? {
+                    kicker: ontologyTermLabel(selection.value.entity.type),
+                    title: selection.value.entity.label,
+                  }
+                : null
             }
             closeLabel={relationPanelOpen ? '새 관계 닫기' : '상세 닫기'}
             detailsOpen={relationPanelOpen || inspectorVisible}
@@ -974,10 +997,11 @@ export function OntologyMapWorkspace(): JSX.Element {
                   <OntologyGraphCanvas
                     notices={workspaceNotices}
                     heading={
-                      <div className={styles.focusBar}>
+                      <div className="flex min-w-0 items-center gap-1">
+                        {indexToggle}
                         <button
                           type="button"
-                          className={styles.focusCard}
+                          className="min-w-0 truncate rounded-sm px-1 font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-primary"
                           aria-pressed={focusSelected}
                           title="누르면 개념 정보를 열고 닫습니다"
                           onClick={(): void =>
@@ -986,8 +1010,7 @@ export function OntologyMapWorkspace(): JSX.Element {
                               : selectConcept(focus)
                           }
                         >
-                          <h2>{focus.entity.label}</h2>
-                          <span>{ontologyTermLabel(focus.entity.type)}</span>
+                          {focus.entity.label}
                         </button>
                       </div>
                     }

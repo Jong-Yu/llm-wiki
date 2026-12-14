@@ -1,4 +1,10 @@
 import { Icon } from '@renderer/shared/ui/Icon';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+} from '@renderer/shared/ui/kit';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { SubmitEvent, JSX } from 'react';
 import { useForm } from 'react-hook-form';
@@ -142,26 +148,30 @@ export function OntologyCorrectionPage({
             }}
           >
             {state.phase === 'error' && (
-              <div role="alert" className={styles.error}>
-                <strong>수정을 적용하지 못했습니다.</strong>
-                <p>{state.error.message}</p>
-                <p>작성한 값과 이전 그래프를 유지했습니다.</p>
-                {state.error.cleanupWarningCount ? (
-                  <p>임시 파일 정리 경고 {state.error.cleanupWarningCount}건</p>
-                ) : null}
-                {blocked && (
-                  <Link
-                    to={`/document?path=${encodeURIComponent(basis.assertion.document)}`}
-                  >
-                    현재 문서와 이력 확인{' '}
-                    <Icon name="external-link" size={14} />
-                  </Link>
-                )}
-              </div>
+              <Alert variant="destructive" role="alert">
+                <AlertTitle>수정을 적용하지 못했습니다</AlertTitle>
+                <AlertDescription>
+                  <p>{state.error.message}</p>
+                  <p>작성한 값과 이전 그래프를 유지했습니다.</p>
+                  {state.error.cleanupWarningCount ? (
+                    <p>
+                      임시 파일 정리 경고 {state.error.cleanupWarningCount}건
+                    </p>
+                  ) : null}
+                  {blocked && (
+                    <Link
+                      to={`/document?path=${encodeURIComponent(basis.assertion.document)}`}
+                    >
+                      현재 문서와 이력 확인{' '}
+                      <Icon name="external-link" size={14} />
+                    </Link>
+                  )}
+                </AlertDescription>
+              </Alert>
             )}
             {state.phase === 'saved' && (
-              <div role="status" className={styles.notice}>
-                <strong>원문 근거 정정이 저장되었습니다.</strong>
+              <Alert variant="success" role="status">
+                <AlertTitle>원문 근거 정정을 저장했습니다</AlertTitle>
                 {state.receipt.cleanupWarningCount > 0 && (
                   <p>
                     저장은 완료됐지만 임시 파일 정리{' '}
@@ -169,7 +179,7 @@ export function OntologyCorrectionPage({
                     다시 적용하지 마세요.
                   </p>
                 )}
-              </div>
+              </Alert>
             )}
             {(['subject', 'object'] as const).map(
               (field: 'subject' | 'object'): JSX.Element | null =>
@@ -262,8 +272,8 @@ export function OntologyCorrectionPage({
                 {form.formState.errors.reason.message}
               </p>
             )}
-            <div className={styles.actions}>
-              <button
+            <div className="flex flex-wrap gap-2">
+              <Button
                 type="submit"
                 disabled={blocked || state.phase === 'saving'}
               >
@@ -272,14 +282,15 @@ export function OntologyCorrectionPage({
                   : state.phase === 'error'
                     ? '같은 기준으로 다시 적용'
                     : '수정 적용'}
-              </button>
-              <button
+              </Button>
+              <Button
                 type="button"
+                variant="ghost"
                 disabled={state.phase === 'saving'}
                 onClick={onDiscard}
               >
                 {state.phase === 'saved' ? '완료' : '수정안 버리기'}
-              </button>
+              </Button>
             </div>
           </form>
         </section>

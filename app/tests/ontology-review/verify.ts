@@ -312,11 +312,15 @@ async function verify(): Promise<void> {
   await js(
     'document.querySelector(\'button[title="누르면 개념 정보를 열고 닫습니다"]\').click()',
   );
+  // 개념 상세는 개요 탭으로 열립니다(시안 OE 개요 · 속성 · 관계). 개요의 원문 근거를 확인한 뒤 관계 탭을 엽니다.
   await until(
-    'document.querySelectorAll(\'[aria-label="연결된 관계"] button\').length > 0',
+    "[...document.querySelectorAll('[role=tabpanel]')].some((panel) => panel.textContent.includes('예약 서비스는 일정 조회 서비스를 사용한다.'))",
+  );
+  await js(
+    "[...document.querySelectorAll('[role=tab]')].find((tab) => tab.textContent.startsWith('관계 ')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))",
   );
   await until(
-    "document.querySelector('[aria-label=\"연결된 관계\"]').parentElement.textContent.includes('예약 서비스는 일정 조회 서비스를 사용한다.')",
+    'document.querySelectorAll(\'[aria-label="연결된 관계"] button\').length > 0',
   );
   assert.equal(
     await js(
