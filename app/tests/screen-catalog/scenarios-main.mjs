@@ -191,7 +191,9 @@ export const scenarios = [
   { id: 'N-01', group: '알림', screen: '알림', state: '보관된 알림 없음', route: '/notifications', settle: 2000 },
   { id: 'G-01', group: '설정', screen: '설정', state: '서버·계정', route: '/settings', settle: 2000 },
   { id: 'G-24', group: '공통', screen: '사용자 가이드', state: '로그인 후', route: '/guide', settle: 1500 },
-  { id: 'G-40', group: '공통', screen: '오류 보고', state: '빈 입력', route: '/report' },
+  { id: 'G-40', group: '공통', screen: '오류 보고', state: '빈 입력(도움말 메뉴로 엶)', route: '/documents', settle: 1500,
+    // 시안 RP-01: 도움말 메뉴로 열어야 ‘지금 화면’·‘화면 사진’ 같은 함께 보낼 정보가 붙습니다.
+    act: async (page) => { await wait(page, 1500); await page.getByRole('button', { name: '도움말', exact: true }).click(); await page.getByText('오류 보고…').click(); } },
   { id: 'G-30', group: '공통', screen: '휴지통', state: '항목 있음', route: '/documents/trash', settle: 1500 },
   { id: 'G-50', group: '공통', screen: '없는 주소', state: '찾을 수 없음', route: '/nowhere' },
 

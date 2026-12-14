@@ -229,10 +229,10 @@ async function verify(): Promise<void> {
     "document.body.innerText.includes('오류 보고를 저장하지 못했습니다.')",
   );
   assert.equal(await js("document.querySelector('textarea').value"), draft);
-  // 도움말 메뉴로 다시 들어왔으므로 쓴 글 끝에 ‘보고 전 화면’이 붙습니다.
+  // 도움말 메뉴로 다시 들어왔으므로 쓴 글 끝에 ‘지금 화면’이 붙습니다.
   assert.deepEqual(await js('window.__vocChecks.calls[0]'), {
     connectionId: 'fixture',
-    content: `${draft.trimEnd()}\n\n---\n함께 보낸 정보\n- 보고 전 화면: 문서 (/documents)\n`,
+    content: `${draft.trimEnd()}\n\n---\n함께 보낸 정보\n- 지금 화면: 문서 (/documents)\n`,
     // 서버가 칸별로 보관하도록 같은 정보를 따로도 보냅니다(A8).
     attachments: { screen: '문서 (/documents)' },
   });

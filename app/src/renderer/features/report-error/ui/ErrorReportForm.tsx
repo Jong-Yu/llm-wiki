@@ -178,7 +178,8 @@ export function ErrorReportForm({
                 <span className="truncate font-mono text-xs text-muted-foreground">
                   {item.summary}
                 </span>
-                {item.preview ? (
+                {/* 시안 RP-01: 화면 사진은 처음에 꺼져 있고, 켰을 때만 미리 보기를 보입니다. */}
+                {item.preview && !off.has(item.key) ? (
                   <img
                     src={item.preview}
                     alt="함께 보낼 화면 사진 미리 보기"

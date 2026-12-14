@@ -87,14 +87,14 @@ export function useReportInfo(from: ReportFrom | null): {
   if (from)
     items.push({
       key: 'screen',
-      label: '보고 전 화면',
+      label: '지금 화면',
       summary: from.screen,
       detail: `${from.screen} (${from.path})`,
     });
   if (failures.length > 0)
     items.push({
       key: 'errors',
-      label: `최근 실패 알림 ${failures.length}건`,
+      label: `최근 오류 기록 ${failures.length}건`,
       summary: failures[0],
       detail: failures.join(' / '),
       values: failures,
