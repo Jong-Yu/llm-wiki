@@ -537,9 +537,18 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   <item.icon size={18} aria-hidden="true" />
                   <span className={styles.navigationText}>{item.label}</span>
                   {item.path === '/review' && todoCount ? (
-                    <span className={styles.navigationBadge} aria-hidden="true">
-                      {` ${todoBadge}`}
-                    </span>
+                    <>
+                      <span
+                        className={styles.navigationBadge}
+                        aria-hidden="true"
+                      >
+                        {` ${todoBadge}`}
+                      </span>
+                      <span
+                        className={styles.navigationDot}
+                        aria-hidden="true"
+                      />
+                    </>
                   ) : null}
                 </Link>
               ))}

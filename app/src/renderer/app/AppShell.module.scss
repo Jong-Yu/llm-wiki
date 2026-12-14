@@ -123,6 +123,7 @@
 }
 .navigation a:where(:not([data-slot])),
 .settingsLink {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--wiki-space-8);
@@ -139,7 +140,6 @@
     background: var(--wiki-color-action-surface);
     color: var(--wiki-color-action-primary);
     font-weight: var(--wiki-font-weight-semibold);
-    box-shadow: inset 2px 0 var(--wiki-color-action-primary);
   }
 }
 // 도움말처럼 링크 모양으로 놓는 메뉴 단추입니다.
@@ -393,20 +393,18 @@
   .sidebar {
     padding-inline: 10px;
   }
-  // 접힌 사이드바에는 펼침 아이콘을 두지 않고, 마우스를 올리면 서랍처럼 열립니다.
-  .sidebarToggle {
+  // 시안 FR-02: 접힌 사이드바 맨 위에는 로고 대신 펼침 아이콘을 둡니다. 마우스를 올려도 서랍처럼 열립니다.
+  .brand {
     display: none;
+  }
+  .navigationDot {
+    display: block;
   }
   .brandRow {
     flex-direction: column;
     justify-content: center;
     gap: 4px;
     padding-bottom: 8px;
-  }
-  .brand {
-    height: 44px;
-    min-height: 44px;
-    padding-inline: 5px;
   }
   .navigationText,
   .navigationBadge,
@@ -460,8 +458,12 @@
     padding-bottom: 0;
   }
   .brand {
+    display: flex;
     height: 60px;
     min-height: 60px;
+  }
+  .navigationDot {
+    display: none;
   }
   .navigationText,
   .navigationBadge,
@@ -578,4 +580,17 @@
       display: flex;
     }
   }
+}
+
+// 접힌 사이드바에서 할 일이 있으면 아이콘 오른쪽 위에 빨간 점을 보입니다(시안 FR-02).
+.navigationDot {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 50%;
+  width: 7px;
+  height: 7px;
+  margin-right: -13px;
+  border-radius: 50%;
+  background: var(--wiki-color-action-primary);
 }
