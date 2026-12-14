@@ -16,7 +16,13 @@ import {
 } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import { Link } from 'react-router';
-import { PanelLeft, PanelRight, Plus, Sparkles } from 'lucide-react';
+import {
+  MessageSquare,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Sparkles,
+} from 'lucide-react';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { chatTitleKey, useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { Button as KitButton, Hint } from '@renderer/shared/ui/kit';
@@ -362,7 +368,11 @@ function ConnectedKnowledgeChat({
   // 시안 CH: 앱 머리글이 ‘AI 채팅 › 대화 제목’을 보입니다.
   useRouteTitle(
     chatTitleKey,
-    navigationError || !locationMatches ? null : model.thread.title,
+    navigationError
+      ? '찾을 수 없음'
+      : !locationMatches
+        ? null
+        : model.thread.title,
   );
   const showStart =
     !disabled && idle && turns.length === 0 && !model.submittedQuestion;
@@ -528,18 +538,51 @@ function ConnectedKnowledgeChat({
         onFocusCapture={rememberFocus}
       >
         {navigationError ? (
-          <section className={styles.connectionEmpty} role="alert">
-            <h1>선택한 대화를 열 수 없습니다</h1>
-            <p>{navigationError}</p>
-            <button
-              className={styles.button}
-              type="button"
-              onClick={(): void =>
-                onNavigate(chatLocationForThread(model.thread))
-              }
-            >
-              현재 대화로 돌아가기
-            </button>
+          // 시안 NF-02: 문서용 ‘찾을 수 없음’과 같은 모양(이유 · 최근 대화 · 새 대화)입니다.
+          <section
+            className="mx-auto grid w-full max-w-form gap-5 px-6 pt-10"
+            role="alert"
+            aria-labelledby="missing-chat-title"
+          >
+            <div className="grid gap-1">
+              <h1 id="missing-chat-title" className="m-0 text-xl font-semibold">
+                이 대화를 찾을 수 없습니다
+              </h1>
+              <p className="m-0 text-sm text-muted-foreground">
+                {navigationError}
+              </p>
+            </div>
+            {savedThreads.length > 0 && (
+              <div className="grid gap-1">
+                <h2 className="m-0 text-xs font-medium text-muted-foreground">
+                  최근 대화
+                </h2>
+                <ul className="m-0 grid list-none gap-0.5 p-0">
+                  {savedThreads
+                    .slice(0, 3)
+                    .map((item: ChatThread): JSX.Element => (
+                      <li key={item.id}>
+                        <button
+                          type="button"
+                          className="focus-ring flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                          onClick={(): void => selectThread(item.id)}
+                        >
+                          <MessageSquare
+                            className="size-4 shrink-0 text-muted-foreground"
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 truncate">{item.title}</span>
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
+            <div className="flex gap-2 border-t pt-4">
+              <KitButton variant="outline" onClick={startNewChat}>
+                새 대화
+              </KitButton>
+            </div>
           </section>
         ) : !locationMatches ? (
           <>

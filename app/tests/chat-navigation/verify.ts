@@ -826,7 +826,7 @@ async function verify(): Promise<void> {
     );
     await js("location.hash='/chat?conversationId='+'9'.repeat(32)");
     await until(
-      "document.body.innerText.includes('선택한 대화를 열 수 없습니다')",
+      "document.body.innerText.includes('이 대화를 찾을 수 없습니다')",
     );
     assert.equal(
       await js(
