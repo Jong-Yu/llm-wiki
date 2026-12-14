@@ -128,7 +128,7 @@
 .form > :is(h2, h3, p, details) {
   margin-block: 0;
 }
-.form > button {
+.form > button:where(:not([data-slot])) {
   align-self: flex-start;
 }
 .form label {
@@ -136,9 +136,9 @@
   flex-direction: column;
   gap: var(--wiki-space-6);
 }
-.form input:not([type='checkbox']),
-.form textarea,
-.form select {
+.form input:where(:not([data-slot])):not([type='checkbox']),
+.form textarea:where(:not([data-slot])),
+.form select:where(:not([data-slot])) {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -149,15 +149,15 @@
   color: var(--wiki-color-text-primary);
   font: inherit;
 }
-.form input:not([type='checkbox']),
-.form select {
+.form input:where(:not([data-slot])):not([type='checkbox']),
+.form select:where(:not([data-slot])) {
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
 }
-.form select {
+.form select:where(:not([data-slot])) {
   padding-right: var(--wiki-component-control-height);
 }
-.form textarea {
+.form textarea:where(:not([data-slot])) {
   resize: vertical;
 }
 .form
@@ -181,7 +181,7 @@
   gap: var(--wiki-space-8);
   min-height: var(--wiki-component-control-height-small);
 }
-.check input {
+.check input:where(:not([data-slot])) {
   flex: 0 0 auto;
   width: var(--wiki-space-16);
   height: var(--wiki-space-16);
@@ -421,7 +421,7 @@
   align-items: center;
   gap: var(--wiki-space-8) var(--wiki-space-16);
 }
-.removedRow > button {
+.removedRow > button:where(:not([data-slot])) {
   margin-left: auto;
 }
 

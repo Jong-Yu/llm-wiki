@@ -374,7 +374,10 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const [switching, setSwitching] = useState<boolean>(false);
   /** 하위 화면에서만 뒤로가기를 보입니다. 맨 위 메뉴 화면은 돌아갈 곳이 없습니다. */
   const canGoUp =
-    breadcrumb.length > 1 || workflowReturnTo(location.state) !== null;
+    breadcrumb
+      .slice(0, -1)
+      .some((crumb: WorkspaceCrumb): boolean => !!crumb.to) ||
+    workflowReturnTo(location.state) !== null;
   const returnTo =
     workflowReturnTo(location.state) ??
     (location.pathname === '/document'

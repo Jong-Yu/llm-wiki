@@ -59,7 +59,7 @@
     gap: var(--wiki-space-8);
     color: var(--wiki-color-text-secondary);
   }
-  select {
+  select:where(:not([data-slot])) {
     max-width: 100%;
   }
 }
@@ -336,7 +336,7 @@
   min-width: 0;
   color: var(--wiki-color-text-secondary);
   // 버전 선택은 칩 모양(알약)으로 보이되 실제로는 선택 목록입니다.
-  select {
+  select:where(:not([data-slot])) {
     box-sizing: border-box;
     max-width: 100%;
     min-width: 0;
@@ -505,7 +505,7 @@
   }
   .tools label {
     flex: 1 1 100%;
-    select {
+    select:where(:not([data-slot])) {
       width: 100%;
     }
   }
@@ -514,7 +514,7 @@
     width: 100%;
     gap: 6px;
   }
-  .sourceVersionChoice select {
+  .sourceVersionChoice select:where(:not([data-slot])) {
     width: 100%;
   }
 }

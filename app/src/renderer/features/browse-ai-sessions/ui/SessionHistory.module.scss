@@ -22,7 +22,7 @@
 .filter {
   display: flex;
   align-items: center;
-  select {
+  select:where(:not([data-slot])) {
     box-sizing: border-box;
     min-height: var(--wiki-component-control-height);
     padding: 7px 36px 7px 12px;

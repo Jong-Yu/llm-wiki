@@ -113,7 +113,7 @@
 .confirmActions {
   display: flex;
   gap: var(--wiki-space-8);
-  button {
+  button:where(:not([data-slot])) {
     padding: 2px var(--wiki-space-8);
   }
 }

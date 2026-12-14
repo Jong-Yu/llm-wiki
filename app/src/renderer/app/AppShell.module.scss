@@ -121,7 +121,7 @@
   flex-direction: column;
   gap: 4px;
 }
-.navigation a,
+.navigation a:where(:not([data-slot])),
 .settingsLink {
   display: flex;
   align-items: center;
@@ -256,11 +256,12 @@
     align-items: center;
     gap: var(--wiki-space-8);
   }
-  a {
-    color: var(--wiki-color-action-primary);
+  // 시안 PageHeader(shadcn Breadcrumb): 상위 위치는 흐린 글자, 올리면 진하게.
+  a:where(:not([data-slot])) {
+    color: var(--wiki-color-text-secondary);
     white-space: nowrap;
     &:hover {
-      text-decoration: underline;
+      color: var(--wiki-color-text-primary);
     }
   }
   li > span:last-child {
@@ -272,11 +273,14 @@
 .crumbSeparator {
   color: var(--wiki-color-text-secondary);
 }
+.breadcrumb li > span:not(.crumbSeparator) {
+  color: var(--wiki-color-text-secondary);
+}
 .crumbCurrent {
   margin: 0;
   overflow: hidden;
   font-size: inherit;
-  font-weight: var(--wiki-font-weight-semibold);
+  font-weight: var(--wiki-font-weight-regular, 400);
   line-height: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -415,7 +419,7 @@
     border-color: transparent;
     background: transparent;
   }
-  .navigation a,
+  .navigation a:where(:not([data-slot])),
   .settingsLink {
     justify-content: center;
     padding-inline: 0;
@@ -470,7 +474,7 @@
     border-color: var(--wiki-color-border-default);
     background: var(--wiki-color-surface-canvas);
   }
-  .navigation a,
+  .navigation a:where(:not([data-slot])),
   .settingsLink {
     justify-content: flex-start;
     padding-inline: var(--wiki-space-12);

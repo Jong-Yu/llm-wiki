@@ -2,7 +2,7 @@
   display: grid;
   gap: var(--wiki-space-6);
   min-width: 0;
-  > select {
+  > select:where(:not([data-slot])) {
     width: 100%;
   }
 }

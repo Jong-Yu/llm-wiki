@@ -106,6 +106,10 @@
   ::after {
     border-color: var(--wiki-color-ui-border);
   }
+  /* 화면이 바뀔 때 스크립트로 초점을 옮기는 제목(tabindex=-1)에는 초점 테두리를 그리지 않습니다. */
+  [tabindex='-1']:focus {
+    outline: none;
+  }
   /* 공통 부품만 초기화합니다. 기존 화면의 요소에는 닿지 않습니다. */
   [data-slot],
   [data-slot]::before,

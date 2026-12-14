@@ -5,7 +5,7 @@
 .root > .heading {
   margin-bottom: var(--wiki-space-12);
   color: var(--wiki-color-text-primary);
-  button {
+  button:where(:not([data-slot])) {
     display: inline-flex;
     align-items: center;
     gap: var(--wiki-space-8);

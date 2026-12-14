@@ -4,7 +4,7 @@
   border: 1px solid var(--wiki-color-border-default);
   border-radius: var(--wiki-component-control-radius);
   overflow: hidden;
-  button {
+  button:where(:not([data-slot])) {
     font: inherit;
     color: var(--wiki-color-text-primary);
     background: var(--wiki-color-surface-canvas);
@@ -15,11 +15,11 @@
     line-height: var(--wiki-component-control-line-height);
     cursor: pointer;
   }
-  button:disabled {
+  button:where(:not([data-slot])):disabled {
     opacity: 0.5;
     cursor: default;
   }
-  button:focus-visible {
+  button:where(:not([data-slot])):focus-visible {
     outline: 2px solid var(--wiki-color-action-primary);
     outline-offset: 2px;
   }
@@ -64,7 +64,7 @@
   align-items: center;
   border: 1px solid var(--wiki-color-border-control);
   border-radius: var(--wiki-component-control-radius);
-  button {
+  button:where(:not([data-slot])) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -80,7 +80,7 @@
 // 표시 범위는 둘 중 하나를 고르는 이어진 선택 막대입니다.
 .view {
   display: inline-flex;
-  button {
+  button:where(:not([data-slot])) {
     border-radius: 0;
     &:first-child {
       border-radius: var(--wiki-component-control-radius) 0 0

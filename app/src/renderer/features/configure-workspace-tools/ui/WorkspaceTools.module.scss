@@ -46,7 +46,7 @@
     color: inherit;
     outline-offset: var(--wiki-space-4);
   }
-  button:disabled {
+  button:where(:not([data-slot])):disabled {
     cursor: not-allowed;
     opacity: var(--wiki-opacity-disabled);
   }
@@ -166,7 +166,7 @@
   margin: 0;
   border: 0;
 }
-.fields input:not([type='checkbox']) {
+.fields input:where(:not([data-slot])):not([type='checkbox']) {
   font-size: var(--wiki-font-size-13);
   padding: var(--wiki-space-7) var(--wiki-space-12);
   background-color: var(--wiki-color-surface-canvas);
@@ -231,7 +231,7 @@
     opacity: var(--wiki-opacity-disabled);
   }
 }
-.layout button:disabled {
+.layout button:where(:not([data-slot])):disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -268,7 +268,7 @@
       font-size: var(--wiki-font-size-13);
       font-weight: 400;
     }
-    > select {
+    > select:where(:not([data-slot])) {
       grid-column: 2;
       grid-row: 1;
     }
@@ -488,7 +488,7 @@
   }
 }
 
-.fields input:not([type='checkbox']) {
+.fields input:where(:not([data-slot])):not([type='checkbox']) {
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
 }
@@ -705,7 +705,7 @@
 .assignmentRefresh {
   position: relative;
   display: inline-flex;
-  > button {
+  > button:where(:not([data-slot])) {
     width: var(--wiki-component-control-height-small);
     min-width: 32px;
     padding: 0;

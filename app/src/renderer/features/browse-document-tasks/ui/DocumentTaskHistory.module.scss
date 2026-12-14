@@ -156,8 +156,8 @@
     margin: 0;
     color: var(--wiki-color-text-secondary);
   }
-  > button,
-  > a {
+  > button:where(:not([data-slot])),
+  > a:where(:not([data-slot])) {
     flex-shrink: 0;
   }
 }

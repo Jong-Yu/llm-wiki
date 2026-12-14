@@ -43,7 +43,7 @@
   margin: 0;
   color: var(--wiki-color-text-secondary);
 }
-.usagePanel button {
+.usagePanel button:where(:not([data-slot])) {
   padding: var(--wiki-space-7) var(--wiki-space-12);
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
@@ -67,14 +67,14 @@
   color: var(--wiki-color-text-secondary);
 }
 
-.usagePanel button:hover:not(:disabled) {
+.usagePanel button:where(:not([data-slot])):hover:not(:disabled) {
   background-color: var(--wiki-color-surface-hover);
 }
-.usagePanel button:disabled {
+.usagePanel button:where(:not([data-slot])):disabled {
   opacity: var(--wiki-opacity-disabled);
   cursor: not-allowed;
 }
-.usagePanel button:focus-visible {
+.usagePanel button:where(:not([data-slot])):focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
   outline-offset: 2px;
 }

@@ -175,16 +175,16 @@
 .pickerHeading {
   justify-content: space-between;
 }
-.pickerJump input {
+.pickerJump input:where(:not([data-slot])) {
   min-width: 0;
   flex: 1;
 }
 .pickerJump > span,
-.pickerJump > button {
+.pickerJump > button:where(:not([data-slot])) {
   flex: 0 0 auto;
 }
-.pagePicker select,
-.targetField input {
+.pagePicker select:where(:not([data-slot])),
+.targetField input:where(:not([data-slot])) {
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;
@@ -219,7 +219,7 @@
   }
 }
 
-.pagePicker input {
+.pagePicker input:where(:not([data-slot])) {
   width: 100%;
   min-height: 36px;
   padding: 6px 10px;

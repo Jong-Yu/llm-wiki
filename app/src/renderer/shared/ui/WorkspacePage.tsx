@@ -1,7 +1,7 @@
 import type { JSX, ReactNode } from 'react';
 import { HeaderActions } from '../lib/headerActions';
-import { Button } from './Button';
-import { Heading } from './Heading';
+import { ArrowLeft } from 'lucide-react';
+import { Button } from './kit';
 import styles from './WorkspacePage.module.scss';
 
 type WorkspacePageProps = {
@@ -40,13 +40,23 @@ export function WorkspacePage({
       {actions && <HeaderActions>{actions}</HeaderActions>}
       {(onBack || standalone) && (
         // 앱 Header에 제목이 없는 덧씌움·단독 화면은 자기 제목(과 돌아가기)을 보입니다.
-        <div className={styles.heading}>
+        // 시안 PageHeader: ‘← 돌아갈 곳 | 제목’ 한 줄.
+        <div className="mb-6 flex min-w-0 flex-wrap items-center gap-2 border-b pb-3">
           {onBack && (
-            <Button variant="secondary" onClick={onBack}>
-              {backLabel}
-            </Button>
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="-ml-2 text-muted-foreground"
+                onClick={onBack}
+              >
+                <ArrowLeft />
+                {backLabel}
+              </Button>
+              <span className="h-4 w-px bg-border" aria-hidden="true" />
+            </>
           )}
-          <Heading size="page">{title}</Heading>
+          <h2 className="m-0 min-w-0 text-xl font-semibold">{title}</h2>
         </div>
       )}
       <div className={styles.body}>{children}</div>

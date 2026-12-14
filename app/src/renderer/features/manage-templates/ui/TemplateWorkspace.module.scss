@@ -119,7 +119,7 @@
   align-items: center;
   gap: var(--wiki-space-16);
   margin-top: var(--wiki-space-24);
-  button {
+  button:where(:not([data-slot])) {
     padding-inline: var(--wiki-space-8);
   }
 }
@@ -263,7 +263,7 @@
   }
   .dropZone {
     grid-template-columns: auto minmax(0, 1fr);
-    > button {
+    > button:where(:not([data-slot])) {
       grid-column: 2;
       justify-self: start;
     }
