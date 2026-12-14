@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { ChangeEvent, JSX, KeyboardEvent, SubmitEvent } from 'react';
 import type {
   OntologyMapConcept,
@@ -11,6 +12,7 @@ import type { ExplorationSeed } from '../model/useOntologyExploration';
 import {
   Check,
   ChevronDown,
+  Map as MapIcon,
   ChevronRight,
   FileText,
   LoaderCircle,
@@ -23,6 +25,7 @@ import {
 import {
   Badge,
   Button as KitButton,
+  Checkbox,
   EmptyState,
   Input,
   LoadingRows,
@@ -54,6 +57,8 @@ type OntologySearchPanelProps = {
   onSubmit: () => void;
   onKind: (kind: SearchKind) => void;
   onAdd: (concept: OntologyMapConcept) => void;
+  /** 체크한 여러 개념을 한 지도에서 함께 봅니다(시안 OE-06). 없으면 체크 칸을 두지 않습니다. */
+  onAddMany?: (concepts: OntologyMapConcept[]) => void;
   onMore: () => void;
   documentFilter: string | null;
   onDocument: (document: string | null) => void;
@@ -78,12 +83,15 @@ export function OntologySearchPanel(
     onSubmit,
     onKind,
     onAdd,
+    onAddMany,
     onMore,
     onClose,
     documentFilter,
     onDocument,
   } = props;
   const recent = !query && !documentFilter;
+  const [picked, setPicked] = useState<OntologyMapConcept[]>([]);
+  const picking = !!onAddMany && !onClose;
   const emptyStart =
     recent &&
     page?.items.length === 0 &&
@@ -107,13 +115,36 @@ export function OntologySearchPanel(
           conceptKey(seed.concept.document, seed.concept.entity_id) === key,
       );
       const loading = busy.includes(key);
+      const checked = picked.some(
+        (concept: OntologyMapConcept): boolean =>
+          conceptKey(concept.document, concept.entity_id) === key,
+      );
       return (
-        <li key={key}>
+        <li key={key} className={cn(picking && 'relative')}>
+          {picking && (
+            <Checkbox
+              className="absolute left-3 top-1/2 z-10 -translate-y-1/2"
+              checked={checked}
+              aria-label={`${item.concept.name} 함께 보기로 고르기`}
+              onCheckedChange={(value: boolean | 'indeterminate'): void =>
+                setPicked((current: OntologyMapConcept[]) =>
+                  value === true
+                    ? [...current, item.concept]
+                    : current.filter(
+                        (concept: OntologyMapConcept): boolean =>
+                          conceptKey(concept.document, concept.entity_id) !==
+                          key,
+                      ),
+                )
+              }
+            />
+          )}
           <button
             type="button"
             className={cn(
               'flex w-full items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
-              added && 'border-primary/40 bg-primary-soft/30',
+              (added || checked) && 'border-primary/40 bg-primary-soft/30',
+              picking && 'pl-10',
             )}
             disabled={loading}
             aria-label={`${item.concept.name} ${loading ? '불러오는 중' : added ? '추가됨 · 지도에서 보기' : '지도에 추가'}`}
@@ -341,7 +372,10 @@ export function OntologySearchPanel(
                   <h3 className="m-0 text-sm font-medium text-muted-foreground">
                     개념 {concepts.length.toLocaleString()}
                     {!onClose && (
-                      <span className="font-normal"> · 누르면 지도로</span>
+                      <span className="font-normal">
+                        {' '}
+                        · 누르면 지도로{picking ? ', 체크하면 함께 보기' : ''}
+                      </span>
                     )}
                   </h3>
                   <ul className="m-0 grid list-none gap-1 p-0">
@@ -367,6 +401,38 @@ export function OntologySearchPanel(
                 </section>
               )}
             </>
+          )}
+          {picking && picked.length > 0 && (
+            // 시안 OE-06: 고른 개념이 있으면 아래에 함께 보기 줄을 둡니다.
+            <div
+              className="flex flex-wrap items-center gap-2 rounded-lg border bg-card p-3 text-sm shadow-sm"
+              role="status"
+            >
+              <span className="min-w-0 flex-1 truncate">
+                {picked.length}개 골랐습니다 ·{' '}
+                {picked
+                  .map((concept: OntologyMapConcept): string => concept.name)
+                  .join(', ')}
+              </span>
+              <KitButton
+                variant="ghost"
+                size="sm"
+                onClick={(): void => setPicked([])}
+              >
+                고르기 풀기
+              </KitButton>
+              <KitButton
+                size="sm"
+                onClick={(): void => {
+                  const next = picked;
+                  setPicked([]);
+                  onAddMany?.(next);
+                }}
+              >
+                <MapIcon />
+                함께 지도로 보기
+              </KitButton>
+            </div>
           )}
           {page?.items.length === 0 && !recent && (
             <NoResults query={query} onClear={onClear} />

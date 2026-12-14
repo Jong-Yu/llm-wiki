@@ -258,6 +258,25 @@ export function OntologyExplorer({
       );
     });
   }
+  /** 고른 개념을 차례로 지도에 합치고 첫 개념을 중심으로 둡니다(시안 OE-06). */
+  function addMany(concepts: OntologyMapConcept[]): void {
+    const [first, ...rest] = concepts;
+    if (!first) return;
+    const request = ++focusRequest.current;
+    void (async (): Promise<void> => {
+      let shown: OntologyMapConcept | null = null;
+      for (const concept of [first, ...rest]) {
+        if (await model.add(concept)) shown ??= concept;
+      }
+      if (!shown || request !== focusRequest.current) return;
+      setFocusKey(conceptKey(shown.document, shown.entity_id));
+      setSearchOpen(false);
+      setSelection(null);
+      setMoves([]);
+      setRemoved(null);
+      interactionTopic.current = conceptKey(shown.document, shown.entity_id);
+    })();
+  }
   /** 읽은 이웃 개념도 실제 문서·개체 참조로만 다음 시작점이 됩니다. */
   function projection(concept: MapConcept): OntologyMapConcept | undefined {
     return model.seeds
@@ -559,6 +578,7 @@ export function OntologyExplorer({
       }}
       onKind={setKind}
       onAdd={add}
+      onAddMany={addMany}
       onMore={model.searchMore}
       onClose={focus ? closeSearch : undefined}
       documentFilter={documentFilter}
