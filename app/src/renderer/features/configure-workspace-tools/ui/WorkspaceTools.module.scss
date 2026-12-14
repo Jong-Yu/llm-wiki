@@ -98,16 +98,18 @@
   border: 0;
 }
 .accountModes {
+  // 시안 LG-05: shadcn 밑줄 탭과 같게, 칸 아래 1px 선 위에 고른 탭만 2px 주황 밑줄입니다.
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0;
   min-width: 0;
+  height: 40px;
   padding: 0;
   margin: 0;
   border: 0;
   border-bottom: 1px solid var(--wiki-color-border-default);
   border-radius: 0;
-  background-color: var(--wiki-color-surface-canvas);
+  background: transparent;
   label {
     position: relative;
     display: block;
@@ -115,22 +117,28 @@
     justify-self: stretch;
   }
   span {
-    display: block;
-    padding: var(--wiki-space-9) var(--wiki-space-12);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    margin-bottom: -1px;
+    padding: 0 4px;
     border: 0;
-    border-bottom: var(--wiki-border-width-selected) solid transparent;
-    border-radius: var(--wiki-component-control-radius);
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
     color: var(--wiki-color-text-secondary);
     font-size: var(--wiki-font-size-14);
-    text-align: center;
+    font-weight: var(--wiki-font-weight-medium);
     cursor: pointer;
+    transition: color 0.15s;
+  }
+  span:hover {
+    color: var(--wiki-color-text-primary);
   }
   // 시안 LG-05: 고른 탭은 진한 글자와 주황 밑줄입니다.
   input:checked + span {
     border-bottom-color: var(--wiki-color-action-primary);
     color: var(--wiki-color-text-primary);
-    background-color: var(--wiki-color-surface-canvas);
-    font-weight: var(--wiki-font-weight-medium);
   }
   input:focus-visible + span {
     outline: var(--wiki-border-width-selected) solid

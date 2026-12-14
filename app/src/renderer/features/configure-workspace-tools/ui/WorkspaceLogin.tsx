@@ -73,6 +73,15 @@ export function WorkspaceLogin({
   const recent = tools.connection?.recentAccounts ?? [];
   const choosing = !waiting && !other && recent.length > 0;
   const inlineError = choosing && tried !== null;
+  const formShown = !waiting && !choosing && !!tools.connection;
+  // 시안 LG-07: 로그인 실패는 붉은 알림 칸이며, 입력 화면에서는 탭 바로 아래에 둡니다.
+  const errorAlert = tools.connectionError ? (
+    <Alert variant="destructive">
+      <TriangleAlert />
+      <AlertTitle>{tools.connectionError.title}</AlertTitle>
+      <AlertDescription>{tools.connectionError.detail}</AlertDescription>
+    </Alert>
+  ) : null;
   return (
     <main className={`wiki-theme ${styles.loginPage}`} data-wiki-theme="light">
       <section
@@ -83,14 +92,7 @@ export function WorkspaceLogin({
           <BrandMark className={styles.loginMark} />
           LLM Wiki
         </h1>
-        {tools.connectionError && !inlineError && (
-          // 시안 LG-07: 로그인 실패는 붉은 알림 칸입니다.
-          <Alert variant="destructive">
-            <TriangleAlert />
-            <AlertTitle>{tools.connectionError.title}</AlertTitle>
-            <AlertDescription>{tools.connectionError.detail}</AlertDescription>
-          </Alert>
-        )}
+        {tools.connectionError && !inlineError && !formShown && errorAlert}
         {tools.connection?.warning && (
           <Alert variant="warning">
             <TriangleAlert />
@@ -159,6 +161,7 @@ export function WorkspaceLogin({
               isConnecting={tools.connectionPending === 'connect'}
               onConnect={tools.connect}
               onModeChange={tools.clearConnectionError}
+              notice={errorAlert}
             />
           </>
         ) : (
@@ -183,7 +186,7 @@ export function WorkspaceLogin({
               : '로그인 상태를 불러오지 못했습니다.'}
           </div>
         )}
-        <div className="mt-1 flex flex-wrap items-center gap-3">
+        <div className="mt-2 flex flex-wrap items-center gap-3">
           {tools.connectionError && !waiting && !inlineError && (
             <KitButton
               variant="link"

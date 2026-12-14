@@ -1,6 +1,7 @@
-import { Button } from '@renderer/shared/ui/Button';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
+import { Loader2 } from 'lucide-react';
 import { useId, useState } from 'react';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { AccountRequest } from '@contracts/connection.contract';
@@ -18,6 +19,8 @@ type ServerAccessFormProps = {
   isConnecting: boolean;
   onConnect: (request: AccountRequest) => Promise<void>;
   onModeChange: () => void;
+  /** 탭 바로 아래에 보일 알림입니다(시안 LG-07: 로그인 실패 알림은 탭 아래). */
+  notice?: ReactNode;
 };
 
 /** 이름과 한 서버 주소만 입력받으며 인증 비밀은 main에서 자동 처리합니다. */
@@ -29,6 +32,7 @@ export function ServerAccessForm({
   isConnecting,
   onConnect,
   onModeChange,
+  notice,
 }: ServerAccessFormProps): JSX.Element {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [editing, setEditing] = useState(false);
@@ -47,8 +51,14 @@ export function ServerAccessForm({
     control,
     name: ['name', 'serverUrl'],
   });
+  // 실패했으면 이름·주소를 바로 고칠 수 있게 입력칸을 보입니다(시안 LG-07).
   const showRemembered =
-    remembered && !editing && mode === 'login' && !!name && !!serverUrl;
+    remembered &&
+    !notice &&
+    !editing &&
+    mode === 'login' &&
+    !!name &&
+    !!serverUrl;
   const filled = !!nameValue?.trim() && !!serverValue?.trim();
   /** 명시한 가입 또는 로그인만 수행하며 실패를 다른 작업으로 바꾸지 않습니다. */
   function submit(values: ToolsConnectionValues): void {
@@ -93,6 +103,7 @@ export function ServerAccessForm({
           <span>회원가입</span>
         </label>
       </fieldset>
+      {notice}
       {showRemembered && (
         <div className={styles.rememberedCard}>
           <span className={styles.avatar} aria-hidden="true">
@@ -140,20 +151,19 @@ export function ServerAccessForm({
             />
           </>
         )}
-        <Button
-          variant="primary"
-          className={`${styles.primaryButton} ${styles.accountSubmit}`}
-          type="submit"
-          disabled={!filled}
-        >
-          {isConnecting
-            ? mode === 'signup'
-              ? '가입 중…'
-              : '로그인 중…'
-            : mode === 'signup'
-              ? '가입하고 시작'
-              : '로그인'}
-        </Button>
+        {/* 시안 LG-08: 처리 중에는 단추 안에 돌아가는 표시와 ‘…하는 중’을 보입니다. */}
+        <KitButton className="w-full" type="submit" disabled={!filled}>
+          {isConnecting ? (
+            <>
+              <Loader2 className="animate-spin" />
+              {mode === 'signup' ? '가입하는 중' : '로그인하는 중'}
+            </>
+          ) : mode === 'signup' ? (
+            '가입하고 시작'
+          ) : (
+            '로그인'
+          )}
+        </KitButton>
       </fieldset>
     </form>
   );
