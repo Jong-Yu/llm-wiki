@@ -125,11 +125,12 @@
     text-align: center;
     cursor: pointer;
   }
+  // 시안 LG-05: 고른 탭은 진한 글자와 주황 밑줄입니다.
   input:checked + span {
     border-bottom-color: var(--wiki-color-action-primary);
-    color: var(--wiki-color-action-primary);
+    color: var(--wiki-color-text-primary);
     background-color: var(--wiki-color-surface-canvas);
-    font-weight: var(--wiki-font-weight-semibold);
+    font-weight: var(--wiki-font-weight-medium);
   }
   input:focus-visible + span {
     outline: var(--wiki-border-width-selected) solid

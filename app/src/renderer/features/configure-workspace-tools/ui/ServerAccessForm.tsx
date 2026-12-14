@@ -135,6 +135,7 @@ export function ServerAccessForm({
               autoComplete="url"
               spellCheck={false}
               placeholder="https://wiki.example.com"
+              description="관리자에게 받은 주소를 넣으세요."
               error={errors.serverUrl?.message}
             />
           </>

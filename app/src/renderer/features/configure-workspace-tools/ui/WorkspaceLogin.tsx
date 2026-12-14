@@ -3,11 +3,20 @@ import { useState } from 'react';
 import type { JSX, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
-import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { useWorkspaceTools } from '../model/useWorkspaceTools';
 import type { RememberedAccount } from '@contracts/connection.contract';
-import { ArrowLeftIcon } from 'lucide-react';
-import { Button as KitButton } from '@renderer/shared/ui/kit';
+import {
+  ArrowLeftIcon,
+  ArrowUpRight,
+  Loader2,
+  TriangleAlert,
+} from 'lucide-react';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button as KitButton,
+} from '@renderer/shared/ui/kit';
 import { RecentAccounts } from './RecentAccounts';
 import { AssignmentWaiting } from './AssignmentWaiting';
 import { ServerAccessForm } from './ServerAccessForm';
@@ -75,14 +84,19 @@ export function WorkspaceLogin({
           LLM Wiki
         </h1>
         {tools.connectionError && !inlineError && (
-          <StatusNotice tone="error" title={tools.connectionError.title}>
-            {tools.connectionError.detail}
-          </StatusNotice>
+          // 시안 LG-07: 로그인 실패는 붉은 알림 칸입니다.
+          <Alert variant="destructive">
+            <TriangleAlert />
+            <AlertTitle>{tools.connectionError.title}</AlertTitle>
+            <AlertDescription>{tools.connectionError.detail}</AlertDescription>
+          </Alert>
         )}
         {tools.connection?.warning && (
-          <StatusNotice tone="warning" title="로그인 상태를 확인해 주세요">
-            {tools.connection.warning}
-          </StatusNotice>
+          <Alert variant="warning">
+            <TriangleAlert />
+            <AlertTitle>로그인 상태를 확인해 주세요</AlertTitle>
+            <AlertDescription>{tools.connection.warning}</AlertDescription>
+          </Alert>
         )}
         {waiting ? (
           <AssignmentWaiting
@@ -148,29 +162,50 @@ export function WorkspaceLogin({
             />
           </>
         ) : (
-          <p role={tools.connectionPending !== null ? 'status' : undefined}>
+          // 시안 LG-09: 회색 칸 안의 돌아가는 표시와 한 줄 안내입니다.
+          <div
+            role={tools.connectionPending !== null ? 'status' : undefined}
+            className="flex items-center gap-3 rounded-lg border bg-muted/40 p-3 text-sm"
+          >
+            {tools.connectionPending !== null ? (
+              <Loader2
+                aria-hidden="true"
+                className="size-4 shrink-0 animate-spin text-primary"
+              />
+            ) : (
+              <TriangleAlert
+                aria-hidden="true"
+                className="size-4 shrink-0 text-destructive"
+              />
+            )}
             {tools.connectionPending !== null
               ? '저장한 로그인 상태를 확인하고 있습니다…'
               : '로그인 상태를 불러오지 못했습니다.'}
-          </p>
+          </div>
         )}
-        {tools.connectionError && !waiting && !inlineError && (
-          <button
-            type="button"
-            className={styles.textButton}
-            disabled={tools.connectionPending !== null}
-            onClick={(): void => {
-              void tools.refresh();
-            }}
-          >
-            연결 다시 확인
-          </button>
-        )}
-        {waiting ? null : (
-          <Link to="/guide" className={styles.textButton}>
-            사용자 가이드
-          </Link>
-        )}
+        <div className="mt-1 flex flex-wrap items-center gap-3">
+          {tools.connectionError && !waiting && !inlineError && (
+            <KitButton
+              variant="link"
+              size="sm"
+              className="h-auto px-0"
+              disabled={tools.connectionPending !== null}
+              onClick={(): void => {
+                void tools.refresh();
+              }}
+            >
+              연결 다시 확인
+            </KitButton>
+          )}
+          {waiting ? null : (
+            <KitButton asChild variant="link" size="sm" className="h-auto px-0">
+              <Link to="/guide">
+                사용자 가이드
+                <ArrowUpRight />
+              </Link>
+            </KitButton>
+          )}
+        </div>
       </section>
     </main>
   );
