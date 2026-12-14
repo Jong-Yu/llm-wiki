@@ -1,6 +1,6 @@
 import type { JSX } from 'react';
 import { Link } from 'react-router';
-import { Icon } from '@renderer/shared/ui/Icon';
+import { EmptyState } from '@renderer/shared/ui/kit';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import type { AnalysisProposalsBridge } from '@contracts/analysisProposals.contract';
 import type {
@@ -42,7 +42,6 @@ export type ReviewAnalysisProposalsProps = {
 };
 type ProposalWorkspaceProps = {
   session: ProposalSession;
-  document: string;
   onRefreshScope: () => void;
 };
 /** 객체에 보존된 실제 본문 문자열만 읽습니다. */
@@ -55,7 +54,6 @@ function sourceText(source: KnowledgeValue | null): string {
 /** 전체 후보·근거·현재 검토를 분리한 저장 전 추출 결과 작업 화면입니다. */
 function ProposalWorkspace({
   session,
-  document,
   onRefreshScope,
 }: ProposalWorkspaceProps): JSX.Element {
   const {
@@ -97,13 +95,15 @@ function ProposalWorkspace({
   const toolbar = (
     <>
       <HeaderActions>
-        <Button
-          variant="secondary"
-          onClick={onRefreshScope}
-          disabled={state.busy}
-        >
-          새로고침
-        </Button>
+        {record && (
+          <Button
+            variant="secondary"
+            onClick={onRefreshScope}
+            disabled={state.busy}
+          >
+            새로고침
+          </Button>
+        )}
         {record?.candidate_ref && !saved && (
           <Button
             disabled={state.busy || !applyReady}
@@ -304,19 +304,11 @@ function ProposalWorkspace({
         {toolbar}
         <div className={styles.initialContent}>
           {notices}
-          <div className={styles.emptyCard}>
-            <Icon name="files" size={24} />
-            <h2>비교할 추출 결과가 없습니다</h2>
-            <p>관계 다시 추출이 끝나면 여기에 나옵니다.</p>
-            {document && (
-              <Link
-                className={styles.toolbarLink}
-                to={`/document?${new URLSearchParams({ path: document })}`}
-              >
-                문서 열기
-              </Link>
-            )}
-          </div>
+          {/* 시안 RC-02: 공통 빈 상태 상자 하나만 둡니다(위 경로로 문서에 돌아갑니다). */}
+          <EmptyState
+            title="비교할 결과가 없습니다"
+            description="관계 다시 추출이 끝나면 여기에 나옵니다."
+          />
         </div>
       </section>
     );
@@ -549,7 +541,6 @@ export function ReviewAnalysisProposals({
     <ProposalWorkspace
       key={current.key}
       session={current.session}
-      document={initialDocument}
       onRefreshScope={refreshScope}
     />
   );

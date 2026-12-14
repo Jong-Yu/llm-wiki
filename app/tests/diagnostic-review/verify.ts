@@ -413,7 +413,7 @@ async function run(directory: string): Promise<void> {
     "document.body.dataset.wikiTheme='light'; window.__diagnosticChecks.showWorkspace(false)",
   );
   await until(
-    "document.body.innerText.includes('비교할 추출 결과가 없습니다')",
+    "document.body.innerText.includes('비교할 결과가 없습니다')",
   );
   await capture('proposal-prepare-wide');
   await auditAccessibility(window, 'wf-proposal-prepare-light');
@@ -460,7 +460,7 @@ async function run(directory: string): Promise<void> {
   checks++;
   await js('window.__diagnosticChecks.showWorkspace(false)');
   await until(
-    "document.body.innerText.includes('비교할 추출 결과가 없습니다')",
+    "document.body.innerText.includes('비교할 결과가 없습니다')",
   );
   await js('window.__diagnosticChecks.showWorkspace(true,101)');
   await until(

@@ -298,31 +298,6 @@
 .initialContent {
   margin: var(--wiki-space-24) 0;
 }
-.emptyCard {
-  display: grid;
-  justify-items: center;
-  gap: var(--wiki-space-12);
-  padding: var(--wiki-space-32) var(--wiki-space-16);
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-component-control-radius);
-  color: var(--wiki-color-text-secondary);
-  text-align: center;
-  h2,
-  p {
-    margin: 0;
-  }
-  h2 {
-    color: var(--wiki-color-text-primary);
-    font-size: var(--wiki-font-size-14);
-  }
-  details {
-    justify-self: stretch;
-    text-align: left;
-  }
-  > :last-child {
-    margin-bottom: 0;
-  }
-}
 // 원문 전체 비교 밖의 기술 정보는 한 묶음으로 접어 두고 필요할 때만 엽니다.
 .advanced > summary {
   color: var(--wiki-color-text-secondary);

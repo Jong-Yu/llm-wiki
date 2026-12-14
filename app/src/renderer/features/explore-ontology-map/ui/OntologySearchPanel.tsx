@@ -127,14 +127,15 @@ export function OntologySearchPanel(
               checked={checked}
               aria-label={`${item.concept.name} 함께 보기로 고르기`}
               onCheckedChange={(value: boolean | 'indeterminate'): void =>
-                setPicked((current: OntologyMapConcept[]) =>
-                  value === true
-                    ? [...current, item.concept]
-                    : current.filter(
-                        (concept: OntologyMapConcept): boolean =>
-                          conceptKey(concept.document, concept.entity_id) !==
-                          key,
-                      ),
+                setPicked(
+                  (current: OntologyMapConcept[]): OntologyMapConcept[] =>
+                    value === true
+                      ? [...current, item.concept]
+                      : current.filter(
+                          (concept: OntologyMapConcept): boolean =>
+                            conceptKey(concept.document, concept.entity_id) !==
+                            key,
+                        ),
                 )
               }
             />

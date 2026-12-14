@@ -69,7 +69,10 @@ function MissingPage(): JSX.Element {
         title="없는 주소입니다"
         description="주소가 바뀌었거나 잘못 입력됐습니다."
       >
-        <Button variant="outline" onClick={() => void navigate('/documents')}>
+        <Button
+          variant="outline"
+          onClick={(): void => void navigate('/documents')}
+        >
           문서 목록
         </Button>
       </EmptyState>
