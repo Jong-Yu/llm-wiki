@@ -591,7 +591,11 @@ function ReviewQueueResults({
         aria-label="검토 목록"
         hidden={!showList}
         tabIndex={-1}
-        className="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto outline-none"
+        // grid 클래스가 hidden 속성의 display:none을 덮지 않도록 클래스로도 숨깁니다.
+        className={cn(
+          'grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto outline-none',
+          !showList && 'hidden',
+        )}
       >
         {toolbar}
         {notices}
@@ -645,7 +649,10 @@ function ReviewQueueResults({
         aria-label="선택한 검토 항목"
         hidden={!item && !wide}
         data-review-detail={item ? '' : undefined}
-        className="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto rounded-xl border p-4"
+        className={cn(
+          'grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto rounded-xl border p-4',
+          !item && !wide && 'hidden',
+        )}
       >
         {item && workbench ? (
           <>

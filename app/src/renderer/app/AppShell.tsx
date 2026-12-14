@@ -365,11 +365,16 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
     if (!window.matchMedia('(min-width: 900px)').matches) setSidebarOpen(false);
   };
 
-  const breadcrumb = workspaceBreadcrumb(
+  const knownBreadcrumb = workspaceBreadcrumb(
     location.pathname,
     location.search,
     (key: string): string | undefined => routeTitles.get(key),
   );
+  // 시안 NF-03: 없는 주소는 머리글에 ‘찾을 수 없음’을 보입니다.
+  const breadcrumb: readonly WorkspaceCrumb[] =
+    knownBreadcrumb.length === 0 && !(location.pathname in pageTitles)
+      ? [{ label: '찾을 수 없음' }]
+      : knownBreadcrumb;
   const navigate = useNavigate();
   const [switching, setSwitching] = useState<boolean>(false);
   /** 하위 화면에서만 뒤로가기를 보입니다. 맨 위 메뉴 화면은 돌아갈 곳이 없습니다. */

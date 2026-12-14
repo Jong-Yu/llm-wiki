@@ -12,6 +12,10 @@ import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import type { RecentDocument } from '@renderer/shared/lib/recentDocuments';
 import { Button } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
+import {
+  documentTitleKey,
+  useRouteTitle,
+} from '@renderer/shared/lib/routeTitle';
 import { startLibrarySearch } from '../model/useDocumentLibrary';
 import { useMissingDocument } from '../model/useMissingDocument';
 import type { MissingTrashItem } from '../model/useMissingDocument';
@@ -38,6 +42,8 @@ export function MissingDocument({
 }: MissingDocumentProps): JSX.Element {
   const navigate = useNavigate();
   const model = useMissingDocument(path, onRestored);
+  // 시안 NF-01: 머리글은 ‘문서 › 찾을 수 없음’입니다.
+  useRouteTitle(documentTitleKey(path), '찾을 수 없음');
   const [restoring, setRestoring] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState('');
   const stem = documentDisplayName(path);

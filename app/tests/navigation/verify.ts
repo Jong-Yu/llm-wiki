@@ -458,7 +458,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     'missing original revision is explicit and never replaced with current bytes',
   );
   await go('/route-that-does-not-exist');
-  await until(visibleIncludes('이 화면을 찾을 수 없습니다'));
+  await until(visibleIncludes('없는 주소입니다'));
   assert.equal(await js('location.hash'), '#/route-that-does-not-exist');
   pass(
     'unknown route stays explicit instead of silently opening document list',
