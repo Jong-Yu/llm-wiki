@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX, SubmitEvent } from 'react';
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
-import { Plus, X } from 'lucide-react';
+import { FileText, Plus, Upload, X } from 'lucide-react';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type {
   TemplateDetail,
@@ -13,11 +14,9 @@ import { templatesGateway } from '@renderer/platform/templates';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import { Button } from '@renderer/shared/ui/Button';
-import { Icon } from '@renderer/shared/ui/Icon';
 import { TextField } from '@renderer/shared/ui/TextField';
 import { TextareaField } from '@renderer/shared/ui/TextareaField';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import {
   MAX_EXAMPLES,
   exampleQuestions,
@@ -182,33 +181,42 @@ export function TemplateEditor({
   );
   const fields = (
     <>
-      {basis && nameField}
-      <div className={styles.dropZone}>
-        <Icon name="file-text" size={20} />
-        <div className={styles.fileContent}>
-          <h3>{filename || '가져올 양식 파일'}</h3>
-          <small>
-            {filename
-              ? `${((file?.sizeBytes ?? basis?.sizeBytes ?? 0) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`
-              : '문서, 슬라이드, 시트, PDF, 이미지 등 · 최대 20 MiB'}
-          </small>
-        </div>
-        <Button
-          variant="surface"
+      {nameField}
+      {/* 시안 TP-08: 가운데 정렬한 점선 파일 칸입니다. */}
+      <div className="grid justify-items-center gap-1 rounded-lg border border-dashed bg-muted/30 p-6 text-center">
+        {filename ? (
+          <FileText
+            aria-hidden="true"
+            className="size-5 text-muted-foreground"
+          />
+        ) : (
+          <Upload aria-hidden="true" className="size-5 text-muted-foreground" />
+        )}
+        <h3 className="m-0 text-sm font-medium">
+          {filename || '가져올 양식 파일'}
+        </h3>
+        <small className="text-xs text-muted-foreground">
+          {filename
+            ? `${((file?.sizeBytes ?? basis?.sizeBytes ?? 0) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`
+            : '문서, 슬라이드, 시트, PDF, 이미지 등 · 최대 20 MiB'}
+        </small>
+        <KitButton
+          variant="outline"
+          size="sm"
+          className="mt-2"
           disabled={busy}
           onClick={(): void => {
             void chooseFile();
           }}
         >
           {filename ? '파일 다시 선택' : '파일 선택'}
-        </Button>
+        </KitButton>
         {form.formState.errors.filename && (
           <p className={styles.error} role="alert">
             {form.formState.errors.filename.message}
           </p>
         )}
       </div>
-      {!basis && nameField}
       <TextareaField
         label="지침"
         {...form.register('instructions')}
@@ -227,7 +235,7 @@ export function TemplateEditor({
         description="갤러리에서 같은 분류끼리 거를 수 있습니다."
         error={form.formState.errors.category?.message}
       />
-      <fieldset className="grid gap-2">
+      <fieldset className="m-0 grid gap-2 border-0 p-0">
         <legend className="mb-2 text-sm font-medium">이렇게 물어보세요</legend>
         {examples.fields.map(
           (field: { id: string }, index: number): JSX.Element => (
@@ -258,15 +266,15 @@ export function TemplateEditor({
           ),
         )}
         {examples.fields.length < MAX_EXAMPLES && (
-          <Button
-            variant="surface"
-            size="small"
+          <KitButton
+            variant="ghost"
+            size="sm"
             className="w-fit"
             onClick={(): void => examples.append({ text: '' })}
           >
-            <Plus aria-hidden="true" className="size-4" />
+            <Plus aria-hidden="true" />
             예시 질문 더하기
-          </Button>
+          </KitButton>
         )}
         <small className={styles.caption}>
           템플릿 상세에서 누르면 이 템플릿을 고른 채팅 입력창에 넣습니다.
@@ -276,21 +284,40 @@ export function TemplateEditor({
   );
   return (
     <section aria-label={basis ? '템플릿 편집' : '템플릿 등록'}>
-      {basis && (
-        <HeaderActions>
-          <Button variant="surface" disabled={busy} onClick={onCancel}>
-            취소
-          </Button>
-          <Button
+      {/* 시안 TP-08: 저장 여부와 저장 단추는 앱 머리글에 둡니다. */}
+      <HeaderActions>
+        {form.formState.isDirty && (
+          <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <span className="size-1.5 rounded-full bg-warning" />
+            저장 안 함
+          </span>
+        )}
+        {basis && (
+          <KitButton
+            variant="outline"
+            size="sm"
             disabled={busy}
-            onClick={(): void => {
-              void form.handleSubmit(save)();
-            }}
+            onClick={onCancel}
           >
-            {busy ? '저장 중…' : '저장'}
-          </Button>
-        </HeaderActions>
-      )}
+            취소
+          </KitButton>
+        )}
+        <KitButton
+          size="sm"
+          disabled={busy || (!basis && (!filename || !name.trim()))}
+          onClick={(): void => {
+            void form.handleSubmit(save)();
+          }}
+        >
+          {basis
+            ? busy
+              ? '저장 중…'
+              : '저장'
+            : busy
+              ? '등록 중…'
+              : '템플릿 등록'}
+        </KitButton>
+      </HeaderActions>
       {error && (
         <StatusNotice
           tone="error"
@@ -361,14 +388,8 @@ export function TemplateEditor({
           </Button>
         </StatusNotice>
       )}
-      {basis && (
-        <div className={styles.editToolbar}>
-          <strong>수정 중</strong>
-          {form.formState.isDirty && <span>미저장 초안</span>}
-        </div>
-      )}
       <form
-        className={styles.form}
+        className="mx-auto grid w-full max-w-2xl gap-4"
         noValidate
         onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
           event.preventDefault();
@@ -376,22 +397,8 @@ export function TemplateEditor({
         }}
       >
         <fieldset disabled={busy} className={styles.fields}>
-          {basis ? (
-            <div className={styles.editorFields}>{fields}</div>
-          ) : (
-            <WorkspaceSection title="템플릿 입력">{fields}</WorkspaceSection>
-          )}
+          <div className="grid gap-4">{fields}</div>
         </fieldset>
-        {!basis && (
-          <div className={styles.actions}>
-            <span className={styles.caption}>
-              양식 파일과 지침을 함께 저장합니다.
-            </span>
-            <Button type="submit" disabled={busy || !filename || !name.trim()}>
-              {busy ? '등록 중…' : '템플릿 등록'}
-            </Button>
-          </div>
-        )}
         {basis && (
           <p className={styles.footer}>
             저장하지 않은 초안은 앱을 닫으면 사라집니다.

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { MessageSquare, Star } from 'lucide-react';
+import { MessageSquare, Pencil, Star } from 'lucide-react';
 import type {
   TemplateDetail,
   TemplateSession,
@@ -28,6 +28,16 @@ import { MetadataPopover } from '@renderer/shared/ui/MetadataPopover';
 import { PropertyItem } from '@renderer/shared/ui/PropertyItem';
 import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { SkeletonList, SkeletonText } from '@renderer/shared/ui/Skeleton';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button as KitButton,
+  ErrorState,
+  LoadingRows,
+} from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
 import { TemplateList } from './TemplateList';
 import { TemplateThumb } from './TemplateThumb';
@@ -102,7 +112,18 @@ export function TemplateWorkspace({
             </Button>
           </HeaderActions>
         )}
-        {catalog.error && (
+        {catalog.error && !catalog.data && (
+          // 시안 TP-05: 목록을 못 읽으면 가운데 오류 칸을 둡니다.
+          <ErrorState
+            title="템플릿을 불러오지 못했습니다"
+            description={catalog.error.message}
+            retryLabel="다시 불러오기"
+            onRetry={(): void => {
+              void catalog.refetch();
+            }}
+          />
+        )}
+        {catalog.error && catalog.data && (
           <StatusNotice
             tone="error"
             action={
@@ -120,9 +141,8 @@ export function TemplateWorkspace({
           </StatusNotice>
         )}
         {!catalog.data && catalog.isPending ? (
-          <SkeletonList label="템플릿 목록을 불러오는 중">
-            <SkeletonText lines={3} />
-          </SkeletonList>
+          // 시안 TP-04: 줄 모양 뼈대입니다.
+          <LoadingRows rows={4} />
         ) : (
           catalog.data && (
             <>
@@ -309,35 +329,51 @@ function TemplateReader({
     <section className={styles.root} aria-label="템플릿 등록 및 관리">
       <HeaderActions>
         {canWrite && !template.archived && (
-          <Button variant="surface" onClick={onEdit} disabled={busy}>
+          <KitButton
+            variant="outline"
+            size="sm"
+            onClick={onEdit}
+            disabled={busy}
+          >
+            <Pencil />
             편집
-          </Button>
+          </KitButton>
         )}
-        <Button
+        <KitButton
+          size="sm"
           onClick={(): void => onUse()}
           disabled={template.archived || !generation.supported || busy}
         >
+          <MessageSquare />
           AI 채팅에서 사용
-        </Button>
+        </KitButton>
       </HeaderActions>
       {(error || star.error) && (
         <StatusNotice tone="error">{error || star.error}</StatusNotice>
       )}
       {notice && <p role="status">{notice}</p>}
-      <div className="flex items-center gap-3">
-        <p className="text-sm text-muted-foreground">
-          {[
-            templateFileType(template.filename),
-            template.category.trim(),
-            summary
-              ? summary.usageCount > 0
-                ? `${summary.usageCount}번 쓰임`
-                : '아직 안 씀'
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
+      {/* 시안 TP-06: 이름·형식 배지·쓰임 줄과 오른쪽 별표입니다. */}
+      <div className="flex items-start gap-3">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <h1 className="m-0 flex items-center gap-2 text-2xl font-semibold">
+            <span className="truncate">{template.name}</span>
+            <Badge variant="neutral">
+              {templateFileType(template.filename)}
+            </Badge>
+          </h1>
+          <p className="m-0 text-xs text-muted-foreground">
+            {[
+              template.category.trim(),
+              summary
+                ? summary.usageCount > 0
+                  ? `${summary.usageCount}번 쓰임`
+                  : '아직 안 씀'
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
         {summary && !template.archived && (
           <button
             type="button"
@@ -428,31 +464,29 @@ function TemplateReader({
         </StatusNotice>
       )}
       {confirmArchive && (
-        <StatusNotice
-          tone="warning"
-          title="이 템플릿을 보관할까요?"
-          action={
-            <>
-              <Button
-                variant="surface"
-                disabled={busy}
-                onClick={(): void => setConfirmArchive(false)}
-              >
-                취소
-              </Button>
-              <Button
-                disabled={busy}
-                onClick={(): void => {
-                  void archive();
-                }}
-              >
-                보관
-              </Button>
-            </>
-          }
-        >
-          새 요청의 목록에서 제외됩니다. 이전 요청의 파일과 지침은 유지됩니다.
-        </StatusNotice>
+        <Alert variant="warning" role="alertdialog">
+          <AlertTitle>이 템플릿을 보관할까요?</AlertTitle>
+          <AlertDescription>
+            새 요청의 목록에서 제외됩니다. 이전 요청의 파일과 지침은 유지됩니다.
+          </AlertDescription>
+          <AlertActions>
+            <KitButton
+              disabled={busy}
+              onClick={(): void => {
+                void archive();
+              }}
+            >
+              보관
+            </KitButton>
+            <KitButton
+              variant="outline"
+              disabled={busy}
+              onClick={(): void => setConfirmArchive(false)}
+            >
+              취소
+            </KitButton>
+          </AlertActions>
+        </Alert>
       )}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid content-start gap-2 rounded-xl bg-muted/50 p-6">
@@ -466,9 +500,11 @@ function TemplateReader({
           </p>
         </div>
         <aside className="grid content-start gap-4">
-          <article className={styles.documentBody} aria-label="지침">
-            <h2>{template.instructions.trim() ? '지침' : '지침이 없습니다'}</h2>
-            <p className={styles.preservedText}>
+          <article className="grid gap-1" aria-label="지침">
+            <h2 className="m-0 text-xs font-medium text-muted-foreground">
+              {template.instructions.trim() ? '지침' : '지침이 없습니다'}
+            </h2>
+            <p className="m-0 whitespace-pre-wrap rounded-md border bg-background p-3 text-sm">
               {template.instructions.trim()
                 ? template.instructions
                 : '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
@@ -509,15 +545,15 @@ function TemplateReader({
           )}
           {template.exampleQuestions.length > 0 && (
             <section className="grid gap-1" aria-label="이렇게 물어보세요">
-              <h2 className="text-xs text-muted-foreground">
+              <h2 className="m-0 text-xs font-medium text-muted-foreground">
                 이렇게 물어보세요
               </h2>
               {template.exampleQuestions.map(
                 (question: string): JSX.Element => (
-                  <Button
+                  <KitButton
                     key={question}
-                    variant="surface"
-                    className="justify-start text-left"
+                    variant="outline"
+                    className="h-auto justify-start py-2 text-left font-normal whitespace-normal"
                     disabled={
                       template.archived || !generation.supported || busy
                     }
@@ -525,7 +561,7 @@ function TemplateReader({
                   >
                     <MessageSquare aria-hidden="true" className="size-4" />
                     {question}
-                  </Button>
+                  </KitButton>
                 ),
               )}
             </section>

@@ -6,6 +6,7 @@ import {
   composer,
   conversation,
   newConversation,
+  openHistory,
   resize,
 } from './chat';
 import type { Page } from '@playwright/test';
@@ -192,6 +193,7 @@ test.describe('선택한 외부 웹 근거', () => {
     const answer = await answered(page);
     await expect(answer).toContainText('외부 웹 검색 · 조회하지 못함');
     // 한 문서의 여러 구절을 인용해도 내부 문서 세 개의 출처는 모두 유지해야 합니다.
+    await answer.locator('[data-chat-sources]').click();
     await expect
       .poll(async (): Promise<string[]> =>
         [
@@ -226,6 +228,7 @@ test.describe('선택한 외부 웹 근거', () => {
     await newConversation(page);
     const draft = '다음 검토에서 확인할 사항을 정리해 줘';
     await composer(page).fill(draft);
+    await openHistory(page);
     const history = page.getByRole('complementary', { name: '대화 목록' });
     await expect(history.getByText('저장된 대화', { exact: true })).toHaveCount(
       0,

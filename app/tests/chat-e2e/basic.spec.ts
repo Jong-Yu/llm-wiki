@@ -1,12 +1,14 @@
 import { test, expect } from './fixtures';
-import { answered, ask, composer, conversation, newConversation } from './chat';
+import { answered, ask, composer, conversation, newConversation, openHistory } from './chat';
 
 test.describe('정상 흐름', () => {
   test('01 빈 상태: 안내 문구와 비활성 전송 버튼', async ({ launch, openChat, shot }) => {
     const page = await launch();
     await openChat(page);
     await expect(page.getByText('무엇을 찾아볼까요?')).toBeVisible();
-    await expect(page.getByText('대화가 없습니다')).toBeVisible();
+    // 시안 CH: 대화 목록은 머리글 단추로 열며, 처음에는 비어 있습니다.
+    await page.getByRole('button', { name: '대화 목록 열기' }).click();
+    await expect(page.getByText('아직 대화가 없습니다')).toBeVisible();
     await expect(page.getByRole('button', { name: '질문 보내기' })).toBeDisabled();
     await shot(page, '빈-상태');
   });
@@ -35,11 +37,11 @@ test.describe('정상 흐름', () => {
     const answer = await answered(page);
     await expect(answer).toContainText('근거 문서를 확인했습니다');
     // 같은 문서의 여러 구절을 인용할 수 있으므로 씨앗 문서 세 개의 실제 포함 여부를 확인합니다.
+    await answer.locator('[data-chat-sources]').click();
     await expect.poll(async (): Promise<string[]> => [...new Set(await answer.getByRole('button', { name: /근거 \d 확인/ }).allTextContents())].sort()).toEqual(['경고-온도', '센서-경고', '운전-모드']);
     await expect(conversation(page).getByText('검색으로 찾은 3개 문서')).toHaveCount(0);
     await expect(composer(page)).toHaveValue('');
     await shot(page, '근거-답변');
-    await answer.locator('[data-chat-sources]').click();
     await answer.getByRole('button', {name: /근거 1 확인/}).click();
     await expect(page.getByRole('complementary', {name: '답변 근거'}).getByText(/관련 문서 3개와 검토 근거/)).toBeVisible();
     const calls = await aiCalls();
@@ -142,6 +144,7 @@ test.describe('정상 흐름', () => {
     await ask(page, '두 번째 대화 #마크다운');
     await answered(page);
     await shot(page, '두-대화');
+    await openHistory(page);
     await page.getByRole('button', { name: /첫 번째 대화/ }).click();
     await expect(conversation(page)).toContainText('문서에 따르면 센서는');
     await expect(conversation(page)).not.toContainText('굵게');
@@ -155,8 +158,9 @@ test.describe('정상 흐름', () => {
     await openChat(page);
     await ask(page, '목록 확인 #정상');
     await answered(page);
+    await openHistory(page);
     await page.getByRole('button', { name: '대화 목록 닫기' }).click();
-    await expect(page.getByRole('heading', { name: '이 기기의 대화' })).toBeHidden();
+    await expect(page.getByRole('heading', { name: '대화 목록' })).toBeHidden();
     await shot(page, '목록-닫힘');
   });
 });

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
-import { Star } from 'lucide-react';
+import { Plus, Star } from 'lucide-react';
 import type {
   TemplateSession,
   TemplateSummary,
@@ -11,7 +11,13 @@ import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { SearchInput } from '@renderer/shared/ui/SearchInput';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { ToggleGroup, ToggleGroupItem } from '@renderer/shared/ui/kit';
+import {
+  Button as KitButton,
+  EmptyState,
+  NoResults,
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@renderer/shared/ui/kit';
 import { useTemplateStar } from '../model/useTemplateStar';
 import { TemplateThumb } from './TemplateThumb';
 import styles from './TemplateWorkspace.module.scss';
@@ -71,15 +77,18 @@ export function TemplateList({
   const visible = matches.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
   if (items.length === 0)
     return (
-      <div className={styles.state}>
-        <Icon name="file-text" size={24} />
-        <h2>아직 템플릿이 없습니다</h2>
-        <p>
-          자주 쓰는 양식(Word · 엑셀 · PPT)을 올리면 AI 채팅에서 그 양식으로
-          답을 받습니다.
-        </p>
-        {onRegister && <Button onClick={onRegister}>템플릿 등록</Button>}
-      </div>
+      // 시안 TP-02: 점선 칸의 빈 상태와 ‘템플릿 등록’ 단추입니다.
+      <EmptyState
+        title="아직 템플릿이 없습니다"
+        description="자주 쓰는 양식(Word · 엑셀 · PPT)을 올리면 AI 채팅에서 그 양식으로 답을 받습니다."
+      >
+        {onRegister && (
+          <KitButton onClick={onRegister}>
+            <Plus />
+            템플릿 등록
+          </KitButton>
+        )}
+      </EmptyState>
     );
   const card = (item: TemplateSummary): JSX.Element => (
     <li
@@ -88,6 +97,8 @@ export function TemplateList({
     >
       <button
         type="button"
+        aria-label={item.name}
+        title={item.filename}
         className={cn(styles.cardOpen, 'grid gap-2 text-left')}
         onClick={(): void => onOpen(item.id)}
       >
@@ -142,34 +153,17 @@ export function TemplateList({
   );
   return (
     <>
-      <section className={styles.finder} aria-label="템플릿 찾기">
-        <div className={styles.toolbar}>
-          <form
-            className={styles.search}
-            role="search"
-            onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
-              event.preventDefault();
-              setSearch(query);
-              setPage(0);
-            }}
-          >
-            <SearchInput
-              label="템플릿 검색"
-              placeholder="템플릿 이름 · 파일명 · 분류로 찾기 (Enter)"
-              maxLength={200}
-              value={query}
-              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                setQuery(event.target.value)
-              }
-            />
-          </form>
-        </div>
+      {/* 시안 TP-01: 분류 거르기는 왼쪽, 검색은 오른쪽 한 줄입니다. */}
+      <section
+        className="flex flex-wrap items-center gap-2"
+        aria-label="템플릿 찾기"
+      >
         {categories.length > 1 && (
           <ToggleGroup
             type="single"
             variant="outline"
             aria-label="분류 거르기"
-            className="flex-wrap self-start"
+            className="flex-wrap"
             value={category}
             onValueChange={(value: string): void => {
               if (!value) return;
@@ -185,6 +179,25 @@ export function TemplateList({
             ))}
           </ToggleGroup>
         )}
+        <form
+          className="w-full max-w-60 sm:ml-auto"
+          role="search"
+          onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
+            event.preventDefault();
+            setSearch(query);
+            setPage(0);
+          }}
+        >
+          <SearchInput
+            label="템플릿 검색"
+            placeholder="템플릿 이름 · 파일명으로 찾기"
+            maxLength={200}
+            value={query}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              setQuery(event.target.value)
+            }
+          />
+        </form>
       </section>
       {star.error && <StatusNotice tone="error">{star.error}</StatusNotice>}
       {starred.length > 0 && current === 0 && (
@@ -211,22 +224,16 @@ export function TemplateList({
           </ul>
         </section>
       ) : (
-        <div className={styles.state}>
-          <Icon name="search" size={24} />
-          <h2>검색 결과가 없습니다</h2>
-          <p>검색어나 분류를 바꿔 주세요.</p>
-          <Button
-            variant="surface"
-            onClick={(): void => {
-              setQuery('');
-              setSearch('');
-              setCategory(ALL);
-              setPage(0);
-            }}
-          >
-            검색 조건 초기화
-          </Button>
-        </div>
+        // 시안 TP-03: ‘…’와 맞는 결과가 없을 때 검색어를 지웁니다.
+        <NoResults
+          query={search.trim() || undefined}
+          onClear={(): void => {
+            setQuery('');
+            setSearch('');
+            setCategory(ALL);
+            setPage(0);
+          }}
+        />
       )}
       {matches.length > PAGE_SIZE && (
         <nav className={styles.pagination} aria-label="템플릿 페이지">

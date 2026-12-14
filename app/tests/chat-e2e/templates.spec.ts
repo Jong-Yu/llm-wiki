@@ -269,8 +269,9 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     );
     await templatesMenu(page);
     const list = page.getByRole('list', { name: '템플릿 목록' });
+    // 시안 TP-01 카드는 파일명 대신 이름·형식·쓰임을 보입니다.
     await expect(
-      list.getByText('회사_화면설계서.pptx', { exact: true }),
+      list.getByRole('button', { name: '회사 화면설계서', exact: true }),
     ).toHaveCount(1);
     await expect(list).not.toContainText(/지침\s*\d+개|작성 룰/);
     await shot(page, '템플릿-목록');
