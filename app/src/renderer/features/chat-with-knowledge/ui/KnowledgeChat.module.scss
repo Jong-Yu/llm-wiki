@@ -13,7 +13,7 @@
   background-color: var(--wiki-color-surface-canvas);
   color: var(--wiki-color-text-primary);
   font: 13px/20px var(--wiki-font-family-ui);
-  :where(button, textarea, a) {
+  :where(button, textarea, a):where(:not([data-slot])) {
     font: inherit;
     outline-offset: 2px;
   }
@@ -27,7 +27,7 @@
   :where(h1, h2, h3, p) {
     margin: 0;
   }
-  :where(a) {
+  a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
     text-decoration: underline;
     text-underline-offset: 3px;

@@ -532,8 +532,9 @@ async function verify(): Promise<void> {
     )) as [number, string, string][];
     assert.deepEqual(metrics[0], [32, '13px', '20px']);
     assert.deepEqual(metrics[2], [36, '13px', '20px']);
+    // 시안 CH-13 근거 칩은 24px 높이의 작은 글자(12px/16px)입니다.
     assert.equal(metrics[1]?.[0], 24);
-    assert.equal(metrics[1]?.[2], '20px');
+    assert.equal(metrics[1]?.[2], '16px');
     if (process.env.WIKI_CHAT_IA_CAPTURE)
       await writeFile(
         join(process.env.WIKI_CHAT_IA_CAPTURE, 'chat-wide.png'),

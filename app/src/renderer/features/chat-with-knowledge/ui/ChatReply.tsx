@@ -155,7 +155,10 @@ export function ChatReply({
       </CollapsibleTrigger>
       <CollapsibleContent className="grid gap-2">
         {[...groups].map(
-          ([key, group]: [string, { web: boolean; items: number[] }]) => {
+          ([key, group]: [
+            string,
+            { web: boolean; items: number[] },
+          ]): JSX.Element => {
             const Glyph = group.web ? Globe : FileText;
             return (
               <div

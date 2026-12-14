@@ -10,6 +10,16 @@ import {
   useRouteTitle,
 } from '@renderer/shared/lib/routeTitle';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { Download, Eye, FileText, Pencil, RefreshCw } from 'lucide-react';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button as KitButton,
+  EmptyState,
+  ErrorState,
+} from '@renderer/shared/ui/kit';
 import { ExportFormatSelect } from '@renderer/shared/ui/ExportFormatSelect';
 import {
   EXPORT_FORMAT_NAMES,
@@ -38,12 +48,7 @@ import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import type { IconName } from '@renderer/shared/ui/Icon';
 import { useDocumentArtifact } from '../model/useDocumentArtifact';
 import { useEvidenceChanges } from '../model/useEvidenceChanges';
-import {
-  Alert,
-  AlertActions,
-  AlertDescription,
-  AlertTitle,
-} from '@renderer/shared/ui/kit';
+
 import styles from './DocumentArtifactWorkspace.module.scss';
 
 const formStatuses = {
@@ -65,16 +70,6 @@ const downloadLabels = {
     title: '현재 실행 환경에서는 Markdown 내려받기를 지원하지 않습니다.',
   },
 };
-const downloadAppearance = {
-  editing: { variant: 'surface', className: styles.button },
-  preview: {
-    variant: 'primary',
-    className: `${styles.button} ${styles.primary}`,
-  },
-} satisfies Record<
-  string,
-  { variant: 'surface' | 'primary'; className: string }
->;
 
 export type DocumentArtifactWorkspaceProps = {
   artifactId: string | null;
@@ -122,7 +117,6 @@ export function DocumentArtifactWorkspace({
     formStatuses[dirty ? 'dirty' : edit?.draft ? 'draft' : 'saved'];
   const downloadLabel =
     downloadLabels[model.canDownload ? 'supported' : 'unsupported'];
-  const downloadButton = downloadAppearance[editing ? 'editing' : 'preview'];
   const recoveryAction = edit?.pending
     ? { label: '저장 결과 확인', run: model.confirm }
     : edit?.draft
@@ -134,14 +128,14 @@ export function DocumentArtifactWorkspace({
     <div className={styles.root} data-editing={editing}>
       {ready && (
         <HeaderActions>
-          <Button
-            variant="surface"
-            type="submit"
-            className={styles.button}
+          <KitButton
+            variant="outline"
+            size="sm"
             onClick={(): void => setEditing(!editing)}
           >
+            {editing ? <Eye /> : <Pencil />}
             {editing ? '프리뷰 보기' : '본문 편집'}
-          </Button>
+          </KitButton>
           {model.canDownload && (
             <ExportFormatSelect
               formats={availableExportFormats()}
@@ -151,18 +145,18 @@ export function DocumentArtifactWorkspace({
               onChange={model.setDownloadFormat}
             />
           )}
-          <Button
-            variant={downloadButton.variant}
-            type="submit"
-            className={downloadButton.className}
+          <KitButton
+            variant={editing ? 'outline' : 'default'}
+            size="sm"
             disabled={!model.canDownload || model.busy}
             title={downloadLabel.title}
             onClick={(): void => {
               void model.download();
             }}
           >
+            <Download />
             {downloadLabel.label}
-          </Button>
+          </KitButton>
         </HeaderActions>
       )}
       <div className={styles.titleGroup}>
@@ -178,29 +172,16 @@ export function DocumentArtifactWorkspace({
           저장 결과와 편집 내용을 불러오는 중…
         </div>
       ) : model.status === 'error' ? (
-        <section className={styles.empty} role="alert">
-          <div className={styles.symbol}>
-            <Icon name="triangle-alert" size={24} />
-          </div>
-          <h2>결과물을 읽지 못했습니다</h2>
-          <p>{model.error?.message}</p>
-          <div className={styles.actions}>
-            <Button
-              variant="surface"
-              type="submit"
-              className={styles.button}
-              onClick={model.refresh}
-            >
-              다시 읽기
-            </Button>
-            <Link className={styles.button} to="/settings">
-              연결하기
-            </Link>
-            <Link className={styles.button} to={chatHref}>
-              AI 채팅으로 돌아가기
-            </Link>
-          </div>
-        </section>
+        // 시안 AR-04: 가운데 오류 상태와 ‘다시 불러오기’ 하나만 둡니다.
+        <ErrorState
+          title="결과물을 읽지 못했습니다"
+          description={
+            model.error?.message ??
+            '파일이 지워졌거나 서버에 연결할 수 없습니다.'
+          }
+          onRetry={model.refresh}
+          retryLabel="다시 불러오기"
+        />
       ) : (
         <>
           {edit?.pending && !model.error && (
@@ -533,9 +514,8 @@ const generationNotices: Record<
   GenerationNotice
 > = {
   none: {
-    title: '아직 만든 결과물이 없습니다',
-    description:
-      'AI 채팅에서 필요한 문서를 요청해 보세요. 저장한 결과물을 여기서 확인하고 편집할 수 있습니다.',
+    title: '저장한 결과물이 없습니다',
+    description: 'AI 채팅 답변에서 ‘저장’을 누르면 여기에 모입니다.',
     icon: 'file-text',
     role: 'status',
     chatLabel: 'AI 채팅에서 작성',
@@ -583,33 +563,42 @@ function ArtifactGenerationNotice({
   const description = failed
     ? `AI 실행이 ${generation?.status === 'cancelled' ? '취소되었습니다' : '완료되지 않았습니다'}. 작성 요청과 원본 대화는 유지됩니다.`
     : notice.description;
-  return (
-    <section
-      className={failed && artifact ? styles.error : styles.empty}
-      role={notice.role}
-    >
-      <div className={styles.symbol}>
-        <Icon name={notice.icon} size={24} />
-      </div>
-      <h2>{notice.title}</h2>
-      <p>{description}</p>
-      {failed && <blockquote>{generation?.question}</blockquote>}
-      <div className={styles.actions}>
-        <Link className={`${styles.button} ${styles.primary}`} to={chatHref}>
-          {notice.chatLabel}
-        </Link>
+  const actions =
+    status === 'none' ? null : (
+      <>
+        <KitButton asChild variant={failed ? 'default' : 'outline'}>
+          <Link to={chatHref}>{notice.chatLabel}</Link>
+        </KitButton>
         {generation && (
-          <Button
-            variant="surface"
-            type="submit"
-            className={styles.button}
-            onClick={onRefresh}
-          >
+          <KitButton variant="outline" onClick={onRefresh}>
+            <RefreshCw />
             생성 상태 다시 읽기
-          </Button>
+          </KitButton>
         )}
-      </div>
-    </section>
+      </>
+    );
+  // 시안 AR-03·04: 빈 상태는 점선 칸, 실패는 붉은 오류 칸입니다.
+  if (failed)
+    return (
+      <ErrorState
+        title={notice.title}
+        description={
+          <>
+            {description}
+            {generation?.question && (
+              <span className="mt-2 block truncate text-muted-foreground">
+                요청: {generation.question}
+              </span>
+            )}
+          </>
+        }
+        secondary={actions}
+      />
+    );
+  return (
+    <EmptyState icon={FileText} title={notice.title} description={description}>
+      {actions}
+    </EmptyState>
   );
 }
 
