@@ -43,6 +43,7 @@ import { HeaderActionsProvider } from '@renderer/shared/lib/headerActions';
 import { documentEvidenceReturnTo } from '@renderer/shared/lib/documentEvidence';
 import { workflowReturnTo } from '@renderer/shared/lib/workflowNavigation';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import { WorkspacePicker } from './WorkspacePicker';
 import { HelpMenu } from './HelpMenu';
 import { AiStatusMenu } from './AiStatusMenu';
 import {
@@ -135,6 +136,20 @@ const pageTitles: Readonly<Record<string, string>> = {
   '/guide': '사용자 가이드',
   '/admin': '관리자',
 };
+
+/** 작업 공간의 자료를 보여 주는 화면입니다. 설정·가이드·오류 보고·관리자는 고르지 않아도 열립니다. */
+const workspaceDataRoutes: readonly string[] = [
+  '/documents',
+  '/document',
+  '/source',
+  '/register',
+  '/templates',
+  '/review',
+  '/notifications',
+  '/ontology',
+  '/chat',
+  '/artifact',
+];
 
 /** 하위 영역이 여럿이라 헤더·본문 영역을 각각 별도 패널로 나누는 화면입니다. */
 const splitPanelRoutes: readonly string[] = ['/ontology'];
@@ -342,6 +357,12 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const serverUnreachable = connected && snapshot.serverUnreachable === true;
   const selection =
     snapshot?.status === 'connected' ? snapshot.selection : null;
+  // 시안 FR-05: 작업 공간 자료 화면에서 아직 고른 작업 공간이 없으면 본문에서 고르게 합니다.
+  const needsWorkspace =
+    snapshot?.status === 'connected' &&
+    !selection &&
+    snapshot.workspaces.length > 0 &&
+    workspaceDataRoutes.includes(location.pathname);
   const workspaceName =
     snapshot?.status === 'connected'
       ? (snapshot.workspaces.find(
@@ -645,6 +666,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               )}
               <div
                 className={styles.topbarActionsSlot}
+                hidden={needsWorkspace}
                 ref={(host: HTMLDivElement | null): void => {
                   if (host && !host.contains(actionsNode))
                     host.replaceChildren(actionsNode);
@@ -680,8 +702,22 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               {switching && (
                 <StatusNotice tone="info" title="작업 공간을 바꾸는 중" />
               )}
+              {needsWorkspace && snapshot?.status === 'connected' && (
+                <WorkspacePicker
+                  description={
+                    location.pathname === '/chat'
+                      ? '질문은 고른 작업 공간의 문서에서 근거를 찾습니다.'
+                      : '문서는 작업 공간마다 따로 있습니다.'
+                  }
+                  connectionId={snapshot.connectionId}
+                  workspaces={snapshot.workspaces}
+                />
+              )}
               {/* 전환이 실패해도 입력 중인 화면이 사라지지 않도록 숨기기만 합니다. */}
-              <div hidden={switching} className={styles.contentInner}>
+              <div
+                hidden={switching || needsWorkspace}
+                className={styles.contentInner}
+              >
                 <HeaderActionsProvider node={actionsNode}>
                   {children}
                 </HeaderActionsProvider>

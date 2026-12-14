@@ -310,6 +310,10 @@
 }
 .topbarActionsSlot {
   display: contents;
+  // 작업 공간을 고르는 동안에는 화면 행동 단추를 감춥니다.
+  &[hidden] {
+    display: none;
+  }
 }
 .topbarActionsSlot:has(.topbarActions:empty) + .actionsToggle {
   display: none !important;

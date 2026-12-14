@@ -48,7 +48,9 @@ export function WorkspaceSwitcher({
   const current = workspaces.find(
     (item: WorkspaceMembership): boolean => item.id === currentId,
   );
-  const name = current?.displayName || '이름 없는 작업 공간';
+  const name = !currentId
+    ? '작업 공간 선택'
+    : current?.displayName || '이름 없는 작업 공간';
   const selectable = workspaces.length > 1;
 
   useEffect((): (() => void) => {
