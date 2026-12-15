@@ -10,6 +10,7 @@ import { Icon } from '@renderer/shared/ui/Icon';
 import { ANSWER_TEMPLATES, templateById } from '../model/answerTemplates';
 import type { TemplateSummary } from '@contracts/templates.contract';
 import styles from './ComposerMenu.module.scss';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 
 type ComposerMenuProps = {
   disabled: boolean;
@@ -258,12 +259,19 @@ export function ComposerMenu({
                 }
               />
               <div className={styles.pasteActions}>
-                <button type="button" onClick={(): void => setPanel('main')}>
-                  뒤로
-                </button>
-                <button
+                <KitButton
+                  variant="outline"
+                  size="sm"
                   type="button"
-                  className={styles.primary}
+                  onClick={(): void => setPanel('main')}
+                >
+                  뒤로
+                </KitButton>
+                <KitButton
+                  variant="default"
+                  size="sm"
+                  type="button"
+
                   disabled={!pasteText.trim()}
                   onClick={(): void => {
                     onPasteText(pasteText);
@@ -272,7 +280,7 @@ export function ComposerMenu({
                   }}
                 >
                   첨부에 추가
-                </button>
+                </KitButton>
               </div>
             </div>
           )}

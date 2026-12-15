@@ -25,6 +25,7 @@ import { SessionActions } from './SessionActions';
 import { SessionRow } from './SessionRow';
 import styles from './AiSessions.module.scss';
 import { KnowledgeComparisons } from './KnowledgeComparisons';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 
 type AiSessionsProps = { filter: SessionFilter; comparisonId?: string | null };
 
@@ -178,7 +179,9 @@ export function AiSessions({
                     }
                     href={href}
                     actions={
-                      <button
+                      <KitButton
+                        variant="outline"
+                        size="sm"
                         type="button"
                         disabled={
                           !!activity.stopping || item.status === 'stopping'
@@ -191,7 +194,7 @@ export function AiSessions({
                         {activity.stopping === key || item.status === 'stopping'
                           ? '중단 중…'
                           : '중단'}
-                      </button>
+                      </KitButton>
                     }
                   />
                 );
@@ -260,13 +263,15 @@ export function AiSessions({
               ))}
             </ul>
             {hasMore && (
-              <button
+              <KitButton
+                variant="outline"
+                size="sm"
                 type="button"
                 onClick={model.loadMore}
                 disabled={model.busy}
               >
                 더 불러오기
-              </button>
+              </KitButton>
             )}
           </WorkspaceSection>
         )}

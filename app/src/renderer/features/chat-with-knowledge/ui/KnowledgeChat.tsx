@@ -140,9 +140,9 @@ export function KnowledgeChat({
         title="작업 공간을 연결해 주세요"
         description={error}
         action={
-          <Link className={styles.button} to="/settings">
-            연결하기
-          </Link>
+          <KitButton asChild variant="outline" size="sm">
+            <Link to="/settings">연결하기</Link>
+          </KitButton>
         }
       />
     );
@@ -502,9 +502,9 @@ function ConnectedKnowledgeChat({
         description={model.error}
         detail="이전 작업 공간의 대화는 이 화면에서 숨겼습니다."
         action={
-          <Link className={styles.button} to="/settings">
-            연결하기
-          </Link>
+          <KitButton asChild variant="outline" size="sm">
+            <Link to="/settings">연결하기</Link>
+          </KitButton>
         }
       />
     );
@@ -804,8 +804,10 @@ function ConnectedKnowledgeChat({
                 tone="info"
                 className={styles.footerNotice}
                 action={
-                  <button
-                    className={styles.button}
+                  <KitButton
+                    variant="outline"
+                    size="sm"
+
                     type="button"
                     disabled={disabled}
                     onClick={(): void => {
@@ -813,7 +815,7 @@ function ConnectedKnowledgeChat({
                     }}
                   >
                     답변 요청
-                  </button>
+                  </KitButton>
                 }
               >
                 저장된 질문을 이어서 실행할 수 있어요.
@@ -828,14 +830,16 @@ function ConnectedKnowledgeChat({
                   tone="info"
                   className={styles.footerNotice}
                   action={
-                    <button
-                      className={styles.button}
+                    <KitButton
+                      variant="outline"
+                      size="sm"
+
                       type="button"
                       disabled={disabled}
                       onClick={model.acknowledgeConversation}
                     >
                       갱신된 대화 확인 · 질문 유지
-                    </button>
+                    </KitButton>
                   }
                 >
                   질문 작성 중 대화가 갱신되었어요. 위 대화를 먼저 확인해
@@ -843,13 +847,15 @@ function ConnectedKnowledgeChat({
                 </StatusNotice>
               )}
             {!model.ready && model.recoveryNotice && (
-              <button
-                className={styles.button}
+              <KitButton
+                variant="outline"
+                size="sm"
+
                 type="button"
                 onClick={model.retryRecovery}
               >
                 보관된 초안 다시 읽기
-              </button>
+              </KitButton>
             )}
             {awayFromLatest && (
               <button
@@ -874,9 +880,9 @@ function ConnectedKnowledgeChat({
                   ai.level === 'error' ? 'chat-ai-error' : 'chat-ai-required'
                 }
                 action={
-                  <Link className={styles.button} to="/settings?section=ai">
-                    AI 연결하기
-                  </Link>
+                  <KitButton asChild variant="outline" size="sm">
+                    <Link to="/settings?section=ai">AI 연결하기</Link>
+                  </KitButton>
                 }
               />
             )}

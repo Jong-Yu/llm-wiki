@@ -15,6 +15,7 @@ import styles from './KnowledgeChat.module.scss';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { excerptRanges } from '../model/citationUses';
 import type { CitationUse } from '../model/citationUses';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 
 type ChatEvidencePanelProps = {
   panelRef: Ref<HTMLElement>;
@@ -104,8 +105,10 @@ export function ChatEvidencePanel({
         className={styles.panelHeader}
         title={title}
         actions={
-          <button
-            className={`${styles.ghost} ${narrow ? '' : styles.iconButton}`}
+          <KitButton
+            variant="ghost"
+            size={narrow ? 'sm' : 'icon-sm'}
+
             type="button"
             aria-label={narrow ? '대화로 돌아가기' : '답변 근거 닫기'}
             title={narrow ? '대화로 돌아가기' : '답변 근거 닫기'}
@@ -113,7 +116,7 @@ export function ChatEvidencePanel({
           >
             <Icon name={narrow ? 'arrow-left' : 'x'} />
             {narrow && '대화로'}
-          </button>
+          </KitButton>
         }
       />
       {searchSummary && <p className={styles.scopeNote}>{searchSummary}</p>}
@@ -124,13 +127,15 @@ export function ChatEvidencePanel({
         </p>
       )}
       {!all && total > 1 && (
-        <button
-          className={styles.ghost}
+        <KitButton
+          variant="ghost"
+          size="sm"
+
           type="button"
           onClick={(): void => onSelect()}
         >
           <Icon name="arrow-left" /> 답변의 모든 근거 {total}개
-        </button>
+        </KitButton>
       )}
       {all && citations.length > 1 ? (
         <div className={styles.evidenceList}>
@@ -203,12 +208,13 @@ export function ChatEvidencePanel({
                 </p>
               )}
               {citationText(citation, 'document') && (
-                <Link
-                  className={styles.button}
-                  to={`/document?path=${encodeURIComponent(citationText(citation, 'document'))}`}
-                >
-                  현재 문서 열기 <Icon name="external-link" />
-                </Link>
+                <KitButton asChild variant="outline" size="sm">
+                  <Link
+                    to={`/document?path=${encodeURIComponent(citationText(citation, 'document'))}`}
+                  >
+                    현재 문서 열기 <Icon name="external-link" />
+                  </Link>
+                </KitButton>
               )}
               {citationWebUrl(citation) && (
                 <p>
@@ -245,12 +251,13 @@ export function ChatEvidencePanel({
               {citationText(citation, 'kind') === 'source' &&
                 citationText(citation, 'source_id') &&
                 citationText(citation, 'source_version') && (
-                  <Link
-                    className={styles.button}
-                    to={`/source?${new URLSearchParams({ sourceId: citationText(citation, 'source_id'), version: citationText(citation, 'source_version') })}`}
-                  >
-                    인용 당시 원본 열기 <Icon name="external-link" />
-                  </Link>
+                  <KitButton asChild variant="outline" size="sm">
+                    <Link
+                      to={`/source?${new URLSearchParams({ sourceId: citationText(citation, 'source_id'), version: citationText(citation, 'source_version') })}`}
+                    >
+                      인용 당시 원본 열기 <Icon name="external-link" />
+                    </Link>
+                  </KitButton>
                 )}
             </section>
           ),

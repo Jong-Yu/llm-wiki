@@ -24,6 +24,7 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
+  Button as KitButton,
 } from '@renderer/shared/ui/kit';
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
@@ -311,14 +312,16 @@ export function ChatReply({
             {templateSnapshot.template.instructions ||
               '등록한 지침이 없습니다.'}
           </p>
-          <button
+          <KitButton
+            variant="outline"
+            size="sm"
             type="button"
-            className={styles.button}
+
             disabled={disabled}
             onClick={onAsk}
           >
             다시 묻기
-          </button>
+          </KitButton>
         </details>
       )}
     </AssistantMessage>

@@ -11,6 +11,7 @@ import {
 import { SkeletonBar, SkeletonList } from '@renderer/shared/ui/Skeleton';
 import { UsageBar } from './UsageBar';
 import styles from './SessionActivity.module.scss';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 
 /** 계정 한도와 개별 실행 토큰을 혼합하지 않고 미제공·오래된 조회를 드러냅니다. */
 export function AccountUsagePanel(): JSX.Element {
@@ -24,9 +25,15 @@ export function AccountUsagePanel(): JSX.Element {
       className={styles.usagePanel}
       id="account-usage"
       actions={
-        <button type="button" disabled={model.busy} onClick={model.refresh}>
+        <KitButton
+          variant="outline"
+          size="sm"
+          type="button"
+          disabled={model.busy}
+          onClick={model.refresh}
+        >
           {model.busy ? '확인 중…' : '사용량 새로고침'}
-        </button>
+        </KitButton>
       }
     >
       <p className={styles.usageScope}>모든 세션이 공유하는 계정 한도</p>

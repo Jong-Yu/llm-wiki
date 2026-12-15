@@ -13,7 +13,7 @@
   background-color: var(--wiki-color-surface-canvas);
   color: var(--wiki-color-text-primary);
   font: 13px/20px var(--wiki-font-family-ui);
-  :where(button, textarea, a):where(:not([data-slot])) {
+  :where(button, a):where(:not([data-slot])) {
     font: inherit;
     outline-offset: 2px;
   }
@@ -165,33 +165,6 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.button,
-.ghost {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: var(--wiki-component-control-height);
-  box-sizing: border-box;
-  padding: 7px 12px;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-component-control-radius);
-  color: var(--wiki-color-text-primary);
-  background-color: var(--wiki-color-surface-canvas);
-  font-size: 13px;
-  line-height: 20px;
-  white-space: nowrap;
-  text-decoration: none;
-}
-.button:hover:not(:disabled),
-.ghost:hover:not(:disabled) {
-  background-color: var(--wiki-color-surface-hover);
-}
-.ghost {
-  border-color: transparent;
-  background-color: transparent;
-  color: var(--wiki-color-text-secondary);
 }
 .messages {
   box-sizing: border-box;
@@ -419,19 +392,12 @@
 }
 .clarificationInput {
   margin-top: var(--wiki-space-12);
+  // 모양은 전역 입력 칸 기본값(시안 Textarea, min-h-20)을 씁니다.
   > textarea:where(:not([data-slot])) {
     display: block;
-    box-sizing: border-box;
     width: 100%;
     min-height: 80px;
     max-height: min(176px, 28vh);
-    padding: var(--wiki-space-10) var(--wiki-space-12);
-    border: 1px solid var(--wiki-color-border-control);
-    border-radius: var(--wiki-component-control-radius);
-    background-color: var(--wiki-color-surface-panel);
-    color: var(--wiki-color-text-primary);
-    font-size: var(--wiki-font-size-14);
-    line-height: var(--wiki-space-24);
     resize: vertical;
   }
 }
@@ -546,12 +512,6 @@ article.assistant > .answer {
   margin-top: 6px;
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
-}
-.root .primaryAction {
-  background-color: var(--wiki-color-button-primary-background);
-  color: var(--wiki-color-button-primary-foreground);
-  border-color: var(--wiki-color-button-primary-background);
-  text-decoration: none;
 }
 .scopeNote {
   display: flex;
@@ -845,15 +805,6 @@ article.assistant > .answer {
   outline-offset: 2px;
 }
 
-.root .iconButton {
-  width: 32px;
-  min-height: 32px;
-  padding: 5px;
-  flex: none;
-}
-.button {
-  border-color: var(--wiki-color-border-control);
-}
 .historyPanel:focus-visible,
 .evidencePanel:focus-visible,
 .column:focus-visible {

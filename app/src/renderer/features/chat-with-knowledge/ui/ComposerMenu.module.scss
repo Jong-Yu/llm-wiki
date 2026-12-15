@@ -76,34 +76,14 @@
     color: var(--wiki-color-text-secondary);
   }
   textarea:where(:not([data-slot])) {
-    box-sizing: border-box;
     width: 100%;
     resize: vertical;
-    font: inherit;
-    padding: 6px 8px;
   }
 }
 .pasteActions {
   display: flex;
   justify-content: flex-end;
   gap: var(--wiki-space-8);
-  button:where(:not([data-slot])) {
-    padding: 4px 12px;
-    border: 1px solid var(--wiki-color-border-control);
-    border-radius: 8px;
-    background: transparent;
-    color: inherit;
-    cursor: pointer;
-    font: inherit;
-  }
-}
-.primary {
-  background-color: var(--wiki-color-action-primary) !important;
-  border-color: var(--wiki-color-action-primary) !important;
-  color: #fff !important;
-  &:disabled {
-    opacity: 0.5;
-  }
 }
 // ＋ 메뉴의 첫 화면 줄: 왼쪽에 이름, 오른쪽에 현재 값을 보입니다.
 .menuRow {

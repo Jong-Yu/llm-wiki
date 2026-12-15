@@ -4,15 +4,20 @@
   border: 1px solid var(--wiki-color-border-default);
   border-radius: var(--wiki-component-control-radius);
   overflow: hidden;
+  // 시안 Button outline(size sm): 높이 32 · 테두리 input/60 · 13px 500 · shadow-sm
   button:where(:not([data-slot])) {
     font: inherit;
+    font-size: var(--wiki-font-size-13);
+    font-weight: var(--wiki-font-weight-medium, 500);
     color: var(--wiki-color-text-primary);
     background: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-control);
+    border: 1px solid
+      color-mix(in oklab, var(--wiki-color-border-control) 60%, transparent);
     border-radius: var(--wiki-component-control-radius);
-    min-height: var(--wiki-component-control-height);
-    padding: 7px 12px;
-    line-height: var(--wiki-component-control-line-height);
+    box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
+    min-height: 32px;
+    padding: 0 12px;
+    line-height: 20px;
     cursor: pointer;
   }
   button:where(:not([data-slot])):disabled {

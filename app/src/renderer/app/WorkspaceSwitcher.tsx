@@ -7,7 +7,7 @@ import type {
 import { connectionGateway } from '@renderer/platform/connection';
 import { CheckIcon, ChevronsUpDownIcon, FolderOpenIcon } from 'lucide-react';
 import { Icon } from '@renderer/shared/ui/Icon';
-import { toast } from '@renderer/shared/ui/kit';
+import { toast, Button as KitButton } from '@renderer/shared/ui/kit';
 import styles from './WorkspaceSwitcher.module.scss';
 
 type WorkspaceSwitcherProps = {
@@ -201,15 +201,22 @@ export function WorkspaceSwitcher({
         >
           <p>작성 중인 초안은 이 작업 공간으로 옮겨지지 않습니다.</p>
           <div className={styles.confirmActions}>
-            <button type="button" onClick={(): void => setPendingDraft(null)}>
+            <KitButton
+              variant="outline"
+              size="sm"
+              type="button"
+              onClick={(): void => setPendingDraft(null)}
+            >
               취소
-            </button>
-            <button
+            </KitButton>
+            <KitButton
+              variant="default"
+              size="sm"
               type="button"
               onClick={(): void => void choose(pendingDraft)}
             >
               전환
-            </button>
+            </KitButton>
           </div>
         </div>
       )}

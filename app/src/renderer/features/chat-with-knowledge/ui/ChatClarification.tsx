@@ -11,6 +11,7 @@ import type { ChatTurn } from '../model/chatState';
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 
 type ClarificationFormProps = {
   turn: ChatTurn;
@@ -188,13 +189,15 @@ function ClarificationForm({
         )}
       </div>
       <footer className={styles.clarificationFooter}>
-        <button
+        <KitButton
+          variant="default"
+          size="sm"
           type="submit"
-          className={`${styles.button} ${styles.primaryAction}`}
+
           disabled={disabled || !canSend}
         >
           답변 보내기
-        </button>
+        </KitButton>
       </footer>
     </form>
   );
