@@ -136,6 +136,11 @@ type DocumentTabs = {
   ) => ReactNode;
   /** 등록 진행 탭 안에 그릴 화면입니다. */
   renderProgress?: (document: string, sourceId: string | null) => ReactNode;
+  /** 등록 진행 탭 이름 옆의 상태 표시(시안 DH)입니다. */
+  renderProgressBadge?: (
+    document: string,
+    sourceId: string | null,
+  ) => ReactNode;
 };
 
 /** 인증 범위가 확인된 문서의 본문·원본·버전과 관계 상태를 탭 없이 조합합니다. */
@@ -146,6 +151,7 @@ function LoadedDocument({
   refreshError,
   renderSource,
   renderProgress,
+  renderProgressBadge,
 }: LoadedDocumentProps): JSX.Element {
   const model = useDocumentEditing({ current: session.current, onInvalidated });
   const active = useWorkspaceActivity();
@@ -525,6 +531,7 @@ function LoadedDocument({
             )}
             <TabsTrigger value="progress" disabled={editing || !!versionId}>
               등록 진행
+              {renderProgressBadge?.(current.document, sourceRef?.id ?? null)}
             </TabsTrigger>
             <TabsTrigger value="relations" disabled={editing || !!versionId}>
               관계
@@ -862,6 +869,7 @@ export function ManageDocumentContent({
   path,
   renderSource,
   renderProgress,
+  renderProgressBadge,
   renderMissing,
 }: ManageDocumentContentProps): JSX.Element {
   const [parameters] = useSearchParams();
@@ -952,6 +960,7 @@ export function ManageDocumentContent({
       refreshError={model.refreshError}
       renderSource={renderSource}
       renderProgress={renderProgress}
+      renderProgressBadge={renderProgressBadge}
     />
   );
 }

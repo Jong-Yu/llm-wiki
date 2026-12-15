@@ -3,13 +3,22 @@ import type { JSX } from 'react';
 import { FileClockIcon } from 'lucide-react';
 import type { AnalysisJob } from '@contracts/analysis.contract';
 import type { DocumentTask } from '@contracts/documentTasks.contract';
-import { documentTaskApi } from '@renderer/features/browse-document-tasks';
+import {
+  buildDocumentTaskView,
+  documentTaskApi,
+} from '@renderer/features/browse-document-tasks';
+import type { DocumentTaskState } from '@renderer/features/browse-document-tasks';
 import {
   importScopeKey,
   useImportScope,
 } from '@renderer/features/import-document-content';
 import type { ImportScope } from '@renderer/features/import-document-content';
-import { EmptyState, ErrorState, LoadingRows } from '@renderer/shared/ui/kit';
+import {
+  Badge,
+  EmptyState,
+  ErrorState,
+  LoadingRows,
+} from '@renderer/shared/ui/kit';
 import { TaskDetail } from '../documents/DocumentProgressPage';
 import { RemoteDocumentProgress } from '../documents/RemoteDocumentProgress';
 import { documentTaskScope } from '../tasks/documentTaskScope';
@@ -19,8 +28,8 @@ type DocumentRegistrationTabProps = {
   sourceId: string | null;
 };
 type Found =
-  | { kind: 'task'; taskId: string }
-  | { kind: 'job'; jobId: string }
+  | { kind: 'task'; taskId: string; task: DocumentTask }
+  | { kind: 'job'; jobId: string; job: AnalysisJob }
   | { kind: 'none'; complete: boolean };
 
 /** 작업 목록은 쪽마다 20개라 이 정도까지만 찾아봅니다. */
@@ -47,7 +56,7 @@ async function findRegistration(
       .sort((left: DocumentTask, right: DocumentTask): number =>
         right.createdAt.localeCompare(left.createdAt),
       )[0];
-    if (task) return { kind: 'task', taskId: task.taskId };
+    if (task) return { kind: 'task', taskId: task.taskId, task };
   } else complete = false;
   if (sourceId === null) return { kind: 'none', complete };
   let cursor: string | null = null;
@@ -67,7 +76,7 @@ async function findRegistration(
     if (page === MAX_JOB_PAGES - 1) complete = false;
   }
   return newest
-    ? { kind: 'job', jobId: newest.job_id }
+    ? { kind: 'job', jobId: newest.job_id, job: newest }
     : { kind: 'none', complete };
 }
 
@@ -145,6 +154,92 @@ export function DocumentRegistrationTab({
   if (model.state.status !== 'ready') return <LoadingRows rows={3} />;
   return (
     <Registration
+      key={importScopeKey(model.state.scope)}
+      scope={model.state.scope}
+      document={document}
+      sourceId={sourceId}
+    />
+  );
+}
+
+/** 서버 작업 목록 항목만으로 읽는 등록 상태입니다. 상세 영수증까지는 보지 않습니다. */
+function jobState(job: AnalysisJob): DocumentTaskState {
+  if (job.result_summary.status === 'pending_reconcile') return 'unconfirmed';
+  if (job.lease_status === 'active') return 'running';
+  if (job.result_summary.status === 'complete') return 'complete';
+  if (job.state === 'cancelled' || job.reported_status === 'stopped')
+    return 'stopped';
+  if (job.result_summary.status === 'partial') return 'partial';
+  if (
+    job.reported_status === 'failed' ||
+    job.reported_status === 'blocked' ||
+    job.blockers.length > 0 ||
+    job.result_summary.status === 'rejected'
+  )
+    return 'failed';
+  return 'ready';
+}
+const STATE_BADGE: Record<
+  DocumentTaskState,
+  {
+    label: string;
+    variant: 'success' | 'destructive' | 'warning' | 'info' | 'neutral';
+  }
+> = {
+  complete: { label: '완료', variant: 'success' },
+  failed: { label: '실패', variant: 'destructive' },
+  stopped: { label: '멈춤', variant: 'neutral' },
+  partial: { label: '확인 필요', variant: 'warning' },
+  review: { label: '확인 필요', variant: 'warning' },
+  unconfirmed: { label: '확인 필요', variant: 'warning' },
+  running: { label: '진행 중', variant: 'info' },
+  ready: { label: '대기', variant: 'neutral' },
+};
+
+function RegistrationStateBadge({
+  scope,
+  document,
+  sourceId,
+}: DocumentRegistrationTabProps & { scope: ImportScope }): JSX.Element | null {
+  const [state, setState] = useState<DocumentTaskState | null>(null);
+  useEffect((): (() => void) => {
+    let active = true;
+    findRegistration(scope, document, sourceId).then(
+      (found: Found): void => {
+        if (!active) return;
+        setState(
+          found.kind === 'task'
+            ? buildDocumentTaskView(found.task).state
+            : found.kind === 'job'
+              ? jobState(found.job)
+              : null,
+        );
+      },
+      // 탭 표시는 보조 정보라 실패하면 표시만 생략합니다. 탭을 열면 오류를 그대로 보입니다.
+      (): void => undefined,
+    );
+    return (): void => {
+      active = false;
+    };
+  }, [scope, document, sourceId]);
+  if (!state) return null;
+  const badge = STATE_BADGE[state];
+  return (
+    <Badge variant={badge.variant} className="px-1">
+      {badge.label}
+    </Badge>
+  );
+}
+
+/** 문서 상세의 ‘등록 진행’ 탭 이름 옆 상태(시안 DH: 완료 · 실패)입니다. 등록 기록이 없으면 비웁니다. */
+export function DocumentRegistrationBadge({
+  document,
+  sourceId,
+}: DocumentRegistrationTabProps): JSX.Element | null {
+  const model = useImportScope();
+  if (model.state.status !== 'ready') return null;
+  return (
+    <RegistrationStateBadge
       key={importScopeKey(model.state.scope)}
       scope={model.state.scope}
       document={document}

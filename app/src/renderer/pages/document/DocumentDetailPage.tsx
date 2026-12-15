@@ -6,7 +6,10 @@ import {
 } from '@renderer/features/browse-document-library';
 import { ManageDocumentContent } from '@renderer/features/manage-document-content';
 import { sourceAnalysisStarter } from '../documents/sourceAnalysisStarter';
-import { DocumentRegistrationTab } from './DocumentRegistrationTab';
+import {
+  DocumentRegistrationBadge,
+  DocumentRegistrationTab,
+} from './DocumentRegistrationTab';
 import {
   RegistrationReadingDocument,
   registrationReadingReference,
@@ -33,6 +36,13 @@ function renderProgress(document: string, sourceId: string | null): ReactNode {
   return <DocumentRegistrationTab document={document} sourceId={sourceId} />;
 }
 
+function renderProgressBadge(
+  document: string,
+  sourceId: string | null,
+): ReactNode {
+  return <DocumentRegistrationBadge document={document} sourceId={sourceId} />;
+}
+
 function renderMissing(path: string, retry: () => void): ReactNode {
   return <MissingDocument path={path} onRestored={retry} />;
 }
@@ -57,6 +67,7 @@ export function DocumentDetailPage(): JSX.Element {
       path={path}
       renderSource={renderSource}
       renderProgress={renderProgress}
+      renderProgressBadge={renderProgressBadge}
       renderMissing={renderMissing}
     />
   );
