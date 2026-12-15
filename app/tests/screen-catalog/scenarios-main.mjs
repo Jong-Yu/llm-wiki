@@ -677,7 +677,7 @@ export const scenarios = [
 
   { id: 'G-26', group: '설정', screen: '설정', state: '계정 사용량 패널', data: 'altered', route: '/settings?section=ai', settle: 2000,
     rules: { ...AI_VERIFIED, 'ai-sessions:read': USAGE },
-    act: async (page) => { await wait(page, 1500); await page.locator('summary').filter({ hasText: '계정 사용량' }).first().click(); await wait(page, 1000); await page.locator('#account-usage').scrollIntoViewIfNeeded(); } },
+    act: async (page) => { await wait(page, 1500); await page.locator('#account-usage').scrollIntoViewIfNeeded(); } },
 
   // ── 남은 상태(2026-11-27): 로그인 경고·상태줄·목록 갱신·등록 범위·관계 판단 저장·검토함 조회 안내·채팅·산출물·세션·설정 ──
   { id: 'A-12', group: '로그인', screen: '로그인', state: '저장한 로그인에 경고가 있음', data: 'altered', route: '/documents', settle: 1500,

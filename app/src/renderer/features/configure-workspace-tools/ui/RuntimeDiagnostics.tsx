@@ -1,4 +1,4 @@
-import { Check, Minus, RefreshCw, Search } from 'lucide-react';
+import { Check, Minus, Search } from 'lucide-react';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import type { JSX, Ref } from 'react';
 import type {
@@ -109,7 +109,7 @@ export function RuntimeDiagnostics({
         <h3 className="m-0 text-sm font-medium">문서 처리 상태</h3>
         {state.checks.length === 0 && (
           <p className="m-0 text-xs text-muted-foreground">
-            아직 확인하지 않았습니다. 아래 ‘문서 처리 환경 확인’을 누르세요.
+            아직 확인하지 않았습니다. 아래 ‘다시 점검’을 누르세요.
           </p>
         )}
         {state.saved && (
@@ -195,19 +195,6 @@ export function RuntimeDiagnostics({
             }}
           >
             {pending === 'save' ? '저장 중…' : '변경한 위치 저장'}
-          </KitButton>
-          <KitButton
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            onClick={(): void => {
-              void onRequest({ operation: 'diagnose' });
-            }}
-          >
-            <RefreshCw />
-            {pending === 'diagnose'
-              ? '문서 처리 환경 확인 중…'
-              : '문서 처리 환경 확인'}
           </KitButton>
           <KitButton
             variant="ghost"

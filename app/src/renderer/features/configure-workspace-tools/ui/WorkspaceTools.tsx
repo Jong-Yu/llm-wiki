@@ -250,7 +250,6 @@ export function WorkspaceTools({
               ? 'AI 프로그램 · 재시작 필요'
               : 'AI 프로그램'
           }
-          description="질문과 문서 처리에 쓸 AI를 고르고 연결합니다."
           highlighted={focus === 'ai'}
         >
           <PersonalAiSettings
@@ -279,7 +278,6 @@ export function WorkspaceTools({
         <SettingsSection
           id="diagnostics"
           title="진단 · 프로그램 위치"
-          description="문서 처리에 쓰는 프로그램의 위치와 확인 결과입니다."
           highlighted={focus === 'diagnostics'}
         >
           <div ref={setDiagnosticsHost} />

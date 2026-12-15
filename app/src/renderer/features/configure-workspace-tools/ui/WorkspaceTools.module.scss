@@ -651,12 +651,10 @@
   align-items: center;
   justify-content: space-between;
 }
-.aiFold,
 .foldButton {
   min-width: 0;
   border-top: 1px solid var(--wiki-color-border-default);
 }
-.aiFold > summary,
 .foldButton {
   display: flex;
   align-items: baseline;
@@ -668,32 +666,10 @@
   color: var(--wiki-color-text-primary);
   cursor: pointer;
 }
-.aiFold > summary {
-  list-style: none;
-  &::-webkit-details-marker {
-    display: none;
-  }
-}
 .chevron {
   margin-inline-start: auto;
   color: var(--wiki-color-text-secondary);
   font-size: 11.5px;
-}
-.aiFold[open] > summary > .chevron {
-  transform: rotate(90deg);
-}
-.aiFold[data-hide-closed='true']:not([open]) {
-  display: none;
-}
-.foldHint {
-  min-width: 0;
-  margin-inline-start: auto;
-  color: var(--wiki-color-text-secondary);
-  font-size: 11.5px;
-  overflow-wrap: anywhere;
-}
-.foldHint + .chevron {
-  margin-inline-start: 0;
 }
 .foldButton {
   border-inline: 0;
@@ -705,8 +681,7 @@
 
 @media (pointer: coarse) {
   .provider,
-  .foldButton,
-  .aiFold > summary {
+  .foldButton {
     min-height: var(--wiki-component-control-height-touch);
   }
 }

@@ -31,6 +31,8 @@ type AiStatusCardProps = {
   canDiagnose: boolean;
   diagnosing: boolean;
   diagnosticReport?: DiagnosticReport;
+  /** 시안 ST-01: 카드 아래쪽 선 밑에 바로 보이는 계정 한도 막대입니다. */
+  usage?: ReactNode;
 };
 const DOT: Record<AiConnectionLevel, string> = {
   verified: 'bg-success',
@@ -64,6 +66,7 @@ export function AiStatusCard({
   canDiagnose,
   diagnosing,
   diagnosticReport,
+  usage,
 }: AiStatusCardProps): JSX.Element {
   const code = connection?.code;
   const callFailed = code?.startsWith('ai_') === true;
@@ -174,6 +177,7 @@ export function AiStatusCard({
           </div>
           {action}
         </div>
+        {usage && <div className="ml-8 border-t pt-3">{usage}</div>}
         {level === 'verified' && code === 'ai_verification_not_saved' && (
           <p role="status">{connection?.message}</p>
         )}

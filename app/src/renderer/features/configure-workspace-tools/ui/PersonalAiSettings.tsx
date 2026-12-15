@@ -1,7 +1,7 @@
 import { Button } from '@renderer/shared/ui/Button';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ClipboardCopyIcon, SendIcon } from 'lucide-react';
+import { ClipboardCopyIcon, RefreshCw, SendIcon } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
@@ -60,7 +60,6 @@ export function PersonalAiSettings({
   const titleId = useId();
   const advancedId = useId();
   const pathButton = useRef<HTMLButtonElement>(null);
-  const usageFold = useRef<HTMLDetailsElement>(null);
   const selected = state?.settings.provider;
   const level =
     pending === 'connect-cli' ||
@@ -82,10 +81,11 @@ export function PersonalAiSettings({
   );
 
   useEffect((): void => {
-    if (usageLinkKey !== null && showUsage && usageFold.current) {
-      usageFold.current.open = true;
-      usageFold.current.querySelector('summary')?.focus();
-    }
+    // 사용량 링크로 들어오면 카드 안의 한도 막대를 보이게 합니다.
+    if (usageLinkKey !== null && showUsage)
+      document
+        .getElementById('account-usage')
+        ?.scrollIntoView({ block: 'center' });
   }, [usageLinkKey, showUsage]);
 
   /** ‘위치 바꾸기’는 아래 진단 칸으로 옮겨 지금 AI의 위치 선택 단추에 초점을 둡니다. */
@@ -180,6 +180,7 @@ export function PersonalAiSettings({
                 }
                 diagnosing={pending === 'diagnose-claude'}
                 diagnosticReport={state.diagnosticReport}
+                usage={showUsage ? accountUsage : undefined}
               />
             );
           return (
@@ -260,6 +261,18 @@ export function PersonalAiSettings({
                       <SendIcon />
                       오류 보고에 붙여 열기
                     </KitButton>
+                    {/* 시안 ST-01: 진단 칸 맨 아래 한 줄에 복사 · 오류 보고 · 다시 점검을 둡니다. */}
+                    <KitButton
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy || level === 'waiting'}
+                      onClick={(): void => {
+                        void onRequest({ operation: 'diagnose' });
+                      }}
+                    >
+                      <RefreshCw />
+                      {pending === 'diagnose' ? '점검하는 중…' : '다시 점검'}
+                    </KitButton>
                     {copied ? (
                       <span
                         role="status"
@@ -275,22 +288,6 @@ export function PersonalAiSettings({
                 diagnosticsHost,
               )
             : null}
-          {showUsage && (
-            <details ref={usageFold} className={styles.aiFold}>
-              <summary>
-                계정 사용량 (참고)
-                <span className={styles.foldHint}>
-                  {selected === 'claude'
-                    ? 'Claude는 한도 수치를 제공하지 않아요'
-                    : 'Codex 계정 잔여 한도 보기'}
-                </span>
-                <span className={styles.chevron} aria-hidden="true">
-                  ›
-                </span>
-              </summary>
-              {accountUsage}
-            </details>
-          )}
         </>
       )}
     </section>
