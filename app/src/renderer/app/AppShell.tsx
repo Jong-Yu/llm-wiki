@@ -746,7 +746,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 <button
                   type="button"
                   data-slot="update-chip"
-                  className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-input/60 bg-background px-2 text-xs text-primary hover:bg-accent disabled:opacity-60"
+                  className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-input/60 bg-background px-2 text-xs font-medium text-primary shadow-sm hover:bg-accent disabled:opacity-60"
                   disabled={installing}
                   onClick={(): void => {
                     setInstalling(true);

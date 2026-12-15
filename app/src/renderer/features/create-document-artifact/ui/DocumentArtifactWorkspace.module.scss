@@ -90,9 +90,11 @@
   > :first-child {
     margin-top: 0;
   }
+  // 시안 AR-01: 결과물 제목은 24/32 · 600입니다.
   h1 {
     font-size: var(--wiki-font-size-24);
-    line-height: 1.4;
+    font-weight: 600;
+    line-height: 32px;
     margin-bottom: var(--wiki-space-16);
   }
   h2 {

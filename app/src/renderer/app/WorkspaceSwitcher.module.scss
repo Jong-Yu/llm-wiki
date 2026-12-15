@@ -81,6 +81,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+// 시안 CH-30·FR-05: 아직 고르지 않았을 때의 ‘작업 공간 선택’은 흐린 글자입니다.
+.text[data-placeholder] {
+  color: var(--wiki-color-text-secondary);
+}
 .arrow {
   width: 16px;
   height: 16px;

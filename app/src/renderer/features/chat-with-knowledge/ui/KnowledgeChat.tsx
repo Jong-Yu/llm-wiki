@@ -554,7 +554,7 @@ function ConnectedKnowledgeChat({
             </div>
             {savedThreads.length > 0 && (
               <div className="grid gap-1">
-                <h2 className="m-0 text-xs font-medium text-muted-foreground">
+                <h2 className="m-0 text-sm font-medium text-muted-foreground">
                   최근 대화
                 </h2>
                 <ul className="m-0 grid list-none gap-0.5 p-0">

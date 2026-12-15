@@ -161,7 +161,12 @@ export function WorkspaceSwitcher({
         <FolderOpenIcon className={styles.icon} aria-hidden="true" />
         <span className={styles.label}>
           <span className={styles.caption}>작업 공간</span>
-          <span className={styles.text}>{switching ? '전환 중…' : name}</span>
+          <span
+            className={styles.text}
+            data-placeholder={!currentId || undefined}
+          >
+            {switching ? '전환 중…' : name}
+          </span>
         </span>
         <ChevronsUpDownIcon className={styles.arrow} aria-hidden="true" />
         {failed && <span className={styles.failedDot} aria-hidden="true" />}

@@ -797,7 +797,7 @@ function LoadedDocument({
         >
           <div className="flex items-start gap-2">
             <div className="grid flex-1">
-              <h2 className="m-0 text-md font-semibold">문서 정보</h2>
+              <h2 className="m-0 text-lg font-semibold">문서 정보</h2>
               <p className="m-0 text-xs text-muted-foreground">
                 속성 · 원본 · 버전
               </p>

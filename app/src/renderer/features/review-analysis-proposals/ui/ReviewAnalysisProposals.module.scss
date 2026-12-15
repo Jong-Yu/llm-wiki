@@ -77,8 +77,8 @@
   line-height: var(--wiki-component-control-line-height);
   margin: 0 0 var(--wiki-space-12);
 }
-.workspace h3,
-.workspace h4 {
+.workspace h3:where(:not([data-slot])),
+.workspace h4:where(:not([data-slot])) {
   font-size: var(--wiki-font-size-13);
   line-height: var(--wiki-component-control-line-height);
   margin: 0 0 var(--wiki-space-8);
