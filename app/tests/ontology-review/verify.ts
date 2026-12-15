@@ -538,9 +538,9 @@ async function verify(): Promise<void> {
     "[...document.querySelectorAll('[data-pane=details] input[role=combobox]')].filter(e=>!e.closest('[hidden]')).map(e=>e.value).join('|')==='일정 조회 서비스|재고 서비스'",
   );
   await field('select[name=predicate]', 'depends_on');
-  await field('textarea[name=reason]', '빠진 관계를 전문가 의견으로 추가');
+  await writeReason('빠진 관계를 전문가 의견으로 추가');
   loseNext = true;
-  await click('저장');
+  await click('관계 저장');
   await until(
     "[...document.querySelectorAll('[data-pane=details] [role=alert]')].find(e=>!e.closest('[hidden]'))?.innerText.includes('저장')",
   );
@@ -607,7 +607,7 @@ async function verify(): Promise<void> {
   });
   await inspectContrast('flow-ontology-policy-dark');
   await capture('relation-policy-dark');
-  await click('저장');
+  await click('관계 저장');
   await until(
     "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
   );
@@ -931,6 +931,16 @@ async function fillRelation(
   await pickConcept('주체', subject);
   await field('select[name=predicate]', predicate);
   await pickConcept('대상', object);
+  await writeReason(reason);
+}
+/** 두 개념이 나온 원문 문장이 있으면 고르기 목록이 먼저 보이므로 ‘직접 쓰기’로 근거 칸을 엽니다. */
+async function writeReason(reason: string): Promise<void> {
+  await js(
+    "[...document.querySelectorAll('[data-pane=details] button')].find(e=>!e.closest('[hidden]') && e.textContent.trim()==='직접 쓰기')?.click()",
+  );
+  await until(
+    "!![...document.querySelectorAll('[data-pane=details] textarea[name=reason]')].find(e=>!e.closest('[hidden]'))",
+  );
   await field('textarea[name=reason]', reason);
 }
 
