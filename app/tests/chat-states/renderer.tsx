@@ -22,7 +22,9 @@ import {
   NO_EVIDENCE_MARKER,
   splitQuestion,
 } from '@renderer/features/chat-with-knowledge/model/externalMaterial';
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import '@renderer/shared/theme/tokens.css';
+import '@renderer/shared/theme/ui.css';
 import '@renderer/shared/theme/controls.scss';
 
 /** AI 채팅의 상태별 화면을 모의 자료로 띄웁니다. 주소의 ?state= 값으로 상태를 고릅니다. */

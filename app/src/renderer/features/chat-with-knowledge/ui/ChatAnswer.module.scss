@@ -123,6 +123,8 @@
 // 본문 인용 번호: 누르면 그 문장의 근거 구절을 패널에서 칠합니다.
 .citationUse {
   // 시안 CH-12 Inline Citation: 문장 끝의 작은 문서 칩.
+  // 전역 단추 최소 높이(36)를 받지 않고 글줄 안의 20px 칩으로 둡니다.
+  min-height: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -154,4 +156,10 @@
     outline: 2px solid var(--wiki-color-ui-ring);
     outline-offset: 1px;
   }
+}
+
+// 시안 H-1: 구절을 확인하지 못한 문장 끝 꼬리표는 경고 색의 작은 글자입니다.
+.unverified {
+  color: var(--wiki-color-status-warning);
+  font-size: var(--wiki-font-size-13);
 }

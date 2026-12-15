@@ -60,7 +60,16 @@ function QuoteText({
 }
 /** 구절 대조에 실패했거나 구절이 없을 때만 알립니다. 찾은 구절은 칠하기만 합니다. */
 function ExcerptNotice({ use }: { use: CitationUse }): JSX.Element | null {
-  if (use.match === 'verified' || use.match === 'no_quote') return null;
+  if (use.match === 'no_quote') return null;
+  // 시안 H-1: 찾은 구절은 칠했다고 짧게 알려 줍니다.
+  if (use.match === 'verified')
+    return (
+      <StatusNotice
+        variant="box"
+        tone="success"
+        title="이 문장을 뒷받침하는 구절을 칠했어요."
+      />
+    );
   return (
     <StatusNotice
       variant="box"
@@ -71,9 +80,14 @@ function ExcerptNotice({ use }: { use: CitationUse }): JSX.Element | null {
           : 'AI가 이 문장의 근거 구절을 적지 않았어요'
       }
     >
-      {use.match === 'not_found' && use.excerpt
-        ? `AI가 적은 구절: “${use.excerpt}”`
-        : '이 문장이 아래 근거와 맞는지 직접 확인해 주세요.'}
+      {use.match === 'not_found' && use.excerpt ? (
+        <>
+          <p className="m-0">AI가 적은 구절: “{use.excerpt}”</p>
+          <p className="m-0">아래 원문과 직접 비교해 보세요.</p>
+        </>
+      ) : (
+        '이 문장이 아래 근거와 맞는지 직접 확인해 주세요.'
+      )}
     </StatusNotice>
   );
 }

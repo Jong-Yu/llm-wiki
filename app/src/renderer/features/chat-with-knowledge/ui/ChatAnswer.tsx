@@ -21,8 +21,22 @@ type ChatAnswerProps = {
   /** 누를 수 없는 `[n]` 표시(n ≤ 이 수)는 본문에서 숨깁니다. 근거는 아래 근거 목록에 모입니다. */
   hideCitationNumbers?: number;
 };
+/** 서버가 구절을 확인하지 못한 문장 끝에 붙이는 꼬리표(question_quote_check.py UNVERIFIED_NOTE)입니다. */
+const UNVERIFIED_NOTE = '(근거 구절 확인 안 됨)';
+const UNVERIFIED_HREF = '#chat-unverified';
+/** 꼬리표는 문구를 바꾸지 않고 경고 글자로만 구분합니다(시안 H-1). */
+function markUnverified(source: string): string {
+  return source
+    .split(UNVERIFIED_NOTE)
+    .join(`[${UNVERIFIED_NOTE}](${UNVERIFIED_HREF})`);
+}
 /** 답변에 들어 있는 외부 링크를 실행하거나 미디어를 자동 전송하지 않습니다. */
-function AnswerLink({ children }: ComponentPropsWithoutRef<'a'>): JSX.Element {
+function AnswerLink({
+  children,
+  href,
+}: ComponentPropsWithoutRef<'a'>): JSX.Element {
+  if (href === UNVERIFIED_HREF)
+    return <span className={styles.unverified}>{children}</span>;
   return <span>{children}</span>;
 }
 /** 이미지 주소는 네트워크 요청 없이 대체 설명으로 보여 줍니다. */
@@ -96,21 +110,23 @@ export function ChatAnswer({
   const clickable = !!onCitation && citationUses.length > 0;
   const source = useMemo(
     (): string =>
-      clickable
-        ? linkCitationUses(content, citationUses)
-        : hideCitationNumbers > 0
-          ? content.replace(
-              /(?:[ \t]*\[(\d{1,3})\])+/g,
-              (run: string): string =>
-                [...run.matchAll(/\[(\d{1,3})\]/g)].every(
-                  (match: RegExpMatchArray): boolean =>
-                    Number(match[1]) >= 1 &&
-                    Number(match[1]) <= hideCitationNumbers,
-                )
-                  ? ''
-                  : run,
-            )
-          : content,
+      markUnverified(
+        clickable
+          ? linkCitationUses(content, citationUses)
+          : hideCitationNumbers > 0
+            ? content.replace(
+                /(?:[ \t]*\[(\d{1,3})\])+/g,
+                (run: string): string =>
+                  [...run.matchAll(/\[(\d{1,3})\]/g)].every(
+                    (match: RegExpMatchArray): boolean =>
+                      Number(match[1]) >= 1 &&
+                      Number(match[1]) <= hideCitationNumbers,
+                  )
+                    ? ''
+                    : run,
+              )
+            : content,
+      ),
     [clickable, content, citationUses, hideCitationNumbers],
   );
   const citation = useMemo(
