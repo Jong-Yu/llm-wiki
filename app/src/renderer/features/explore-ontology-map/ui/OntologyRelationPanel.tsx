@@ -144,13 +144,15 @@ export function OntologyRelationPanel({
       <div className={panelStyles.document}>
         <strong>{documentLabel}</strong>
         {onChooseDocument && (
-          <button
+          <KitButton
+            variant="outline"
+            size="sm"
             type="button"
             onClick={onChooseDocument}
             disabled={model.state.phase === 'saving'}
           >
             대상 문서 변경
-          </button>
+          </KitButton>
         )}
       </div>
       <p className={styles.taskHint}>
@@ -160,14 +162,16 @@ export function OntologyRelationPanel({
         <div role="alert" className={styles.error}>
           <p>{model.state.error.message}</p>
           {model.requestId && model.state.error.code === 'outcome_unknown' && (
-            <button
+            <KitButton
+              variant="outline"
+              size="sm"
               type="button"
               onClick={(): void => {
                 if (model.requestId) void model.reconcile(model.requestId);
               }}
             >
               추가 요청 저장 여부 확인
-            </button>
+            </KitButton>
           )}
         </div>
       )}

@@ -217,13 +217,15 @@ export function OntologyReviewPage({
         ]}
       />
       <div className={styles.actions}>
-        <button
+        <Button
+          variant="outline"
+          size="sm"
           type="button"
           disabled={model.state.phase === 'saving'}
           onClick={onDiscard}
         >
           {model.state.phase === 'saved' ? '검토 완료' : '검토 초안 버리기'}
-        </button>
+        </Button>
       </div>
     </WorkspacePage>
   );

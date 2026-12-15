@@ -1,3 +1,4 @@
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import {
   formatTimestamp,
   formatTimestampWithZone,
@@ -228,7 +229,9 @@ export function OntologyCleanupPage({
             ))}
           </ul>
           {model.preview.next_cursor && (
-            <button
+            <KitButton
+              variant="outline"
+              size="sm"
               type="button"
               disabled={blocked}
               onClick={(): void => {
@@ -236,7 +239,7 @@ export function OntologyCleanupPage({
               }}
             >
               다음 정리 대상 읽기
-            </button>
+            </KitButton>
           )}
         </>
       )}
@@ -318,7 +321,9 @@ export function OntologyCleanupPage({
             })}
           </ul>
           {model.history.next_cursor && (
-            <button
+            <KitButton
+              variant="outline"
+              size="sm"
               type="button"
               disabled={model.busy}
               onClick={(): void => {
@@ -326,7 +331,7 @@ export function OntologyCleanupPage({
               }}
             >
               이전 정리 이력 읽기
-            </button>
+            </KitButton>
           )}
         </>
       )}
@@ -359,7 +364,9 @@ export function OntologyCleanupPage({
               ))}
             </select>
           </label>
-          <button
+          <KitButton
+            variant="outline"
+            size="sm"
             type="button"
             disabled={!!model.pending || !model.document}
             aria-disabled={model.busy || undefined}
@@ -380,7 +387,7 @@ export function OntologyCleanupPage({
               : model.phase === 'history'
                 ? '읽는 중…'
                 : '이력 새로고침'}
-          </button>
+          </KitButton>
         </div>
         {incomplete && (
           <p className={styles.muted}>
@@ -422,7 +429,9 @@ export function OntologyCleanupPage({
                 ? '적용 중입니다. 다른 화면으로 이동해도 저장이 취소되지는 않습니다.'
                 : '결과를 확인할 때까지 재적용하지 않습니다.'}
             </p>
-            <button
+            <KitButton
+              variant="outline"
+              size="sm"
               type="button"
               disabled={model.busy}
               onClick={(): void => {
@@ -430,7 +439,7 @@ export function OntologyCleanupPage({
               }}
             >
               저장 결과 확인
-            </button>
+            </KitButton>
           </div>
         )}
         {model.receipt && (
@@ -515,7 +524,9 @@ export function OntologyCleanupPage({
                   : '선택한 정리의 항목을 되돌립니다.'}{' '}
                 원문·인용·판단 이력은 유지됩니다.
               </p>
-              <button
+              <KitButton
+                variant="default"
+                size="sm"
                 type="submit"
                 disabled={
                   blocked ||
@@ -527,7 +538,7 @@ export function OntologyCleanupPage({
                 {tab === 'preview'
                   ? `선택 ${model.selected.length}개 정리 적용`
                   : `선택한 정리 ${undoEvent?.items.length || 0}개 되돌리기`}
-              </button>
+              </KitButton>
             </form>
           )}
         <Link

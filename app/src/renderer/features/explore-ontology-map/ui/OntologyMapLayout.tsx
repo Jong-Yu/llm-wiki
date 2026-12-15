@@ -1,4 +1,5 @@
 import type { JSX, ReactNode } from 'react';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { Icon } from '@renderer/shared/ui/Icon';
 import styles from './OntologyMapLayout.module.scss';
 
@@ -86,14 +87,16 @@ export function OntologyMapLayout({
           ) : (
             <h2>{detailsLabel}</h2>
           )}
-          <button
+          <KitButton
+            variant="ghost"
+            size="icon-sm"
             type="button"
             onClick={onCloseDetails}
             aria-label={closeLabel}
             title={closeLabel}
           >
             <Icon name="x" />
-          </button>
+          </KitButton>
         </header>
         <div className={styles.detailsBody}>{details}</div>
       </section>

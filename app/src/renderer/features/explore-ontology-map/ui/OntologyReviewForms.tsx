@@ -1,4 +1,5 @@
 import { useId, useState } from 'react';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import type { JSX, SubmitEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -154,13 +155,13 @@ function AssertionForm({
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <button type="submit">
+        <KitButton variant="default" size="sm" type="submit">
           {mode === 'policy'
             ? '업무 판단 기록'
             : candidate && (action === 'edit' || action === 'accept')
               ? '근거 확인 후 후보 수용 기록'
               : '검토 결과 기록'}
-        </button>
+        </KitButton>
       </fieldset>
     </form>
   );

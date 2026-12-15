@@ -210,7 +210,11 @@
 }
 .cell[data-changed='true'][data-side='before'] code {
   text-decoration: line-through;
-  text-decoration-color: color-mix(in srgb, var(--wiki-color-status-danger) 40%, transparent);
+  text-decoration-color: color-mix(
+    in srgb,
+    var(--wiki-color-status-danger) 40%,
+    transparent
+  );
 }
 .cell[data-changed='true'][data-side='before'] .sign {
   color: var(--wiki-color-status-danger);

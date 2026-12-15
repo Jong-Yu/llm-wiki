@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import type { JSX, SubmitEvent } from 'react';
 import { useForm } from 'react-hook-form';
@@ -225,9 +226,14 @@ export function OntologyReviewHistory({
         );
       })}
       {events.length > limit && (
-        <button type="button" onClick={(): void => setLimit(limit + 20)}>
+        <KitButton
+          variant="outline"
+          size="sm"
+          type="button"
+          onClick={(): void => setLimit(limit + 20)}
+        >
           기록 더 보기 ({limit}/{events.length})
-        </button>
+        </KitButton>
       )}
       {selected && (
         <WorkspaceSection title="선택 기록" headingLevel={4}>
@@ -345,9 +351,14 @@ export function OntologyReviewHistory({
               {form.formState.errors.reason && (
                 <p role="alert">{form.formState.errors.reason.message}</p>
               )}
-              <button type="submit" disabled={!canUndo}>
+              <KitButton
+                variant="default"
+                size="sm"
+                type="submit"
+                disabled={!canUndo}
+              >
                 선택 판단 되돌림 기록
-              </button>
+              </KitButton>
               {!canUndo && (
                 <p className={styles.muted}>
                   현재 근거·조회 기준의 마지막 이벤트와 해당 권한을 확인한 경우

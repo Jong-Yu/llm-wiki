@@ -14,15 +14,8 @@
 }
 .root select:where(:not([data-slot])),
 .root textarea:where(:not([data-slot])) {
+  // 모양은 전역 입력 칸 기본값(시안 Input)을 씁니다.
   width: 100%;
-  box-sizing: border-box;
-  padding: 7px 12px;
-  background-color: var(--wiki-color-surface-canvas);
-  color: var(--wiki-color-text-primary);
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-component-control-radius);
-  font: inherit;
-  line-height: 20px;
 }
 .scope,
 .form label {
@@ -223,9 +216,4 @@
   color: var(--wiki-color-text-secondary);
   font-size: 12px;
   line-height: 20px;
-}
-
-.root select:where(:not([data-slot])) {
-  min-height: var(--wiki-component-control-height);
-  padding-right: 36px;
 }

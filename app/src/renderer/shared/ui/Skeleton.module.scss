@@ -7,9 +7,10 @@
   display: block;
   flex-shrink: 0;
   max-width: 100%;
-  border-radius: var(--wiki-radius-4);
-  background: var(--wiki-color-surface-hover);
-  animation: pulse 1.4s ease-in-out infinite;
+  // 시안 Skeleton: rounded-md · bg-muted · animate-pulse
+  border-radius: var(--wiki-radius-6);
+  background: var(--wiki-color-ui-muted);
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
   &[data-shape='icon'] {
     width: var(--wiki-space-16);
     height: var(--wiki-space-16);
@@ -49,7 +50,7 @@
 }
 @keyframes pulse {
   50% {
-    opacity: 0.45;
+    opacity: 0.5;
   }
 }
 @media (prefers-reduced-motion: reduce) {

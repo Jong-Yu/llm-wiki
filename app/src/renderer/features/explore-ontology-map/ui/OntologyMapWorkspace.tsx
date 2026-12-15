@@ -550,9 +550,14 @@ export function OntologyMapWorkspace(): JSX.Element {
         {basisError && (
           <div className={styles.error} role="alert">
             <p>{basisError.message}</p>
-            <button type="button" onClick={closeTask}>
+            <KitButton
+              variant="outline"
+              size="sm"
+              type="button"
+              onClick={closeTask}
+            >
               대상으로 돌아가기
-            </button>
+            </KitButton>
           </div>
         )}
         {targetUnreadable && (
@@ -603,9 +608,11 @@ export function OntologyMapWorkspace(): JSX.Element {
   const workspaceHeader = (
     <div className={styles.header}>
       <div>
-        <button
+        <KitButton
+          variant="ghost"
+          size="icon-sm"
           type="button"
-          className={`${styles.indexToggle} ${styles.iconButton}`}
+          className={styles.indexToggle}
           aria-expanded={indexOpen}
           disabled={!focus}
           aria-label={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
@@ -613,7 +620,7 @@ export function OntologyMapWorkspace(): JSX.Element {
           onClick={(): void => setIndexOpen(!indexOpen)}
         >
           <Icon name="panel-left" />
-        </button>
+        </KitButton>
         {scopeDocument && (
           <span className={styles.scopeChip}>
             <Icon name="file-text" size={14} />
@@ -735,9 +742,14 @@ export function OntologyMapWorkspace(): JSX.Element {
                 <Link to="/documents">문서에서 추출 확인</Link>
                 <Link to="/register">문서 추가</Link>
                 {model.snapshot?.nextCursor && (
-                  <button type="button" onClick={model.loadMore}>
+                  <KitButton
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    onClick={model.loadMore}
+                  >
                     다음 문서 범위 읽기
-                  </button>
+                  </KitButton>
                 )}
               </div>
             }
@@ -857,9 +869,14 @@ export function OntologyMapWorkspace(): JSX.Element {
                   {concepts.length === 0 && (
                     <p className={styles.noMatch}>
                       일치하는 개념이 없습니다.
-                      <button type="button" onClick={(): void => setQuery('')}>
+                      <KitButton
+                        variant="link"
+                        size="sm"
+                        type="button"
+                        onClick={(): void => setQuery('')}
+                      >
                         검색어 지우기
-                      </button>
+                      </KitButton>
                     </p>
                   )}
                 </div>
@@ -867,13 +884,15 @@ export function OntologyMapWorkspace(): JSX.Element {
                   {graph.concepts.length}개 개념 ·{' '}
                   {model.snapshot?.documents.length}개 문서
                   {model.snapshot?.nextCursor && (
-                    <button
+                    <KitButton
+                      variant="outline"
+                      size="sm"
                       type="button"
                       disabled={model.loading}
                       onClick={model.loadMore}
                     >
                       다음 문서 범위 읽기
-                    </button>
+                    </KitButton>
                   )}
                 </footer>
               </aside>
@@ -912,7 +931,9 @@ export function OntologyMapWorkspace(): JSX.Element {
                         {!candidate &&
                           !policy &&
                           !selectedAssertion.claim?.authored_event_id && (
-                            <button
+                            <KitButton
+                              variant="outline"
+                              size="sm"
                               type="button"
                               disabled={
                                 loadingBasis ||
@@ -925,18 +946,20 @@ export function OntologyMapWorkspace(): JSX.Element {
                               }}
                             >
                               원문 근거 정정
-                            </button>
+                            </KitButton>
                           )}
-                        <button
+                        <KitButton
+                          variant="default"
+                          size="sm"
                           type="button"
-                          className={styles.primaryAction}
+
                           disabled={loadingBasis || !selectedAssertion.claim}
                           onClick={(): void => {
                             beginReview(selectedAssertion);
                           }}
                         >
                           검토·전문가 판단
-                        </button>
+                        </KitButton>
                       </div>
                       <Tabs
                         label="선택 관계 내용"
@@ -1153,9 +1176,14 @@ export function OntologyMapWorkspace(): JSX.Element {
             선택한 개념·관계를 현재 조회에서 찾을 수 없습니다. 이전 버전 또는
             접근 상태를 확인해 주세요.
           </p>
-          <button type="button" onClick={closeDetails}>
+          <KitButton
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={closeDetails}
+          >
             지도와 목록으로 돌아가기
-          </button>
+          </KitButton>
         </div>
       )}
       {pageTaskOpen && model.error && (
@@ -1171,9 +1199,14 @@ export function OntologyMapWorkspace(): JSX.Element {
       {pageTaskOpen && basisError && (
         <div className={styles.error} role="alert">
           <p>{basisError.message}</p>
-          <button type="button" onClick={closeTask}>
+          <KitButton
+            variant="outline"
+            size="sm"
+            type="button"
+            onClick={closeTask}
+          >
             대상으로 돌아가기
-          </button>
+          </KitButton>
         </div>
       )}
       {taskKind !== 'relation-new' && targetUnreadable && targetDocument && (
@@ -1261,13 +1294,15 @@ export function OntologyMapWorkspace(): JSX.Element {
         )}
 
         {model.snapshot?.nextCursor && (
-          <button
+          <KitButton
+            variant="outline"
+            size="sm"
             type="button"
             disabled={model.loading}
             onClick={model.loadMore}
           >
             다음 문서 범위 읽기
-          </button>
+          </KitButton>
         )}
       </WorkspacePage>
       {drafts.map((draft: OntologyDraft): JSX.Element | null => {
@@ -1320,7 +1355,9 @@ export function OntologyMapWorkspace(): JSX.Element {
         <details className={styles.draftNotice}>
           <summary>보관한 작성·검토 {drafts.length}개</summary>
           {drafts.map((draft: OntologyDraft): JSX.Element => (
-            <button
+            <KitButton
+              variant="outline"
+              size="sm"
               key={draft.key}
               type="button"
               onClick={(): void =>
@@ -1343,7 +1380,7 @@ export function OntologyMapWorkspace(): JSX.Element {
                   ? '원문 정정'
                   : '검토'}{' '}
               · {draft.basis.assertion.label}
-            </button>
+            </KitButton>
           ))}
         </details>
       )}

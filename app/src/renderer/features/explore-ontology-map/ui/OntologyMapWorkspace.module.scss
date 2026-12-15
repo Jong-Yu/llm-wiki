@@ -8,7 +8,7 @@
   // 안쪽 패널 사이 간격은 공통 틀 배경이 보이도록 투명하게 둡니다.
   background-color: transparent;
   font: 13px/20px var(--wiki-font-family-ui);
-  :where(&) :where(button, input, select, textarea):where(:not([data-slot])) {
+  :where(&) :where(button):where(:not([data-slot])) {
     font-family: inherit;
     font-size: inherit;
     line-height: var(--wiki-component-control-line-height);
@@ -93,10 +93,6 @@
     justify-content: center;
   }
 }
-.iconButton {
-  width: 32px;
-  padding-inline: 0;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -121,14 +117,9 @@
     font-size: 12px;
     margin-bottom: 6px;
   }
+  // 모양은 전역 입력 칸 기본값(시안 Input)을 씁니다.
   input:where(:not([data-slot])) {
     width: 100%;
-    box-sizing: border-box;
-    background-color: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-default);
-    padding: 7px 12px;
-    border-radius: var(--wiki-component-control-radius);
-    font-size: 12px;
   }
 }
 .conceptScroll {
@@ -344,10 +335,7 @@
     line-height: 20px;
     font-weight: 600;
   }
-  button:where(:not([data-slot])),
-  input:where(:not([data-slot])),
-  select:where(:not([data-slot])),
-  textarea:where(:not([data-slot])) {
+  button:where(:not([data-slot])) {
     font-family: inherit;
     font-size: inherit;
     color: inherit;
@@ -443,11 +431,6 @@
   select:where(:not([data-slot])),
   textarea:where(:not([data-slot])) {
     width: 100%;
-    box-sizing: border-box;
-    background-color: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-default);
-    border-radius: var(--wiki-component-control-radius);
-    padding: 7px 12px;
   }
   textarea:where(:not([data-slot])) {
     resize: vertical;
@@ -592,23 +575,10 @@
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
 }
-.search input:where(:not([data-slot])),
-.form input:where(:not([data-slot])):not([type='checkbox']),
-.form select:where(:not([data-slot])) {
-  min-height: var(--wiki-component-control-height);
-  line-height: var(--wiki-component-control-line-height);
-}
-.form select:where(:not([data-slot])) {
-  padding-right: 36px;
-}
-
+// 입력·선택 칸은 전역 기본값(시안 Input)을 그대로 씁니다.
 .actions button:not([data-slot]),
 .inspector button:not([role='tab']):not([data-slot]),
-.form button:not([data-slot]),
-.search input:where(:not([data-slot])),
-.form input:where(:not([data-slot])):not([type='checkbox']),
-.form select:where(:not([data-slot])),
-.form textarea:where(:not([data-slot])) {
+.form button:not([data-slot]) {
   border-color: var(--wiki-color-border-control);
 }
 .inspectorActions {
@@ -616,14 +586,6 @@
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 16px;
-}
-.inspector button.primaryAction {
-  background-color: var(--wiki-color-button-primary-background);
-  border-color: var(--wiki-color-button-primary-background);
-  color: var(--wiki-color-button-primary-foreground);
-  &:hover:not(:disabled) {
-    background-color: var(--wiki-color-button-primary-hover-background);
-  }
 }
 .taskComparison {
   display: grid;
@@ -824,10 +786,7 @@
   padding-left: 12px;
   border-left: 2px solid var(--wiki-color-border-default);
 }
-.actions .iconButton {
-  width: 36px;
-  padding-inline: 0;
-}
+
 @container workspace (width < 900px) {
   .mapWorkspace > .header,
   .root > [data-workspace-page] {
