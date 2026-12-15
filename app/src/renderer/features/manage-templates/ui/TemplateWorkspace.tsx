@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { MessageSquare, Pencil, Star } from 'lucide-react';
+import { MessageSquare, Pencil, Star, Wand2 } from 'lucide-react';
 import type {
   TemplateDetail,
   TemplateSession,
@@ -371,7 +371,7 @@ function TemplateReader({
         {summary && !template.archived && (
           <button
             type="button"
-            className={styles.starButton}
+            className={`${styles.starButton} ${styles.starPlain}`}
             aria-pressed={summary.starred}
             aria-label={summary.starred ? '별표 빼기' : '별표'}
             disabled={star.pending.has(template.id)}
@@ -530,10 +530,24 @@ function TemplateReader({
               ) &&
                 canWrite &&
                 !template.archived && (
-                  <p className={styles.blankHint}>
-                    편집에서 지침에 빈칸 이름과 채우는 법을 적으면 AI가 그
-                    기준으로 채웁니다.
-                  </p>
+                  // 시안 TP-07: 안내 문장 대신 바로 편집으로 가는 단추입니다.
+                  <KitButton
+                    variant="outline"
+                    size="sm"
+                    className="w-fit"
+                    disabled={busy}
+                    onClick={onEdit}
+                  >
+                    <Wand2 aria-hidden="true" />
+                    {((): string => {
+                      const missing = blanks.filter(
+                        (blank: TemplateBlank): boolean => !blank.explained,
+                      );
+                      return missing.length === 1
+                        ? `지침에 ‘[${missing[0]?.name}]’ 채우는 법 넣기`
+                        : `지침에 빈칸 ${missing.length}개 채우는 법 넣기`;
+                    })()}
+                  </KitButton>
                 )}
             </section>
           )}

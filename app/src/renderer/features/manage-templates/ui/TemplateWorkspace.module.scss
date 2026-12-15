@@ -310,11 +310,18 @@
     color: var(--wiki-color-text-secondary);
     font-size: 12px;
   }
-}
-.blankHint {
-  margin: 0;
-  color: var(--wiki-color-text-secondary);
-  font-size: 12px;
+  // 시안 TP-07 자리표시 칩: 주 색 옅은 바탕의 굵은 글자입니다.
+  li code {
+    padding: 0 4px;
+    border-radius: 4px;
+    background-color: color-mix(
+      in srgb,
+      var(--wiki-color-ui-primary) 15%,
+      transparent
+    );
+    color: var(--wiki-color-ui-primary);
+    font-weight: 500;
+  }
 }
 // 갤러리 카드: 카드 전체가 여는 단추이고 별표 단추는 그 위에 따로 놓습니다.
 .cardOpen,
@@ -335,6 +342,10 @@
   &:disabled {
     cursor: progress;
   }
+}
+// 상세 머리의 별표는 그림 위가 아니라 배경 없이 둡니다(시안 TP-06).
+.starButton.starPlain {
+  background: transparent;
 }
 .exampleInput {
   box-sizing: border-box;
