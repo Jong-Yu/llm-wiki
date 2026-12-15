@@ -1002,8 +1002,8 @@ function OntologyGraphViewport({
             </span>
             <ToggleGroup
               type="single"
-              variant="outline"
-              size="sm"
+              variant="segmented"
+              className="[&>*]:text-xs"
               aria-label="관계 방향"
               value={direction}
               onValueChange={(value: string): void => {

@@ -608,7 +608,8 @@ export function OntologyExplorer({
       <HeaderActions>
         <ToggleGroup
           type="single"
-          variant="outline"
+          variant="segmented"
+          className="text-sm"
           aria-label="보기 바꾸기"
           value={view}
           onValueChange={(value: string): void => {

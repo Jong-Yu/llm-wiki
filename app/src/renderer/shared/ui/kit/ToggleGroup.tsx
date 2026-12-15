@@ -30,6 +30,7 @@ export function ToggleGroup({
       data-slot="toggle-group"
       className={cn(
         'inline-flex items-center gap-1',
+        variant === 'segmented' && 'gap-0 rounded-md border p-0.5',
         variant === 'outline' &&
           'gap-0 rounded-md shadow-sm [&>*]:rounded-none [&>*]:shadow-none [&>*:first-child]:rounded-l-md [&>*:last-child]:rounded-r-md [&>*:not(:first-child)]:-ml-px',
         className,

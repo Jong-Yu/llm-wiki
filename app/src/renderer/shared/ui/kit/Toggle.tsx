@@ -13,6 +13,9 @@ export const toggleVariants = cva(
         default: 'bg-transparent text-muted-foreground',
         outline:
           'border border-input/60 bg-background text-foreground shadow-sm data-[state=on]:border-primary/40',
+        // 시안 보기 전환(지도 · 구조, 관계 방향): 테두리 상자 안 회색 눌림입니다.
+        segmented:
+          'h-auto rounded-sm px-2 py-1 font-normal text-foreground data-[state=on]:bg-accent data-[state=on]:font-medium data-[state=on]:text-foreground',
       },
       size: {
         default: 'h-9 px-3',
