@@ -47,7 +47,8 @@
     padding: 6px 12px;
     font-family: var(--wiki-font-family-ui);
     font-size: var(--wiki-font-size-14);
-    line-height: 22px;
+    // 14px에서 22px(시안 Input). 글자를 키우면 줄 높이도 함께 커집니다.
+    line-height: calc(22 / 14);
   }
   :where(textarea:not([data-slot])) {
     padding-block: 8px;
@@ -98,7 +99,8 @@
   color: var(--wiki-color-text-primary);
   font-family: inherit;
   font-size: var(--wiki-font-size-14);
-  line-height: 22px;
+  // 14px에서 22px(시안 Input). 글자를 키우면 줄 높이도 함께 커집니다.
+  line-height: calc(22 / 14);
 }
 :root .wiki-theme select:where(:not([data-slot])):not([multiple]):not([size]) {
   appearance: none;

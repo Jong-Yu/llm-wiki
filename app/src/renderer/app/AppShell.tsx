@@ -234,6 +234,30 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const todoCount = useTodoCount();
   const todoBadge = todoCount !== null && todoCount > 99 ? '99+' : todoCount;
   const content = useRef<HTMLDivElement>(null);
+  // 본문에 보이는 큰 제목(h1)이 있으면 그것이 화면 제목이고, 위쪽 위치 글자는 일반 글자입니다.
+  // 큰 제목이 없는 화면(채팅·온톨로지 지도 등)만 위쪽 글자가 화면 제목을 맡습니다(시안 TP-06·AR-01).
+  const [bodyTitled, setBodyTitled] = useState<boolean>(false);
+  useEffect((): (() => void) | undefined => {
+    const root = content.current;
+    if (!root) return undefined;
+    const check = (): void => {
+      setBodyTitled(
+        [...root.querySelectorAll('h1')].some(
+          (heading: HTMLHeadingElement): boolean =>
+            !heading.closest('[hidden]'),
+        ),
+      );
+    };
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden'],
+    });
+    return (): void => observer.disconnect();
+  }, []);
   // 화면이 Header 오른쪽에 놓는 버튼의 자리와, 좁은 폭에서 그 버튼을 접는 메뉴 상태입니다.
   // 첫 그림부터 쓸 수 있도록 자리 요소를 미리 만들고, Header가 그려질 때 붙입니다.
   const [actionsNode] = useState<HTMLDivElement>((): HTMLDivElement =>
@@ -650,6 +674,13 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                               <Link to={crumb.to} onClick={openDestination}>
                                 {crumb.label}
                               </Link>
+                            ) : last && bodyTitled ? (
+                              <span
+                                className={styles.crumbCurrent}
+                                aria-current="page"
+                              >
+                                {crumb.label}
+                              </span>
                             ) : last ? (
                               <h1
                                 className={styles.crumbCurrent}

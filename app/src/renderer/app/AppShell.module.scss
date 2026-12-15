@@ -306,7 +306,7 @@
   display: inline-flex;
   color: var(--wiki-color-text-secondary);
 }
-.breadcrumb li > span:not(.crumbSeparator) {
+.breadcrumb li > span:not(.crumbSeparator, .crumbCurrent) {
   color: var(--wiki-color-text-secondary);
 }
 .crumbCurrent {
@@ -315,6 +315,7 @@
   font-size: inherit;
   // 시안 BreadcrumbPage: 진한 글자 · 500
   font-weight: var(--wiki-font-weight-medium, 500);
+  color: var(--wiki-color-text-primary);
   line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;

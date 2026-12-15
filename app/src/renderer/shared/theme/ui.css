@@ -60,19 +60,20 @@
 
   --text-*: initial;
   --text-xs: 12px;
-  --text-xs--line-height: 16px;
+  /* 줄 높이는 비율로 둡니다: 기본 크기에서는 시안 px와 같고, 글자를 키우면 함께 커집니다. */
+  --text-xs--line-height: calc(16 / 12);
   --text-sm: 13px;
-  --text-sm--line-height: 20px;
+  --text-sm--line-height: calc(20 / 13);
   --text-base: 14px;
-  --text-base--line-height: 22px;
+  --text-base--line-height: calc(22 / 14);
   --text-md: 16px;
-  --text-md--line-height: 24px;
+  --text-md--line-height: calc(24 / 16);
   --text-lg: 18px;
-  --text-lg--line-height: 26px;
+  --text-lg--line-height: calc(26 / 18);
   --text-xl: 20px;
-  --text-xl--line-height: 28px;
+  --text-xl--line-height: calc(28 / 20);
   --text-2xl: 24px;
-  --text-2xl--line-height: 32px;
+  --text-2xl--line-height: calc(32 / 24);
 
   --font-weight-*: initial;
   --font-weight-normal: 400;
