@@ -19,20 +19,22 @@
   }
 }
 .menu {
+  // 시안 CH-05 DropdownMenuContent: w-64 · p-1 · rounded-md · border · 흰 바탕
   position: absolute;
   left: -2px;
   bottom: 43px;
   z-index: 5;
-  width: 230px;
+  width: 256px;
   box-sizing: border-box;
   max-width: calc(100vw - 48px);
   max-height: min(300px, 45vh);
   overflow: auto;
-  padding: 6px;
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: 12px;
-  background-color: var(--wiki-color-surface-subtle);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 35%);
+  padding: var(--wiki-space-4);
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: 8px;
+  background-color: var(--wiki-color-surface-canvas);
+  font-size: var(--wiki-font-size-14);
+  line-height: 22px;
   hr {
     margin: 4px 2px;
     border: 0;
@@ -105,31 +107,41 @@
 }
 // ＋ 메뉴의 첫 화면 줄: 왼쪽에 이름, 오른쪽에 현재 값을 보입니다.
 .menuRow {
+  // 시안 DropdownMenuItem: 높이 38 · 안쪽 8 · 모서리 4 · 표시 16 · 오른쪽 보조 글 12px
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: var(--wiki-space-8);
   width: 100%;
   min-height: 0;
-  padding: 7px 10px;
+  padding: var(--wiki-space-8);
   border: 0;
-  border-radius: 8px;
+  border-radius: 4px;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
-  cursor: pointer;
-  font-size: 12.5px;
-  line-height: 1.55;
+  cursor: default;
+  > svg {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    color: var(--wiki-color-text-secondary);
+  }
   > span {
     flex: none;
   }
   small {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: var(--wiki-space-8);
+    margin-left: auto;
     color: var(--wiki-color-text-secondary);
-    font-size: 11px;
+    font-size: var(--wiki-font-size-12);
+    letter-spacing: 0.1em;
+    svg {
+      width: 16px;
+      height: 16px;
+    }
   }
   &:hover:not(:disabled) {
     background-color: var(--wiki-color-surface-hover);

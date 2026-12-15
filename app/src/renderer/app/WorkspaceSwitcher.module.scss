@@ -113,23 +113,22 @@
   list-style: none;
 }
 .option {
+  // 시안 FR-03 DropdownMenuItem: 높이 38 · 안쪽 8 · 모서리 4 · 14px, 고른 항목은 체크 표시만
   display: flex;
   width: 100%;
   align-items: center;
   gap: var(--wiki-space-8);
-  min-height: var(--wiki-component-control-height);
-  padding: 0 var(--wiki-space-8);
+  min-height: 0;
+  padding: var(--wiki-space-8);
   border: 0;
-  border-radius: calc(var(--wiki-component-control-radius) - 2px);
+  border-radius: 4px;
   background: transparent;
-  font-size: var(--wiki-font-size-13);
+  font-size: var(--wiki-font-size-14);
+  line-height: 22px;
   text-align: left;
   cursor: pointer;
   &:hover {
     background: var(--wiki-color-surface-hover);
-  }
-  &[aria-selected='true'] {
-    font-weight: var(--wiki-font-weight-medium, 500);
   }
 }
 .check {
@@ -137,6 +136,7 @@
   height: 16px;
   flex-shrink: 0;
   margin-left: auto;
+  color: var(--wiki-color-action-primary);
 }
 
 // 접힌 사이드바(호버 펼침 제외)에서는 아이콘만 보이게 합니다.
@@ -148,13 +148,21 @@
     display: none;
   }
   // 시안 FR-02: 접혀도 작업 공간은 테두리 상자 안의 폴더 아이콘으로 보입니다.
+  // 시안 FR-02: 36 정사각 · 모서리 6 · 테두리는 조절 테두리 60%
   .single,
   .trigger {
     justify-content: center;
-    width: 40px;
-    min-height: 40px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
     margin-inline: auto;
     padding-inline: 0;
+    border-color: color-mix(
+      in oklab,
+      var(--wiki-color-border-control) 60%,
+      transparent
+    );
+    border-radius: 6px;
   }
 }
 

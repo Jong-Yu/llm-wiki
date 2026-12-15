@@ -54,8 +54,7 @@ export function AssignmentWaiting({
           작업 공간 배정을 기다리고 있습니다
         </h2>
         <p className="m-0 text-sm text-muted-foreground">
-          로그인했습니다. 관리자가 작업 공간을 배정하면 이 화면이 바로 문서
-          목록으로 바뀝니다.
+          배정되면 이 화면이 바로 문서 목록으로 바뀝니다.
         </p>
       </div>
       <dl className="m-0 grid gap-2 rounded-lg border border-border p-3 text-sm">

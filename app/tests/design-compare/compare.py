@@ -7,8 +7,17 @@ out={}
 CAP=160
 KEYS=['bg','color','bw','radius','pad','fs','fw','shadow']
 import re
+def oklab_rgb(m):
+    # Tailwind 4의 투명도 섞기(color-mix in oklab)는 같은 색을 oklab()으로 돌려주므로 rgb로 바꿔 비교합니다.
+    L,a,b=float(m.group(1)),float(m.group(2)),float(m.group(3)); al=m.group(4)
+    l_,m_,s_=L+0.3963377774*a+0.2158037573*b,L-0.1055613458*a-0.0638541728*b,L-0.0894841775*a-1.2914855480*b
+    l,mm,s=l_**3,m_**3,s_**3
+    lin=(4.0767416621*l-3.3077115913*mm+0.2309699292*s,-1.2684380046*l+2.6097574011*mm-0.3413193965*s,-0.0041960863*l-0.7034186147*mm+1.7076147010*s)
+    c=[round(255*(1.055*max(x,0)**(1/2.4)-0.055 if x>0.0031308 else 12.92*x)) for x in lin]
+    return f'rgba({c[0]}, {c[1]}, {c[2]}, {al.strip()})' if al else f'rgb({c[0]}, {c[1]}, {c[2]})'
 def norm(v):
     if not isinstance(v,str): return v
+    v=re.sub(r'oklab\(([-\d.e]+) ([-\d.e]+) ([-\d.e]+)(?: / ([\d.]+))?\)',oklab_rgb,v)
     v=v.replace('1.67772e+07px','9999px')
     parts=[x.strip() for x in re.split(r',(?![^(]*\))',v) if x.strip() and not x.strip().startswith('rgba(0, 0, 0, 0)')]
     return ', '.join(parts) if parts else 'none'

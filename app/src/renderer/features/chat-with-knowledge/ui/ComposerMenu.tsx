@@ -1,5 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, KeyboardEvent } from 'react';
+import {
+  ChevronRightIcon,
+  ClipboardPasteIcon,
+  LayoutTemplateIcon,
+  PaperclipIcon,
+} from 'lucide-react';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { ANSWER_TEMPLATES, templateById } from '../model/answerTemplates';
 import type { TemplateSummary } from '@contracts/templates.contract';
@@ -197,10 +203,11 @@ export function ComposerMenu({
                 className={`${styles.menuRow} ${selectedTemplate ? styles.picked : ''}`}
                 onClick={(): void => setPanel('template')}
               >
+                <LayoutTemplateIcon aria-hidden="true" />
                 <span>템플릿</span>
                 <small>
                   {selectedTemplate?.name ?? '기본 답변'}
-                  <Icon name="chevron-right" size={12} />
+                  <ChevronRightIcon aria-hidden="true" />
                 </small>
               </button>
               <button
@@ -210,6 +217,7 @@ export function ComposerMenu({
                 className={styles.menuRow}
                 onClick={(): void => setPanel('paste')}
               >
+                <ClipboardPasteIcon aria-hidden="true" />
                 <span>자료 붙여넣기</span>
                 <small>외부 글 참고</small>
               </button>
@@ -224,8 +232,9 @@ export function ComposerMenu({
                     onPickFile();
                   }}
                 >
+                  <PaperclipIcon aria-hidden="true" />
                   <span>파일 첨부</span>
-                  <small>DOCX · XLSX · PDF · 그림</small>
+                  <small>DOCX·XLSX·PDF·그림</small>
                 </button>
               )}
             </>

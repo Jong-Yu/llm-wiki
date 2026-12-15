@@ -10,7 +10,8 @@ export function Toaster(props: ComponentProps<typeof Sonner>): JSX.Element {
           toast:
             'group rounded-lg! border! bg-popover! text-popover-foreground! shadow-md! font-sans!',
           description: 'text-muted-foreground!',
-          actionButton: 'bg-primary! text-primary-foreground!',
+          actionButton:
+            'bg-primary! text-primary-foreground! min-h-0! py-0! font-normal! leading-[22px]!',
         },
       }}
       {...props}

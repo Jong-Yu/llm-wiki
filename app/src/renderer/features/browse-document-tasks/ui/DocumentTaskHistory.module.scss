@@ -139,16 +139,18 @@
   }
 }
 .stepMark {
+  // 시안 DH-13 단계 번호: 28 원 · 연한 테두리 · 13px 500
   display: grid;
   place-items: center;
   box-sizing: border-box;
   flex: 0 0 28px;
   width: 28px;
   height: 28px;
-  border-radius: var(--wiki-radius-circle);
-  border: 1px solid var(--wiki-color-border-control);
+  border-radius: 9999px;
+  border: 1px solid var(--wiki-color-border-default);
   color: var(--wiki-color-text-secondary);
-  font-size: var(--wiki-font-size-12);
+  font-size: var(--wiki-font-size-13);
+  font-weight: var(--wiki-font-weight-medium, 500);
 }
 .next {
   align-items: center;

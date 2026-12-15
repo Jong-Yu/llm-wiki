@@ -90,6 +90,18 @@
   letter-spacing: -0.025em;
 }
 
+.login.waiting {
+  // 시안 WT: w-[420px] · grid gap-4, 이름은 14px 600 글자만
+  display: grid;
+  gap: var(--wiki-space-16);
+  max-width: 420px;
+  .loginBrand {
+    font-size: var(--wiki-font-size-14);
+    line-height: 22px;
+    letter-spacing: normal;
+  }
+}
+
 .login .loginMark {
   width: 24px;
   height: 24px;

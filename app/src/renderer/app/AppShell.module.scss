@@ -438,11 +438,11 @@
   .navigationDot {
     display: block;
   }
+  // 시안 FR-02: 펼침 아이콘과 작업 공간 상자 사이는 칸 간격(16)만 둡니다.
   .brandRow {
     flex-direction: column;
     justify-content: center;
     gap: 4px;
-    padding-bottom: 8px;
   }
   .navigationText,
   .navigationBadge,
@@ -459,8 +459,21 @@
   .navigation a:where(:not([data-slot])),
   .settingsLink {
     justify-content: center;
+    width: 40px;
     height: 40px;
     padding-inline: 0;
+  }
+  .navigation {
+    align-items: center;
+  }
+  // 아래 도움말·설정은 36px 정사각입니다.
+  .sidebarBottom {
+    justify-items: center;
+    .settingsLink {
+      width: 36px;
+      height: 36px;
+      min-height: 0;
+    }
   }
   .sidebarBottom :is(a, button) {
     color: var(--wiki-color-text-primary);
@@ -522,7 +535,18 @@
   .navigation a:where(:not([data-slot])),
   .settingsLink {
     justify-content: flex-start;
+    width: 100%;
     padding-inline: var(--wiki-space-12);
+  }
+  .navigation {
+    align-items: stretch;
+  }
+  .sidebarBottom {
+    justify-items: stretch;
+    .settingsLink {
+      width: 100%;
+      height: 40px;
+    }
   }
 }
 @media (max-width: 899px) {

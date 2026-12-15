@@ -85,7 +85,7 @@ export function WorkspaceLogin({
   return (
     <main className={`wiki-theme ${styles.loginPage}`} data-wiki-theme="light">
       <section
-        className={`${styles.section} ${styles.login}`}
+        className={`${styles.section} ${styles.login}${waiting ? ` ${styles.waiting}` : ''}`}
         aria-labelledby="account-title"
       >
         {/* 시안 LG-04: 입력 화면의 ‘← 최근 계정’은 로고 위에 둡니다. */}
@@ -106,7 +106,8 @@ export function WorkspaceLogin({
           </KitButton>
         ) : null}
         <h1 id="account-title" className={styles.loginBrand}>
-          <BrandMark className={styles.loginMark} />
+          {/* 시안 WT: 배정 대기 카드는 표시 없이 글자만 둡니다. */}
+          {waiting ? null : <BrandMark className={styles.loginMark} />}
           LLM Wiki
         </h1>
         {tools.connectionError && !inlineError && !formShown && errorAlert}
