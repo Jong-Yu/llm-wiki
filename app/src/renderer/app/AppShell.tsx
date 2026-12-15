@@ -10,6 +10,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import {
   DownloadIcon,
   FileTextIcon,
+  ChevronRightIcon,
   FilesIcon,
   ListTodoIcon,
   MessageSquareIcon,
@@ -392,10 +393,12 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const navigate = useNavigate();
   const [switching, setSwitching] = useState<boolean>(false);
   /** 하위 화면에서만 뒤로가기를 보입니다. 맨 위 메뉴 화면은 돌아갈 곳이 없습니다. */
+  // 시안 OD-01: 온톨로지 지도는 위치 경로(온톨로지 › 문서)로 돌아가므로 뒤로 단추를 두지 않습니다.
   const canGoUp =
-    breadcrumb
-      .slice(0, -1)
-      .some((crumb: WorkspaceCrumb): boolean => !!crumb.to) ||
+    (location.pathname !== '/ontology' &&
+      breadcrumb
+        .slice(0, -1)
+        .some((crumb: WorkspaceCrumb): boolean => !!crumb.to)) ||
     workflowReturnTo(location.state) !== null;
   const returnTo =
     workflowReturnTo(location.state) ??
@@ -403,9 +406,16 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
       ? documentEvidenceReturnTo(location.state)
       : null);
   // 다른 화면에서 건너왔으면 뒤로 단추에 출발 화면 이름을 붙입니다(예: ← AI 채팅).
+  // 그 밖의 하위 화면은 시안처럼 위 단계 이름을 단추에 붙이고(← 문서 | 문서 등록) 위치 경로에서는 뺍니다.
+  const parentCrumb: WorkspaceCrumb | undefined =
+    breadcrumb[breadcrumb.length - 2];
   const backLabel = returnTo
     ? (pageTitles[returnTo.split(/[?#]/)[0] ?? ''] ?? null)
-    : null;
+    : canGoUp && parentCrumb
+      ? parentCrumb.label
+      : null;
+  const visibleCrumbs: readonly WorkspaceCrumb[] =
+    canGoUp && backLabel !== null ? breadcrumb.slice(-1) : breadcrumb;
   /** 근거 문서는 검증된 탐색 위치로, 나머지는 주소 기록과 무관하게 위치 경로의 위 단계로 돌아갑니다. */
   const goBack = (): void => {
     if (returnTo) {
@@ -613,19 +623,19 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   title={backLabel ? `${backLabel}(으)로 돌아가기` : '뒤로가기'}
                   onClick={goBack}
                 >
-                  <Icon name="arrow-left" size={18} />
+                  <Icon name="arrow-left" size={16} />
                   {backLabel}
                 </button>
               )}
               {canGoUp && backLabel && (
                 <span className={styles.backSeparator} aria-hidden="true" />
               )}
-              {breadcrumb.length > 0 && (
+              {visibleCrumbs.length > 0 && (
                 <nav className={styles.breadcrumb} aria-label="현재 위치">
                   <ol>
-                    {breadcrumb.map(
+                    {visibleCrumbs.map(
                       (crumb: WorkspaceCrumb, index: number): JSX.Element => {
-                        const last = index === breadcrumb.length - 1;
+                        const last = index === visibleCrumbs.length - 1;
                         return (
                           <li key={`${index}:${crumb.label}`}>
                             {index > 0 && (
@@ -633,7 +643,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                                 className={styles.crumbSeparator}
                                 aria-hidden="true"
                               >
-                                ›
+                                <ChevronRightIcon size={14} />
                               </span>
                             )}
                             {crumb.to && !last ? (

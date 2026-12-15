@@ -114,8 +114,7 @@ export function ErrorReportForm({
           aria-label="무엇이 잘못됐나요?"
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? 'error-report-invalid' : undefined}
-          className="min-h-32 leading-normal"
-          rows={8}
+          className="min-h-32"
           value={model.content}
           readOnly={sending}
           placeholder="무엇이 잘못됐나요? 어느 화면에서 무엇을 하다가 무엇이 보였는지 적어 주세요."

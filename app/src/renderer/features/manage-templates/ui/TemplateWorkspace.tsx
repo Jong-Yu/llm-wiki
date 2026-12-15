@@ -329,18 +329,12 @@ function TemplateReader({
     <section className={styles.root} aria-label="템플릿 등록 및 관리">
       <HeaderActions>
         {canWrite && !template.archived && (
-          <KitButton
-            variant="outline"
-            size="sm"
-            onClick={onEdit}
-            disabled={busy}
-          >
+          <KitButton variant="outline" onClick={onEdit} disabled={busy}>
             <Pencil />
             편집
           </KitButton>
         )}
         <KitButton
-          size="sm"
           onClick={(): void => onUse()}
           disabled={template.archived || !generation.supported || busy}
         >

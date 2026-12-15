@@ -9,19 +9,22 @@
   font: var(--wiki-font-size-13) / var(--wiki-font-line-height-ui)
     var(--wiki-font-family-ui);
   overflow-wrap: anywhere;
-  :where(h1, h2, h3, p) {
-    margin: 0;
-  }
-  h1 {
-    font-size: var(--wiki-font-size-20);
-    line-height: var(--wiki-font-line-height-heading);
-    font-weight: 600;
-  }
-  h2,
-  h3 {
-    font-size: var(--wiki-font-size-14);
-    line-height: 20px;
-    font-weight: 600;
+  // 기본 제목 모양은 base 층에 둡니다. 층 밖에 두면 시안 클래스(text-2xl 등)를 늘 이겨
+  // 문서 제목이 시안(24px)보다 작게 보였습니다.
+  @layer base {
+    :where(h1, h2, h3, p) {
+      margin: 0;
+    }
+    :where(h1) {
+      font-size: var(--wiki-font-size-20);
+      line-height: var(--wiki-font-line-height-heading);
+      font-weight: 600;
+    }
+    :where(h2, h3) {
+      font-size: var(--wiki-font-size-14);
+      line-height: 20px;
+      font-weight: 600;
+    }
   }
   > [role='status'],
   > [role='alert'] {

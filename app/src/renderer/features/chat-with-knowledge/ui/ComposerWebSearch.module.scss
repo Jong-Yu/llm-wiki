@@ -2,16 +2,18 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 28px;
+  // 시안 Toggle sm(h-8 · px-3 · 둥근 끝 · 13px 500 · 켜면 '웹 검색' 글자)
+  gap: 8px;
+  height: 32px;
   min-height: 0;
-  min-width: 28px;
-  padding: 0 6px;
+  min-width: 32px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9999px;
   background: transparent;
   color: var(--wiki-color-text-secondary);
-  font-size: var(--wiki-font-size-12);
+  font-size: var(--wiki-font-size-13);
+  font-weight: var(--wiki-font-weight-medium, 500);
   cursor: pointer;
   &:hover:not(:disabled) {
     background-color: var(--wiki-color-surface-hover);

@@ -130,7 +130,6 @@ export function DocumentArtifactWorkspace({
         <HeaderActions>
           <KitButton
             variant="outline"
-            size="sm"
             onClick={(): void => setEditing(!editing)}
           >
             {editing ? <Eye /> : <Pencil />}
@@ -147,7 +146,6 @@ export function DocumentArtifactWorkspace({
           )}
           <KitButton
             variant={editing ? 'outline' : 'default'}
-            size="sm"
             disabled={!model.canDownload || model.busy}
             title={downloadLabel.title}
             onClick={(): void => {

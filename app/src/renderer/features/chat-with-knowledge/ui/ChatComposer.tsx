@@ -63,7 +63,7 @@ function ComposerModel({
           type="button"
           variant="ghost"
           size="sm"
-          className="h-8 gap-1.5 rounded-full px-2.5 text-muted-foreground"
+          className="h-8 gap-1 px-2 text-muted-foreground"
           aria-label={`모델 고르기 · ${providerName}`}
           disabled={disabled}
         >
@@ -75,7 +75,7 @@ function ComposerModel({
           {currentModel !== 'default' && (
             <span className="text-xs">· {currentModel}</span>
           )}
-          <ChevronDown />
+          <ChevronDown className="!size-3.5" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-56">

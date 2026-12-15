@@ -59,12 +59,14 @@
 .login {
   box-sizing: border-box;
   width: 100%;
-  max-width: 460px;
+  // 시안 로그인 Card: max-w-md(448) · p-6 · rounded-xl · shadow-sm
+  max-width: 448px;
   margin: auto;
-  padding: var(--wiki-space-32);
+  padding: var(--wiki-space-24);
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  border-radius: var(--wiki-radius-12, 12px);
   background-color: var(--wiki-color-surface-canvas);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
   flex-shrink: 0;
   h1 {
     margin: 0 0 var(--wiki-space-24);
@@ -75,10 +77,17 @@
     color: var(--wiki-color-text-secondary);
   }
 }
+.login .loginBrand,
 .loginBrand {
+  // 시안 Brand: 표시 24 · 간격 8 · 16px 600 · 글자 사이 조금 좁게
   display: flex;
   align-items: center;
-  gap: var(--wiki-space-12);
+  gap: var(--wiki-space-8);
+  margin: 0;
+  font-size: var(--wiki-font-size-16);
+  font-weight: var(--wiki-font-weight-semibold, 600);
+  line-height: 24px;
+  letter-spacing: -0.025em;
 }
 
 .login .loginMark {
@@ -174,11 +183,6 @@
   padding: 0;
   margin: 0;
   border: 0;
-}
-.fields input:where(:not([data-slot])):not([type='checkbox']) {
-  font-size: var(--wiki-font-size-13);
-  padding: var(--wiki-space-7) var(--wiki-space-12);
-  background-color: var(--wiki-color-surface-canvas);
 }
 .note.workspaceNote {
   margin-top: var(--wiki-space-8);
@@ -497,10 +501,6 @@
   }
 }
 
-.fields input:where(:not([data-slot])):not([type='checkbox']) {
-  min-height: var(--wiki-component-control-height);
-  line-height: var(--wiki-component-control-line-height);
-}
 .textButton {
   min-height: var(--wiki-component-control-height);
 }

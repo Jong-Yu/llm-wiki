@@ -236,10 +236,12 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: var(--wiki-component-control-height);
-  height: var(--wiki-component-control-height);
+  // 시안 뒤로 단추: ghost icon-sm(32)
+  width: 32px;
+  height: 32px;
+  min-height: 0;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--wiki-component-control-radius);
   background: transparent;
   color: var(--wiki-color-text-secondary);
@@ -249,11 +251,16 @@
     color: var(--wiki-color-text-primary);
   }
   // 다른 화면에서 건너왔으면 출발 화면 이름을 함께 보입니다.
+  // 시안: ghost sm 단추(h-8 · px-3 · gap-2 · 13px 500 · 흐린 글자 · -ml-1)
   &[data-labelled='true'] {
-    gap: var(--wiki-space-4);
+    gap: var(--wiki-space-8);
     width: auto;
-    padding: 0 var(--wiki-space-8);
-    font: inherit;
+    height: 32px;
+    margin-left: -4px;
+    padding: 0 var(--wiki-space-12);
+    font-size: var(--wiki-font-size-13);
+    font-weight: var(--wiki-font-weight-medium, 500);
+    line-height: 20px;
   }
 }
 .backSeparator {
@@ -282,6 +289,7 @@
   }
   // 시안 PageHeader(shadcn Breadcrumb): 상위 위치는 흐린 글자, 올리면 진하게.
   a:where(:not([data-slot])) {
+    border-radius: 4px;
     color: var(--wiki-color-text-secondary);
     white-space: nowrap;
     &:hover {
@@ -295,6 +303,7 @@
   }
 }
 .crumbSeparator {
+  display: inline-flex;
   color: var(--wiki-color-text-secondary);
 }
 .breadcrumb li > span:not(.crumbSeparator) {
@@ -446,10 +455,15 @@
     border-color: transparent;
     background: transparent;
   }
+  // 시안 FR-02: 접힌 메뉴는 40px 정사각 아이콘 단추이고 아래 단추는 진한 글자입니다.
   .navigation a:where(:not([data-slot])),
   .settingsLink {
     justify-content: center;
+    height: 40px;
     padding-inline: 0;
+  }
+  .sidebarBottom :is(a, button) {
+    color: var(--wiki-color-text-primary);
   }
 }
 @keyframes drawerIn {

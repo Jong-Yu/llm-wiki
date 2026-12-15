@@ -293,17 +293,11 @@ export function TemplateEditor({
           </span>
         )}
         {basis && (
-          <KitButton
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={onCancel}
-          >
+          <KitButton variant="outline" disabled={busy} onClick={onCancel}>
             취소
           </KitButton>
         )}
         <KitButton
-          size="sm"
           disabled={busy || (!basis && (!filename || !name.trim()))}
           onClick={(): void => {
             void form.handleSubmit(save)();

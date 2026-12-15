@@ -71,20 +71,20 @@ export function levelFromSnapshot(
   }
 }
 
-/** 채팅과 전역 헤더에서 같은 연결 문구와 색을 사용합니다. */
+/** 채팅과 전역 헤더에서 같은 연결 문구와 색을 사용합니다. 시안 U-22: ‘Codex · 연결됨’처럼 가운뎃점으로 나눕니다. */
 export function getAiConnectionPresentation(
   level: AiConnectionLevel,
   provider: string,
 ): AiConnectionPresentation {
   switch (level) {
     case 'verified':
-      return { word: `${provider} 연결됨`, tone: 'ok' };
+      return { word: `${provider} · 연결됨`, tone: 'ok' };
     case 'login':
-      return { word: `${provider} 로그인만 확인`, tone: 'info' };
+      return { word: `${provider} · 로그인만 확인`, tone: 'info' };
     case 'required':
-      return { word: 'AI 연결 필요', tone: 'warn' };
+      return { word: `${provider} · 로그인 필요`, tone: 'warn' };
     case 'error':
-      return { word: 'AI 오류', tone: 'bad' };
+      return { word: `${provider} · 연결 오류`, tone: 'bad' };
     case 'waiting':
       return { word: '로그인 대기 중', tone: 'warn' };
     case 'checking':

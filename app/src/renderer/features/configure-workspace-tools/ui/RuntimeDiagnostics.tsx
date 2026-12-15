@@ -162,6 +162,7 @@ export function RuntimeDiagnostics({
                     <KitButton
                       variant="outline"
                       size="sm"
+                      className="h-7"
                       disabled={disabled}
                       onClick={(): void => {
                         void onRequest({ operation: 'choose', kind });

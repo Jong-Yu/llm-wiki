@@ -160,9 +160,7 @@ export function AiStatusCard({
           <div className="grid min-w-0 flex-1 gap-0.5">
             <p className="m-0 flex items-center gap-2 text-sm font-medium">
               {name ?? providerName}
-              <Badge variant="neutral" className="text-primary">
-                쓰는 중
-              </Badge>
+              <Badge variant="soft">쓰는 중</Badge>
             </p>
             <p className="m-0 flex items-center gap-1.5 text-xs text-muted-foreground">
               <span

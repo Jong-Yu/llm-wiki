@@ -120,7 +120,7 @@ export function WorkspaceTools({
             <div className="grid gap-3">
               <div className="flex items-center gap-3">
                 <span
-                  className="grid size-8 shrink-0 place-items-center rounded-full bg-primary-soft text-sm font-medium text-primary"
+                  className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft text-sm font-medium text-primary"
                   aria-hidden="true"
                 >
                   {Array.from(connected.displayName ?? '사')[0]}
@@ -129,7 +129,7 @@ export function WorkspaceTools({
                   <strong className="truncate text-sm font-medium">
                     {connected.displayName ?? '로그인한 사용자'}
                   </strong>
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="truncate text-sm text-muted-foreground">
                     {connected.serverUrl.replace(/api\/v1\/$/, '')} ·{' '}
                     <span className="text-success">
                       {busy ? '확인 중' : '연결됨'}
@@ -149,7 +149,6 @@ export function WorkspaceTools({
                 </KitButton>
                 <KitButton
                   variant="ghost"
-                  size="sm"
                   disabled={busy}
                   onClick={(): void => {
                     void tools.disconnect();

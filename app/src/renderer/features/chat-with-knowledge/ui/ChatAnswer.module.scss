@@ -1,14 +1,15 @@
 .markdown {
   max-inline-size: 100%;
-  font-size: var(--wiki-font-size-15);
-  line-height: 1.75;
+  // 시안 MessageResponse: text-md(16) · leading-7(28) · 문단 사이 12 · 소제목은 본문 크기 굵게
+  font-size: var(--wiki-font-size-16);
+  line-height: 28px;
   word-break: keep-all;
   overflow-wrap: anywhere;
 
   p,
   ul,
   ol {
-    margin: 0 0 var(--wiki-space-14);
+    margin: 0 0 var(--wiki-space-12);
   }
   // 표·코드는 대화 열의 가용 폭을 쓰고 긴 설명만 읽기 폭을 제한합니다.
   > p,
@@ -39,11 +40,9 @@
     line-height: 1.45;
   }
   h1 {
-    font-size: var(--wiki-font-size-20);
-  }
-  h2 {
     font-size: var(--wiki-font-size-18);
   }
+  h2,
   h3 {
     font-size: var(--wiki-font-size-16);
   }

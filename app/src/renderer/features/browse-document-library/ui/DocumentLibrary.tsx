@@ -300,7 +300,11 @@ export function DocumentLibrary({
       !['ready', 'complete', 'running'].includes(status.state);
     return {
       label: needsAi ? 'AI 연결 필요' : status.label,
-      variant: needsAi ? 'warning' : statusVariants[status.state],
+      // 시안 DL-01: ‘내용 확인 필요’는 사람이 볼 차례라 주의(노랑), 중단·실패만 위험(빨강)입니다.
+      variant:
+        needsAi || status.label === '내용 확인 필요'
+          ? 'warning'
+          : statusVariants[status.state],
       spin: status.state === 'running',
       needsAi,
       path: status.path,
