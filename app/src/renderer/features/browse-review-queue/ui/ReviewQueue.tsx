@@ -142,6 +142,14 @@ const todoKinds: readonly (TodoKind | 'all')[] = [
   'extract',
 ];
 
+/**
+ * 추출 상태 항목은 제목에 실제 상태(관계 추출 전 · 다시 추출 필요)가 있어 덧붙임 문구를 두지 않습니다(시안 TD-04).
+ * 판단 항목은 보류 · 다시 검토일 때만 붙입니다.
+ */
+function showReviewState(item: ReviewQueueItem): boolean {
+  return item.kind !== 'document_graph' && item.status !== 'unreviewed';
+}
+
 /** 판단 대기가 아닌 항목의 상태(보류 · 다시 검토)를 작게 붙입니다. */
 function ReviewState({ item }: { item: ReviewQueueItem }): JSX.Element {
   const StateIcon = item.status === 'defer' ? PauseIcon : CircleAlertIcon;
@@ -199,7 +207,7 @@ function ReviewQueueEntry({
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
             {reviewQueueKindLabel(item.kind)}
-            {item.status !== 'unreviewed' && <ReviewState item={item} />}
+            {showReviewState(item) && <ReviewState item={item} />}
           </span>
           <span className="truncate font-medium" data-review-title="">
             {item.title}
@@ -247,7 +255,7 @@ function ReviewQueueDetail({
         >
           {reviewQueueKindLabel(item.kind)}
         </Badge>
-        {item.status !== 'unreviewed' && <ReviewState item={item} />}
+        {showReviewState(item) && <ReviewState item={item} />}
         {item.time && <span>{shortAgo(item.time)}</span>}
         <Button
           variant="ghost"
@@ -281,7 +289,8 @@ function ReviewQueueDetail({
           {item.kind === 'content_check' ? '등록 중인 원본' : '문서 간 대응'}
         </p>
       )}
-      {item.detail && (
+      {/* 추출 상태는 위 한 줄(관계 추출 전 등)이 곧 설명이라 긴 문단을 두지 않습니다(시안 TD-04). */}
+      {item.detail && !graph && (
         <p className="text-sm text-muted-foreground">{item.detail}</p>
       )}
       {item.evidence && (
