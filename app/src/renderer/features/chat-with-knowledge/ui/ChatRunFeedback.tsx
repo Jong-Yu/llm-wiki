@@ -12,13 +12,7 @@ import {
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
-import {
-  Bot,
-  CircleCheck,
-  History,
-  ListChecks,
-  LoaderCircle,
-} from 'lucide-react';
+import { Bot, CircleCheck, History } from 'lucide-react';
 import {
   Alert,
   AlertActions,
@@ -237,9 +231,6 @@ function AnswerProgress({
       <ul role="status" data-chat-progress className="m-0 mb-3 list-none p-0">
         <li>
           <TraceLine status="running">
-            <TraceIcon>
-              <ListChecks />
-            </TraceIcon>
             <TraceTitle>{message}</TraceTitle>
           </TraceLine>
         </li>
@@ -248,9 +239,6 @@ function AnswerProgress({
   return (
     <div role="status" data-chat-commentaries className="mb-3 grid gap-1">
       <TraceLine status={stopping ? undefined : 'running'}>
-        <TraceIcon>
-          <ListChecks />
-        </TraceIcon>
         <TraceTitle>
           {stopping ? message : `근거를 찾는 중 · ${steps}단계`}
         </TraceTitle>
@@ -267,7 +255,7 @@ function AnswerProgress({
               >
                 <TraceIcon className="mt-0.5">
                   {current ? (
-                    <LoaderCircle className="animate-spin" />
+                    <span className="size-1.5 animate-pulse rounded-full bg-current" />
                   ) : (
                     <CircleCheck />
                   )}
@@ -331,7 +319,7 @@ export function ChatRunFeedback({
                   className={styles.previewStatus}
                   data-chat-streaming
                 >
-                  답변을 작성하고 있어요
+                  <span className="shimmer">답변을 작성하고 있어요</span>
                 </small>
               )}
               {!working && (

@@ -237,24 +237,11 @@
 }
 .assistant {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: var(--wiki-space-12);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   margin-bottom: var(--wiki-space-32);
   font-size: var(--wiki-font-size-14);
   line-height: var(--wiki-font-line-height-body);
-}
-.avatar {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  background-color: var(--wiki-color-button-primary-background);
-  color: var(--wiki-color-button-primary-foreground);
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
 }
 .previewStatus {
   display: block;
