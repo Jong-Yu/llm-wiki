@@ -317,7 +317,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     await expect(
       conversation(page).locator('[data-chat-progress]'),
     ).toHaveCount(0);
-    await expect(conversation(page)).toContainText('응답을 중단했습니다');
+    await expect(conversation(page)).toContainText('답변을 멈춘 지점');
     await expect(conversation(page)).not.toContainText(
       '센서 경고가 발생하는 조건과 해제 조건을 확인하겠습니다.',
     );
@@ -348,7 +348,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     await ask(page, '다시 질문 #정상');
     const answer = await answered(page);
     await expect(answer).toContainText('문서에 따르면 센서는');
-    await expect(conversation(page)).toContainText('응답을 중단했습니다');
+    await expect(conversation(page)).toContainText('답변을 멈춘 지점');
     await shot(page, '중단-후-정상');
   });
 

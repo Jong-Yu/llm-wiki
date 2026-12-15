@@ -1,5 +1,6 @@
 @use '../../../shared/theme/aiSurface';
 .root {
+  position: relative;
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -261,17 +262,6 @@
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
 }
-.commentaries {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wiki-space-12);
-  margin-bottom: var(--wiki-space-12);
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  p {
-    margin: 0;
-  }
-}
 .clarification {
   display: flex;
   flex-direction: column;
@@ -531,47 +521,6 @@ article.assistant > .answer {
 }
 .inAnswer {
   margin-bottom: var(--wiki-space-8);
-}
-.steps {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wiki-space-8);
-  margin: 0 0 var(--wiki-space-12);
-  padding: 0;
-  list-style: none;
-  li {
-    display: flex;
-    align-items: center;
-    gap: var(--wiki-space-8);
-  }
-}
-.stepMark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background-color: var(--wiki-color-status-success);
-  color: var(--wiki-color-surface-canvas);
-}
-.stepSpinner {
-  flex: none;
-  width: 14px;
-  height: 14px;
-  box-sizing: border-box;
-  border: 2px solid var(--wiki-color-action-primary);
-  border-top-color: transparent;
-  border-radius: 50%;
-  animation: stepSpin 1s linear infinite;
-}
-.stepActive {
-  color: var(--wiki-color-action-primary);
-}
-@keyframes stepSpin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 .evidenceCard {
   display: grid;
@@ -946,12 +895,6 @@ article.assistant > .answer {
   max-width: 100%;
   overflow-wrap: anywhere;
   text-align: left;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .stepSpinner {
-    animation: none;
-  }
 }
 
 @media (pointer: coarse) {

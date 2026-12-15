@@ -67,6 +67,7 @@ import { ChatClarification } from './ChatClarification';
 import { ChatQuestionMessage } from './ChatQuestionMessage';
 import { useChatPanes } from './useChatPanes';
 import { ChatHistoryPanel } from './ChatHistoryPanel';
+import { TemplatePicker } from './TemplatePicker';
 import {
   sortThreads,
   useConversationStatus,
@@ -195,6 +196,7 @@ function ConnectedKnowledgeChat({
   }
   const model = useKnowledgeChat(access, artifactSaved);
   const templates = useTemplateCatalogQuery(access.session, templatesGateway);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const { navigationError, locationMatches } = useChatNavigation({
     model,
     location,
@@ -517,6 +519,29 @@ function ConnectedKnowledgeChat({
       data-history={historyVisible}
       data-evidence={evidenceVisible}
     >
+      {templatePickerOpen && !disabled && (
+        <TemplatePicker
+          session={access.session}
+          templates={templates.data?.items ?? []}
+          value={model.thread.template}
+          notice={
+            templates.error
+              ? '등록한 템플릿을 읽지 못했습니다. 연결을 확인해 주세요.'
+              : templates.isPending
+                ? '템플릿을 읽고 있습니다.'
+                : undefined
+          }
+          onChoose={(id: string): void => {
+            model.setTemplate(id);
+            setTemplatePickerOpen(false);
+            textarea.current?.focus();
+          }}
+          onClose={(): void => {
+            setTemplatePickerOpen(false);
+            textarea.current?.focus();
+          }}
+        />
+      )}
       <ChatHistoryPanel
         panelRef={historyPane}
         visible={historyVisible}
@@ -711,7 +736,17 @@ function ConnectedKnowledgeChat({
                             ),
                         )
                         .map((notice: ChatRunNoticeValue): JSX.Element => (
-                          <ChatRunNotice key={notice.runId} notice={notice} />
+                          <ChatRunNotice
+                            key={notice.runId}
+                            notice={notice}
+                            askDisabled={
+                              actionsDisabled || !!model.clarification
+                            }
+                            onAsk={(): void => {
+                              model.setDraft(question?.question ?? '');
+                              textarea.current?.focus();
+                            }}
+                          />
                         ))}
                     </Fragment>
                   );
@@ -908,8 +943,9 @@ function ConnectedKnowledgeChat({
                 attachments={model.thread.attachments}
                 onAddAttachment={(
                   text: string,
+                  name?: string,
                 ): 'added' | 'truncated' | 'full' =>
-                  model.addAttachment({ kind: 'text', text })
+                  model.addAttachment({ kind: 'text', text, name })
                 }
                 onPickFile={
                   supportsFileAttachment()
@@ -933,6 +969,7 @@ function ConnectedKnowledgeChat({
                       : undefined
                 }
                 onTemplate={model.setTemplate}
+                onOpenTemplates={(): void => setTemplatePickerOpen(true)}
                 webEnabled={model.thread.webEnabled}
                 onWebEnabled={model.setWebEnabled}
                 providerName={provider}

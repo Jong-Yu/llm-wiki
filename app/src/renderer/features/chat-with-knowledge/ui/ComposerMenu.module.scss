@@ -66,25 +66,6 @@
 .picked {
   background-color: var(--wiki-color-action-surface);
 }
-.pastePanel {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wiki-space-8);
-  padding: 6px;
-  label {
-    font-size: var(--wiki-font-size-12);
-    color: var(--wiki-color-text-secondary);
-  }
-  textarea:where(:not([data-slot])) {
-    width: 100%;
-    resize: vertical;
-  }
-}
-.pasteActions {
-  display: flex;
-  justify-content: flex-end;
-  gap: var(--wiki-space-8);
-}
 // ＋ 메뉴의 첫 화면 줄: 왼쪽에 이름, 오른쪽에 현재 값을 보입니다.
 .menuRow {
   // 시안 DropdownMenuItem: 높이 38 · 안쪽 8 · 모서리 4 · 표시 16 · 오른쪽 보조 글 12px

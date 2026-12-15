@@ -12,13 +12,23 @@ import {
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
-import { Bot } from 'lucide-react';
+import {
+  Bot,
+  CircleCheck,
+  History,
+  ListChecks,
+  LoaderCircle,
+} from 'lucide-react';
 import {
   Alert,
   AlertActions,
   AlertDescription,
   AlertTitle,
   Button,
+  Trace,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
 } from '@renderer/shared/ui/kit';
 
 type Problem =
@@ -165,11 +175,43 @@ function FailureNotice({
     </AssistantMessage>
   );
 }
-type ChatRunNoticeProps = { notice: ChatRunNoticeValue };
+type ChatRunNoticeProps = {
+  notice: ChatRunNoticeValue;
+  /** 멈춘 질문을 입력 칸에 다시 채웁니다. 멈춘 답을 이어 쓰지는 않습니다. */
+  onAsk?: () => void;
+  askDisabled?: boolean;
+};
 /** 과거 실패·중단을 AI 답변으로 만들지 않고 해당 질문의 실행 상태로 읽습니다. */
-export function ChatRunNotice({ notice }: ChatRunNoticeProps): JSX.Element {
+export function ChatRunNotice({
+  notice,
+  onAsk,
+  askDisabled = false,
+}: ChatRunNoticeProps): JSX.Element {
+  // 시안 CH-11 Checkpoint: 대화 흐름 안의 ‘멈춘 지점’ 구분선과 작은 행동 하나.
   if (notice.status === 'cancelled')
-    return <StatusNotice tone="info" title="응답을 중단했습니다" />;
+    return (
+      <div
+        role="status"
+        data-chat-checkpoint
+        className="flex items-center gap-3 text-xs text-muted-foreground"
+      >
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
+        <History aria-hidden="true" className="size-3.5" />
+        답변을 멈춘 지점
+        {onAsk && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            disabled={askDisabled}
+            onClick={onAsk}
+          >
+            다시 묻기
+          </Button>
+        )}
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
+      </div>
+    );
   const failure = chatRunFailure(notice.errorCode);
   return (
     <StatusNotice tone="warning" title={failure.title}>
@@ -177,17 +219,73 @@ export function ChatRunNotice({ notice }: ChatRunNoticeProps): JSX.Element {
     </StatusNotice>
   );
 }
-type ProgressProps = { message: string };
-/** 공개 작업 설명을 기다리는 동안의 상태만 표시합니다. */
-function AnswerProgress({ message }: ProgressProps): JSX.Element {
-  return (
-    <div role="status" data-chat-progress>
-      <ul className={styles.steps}>
-        <li className={styles.stepActive}>
-          <span className={styles.stepSpinner} aria-hidden="true" />
-          {message}
+type ProgressProps = {
+  message: string;
+  commentaries: readonly QuestionCommentary[];
+  stopping: boolean;
+};
+/** 시안 CH-10 Chain of Thought: 지금 단계는 빛이 흐르고, 끝난 단계는 확인 표시로 둡니다.
+ * 단계는 AI가 공개한 작업 설명이며, 설명이 아직 없으면 진행 문구 한 줄만 보입니다. */
+function AnswerProgress({
+  message,
+  commentaries,
+  stopping,
+}: ProgressProps): JSX.Element {
+  const steps = commentaries.length;
+  if (steps === 0)
+    return (
+      <ul role="status" data-chat-progress className="m-0 mb-3 list-none p-0">
+        <li>
+          <TraceLine status="running">
+            <TraceIcon>
+              <ListChecks />
+            </TraceIcon>
+            <TraceTitle>{message}</TraceTitle>
+          </TraceLine>
         </li>
       </ul>
+    );
+  return (
+    <div role="status" data-chat-commentaries className="mb-3 grid gap-1">
+      <TraceLine status={stopping ? undefined : 'running'}>
+        <TraceIcon>
+          <ListChecks />
+        </TraceIcon>
+        <TraceTitle>
+          {stopping ? message : `근거를 찾는 중 · ${steps}단계`}
+        </TraceTitle>
+      </TraceLine>
+      <Trace className="ml-2 gap-2 border-l py-1 pl-4">
+        {commentaries.map(
+          (item: QuestionCommentary, index: number): JSX.Element => {
+            const current = index === steps - 1 && !stopping;
+            return (
+              <TraceLine
+                key={item.id}
+                status={current ? 'running' : undefined}
+                className="items-start"
+              >
+                <TraceIcon className="mt-0.5">
+                  {current ? (
+                    <LoaderCircle className="animate-spin" />
+                  ) : (
+                    <CircleCheck />
+                  )}
+                </TraceIcon>
+                <span
+                  data-chat-commentary
+                  className={
+                    'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]' +
+                    (current ? ' shimmer' : '')
+                  }
+                >
+                  {item.content}
+                </span>
+              </TraceLine>
+            );
+          },
+        )}
+      </Trace>
     </div>
   );
 }
@@ -218,23 +316,13 @@ export function ChatRunFeedback({
     <>
       {(showProgress || preview) && (
         <AssistantMessage>
-          {showProgress &&
-            (commentaries.length > 0 ? (
-              <div className={styles.commentaries} data-chat-commentaries>
-                {commentaries.map((item: QuestionCommentary): JSX.Element => (
-                  <p key={item.id} data-chat-commentary>
-                    {item.content}
-                  </p>
-                ))}
-                {run?.local.status === 'stopping' && (
-                  <span role="status" className={styles.previewStatus}>
-                    {message}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <AnswerProgress message={message} />
-            ))}
+          {showProgress && (
+            <AnswerProgress
+              message={message}
+              commentaries={commentaries}
+              stopping={run?.local.status === 'stopping'}
+            />
+          )}
           {preview && (
             <>
               {working && (

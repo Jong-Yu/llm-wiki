@@ -198,9 +198,11 @@ test.describe('선택한 외부 웹 근거', () => {
       .poll(async (): Promise<string[]> =>
         [
           ...new Set(
-            await answer
-              .getByRole('button', { name: /근거 \d 확인/ })
-              .allTextContents(),
+            (
+              await answer
+                .getByRole('button', { name: /근거 \d 확인/ })
+                .allTextContents()
+            ).map((text: string): string => text.replace(/ · 근거 \d+$/, '')),
           ),
         ].sort(),
       )

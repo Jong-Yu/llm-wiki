@@ -170,3 +170,4 @@ export {
   TooltipTrigger,
 } from './Tooltip';
 export { H1, H2, H3, H4, Muted } from './Typography';
+export { Trace, TraceIcon, TraceLine, TraceTitle } from './Trace';

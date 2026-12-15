@@ -98,7 +98,7 @@ type ChatComposerProps = {
   answeringClarification?: boolean;
   onDraft: (value: string) => void;
   attachments: readonly ChatAttachment[];
-  onAddAttachment: (text: string) => AddResult;
+  onAddAttachment: (text: string, name?: string) => AddResult;
   /** 파일 선택 대화상자를 열어 읽고 첨부합니다. 사용자에게 보일 안내 문장을 돌려주며, 없으면 파일 첨부 항목을 숨깁니다. */
   onPickFile?: () => Promise<string | null>;
   /** 놓은 파일을 한 번에 첨부하고 표시할 안내를 돌려줍니다. */
@@ -108,6 +108,7 @@ type ChatComposerProps = {
   registeredTemplates?: readonly TemplateSummary[];
   templateNotice?: string;
   onTemplate: (id: string) => void;
+  onOpenTemplates?: () => void;
   webEnabled: boolean;
   onWebEnabled: (value: boolean) => void;
   /** AI 이름(예: Claude Code)과 선택한 모델입니다. 안내 문구와 ＋ 메뉴에 보입니다. */
@@ -165,6 +166,7 @@ export function ChatComposer({
   registeredTemplates = [],
   templateNotice,
   onTemplate,
+  onOpenTemplates,
   webEnabled,
   onWebEnabled,
   providerName,
@@ -334,8 +336,8 @@ export function ChatComposer({
   }
 
   /** 붙여넣은 자료의 한도를 확인한 결과를 같은 위치에 표시합니다. */
-  function addText(text: string): void {
-    const result = onAddAttachment(text);
+  function addText(text: string, name?: string): void {
+    const result = onAddAttachment(text, name);
     setNotice(
       result === 'full'
         ? ATTACHMENT_FULL_MESSAGE
@@ -494,6 +496,7 @@ export function ChatComposer({
             registeredTemplates={registeredTemplates}
             templateNotice={templateNotice}
             onTemplate={onTemplate}
+            onOpenTemplates={onOpenTemplates}
             onPasteText={addText}
             onPickFile={
               onPickFile &&

@@ -200,7 +200,14 @@ export function ChatReply({
                               .join(' · ')}
                           </>
                         ) : (
-                          citationChip(citations[index])
+                          // 줄 위치가 없으면 문서 이름을 되풀이하지 않고 근거 번호로 구분합니다.
+                          <>
+                            <span className="sr-only">
+                              {citationChip(citations[index])}
+                              {' · '}
+                            </span>
+                            근거 {index + 1}
+                          </>
                         )}
                       </button>
                     ))}
@@ -250,6 +257,25 @@ export function ChatReply({
               ] ?? `근거 ${citation}`)
             : `근거 ${citation}`
         }
+        citationPreview={(
+          citation: number,
+        ): {
+          quote: string;
+          place: string;
+        } => {
+          const item = citations[citation - 1];
+          const chip = item ? citationChip(item) : '';
+          return {
+            quote: item ? citationText(item, 'quote') : '',
+            // 웹 자료는 줄 위치가 없으므로 ‘근거에서 열기’로 둡니다.
+            place:
+              item &&
+              citationText(item, 'kind') !== 'web' &&
+              chip.includes(' · ')
+                ? chip.split(' · ').slice(1).join(' · ')
+                : '',
+          };
+        }}
         triggerPrefix={turn.id}
         onCitation={(use: number): void =>
           onEvidence(uses[use].citation - 1, use)

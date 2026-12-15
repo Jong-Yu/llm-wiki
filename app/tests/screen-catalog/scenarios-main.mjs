@@ -423,7 +423,7 @@ export const scenarios = [
   { id: 'C-05', group: 'AI 채팅', screen: 'AI 채팅', state: '자료 붙여넣기 창', route: '/chat', kind: 'overlay', settle: 600,
     act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); } },
   { id: 'C-07', group: 'AI 채팅', screen: 'AI 채팅', state: '붙여넣은 자료 칩 · 웹 검색 켬', route: '/chat', settle: 800,
-    act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); await page.getByLabel('붙여넣을 글').fill('보도자료: 새 SDV 플랫폼은 무선 업데이트를 지원한다.\n'.repeat(8)); await button(page, '첨부에 추가').click(); await button(page, '웹 검색').click(); await page.getByLabel('질문', { exact: true }).fill('첨부한 자료와 위키를 비교해 줘'); } },
+    act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); await page.getByLabel('내용', { exact: true }).fill('보도자료: 새 SDV 플랫폼은 무선 업데이트를 지원한다.\n'.repeat(8)); await button(page, '질문에 붙이기').click(); await button(page, '웹 검색').click(); await page.getByLabel('질문', { exact: true }).fill('첨부한 자료와 위키를 비교해 줘'); } },
   { id: 'C-08', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 작성 중', route: '/chat', settle: 2500,
     act: async (page) => { await freshChat(page); await ask(page, '센서 경고 조건을 정리해줘 #느림'); } },
   { id: 'C-09', group: 'AI 채팅', screen: 'AI 채팅', state: '응답 중단 후', settle: 1500,
@@ -452,7 +452,7 @@ export const scenarios = [
   { id: 'C-19', group: 'AI 채팅', screen: 'AI 채팅', state: 'AI 연결 전', data: 'altered', route: '/chat', rules: AI_REQUIRED, settle: 1800 },
   { id: 'C-20', group: 'AI 채팅', screen: 'AI 채팅', state: '열 수 없는 대화 주소', route: '/chat?conversationId=' + 'b'.repeat(32), settle: 2000 },
   { id: 'C-21', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 질문이 검토 판단 확인 필요로 멈춤', route: '/chat', settle: 1500,
-    act: async (page) => { await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('menuitem', { name: /주간 보고 양식/ }).click().catch(() => page.getByText('주간 보고 양식').first().click()); await ask(page, '이번 주 센서 점검 결과를 정리해줘 #템플릿'); await wait(page, 15000); } },
+    act: async (page) => { await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).click(); await page.getByRole('button', { name: /질문하기$/ }).click(); await ask(page, '이번 주 센서 점검 결과를 정리해줘 #템플릿'); await wait(page, 15000); } },
   { id: 'C-22', group: 'AI 채팅', screen: 'AI 채팅', state: '대화 불러오는 중', data: 'altered', route: '/chat', rules: { 'recovery:execute': hang }, settle: 600 },
   { id: 'C-30', group: 'AI 채팅', screen: '산출물', state: '결과물 없음', route: '/artifact', settle: 1500 },
 
@@ -778,7 +778,7 @@ export const scenarios = [
   { id: 'C-34', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 양식으로 만든 파일 답변', route: '/templates?mode=register', settle: 2500,
     act: async (page, context) => {
       await page.getByLabel('템플릿 이름').fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await button(page, '파일 선택').click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); await button(page, '템플릿 등록').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000);
-      await context.open('/chat'); await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('menuitem', { name: /주간 보고 양식/ }).click().catch(() => page.getByText('주간 보고 양식').first().click());
+      await context.open('/chat'); await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).click(); await page.getByRole('button', { name: /질문하기$/ }).click();
       await ask(page, '이번 주 점검 결과를 양식으로 정리해줘 #템플릿');
       await page.getByText(/주간 보고 양식 템플릿 · .*KB/).first().waitFor({ timeout: 60000 });
     } },
