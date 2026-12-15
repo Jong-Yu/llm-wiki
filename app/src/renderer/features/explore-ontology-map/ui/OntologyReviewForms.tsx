@@ -23,6 +23,8 @@ export type ReviewFormProps = {
   basis: CorrectionBasis;
   blocked: boolean;
   onSubmit: (command: DecisionCommand) => Promise<void>;
+  /** 지도 관계선 창에서 ‘승인’·‘반려’로 들어오면 그 결과를 미리 고릅니다(이유는 여전히 필수). */
+  initialAction?: 'accept' | 'reject';
 };
 type AssertionFormProps = ReviewFormProps & { mode: 'review' | 'policy' };
 
@@ -32,13 +34,17 @@ function AssertionForm({
   blocked,
   onSubmit,
   mode,
+  initialAction,
 }: AssertionFormProps): JSX.Element {
   const errorId = useId();
   const base = mode === 'policy' ? policyInput(basis) : reviewInput(basis);
   const leaves = reviewLeaves(base);
   const form = useForm<ReviewFormValues>({
     resolver: zodResolver(reviewFormSchema),
-    defaultValues: initialReviewValues(leaves),
+    defaultValues: {
+      ...initialReviewValues(leaves),
+      ...(mode === 'review' && initialAction ? { action: initialAction } : {}),
+    },
   });
   const action = useWatch({ control: form.control, name: 'action' });
   const [error, setError] = useState<string | null>(null);

@@ -32,6 +32,7 @@ type OntologyReviewPageProps = {
   onSaved: (receipt: CorrectionReceipt) => void;
   onInvalidate: () => void;
   onDiscard: () => void;
+  initialAction?: 'accept' | 'reject';
 };
 
 /** 읽은 근거·초안은 닫기와 탭 전환에도 유지하고 저장 후 새 검토는 다시 읽게 합니다. */
@@ -42,6 +43,7 @@ export function OntologyReviewPage({
   onSaved,
   onInvalidate,
   onDiscard,
+  initialAction,
 }: OntologyReviewPageProps): JSX.Element {
   const focusAnchor = useOntologyTaskFocus(open);
   const [tab, setTab] = useState(
@@ -173,7 +175,10 @@ export function OntologyReviewPage({
                         data-ontology-editor
                       >
                         <h2>검토 결정</h2>
-                        <OntologySourceReviewForm {...props} />
+                        <OntologySourceReviewForm
+                          {...props}
+                          initialAction={initialAction}
+                        />
                       </section>
                     </div>
                   ),

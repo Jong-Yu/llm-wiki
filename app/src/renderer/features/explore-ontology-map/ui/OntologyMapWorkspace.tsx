@@ -20,6 +20,7 @@ import {
   toast,
 } from '@renderer/shared/ui/kit';
 import {
+  BanIcon,
   CheckIcon,
   CircleAlertIcon,
   PencilIcon,
@@ -93,6 +94,8 @@ type OntologyDraft = {
   key: string;
   kind: OntologyDraftKind;
   basis: CorrectionBasis;
+  /** 관계선 창의 ‘승인’·‘반려’로 연 검토는 그 결과를 미리 고릅니다. */
+  action?: 'accept' | 'reject';
 };
 type CleanupWorkspace = {
   document: string;
@@ -301,7 +304,13 @@ export function OntologyMapWorkspace(): JSX.Element {
   function beginCorrection(assertion: MapAssertion): void {
     selectAssertion(assertion, 'edit');
   }
-  function beginReview(assertion: MapAssertion): void {
+  /** 관계선 창의 ‘승인’·‘반려’가 고른 결과입니다. 새 검토 초안을 만들 때 한 번만 씁니다. */
+  const requestedAction = useRef<'accept' | 'reject' | null>(null);
+  function beginReview(
+    assertion: MapAssertion,
+    action: 'accept' | 'reject' | null = null,
+  ): void {
+    requestedAction.current = action;
     selectAssertion(assertion, 'review');
   }
   function beginRelation(knowledge: DocumentKnowledge): void {
@@ -479,7 +488,11 @@ export function OntologyMapWorkspace(): JSX.Element {
         key: activeDraftKey,
         kind: taskKind,
         basis: result.data,
+        ...(taskKind === 'review' && requestedAction.current
+          ? { action: requestedAction.current }
+          : {}),
       };
+      requestedAction.current = null;
       setDrafts((previous: OntologyDraft[]): OntologyDraft[] =>
         previous.some((item: OntologyDraft): boolean => item.key === draft.key)
           ? previous
@@ -1105,20 +1118,33 @@ export function OntologyMapWorkspace(): JSX.Element {
                                   {EDGE_ORIGIN_LABELS[assertion.origin]}
                                   {line ? ` · 근거 ${line}행` : ''}
                                 </p>
-                                <p className="line-clamp-3 text-sm">
+                                {/* 인용을 누르면 관계 상세가 열립니다. */}
+                                <button
+                                  type="button"
+                                  title="관계 자세히 보기"
+                                  data-slot="edge-quote"
+                                  className="line-clamp-3 rounded-sm bg-transparent p-0 text-left text-sm leading-6 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                  onClick={(): void => {
+                                    setPeekKey(null);
+                                    selectAssertion(assertion);
+                                  }}
+                                >
                                   {quote
                                     ? `“${quote}”`
                                     : '확인 가능한 원문 인용이 없습니다.'}
-                                </p>
-                                <div className="flex items-center gap-1.5">
+                                </button>
+                                {/* 시안 OD-01: 승인 · 정정 · 반려. 판단 이유는 열린 검토 화면에서 꼭 적습니다. */}
+                                <div className="flex items-center gap-1">
                                   <KitButton
                                     size="sm"
                                     className="flex-1"
                                     disabled={loadingBasis || !assertion.claim}
-                                    onClick={(): void => beginReview(assertion)}
+                                    onClick={(): void =>
+                                      beginReview(assertion, 'accept')
+                                    }
                                   >
                                     <CheckIcon />
-                                    검토·판단
+                                    승인
                                   </KitButton>
                                   {correctable && (
                                     <KitButton
@@ -1136,14 +1162,16 @@ export function OntologyMapWorkspace(): JSX.Element {
                                     </KitButton>
                                   )}
                                   <KitButton
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={(): void => {
-                                      setPeekKey(null);
-                                      selectAssertion(assertion);
-                                    }}
+                                    size="icon-sm"
+                                    variant="outline"
+                                    aria-label="반려"
+                                    title="반려"
+                                    disabled={loadingBasis || !assertion.claim}
+                                    onClick={(): void =>
+                                      beginReview(assertion, 'reject')
+                                    }
                                   >
-                                    자세히
+                                    <BanIcon />
                                   </KitButton>
                                 </div>
                               </>
@@ -1307,7 +1335,13 @@ export function OntologyMapWorkspace(): JSX.Element {
       </WorkspacePage>
       {drafts.map((draft: OntologyDraft): JSX.Element | null => {
         if (draft.kind === 'review')
-          return <OntologyReviewPage key={draft.key} {...draftProps(draft)} />;
+          return (
+            <OntologyReviewPage
+              key={draft.key}
+              {...draftProps(draft)}
+              initialAction={draft.action}
+            />
+          );
         if (draft.kind === 'edit')
           return (
             <OntologyCorrectionPage key={draft.key} {...draftProps(draft)} />
