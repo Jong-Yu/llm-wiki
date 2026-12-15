@@ -65,35 +65,47 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  margin: var(--wiki-layout-workbench-panel-gap) 0
-    var(--wiki-layout-workbench-panel-gap)
+  // 시안 앱 틀은 바깥 p-3 pb-0: 아래는 상태줄과 바로 붙습니다.
+  margin: var(--wiki-layout-workbench-panel-gap) 0 0
     var(--wiki-layout-workbench-panel-gap);
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  // 시안 앱 틀(shell2): rounded-xl · p-3 · 칸 사이 gap-4
+  border-radius: var(--wiki-radius-12, 12px);
   background: var(--wiki-color-surface-panel);
-  padding: 0 12px 12px;
+  padding: 12px;
+  gap: 16px;
 }
 .brand {
   display: flex;
   min-width: 0;
-  height: 60px;
-  min-height: 60px;
+  height: 40px;
+  min-height: 40px;
   align-items: center;
-  gap: 10px;
-  padding: 0 6px;
-  font-size: 15px;
-  font-weight: 650;
+  gap: 8px;
+  font-size: var(--wiki-font-size-16, 16px);
+  font-weight: var(--wiki-font-weight-semibold, 600);
+  line-height: 24px;
+  letter-spacing: -0.025em;
 }
 .navigationBadge {
+  // 시안 Badge neutral(활성 메뉴에서는 default): h-5 · min-w-5 · px-1 · 12px 500
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-left: auto;
   min-width: 20px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 4px;
   border-radius: 999px;
   font-size: var(--wiki-font-size-12);
-  line-height: 18px;
-  text-align: center;
-  color: var(--wiki-color-button-primary-foreground);
-  background: var(--wiki-color-button-primary-background);
+  font-weight: var(--wiki-font-weight-medium, 500);
+  line-height: 16px;
+  color: var(--wiki-color-ui-muted-foreground);
+  background: var(--wiki-color-ui-muted);
+  [aria-current='page'] > & {
+    color: var(--wiki-color-ui-primary-foreground);
+    background: var(--wiki-color-ui-primary);
+  }
 }
 .navigationText {
   overflow: hidden;
@@ -104,12 +116,13 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--wiki-component-control-height);
-  margin: 2px 0 20px;
+  min-height: 40px;
   padding: 0 var(--wiki-space-12);
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-component-control-radius);
+  border-radius: var(--wiki-radius-8, 8px);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
   font-size: var(--wiki-font-size-13);
+  font-weight: var(--wiki-font-weight-medium, 500);
   background: var(--wiki-color-surface-canvas);
 }
 .workspaceArrow {
@@ -126,12 +139,14 @@
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--wiki-space-8);
+  // 시안 NavItem: h-9 · px-3 · gap-3 · text-base(14) · 아이콘 20
+  gap: var(--wiki-space-12, 12px);
   min-height: var(--wiki-component-control-height);
   padding: 0 var(--wiki-space-12);
   border-radius: var(--wiki-component-control-radius);
   color: var(--wiki-color-text-secondary);
-  font-size: 13px;
+  font-size: var(--wiki-font-size-14, 14px);
+  line-height: 22px;
   &:hover:not([aria-current='page']) {
     background: var(--wiki-color-surface-hover);
     color: var(--wiki-color-text-primary);
@@ -139,7 +154,7 @@
   &[aria-current='page'] {
     background: var(--wiki-color-action-surface);
     color: var(--wiki-color-action-primary);
-    font-weight: var(--wiki-font-weight-semibold);
+    font-weight: var(--wiki-font-weight-medium, 500);
   }
 }
 // 도움말처럼 링크 모양으로 놓는 메뉴 단추입니다.
@@ -155,8 +170,9 @@
   }
 }
 .sidebarBottom {
+  display: grid;
+  gap: 4px;
   margin-top: auto;
-  padding-top: 16px;
 }
 /* 모든 화면이 같은 구조: 위치 경로 헤더 패널 + 본문 패널(들)을 패널 간격으로 나눕니다. */
 .main {
@@ -167,7 +183,8 @@
   min-height: 0;
   flex-direction: column;
   gap: var(--wiki-layout-workbench-panel-gap);
-  margin: var(--wiki-layout-workbench-panel-gap);
+  margin: var(--wiki-layout-workbench-panel-gap)
+    var(--wiki-layout-workbench-panel-gap) 0;
   container: workbench / inline-size;
 }
 .topbar {
@@ -177,11 +194,13 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
-  padding: 0 24px;
+  gap: 8px;
+  // 시안 PageHeader: h-14 · rounded-xl · px-4 · gap-2 · shadow-sm
+  padding: 0 16px;
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  border-radius: var(--wiki-radius-12, 12px);
   background: var(--wiki-color-surface-canvas);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
 }
 .sidebarToggle {
   display: inline-flex;
@@ -204,8 +223,13 @@
   }
 }
 .sidebarToggle {
-  width: var(--wiki-component-control-height);
+  // 시안 ghost icon-sm 단추: 32 · 진한 글자 · 아이콘 16
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
   padding: 0;
+  color: var(--wiki-color-text-primary);
+  border: 0;
 }
 .backButton {
   display: inline-flex;
@@ -280,8 +304,9 @@
   margin: 0;
   overflow: hidden;
   font-size: inherit;
-  font-weight: var(--wiki-font-weight-regular, 400);
-  line-height: inherit;
+  // 시안 BreadcrumbPage: 진한 글자 · 500
+  font-weight: var(--wiki-font-weight-medium, 500);
+  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -324,8 +349,9 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  border-radius: var(--wiki-radius-12, 12px);
   background: var(--wiki-color-surface-canvas);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
   container: workspace / inline-size;
 }
 /* 화면 이동 때 프로그램이 주는 포커스(스킵 링크·스크린 리더 안내용)는 본문 전체를 감싸는 큰 윤곽선으로 보이지 않게 합니다. 안쪽 조작 요소의 포커스 표시는 그대로입니다. */
@@ -343,11 +369,11 @@
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 16px;
+  // 시안 상태줄: h-8 · px-4 · gap-2 · 바탕색 그대로(선 없음)
+  gap: 8px;
   min-width: 0;
-  padding: 0 12px;
-  border-top: 1px solid var(--wiki-color-border-default);
-  background: var(--wiki-color-surface-panel);
+  padding: 0 16px;
+  background: transparent;
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
   line-height: var(--wiki-font-line-height-caption);
@@ -355,23 +381,22 @@
 .connection {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 .connectedDot,
+.checkingDot,
 .disconnectedDot {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--wiki-color-text-secondary);
+  background: var(--wiki-color-status-danger);
 }
 .connectedDot {
   background: var(--wiki-color-status-success);
 }
-.statusWorkspace {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.checkingDot {
+  background: var(--wiki-color-status-warning);
 }
 .sessionStatus {
   display: flex;
@@ -505,9 +530,6 @@
   }
   .topbar {
     padding-inline: 12px;
-  }
-  .statusWorkspace {
-    display: none;
   }
 }
 @media (max-width: 520px) {

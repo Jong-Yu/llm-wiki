@@ -1,4 +1,4 @@
-/* Generated from app/design/tokens.json (SHA-256 e4a63f5ea6bd365242670e921999bbc1e85f9d2099aefbdbfb2bd07473ea7d36). Do not edit. */
+/* Generated from app/design/tokens.json (SHA-256 415df087ef2c53394254611b6b29e6306d31082604546e3f5df07508061b5c95). Do not edit. */
 .wiki-theme, [data-wiki-theme="light"] {
   color-scheme: light;
   --wiki-color-ai-canvas: #ffffff;
@@ -37,7 +37,7 @@
   --wiki-color-relation-expert-surface: #f3eafb;
   --wiki-color-relation-candidate: #946114;
   --wiki-color-relation-candidate-surface: #fcf3df;
-  --wiki-font-family-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", sans-serif;
+  --wiki-font-family-ui: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   --wiki-font-family-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   --wiki-font-size-11: 11px;
   --wiki-font-size-12: 12px;
@@ -171,17 +171,17 @@
   --wiki-color-workbench-status-foreground: #616161;
   --wiki-component-control-radius: 6px;
   --wiki-color-surface-backdrop: #eef0f2;
-  --wiki-layout-workbench-panel-gap: 8px;
+  --wiki-layout-workbench-panel-gap: 12px;
   --wiki-layout-workbench-activity-width: 48px;
   --wiki-layout-workbench-explorer-width: 204px;
   --wiki-layout-workbench-title-height: 36px;
-  --wiki-layout-workbench-status-height: 26px;
+  --wiki-layout-workbench-status-height: 32px;
   --wiki-component-control-height: 36px;
   --wiki-component-control-height-small: 32px;
   --wiki-component-control-icon-size: 16px;
   --wiki-component-control-line-height: 20px;
-  --wiki-layout-workbench-navigation-width: 208px;
-  --wiki-layout-workbench-header-height: 52px;
+  --wiki-layout-workbench-navigation-width: 240px;
+  --wiki-layout-workbench-header-height: 56px;
   --wiki-color-border-control: #858b94;
   --wiki-color-surface-hover: #f5f6f7;
   --wiki-color-button-primary-hover-background: #b03f1a;
@@ -268,7 +268,7 @@
   --wiki-color-relation-expert-surface: #f3eafb;
   --wiki-color-relation-candidate: #946114;
   --wiki-color-relation-candidate-surface: #fcf3df;
-  --wiki-font-family-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", sans-serif;
+  --wiki-font-family-ui: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   --wiki-font-family-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   --wiki-font-size-11: 11px;
   --wiki-font-size-12: 12px;
@@ -402,17 +402,17 @@
   --wiki-color-workbench-status-foreground: #605a4c;
   --wiki-component-control-radius: 6px;
   --wiki-color-surface-backdrop: #e8e2d0;
-  --wiki-layout-workbench-panel-gap: 8px;
+  --wiki-layout-workbench-panel-gap: 12px;
   --wiki-layout-workbench-activity-width: 48px;
   --wiki-layout-workbench-explorer-width: 204px;
   --wiki-layout-workbench-title-height: 36px;
-  --wiki-layout-workbench-status-height: 26px;
+  --wiki-layout-workbench-status-height: 32px;
   --wiki-component-control-height: 36px;
   --wiki-component-control-height-small: 32px;
   --wiki-component-control-icon-size: 16px;
   --wiki-component-control-line-height: 20px;
-  --wiki-layout-workbench-navigation-width: 208px;
-  --wiki-layout-workbench-header-height: 52px;
+  --wiki-layout-workbench-navigation-width: 240px;
+  --wiki-layout-workbench-header-height: 56px;
   --wiki-color-border-control: #8a8270;
   --wiki-color-surface-hover: #f5f1e7;
   --wiki-color-button-primary-hover-background: #b03f1a;
@@ -426,11 +426,11 @@
   --wiki-font-line-height-caption: 1.5;
   --wiki-font-line-height-heading: 1.4;
   --wiki-component-control-height-touch: 44px;
-  --wiki-color-ui-background: #fbf9f3;
+  --wiki-color-ui-background: #fdfbf6;
   --wiki-color-ui-foreground: #2a2a2a;
-  --wiki-color-ui-card: #fbf9f3;
+  --wiki-color-ui-card: #fdfbf6;
   --wiki-color-ui-card-foreground: #2a2a2a;
-  --wiki-color-ui-popover: #fbf9f3;
+  --wiki-color-ui-popover: #fdfbf6;
   --wiki-color-ui-popover-foreground: #2a2a2a;
   --wiki-color-ui-primary: #b9431c;
   --wiki-color-ui-primary-foreground: #ffffff;
@@ -454,11 +454,11 @@
   --wiki-color-ui-expert-soft: #f3eafb;
   --wiki-color-ui-candidate: #946114;
   --wiki-color-ui-candidate-soft: #fcf3df;
-  --wiki-color-ui-border: #e3dcc7;
+  --wiki-color-ui-border: #e6dfd0;
   --wiki-color-ui-input: #8a8270;
   --wiki-color-ui-ring: #b9431c;
-  --wiki-color-ui-panel: #f5f1e6;
-  --wiki-color-ui-backdrop: #e8e2d0;
+  --wiki-color-ui-panel: #f8f4ec;
+  --wiki-color-ui-backdrop: #efeadf;
 }
 
 [data-wiki-theme="dark"] {
@@ -499,7 +499,7 @@
   --wiki-color-relation-expert-surface: #35233f;
   --wiki-color-relation-candidate: #e8bf79;
   --wiki-color-relation-candidate-surface: #3b3220;
-  --wiki-font-family-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", "Apple SD Gothic Neo", sans-serif;
+  --wiki-font-family-ui: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
   --wiki-font-family-mono: ui-monospace, SFMono-Regular, Consolas, monospace;
   --wiki-font-size-11: 11px;
   --wiki-font-size-12: 12px;
@@ -633,17 +633,17 @@
   --wiki-color-workbench-status-foreground: #bdbdbd;
   --wiki-component-control-radius: 6px;
   --wiki-color-surface-backdrop: #141516;
-  --wiki-layout-workbench-panel-gap: 8px;
+  --wiki-layout-workbench-panel-gap: 12px;
   --wiki-layout-workbench-activity-width: 48px;
   --wiki-layout-workbench-explorer-width: 204px;
   --wiki-layout-workbench-title-height: 36px;
-  --wiki-layout-workbench-status-height: 26px;
+  --wiki-layout-workbench-status-height: 32px;
   --wiki-component-control-height: 36px;
   --wiki-component-control-height-small: 32px;
   --wiki-component-control-icon-size: 16px;
   --wiki-component-control-line-height: 20px;
-  --wiki-layout-workbench-navigation-width: 208px;
-  --wiki-layout-workbench-header-height: 52px;
+  --wiki-layout-workbench-navigation-width: 240px;
+  --wiki-layout-workbench-header-height: 56px;
   --wiki-color-border-control: #828a96;
   --wiki-color-surface-hover: #2a2d32;
   --wiki-color-button-primary-hover-background: #2b70b8;

@@ -363,23 +363,16 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
     !selection &&
     snapshot.workspaces.length > 0 &&
     workspaceDataRoutes.includes(location.pathname);
-  const workspaceName =
-    snapshot?.status === 'connected'
-      ? (snapshot.workspaces.find(
-          (workspace: (typeof snapshot.workspaces)[number]): boolean =>
-            workspace.id === selection?.tenant,
-        )?.displayName ?? '작업 공간')
-      : undefined;
   const connectionLabel =
     connection.status === 'loading'
-      ? '연결 확인 중'
+      ? '서버 확인 중…'
       : connection.status === 'error'
-        ? '연결 상태 확인 실패'
+        ? '서버 연결 실패'
         : serverUnreachable
           ? '서버 연결 끊김'
           : connected
-            ? '연결됨'
-            : '연결되지 않음';
+            ? '서버 연결됨'
+            : '서버 연결 안 됨';
 
   /** 작은 창에서 목적지를 열면 본문을 가리고 있던 탐색기를 접습니다. */
   const openDestination = (): void => {
@@ -495,7 +488,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   setSidebarOpen(!sidebarOpen);
                 }}
               >
-                <Icon name="panel-left" size={18} />
+                <Icon name="panel-left" size={16} />
               </button>
               <button
                 type="button"
@@ -555,7 +548,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   }
                   onClick={openDestination}
                 >
-                  <item.icon size={18} aria-hidden="true" />
+                  <item.icon size={20} strokeWidth={1.75} aria-hidden="true" />
                   <span className={styles.navigationText}>{item.label}</span>
                   {item.path === '/review' && todoCount ? (
                     <>
@@ -586,7 +579,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   }
                   onClick={openDestination}
                 >
-                  <ShieldIcon size={18} aria-hidden="true" />
+                  <ShieldIcon size={20} strokeWidth={1.75} aria-hidden="true" />
                   <span className={styles.navigationText}>관리자</span>
                 </Link>
               ) : null}
@@ -604,7 +597,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 }
                 onClick={openDestination}
               >
-                <SettingsIcon size={18} aria-hidden="true" />
+                <SettingsIcon size={20} strokeWidth={1.75} aria-hidden="true" />
                 <span className={styles.navigationText}>설정</span>
               </Link>
             </div>
@@ -728,17 +721,16 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
             <Link to="/settings" className={styles.connection}>
               <span
                 className={
-                  connected && !serverUnreachable
-                    ? styles.connectedDot
-                    : styles.disconnectedDot
+                  connection.status === 'loading'
+                    ? styles.checkingDot
+                    : connected && !serverUnreachable
+                      ? styles.connectedDot
+                      : styles.disconnectedDot
                 }
                 aria-hidden="true"
               />
               <span>{connectionLabel}</span>
             </Link>
-            <span className={styles.statusWorkspace}>
-              {workspaceName || 'LLM Wiki'}
-            </span>
             <div className={styles.sessionStatus}>
               {update.state === 'ready' && (
                 <button

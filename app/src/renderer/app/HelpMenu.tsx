@@ -55,9 +55,9 @@ export function HelpMenu({ compact, onNavigate }: HelpMenuProps): JSX.Element {
           aria-label="도움말"
           title={compact ? '도움말' : undefined}
         >
-          <CircleQuestionMarkIcon size={18} />
+          <CircleQuestionMarkIcon size={20} strokeWidth={1.75} />
           <span className={styles.navigationText}>도움말</span>
-          <ChevronUpIcon size={14} className={styles.navigationText} />
+          <ChevronUpIcon size={16} className={styles.navigationText} />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side="top" align="start" className="w-56">
