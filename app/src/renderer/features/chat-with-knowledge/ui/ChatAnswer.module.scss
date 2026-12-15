@@ -1,8 +1,8 @@
 .markdown {
   max-inline-size: 100%;
-  // 시안 MessageResponse: text-md(16) · leading-7(28) · 문단 사이 12 · 소제목은 본문 크기 굵게
-  font-size: var(--wiki-font-size-16);
-  line-height: 28px;
+  // 시안 MessageResponse는 16/28이지만 사용자 결정(12-15)으로 15/24로 줄였습니다. 문단 사이 12.
+  font-size: var(--wiki-font-size-15);
+  line-height: 24px;
   word-break: keep-all;
   overflow-wrap: anywhere;
 
