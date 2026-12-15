@@ -102,6 +102,11 @@
   }
 }
 
+// 시안 CardHeader(p-6) 아래 CardContent까지 24: 폼 자체 위 여백 8에 16을 더합니다.
+.login:not(.waiting) .loginBrand {
+  margin-bottom: var(--wiki-space-16);
+}
+
 .login .loginMark {
   width: 24px;
   height: 24px;
@@ -126,7 +131,8 @@
   min-width: 0;
   height: 40px;
   padding: 0;
-  margin: 0;
+  // 시안 TabsContent mt-2: 탭 아래 첫 칸까지 폼 간격 16에 8을 더합니다.
+  margin: 0 0 var(--wiki-space-8);
   border: 0;
   border-bottom: 1px solid var(--wiki-color-border-default);
   border-radius: 0;

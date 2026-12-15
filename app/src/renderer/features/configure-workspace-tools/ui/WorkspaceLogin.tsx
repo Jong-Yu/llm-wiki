@@ -188,12 +188,12 @@ export function WorkspaceLogin({
               : '로그인 상태를 불러오지 못했습니다.'}
           </div>
         )}
-        <div className="mt-2 flex flex-wrap items-center gap-3">
+        {/* 시안 CardFooter: 내용과 바닥글 사이 24 */}
+        <div className="mt-6 flex flex-wrap items-center gap-3">
           {tools.connectionError && !waiting && !inlineError && (
             <KitButton
               variant="link"
               size="sm"
-              className="h-auto px-0"
               disabled={tools.connectionPending !== null}
               onClick={(): void => {
                 void tools.refresh();
@@ -203,7 +203,7 @@ export function WorkspaceLogin({
             </KitButton>
           )}
           {waiting ? null : (
-            <KitButton asChild variant="link" size="sm" className="h-auto px-0">
+            <KitButton asChild variant="link" size="sm">
               <Link to="/guide">
                 사용자 가이드
                 <ArrowUpRight />
