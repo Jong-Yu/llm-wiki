@@ -594,6 +594,10 @@
   align-items: start;
   padding-top: 20px;
 }
+// 시안 OD-03: 정정 화면은 넓은 원문과 오른쪽 360px 입력 칸입니다.
+.correctionComparison {
+  grid-template-columns: minmax(0, 1fr) 360px;
+}
 .referencePane,
 .editorPane {
   min-width: 0;
