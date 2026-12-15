@@ -1,9 +1,6 @@
 .root {
   container-type: inline-size;
   min-width: 0;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-component-control-radius);
-  overflow: hidden;
   // 시안 Button outline(size sm): 높이 32 · 테두리 input/60 · 13px 500 · shadow-sm
   button:where(:not([data-slot])) {
     font: inherit;
@@ -29,39 +26,36 @@
     outline-offset: 2px;
   }
   > p {
-    padding: var(--wiki-space-12);
+    padding-block: var(--wiki-space-8);
   }
 }
+// 시안 DH-07: 상자 밖 위에 ‘바뀐 줄 N개 · 앞뒤 1줄 함께’ 한 줄을 둡니다.
 .toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--wiki-space-12);
-  padding: var(--wiki-space-12);
-  border-bottom: 1px solid var(--wiki-color-border-default);
+  margin-bottom: var(--wiki-space-8);
   h4 {
     display: flex;
-    align-items: center;
-    gap: var(--wiki-space-8);
+    align-items: baseline;
+    gap: var(--wiki-space-4);
     margin: 0 auto 0 0;
+    font-size: var(--wiki-font-size-14);
+    font-weight: var(--wiki-font-weight-semibold, 600);
+    line-height: 20px;
   }
 }
-// 추가·삭제 건수는 글자 대신 색이 있는 알약으로 보여 줍니다.
-.added,
-.removed {
-  padding: 0 10px;
-  border-radius: 999px;
+.note {
   font-size: var(--wiki-font-size-12);
-  font-weight: 600;
-  line-height: 22px;
+  font-weight: var(--wiki-font-weight-regular, 400);
+  color: var(--wiki-color-text-secondary);
 }
-.added {
-  background-color: var(--wiki-color-status-success-surface);
-  color: var(--wiki-color-status-success);
-}
-.removed {
-  background-color: var(--wiki-color-status-danger-surface);
-  color: var(--wiki-color-status-danger);
+.box {
+  min-width: 0;
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: var(--wiki-component-control-radius);
+  overflow: hidden;
 }
 // 이전·다음 버튼은 건수를 가운데 두고 하나로 이어진 이동 막대로 만듭니다.
 .stepper {
@@ -117,7 +111,7 @@
 }
 .cell {
   display: grid;
-  grid-template-columns: 3.5em 1.2em minmax(0, 1fr);
+  grid-template-columns: 2.25em minmax(0, 1fr);
   align-items: start;
   min-width: 0;
   border-bottom: 1px solid var(--wiki-color-border-default);
@@ -140,13 +134,17 @@
   font-size: var(--wiki-font-size-13);
   line-height: 22px;
 }
+// 시안 DH-07은 줄 번호 없이 부호 칸만 둡니다. 번호는 화면 읽기 프로그램에만 남깁니다.
 .number {
-  text-align: right;
-  padding-right: var(--wiki-space-8);
-  color: var(--wiki-color-text-secondary);
-  user-select: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .sign {
+  text-align: center;
   font-weight: var(--wiki-font-weight-medium);
   user-select: none;
 }
@@ -179,9 +177,22 @@
   font-size: var(--wiki-font-size-12);
   user-select: none;
 }
-.context {
+// 펼치기는 상자 안의 흐린 한 줄로 둡니다(시안 DH-07에는 단추 테두리가 없습니다).
+.root .context {
   width: 100%;
-  text-align: center;
+  min-height: 24px;
+  padding: 0 0 0 2.25em;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--wiki-color-surface-subtle, transparent);
+  color: var(--wiki-color-text-secondary);
+  font-size: var(--wiki-font-size-12);
+  font-weight: var(--wiki-font-weight-regular, 400);
+  text-align: left;
+  &:hover {
+    color: var(--wiki-color-text-primary);
+  }
 }
 .pagination {
   display: flex;

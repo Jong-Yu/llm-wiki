@@ -167,10 +167,10 @@ async function selectDocumentState(label: string): Promise<void> {
   );
 }
 
-/** 헤더 위치 경로의 '문서' 링크로 문서 목록에 돌아갑니다(편집 이력 항목을 거치지 않음). */
+/** 헤더의 '← 문서' 단추(또는 위치 경로의 '문서' 링크)로 문서 목록에 돌아갑니다(편집 이력 항목을 거치지 않음). */
 async function goToList(): Promise<void> {
   await until(
-    `(() => { const a = document.querySelector('nav[aria-label="현재 위치"] a'); if(!a || !a.getBoundingClientRect().width) return false; a.click(); return true; })()`,
+    `(() => { const a = document.querySelector('nav[aria-label="현재 위치"] a') ?? Array.from(document.querySelectorAll('header button')).find((b) => b.textContent.trim() === '문서'); if(!a || !a.getBoundingClientRect().width) return false; a.click(); return true; })()`,
   );
   await js(
     'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
@@ -1063,7 +1063,7 @@ async function verify(): Promise<void> {
   assert.equal(String(metadataComparison).includes('schema_version'), false);
   assert.ok(
     await js(
-      "document.querySelector('[aria-label=\"본문 비교\"]').innerText.includes('변경 없음')",
+      "document.querySelector('[aria-label=\"본문 비교\"]').innerText.includes('바뀐 줄 없음')",
     ),
   );
   await click('편집으로');

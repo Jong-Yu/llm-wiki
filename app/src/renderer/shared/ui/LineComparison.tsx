@@ -32,6 +32,11 @@ function LineCell({
 }: LineCellProps): JSX.Element {
   const parts =
     line && changed && other ? inlineChange(line.text, other.text) : null;
+  // 시안 DH-07: 줄 끝 표시는 줄 끝만 다를 때(또는 짝 없는 줄의 특이한 끝)만 보입니다.
+  const showEnding =
+    !!line &&
+    changed &&
+    (other ? other.ending !== line.ending : line.ending !== '\n');
   return (
     <div
       className={styles.cell}
@@ -67,15 +72,17 @@ function LineCell({
             ) : (
               line.text
             )}
-            <small className={styles.ending}>
-              {line.ending === '\r\n'
-                ? ' ↵ CRLF'
-                : line.ending === '\r'
-                  ? ' ↵ CR'
-                  : line.ending === '\n'
-                    ? ' ↵ LF'
-                    : ' ∅ 최종 개행 없음'}
-            </small>
+            {showEnding && (
+              <small className={styles.ending}>
+                {line.ending === '\r\n'
+                  ? ' ↵ CRLF'
+                  : line.ending === '\r'
+                    ? ' ↵ CR'
+                    : line.ending === '\n'
+                      ? ' ↵ LF'
+                      : ' ∅ 최종 개행 없음'}
+              </small>
+            )}
           </>
         ) : (
           <span className={styles.absent}>줄 없음</span>
@@ -101,9 +108,13 @@ export function LineComparison({
   );
   const [position, setPosition] = useState(0);
   const [page, setPage] = useState(0);
-  const [context, setContext] = useState(3);
+  // 시안 DH-07 ‘앞뒤 1줄 함께’: 바뀐 줄 앞뒤로 한 줄씩만 보입니다.
+  const [context, setContext] = useState(1);
   const [all, setAll] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  const changedRows = diff.rows.filter(
+    (row: ComparisonRow): boolean => row.kind === 'change',
+  ).length;
   const active = Math.min(position, Math.max(0, diff.changes.length - 1));
   const change = diff.changes[active];
   const start = all || !change ? 0 : Math.max(0, change.start - context);
@@ -119,7 +130,7 @@ export function LineComparison({
     setPosition(next);
     setPage(0);
     setAll(false);
-    setContext(3);
+    setContext(1);
     heading.current?.focus({ preventScroll: true });
     heading.current?.scrollIntoView({ block: 'nearest' });
   }
@@ -127,53 +138,61 @@ export function LineComparison({
     <section className={styles.root} aria-label="줄별 비교">
       <div className={styles.toolbar}>
         <h4 ref={heading} tabIndex={-1}>
-          줄별 변경
-          <span className={styles.added}>+{diff.added} 추가</span>
-          <span className={styles.removed}>−{diff.removed} 삭제</span>
-        </h4>
-        <nav aria-label="변경 구간 이동" className={styles.stepper}>
-          <button
-            aria-label="이전 변경"
-            title="이전 변경"
-            disabled={!change || active === 0}
-            onClick={(): void => move(active - 1)}
-          >
-            <Icon name="chevron-left" size={16} />
-          </button>
-          <span role="status">
-            {change
-              ? `${active + 1} / ${diff.changes.length} 변경 구간`
-              : '변경 없음'}
+          {changedRows > 0 ? `바뀐 줄 ${changedRows}개` : '바뀐 줄 없음'}
+          {change && !all && (
+            <span className={styles.note}>· 앞뒤 {context}줄 함께</span>
+          )}
+          <span className={styles.srOnly}>
+            {`, ${diff.added}줄 추가, ${diff.removed}줄 삭제`}
           </span>
-          <button
-            aria-label="다음 변경"
-            title="다음 변경"
-            disabled={!change || active === diff.changes.length - 1}
-            onClick={(): void => move(active + 1)}
-          >
-            <Icon name="chevron-right" size={16} />
-          </button>
-        </nav>
-        <div className={styles.view} role="group" aria-label="표시 범위">
-          <button
-            aria-pressed={!all}
-            onClick={(): void => {
-              setAll(false);
-              setPage(0);
-            }}
-          >
-            변경 주변만 보기
-          </button>
-          <button
-            aria-pressed={all}
-            onClick={(): void => {
-              setAll(true);
-              setPage(0);
-            }}
-          >
-            전체 줄 보기
-          </button>
-        </div>
+        </h4>
+        {(diff.changes.length > 1 || all) && (
+          <>
+            <nav aria-label="변경 구간 이동" className={styles.stepper}>
+              <button
+                aria-label="이전 변경"
+                title="이전 변경"
+                disabled={!change || active === 0}
+                onClick={(): void => move(active - 1)}
+              >
+                <Icon name="chevron-left" size={16} />
+              </button>
+              <span role="status">
+                {change
+                  ? `${active + 1} / ${diff.changes.length} 변경 구간`
+                  : '변경 없음'}
+              </span>
+              <button
+                aria-label="다음 변경"
+                title="다음 변경"
+                disabled={!change || active === diff.changes.length - 1}
+                onClick={(): void => move(active + 1)}
+              >
+                <Icon name="chevron-right" size={16} />
+              </button>
+            </nav>
+            <div className={styles.view} role="group" aria-label="표시 범위">
+              <button
+                aria-pressed={!all}
+                onClick={(): void => {
+                  setAll(false);
+                  setPage(0);
+                }}
+              >
+                변경 주변만 보기
+              </button>
+              <button
+                aria-pressed={all}
+                onClick={(): void => {
+                  setAll(true);
+                  setPage(0);
+                }}
+              >
+                전체 줄 보기
+              </button>
+            </div>
+          </>
+        )}
       </div>
       {diff.coarse && (
         <p role="status">
@@ -181,76 +200,78 @@ export function LineComparison({
           건수에 포함될 수 있으며 모든 줄은 페이지로 확인할 수 있습니다.
         </p>
       )}
-      <div className={styles.titles}>
-        <strong>− {leftTitle}</strong>
-        <strong>+ {rightTitle}</strong>
-      </div>
-      {!all && start > 0 && (
-        <button
-          className={styles.context}
-          onClick={(): void => {
-            setContext(context + PAGE);
-            setPage(0);
-          }}
-        >
-          펼치기 (앞에 {start}줄 더 있음)
-        </button>
-      )}
-      {diff.rows.length === 0 && <p>두 본문 모두 비어 있습니다.</p>}
-      <div className={styles.rows}>
-        {diff.rows
-          .slice(offset, Math.min(end, offset + PAGE))
-          .map((row: ComparisonRow, index: number): JSX.Element => (
-            <div
-              className={styles.row}
-              data-kind={row.kind}
-              key={offset + index}
+      <div className={styles.box}>
+        <div className={`${styles.titles} ${styles.srOnly}`}>
+          <strong>− {leftTitle}</strong>
+          <strong>+ {rightTitle}</strong>
+        </div>
+        {!all && start > 0 && (
+          <button
+            className={styles.context}
+            onClick={(): void => {
+              setContext(context + PAGE);
+              setPage(0);
+            }}
+          >
+            펼치기 (앞에 {start}줄 더 있음)
+          </button>
+        )}
+        {diff.rows.length === 0 && <p>두 본문 모두 비어 있습니다.</p>}
+        <div className={styles.rows}>
+          {diff.rows
+            .slice(offset, Math.min(end, offset + PAGE))
+            .map((row: ComparisonRow, index: number): JSX.Element => (
+              <div
+                className={styles.row}
+                data-kind={row.kind}
+                key={offset + index}
+              >
+                <LineCell
+                  line={row.before}
+                  other={row.after}
+                  side="before"
+                  offset={leftOffset}
+                  changed={row.kind === 'change'}
+                />
+                <LineCell
+                  line={row.after}
+                  other={row.before}
+                  side="after"
+                  offset={rightOffset}
+                  changed={row.kind === 'change'}
+                />
+              </div>
+            ))}
+        </div>
+        {pages > 1 && (
+          <nav className={styles.pagination} aria-label="비교 줄 페이지">
+            <button
+              disabled={currentPage === 0}
+              onClick={(): void => setPage(currentPage - 1)}
             >
-              <LineCell
-                line={row.before}
-                other={row.after}
-                side="before"
-                offset={leftOffset}
-                changed={row.kind === 'change'}
-              />
-              <LineCell
-                line={row.after}
-                other={row.before}
-                side="after"
-                offset={rightOffset}
-                changed={row.kind === 'change'}
-              />
-            </div>
-          ))}
+              이전 줄
+            </button>
+            <span role="status">
+              {currentPage + 1} / {pages}쪽, {offset + 1}–
+              {Math.min(end, offset + PAGE)} / {diff.rows.length}행
+            </span>
+            <button
+              disabled={currentPage === pages - 1}
+              onClick={(): void => setPage(currentPage + 1)}
+            >
+              다음 줄
+            </button>
+          </nav>
+        )}
+        {!all && end < diff.rows.length && (
+          <button
+            className={styles.context}
+            onClick={(): void => setContext(context + PAGE)}
+          >
+            펼치기 (뒤에 {diff.rows.length - end}줄 더 있음)
+          </button>
+        )}
       </div>
-      {pages > 1 && (
-        <nav className={styles.pagination} aria-label="비교 줄 페이지">
-          <button
-            disabled={currentPage === 0}
-            onClick={(): void => setPage(currentPage - 1)}
-          >
-            이전 줄
-          </button>
-          <span role="status">
-            {currentPage + 1} / {pages}쪽, {offset + 1}–
-            {Math.min(end, offset + PAGE)} / {diff.rows.length}행
-          </span>
-          <button
-            disabled={currentPage === pages - 1}
-            onClick={(): void => setPage(currentPage + 1)}
-          >
-            다음 줄
-          </button>
-        </nav>
-      )}
-      {!all && end < diff.rows.length && (
-        <button
-          className={styles.context}
-          onClick={(): void => setContext(context + PAGE)}
-        >
-          펼치기 (뒤에 {diff.rows.length - end}줄 더 있음)
-        </button>
-      )}
     </section>
   );
 }
