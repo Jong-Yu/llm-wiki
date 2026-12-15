@@ -56,8 +56,11 @@ for did,aid in pairs:
         x=min(cand,key=lambda x:(x['_x']-v['_x']*1280/1296)**2+(x['_y']-v['_y'])**2); used.add(id(x))
         matched+=1; diff=[]
         if abs(v['box']['h']-x['box']['h'])>1 and v['box']['h']<600: diff.append(f"높이 {v['box']['h']}→{x['box']['h']}")
+        # 마우스 올림·초점 상태인 앱 요소는 바탕·글자색·테두리·그림자가 바뀌므로 그 값은 비교하지 않습니다.
+        live=x.get('hover') or x.get('focus')
         for kk in KEYS:
             if kk in ('fs','fw') : continue
+            if live and kk in ('bg','color','bw','shadow'): continue
             if kk=='color' and not k[1]: continue
             if norm(v['look'].get(kk))!=norm(x['look'].get(kk)): diff.append(f"{kk} {v['look'].get(kk)}→{x['look'].get(kk)}")
         if diff: el.append(f"{k[0]} “{k[1][:20]}”: "+'; '.join(diff))
