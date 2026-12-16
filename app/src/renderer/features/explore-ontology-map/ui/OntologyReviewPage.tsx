@@ -1,14 +1,15 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { JSX } from 'react';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
 import {
+  ActionFailed,
   Alert,
-  AlertActions,
   AlertDescription,
   AlertTitle,
   Button,
+  SaveUnknown,
 } from '@renderer/shared/ui/kit';
-import { CheckCircle2, RefreshCw, TriangleAlert } from 'lucide-react';
+import { CheckCircle2, TriangleAlert } from 'lucide-react';
 import { Tabs } from '@renderer/shared/ui/Tabs';
 import type {
   CorrectionBasis,
@@ -24,6 +25,7 @@ import {
 import { OntologyReviewHistory } from './OntologyReviewHistory';
 import styles from './OntologyMapWorkspace.module.scss';
 import { useOntologyTaskFocus } from '../model/useOntologyTaskFocus';
+import { documentDisplayName } from '@renderer/domains/documents';
 
 type OntologyReviewPageProps = {
   basis: CorrectionBasis;
@@ -46,6 +48,7 @@ export function OntologyReviewPage({
   initialAction,
 }: OntologyReviewPageProps): JSX.Element {
   const focusAnchor = useOntologyTaskFocus(open);
+  const reviewFormId = `${useId()}-review`;
   const [tab, setTab] = useState(
     basis.assertion.claim?.authored_event_id ? 'history' : 'review',
   );
@@ -71,13 +74,22 @@ export function OntologyReviewPage({
       hidden={!open}
       onBack={onClose}
       title="관계 검토"
-      backLabel="초안 보관하고 돌아가기"
+      backLabel={documentDisplayName(basis.assertion.document)}
+      actions={
+        tab === 'review' &&
+        !authored &&
+        claim?.collection !== 'relation_candidates' ? (
+          <Button type="submit" form={reviewFormId} disabled={props.blocked}>
+            판단 저장
+          </Button>
+        ) : undefined
+      }
       className={styles.taskPage}
     >
       <div ref={focusAnchor}>
         <OntologyAssertionDetails
           assertion={basis.assertion}
-          section="summary"
+          section="heading"
         />
       </div>
       {!canWrite && !authored && (
@@ -89,45 +101,37 @@ export function OntologyReviewPage({
           </AlertDescription>
         </Alert>
       )}
-      {model.state.phase === 'error' && (
-        // 시안 OD-04 · 06: 결과 확인이 필요하면 노란, 실패면 붉은 알림 칸입니다.
-        <Alert
-          role="alert"
-          variant={
-            model.state.error.code === 'outcome_unknown'
-              ? 'warning'
-              : 'destructive'
-          }
-        >
-          <TriangleAlert />
-          <AlertTitle>
-            {model.state.error.code === 'outcome_unknown'
-              ? '저장 여부를 확인하지 못했습니다'
-              : '판단을 기록하지 못했습니다'}
-          </AlertTitle>
-          <AlertDescription>
-            <p>{model.state.error.message}</p>
-            <p>
-              작성한 초안과 기준 버전을 보존했습니다. 충돌·응답 유실 뒤에는 새로
-              조회한 기록과 대조해 주세요.
-            </p>
-          </AlertDescription>
-          {model.requestId && model.state.error.code === 'outcome_unknown' && (
-            <AlertActions>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={(): void => {
+      {/* 시안 OD-04 · 06: 응답이 끊기면 앱이 바로 서버에 물어보고, 저장 안 됐으면 입력을 둔 채 다시 저장하게 합니다. */}
+      {model.state.phase === 'checking' && (
+        <SaveUnknown what="판단 저장" checking onCheck={(): void => {}} />
+      )}
+      {model.state.phase === 'error' &&
+        (model.state.error.code === 'outcome_unknown' ? (
+          <div role="alert">
+            {model.requestId ? (
+              <SaveUnknown
+                what="판단 저장"
+                description={model.state.error.message}
+                onCheck={(): void => {
                   if (model.requestId) void model.reconcile(model.requestId);
                 }}
-              >
-                <RefreshCw />
-                추가 요청 저장 여부 확인
-              </Button>
-            </AlertActions>
-          )}
-        </Alert>
-      )}
+              />
+            ) : (
+              // 요청 번호가 없는 예전 방식 저장은 물어볼 길이 없어 문서를 다시 읽게 합니다.
+              <SaveUnknown
+                what="판단 저장"
+                description="저장 여부를 확인할 수 없습니다. 검토 초안을 버리고 문서를 다시 읽어 결과를 확인해 주세요. 그 전에는 다시 저장하지 마세요."
+              />
+            )}
+          </div>
+        ) : (
+          <div role="alert">
+            <ActionFailed
+              title="판단을 저장하지 못했습니다"
+              description={`${model.state.error.message} 입력한 판단과 이유는 그대로 두었습니다.`}
+            />
+          </div>
+        ))}
       {model.state.phase === 'saved' && (
         <Alert variant="success" role="status">
           <CheckCircle2 />
@@ -165,18 +169,19 @@ export function OntologyReviewPage({
                   label: '원문 근거 검토',
                   content: (
                     <div
-                      className={styles.taskComparison}
+                      className={`${styles.taskComparison} ${styles.reviewComparison}`}
                       data-ontology-comparison
                     >
                       <OntologyReferencePane basis={basis} />
+                      {/* 시안 OD-04: 오른쪽 320px 칸 상자 안에 판단 단추와 이유만 둡니다. */}
                       <section
-                        className={styles.editorPane}
+                        className={`${styles.editorPane} rounded-xl border p-4`}
                         aria-label="원문 근거 검토"
                         data-ontology-editor
                       >
-                        <h2>검토 결정</h2>
                         <OntologySourceReviewForm
                           {...props}
+                          formId={reviewFormId}
                           initialAction={initialAction}
                         />
                       </section>

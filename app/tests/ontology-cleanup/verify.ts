@@ -91,6 +91,13 @@ async function until(source: string): Promise<void> {
   );
 }
 /** 접근 가능한 버튼의 문구를 기준으로 실제 클릭을 보냅니다. */
+/** 머리줄의 ‘← 돌아갈 곳’ 단추를 누릅니다(이름은 문서 이름이라 표시로 찾습니다). */
+async function back(): Promise<void> {
+  await until(
+    "!!document.querySelector('[data-page-back]') && document.querySelector('[data-page-back]').getBoundingClientRect().width > 0",
+  );
+  await js("document.querySelector('[data-page-back]').click()");
+}
 async function click(label: string): Promise<void> {
   await until(
     `[...document.querySelectorAll('button')].some(b => b.textContent.trim() === ${JSON.stringify(label)} && b.getBoundingClientRect().width > 0 && !b.disabled)`,
@@ -217,7 +224,7 @@ async function verify(): Promise<void> {
     true,
   );
   const invalidWrites = writes;
-  await click('선택 1개 정리 적용');
+  await click('반영');
   await until(
     "document.activeElement?.tagName === 'TEXTAREA' && document.activeElement.getAttribute('aria-invalid') === 'true'",
   );
@@ -283,7 +290,7 @@ async function verify(): Promise<void> {
   );
   await capture('preview-narrow-action');
   window.setContentSize(1280, 900);
-  await click('이전 화면으로');
+  await back();
   await js(
     "(() => { localStorage.setItem('llm-wiki.theme-preference','dark'); window.dispatchEvent(new StorageEvent('storage',{key:'llm-wiki.theme-preference'})); })()",
   );
@@ -302,14 +309,14 @@ async function verify(): Promise<void> {
   );
   await capture('preview-dark');
   await auditAccessibility(window, 'cleanup-selected-dark');
-  await click('이전 화면으로');
+  await back();
   await js(
     "(() => { localStorage.setItem('llm-wiki.theme-preference','light'); window.dispatchEvent(new StorageEvent('storage',{key:'llm-wiki.theme-preference'})); })()",
   );
   await openCleanup();
   const before = writes;
   await js(
-    "(() => { const b = [...document.querySelectorAll('[data-workspace-page]:not([hidden]) button')].find(b => b.textContent.includes('정리 적용')); b.click(); b.click(); })()",
+    "(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '반영' && b.getBoundingClientRect().width > 0); b.click(); b.click(); })()",
   );
   await until(
     "document.querySelector('[data-workspace-page]:not([hidden])').innerText.includes('1개 항목을 정리했습니다.')",
@@ -358,7 +365,7 @@ async function verify(): Promise<void> {
     "document.querySelector('[data-workspace-page]:not([hidden]) input[type=checkbox]').click()",
   );
   await reason('과거 판본 검토 정리');
-  await click('선택 1개 정리 적용');
+  await click('반영');
   await until(
     "document.querySelector('[data-workspace-page]:not([hidden])').innerText.includes('1개 항목을 정리했습니다.')",
   );
@@ -373,7 +380,8 @@ async function verify(): Promise<void> {
 
   await preview('candidate.md');
   await js(
-    "[...document.querySelectorAll('[data-workspace-page]:not([hidden]) summary')].find(s => s.textContent === '유지되는 근거와 판단').click()",
+    // 같은 화면이 이어지면 앞 단계에서 연 펼침이 남아 있을 수 있어 누르는 대신 펼쳐 둡니다.
+    "[...document.querySelectorAll('[data-workspace-page]:not([hidden]) summary')].find(s => s.textContent === '유지되는 근거와 판단').parentElement.open = true",
   );
   assert.ok(
     await js(
@@ -429,11 +437,11 @@ async function verify(): Promise<void> {
   await reason('응답 유실 복구 검증');
   loseNext = true;
   const lostBefore = writes;
-  await click('선택 1개 정리 적용');
+  await click('반영');
   await until(
     "document.querySelector('[data-workspace-page]:not([hidden]) [role=alert]')?.innerText.includes('저장 결과 확인 필요')",
   );
-  await click('이전 화면으로');
+  await back();
   await openCleanup();
   assert.ok(
     await js(
@@ -468,7 +476,7 @@ async function verify(): Promise<void> {
     "document.querySelector('[data-workspace-page]:not([hidden]) input[type=checkbox]').click()",
   );
   await reason('오래된 미리보기로 저장 금지');
-  await click('선택 1개 정리 적용');
+  await click('반영');
   await until(
     "document.querySelector('[data-workspace-page]:not([hidden]) [role=alert]')?.innerText.includes('자료가 변경되었습니다')",
   );
@@ -489,7 +497,7 @@ async function verify(): Promise<void> {
   await reason('미확인 요청은 다시 전송하지 않음');
   loseBeforeSend = true;
   const unconfirmedWrites = writes;
-  await click('선택 1개 정리 적용');
+  await click('반영');
   await until(
     "document.querySelector('[data-workspace-page]:not([hidden]) [role=alert]')?.innerText.includes('저장 결과 확인 필요')",
   );
@@ -506,7 +514,7 @@ async function verify(): Promise<void> {
   pass(
     'receipt 404 retains unresolved request and never treats missing receipt as cancellation',
   );
-  await click('이전 화면으로');
+  await back();
   await js('document.querySelector(\'a[href="#/documents"]\').click()');
   await until(
     '!document.querySelector(\'[aria-label="온톨로지 탐색"]\')?.getBoundingClientRect().width',
@@ -577,7 +585,7 @@ async function verify(): Promise<void> {
   await preview('cleanup.md');
   assert.ok(
     await js(
-      "document.querySelector('[data-workspace-page]:not([hidden])').innerText.includes('미리보기와 이력만 조회')",
+      "document.querySelector('[data-workspace-page]:not([hidden])').innerText.includes('관계 판단 · 정리 권한이 없습니다')",
     ),
   );
   assert.equal(

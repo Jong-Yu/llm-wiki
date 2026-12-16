@@ -147,8 +147,8 @@ async function judge(page) {
   await wait(page, 2000);
   await page.getByText('차량 제어기 → 사용 → 경고 관리자').first().click();
   await wait(page, 1500);
-  await page.getByLabel('검토 이유').fill('원문 14행 문장과 일치합니다.');
-  await button(page, '검토 결과 기록').click();
+  await page.getByLabel('판단 이유', { exact: true }).fill('원문 14행 문장과 일치합니다.');
+  await button(page, '판단 저장').click();
 }
 
 /** 답변 하나가 끝날 때까지 기다립니다. */
@@ -574,6 +574,7 @@ export const scenarios = [
   { id: 'P-02', group: '권한', screen: '문서 등록', state: '등록 권한 없음', data: 'altered', route: '/register', rules: READ_ONLY, settle: 1500 },
   { id: 'P-03', group: '권한', screen: '템플릿 목록', state: '등록 권한 없음', data: 'altered', route: '/templates', rules: READ_ONLY, settle: 1500 },
   { id: 'P-04', group: '권한', screen: '관계 정리(Clean Up)', state: '조회만 가능', data: 'altered', route: map(SENSOR, '&view=cleanup'), rules: READ_ONLY, settle: 2500 },
+  { id: 'P-08', group: '권한', screen: '문서별 지도', state: '조회만 가능', data: 'altered', route: map(SENSOR), rules: READ_ONLY, settle: 2500 },
   { id: 'P-05', group: '권한', screen: '검토함', state: '항목 선택 · 검토 권한 없음', data: 'altered', route: '/review', rules: READ_ONLY, settle: 2000,
     act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); } },
   { id: 'P-06', group: '권한', screen: '문서 목록', state: '작업 공간 미선택', data: 'altered', route: '/documents', rules: NO_SELECTION, settle: 2000 },
@@ -638,9 +639,9 @@ export const scenarios = [
     act: async (page) => {
       await wait(page, 2500);
       const panel = page.getByRole('region', { name: '새 관계' }); const pick = async (index, label) => { const field = panel.locator('input[role="combobox"]').nth(index); await field.fill(label); await wait(page, 800); await page.getByRole('option', { name: new RegExp(label) }).first().click(); };
-      await pick(0, '경고 관리자'); await panel.locator('select').first().selectOption('related_to'); await pick(1, 'CAN 버스');
-      await panel.locator('textarea').first().fill('경고 신호가 CAN 버스로 전달됨');
-      await button(page, '저장').click(); } },
+      await pick(0, '경고 관리자'); await panel.locator('select').first().selectOption('related_to'); await pick(0, 'CAN 버스');
+      await panel.getByRole('button', { name: '직접 쓰기' }).click().catch(() => undefined); await panel.locator('textarea').first().fill('경고 신호가 CAN 버스로 전달됨');
+      await button(page, '관계 저장').click(); } },
   { id: 'R-09', group: '검토함', screen: '검토함', state: '목록을 새로 확인해 주세요', data: 'altered', route: '/review', settle: 2000,
     rules: { 'workspace:execute': { mode: 'transform', fn: "if (value && value.ok && args[0].operation === 'reviewQueue') { value.data.data.requires_refresh = true; } return value;" } } },
   { id: 'S-09', group: 'AI 세션', screen: 'AI 세션', state: '문서에서 들어왔지만 걸린 작업 없음', route: '/sessions?document=' + encodeURIComponent('센서-점검-기준.md'), settle: 2000 },
@@ -710,6 +711,8 @@ export const scenarios = [
     act: async (page) => { await fillPaste(page, '정비 체크리스트', '# 정비 체크리스트\n\n내용\n'); await page.getByRole('button', { name: '문서 등록', exact: true }).last().click(); } },
   { id: 'O-1C', group: '온톨로지', screen: '관계 검토', state: '판단 저장 여부를 확인하지 못함', data: 'altered', route: map(SENSOR, '&view=reviews'), settle: 1500,
     rules: reviewSave("throw new Error('response lost');"), act: judge },
+  { id: 'O-1E', group: '온톨로지', screen: '문서별 관계 검토', state: '판단 끝', data: 'altered', route: map(SENSOR, '&view=reviews'), settle: 2500,
+    rules: { 'knowledge:read': { mode: 'transform', fn: "if (value && value.ok) { for (const list of [value.data.claims, value.data.currentClaims]) for (const c of list || []) c.decision = c.decision === 'unreviewed' ? 'accept' : c.decision; } return value;" } } },
   { id: 'O-1D', group: '온톨로지', screen: '관계 검토', state: '다른 판단과 충돌', data: 'altered', route: map(SENSOR, '&view=reviews'), settle: 1500,
     rules: reviewSave("return { ok: false, error: { code: 'conflict', message: '다른 사용자가 먼저 이 관계를 판단했습니다.', status: 409 } };"), act: judge },
   { id: 'R-08', group: '검토함', screen: '검토함', state: '조회 안내 · 일부 대상 확인 못함', data: 'altered', route: '/review', settle: 2500,

@@ -1,10 +1,11 @@
-import { Button as KitButton } from '@renderer/shared/ui/kit';
+import { Button as KitButton, PermissionNotice } from '@renderer/shared/ui/kit';
+import { documentDisplayName } from '@renderer/domains/documents';
 import {
   formatTimestamp,
   formatTimestampWithZone,
 } from '@renderer/shared/lib/formatTimestamp';
 import { Icon } from '@renderer/shared/ui/Icon';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -74,6 +75,7 @@ export function OntologyCleanupPage({
   onInvalidate,
 }: OntologyCleanupPageProps): JSX.Element {
   const labelId = useId();
+  const formId = `${labelId}-form`;
   const focusAnchor = useOntologyTaskFocus(open);
   const model = useOntologyCleanup(
     scope,
@@ -107,6 +109,14 @@ export function OntologyCleanupPage({
     ),
   );
 
+  // 시안 OD-08: 처음 열면 바로 미리보기를 읽어 정리할 항목을 보입니다.
+  const autoPreviewed = useRef(false);
+  useEffect((): void => {
+    if (!open || autoPreviewed.current || !model.document) return;
+    if (model.preview || model.busy || model.pending) return;
+    autoPreviewed.current = true;
+    void model.previewPage();
+  }, [open, model]);
   /** 원래 판단 이력은 현재 목록에 되살리지 않고 근거 표시에만 사용합니다. */
   function judgment(item: CleanupItem): KnowledgeValue | undefined {
     return knowledge?.history.find(
@@ -123,6 +133,11 @@ export function OntologyCleanupPage({
     <div className={styles.previewBody}>
       {model.preview && (
         <>
+          <p className="m-0 text-sm text-muted-foreground">
+            {model.preview.items.length > 0
+              ? `정리할 것 ${model.preview.total_items} — 고른 항목을 현재 목록에서 보관합니다`
+              : '정리할 것 없음'}
+          </p>
           <dl
             className={styles.capabilitySummary}
             aria-label="정리 가능한 유형"
@@ -343,27 +358,49 @@ export function OntologyCleanupPage({
       hidden={!open}
       onBack={onClose}
       title="관계 정리"
+      backLabel={
+        model.document ? documentDisplayName(model.document) : undefined
+      }
+      actions={
+        canWrite && tab === 'preview' ? (
+          <KitButton
+            type="submit"
+            form={formId}
+            disabled={
+              blocked ||
+              !model.preview ||
+              model.selected.length === 0 ||
+              !!model.preview.requires_refresh
+            }
+          >
+            반영
+          </KitButton>
+        ) : undefined
+      }
       className={styles.page}
     >
       <div ref={focusAnchor} className={styles.root}>
         <div className={styles.toolbar}>
-          <label className={styles.scope}>
-            대상 문서
-            <select
-              aria-label="정리할 문서"
-              value={model.document}
-              disabled={blocked}
-              onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-                onDocumentChange(event.target.value);
-              }}
-            >
-              {documents.map((item: DocumentKnowledge): JSX.Element => (
-                <option key={item.document} value={item.document}>
-                  {item.document}
-                </option>
-              ))}
-            </select>
-          </label>
+          {/* 문서 하나의 지도에서 열면 대상이 정해져 있어 고르기 칸을 두지 않습니다(시안 OD-08). */}
+          {documents.length > 1 && (
+            <label className={styles.scope}>
+              대상 문서
+              <select
+                aria-label="정리할 문서"
+                value={model.document}
+                disabled={blocked}
+                onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
+                  onDocumentChange(event.target.value);
+                }}
+              >
+                {documents.map((item: DocumentKnowledge): JSX.Element => (
+                  <option key={item.document} value={item.document}>
+                    {item.document}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <KitButton
             variant="outline"
             size="sm"
@@ -395,12 +432,8 @@ export function OntologyCleanupPage({
             다음 문서 범위를 읽어 주세요.
           </p>
         )}
-        {!canWrite && (
-          <p className={styles.notice}>
-            현재 계정은 미리보기와 이력만 조회할 수 있습니다. 적용에는 검토
-            권한이 필요합니다.
-          </p>
-        )}
+        {/* 시안 OD-10: 권한이 없으면 맨 위 잠금 상자 하나로 알립니다. */}
+        {!canWrite && <PermissionNotice what="관계 판단 · 정리" />}
         {model.error && (
           <div role="alert" className={styles.error}>
             <strong>
@@ -494,6 +527,7 @@ export function OntologyCleanupPage({
             model.preview.items.length > 0) ||
             (tab === 'history' && undoEvent)) && (
             <form
+              id={formId}
               className={styles.form}
               onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
                 void form.handleSubmit(submit)(event);
@@ -524,21 +558,17 @@ export function OntologyCleanupPage({
                   : '선택한 정리의 항목을 되돌립니다.'}{' '}
                 원문·인용·판단 이력은 유지됩니다.
               </p>
-              <KitButton
-                variant="default"
-                size="sm"
-                type="submit"
-                disabled={
-                  blocked ||
-                  (tab === 'preview' &&
-                    (model.selected.length === 0 ||
-                      !!model.preview?.requires_refresh))
-                }
-              >
-                {tab === 'preview'
-                  ? `선택 ${model.selected.length}개 정리 적용`
-                  : `선택한 정리 ${undoEvent?.items.length || 0}개 되돌리기`}
-              </KitButton>
+              {/* 미리보기의 적용은 머리줄 ‘반영’ 단추가 맡습니다(시안 OD-08). */}
+              {tab === 'history' && (
+                <KitButton
+                  variant="default"
+                  size="sm"
+                  type="submit"
+                  disabled={blocked}
+                >
+                  {`선택한 정리 ${undoEvent?.items.length || 0}개 되돌리기`}
+                </KitButton>
+              )}
             </form>
           )}
         <Link

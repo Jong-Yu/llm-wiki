@@ -263,6 +263,11 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const [actionsNode] = useState<HTMLDivElement>((): HTMLDivElement =>
     createActionsNode(styles.topbarActions),
   );
+  const [titleNode] = useState<HTMLDivElement>((): HTMLDivElement => {
+    const node = document.createElement('div');
+    node.className = styles.topbarTitle ?? '';
+    return node;
+  });
   const [actionsOpen, setActionsOpen] = useState(false);
   useEffect((): (() => void) => {
     setActionsOpenFlag(actionsNode, actionsOpen);
@@ -638,6 +643,13 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
           </aside>
           <div className={styles.main}>
             <header className={styles.topbar}>
+              <div
+                className={styles.topbarTitleSlot}
+                ref={(host: HTMLDivElement | null): void => {
+                  if (host && !host.contains(titleNode))
+                    host.replaceChildren(titleNode);
+                }}
+              />
               {canGoUp && (
                 <button
                   type="button"
@@ -752,7 +764,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 hidden={switching || needsWorkspace}
                 className={styles.contentInner}
               >
-                <HeaderActionsProvider node={actionsNode}>
+                <HeaderActionsProvider node={actionsNode} titleNode={titleNode}>
                   {children}
                 </HeaderActionsProvider>
               </div>

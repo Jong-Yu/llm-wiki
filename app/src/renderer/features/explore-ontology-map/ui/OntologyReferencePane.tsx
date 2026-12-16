@@ -84,7 +84,10 @@ export function OntologyReferencePane({
           {/* 시안 OD-03: 줄 번호가 붙은 원문에서 근거 줄을 강조합니다. */}
           <ol
             ref={listRef}
-            className="relative m-0 max-h-[60vh] list-none overflow-auto rounded-lg border bg-card p-2 text-sm leading-7"
+            className={cn(
+              'relative m-0 max-h-[60vh] list-none overflow-auto rounded-lg border bg-card p-2',
+              onPickLine ? 'text-md leading-8' : 'text-sm leading-7',
+            )}
             role="region"
             tabIndex={0}
             aria-label="정정 기준 원문 본문"
@@ -100,13 +103,14 @@ export function OntologyReferencePane({
                   data-evidence={marked || undefined}
                   className={cn(
                     'grid grid-cols-[2.5rem_minmax(0,1fr)] rounded-sm px-1',
-                    marked && 'bg-primary-soft text-foreground',
+                    marked && 'bg-primary-soft/60 text-foreground',
                   )}
                 >
                   <span
                     aria-hidden="true"
                     className={cn(
-                      'select-none pr-3 text-right font-mono text-xs leading-7 text-muted-foreground',
+                      'select-none pr-2 text-right font-mono text-muted-foreground',
+                      onPickLine ? 'text-sm leading-8' : 'text-xs leading-7',
                       marked && 'text-primary',
                     )}
                   >
@@ -142,21 +146,16 @@ export function OntologyReferencePane({
           headingLevel={2}
         />
       )}
-      <details className={styles.referenceDisclosure}>
-        <summary>
-          {fullSource ? '현재 추출의 근거와 조건' : '조건과 적용 범위'}
-        </summary>
-        {fullSource && (
+      {/* 시안 OD-03: 정정 화면은 원문 줄 목록만 둡니다. */}
+      {!fullSource && (
+        <details className={styles.referenceDisclosure}>
+          <summary>조건과 적용 범위</summary>
           <OntologyAssertionDetails
             assertion={basis.assertion}
-            section="evidence"
+            section="context"
           />
-        )}
-        <OntologyAssertionDetails
-          assertion={basis.assertion}
-          section="context"
-        />
-      </details>
+        </details>
+      )}
       {!fullSource && (
         <details className={styles.referenceDisclosure}>
           <summary>검토 기준 원문 전체</summary>

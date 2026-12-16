@@ -598,6 +598,16 @@
 .correctionComparison {
   grid-template-columns: minmax(0, 1fr) 360px;
 }
+// 시안 OD-04: 판단 화면은 넓은 근거와 오른쪽 320px 판단 상자입니다.
+.reviewComparison {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+// 시안 OD-03 · 04에는 두 칸 사이 세로줄이 없습니다.
+.reviewComparison .referencePane,
+.correctionComparison .referencePane {
+  padding-right: 0;
+  border-right: 0;
+}
 .referencePane,
 .editorPane {
   min-width: 0;

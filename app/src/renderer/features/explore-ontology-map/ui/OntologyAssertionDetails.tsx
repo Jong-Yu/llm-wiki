@@ -1,5 +1,6 @@
 import { documentDisplayName } from '@renderer/domains/documents';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { Badge } from '@renderer/shared/ui/kit';
 import { documentEvidenceLink } from '@renderer/shared/lib/documentEvidence';
 import type { JSX } from 'react';
 import { Link, useLocation } from 'react-router';
@@ -20,7 +21,14 @@ import {
 
 type OntologyAssertionDetailsProps = {
   assertion: MapAssertion;
-  section?: 'all' | 'summary' | 'information' | 'evidence' | 'context';
+  section?:
+    | 'all'
+    | 'summary'
+    | 'chain'
+    | 'heading'
+    | 'information'
+    | 'evidence'
+    | 'context';
   headingLevel?: 2 | 3;
 };
 const labels: Record<string, string> = {
@@ -147,6 +155,68 @@ export function OntologyAssertionDetails({
   );
   return (
     <>
+      {/* 시안 OD-03: ‘주체 → 관계 → 대상’ 한 줄과 출처 배지입니다. */}
+      {section === 'chain' && (
+        <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+          <span>{subject}</span>
+          <Icon name="arrow-right" size={14} className="text-primary" />
+          <span className="text-primary">{assertion.label}</span>
+          <Icon name="arrow-right" size={14} className="text-primary" />
+          <span>{object}</span>
+          <Badge variant="info">
+            {claim?.authored_kind === 'source'
+              ? '추가 관계'
+              : assertion.origin === 'candidate'
+                ? '연결 후보'
+                : assertion.origin === 'expert'
+                  ? '전문가 판단'
+                  : 'AI 추출'}
+          </Badge>
+        </p>
+      )}
+      {/* 시안 OD-04 판단 화면 머리: 출처 · 판단 상태 배지 줄과 큰 ‘주체 → 관계 → 대상’ */}
+      {section === 'heading' && (
+        <div className="grid gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="info">
+              {claim?.authored_kind === 'source'
+                ? '추가 관계'
+                : assertion.origin === 'candidate'
+                  ? '연결 후보'
+                  : assertion.origin === 'expert'
+                    ? '전문가 판단'
+                    : 'AI 추출'}
+            </Badge>
+            <Badge
+              variant={
+                claim?.decision === 'accept' || claim?.decision === 'edit'
+                  ? 'success'
+                  : claim?.decision === 'reject'
+                    ? 'destructive'
+                    : claim?.decision === 'defer'
+                      ? 'warning'
+                      : 'neutral'
+              }
+            >
+              {!claim
+                ? '판단 대상 없음'
+                : claim.decision === 'unreviewed'
+                  ? '판단 대기'
+                  : decisions[claim.decision] || claim.decision}
+            </Badge>
+            <span className="text-sm text-muted-foreground">
+              {documentDisplayName(assertion.document)}
+            </span>
+          </div>
+          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xl font-semibold">
+            <span>{subject}</span>
+            <Icon name="arrow-right" size={16} className="text-primary" />
+            <span className="text-primary">{assertion.label}</span>
+            <Icon name="arrow-right" size={16} className="text-primary" />
+            <span>{object}</span>
+          </p>
+        </div>
+      )}
       {(section === 'all' || section === 'summary') && (
         <div className={styles.assertionSummary}>
           <p className={styles[assertion.origin]}>

@@ -27,6 +27,7 @@ import { ConceptPicker } from './ConceptPicker';
 import type { ConceptOption } from './ConceptPicker';
 import styles from './OntologyMapWorkspace.module.scss';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
+import { Network } from 'lucide-react';
 import panelStyles from './OntologyRelationPanel.module.scss';
 
 type Sentence = { line: number; text: string };
@@ -137,6 +138,7 @@ export function OntologyRelationPanel({
   });
   // 시안 OD-02: 주체·대상이 정해지면 두 개념이 함께 나온 원문 문장을 근거로 고릅니다.
   const [manual, setManual] = useState(false);
+  const [changingSubject, setChangingSubject] = useState(false);
   const [picked, setPicked] = useState<number | null>(null);
   const names = useMemo((): string[] => {
     const entities = basis.assertion.knowledge.machineGraph.entities;
@@ -235,12 +237,6 @@ export function OntologyRelationPanel({
       ),
     [knowledge.machineGraph.entities],
   );
-  /** 조건·범위·시점 입력은 한 곳에서 같은 방식으로 연결합니다. */
-  const qualifierLabels = {
-    condition: '조건',
-    scope: '적용 범위',
-    time: '시점',
-  } as const;
   return (
     <div
       ref={panelRef}
@@ -248,23 +244,22 @@ export function OntologyRelationPanel({
       className={panelStyles.panel}
       hidden={!open}
     >
-      <div className={panelStyles.document}>
-        <strong>{documentLabel}</strong>
-        {onChooseDocument && (
+      {/* 시안 OD-02: 문서 지도에서는 머리줄에 문서가 보이므로 여러 문서 지도에서만 대상 문서를 보입니다. */}
+      {onChooseDocument && (
+        <div className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+          <span className="min-w-0 truncate">{documentLabel}</span>
           <KitButton
-            variant="outline"
+            variant="link"
             size="sm"
             type="button"
+            className="h-auto px-0"
             onClick={onChooseDocument}
             disabled={model.state.phase === 'saving'}
           >
             대상 문서 변경
           </KitButton>
-        )}
-      </div>
-      <p className={styles.taskHint}>
-        지도나 개념 목록에서 개념을 누르면 주체, 대상 순서로 채워집니다.
-      </p>
+        </div>
+      )}
       {model.state.phase === 'error' && (
         <div role="alert" className={styles.error}>
           <p>{model.state.error.message}</p>
@@ -307,21 +302,55 @@ export function OntologyRelationPanel({
               field,
             }: {
               field: ControllerRenderProps<RelationValues, 'subject'>;
-            }): JSX.Element => (
-              <ConceptPicker
-                name="subject"
-                value={field.value}
-                options={concepts}
-                documentName={documentName}
-                invalid={!!form.formState.errors.subject}
-                describedBy={
-                  form.formState.errors.subject
-                    ? `${errorId}-subject`
-                    : undefined
-                }
-                onChange={field.onChange}
-              />
-            )}
+            }): JSX.Element =>
+              // 시안 OD-02: 고른 주체는 ‘개념 · 지도에서 고른 개념 · 바꾸기’ 한 줄로 보입니다.
+              field.value && !changingSubject ? (
+                <div className="grid gap-2">
+                  <span className="text-sm font-medium">주체</span>
+                  <div className="flex items-center gap-2 rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                    <Network
+                      aria-hidden="true"
+                      className="size-4 shrink-0 text-primary"
+                    />
+                    <span className="min-w-0 truncate">
+                      {concepts.find(
+                        (item: ConceptOption): boolean =>
+                          item.id === field.value,
+                      )?.label ?? field.value}
+                    </span>
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                      지도에서 고른 개념
+                    </span>
+                    <KitButton
+                      type="button"
+                      variant="link"
+                      size="sm"
+                      className="h-auto shrink-0 px-0 text-xs"
+                      onClick={(): void => setChangingSubject(true)}
+                    >
+                      바꾸기
+                    </KitButton>
+                  </div>
+                </div>
+              ) : (
+                <ConceptPicker
+                  name="subject"
+                  value={field.value}
+                  options={concepts}
+                  documentName={documentName}
+                  invalid={!!form.formState.errors.subject}
+                  describedBy={
+                    form.formState.errors.subject
+                      ? `${errorId}-subject`
+                      : undefined
+                  }
+                  onChange={(value: string): void => {
+                    field.onChange(value);
+                    if (value) setChangingSubject(false);
+                  }}
+                />
+              )
+            }
           />
           {/* 시안 OD-02: 관계와 대상은 한 줄에 나란히 둡니다. */}
           <div className="grid grid-cols-2 gap-3">
@@ -460,27 +489,6 @@ export function OntologyRelationPanel({
               )}
             </>
           )}
-          <p className={styles.taskHint}>
-            전문가 의견으로 추가됩니다. 기록한 사용자와 시각은 서버가 남깁니다.
-          </p>
-          <details>
-            <summary>추가 속성 (극성 · 조건 · 적용 범위 · 시점)</summary>
-            <label>
-              극성
-              <select {...form.register('polarity')}>
-                <option value="positive">긍정</option>
-                <option value="negative">부정</option>
-              </select>
-            </label>
-            {(['condition', 'scope', 'time'] as const).map(
-              (key: 'condition' | 'scope' | 'time'): JSX.Element => (
-                <label key={key}>
-                  {qualifierLabels[key]}
-                  <textarea {...form.register(key)} rows={2} />
-                </label>
-              ),
-            )}
-          </details>
           {Object.entries(form.formState.errors).map(
             ([key, error]: [string, { message?: string }]): JSX.Element => (
               <p key={key} role="alert" id={`${errorId}-${key}`}>
@@ -488,14 +496,14 @@ export function OntologyRelationPanel({
               </p>
             ),
           )}
-          <div className="mt-2 flex items-center justify-end gap-2 border-t pt-4">
-            <KitButton
-              variant="ghost"
-              disabled={model.state.phase === 'saving'}
-              onClick={onDiscard}
-            >
-              {model.state.phase === 'saved' ? '닫기' : '취소'}
-            </KitButton>
+          {/* 시안 OD-02: 아래 단추는 ‘관계 저장’ 하나이고 패널 맨 아래에 붙습니다. 닫기는 머리의 ×입니다. */}
+          <div className="sticky bottom-0 -mx-4 mt-auto flex justify-end gap-2 border-t bg-background px-4 py-3">
+            {/* 닫아도 초안은 문서별로 남으므로, 쓰던 내용이 있을 때만 버리는 길을 둡니다. */}
+            {form.formState.isDirty && (
+              <KitButton type="button" variant="ghost" onClick={onDiscard}>
+                초안 버리기
+              </KitButton>
+            )}
             <KitButton type="submit" disabled={!allowed || !filled}>
               관계 저장
             </KitButton>

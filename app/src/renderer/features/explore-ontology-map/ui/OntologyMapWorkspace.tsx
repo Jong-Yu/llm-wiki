@@ -18,6 +18,7 @@ import {
   Button as KitButton,
   ErrorState,
   toast,
+  PermissionNotice,
 } from '@renderer/shared/ui/kit';
 import {
   BanIcon,
@@ -63,6 +64,7 @@ import { OntologyConceptDetails } from './OntologyConceptDetails';
 import { OntologyCorrectionPage } from './OntologyCorrectionPage';
 import { OntologyRelationDocumentChoice } from './OntologyRelationDocumentChoice';
 import { OntologyRelationPanel } from './OntologyRelationPanel';
+import { OntologyReviewDone, pendingCount } from './OntologyReviewDone';
 import { OntologyReviewPage } from './OntologyReviewPage';
 import { OntologyReviewHistory } from './OntologyReviewHistory';
 import { ontologyTermLabel } from '../model/ontologyLabels';
@@ -650,7 +652,12 @@ export function OntologyMapWorkspace(): JSX.Element {
       </div>
     </div>
   );
+  // 시안 OD-10: 판단 권한이 없으면 지도 위에 잠금 상자 하나로 알립니다.
+  const readOnly =
+    !!model.snapshot &&
+    !model.snapshot.scope.permissions.includes('ontology_review');
   const hasNotices = Boolean(
+    readOnly ||
     (model.error && model.snapshot) ||
     outdated.length > 0 ||
     (model.snapshot && incomplete),
@@ -658,6 +665,7 @@ export function OntologyMapWorkspace(): JSX.Element {
   // 조회 안내는 대상 헤더 아래의 작업 면에 표시합니다.
   const workspaceNotices = hasNotices ? (
     <>
+      {readOnly && <PermissionNotice what="관계 판단 · 정리" />}
       {model.error && model.snapshot && (
         <Alert variant="destructive">
           <CircleAlertIcon />
@@ -705,9 +713,25 @@ export function OntologyMapWorkspace(): JSX.Element {
       )}
     </>
   ) : null;
+  // 시안 OD-07: 이 문서의 관계를 모두 판단했으면 끝 화면과 다음 문서를 먼저 보입니다.
+  const reviewDone = scopeDocument
+    ? reviewDocuments.find(
+        (item: OntologyReviewDocument): boolean =>
+          item.knowledge.document === scopeDocument &&
+          item.current.length > 0 &&
+          pendingCount(item) === 0,
+      )
+    : undefined;
+  const reviewNext = reviewDone
+    ? reviewDocuments.find(
+        (item: OntologyReviewDocument): boolean =>
+          item !== reviewDone && pendingCount(item) > 0,
+      )
+    : undefined;
   return (
     <section className={styles.root} aria-label="온톨로지 탐색">
-      {headerActions}
+      {/* 지도를 가리는 작업 화면이 열리면 그 화면의 머리줄 단추만 보입니다(시안 OD-03). */}
+      {!pageTaskOpen && headerActions}
       <div className={styles.mapWorkspace} hidden={pageTaskOpen}>
         {!focus && (
           <header
@@ -736,38 +760,63 @@ export function OntologyMapWorkspace(): JSX.Element {
             title="개념과 관계를 불러오고 있습니다"
           />
         )}
-        {!model.loading && !model.error && graph.concepts.length === 0 && (
-          <EmptyState
-            framed
-            icon="network"
-            title={
-              incomplete
-                ? '현재 불러온 문서에 개념이 없습니다'
-                : '아직 추출된 개념이 없습니다'
-            }
-            description={
-              incomplete
-                ? '문서를 더 불러오거나 조회 상태를 확인해 주세요.'
-                : '문서를 등록하고 관계를 추출해 주세요.'
-            }
-            action={
-              <div className={styles.actions}>
-                <Link to="/documents">문서에서 추출 확인</Link>
-                <Link to="/register">문서 추가</Link>
-                {model.snapshot?.nextCursor && (
-                  <KitButton
-                    variant="outline"
-                    size="sm"
-                    type="button"
-                    onClick={model.loadMore}
+        {/* 시안 OD-09: 문서 하나의 지도가 비어 있으면 그 문서의 관계 추출로 바로 보냅니다. */}
+        {!model.loading &&
+          !model.error &&
+          graph.concepts.length === 0 &&
+          scopeDocument &&
+          !incomplete && (
+            <EmptyState
+              framed
+              icon="info"
+              title="이 문서는 아직 관계를 추출하지 않았습니다"
+              description="관계를 추출하면 지도와 판단할 관계가 생깁니다."
+              action={
+                <KitButton asChild>
+                  <Link
+                    to={`/document?path=${encodeURIComponent(scopeDocument)}`}
                   >
-                    다음 문서 범위 읽기
-                  </KitButton>
-                )}
-              </div>
-            }
-          />
-        )}
+                    관계 추출
+                  </Link>
+                </KitButton>
+              }
+            />
+          )}
+        {!model.loading &&
+          !model.error &&
+          graph.concepts.length === 0 &&
+          !(scopeDocument && !incomplete) && (
+            <EmptyState
+              framed
+              icon="network"
+              title={
+                incomplete
+                  ? '현재 불러온 문서에 개념이 없습니다'
+                  : '아직 추출된 개념이 없습니다'
+              }
+              description={
+                incomplete
+                  ? '문서를 더 불러오거나 조회 상태를 확인해 주세요.'
+                  : '문서를 등록하고 관계를 추출해 주세요.'
+              }
+              action={
+                <div className={styles.actions}>
+                  <Link to="/documents">문서에서 추출 확인</Link>
+                  <Link to="/register">문서 추가</Link>
+                  {model.snapshot?.nextCursor && (
+                    <KitButton
+                      variant="outline"
+                      size="sm"
+                      type="button"
+                      onClick={model.loadMore}
+                    >
+                      다음 문서 범위 읽기
+                    </KitButton>
+                  )}
+                </div>
+              }
+            />
+          )}
         {focus && (
           <OntologyMapLayout
             header={null}
@@ -1193,11 +1242,7 @@ export function OntologyMapWorkspace(): JSX.Element {
           </OntologyMapLayout>
         )}
       </div>
-      {search.get('saved') && !taskOpen && (
-        <p className={styles.notice} role="status">
-          관계 변경이 저장되었습니다. 현재 상세와 기록을 확인할 수 있습니다.
-        </p>
-      )}
+      {/* 저장 완료는 짧은 알림 하나로만 알립니다(시안 OD-05). */}
       {inspectorOpen && !selection && !model.loading && (
         <div className={styles.error} role="alert">
           <p>
@@ -1247,7 +1292,10 @@ export function OntologyMapWorkspace(): JSX.Element {
       )}
       <WorkspacePage
         hidden={view !== 'reviews'}
-        title="문서별 관계 검토"
+        title={reviewDone ? '판단 끝' : '문서별 관계 검토'}
+        backLabel={
+          scopeDocument ? documentDisplayName(scopeDocument) : undefined
+        }
         onBack={closeTask}
       >
         {documents.length === 0 && (
@@ -1256,82 +1304,110 @@ export function OntologyMapWorkspace(): JSX.Element {
             <Link to="/documents">문서 목록에서 확인</Link>
           </p>
         )}
-        <p>거절·보류된 주장과 미확정 후보도 선택해 검토할 수 있습니다.</p>
-        {basisError && <p role="alert">{basisError.message}</p>}
-        {reviewDocuments.map(
-          ({
-            knowledge,
-            current,
-            historical,
-          }: OntologyReviewDocument): JSX.Element => (
-            <section key={knowledge.document}>
-              <h3>{documentDisplayName(knowledge.document)}</h3>
-              {current.map(
-                ({ claim, label }: OntologyReviewRow): JSX.Element => (
-                  <button
-                    className={styles.attribute}
-                    type="button"
-                    key={claim.claim_id}
-                    disabled={loadingBasis}
-                    onClick={(): void => {
-                      const assertion = reviewAssertion(knowledge, claim);
-                      beginReview(assertion);
-                    }}
-                  >
-                    <strong>{label}</strong>
-                    <small>
-                      {claim.collection === 'relation_candidates'
-                        ? '후보 · '
-                        : ''}
-                      {{
-                        unreviewed: '검토 대기',
-                        accept: '확인됨',
-                        edit: '정정됨',
-                        reject: '거절',
-                        defer: '보류',
-                        policy: '전문가 판단',
-                        past: '과거 기록',
-                      }[claim.decision] ?? '판단 확인 필요'}
-                    </small>
-                  </button>
-                ),
-              )}
-              {historical.length > 0 && (
-                <details>
-                  <summary>과거·정리된 관계 기록</summary>
-                  {historical.map(
-                    ({ claim, label }: OntologyReviewRow): JSX.Element => (
-                      <button
-                        type="button"
-                        className={styles.attribute}
-                        key={claim.claim_id}
-                        disabled={loadingBasis}
-                        onClick={(): void => {
-                          beginReview(reviewAssertion(knowledge, claim));
-                        }}
-                      >
-                        {label} · 기록 조회
-                      </button>
-                    ),
-                  )}
-                </details>
-              )}
-              {current.length === 0 && <p>현재 검토 목록에 주장이 없습니다.</p>}
-            </section>
-          ),
+        {reviewDone && (
+          <OntologyReviewDone
+            document={reviewDone.knowledge.document}
+            rows={reviewDone.current}
+            next={reviewNext?.knowledge.document ?? null}
+            nextPending={reviewNext ? pendingCount(reviewNext) : 0}
+            onNext={(document: string): void => {
+              navigateTo({ view: 'reviews', path: document, document });
+            }}
+            onMap={closeTask}
+          />
         )}
-
-        {model.snapshot?.nextCursor && (
-          <KitButton
-            variant="outline"
-            size="sm"
-            type="button"
-            disabled={model.loading}
-            onClick={model.loadMore}
+        {/* 판단을 마친 문서는 끝 화면을 먼저 두고 판단한 목록은 접어 둡니다(시안 OD-07). */}
+        {!reviewDone && (
+          <p>거절·보류된 주장과 미확정 후보도 선택해 검토할 수 있습니다.</p>
+        )}
+        <details open={!reviewDone || undefined} className="mx-auto w-full">
+          <summary
+            className={
+              reviewDone
+                ? 'mx-auto w-full max-w-form cursor-pointer text-sm text-muted-foreground'
+                : 'sr-only'
+            }
           >
-            다음 문서 범위 읽기
-          </KitButton>
-        )}
+            판단한 관계 다시 보기
+          </summary>
+          {basisError && <p role="alert">{basisError.message}</p>}
+          {reviewDocuments.map(
+            ({
+              knowledge,
+              current,
+              historical,
+            }: OntologyReviewDocument): JSX.Element => (
+              <section key={knowledge.document}>
+                <h3>{documentDisplayName(knowledge.document)}</h3>
+                {current.map(
+                  ({ claim, label }: OntologyReviewRow): JSX.Element => (
+                    <button
+                      className={styles.attribute}
+                      type="button"
+                      key={claim.claim_id}
+                      disabled={loadingBasis}
+                      onClick={(): void => {
+                        const assertion = reviewAssertion(knowledge, claim);
+                        beginReview(assertion);
+                      }}
+                    >
+                      <strong>{label}</strong>
+                      <small>
+                        {claim.collection === 'relation_candidates'
+                          ? '후보 · '
+                          : ''}
+                        {{
+                          unreviewed: '검토 대기',
+                          accept: '확인됨',
+                          edit: '정정됨',
+                          reject: '거절',
+                          defer: '보류',
+                          policy: '전문가 판단',
+                          past: '과거 기록',
+                        }[claim.decision] ?? '판단 확인 필요'}
+                      </small>
+                    </button>
+                  ),
+                )}
+                {historical.length > 0 && (
+                  <details>
+                    <summary>과거·정리된 관계 기록</summary>
+                    {historical.map(
+                      ({ claim, label }: OntologyReviewRow): JSX.Element => (
+                        <button
+                          type="button"
+                          className={styles.attribute}
+                          key={claim.claim_id}
+                          disabled={loadingBasis}
+                          onClick={(): void => {
+                            beginReview(reviewAssertion(knowledge, claim));
+                          }}
+                        >
+                          {label} · 기록 조회
+                        </button>
+                      ),
+                    )}
+                  </details>
+                )}
+                {current.length === 0 && (
+                  <p>현재 검토 목록에 주장이 없습니다.</p>
+                )}
+              </section>
+            ),
+          )}
+
+          {model.snapshot?.nextCursor && (
+            <KitButton
+              variant="outline"
+              size="sm"
+              type="button"
+              disabled={model.loading}
+              onClick={model.loadMore}
+            >
+              다음 문서 범위 읽기
+            </KitButton>
+          )}
+        </details>
       </WorkspacePage>
       {drafts.map((draft: OntologyDraft): JSX.Element | null => {
         if (draft.kind === 'review')

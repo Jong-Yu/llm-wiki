@@ -74,9 +74,15 @@
   }
 }
 .detailsBody {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   overflow: auto;
+  // 새 관계 칸처럼 아래 단추줄이 있는 내용이 칸 높이를 채우게 합니다(시안 OD-02).
+  > * {
+    flex-shrink: 0;
+  }
 }
 
 // 1200px 미만에서는 목록을 접어 두고 헤더의 버튼으로 엽니다.
