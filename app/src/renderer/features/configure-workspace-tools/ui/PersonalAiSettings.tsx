@@ -72,13 +72,9 @@ export function PersonalAiSettings({
         : 'unknown';
   const busy = pending !== null || level === 'checking';
   const connection = state?.cliConnection;
-  const connected = level === 'verified' || level === 'login';
   const showUsage =
     Boolean(accountUsage) &&
     (level === 'verified' || (level === 'login' && usageLinkKey !== null));
-  const pathsNeeded = Boolean(
-    state && (!state.settings.root || !state.settings.python),
-  );
 
   useEffect((): void => {
     // 사용량 링크로 들어오면 카드 안의 한도 막대를 보이게 합니다.
@@ -87,12 +83,6 @@ export function PersonalAiSettings({
         .getElementById('account-usage')
         ?.scrollIntoView({ block: 'center' });
   }, [usageLinkKey, showUsage]);
-
-  /** ‘위치 바꾸기’는 아래 진단 칸으로 옮겨 지금 AI의 위치 선택 단추에 초점을 둡니다. */
-  function openPaths(): void {
-    diagnosticsHost?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    pathButton.current?.focus({ preventScroll: true });
-  }
 
   async function copyDiagnostics(): Promise<void> {
     if (!state) return;
@@ -173,8 +163,6 @@ export function PersonalAiSettings({
                 busy={busy}
                 issue={Boolean(state.issue)}
                 onRequest={onRequest}
-                onChangePath={openPaths}
-                advancedId={advancedId}
                 canDiagnose={
                   selected === 'claude' && state.platform === 'win32'
                 }
@@ -186,15 +174,15 @@ export function PersonalAiSettings({
           return (
             <div
               key={provider}
-              className="relative flex items-center gap-3 rounded-lg border p-3 hover:bg-accent/40"
+              className="relative flex items-center gap-3 rounded-lg border p-4 hover:bg-accent/40"
             >
               <span
                 aria-hidden="true"
                 className="size-4 shrink-0 rounded-full border border-input"
               />
-              <div className="grid min-w-0 flex-1 gap-0.5 text-sm font-medium [&>button]:after:absolute [&>button]:after:inset-0">
+              <div className="grid min-w-0 flex-1 font-medium [&>button]:after:absolute [&>button]:after:inset-0">
                 {pick}
-                <span className="text-xs font-normal text-muted-foreground">
+                <span className="text-sm font-normal text-muted-foreground">
                   고르면 이 AI로 질문과 문서 분석을 합니다
                 </span>
               </div>
@@ -204,20 +192,6 @@ export function PersonalAiSettings({
       </div>
       {state && selected && (
         <>
-          {connected && pathsNeeded && (
-            <StatusNotice
-              tone="warning"
-              title="문서 처리 프로그램을 선택해 주세요"
-            >
-              아래 ‘진단 · 프로그램 위치’에서 프로그램 폴더와 Python 실행 파일을
-              선택하세요.
-            </StatusNotice>
-          )}
-          {state.restartRequired && (
-            <p className={styles.restart} role="status">
-              변경한 위치를 적용하려면 앱을 종료한 뒤 다시 열어 주세요.
-            </p>
-          )}
           {diagnosticsHost
             ? createPortal(
                 <div

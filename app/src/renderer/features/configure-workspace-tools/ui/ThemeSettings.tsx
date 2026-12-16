@@ -29,12 +29,12 @@ export function ThemeSettings({
 }: ThemeSettingsProps): JSX.Element {
   const name = useId();
   return (
-    <section className={styles.section} aria-labelledby={`${name}-title`}>
+    <section className="m-0 grid" aria-labelledby={`${name}-title`}>
       <h3 id={`${name}-title`} className={styles.visuallyHidden}>
         화면 테마
       </h3>
       {/* 시안 ST-01: 화이트 · 크림 · 다크 · 시스템 따르기를 한 줄 탭 모양으로 고릅니다. */}
-      <fieldset className="m-0 grid gap-2 border-0 p-0">
+      <fieldset className="m-0 grid border-0 p-0">
         <legend className={styles.visuallyHidden}>화면 테마 선택</legend>
         <div className="inline-flex w-fit rounded-lg bg-muted p-1">
           {options.map((option: ThemeOption): JSX.Element => (

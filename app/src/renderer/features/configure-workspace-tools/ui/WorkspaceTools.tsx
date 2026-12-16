@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import type { WorkspaceMembership } from '@contracts/connection.contract';
 import { cn } from '@renderer/shared/lib/cn';
-import { LogOut, RefreshCw } from 'lucide-react';
+import { LogOut } from 'lucide-react';
 import { Button as KitButton, PageSection } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
@@ -31,6 +31,20 @@ type SettingsSectionProps = {
 };
 
 /** 설정 한 칸입니다. 주소로 고른 칸은 왼쪽 줄로 표시합니다. */
+/** 시안 ST-01 ‘· 편집·검토 권한’처럼 지금 작업 공간의 쓰기 권한을 짧게 붙입니다. */
+function roleLabel(permissions: string[] | undefined): string {
+  if (!permissions) return '';
+  const edit = permissions.includes('write');
+  const review = permissions.includes('ontology_review');
+  return edit && review
+    ? ' · 편집·검토 권한'
+    : edit
+      ? ' · 편집 권한'
+      : review
+        ? ' · 검토 권한'
+        : ' · 읽기 권한';
+}
+
 function SettingsSection({
   id,
   title,
@@ -48,6 +62,8 @@ function SettingsSection({
       description={description}
       highlighted={highlighted}
       aria-busy={busy}
+      // 시안 ST-01: 첫 칸도 위아래 24px 여백을 둡니다.
+      className="first:pt-6"
     >
       {children}
     </PageSection>
@@ -75,7 +91,8 @@ export function WorkspaceTools({
     if (!focus) return;
     document
       .getElementById(`settings-${focus}`)
-      ?.scrollIntoView({ block: 'start' });
+      // 시안 ST-02~05: 이미 보이는 칸은 움직이지 않고, 진단 칸은 끝까지 보이게 내립니다.
+      ?.scrollIntoView({ block: focus === 'diagnostics' ? 'end' : 'nearest' });
   }, [focus, location.key, runtimeLoaded]);
   const connected =
     tools.connection?.status === 'connected' ? tools.connection : null;
@@ -126,8 +143,14 @@ export function WorkspaceTools({
                   {Array.from(connected.displayName ?? '사')[0]}
                 </span>
                 <div className="grid min-w-0 flex-1 gap-0.5">
-                  <strong className="truncate text-sm font-medium">
+                  <strong className="truncate font-medium">
                     {connected.displayName ?? '로그인한 사용자'}
+                    {roleLabel(
+                      connected.workspaces.find(
+                        (item: WorkspaceMembership): boolean =>
+                          item.id === connected.selection?.tenant,
+                      )?.permissions,
+                    )}
                   </strong>
                   <span className="truncate text-sm text-muted-foreground">
                     {connected.serverUrl.replace(/api\/v1\/$/, '')} ·{' '}
@@ -136,17 +159,6 @@ export function WorkspaceTools({
                     </span>
                   </span>
                 </div>
-                <KitButton
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={(): void => {
-                    void tools.refresh();
-                  }}
-                >
-                  <RefreshCw />
-                  연결 확인
-                </KitButton>
                 <KitButton
                   variant="ghost"
                   disabled={busy}
@@ -158,17 +170,8 @@ export function WorkspaceTools({
                   로그아웃
                 </KitButton>
               </div>
-              <div className="grid gap-2">
-                <p className="m-0 text-xs text-muted-foreground">
-                  현재 작업 공간{' '}
-                  <strong>
-                    {connected.workspaces.find(
-                      (item: WorkspaceMembership): boolean =>
-                        item.id === connected.selection?.tenant,
-                    )?.displayName ?? '선택 안 함'}
-                  </strong>
-                </p>
-                {/* 전환은 사이드바가 맡고, 아직 고르지 않았을 때만 여기서 고릅니다. */}
+              {/* 시안 ST-01: 계정은 한 줄입니다. 작업 공간 전환은 사이드바가 맡고, 아직 고르지 않았을 때만 여기서 고릅니다. */}
+              <div className="grid gap-2 empty:hidden">
                 {!connected.selection?.tenant && (
                   <WorkspaceAccessForm
                     key={`${connected.connectionId}:${connected.policyRevision}`}
@@ -245,11 +248,7 @@ export function WorkspaceTools({
         </SettingsSection>
         <SettingsSection
           id="ai"
-          title={
-            tools.runtime?.restartRequired
-              ? 'AI 프로그램 · 재시작 필요'
-              : 'AI 프로그램'
-          }
+          title="AI 프로그램"
           highlighted={focus === 'ai'}
         >
           <PersonalAiSettings

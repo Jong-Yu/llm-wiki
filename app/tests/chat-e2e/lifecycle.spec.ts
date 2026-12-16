@@ -430,9 +430,8 @@ test.describe('진행 중 상태·취소·복원', () => {
     const first = await launch();
     await openChat(first);
     await first.getByRole('link', { name: '설정', exact: true }).click();
-    await first.getByRole('tab', { name: /AI/u }).click();
     await first
-      .getByRole('button', { name: 'AI 호출 확인', exact: true })
+      .getByRole('button', { name: '호출 확인', exact: true })
       .click();
     const initialCard = first.locator('[data-level="verified"]');
     await expect(initialCard).toBeVisible();
@@ -444,7 +443,6 @@ test.describe('진행 중 상태·취소·복원', () => {
 
     const page = await launch();
     await page.getByRole('link', { name: '설정', exact: true }).click();
-    await page.getByRole('tab', { name: /AI/u }).click();
     const restoredCard = page.locator('[data-level="verified"]');
     await expect(restoredCard).toBeVisible();
     await expect(restoredCard.locator('time')).toHaveAttribute(
@@ -452,7 +450,7 @@ test.describe('진행 중 상태·취소·복원', () => {
       verifiedAt!,
     );
     await expect(
-      page.getByRole('button', { name: 'AI 호출 확인', exact: true }),
+      page.getByRole('button', { name: '호출 확인', exact: true }),
     ).toHaveCount(0);
     await shot(page, '재시작-호출확인-복원');
     await page.getByRole('link', { name: 'AI 채팅', exact: true }).click();

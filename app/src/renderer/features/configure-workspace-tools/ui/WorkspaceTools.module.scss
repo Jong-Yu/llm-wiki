@@ -446,11 +446,6 @@
     font-size: var(--wiki-font-size-12);
   }
 }
-.restart {
-  margin: var(--wiki-space-5) 0 0;
-  color: var(--wiki-color-status-warning);
-  font-size: var(--wiki-font-size-12);
-}
 @container workspace (width < 640px) {
   .scopeFields {
     grid-template-columns: 1fr;

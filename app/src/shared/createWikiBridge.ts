@@ -323,8 +323,16 @@ import type {
   SourceDownloadRequest,
   SourceDownloadResult,
 } from '@contracts/sources.contract';
-import { IPC_CHANNELS, parseGetAppInfoResult } from '@contracts/app.contract';
-import type { GetAppInfoResult, WikiBridge } from '@contracts/app.contract';
+import {
+  IPC_CHANNELS,
+  parseGetAppInfoResult,
+  parseRelaunchAppResult,
+} from '@contracts/app.contract';
+import type {
+  GetAppInfoResult,
+  RelaunchAppResult,
+  WikiBridge,
+} from '@contracts/app.contract';
 import {
   ATTACHMENT_CHANNELS,
   attachmentPickRequestSchema,
@@ -1008,6 +1016,9 @@ export function createWikiBridge(
         const result: unknown = await invoke(IPC_CHANNELS.appGetInfo);
         return parseGetAppInfoResult(result);
       },
+      /** 앱을 다시 엽니다. main이 같은 창의 요청인지 확인합니다. */
+      relaunch: async (): Promise<RelaunchAppResult> =>
+        parseRelaunchAppResult(await invoke(IPC_CHANNELS.appRelaunch)),
     },
     connection: {
       /** 가입·이름 로그인 입력만 main에 넘기고 토큰 없는 결과를 검사합니다. */

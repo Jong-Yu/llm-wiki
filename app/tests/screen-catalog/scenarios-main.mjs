@@ -593,8 +593,8 @@ export const scenarios = [
   { id: 'G-47', group: '앱 틀', screen: '사이드바', state: '업데이트 설치 중', data: 'altered', route: '/documents', settle: 1500,
     rules: { 'update:status': { mode: 'replace', fn: "return { ok: true, data: { state: 'ready', version: '0.6.7' } };" }, 'update:install': hang },
     act: async (page) => { await wait(page, 1200); await page.getByRole('button', { name: /다시 시작$/ }).click(); } },
-  { id: 'G-25', group: '설정', screen: '설정', state: 'AI 실행 · 재시작 필요', data: 'altered', route: '/settings?section=ai', settle: 1800,
-    rules: { 'runtime:execute': { mode: 'transform', fn: 'if (value && value.ok) value.data.restartRequired = true; return value;' } } },
+  { id: 'G-25', group: '설정', screen: '설정', state: 'AI 실행 · 재시작 필요', data: 'altered', route: '/settings?section=diagnostics', settle: 1800,
+    rules: { 'runtime:execute': { mode: 'transform', fn: 'if (value && value.ok) { value.data.restartRequired = true; value.data.saved = true; } return value;' } } },
   { id: 'D-11', group: '문서', screen: '문서 목록', state: '다음 페이지가 있는 목록', data: 'altered', route: '/documents', settle: 1800,
     rules: { 'documents:list': { mode: 'transform', fn: "if (value && value.ok && !args[0].cursor) value.data.nextCursor = 'catalog-next'; return value;" } } },
   { id: 'D-12', group: '문서', screen: '문서 목록', state: '원본 행 휴지통 이동 확인', route: '/documents', kind: 'overlay', settle: 800,
@@ -750,7 +750,7 @@ export const scenarios = [
       await context.open('/sessions?sourceId=' + 'b'.repeat(32)); await wait(page, 2500);
       await button(page, '더 불러오기').scrollIntoViewIfNeeded();
     } },
-  { id: 'G-27', group: '설정', screen: '설정', state: 'AI 실행 · 문서 처리 프로그램 선택 필요', data: 'altered', route: '/settings?section=ai', settle: 1800,
+  { id: 'G-27', group: '설정', screen: '설정', state: 'AI 실행 · 문서 처리 프로그램 선택 필요', data: 'altered', route: '/settings?section=diagnostics', settle: 1800,
     rules: { 'runtime:execute': { mode: 'transform', fn: "if (value && value.ok) { value.data.cliConnection = { provider: value.data.activeProvider, status: 'connected', message: '연결됨', code: null, verifiedAt: new Date().toISOString() }; value.data.settings.root = ''; } return value;" } } },
   // 저장 미확인은 같은 작업 공간의 다음 질문을 막으므로 채팅 장면 맨 뒤에 두고 끝나면 같은 요청 확인으로 풉니다.
   { id: 'C-38', group: 'AI 채팅', screen: 'AI 채팅', state: '저장 결과 확인 필요(응답 끊김)', data: 'altered', route: '/chat', settle: 2000,

@@ -1,8 +1,9 @@
-import { Check, Minus, Search } from 'lucide-react';
+import { Check, CircleAlert, Minus, RotateCcw, Search } from 'lucide-react';
+import { cn } from '@renderer/shared/lib/cn';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { useEffect, useState } from 'react';
 import type { JSX, Ref } from 'react';
-import { readAppVersion } from '@renderer/platform/appInfo';
+import { readAppVersion, relaunchApp } from '@renderer/platform/appInfo';
 import type {
   RuntimeCheck,
   RuntimePathKind,
@@ -29,7 +30,7 @@ type RuntimePathDescription = {
 const additionalPaths: RuntimePathDescription[] = [
   {
     kind: 'root',
-    short: '문서 처리 폴더',
+    short: '문서 처리',
     label: '문서 처리 프로그램 폴더',
     description:
       '배포받은 personal-runtime 폴더 또는 LLM Wiki 프로젝트 폴더를 선택하세요.',
@@ -96,6 +97,28 @@ export function RuntimeDiagnostics({
   onRequest,
 }: RuntimeDiagnosticsProps): JSX.Element {
   const selectedProvider = state.settings.provider;
+  // 이번에 ‘위치 바꾸기’로 고른 항목입니다. 저장되면 비웁니다(시안 ST-01 바뀐 줄).
+  const [chosen, setChosen] = useState<RuntimePathKind[]>([]);
+  const unsaved = !state.saved && !state.issue;
+  const lastChosen = unsaved ? chosen.at(-1) : undefined;
+  const saveLine = (
+    <div className="ml-6 flex flex-wrap items-center gap-2 text-xs">
+      <span className="text-muted-foreground">
+        바꾼 위치를 저장하면 앱을 다시 시작한 뒤 적용됩니다
+      </span>
+      <KitButton
+        size="sm"
+        className="ml-auto h-7"
+        disabled={disabled}
+        onClick={(): void => {
+          // 저장한 뒤에는 바뀐 줄 표시를 지웁니다.
+          void onRequest({ operation: 'save' }).then((): void => setChosen([]));
+        }}
+      >
+        {pending === 'save' ? '저장 중…' : '변경한 위치 저장'}
+      </KitButton>
+    </div>
+  );
   // 시안 ST-01 마지막 줄 ‘앱 · LLM Wiki 버전 · 운영체제’입니다.
   const [version, setVersion] = useState<string | null>(null);
   useEffect((): (() => void) => {
@@ -116,9 +139,6 @@ export function RuntimeDiagnostics({
   const problems = state.checks.filter(
     (check: RuntimeCheck): boolean => check.status !== 'ok',
   );
-  const passed = state.checks.filter(
-    (check: RuntimeCheck): boolean => check.status === 'ok',
-  );
   const paths: RuntimePathDescription[] = [
     {
       kind: selectedProvider,
@@ -133,7 +153,7 @@ export function RuntimeDiagnostics({
     <>
       {/* 시안 ST-01: 프로그램마다 한 줄(확인 표시 · 이름 · 위치 · 위치 바꾸기)이고, 점검 결과는 문제만 펼쳐 보입니다. */}
       <section className="grid gap-1" aria-label="프로그램 위치 변경">
-        <ul className="m-0 grid list-none p-0">
+        <ul className="m-0 grid list-none gap-1 p-0">
           {paths.map(
             ({
               kind,
@@ -142,10 +162,32 @@ export function RuntimeDiagnostics({
               description,
             }: RuntimePathDescription): JSX.Element => {
               const value = state.settings[kind];
+              const changed = unsaved && chosen.includes(kind);
+              const missingProvider = kind === selectedProvider && !value;
+              // 문서 처리 폴더와 Python은 꼭 있어야 하므로 비면 경고로 보입니다(시안 ST-06).
+              const required =
+                !value &&
+                (kind === 'root' || kind === 'python' || missingProvider);
               return (
-                <li key={kind} className="grid gap-0.5 rounded-md px-2 py-1">
+                <li
+                  key={kind}
+                  className={cn(
+                    'grid gap-2 rounded-md px-2 py-1',
+                    changed && 'border bg-muted/30 py-3',
+                  )}
+                >
                   <div className="flex items-center gap-2">
-                    {value ? (
+                    {changed ? (
+                      <RotateCcw
+                        aria-label="바꿈 · 저장 전"
+                        className="size-4 shrink-0 text-warning"
+                      />
+                    ) : required ? (
+                      <CircleAlert
+                        aria-label="선택 필요"
+                        className="size-4 shrink-0 text-warning"
+                      />
+                    ) : value ? (
                       <Check
                         aria-label="설정됨"
                         className="size-4 shrink-0 text-success"
@@ -157,7 +199,7 @@ export function RuntimeDiagnostics({
                       />
                     )}
                     <span
-                      className="w-28 shrink-0 truncate text-sm text-muted-foreground"
+                      className="w-24 shrink-0 truncate text-sm text-muted-foreground"
                       title={label}
                     >
                       {short}
@@ -166,7 +208,7 @@ export function RuntimeDiagnostics({
                       className="min-w-0 flex-1 truncate font-mono text-xs"
                       title={value || undefined}
                     >
-                      {value || '설정하지 않음'}
+                      {value || (required ? '선택해 주세요' : '설정하지 않음')}
                     </code>
                     <KitButton
                       variant="outline"
@@ -174,6 +216,14 @@ export function RuntimeDiagnostics({
                       className="h-7"
                       disabled={disabled}
                       onClick={(): void => {
+                        setChosen(
+                          (list: RuntimePathKind[]): RuntimePathKind[] => [
+                            ...list.filter(
+                              (item: RuntimePathKind): boolean => item !== kind,
+                            ),
+                            kind,
+                          ],
+                        );
                         void onRequest({ operation: 'choose', kind });
                       }}
                       ref={
@@ -189,6 +239,26 @@ export function RuntimeDiagnostics({
                       {description}
                     </p>
                   )}
+                  {/* 실행 파일을 못 찾았을 때만 자동 찾기를 보입니다. */}
+                  {missingProvider && (
+                    <div className="ml-6">
+                      <KitButton
+                        variant="outline"
+                        size="sm"
+                        className="h-7"
+                        disabled={disabled}
+                        onClick={(): void => {
+                          void onRequest({ operation: 'discover-cli' });
+                        }}
+                      >
+                        <Search />
+                        {pending === 'discover-cli'
+                          ? '실행 파일을 찾고 있습니다…'
+                          : 'AI 프로그램 자동으로 찾기'}
+                      </KitButton>
+                    </div>
+                  )}
+                  {kind === lastChosen && saveLine}
                 </li>
               );
             },
@@ -198,7 +268,7 @@ export function RuntimeDiagnostics({
               aria-hidden="true"
               className="size-4 shrink-0 text-success"
             />
-            <span className="w-28 shrink-0 text-sm text-muted-foreground">
+            <span className="w-24 shrink-0 text-sm text-muted-foreground">
               앱
             </span>
             <code className="min-w-0 flex-1 truncate font-mono text-xs">
@@ -206,51 +276,45 @@ export function RuntimeDiagnostics({
             </code>
           </li>
         </ul>
-        {state.saved && (
-          <p className={styles.note} role="status">
-            저장됨
-          </p>
-        )}
-        {state.checks.length === 0 ? (
-          <p className="m-0 px-2 text-xs text-muted-foreground">
-            아직 점검하지 않았습니다. 아래 ‘다시 점검’을 누르세요.
-          </p>
-        ) : (
-          <div className="grid gap-1 px-2" aria-label="점검 결과" role="group">
-            {problems.length > 0 && <CheckList checks={problems} />}
-            {passed.length > 0 && (
-              <details className={styles.successfulChecks}>
-                <summary>점검 통과 · {passed.length}개</summary>
-                <CheckList checks={passed} />
-              </details>
-            )}
+        {unsaved && !lastChosen && (
+          <div className="grid gap-2 rounded-md border bg-muted/30 px-2 py-3">
+            <div className="flex items-center gap-2 text-sm">
+              <RotateCcw
+                aria-hidden="true"
+                className="size-4 shrink-0 text-warning"
+              />
+              찾은 위치를 아직 저장하지 않았습니다
+            </div>
+            {saveLine}
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <KitButton
-            variant="outline"
-            size="sm"
-            disabled={disabled || Boolean(state.issue)}
-            onClick={(): void => {
-              void onRequest({ operation: 'save' });
-            }}
-          >
-            {pending === 'save' ? '저장 중…' : '변경한 위치 저장'}
-          </KitButton>
-          <KitButton
-            variant="ghost"
-            size="sm"
-            disabled={disabled}
-            onClick={(): void => {
-              void onRequest({ operation: 'discover-cli' });
-            }}
-          >
-            <Search />
-            {pending === 'discover-cli'
-              ? '실행 파일을 찾고 있습니다…'
-              : 'AI 프로그램 자동으로 찾기'}
-          </KitButton>
-        </div>
+        {/* 시안 ST-07: 저장한 위치는 다시 시작해야 적용되므로 진단 칸 안에서 바로 다시 엽니다. */}
+        {state.restartRequired && !unsaved && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-3 text-xs">
+            <RotateCcw
+              aria-hidden="true"
+              className="size-4 shrink-0 text-warning"
+            />
+            <span className="text-muted-foreground" role="status">
+              저장한 위치는 앱을 다시 시작하면 적용됩니다
+            </span>
+            <KitButton
+              size="sm"
+              className="ml-auto h-7"
+              onClick={(): void => {
+                void relaunchApp();
+              }}
+            >
+              지금 다시 시작
+            </KitButton>
+          </div>
+        )}
+        {/* 시안 ST-01: 통과한 점검은 줄의 확인 표시로 대신하고 문제만 보입니다. */}
+        {problems.length > 0 && (
+          <div className="grid gap-1 px-2" aria-label="점검 결과" role="group">
+            <CheckList checks={problems} />
+          </div>
+        )}
       </section>
     </>
   );

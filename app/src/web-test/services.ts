@@ -334,6 +334,7 @@ export async function createWebServices(
     handlers.set(channel, { argumentCount, run });
   }
 
+  register(IPC_CHANNELS.appRelaunch, 0, (): unknown => ({ ok: true }));
   register(IPC_CHANNELS.appGetInfo, 0, (): unknown => ({
     ok: true,
     data: {
