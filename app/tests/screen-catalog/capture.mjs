@@ -16,7 +16,7 @@ import {
   startServer,
 } from './runtime.mjs';
 import { authScenarios, scenarios } from './scenarios.mjs';
-import { collectElements } from './elements.mjs';
+import { collectElements, collectLayerLeaks } from './elements.mjs';
 
 const output = resolve(process.argv[2] ?? 'test-results/screen-catalog');
 const filters = process.argv.slice(3);
@@ -64,6 +64,9 @@ async function capture(scenario) {
     // CATALOG_GUTTER=1이면 화면 본문(현재 화면 칸)과 첫 내용 사이 여백을 재어 남깁니다(페이지 여백 검수용).
     if (process.env.CATALOG_GUTTER) gutters[scenario.id] = await page.evaluate(measureGutter);
     // 확대 장면은 좌표가 사진과 어긋나므로 요소 수집에서 뺍니다.
+    // CATALOG_LEAKS=1이면 층 밖 옛 규칙이 Tailwind 유틸리티를 덮는 곳을 남깁니다(시안 클래스 무시 검사).
+    if (process.env.CATALOG_LEAKS)
+      await writeFile(join(output, `${scenario.id}.leaks.json`), JSON.stringify(await page.evaluate(collectLayerLeaks), null, 1));
     if (process.env.CATALOG_ELEMENTS)
       await writeFile(join(output, `${scenario.id}.elements.json`), JSON.stringify(await page.evaluate(collectElements)));
   }

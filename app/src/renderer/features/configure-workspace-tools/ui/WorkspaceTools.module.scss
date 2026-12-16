@@ -40,15 +40,17 @@
   *::after {
     box-sizing: border-box;
   }
-  // 세부도 0으로 두고 공통 부품(data-slot)은 빼서 시안 단추의 글자색을 덮지 않습니다.
-  :where(button, input):where(:not([data-slot])) {
-    font: inherit;
-    color: inherit;
-    outline-offset: var(--wiki-space-4);
-  }
-  button:where(:not([data-slot])):disabled {
-    cursor: not-allowed;
-    opacity: var(--wiki-opacity-disabled);
+  // 기본 모양은 base 층에 둡니다. 층 밖이면 시안 클래스(text-foreground · focus-ring 등)를 늘 이깁니다.
+  @layer base {
+    :where(button, input):where(:not([data-slot])) {
+      font: inherit;
+      color: inherit;
+      outline-offset: var(--wiki-space-4);
+    }
+    :where(button:disabled):where(:not([data-slot])) {
+      cursor: not-allowed;
+      opacity: var(--wiki-opacity-disabled);
+    }
   }
   :is(button, input):focus-visible {
     outline: var(--wiki-border-width-selected) solid

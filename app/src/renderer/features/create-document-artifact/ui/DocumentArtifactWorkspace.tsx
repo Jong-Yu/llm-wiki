@@ -192,7 +192,7 @@ export function DocumentArtifactWorkspace({
               <Button
                 variant="surface"
                 type="submit"
-                className={styles.button}
+
                 disabled={model.busy}
                 onClick={model.confirm}
               >
@@ -213,7 +213,7 @@ export function DocumentArtifactWorkspace({
                 <Button
                   variant="surface"
                   type="submit"
-                  className={styles.button}
+
                   disabled={model.busy}
                   onClick={recoveryAction.run}
                 >
@@ -230,7 +230,7 @@ export function DocumentArtifactWorkspace({
                 <Button
                   variant="surface"
                   type="submit"
-                  className={styles.button}
+
                   onClick={(): void => setEditing(true)}
                 >
                   본문 계속 편집
@@ -264,7 +264,7 @@ export function DocumentArtifactWorkspace({
                   <Button
                     variant="surface"
                     type="submit"
-                    className={styles.button}
+
                     disabled={model.busy || !!edit.pending}
                     onClick={(): void => {
                       model.beginMerge();
@@ -675,17 +675,12 @@ function ArtifactEditor({
         <Button
           variant="surface"
           type="button"
-          className={styles.button}
+
           onClick={onPreview}
         >
           프리뷰 보기
         </Button>
-        <Button
-          variant="primary"
-          type="submit"
-          className={`${styles.button} ${styles.primary}`}
-          disabled={busy || !canSave}
-        >
+        <Button variant="primary" type="submit" disabled={busy || !canSave}>
           {busy ? '저장 확인 중…' : '개인 초안 저장'}
         </Button>
       </div>

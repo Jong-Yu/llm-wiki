@@ -92,7 +92,7 @@ export function WorkspaceAccessForm({
       <div className={styles.actionRow}>
         <Button
           variant="surface"
-          className={styles.button}
+
           type="submit"
           disabled={busy}
         >

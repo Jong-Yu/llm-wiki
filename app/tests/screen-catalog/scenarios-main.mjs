@@ -712,7 +712,7 @@ export const scenarios = [
   { id: 'O-1C', group: '온톨로지', screen: '관계 검토', state: '판단 저장 여부를 확인하지 못함', data: 'altered', route: map(SENSOR, '&view=reviews'), settle: 1500,
     rules: reviewSave("throw new Error('response lost');"), act: judge },
   { id: 'O-1E', group: '온톨로지', screen: '문서별 관계 검토', state: '판단 끝', data: 'altered', route: map(SENSOR, '&view=reviews'), settle: 2500,
-    rules: { 'knowledge:read': { mode: 'transform', fn: "if (value && value.ok) { for (const list of [value.data.claims, value.data.currentClaims]) for (const c of list || []) c.decision = c.decision === 'unreviewed' ? 'accept' : c.decision; } return value;" } } },
+    rules: { 'knowledge:read': { mode: 'transform', fn: "if (value && value.ok && value.data.document === '설계/온도-센서-인터페이스.md') { for (const list of [value.data.claims, value.data.currentClaims]) for (const c of list || []) c.decision = c.decision === 'unreviewed' ? 'accept' : c.decision; } return value;" } } },
   { id: 'O-1D', group: '온톨로지', screen: '관계 검토', state: '다른 판단과 충돌', data: 'altered', route: map(SENSOR, '&view=reviews'), settle: 1500,
     rules: reviewSave("return { ok: false, error: { code: 'conflict', message: '다른 사용자가 먼저 이 관계를 판단했습니다.', status: 409 } };"), act: judge },
   { id: 'R-08', group: '검토함', screen: '검토함', state: '조회 안내 · 일부 대상 확인 못함', data: 'altered', route: '/review', settle: 2500,

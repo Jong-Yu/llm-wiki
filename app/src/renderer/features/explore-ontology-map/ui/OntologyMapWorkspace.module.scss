@@ -8,26 +8,8 @@
   // 안쪽 패널 사이 간격은 공통 틀 배경이 보이도록 투명하게 둡니다.
   background-color: transparent;
   font: 13px/20px var(--wiki-font-family-ui);
-  :where(&) :where(button):where(:not([data-slot])) {
-    font-family: inherit;
-    font-size: inherit;
-    line-height: var(--wiki-component-control-line-height);
-    color: inherit;
-  }
-  :where(&) :where(button):where(:not([data-slot])) {
-    cursor: pointer;
-    background-color: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-default);
-    border-radius: var(--wiki-component-control-radius);
-    padding: 7px 12px;
-  }
-  :where(&) :where(button:hover:not(:disabled)):where(:not([data-slot])) {
-    background-color: var(--wiki-color-surface-hover);
-  }
-  :where(&) :where(button:disabled):where(:not([data-slot])) {
-    cursor: default;
-    opacity: 0.5;
-  }
+  // 옛 단추 기본 모양은 Tailwind base 층에 둡니다. 층 밖 규칙은 특이도와 상관없이 Tailwind 유틸리티를
+  // 이겨 지도 카드 · 관계 이름표의 rounded-full · bg-* · p-0이 무시됐습니다(시안 OD-01 · OD-10).
   a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
   }
@@ -74,23 +56,12 @@
 .header {
   padding: 8px 24px;
 }
-// 개념 목록 열기 버튼은 목록이 접히는 1200px 미만에서만 보입니다.
-.indexToggle {
-  display: none;
-}
 .looseHeader[data-scoped='true'] {
   display: block;
 }
 @container ontology (max-width: 899px) {
   .looseHeader {
     display: block;
-  }
-}
-@container ontology (width < 1200px) {
-  .indexToggle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
   }
 }
 .actions {
@@ -194,6 +165,28 @@
     width: 100%;
   }
 }
+@layer base {
+  :where(.root) :where(button):where(:not([data-slot])) {
+    font-family: inherit;
+    font-size: inherit;
+    line-height: var(--wiki-component-control-line-height);
+    color: inherit;
+  }
+  :where(.root) :where(button):where(:not([data-slot])) {
+    cursor: pointer;
+    background-color: var(--wiki-color-surface-canvas);
+    border: 1px solid var(--wiki-color-border-default);
+    border-radius: var(--wiki-component-control-radius);
+    padding: 7px 12px;
+  }
+  :where(.root) :where(button:hover:not(:disabled)):where(:not([data-slot])) {
+    background-color: var(--wiki-color-surface-hover);
+  }
+  :where(.root) :where(button:disabled):where(:not([data-slot])) {
+    cursor: default;
+    opacity: 0.5;
+  }
+}
 .graphZone {
   height: 100%;
   display: flex;
@@ -259,7 +252,6 @@
 }
 .notice,
 .error,
-.range,
 .draftNotice {
   padding: 9px 18px;
   overflow-wrap: anywhere;
@@ -275,23 +267,6 @@
 .error {
   background-color: var(--wiki-color-status-danger-surface);
   color: var(--wiki-color-status-danger);
-}
-.range {
-  color: var(--wiki-color-text-secondary);
-  border-bottom: 1px solid var(--wiki-color-border-default);
-  font-size: 12px;
-  details {
-    max-height: 100px;
-    overflow: auto;
-  }
-}
-.draftNotice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--wiki-color-border-default);
-  background-color: var(--wiki-color-action-surface);
 }
 .empty {
   display: flex;
@@ -481,15 +456,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--wiki-layout-workbench-panel-gap);
-}
-.noticePanel {
-  flex-shrink: 0;
-  min-width: 0;
-  max-height: 30%;
-  overflow: auto;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
-  background: var(--wiki-color-surface-canvas);
 }
 .mobileNotices {
   display: none;

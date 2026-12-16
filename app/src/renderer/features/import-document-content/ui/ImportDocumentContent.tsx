@@ -190,7 +190,7 @@ function ImportWorkspace({
         <Button
           variant="surface"
           type="submit"
-          className={styles.button}
+
           onClick={(): void => {
             void session.revalidateScope().then(onRefreshScope);
           }}
@@ -252,7 +252,7 @@ export function ImportDocumentContent(): JSX.Element {
           <Button
             variant="surface"
             type="submit"
-            className={styles.button}
+
             onClick={model.refresh}
           >
             다시 확인

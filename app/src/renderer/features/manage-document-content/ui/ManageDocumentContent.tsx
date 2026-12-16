@@ -610,7 +610,7 @@ function LoadedDocument({
                   <Button
                     variant="surface"
                     type="submit"
-                    className={styles.button}
+
                     disabled={model.busy}
                     onClick={(): void => {
                       void model.checkRestoration();
@@ -639,7 +639,7 @@ function LoadedDocument({
                 <Button
                   variant="surface"
                   type="submit"
-                  className={styles.button}
+
                   disabled={history.busy || model.busy}
                   onClick={(): void => {
                     void retryHistory();
@@ -937,7 +937,7 @@ export function ManageDocumentContent({
           <Button
             variant="primary"
             type="submit"
-            className={styles.primaryButton}
+
             onClick={model.retry}
           >
             다시 불러오기

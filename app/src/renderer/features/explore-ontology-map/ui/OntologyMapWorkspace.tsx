@@ -19,6 +19,7 @@ import {
   ErrorState,
   toast,
   PermissionNotice,
+  ScreenNotices,
 } from '@renderer/shared/ui/kit';
 import {
   BanIcon,
@@ -26,6 +27,8 @@ import {
   CircleAlertIcon,
   PencilIcon,
   RefreshCwIcon,
+  InfoIcon,
+  TriangleAlertIcon,
 } from 'lucide-react';
 import { EmptyState } from '@renderer/shared/ui/PageNotice';
 import { Tabs } from '@renderer/shared/ui/Tabs';
@@ -64,7 +67,12 @@ import { OntologyConceptDetails } from './OntologyConceptDetails';
 import { OntologyCorrectionPage } from './OntologyCorrectionPage';
 import { OntologyRelationDocumentChoice } from './OntologyRelationDocumentChoice';
 import { OntologyRelationPanel } from './OntologyRelationPanel';
-import { OntologyReviewDone, pendingCount } from './OntologyReviewDone';
+import {
+  OntologyReviewDone,
+  pendingCount,
+  sharedConcept,
+} from './OntologyReviewDone';
+import type { ReviewNextDocument, UseRelationTodo } from './OntologyReviewDone';
 import { OntologyReviewPage } from './OntologyReviewPage';
 import { OntologyReviewHistory } from './OntologyReviewHistory';
 import { ontologyTermLabel } from '../model/ontologyLabels';
@@ -105,7 +113,13 @@ type CleanupWorkspace = {
   documents: DocumentKnowledge[];
 };
 /** 문서·대상·작업은 주소에 두고 대상별 초안은 같은 권한 범위 안에서 별도로 보관합니다. */
-export function OntologyMapWorkspace(): JSX.Element {
+const noRelationTodo: UseRelationTodo = (): null => null;
+
+export function OntologyMapWorkspace({
+  useRelationTodo = noRelationTodo,
+}: {
+  useRelationTodo?: UseRelationTodo;
+}): JSX.Element {
   const [search, setSearch] = useSearchParams();
   const workspaceActive = useWorkspaceActivity();
   const route = ontologyWorkspaceRoute(search);
@@ -627,7 +641,8 @@ export function OntologyMapWorkspace(): JSX.Element {
           variant="ghost"
           size="icon-sm"
           type="button"
-          className={styles.indexToggle}
+          // 개념 목록 열기 버튼은 목록이 접히는 1200px 미만에서만 보입니다.
+          className="hidden @max-[1200px]/ontology:inline-flex"
           aria-expanded={indexOpen}
           disabled={!focus}
           aria-label={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
@@ -687,29 +702,36 @@ export function OntologyMapWorkspace(): JSX.Element {
         </Alert>
       )}
       {outdated.length > 0 && (
-        <div className={styles.notice} role="status">
-          문서 {outdated.length}개의 관계가 최신이 아니거나 검토가 필요합니다.
-        </div>
+        <Alert variant="warning" role="status">
+          <TriangleAlertIcon />
+          <AlertTitle>
+            문서 {outdated.length}개의 관계가 최신이 아니거나 검토가 필요합니다
+          </AlertTitle>
+        </Alert>
       )}
       {model.snapshot && incomplete && (
-        <div className={styles.range}>
-          현재 읽은 문서 {model.snapshot.documents.length}개 안에서 탐색합니다.
-          {model.snapshot.nextCursor
-            ? ' 다음 문서 범위가 있습니다.'
-            : ' 누락된 자료가 있어 전체 결과가 아닙니다.'}
-          {model.snapshot.skipped.length > 0 && (
-            <details>
-              <summary>
-                읽지 못한 항목 {model.snapshot.skipped.length}개
-              </summary>
-              {model.snapshot.skipped.map(
-                (item: string, index: number): JSX.Element => (
-                  <p key={`${item}:${index}`}>{item}</p>
-                ),
-              )}
-            </details>
-          )}
-        </div>
+        <Alert variant="info" role="status">
+          <InfoIcon />
+          <AlertDescription>
+            현재 읽은 문서 {model.snapshot.documents.length}개 안에서
+            탐색합니다.
+            {model.snapshot.nextCursor
+              ? ' 다음 문서 범위가 있습니다.'
+              : ' 누락된 자료가 있어 전체 결과가 아닙니다.'}
+            {model.snapshot.skipped.length > 0 && (
+              <details>
+                <summary>
+                  읽지 못한 항목 {model.snapshot.skipped.length}개
+                </summary>
+                {model.snapshot.skipped.map(
+                  (item: string, index: number): JSX.Element => (
+                    <p key={`${item}:${index}`}>{item}</p>
+                  ),
+                )}
+              </details>
+            )}
+          </AlertDescription>
+        </Alert>
       )}
     </>
   ) : null;
@@ -722,12 +744,28 @@ export function OntologyMapWorkspace(): JSX.Element {
           pendingCount(item) === 0,
       )
     : undefined;
-  const reviewNext = reviewDone
+  const relationTodo = useRelationTodo(Boolean(reviewDone));
+  const loadedNext = reviewDone
     ? reviewDocuments.find(
         (item: OntologyReviewDocument): boolean =>
           item !== reviewDone && pendingCount(item) > 0,
       )
     : undefined;
+  // 읽어 둔 문서에 없으면 할 일 목록의 문서별 수에서 고릅니다.
+  const todoNext = relationTodo?.documents.find(
+    (item: { path: string; count: number }): boolean =>
+      item.path !== scopeDocument && item.count > 0,
+  );
+  const reviewNext: ReviewNextDocument | null =
+    reviewDone && loadedNext
+      ? {
+          document: loadedNext.knowledge.document,
+          pending: pendingCount(loadedNext),
+          shared: sharedConcept(reviewDone.current, loadedNext.current),
+        }
+      : reviewDone && todoNext
+        ? { document: todoNext.path, pending: todoNext.count, shared: null }
+        : null;
   return (
     <section className={styles.root} aria-label="온톨로지 탐색">
       {/* 지도를 가리는 작업 화면이 열리면 그 화면의 머리줄 단추만 보입니다(시안 OD-03). */}
@@ -751,7 +789,7 @@ export function OntologyMapWorkspace(): JSX.Element {
           />
         )}
         {!focus && hasNotices && (
-          <div className={styles.noticePanel}>{workspaceNotices}</div>
+          <ScreenNotices bleed>{workspaceNotices}</ScreenNotices>
         )}
         {model.loading && !model.snapshot && (
           <EmptyState
@@ -1096,7 +1134,7 @@ export function OntologyMapWorkspace(): JSX.Element {
               {missingAssertionFocus ? (
                 <>
                   {hasNotices && (
-                    <div className={styles.noticePanel}>{workspaceNotices}</div>
+                    <ScreenNotices bleed>{workspaceNotices}</ScreenNotices>
                   )}
                   <div className={styles.empty}>
                     <h2>이 주장의 개념을 현재 지도에서 찾을 수 없습니다</h2>
@@ -1296,6 +1334,11 @@ export function OntologyMapWorkspace(): JSX.Element {
         backLabel={
           scopeDocument ? documentDisplayName(scopeDocument) : undefined
         }
+        crumbs={
+          reviewDone && scopeDocument
+            ? [documentDisplayName(scopeDocument)]
+            : undefined
+        }
         onBack={closeTask}
       >
         {documents.length === 0 && (
@@ -1308,28 +1351,19 @@ export function OntologyMapWorkspace(): JSX.Element {
           <OntologyReviewDone
             document={reviewDone.knowledge.document}
             rows={reviewDone.current}
-            next={reviewNext?.knowledge.document ?? null}
-            nextPending={reviewNext ? pendingCount(reviewNext) : 0}
+            next={reviewNext}
+            totalPending={relationTodo?.total ?? null}
             onNext={(document: string): void => {
               navigateTo({ view: 'reviews', path: document, document });
             }}
             onMap={closeTask}
           />
         )}
-        {/* 판단을 마친 문서는 끝 화면을 먼저 두고 판단한 목록은 접어 둡니다(시안 OD-07). */}
+        {/* 판단을 마친 문서는 끝 화면만 둡니다(시안 OD-07). 목록은 지도·할 일에서 다시 엽니다. */}
         {!reviewDone && (
           <p>거절·보류된 주장과 미확정 후보도 선택해 검토할 수 있습니다.</p>
         )}
-        <details open={!reviewDone || undefined} className="mx-auto w-full">
-          <summary
-            className={
-              reviewDone
-                ? 'mx-auto w-full max-w-form cursor-pointer text-sm text-muted-foreground'
-                : 'sr-only'
-            }
-          >
-            판단한 관계 다시 보기
-          </summary>
+        <div hidden={!!reviewDone}>
           {basisError && <p role="alert">{basisError.message}</p>}
           {reviewDocuments.map(
             ({
@@ -1407,7 +1441,7 @@ export function OntologyMapWorkspace(): JSX.Element {
               다음 문서 범위 읽기
             </KitButton>
           )}
-        </details>
+        </div>
       </WorkspacePage>
       {drafts.map((draft: OntologyDraft): JSX.Element | null => {
         if (draft.kind === 'review')

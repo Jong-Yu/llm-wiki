@@ -377,6 +377,10 @@ export function OntologyCleanupPage({
           </KitButton>
         ) : undefined
       }
+      // 시안 OD-10: 권한이 없으면 본문 맨 위 공통 안내 자리에 잠금 상자 하나를 둡니다.
+      notices={
+        canWrite ? undefined : <PermissionNotice what="관계 판단 · 정리" />
+      }
       className={styles.page}
     >
       <div ref={focusAnchor} className={styles.root}>
@@ -432,8 +436,6 @@ export function OntologyCleanupPage({
             다음 문서 범위를 읽어 주세요.
           </p>
         )}
-        {/* 시안 OD-10: 권한이 없으면 맨 위 잠금 상자 하나로 알립니다. */}
-        {!canWrite && <PermissionNotice what="관계 판단 · 정리" />}
         {model.error && (
           <div role="alert" className={styles.error}>
             <strong>

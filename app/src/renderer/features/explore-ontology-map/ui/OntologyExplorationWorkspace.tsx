@@ -9,6 +9,7 @@ import {
 } from '@renderer/shared/lib/workspaceActivity';
 import { OntologyExplorer } from './OntologyExplorer';
 import { OntologyMapWorkspace } from './OntologyMapWorkspace';
+import type { UseRelationTodo } from './OntologyReviewDone';
 import { createOntologyQueryClient } from '../api/ontologyExploration.queries';
 
 type RetainedOntology = {
@@ -18,7 +19,11 @@ type RetainedOntology = {
 };
 
 /** 전역 검색 지도와 기존 문서별 작업의 주소·초안을 별도 보관합니다. */
-export function OntologyExplorationWorkspace(): JSX.Element {
+export function OntologyExplorationWorkspace({
+  useRelationTodo,
+}: {
+  useRelationTodo?: UseRelationTodo;
+}): JSX.Element {
   const [client] = useState(createOntologyQueryClient);
   useEffect((): (() => void) => {
     const clear = (): void => client.clear();
@@ -68,7 +73,12 @@ export function OntologyExplorationWorkspace(): JSX.Element {
         <div hidden={!legacy} style={{ height: '100%', minHeight: 0 }}>
           <WorkspaceActivity active={active && legacy}>
             <Routes location={stored.legacyLocation}>
-              <Route path="*" element={<OntologyMapWorkspace />} />
+              <Route
+                path="*"
+                element={
+                  <OntologyMapWorkspace useRelationTodo={useRelationTodo} />
+                }
+              />
             </Routes>
           </WorkspaceActivity>
         </div>

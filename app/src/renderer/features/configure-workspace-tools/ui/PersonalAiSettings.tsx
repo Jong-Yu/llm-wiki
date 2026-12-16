@@ -119,7 +119,7 @@ export function PersonalAiSettings({
           <Button
             variant="surface"
             type="button"
-            className={styles.button}
+
             disabled={busy}
             onClick={(): void => {
               void onRequest({ operation: 'read' });

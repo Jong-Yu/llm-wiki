@@ -65,7 +65,12 @@ function AssertionField({
       <label className="grid gap-1.5 text-sm font-medium">
         {leaf.label}
         {endpoint ? (
-          <select {...input} disabled={disabled} className={control}>
+          <select
+            {...input}
+            data-slot="native-select"
+            disabled={disabled}
+            className={control}
+          >
             <option value="">개념 선택</option>
             {leaf.value &&
               !entities.some(
@@ -78,7 +83,12 @@ function AssertionField({
             ))}
           </select>
         ) : values ? (
-          <select {...input} disabled={disabled} className={control}>
+          <select
+            {...input}
+            data-slot="native-select"
+            disabled={disabled}
+            className={control}
+          >
             {!values.includes(leaf.value) && (
               <option value={leaf.value}>
                 {choiceLabel(last, leaf.value)}

@@ -235,3 +235,64 @@ export function collectElements() {
     colors: [...colors].map(([key, count]) => ({ key, count })),
   };
 }
+
+/**
+ * 층(@layer) 밖의 옛 화면 규칙이 같은 요소에 붙은 Tailwind 유틸리티를 덮는 곳을 찾습니다.
+ * 층 밖 규칙은 특이도와 상관없이 층 안 규칙을 이기므로, 시안 클래스가 조용히 무시됩니다.
+ */
+export function collectLayerLeaks() {
+  const utilities = new Map();
+  const unlayered = [];
+  const walk = (rules, layer) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSLayerBlockRule) walk(rule.cssRules, rule.name || 'anon');
+      else if (rule instanceof CSSImportRule) {
+        try { walk(rule.styleSheet.cssRules, rule.layerName ?? layer); } catch { /* 다른 출처 */ }
+      } else if (rule instanceof CSSContainerRule) {
+        // 컨테이너 조건은 여기서 판정할 수 없어 뺍니다(좁은 배치는 확대 장면으로 따로 봅니다).
+        continue;
+      } else if (rule instanceof CSSMediaRule || rule instanceof CSSSupportsRule) {
+        if (rule instanceof CSSMediaRule && !matchMedia(rule.conditionText).matches) continue;
+        walk(rule.cssRules, layer);
+      } else if (rule instanceof CSSStyleRule) {
+        const props = [...rule.style];
+        if (props.length === 0) continue;
+        if (layer === 'utilities') {
+          const match = /^\.((?:\\.|[^\s.:,[>+~#])+)/.exec(rule.selectorText);
+          if (!match) continue;
+          const name = match[1].replace(/\\(.)/g, '$1');
+          const set = utilities.get(name) ?? new Set();
+          props.forEach((p) => set.add(p));
+          utilities.set(name, set);
+        } else if (layer === null) unlayered.push({ selector: rule.selectorText, props: new Set(props) });
+      }
+    }
+  };
+  for (const sheet of document.styleSheets) {
+    try { walk(sheet.cssRules, null); } catch { /* 다른 출처 */ }
+  }
+  const leaks = new Map();
+  for (const rule of unlayered) {
+    let elements;
+    try { elements = document.querySelectorAll(rule.selector); } catch { continue; }
+    for (const element of elements) {
+      if (!element.getClientRects().length) continue;
+      for (const name of element.classList) {
+        const props = utilities.get(name);
+        // ‘!’ 유틸리티는 !important라 층 밖 일반 규칙을 이깁니다.
+        if (!props || name.startsWith('!') || name.endsWith('!')) continue;
+        const lost = [...props].filter((p) => rule.props.has(p));
+        if (!lost.length) continue;
+        const key = `${rule.selector} :: ${name}`;
+        if (!leaks.has(key))
+          leaks.set(key, {
+            selector: rule.selector,
+            utility: name,
+            props: lost,
+            element: `${element.tagName.toLowerCase()} "${(element.textContent || '').trim().slice(0, 30)}"`,
+          });
+      }
+    }
+  }
+  return [...leaks.values()];
+}

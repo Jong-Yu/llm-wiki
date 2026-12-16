@@ -81,11 +81,8 @@
   min-width: 0;
 }
 .rowActions {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
+  // 배치(flex · justify-end · gap-1)는 시안 클래스가 맡고 여기서는 줄바꿈만 더합니다.
   flex-wrap: wrap;
-  gap: var(--wiki-space-8);
 }
 .trashPanel {
   > p {

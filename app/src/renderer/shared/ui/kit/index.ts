@@ -122,6 +122,8 @@ export {
   ResizablePanelGroup,
 } from './Resizable';
 export { SaveUnknown } from './SaveUnknown';
+export { ScreenNotices } from './ScreenNotices';
+export type { ScreenNoticesProps } from './ScreenNotices';
 export { ScrollArea } from './ScrollArea';
 export {
   Select,

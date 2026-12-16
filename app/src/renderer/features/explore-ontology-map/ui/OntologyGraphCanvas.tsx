@@ -58,7 +58,12 @@ import type {
   OntologyLayout,
   RelationCount,
 } from '../model/buildOntologyLayout';
-import { Button, ToggleGroup, ToggleGroupItem } from '@renderer/shared/ui/kit';
+import {
+  Button,
+  ScreenNotices,
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
 
 export type OntologyGraphCanvasProps = {
@@ -814,7 +819,7 @@ function OntologyGraphViewport({
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
       aria-label="온톨로지 연결 지도"
     >
-      {notices && <div className="grid gap-2 pb-2">{notices}</div>}
+      {notices && <ScreenNotices bleed>{notices}</ScreenNotices>}
       <div className="relative min-h-96 flex-1 overflow-hidden bg-background">
         <div
           ref={viewport}

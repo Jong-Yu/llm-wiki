@@ -294,7 +294,7 @@ export function ImportDocumentForm({
               <Button
                 variant="surface"
                 ref={fileButton}
-                className={styles.button}
+
                 type="button"
                 aria-describedby={
                   errors.fileId ? 'import-file-error' : undefined

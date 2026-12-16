@@ -64,6 +64,11 @@ export function OntologyReviewPage({
       (item: (typeof knowledge.claims)[number]): boolean =>
         item.claim_id === claim?.claim_id,
     );
+  const hasNotice =
+    (!canWrite && !authored) ||
+    model.state.phase === 'checking' ||
+    model.state.phase === 'error' ||
+    model.state.phase === 'saved';
   const props = {
     basis,
     blocked: model.blocked || !canWrite,
@@ -84,6 +89,67 @@ export function OntologyReviewPage({
           </Button>
         ) : undefined
       }
+      // 시안 OD-04~06: 저장 확인 · 실패 · 완료 안내는 본문 맨 위 공통 자리에 둡니다.
+      notices={
+        hasNotice ? (
+          <>
+            {!canWrite && !authored && (
+              <Alert variant="warning">
+                <TriangleAlert />
+                <AlertDescription>
+                  현재 원문·추출 기준에서 저장할 수 없습니다. 과거 기록을
+                  조회하고 최신 추출을 확인해 주세요.
+                </AlertDescription>
+              </Alert>
+            )}
+            {/* 시안 OD-04 · 06: 응답이 끊기면 앱이 바로 서버에 물어보고, 저장 안 됐으면 입력을 둔 채 다시 저장하게 합니다. */}
+            {model.state.phase === 'checking' && (
+              <SaveUnknown what="판단 저장" checking onCheck={(): void => {}} />
+            )}
+            {model.state.phase === 'error' &&
+              (model.state.error.code === 'outcome_unknown' ? (
+                <div role="alert">
+                  {model.requestId ? (
+                    <SaveUnknown
+                      what="판단 저장"
+                      description={model.state.error.message}
+                      onCheck={(): void => {
+                        if (model.requestId)
+                          void model.reconcile(model.requestId);
+                      }}
+                    />
+                  ) : (
+                    // 요청 번호가 없는 예전 방식 저장은 물어볼 길이 없어 문서를 다시 읽게 합니다.
+                    <SaveUnknown
+                      what="판단 저장"
+                      description="저장 여부를 확인할 수 없습니다. 검토 초안을 버리고 문서를 다시 읽어 결과를 확인해 주세요. 그 전에는 다시 저장하지 마세요."
+                    />
+                  )}
+                </div>
+              ) : (
+                <div role="alert">
+                  <ActionFailed
+                    title="판단을 저장하지 못했습니다"
+                    description={`${model.state.error.message} 입력한 판단과 이유는 그대로 두었습니다.`}
+                  />
+                </div>
+              ))}
+            {model.state.phase === 'saved' && (
+              <Alert variant="success" role="status">
+                <CheckCircle2 />
+                <AlertTitle>판단이 저장되었습니다</AlertTitle>
+                {model.state.receipt.cleanupWarningCount > 0 && (
+                  <AlertDescription>
+                    저장은 완료됐지만 임시 파일 정리 경고{' '}
+                    {model.state.receipt.cleanupWarningCount}건이 있습니다. 다시
+                    저장하지 마세요.
+                  </AlertDescription>
+                )}
+              </Alert>
+            )}
+          </>
+        ) : undefined
+      }
       className={styles.taskPage}
     >
       <div ref={focusAnchor}>
@@ -92,59 +158,6 @@ export function OntologyReviewPage({
           section="heading"
         />
       </div>
-      {!canWrite && !authored && (
-        <Alert variant="warning">
-          <TriangleAlert />
-          <AlertDescription>
-            현재 원문·추출 기준에서 저장할 수 없습니다. 과거 기록을 조회하고
-            최신 추출을 확인해 주세요.
-          </AlertDescription>
-        </Alert>
-      )}
-      {/* 시안 OD-04 · 06: 응답이 끊기면 앱이 바로 서버에 물어보고, 저장 안 됐으면 입력을 둔 채 다시 저장하게 합니다. */}
-      {model.state.phase === 'checking' && (
-        <SaveUnknown what="판단 저장" checking onCheck={(): void => {}} />
-      )}
-      {model.state.phase === 'error' &&
-        (model.state.error.code === 'outcome_unknown' ? (
-          <div role="alert">
-            {model.requestId ? (
-              <SaveUnknown
-                what="판단 저장"
-                description={model.state.error.message}
-                onCheck={(): void => {
-                  if (model.requestId) void model.reconcile(model.requestId);
-                }}
-              />
-            ) : (
-              // 요청 번호가 없는 예전 방식 저장은 물어볼 길이 없어 문서를 다시 읽게 합니다.
-              <SaveUnknown
-                what="판단 저장"
-                description="저장 여부를 확인할 수 없습니다. 검토 초안을 버리고 문서를 다시 읽어 결과를 확인해 주세요. 그 전에는 다시 저장하지 마세요."
-              />
-            )}
-          </div>
-        ) : (
-          <div role="alert">
-            <ActionFailed
-              title="판단을 저장하지 못했습니다"
-              description={`${model.state.error.message} 입력한 판단과 이유는 그대로 두었습니다.`}
-            />
-          </div>
-        ))}
-      {model.state.phase === 'saved' && (
-        <Alert variant="success" role="status">
-          <CheckCircle2 />
-          <AlertTitle>판단이 저장되었습니다</AlertTitle>
-          {model.state.receipt.cleanupWarningCount > 0 && (
-            <AlertDescription>
-              저장은 완료됐지만 임시 파일 정리 경고{' '}
-              {model.state.receipt.cleanupWarningCount}건이 있습니다. 다시
-              저장하지 마세요.
-            </AlertDescription>
-          )}
-        </Alert>
-      )}
       <Tabs
         label="관계 검토 내용"
         value={tab}

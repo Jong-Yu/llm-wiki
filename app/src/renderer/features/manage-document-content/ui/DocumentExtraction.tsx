@@ -68,7 +68,7 @@ export function DocumentExtractionButton({
       <Button
         variant="surface"
         type="button"
-        className={styles.button}
+
         disabled={model.busy || disabled}
         onClick={(): void => {
           void confirm();
@@ -212,7 +212,7 @@ export function DocumentExtractionBanner({
           <Button
             variant="primary"
             type="button"
-            className={styles.primaryButton}
+
             onClick={(): void => {
               void model.start();
             }}

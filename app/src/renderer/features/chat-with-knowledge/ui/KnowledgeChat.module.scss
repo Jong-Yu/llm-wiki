@@ -14,19 +14,22 @@
   background-color: var(--wiki-color-surface-canvas);
   color: var(--wiki-color-text-primary);
   font: 13px/20px var(--wiki-font-family-ui);
-  :where(button, a):where(:not([data-slot])) {
-    font: inherit;
-    outline-offset: 2px;
-  }
-  button:where(:not([data-slot])) {
-    cursor: pointer;
-  }
-  button:where(:not([data-slot])):disabled {
-    opacity: var(--wiki-opacity-disabled);
-    cursor: not-allowed;
-  }
-  :where(h1, h2, h3, p) {
-    margin: 0;
+  // 기본 모양은 base 층에 둡니다. 층 밖이면 시안 클래스(text-sm · m-0 · focus-ring)를 늘 이깁니다.
+  @layer base {
+    :where(button, a):where(:not([data-slot])) {
+      font: inherit;
+      outline-offset: 2px;
+    }
+    button:where(:not([data-slot])) {
+      cursor: pointer;
+    }
+    button:where(:not([data-slot])):disabled {
+      opacity: var(--wiki-opacity-disabled);
+      cursor: not-allowed;
+    }
+    :where(h1, h2, h3, p) {
+      margin: 0;
+    }
   }
   a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
@@ -83,11 +86,14 @@
   width: 100%;
   padding: 0 var(--wiki-space-16) var(--wiki-space-16);
   // 시안 CH: 질문·답변은 720px 읽기 열, 입력칸은 화면 아래에 같은 폭으로 붙습니다.
-  > * {
-    box-sizing: border-box;
-    width: 100%;
-    max-width: 720px;
-    margin-inline: auto;
+  // 읽기 열 기본 폭은 base 층에 둡니다. 시안 클래스(max-w-form 등)를 준 자식은 그 값을 씁니다.
+  @layer base {
+    > * {
+      box-sizing: border-box;
+      width: 100%;
+      max-width: 720px;
+      margin-inline: auto;
+    }
   }
   > .messages {
     max-width: none;
@@ -612,9 +618,7 @@ article.assistant > .answer {
   padding: 2px;
 }
 .historyPanel {
-  display: flex;
-  flex-direction: column;
-  padding: 8px;
+  // 배치(grid · gap-2 · p-3)는 시안 클래스가 맡습니다.
   overflow: hidden;
   .panelHeader {
     flex-wrap: nowrap;

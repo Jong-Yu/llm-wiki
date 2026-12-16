@@ -239,7 +239,7 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
                 <Button
                   variant="primary"
                   type="submit"
-                  className={styles.primaryButton}
+
                   onClick={model.reconcile}
                   disabled={disabled}
                 >
