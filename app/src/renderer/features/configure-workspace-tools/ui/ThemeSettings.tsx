@@ -36,7 +36,7 @@ export function ThemeSettings({
       {/* 시안 ST-01: 화이트 · 크림 · 다크 · 시스템 따르기를 한 줄 탭 모양으로 고릅니다. */}
       <fieldset className="m-0 grid gap-2 border-0 p-0">
         <legend className={styles.visuallyHidden}>화면 테마 선택</legend>
-        <div className="inline-flex w-fit gap-0.5 rounded-lg bg-muted p-0.5">
+        <div className="inline-flex w-fit rounded-lg bg-muted p-1">
           {options.map((option: ThemeOption): JSX.Element => (
             <label
               key={option.value}
@@ -54,9 +54,6 @@ export function ThemeSettings({
             </label>
           ))}
         </div>
-        <p className="m-0 text-xs text-muted-foreground">
-          선택한 테마는 이 기기에 저장됩니다.
-        </p>
       </fieldset>
     </section>
   );
