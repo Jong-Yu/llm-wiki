@@ -51,6 +51,58 @@ const columnGap = 150;
 const pillHeight = 22;
 const pillMaxWidth = 144;
 
+export const attributeRowHeight = 24;
+/** 속성 줄이 없는 카드 높이입니다. */
+export const cardBaseHeight = nodeHeight;
+/** 카드에 보이는 속성 줄 수의 상한입니다(시안 OD-01 카드: 속성 줄 · 관계 · 문서). */
+export const maxAttributeRows = 3;
+const cardGap = rowGap - nodeHeight;
+
+/** 개념 카드 높이: 기본 카드에 속성 줄(최대 3)을 더합니다. */
+function cardHeight(graph: OntologyCanvasGraph, key: string): number {
+  let rows = 0;
+  for (const assertion of graph.assertions)
+    if (assertion.collection === 'attributes' && assertion.subject === key)
+      rows++;
+  return nodeHeight + Math.min(maxAttributeRows, rows) * attributeRowHeight;
+}
+
+/** 한 열의 카드를 높이대로 쌓아 가운데 맞춘 위쪽 좌표를 돌려줍니다. */
+function stackColumn(
+  keys: string[],
+  heightOf: (key: string) => number,
+  centerY: number,
+): Map<string, number> {
+  const total =
+    keys.reduce((sum: number, key: string): number => sum + heightOf(key), 0) +
+    Math.max(0, keys.length - 1) * cardGap;
+  const tops = new Map<string, number>();
+  let y = centerY - total / 2;
+  for (const key of keys) {
+    tops.set(key, y);
+    y += heightOf(key) + cardGap;
+  }
+  return tops;
+}
+
+/** 가장 높은 열에 맞춘 지도 높이입니다. */
+function layoutHeight(
+  columns: Iterable<string[]>,
+  heightOf: (key: string) => number,
+): number {
+  let tallest = 0;
+  for (const keys of columns)
+    tallest = Math.max(
+      tallest,
+      keys.reduce(
+        (sum: number, key: string): number => sum + heightOf(key),
+        0,
+      ) +
+        Math.max(0, keys.length - 1) * cardGap,
+    );
+  return Math.max(420, tallest + 90);
+}
+
 /** 속성을 제외하고 양쪽 끝이 모두 개념으로 확인되는 관계만 지도에 그립니다. */
 function drawableAssertions(graph: OntologyCanvasGraph): MapEdge[] {
   const keys = new Set(
@@ -173,18 +225,16 @@ export function buildOntologyLayout(
   const low = indexes[0] ?? 0;
   const high = indexes[indexes.length - 1] ?? 0;
   const span = nodeWidth + columnGap;
-  const rows = Math.max(
-    1,
-    ...[...columns.values()].map((keys: string[]): number => keys.length),
-  );
-  const height = Math.max(420, rows * rowGap + 90);
+  const heightOf = (key: string): number => cardHeight(graph, key);
+  const height = layoutHeight(columns.values(), heightOf);
   const width = 40 + (high - low) * span + nodeWidth;
   const centerY = height / 2;
   const nodes: LayoutNode[] = [];
   const placed = new Map<string, LayoutNode>();
   for (const index of indexes) {
     const keys = columns.get(index) ?? [];
-    keys.forEach((key: string, row: number): void => {
+    const tops = stackColumn(keys, heightOf, centerY);
+    keys.forEach((key: string): void => {
       const concept = byKey.get(key);
       if (!concept) return;
       const node: LayoutNode = {
@@ -193,9 +243,9 @@ export function buildOntologyLayout(
         column: index,
         topic: key === focus.key,
         x: 20 + (index - low) * span,
-        y: centerY + (row - (keys.length - 1) / 2) * rowGap - nodeHeight / 2,
+        y: tops.get(key) ?? 0,
         width: nodeWidth,
-        height: nodeHeight,
+        height: heightOf(key),
       };
       nodes.push(node);
       placed.set(key, node);
@@ -277,5 +327,173 @@ export function buildOntologyLayout(
         !byKey.has(assertion.subject),
     ).length,
     directCount: direct.length,
+  };
+}
+
+/**
+ * 문서 지도 첫 화면(시안 OD-01): 고른 중심 없이 문서의 개념을 모두 펼칩니다.
+ * 관계를 따라 앞에서 뒤로 열을 나누고(가장 긴 경로), 열 안에서는 이어진 카드끼리 가깝게 둡니다.
+ */
+export function buildOverviewLayout(
+  graph: OntologyCanvasGraph,
+  relations: ReadonlySet<string>,
+): OntologyLayout {
+  const all = drawableAssertions(graph).filter(
+    (assertion: MapEdge): boolean =>
+      relations.size === 0 || relations.has(assertion.label),
+  );
+  // 들어오는 관계가 없는 개념에서 시작해 관계를 따라 가장 짧은 걸음 수로 열을 나눕니다.
+  // 열이 좁아 문서 개념이 한 화면에 들어오고, 같은 출발점의 대상은 한 열에 쌓입니다.
+  const incoming = new Set<string>();
+  for (const assertion of all)
+    if (assertion.object !== null && assertion.object !== assertion.subject)
+      incoming.add(assertion.object);
+  const column = new Map<string, number>();
+  const visit = (starts: string[]): void => {
+    let frontier = starts;
+    for (const key of starts) column.set(key, column.get(key) ?? 0);
+    while (frontier.length > 0) {
+      const next: string[] = [];
+      for (const key of frontier)
+        for (const assertion of all) {
+          if (assertion.subject !== key || assertion.object === null) continue;
+          if (column.has(assertion.object)) continue;
+          column.set(assertion.object, (column.get(key) ?? 0) + 1);
+          next.push(assertion.object);
+        }
+      frontier = next;
+    }
+  };
+  visit(
+    graph.concepts
+      .map((concept: MapConcept): string => concept.key)
+      .filter((key: string): boolean => !incoming.has(key)),
+  );
+  // 순환으로만 이어진 개념은 남은 것 중 첫 개념에서 다시 시작합니다.
+  for (const concept of graph.concepts)
+    if (!column.has(concept.key)) visit([concept.key]);
+  const columns = new Map<number, string[]>();
+  for (const [key, index] of column)
+    columns.set(index, [...(columns.get(index) ?? []), key]);
+  const order = new Map<string, number>();
+  for (const keys of columns.values())
+    keys.forEach((key: string, index: number): void => {
+      order.set(key, index);
+    });
+  const barycenter = (key: string): number => {
+    let sum = 0;
+    let count = 0;
+    for (const assertion of all) {
+      const other =
+        assertion.subject === key
+          ? assertion.object
+          : assertion.object === key
+            ? assertion.subject
+            : null;
+      if (other === null) continue;
+      sum += order.get(other) ?? 0;
+      count++;
+    }
+    return count ? sum / count : (order.get(key) ?? 0);
+  };
+  for (let round = 0; round < 5; round++)
+    for (const keys of columns.values()) {
+      keys.sort(
+        (a: string, b: string): number => barycenter(a) - barycenter(b),
+      );
+      keys.forEach((key: string, index: number): void => {
+        order.set(key, index);
+      });
+    }
+  const byKey = new Map(
+    graph.concepts.map((concept: MapConcept): [string, MapConcept] => [
+      concept.key,
+      concept,
+    ]),
+  );
+  const indexes = [...columns.keys()].sort(
+    (a: number, b: number): number => a - b,
+  );
+  const span = nodeWidth + columnGap;
+  const heightOf = (key: string): number => cardHeight(graph, key);
+  const height = layoutHeight(columns.values(), heightOf);
+  const width = 40 + Math.max(0, indexes.length - 1) * span + nodeWidth;
+  const centerY = height / 2;
+  const nodes: LayoutNode[] = [];
+  const placed = new Map<string, LayoutNode>();
+  indexes.forEach((index: number, position: number): void => {
+    const keys = columns.get(index) ?? [];
+    const tops = stackColumn(keys, heightOf, centerY);
+    keys.forEach((key: string): void => {
+      const concept = byKey.get(key);
+      if (!concept) return;
+      const node: LayoutNode = {
+        key,
+        concept,
+        column: position,
+        topic: false,
+        x: 20 + position * span,
+        y: tops.get(key) ?? 0,
+        width: nodeWidth,
+        height: heightOf(key),
+      };
+      nodes.push(node);
+      placed.set(key, node);
+    });
+  });
+  const edges: LayoutEdge[] = [];
+  const counts = new Map<string, number>();
+  for (const assertion of all) {
+    const a = placed.get(assertion.subject);
+    const b = assertion.object ? placed.get(assertion.object) : undefined;
+    if (!a || !b || a.column === b.column) continue;
+    counts.set(assertion.label, (counts.get(assertion.label) ?? 0) + 1);
+    // 뒤쪽 열로 돌아가는 관계는 카드의 왼쪽에서 나가 대상의 오른쪽으로 들어갑니다.
+    const forward = a.column < b.column;
+    const x1 = forward ? a.x + a.width : a.x;
+    const x2 = forward ? b.x : b.x + b.width;
+    const y1 = a.y + a.height / 2;
+    const y2 = b.y + b.height / 2;
+    const middle = (x1 + x2) / 2;
+    const w = pillWidth(assertion.label);
+    edges.push({
+      key: assertion.key,
+      assertion,
+      from: a.key,
+      to: b.key,
+      path: `M${x1} ${y1} C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`,
+      pill: {
+        x: middle - w / 2,
+        y: (y1 + y2) / 2 - pillHeight / 2,
+        width: w,
+        height: pillHeight,
+      },
+      far: false,
+    });
+  }
+  const topic: LayoutNode = nodes[0] ?? {
+    key: '',
+    concept: graph.concepts[0],
+    column: 0,
+    topic: false,
+    x: 20,
+    y: centerY - nodeHeight / 2,
+    width: nodeWidth,
+    height: nodeHeight,
+  };
+  return {
+    width,
+    height,
+    topic,
+    nodes,
+    edges,
+    relationCounts: [...counts]
+      .map(([label, count]: [string, number]): RelationCount => ({
+        label,
+        count,
+      }))
+      .sort((a: RelationCount, b: RelationCount): number => b.count - a.count),
+    unresolvedCount: 0,
+    directCount: edges.length,
   };
 }

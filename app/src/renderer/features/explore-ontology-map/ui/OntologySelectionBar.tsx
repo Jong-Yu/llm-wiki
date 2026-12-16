@@ -79,6 +79,7 @@ export function OntologySelectionBar({
                 )}
               >
                 <button
+                  data-slot="map-control"
                   type="button"
                   className={cn(
                     'max-w-48 truncate rounded-sm px-1.5 py-0.5 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -101,6 +102,7 @@ export function OntologySelectionBar({
                 </button>
                 {
                   <button
+                    data-slot="map-control"
                     type="button"
                     className="flex size-6 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     aria-label={`${concept.name} 함께 보기에서 빼기`}

@@ -110,9 +110,28 @@ export function OntologyExplorer({
     documentFilter,
   );
   // ‘지도 | 구조’: 구조는 유형 트리와 개념 표입니다. 표에서 고른 개념은 지도로 엽니다.
-  const [view, setView] = useState<'map' | 'structure'>('map');
+  const [view, setView] = useState<'map' | 'structure'>(
+    (): 'map' | 'structure' =>
+      new URLSearchParams(location.search).get('view') === 'structure'
+        ? 'structure'
+        : 'map',
+  );
   const [searchOpen, setSearchOpen] = useState(false);
   const [hasExplored, setHasExplored] = useState(false);
+  // 문서 지도에서 넘어온 주소를 따릅니다: ‘구조’(?view=structure)는 구조 화면, 빈 문서 지도의 찾기(?q=)는 그 검색.
+  const [routeKey, setRouteKey] = useState<string | null>(null);
+  if (routeKey !== location.key) {
+    setRouteKey(location.key);
+    const params = new URLSearchParams(location.search);
+    if (params.get('view') === 'structure') setView('structure');
+    const asked = params.get('q')?.trim();
+    if (asked) {
+      setView('map');
+      setInput(asked);
+      setQuery(asked);
+      setHasExplored(true);
+    }
+  }
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [detail, setDetail] = useState<DetailState | null>(null);

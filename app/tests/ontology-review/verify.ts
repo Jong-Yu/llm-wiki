@@ -291,7 +291,7 @@ async function verify(): Promise<void> {
   pass(
     'document ontology deep link reads only the requested document without a modal',
   );
-  await click('화면에 맞춤');
+  // 문서 지도는 시안(OD-01)처럼 ‘− N% +’만 있고 처음부터 문서 개념이 펼쳐져 있어 맞춤을 누르지 않습니다.
   if (process.env.WIKI_A11Y === '1') {
     const selectedDepth =
       '[data-workspace-route][data-active=true] [aria-label="보이는 범위"] button[aria-pressed=true]';
@@ -429,7 +429,7 @@ async function verify(): Promise<void> {
     "[...document.querySelectorAll('[data-pane=details] textarea[name=reason]')].find(e=>!e.closest('[hidden]'))?.value === '문서별 보관 초안 A'",
   );
   assert.equal(await js("document.querySelectorAll('dialog[open]').length"), 0);
-  await click('초안 버리기');
+  await click('새 관계 닫기');
   pass(
     'new relation drafts stay with their document and browser back restores the chooser',
   );
@@ -932,8 +932,9 @@ async function writeReason(reason: string): Promise<void> {
 
 /** 다음 사용자가 열기 전에 저장 후 문서 재조회가 끝났는지 확인합니다. */
 async function ready(): Promise<void> {
+  // 관계를 아직 추출하지 않은 문서의 지도는 시안(OD-09)처럼 머리줄 단추 없이 ‘관계 추출’ 안내만 둡니다.
   await until(
-    "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='새 관계' && !b.disabled)",
+    "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='새 관계' && !b.disabled) || [...document.querySelectorAll('[data-workspace-route][data-active=true] a')].some(a=>a.textContent.trim()==='관계 추출')",
   );
 }
 /** 거절·보류·과거 주장도 문서별 목록에서 선택합니다. */

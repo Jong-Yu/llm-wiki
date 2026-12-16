@@ -122,7 +122,6 @@ export function OntologyRelationPanel({
   onPickerChange,
   onSaved,
   onInvalidate,
-  onDiscard,
   onChooseDocument,
 }: OntologyRelationPanelProps): JSX.Element {
   const errorId = useId();
@@ -498,12 +497,6 @@ export function OntologyRelationPanel({
           )}
           {/* 시안 OD-02: 아래 단추는 ‘관계 저장’ 하나이고 패널 맨 아래에 붙습니다. 닫기는 머리의 ×입니다. */}
           <div className="sticky bottom-0 -mx-4 mt-auto flex justify-end gap-2 border-t bg-background px-4 py-3">
-            {/* 닫아도 초안은 문서별로 남으므로, 쓰던 내용이 있을 때만 버리는 길을 둡니다. */}
-            {form.formState.isDirty && (
-              <KitButton type="button" variant="ghost" onClick={onDiscard}>
-                초안 버리기
-              </KitButton>
-            )}
             <KitButton type="submit" disabled={!allowed || !filled}>
               관계 저장
             </KitButton>

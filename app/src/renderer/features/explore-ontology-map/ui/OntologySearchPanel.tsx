@@ -141,6 +141,7 @@ export function OntologySearchPanel(
             />
           )}
           <button
+            data-slot="map-control"
             type="button"
             className={cn(
               'flex w-full items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60',
@@ -196,6 +197,7 @@ export function OntologySearchPanel(
     return (
       <li key={item.ref.document}>
         <button
+          data-slot="map-control"
           type="button"
           className="flex w-full items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           title={item.title}

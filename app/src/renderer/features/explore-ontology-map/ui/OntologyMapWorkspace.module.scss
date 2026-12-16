@@ -10,8 +10,10 @@
   font: 13px/20px var(--wiki-font-family-ui);
   // 옛 단추 기본 모양은 Tailwind base 층에 둡니다. 층 밖 규칙은 특이도와 상관없이 Tailwind 유틸리티를
   // 이겨 지도 카드 · 관계 이름표의 rounded-full · bg-* · p-0이 무시됐습니다(시안 OD-01 · OD-10).
-  a:where(:not([data-slot])) {
-    color: var(--wiki-color-action-primary);
+  @layer base {
+    a:where(:not([data-slot])) {
+      color: var(--wiki-color-action-primary);
+    }
   }
   :focus-visible:not([tabindex='-1']) {
     outline: 2px solid var(--wiki-color-action-primary);
@@ -326,8 +328,10 @@
     opacity: 0.5;
     cursor: default;
   }
-  a:where(:not([data-slot])) {
-    color: var(--wiki-color-action-primary);
+  @layer base {
+    a:where(:not([data-slot])) {
+      color: var(--wiki-color-action-primary);
+    }
   }
 }
 .phrase {

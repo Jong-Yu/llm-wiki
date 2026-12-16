@@ -385,7 +385,18 @@ export const scenarios = [
 
   // ── 온톨로지: 문서별 지도와 작업 화면 ───────────────────────────────
   { id: 'O-10', group: '온톨로지', screen: '문서별 지도', state: '기본(관계선 판단 창)', route: map(SENSOR), settle: 3000,
-    act: async (page) => { await page.locator('button[aria-pressed][title]').filter({ hasText: '측정' }).first().click(); await wait(page, 800); } },
+    act: async (page) => { await page.locator('button[data-slot="edge-pill"]').filter({ hasText: '측정' }).first().click(); await wait(page, 800); } },
+  { id: 'O-10B', group: '온톨로지', screen: '문서별 지도', state: '관계선에서 바로 승인 · 되돌리기 알림', route: map(SENSOR), settle: 3000,
+    act: async (page) => { await page.locator('button[data-slot="edge-pill"]').filter({ hasText: '측정' }).first().click(); await wait(page, 800); await page.getByRole('button', { name: '승인', exact: true }).first().click(); await page.locator('[data-sonner-toast]').first().waitFor(); await wait(page, 400); } },
+  { id: 'O-10C', group: '온톨로지', screen: '문서별 지도', state: '바로 승인 · 저장 결과 확인 중', data: 'altered', route: map(SENSOR), settle: 3000,
+    rules: {
+      'workspace:execute': { mode: 'replace', fn: "const op = args[0] && args[0].operation; if (op === 'review') { globalThis.__quickLost = true; throw new Error('response lost'); } return next();" },
+      'knowledge:read': { mode: 'replace', fn: "if (globalThis.__quickLost) return new Promise(() => {}); return next();" },
+    },
+    act: async (page) => { await page.locator('button[data-slot="edge-pill"]').filter({ hasText: '측정' }).first().click(); await wait(page, 800); await page.getByRole('button', { name: '승인', exact: true }).first().click(); await wait(page, 1500); } },
+  { id: 'O-10D', group: '온톨로지', screen: '문서별 지도', state: '바로 승인 · 다른 판단과 충돌', data: 'altered', route: map(SENSOR), settle: 3000,
+    rules: reviewSave("return { ok: false, error: { code: 'conflict', message: '다른 사용자가 먼저 이 관계를 판단했습니다.', status: 409 } };"),
+    act: async (page) => { await page.locator('button[data-slot="edge-pill"]').filter({ hasText: '측정' }).first().click(); await wait(page, 800); await page.getByRole('button', { name: '승인', exact: true }).first().click(); await wait(page, 1500); } },
   { id: 'O-10A', group: '온톨로지', screen: '문서별 지도', state: '관계선 판단 칸', route: map(SENSOR), settle: 1500,
     act: async (page) => { await wait(page, 2500); await page.getByRole('button', { name: /측정/ }).first().click(); } },
   { id: 'O-11', group: '온톨로지', screen: '문서별 지도', state: '개념 목록 열림', route: map(SENSOR), settle: 1500,

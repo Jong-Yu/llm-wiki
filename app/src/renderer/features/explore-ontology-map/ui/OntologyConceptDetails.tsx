@@ -214,6 +214,7 @@ export function OntologyConceptDetails({
         <section aria-label="속성 주장" className="grid gap-1">
           {attributes.map((assertion: MapAssertion): JSX.Element => (
             <button
+              data-slot="map-control"
               key={assertion.key}
               type="button"
               className="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -256,6 +257,7 @@ export function OntologyConceptDetails({
                   const OriginIcon = originIcon[assertion.origin];
                   return (
                     <button
+                      data-slot="map-control"
                       key={assertion.key}
                       type="button"
                       aria-label={

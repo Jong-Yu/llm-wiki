@@ -1,31 +1,32 @@
-import { Button as KitButton, PermissionNotice } from '@renderer/shared/ui/kit';
-import { documentDisplayName } from '@renderer/domains/documents';
 import {
-  formatTimestamp,
-  formatTimestampWithZone,
-} from '@renderer/shared/lib/formatTimestamp';
-import { Icon } from '@renderer/shared/ui/Icon';
-import { useEffect, useId, useRef, useState } from 'react';
-import type { ChangeEvent, JSX, SubmitEvent } from 'react';
-import { useForm } from 'react-hook-form';
-import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
-import { Link } from 'react-router';
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button as KitButton,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  PermissionNotice,
+  toast,
+} from '@renderer/shared/ui/kit';
+import { documentDisplayName } from '@renderer/domains/documents';
+import { ChevronRight } from 'lucide-react';
+import { useEffect, useRef } from 'react';
+import type { ChangeEvent, JSX, ReactNode } from 'react';
 import type {
-  CleanupEvent,
   CleanupItem,
-  CleanupPreview,
+  CleanupReceipt,
 } from '@contracts/ontologyCleanup.contract';
 import type {
   DocumentKnowledge,
-  KnowledgeValue,
+  KnowledgeClaim,
 } from '@contracts/knowledge.contract';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
 import type { OntologyScope } from '../model/ontologyMap.types';
 import { useOntologyCleanup } from '../model/useOntologyCleanup';
-import { OntologyCleanupItem } from './OntologyCleanupItem';
+import { OntologyCleanupItem, relationTitle } from './OntologyCleanupItem';
 import styles from './OntologyCleanupPage.module.scss';
-import { Tabs } from '@renderer/shared/ui/Tabs';
 import { useOntologyTaskFocus } from '../model/useOntologyTaskFocus';
 
 type OntologyCleanupPageProps = {
@@ -39,30 +40,15 @@ type OntologyCleanupPageProps = {
   onChanged: () => void;
   onInvalidate: () => void;
 };
-const reasonSchema = z.object({
-  reason: z
-    .string()
-    .trim()
-    .min(1, '이유를 입력해 주세요.')
-    .max(1000, '이유는 1,000자 이내로 입력해 주세요.'),
-});
-type ReasonValues = z.infer<typeof reasonSchema>;
-const kindNames: Record<string, string> = {
-  archive_rejected: '반려된 관계·후보',
-  archive_pending_review: '과거 버전의 검토',
-  exact_duplicates: '동일 관계 중복',
-  deferred_or_uncertain: '보류·근거 부족·미검토',
-};
-const reasonNames: Record<string, string> = {
-  eligible_items: '선택하여 정리 가능',
-  no_eligible_items: '해당 항목 없음',
-  duplicate_claims_prevented_by_validation:
-    '동일 관계는 저장 시 중복이 차단됩니다. 병합 대상이 아닙니다.',
-  requires_explicit_review:
-    '별도 검토가 필요합니다. 근거 부족을 틀림으로 바꾸지 않습니다.',
-};
+/** 시안 OD-08은 이유 칸이 없어 반영 · 되돌림의 이유를 정해진 문구로 기록합니다. */
+const APPLY_REASON = '관계 정리';
+const UNDO_REASON = '반영 직후 되돌림';
+/** 서버가 한 번에 받는 정리 항목 수입니다. */
+const APPLY_LIMIT = 50;
+/** 정리 알림은 하나만 둡니다. 새 반영 알림이 앞 알림을 바꿔 ‘되돌리기’는 늘 마지막 반영을 가리킵니다. */
+const CLEANUP_TOAST = 'ontology-cleanup';
 
-/** 서버 미리보기에서 고른 항목만 정리하고 결과 확인·이력·되돌림을 제공합니다. */
+/** 시안 OD-08: 정리할 항목을 보이고 ‘반영’ 한 번으로 모두 정리합니다. 반영 뒤 알림에서 되돌릴 수 있습니다. */
 export function OntologyCleanupPage({
   scope,
   documents,
@@ -74,8 +60,6 @@ export function OntologyCleanupPage({
   onChanged,
   onInvalidate,
 }: OntologyCleanupPageProps): JSX.Element {
-  const labelId = useId();
-  const formId = `${labelId}-form`;
   const focusAnchor = useOntologyTaskFocus(open);
   const model = useOntologyCleanup(
     scope,
@@ -83,275 +67,158 @@ export function OntologyCleanupPage({
     onChanged,
     onInvalidate,
   );
-  const [tab, setTab] = useState<'preview' | 'history'>('preview');
-  const [undoId, setUndoId] = useState<string | null>(null);
-  const form = useForm<ReasonValues>({
-    resolver: zodResolver(reasonSchema),
-    defaultValues: { reason: '' },
-  });
   const knowledge = documents.find(
     (item: DocumentKnowledge): boolean => item.document === model.document,
   );
   const canWrite = scope.permissions.includes('ontology_review');
   const blocked = model.busy || !!model.pending;
-  const undoEvent = model.history?.items.find(
-    (event: CleanupEvent): boolean => event.id === undoId,
-  );
+  const preview = model.preview;
+  const items = preview?.items ?? [];
   const incompletePreview =
-    !!model.preview &&
-    (!model.preview.complete ||
-      model.preview.truncated ||
-      model.preview.skipped.length > 0 ||
-      model.preview.requires_refresh);
-  const undone = new Set(
-    model.history?.items.map(
-      (event: CleanupEvent): string | null => event.undo_of,
-    ),
-  );
+    !!preview &&
+    (!preview.complete ||
+      preview.truncated ||
+      preview.skipped.length > 0 ||
+      preview.requires_refresh);
 
-  // 시안 OD-08: 처음 열면 바로 미리보기를 읽어 정리할 항목을 보입니다.
-  const autoPreviewed = useRef(false);
+  // 열려 있는 동안 미리보기가 비면(처음 · 반영 뒤) 바로 다시 읽습니다. 오류가 나면 안내의 단추로만 다시 읽습니다.
   useEffect((): void => {
-    if (!open || autoPreviewed.current || !model.document) return;
-    if (model.preview || model.busy || model.pending) return;
-    autoPreviewed.current = true;
+    if (!open || !model.document) return;
+    if (model.preview || model.busy || model.pending || model.error) return;
     void model.previewPage();
   }, [open, model]);
-  /** 원래 판단 이력은 현재 목록에 되살리지 않고 근거 표시에만 사용합니다. */
-  function judgment(item: CleanupItem): KnowledgeValue | undefined {
-    return knowledge?.history.find(
-      (entry: KnowledgeValue): boolean => entry.id === item.event_id,
-    );
-  }
-  /** 선택과 이유를 갖춘 명시 제출만 실행합니다. */
-  async function submit(values: ReasonValues): Promise<void> {
-    if (tab === 'preview') await model.apply(values.reason);
-    else if (undoEvent) await model.undo(undoEvent, values.reason);
-  }
 
-  const previewContent = (
-    <div className={styles.previewBody}>
-      {model.preview && (
-        <>
-          <p className="m-0 text-sm text-muted-foreground">
-            {model.preview.items.length > 0
-              ? `정리할 것 ${model.preview.total_items} — 고른 항목을 현재 목록에서 보관합니다`
-              : '정리할 것 없음'}
-          </p>
-          <dl
-            className={styles.capabilitySummary}
-            aria-label="정리 가능한 유형"
-          >
-            {model.preview.capabilities
-              .filter(
-                (capability: CleanupPreview['capabilities'][number]): boolean =>
-                  capability.kind === 'archive_rejected' ||
-                  capability.kind === 'archive_pending_review',
-              )
-              .map(
-                (
-                  capability: CleanupPreview['capabilities'][number],
-                ): JSX.Element => (
-                  <div key={capability.kind}>
-                    <dt>{kindNames[capability.kind]}</dt>
-                    <dd>{capability.count}개</dd>
-                  </div>
-                ),
-              )}
-          </dl>
-          <details className={styles.excludedTypes}>
-            <summary>정리 범위와 제외 유형의 이유</summary>
-            <ul className={styles.capabilities}>
-              {model.preview.capabilities.map(
-                (
-                  capability: CleanupPreview['capabilities'][number],
-                ): JSX.Element => (
-                  <li key={capability.kind}>
-                    <strong>
-                      {kindNames[capability.kind] || '기타 유형'} ·{' '}
-                      {capability.kind === 'archive_rejected' ||
-                      capability.kind === 'archive_pending_review'
-                        ? `${capability.count}개`
-                        : '정리 제외'}
-                    </strong>
-                    <span>
-                      {reasonNames[capability.reason] ||
-                        (capability.available
-                          ? '선택하여 정리 가능'
-                          : '현재 처리할 수 없는 유형입니다.')}
-                    </span>
-                  </li>
-                ),
-              )}
-            </ul>
-          </details>
-          {model.preview.status !== 'ready' && (
-            <p className={styles.notice}>
-              현재 원문 기준의 관계가 준비되지 않았습니다. 과거 검토 여부는 아래
-              항목에서 확인해 주세요.
-            </p>
-          )}
-          {incompletePreview && (
-            <p role="status" className={styles.notice}>
-              일부 결과입니다. 현재 {model.preview.items.length}개 / 전체{' '}
-              {model.preview.total_items}개
-              {model.preview.requires_refresh
-                ? ' · 자료가 변경되어 새 미리보기가 필요합니다.'
-                : ''}
-              {model.preview.skipped.length > 0
-                ? ` · 읽지 못한 항목 ${model.preview.skipped.length}개`
-                : ''}
-            </p>
-          )}
-          {model.preview.items.length === 0 && (
-            <p className={styles.empty}>
-              {incompletePreview
-                ? '현재 페이지에 정리 대상이 없습니다.'
-                : '이 문서에 정리할 항목이 없습니다.'}
-            </p>
-          )}
-          <ul className={styles.items}>
-            {model.preview.items.map((item: CleanupItem): JSX.Element => (
-              <li
-                key={item.item_id}
-                data-selected={
-                  model.selected.includes(item.item_id) || undefined
-                }
-              >
-                <input
-                  type="checkbox"
-                  id={`${labelId}-${item.item_id}-select`}
-                  aria-labelledby={`${labelId}-${item.item_id}-title`}
-                  aria-describedby={`${labelId}-${item.item_id}-kind`}
-                  checked={model.selected.includes(item.item_id)}
-                  disabled={
-                    blocked ||
-                    !canWrite ||
-                    model.preview?.requires_refresh ||
-                    (!model.selected.includes(item.item_id) &&
-                      model.selected.length >= 50)
-                  }
-                  onChange={(): void => model.toggle(item.item_id)}
-                />
-                <OntologyCleanupItem
-                  item={item}
-                  judgment={judgment(item)}
-                  titleId={`${labelId}-${item.item_id}-title`}
-                  checkboxId={`${labelId}-${item.item_id}-select`}
-                  kindId={`${labelId}-${item.item_id}-kind`}
-                />
-              </li>
-            ))}
-          </ul>
-          {model.preview.next_cursor && (
+  // 반영 · 되돌림이 저장되면 알림으로 알리고, 반영 알림에는 ‘되돌리기’를 둡니다(시안 OD-05와 같은 방식).
+  const announced = useRef<CleanupReceipt | null>(null);
+  useEffect((): void => {
+    const receipt = model.receipt;
+    if (!receipt || announced.current === receipt) return;
+    announced.current = receipt;
+    const warning =
+      receipt.cleanup_failures.length > 0
+        ? `저장은 완료됐지만 임시 파일 정리 ${receipt.cleanup_failures.length}건을 확인해야 합니다. 다시 반영하지 마세요.`
+        : undefined;
+    if (receipt.event.action === 'cleanup_undo') {
+      toast.success('정리를 되돌렸습니다', {
+        id: CLEANUP_TOAST,
+        description: warning,
+      });
+      return;
+    }
+    toast.success(`관계 ${receipt.event.items.length}개를 정리했습니다`, {
+      id: CLEANUP_TOAST,
+      description:
+        warning ??
+        `${documentDisplayName(receipt.document)} · 원문과 판단 기록은 그대로 남습니다.`,
+      action: canWrite
+        ? {
+            label: '되돌리기',
+            onClick: (): void => {
+              void model.undoReceipt(receipt, UNDO_REASON);
+            },
+          }
+        : undefined,
+    });
+  }, [model, canWrite]);
+
+  // ‘그대로인 관계’: 현재 관계 중 이번 정리 대상이 아닌 것입니다.
+  const cleaning = new Set(
+    items.map((item: CleanupItem): string => item.claim_id),
+  );
+  const entities = knowledge?.effectiveGraph.entities ?? [];
+  const kept = (knowledge?.currentClaims ?? knowledge?.claims ?? []).filter(
+    (claim: KnowledgeClaim): boolean =>
+      claim.collection === 'relations' && !cleaning.has(claim.claim_id),
+  );
+
+  const notices: ReactNode[] = [];
+  if (!canWrite)
+    notices.push(<PermissionNotice key="permission" what="관계 판단 · 정리" />);
+  if (model.error)
+    notices.push(
+      <Alert key="error" variant="destructive">
+        <AlertTitle>
+          {model.pending
+            ? '저장 결과 확인 필요'
+            : model.error.status === 409
+              ? '자료가 변경되었습니다'
+              : '처리하지 못했습니다'}
+        </AlertTitle>
+        <AlertDescription>
+          {model.error.message}
+          {model.error.cleanupWarningCount
+            ? ` 임시 파일 정리 경고 ${model.error.cleanupWarningCount}건.`
+            : ''}
+        </AlertDescription>
+        {!model.pending && (
+          <AlertActions>
             <KitButton
               variant="outline"
               size="sm"
               type="button"
               disabled={blocked}
               onClick={(): void => {
-                void model.previewPage(true);
+                void model.previewPage();
               }}
             >
-              다음 정리 대상 읽기
+              다시 확인
             </KitButton>
-          )}
-        </>
-      )}
-    </div>
-  );
-  const historyContent = (
-    <div className={styles.previewBody}>
-      {model.history && (
-        <>
-          {(!model.history.complete ||
-            model.history.truncated ||
-            model.history.skipped.length > 0 ||
-            model.history.requires_refresh) && (
-            <p className={styles.notice}>
-              이력 일부를 표시합니다. {model.history.items.length}개 / 전체{' '}
-              {model.history.total_items}개
-            </p>
-          )}
-          {model.history.items.length === 0 && (
-            <p className={styles.empty}>이 문서의 정리 이력이 없습니다.</p>
-          )}
-          <ul className={styles.history}>
-            {model.history.items.map((event: CleanupEvent): JSX.Element => {
-              const sameScope =
-                event.scope.domain === knowledge?.selection.domain &&
-                event.scope.viewpoint === knowledge?.selection.viewpoint;
-              return (
-                <li key={event.id}>
-                  <strong>
-                    {event.action === 'cleanup_apply'
-                      ? '정리 적용'
-                      : '정리 되돌림'}{' '}
-                    · {event.items.length}개
-                  </strong>
-                  <time
-                    dateTime={event.timestamp}
-                    title={formatTimestampWithZone(event.timestamp)}
-                  >
-                    {formatTimestamp(event.timestamp)}
-                  </time>
-                  <p>{event.reason}</p>
-                  {event.action === 'cleanup_apply' && (
-                    <label>
-                      <input
-                        type="radio"
-                        name="cleanup-undo"
-                        checked={undoId === event.id}
-                        disabled={
-                          blocked ||
-                          !canWrite ||
-                          !sameScope ||
-                          undone.has(event.id) ||
-                          model.history?.requires_refresh
-                        }
-                        onChange={(): void => {
-                          setUndoId(event.id);
-                          form.reset();
-                        }}
-                      />
-                      {undone.has(event.id)
-                        ? '되돌림 완료'
-                        : sameScope
-                          ? '이 정리 전체 되돌리기'
-                          : '이전 조회 기준의 정리'}
-                    </label>
-                  )}
-                  <details>
-                    <summary>보존된 항목·근거 {event.items.length}개</summary>
-                    {event.items.map((item: CleanupItem): JSX.Element => (
-                      <OntologyCleanupItem
-                        key={item.item_id}
-                        item={item}
-                        judgment={judgment(item)}
-                      />
-                    ))}
-                  </details>
-                </li>
-              );
-            })}
-          </ul>
-          {model.history.next_cursor && (
+          </AlertActions>
+        )}
+      </Alert>,
+    );
+  if (model.pending)
+    notices.push(
+      <Alert key="pending" variant="warning" role="status">
+        <AlertDescription>
+          {model.phase === 'apply' || model.phase === 'undo'
+            ? '반영 중입니다. 다른 화면으로 이동해도 저장이 취소되지는 않습니다.'
+            : '결과를 확인할 때까지 다시 반영하지 않습니다.'}
+        </AlertDescription>
+        <AlertActions>
+          <KitButton
+            variant="outline"
+            size="sm"
+            type="button"
+            disabled={model.busy}
+            onClick={(): void => {
+              void model.checkReceipt();
+            }}
+          >
+            저장 결과 확인
+          </KitButton>
+        </AlertActions>
+      </Alert>,
+    );
+  if (incompletePreview && preview)
+    notices.push(
+      <Alert key="partial" variant="info" role="status">
+        <AlertDescription>
+          일부 결과입니다. 현재 {items.length}개 / 전체 {preview.total_items}개
+          {preview.requires_refresh
+            ? ' · 자료가 바뀌어 다시 확인해야 합니다.'
+            : ''}
+          {preview.skipped.length > 0
+            ? ` · 읽지 못한 항목 ${preview.skipped.length}개`
+            : ''}
+        </AlertDescription>
+        {preview.requires_refresh && (
+          <AlertActions>
             <KitButton
               variant="outline"
               size="sm"
               type="button"
-              disabled={model.busy}
+              disabled={blocked}
               onClick={(): void => {
-                void model.historyPage(true);
+                void model.previewPage();
               }}
             >
-              이전 정리 이력 읽기
+              다시 확인
             </KitButton>
-          )}
-        </>
-      )}
-    </div>
-  );
+          </AlertActions>
+        )}
+      </Alert>,
+    );
 
   return (
     <WorkspacePage
@@ -362,223 +229,115 @@ export function OntologyCleanupPage({
         model.document ? documentDisplayName(model.document) : undefined
       }
       actions={
-        canWrite && tab === 'preview' ? (
+        canWrite ? (
           <KitButton
-            type="submit"
-            form={formId}
+            type="button"
             disabled={
-              blocked ||
-              !model.preview ||
-              model.selected.length === 0 ||
-              !!model.preview.requires_refresh
+              blocked || items.length === 0 || !!preview?.requires_refresh
             }
+            onClick={(): void => {
+              void model.apply(
+                APPLY_REASON,
+                items
+                  .slice(0, APPLY_LIMIT)
+                  .map((item: CleanupItem): string => item.item_id),
+              );
+            }}
           >
             반영
           </KitButton>
         ) : undefined
       }
-      // 시안 OD-10: 권한이 없으면 본문 맨 위 공통 안내 자리에 잠금 상자 하나를 둡니다.
-      notices={
-        canWrite ? undefined : <PermissionNotice what="관계 판단 · 정리" />
-      }
+      notices={notices.length > 0 ? notices : undefined}
       className={styles.page}
     >
-      <div ref={focusAnchor} className={styles.root}>
-        <div className={styles.toolbar}>
-          {/* 문서 하나의 지도에서 열면 대상이 정해져 있어 고르기 칸을 두지 않습니다(시안 OD-08). */}
-          {documents.length > 1 && (
-            <label className={styles.scope}>
-              대상 문서
-              <select
-                aria-label="정리할 문서"
-                value={model.document}
-                disabled={blocked}
-                onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-                  onDocumentChange(event.target.value);
-                }}
-              >
-                {documents.map((item: DocumentKnowledge): JSX.Element => (
-                  <option key={item.document} value={item.document}>
-                    {item.document}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          <KitButton
-            variant="outline"
-            size="sm"
-            type="button"
-            disabled={!!model.pending || !model.document}
-            aria-disabled={model.busy || undefined}
-            onClick={(): void => {
-              if (blocked) return;
-              if (tab === 'preview') void model.previewPage();
-              else {
-                setUndoId(null);
-                void model.historyPage();
-              }
-            }}
-          >
-            <Icon name="refresh-cw" size={14} />
-            {tab === 'preview'
-              ? model.phase === 'preview'
-                ? '확인 중…'
-                : '새 미리보기 확인'
-              : model.phase === 'history'
-                ? '읽는 중…'
-                : '이력 새로고침'}
-          </KitButton>
-        </div>
+      <div ref={focusAnchor} className="mx-auto grid max-w-page gap-4">
+        {/* 문서 하나의 지도에서 열면 대상이 정해져 있어 고르기 칸을 두지 않습니다(시안 OD-08). */}
+        {documents.length > 1 && (
+          <label className={styles.scope}>
+            대상 문서
+            <select
+              aria-label="정리할 문서"
+              value={model.document}
+              disabled={blocked}
+              onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
+                onDocumentChange(event.target.value);
+              }}
+            >
+              {documents.map((item: DocumentKnowledge): JSX.Element => (
+                <option key={item.document} value={item.document}>
+                  {item.document}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         {incomplete && (
-          <p className={styles.muted}>
-            현재 불러온 문서만 선택할 수 있습니다. 다른 문서는 이전 목록에서
-            다음 문서 범위를 읽어 주세요.
+          <p className="text-sm text-muted-foreground">
+            현재 불러온 문서만 고를 수 있습니다. 다른 문서는 이전 목록에서 다음
+            문서 범위를 읽어 주세요.
           </p>
         )}
-        {model.error && (
-          <div role="alert" className={styles.error}>
-            <strong>
-              {model.pending
-                ? '저장 결과 확인 필요'
-                : model.error.status === 409
-                  ? '자료가 변경되었습니다'
-                  : '처리하지 못했습니다'}
-            </strong>
-            <p>{model.error.message}</p>
-            {(model.preview || model.history) && (
-              <p>아래에는 마지막으로 확인한 결과를 표시합니다.</p>
-            )}
-            {model.error.cleanupWarningCount ? (
-              <p>임시 파일 정리 경고 {model.error.cleanupWarningCount}건</p>
-            ) : null}
-            {model.error.status === 409 && (
-              <p>새 미리보기 또는 이력을 읽고 선택을 다시 확인해 주세요.</p>
-            )}
-          </div>
-        )}
-        {model.pending && (
-          <div className={styles.notice} role="status">
-            <p>
-              {model.phase === 'apply' || model.phase === 'undo'
-                ? '적용 중입니다. 다른 화면으로 이동해도 저장이 취소되지는 않습니다.'
-                : '결과를 확인할 때까지 재적용하지 않습니다.'}
+        {preview && (
+          <>
+            <p className="text-sm text-muted-foreground">
+              {items.length > 0
+                ? `지우기 ${preview.total_items} — 판단할 것 없음`
+                : '정리할 것 없음'}
             </p>
-            <KitButton
-              variant="outline"
-              size="sm"
-              type="button"
-              disabled={model.busy}
-              onClick={(): void => {
-                void model.checkReceipt();
-              }}
-            >
-              저장 결과 확인
-            </KitButton>
-          </div>
-        )}
-        {model.receipt && (
-          <div role="status" className={styles.success}>
-            <strong>
-              {model.receipt.event.action === 'cleanup_undo'
-                ? '정리를 되돌렸습니다.'
-                : `${model.receipt.event.items.length}개 항목을 정리했습니다.`}
-            </strong>
-            <p>
-              {model.receipt.event.action === 'cleanup_undo'
-                ? '과거 버전의 판단을 현재 승인으로 바꾸지는 않습니다.'
-                : '원문과 판단 이력은 보존되었습니다.'}
-            </p>
-            {model.receipt.cleanup_failures.length > 0 && (
-              <p>
-                저장은 완료됐지만 임시 파일 정리{' '}
-                {model.receipt.cleanup_failures.length}건을 확인해야 합니다.
-                다시 적용하지 마세요.
-              </p>
+            {items.length > 0 && (
+              <section className="grid gap-2">
+                <h2 className="text-sm font-medium text-muted-foreground">
+                  판단할 것 0 · 바로 반영할 수 있습니다
+                </h2>
+                {items.map((item: CleanupItem): JSX.Element => (
+                  <OntologyCleanupItem key={item.item_id} item={item} />
+                ))}
+                {items.length > APPLY_LIMIT && (
+                  <p className="text-sm text-muted-foreground">
+                    한 번에 {APPLY_LIMIT}개까지 반영합니다. 나머지는 반영 뒤
+                    다시 보입니다.
+                  </p>
+                )}
+              </section>
             )}
-          </div>
-        )}
-        <Tabs
-          label="정리 보기"
-          value={tab}
-          onValueChange={(value: string): void => {
-            if (value === 'history') {
-              setTab('history');
-              setUndoId(null);
-              void model.historyPage();
-            } else setTab('preview');
-          }}
-          items={[
-            {
-              id: 'preview',
-              label: '미리보기',
-              disabled: model.busy,
-              content: previewContent,
-            },
-            {
-              id: 'history',
-              label: '변경 이력',
-              disabled: model.busy,
-              content: historyContent,
-            },
-          ]}
-        />
-        {canWrite &&
-          ((tab === 'preview' &&
-            model.preview &&
-            model.preview.items.length > 0) ||
-            (tab === 'history' && undoEvent)) && (
-            <form
-              id={formId}
-              className={styles.form}
-              onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
-                void form.handleSubmit(submit)(event);
-              }}
-            >
-              <label>
-                {tab === 'preview' ? '정리 이유' : '되돌림 이유'}
-                <textarea
-                  {...form.register('reason')}
-                  disabled={blocked}
-                  rows={2}
-                  aria-invalid={!!form.formState.errors.reason}
-                  aria-describedby={
-                    form.formState.errors.reason
-                      ? `${labelId}-reason-error`
-                      : undefined
-                  }
-                />
-              </label>
-              {form.formState.errors.reason && (
-                <p role="alert" id={`${labelId}-reason-error`}>
-                  {form.formState.errors.reason.message}
-                </p>
-              )}
-              <p className={styles.muted}>
-                {tab === 'preview'
-                  ? '선택한 항목을 현재 목록에서 정리합니다.'
-                  : '선택한 정리의 항목을 되돌립니다.'}{' '}
-                원문·인용·판단 이력은 유지됩니다.
-              </p>
-              {/* 미리보기의 적용은 머리줄 ‘반영’ 단추가 맡습니다(시안 OD-08). */}
-              {tab === 'history' && (
+            {preview.next_cursor && (
+              <KitButton
+                variant="outline"
+                size="sm"
+                type="button"
+                className="w-fit"
+                disabled={blocked}
+                onClick={(): void => {
+                  void model.previewPage(true);
+                }}
+              >
+                다음 정리 대상 읽기
+              </KitButton>
+            )}
+            <Collapsible>
+              <CollapsibleTrigger asChild>
                 <KitButton
-                  variant="default"
+                  variant="ghost"
                   size="sm"
-                  type="submit"
-                  disabled={blocked}
+                  className="group -ml-3 w-fit"
                 >
-                  {`선택한 정리 ${undoEvent?.items.length || 0}개 되돌리기`}
+                  <ChevronRight className="transition-transform group-data-[state=open]:rotate-90" />
+                  그대로인 관계 {kept.length}
                 </KitButton>
-              )}
-            </form>
-          )}
-        <Link
-          to={`/document?path=${encodeURIComponent(model.document)}`}
-          onClick={onClose}
-        >
-          문서와 원문 이력 확인 <Icon name="external-link" size={14} />
-        </Link>
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <ul className="grid gap-1 pl-6 text-sm">
+                  {kept.map((claim: KnowledgeClaim): JSX.Element => (
+                    <li key={claim.claim_id}>
+                      {relationTitle(claim.value, entities)}
+                    </li>
+                  ))}
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
+          </>
+        )}
       </div>
     </WorkspacePage>
   );

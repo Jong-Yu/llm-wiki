@@ -34,8 +34,9 @@ export type OntologyCleanupModel = CleanupState & {
   toggle: (id: string) => void;
   previewPage: (more?: boolean) => Promise<void>;
   historyPage: (more?: boolean) => Promise<void>;
-  apply: (reason: string) => Promise<void>;
+  apply: (reason: string, itemIds?: string[]) => Promise<void>;
   undo: (event: CleanupEvent, reason: string) => Promise<void>;
+  undoReceipt: (receipt: CleanupReceipt, reason: string) => Promise<void>;
   checkReceipt: () => Promise<void>;
 };
 
@@ -244,12 +245,15 @@ export function useOntologyCleanup(
     }));
   }
   /** 선택 항목과 읽은 판본을 고유 요청 ID로 한 번만 보냅니다. */
-  async function apply(reason: string): Promise<void> {
+  async function apply(
+    reason: string,
+    itemIds: string[] = state.selected,
+  ): Promise<void> {
     if (
       state.pending ||
       !state.preview ||
       state.preview.requires_refresh ||
-      state.selected.length === 0 ||
+      itemIds.length === 0 ||
       !reason.trim() ||
       !begin('apply')
     )
@@ -269,7 +273,7 @@ export function useOntologyCleanup(
           document: state.document,
           request_id: requestId,
           preview_revision: state.preview.preview_revision,
-          item_ids: state.selected,
+          item_ids: itemIds.slice(0, 50),
           reason,
         },
       },
@@ -308,6 +312,50 @@ export function useOntologyCleanup(
           request_id: requestId,
           event_id: event.id,
           expected_state_revision: state.history.state_revision,
+          reason,
+        },
+      },
+      cleanupReceiptSchema,
+    );
+    if (!result.ok) {
+      fail(result.error, true);
+      return;
+    }
+    saved(result.data);
+  }
+  /** 방금 반영한 정리를 그 영수증의 판본 그대로 되돌립니다(알림의 ‘되돌리기’). */
+  async function undoReceipt(
+    receipt: CleanupReceipt,
+    reason: string,
+  ): Promise<void> {
+    // 반영 직후에는 새 미리보기를 읽는 중일 수 있어, 끝날 때까지 잠깐 기다렸다가 되돌립니다.
+    for (let waited = 0; locked.current && waited < 50; waited += 1)
+      await new Promise((resolve: (value: unknown) => void): void => {
+        setTimeout(resolve, 100);
+      });
+    if (
+      state.pending ||
+      receipt.event.action !== 'cleanup_apply' ||
+      !reason.trim() ||
+      !begin('undo')
+    )
+      return;
+    const requestId = crypto.randomUUID().replaceAll('-', '');
+    setState((previous: CleanupState): CleanupState => ({
+      ...previous,
+      pending: { requestId, action: 'undo' },
+    }));
+    const result = await executeCleanup(
+      scope,
+      {
+        connectionId: scope.connectionId,
+        expectedScope: workspaceScopeForOntology(scope),
+        operation: 'cleanupUndo',
+        input: {
+          document: receipt.document,
+          request_id: requestId,
+          event_id: receipt.event_id,
+          expected_state_revision: receipt.state_revision,
           reason,
         },
       },
@@ -358,6 +406,7 @@ export function useOntologyCleanup(
     historyPage,
     apply,
     undo,
+    undoReceipt,
     checkReceipt,
   };
 }

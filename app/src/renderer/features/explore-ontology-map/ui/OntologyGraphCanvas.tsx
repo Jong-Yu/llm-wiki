@@ -20,8 +20,10 @@ import {
   Sparkles,
   User,
   Workflow,
+  X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
 import {
   useEffect,
@@ -49,7 +51,13 @@ import type {
 import { buildExplorationLayout } from '../model/buildExplorationLayout';
 import { valueObject } from '../model/buildOntologyGraph';
 import { ontologyTermLabel, ontologyTypes } from '../model/ontologyLabels';
-import { buildOntologyLayout } from '../model/buildOntologyLayout';
+import {
+  attributeRowHeight,
+  buildOntologyLayout,
+  buildOverviewLayout,
+  cardBaseHeight,
+} from '../model/buildOntologyLayout';
+import { ontologyValueLabel } from '../model/ontologyLabels';
 import type {
   LayoutEdge,
   LayoutNode,
@@ -97,6 +105,13 @@ export type OntologyGraphCanvasProps = {
   memory: Map<string, OntologyGraphView>;
   /** 고른 관계 이름 아래에 띄우는 판단 칸입니다(시안 OD-01 선 위에서 판단). */
   edgePopover?: (edge: MapEdge) => ReactNode;
+  /**
+   * 문서 지도(시안 OD-01 · 02): 보기 상자 없이 ‘− 110% +’만 둡니다. overview면 중심 없이 문서 개념을
+   * 모두 펼치고 중심 막대를 숨기며, 중심이 있으면 막대의 ×(onLeaveFocus)로 전체 보기로 돌아갑니다.
+   */
+  documentMap?: { overview: boolean; onLeaveFocus: () => void };
+  /** 개념 이름별로 나오는 문서 수(시안 카드 ‘문서 N’). 없으면 속성 수를 보입니다. */
+  documentCounts?: ReadonlyMap<string, number>;
 };
 function isKnownType(type: string): boolean {
   return ontologyTypes.some(
@@ -190,7 +205,13 @@ export function OntologyGraphCanvas(
 ): JSX.Element {
   return (
     <OntologyGraphViewport
-      key={props.exploration ? 'exploration' : props.focus.key}
+      key={
+        props.exploration
+          ? 'exploration'
+          : props.documentMap?.overview
+            ? 'overview'
+            : props.focus.key
+      }
       {...props}
     />
   );
@@ -212,8 +233,15 @@ function OntologyGraphViewport({
   onClearSelection,
   memory,
   edgePopover,
+  documentMap,
+  documentCounts,
 }: OntologyGraphCanvasProps): JSX.Element {
-  const memoryKey = exploration ? 'exploration' : focus.key;
+  const overview = documentMap?.overview ?? false;
+  const memoryKey = exploration
+    ? 'exploration'
+    : overview
+      ? 'overview'
+      : focus.key;
   const remembered = memory.get(memoryKey);
   const [depth, setDepth] = useState<OntologyDepth>(remembered?.depth ?? 1);
   const [relations, setRelations] = useState<string[]>(
@@ -320,8 +348,10 @@ function OntologyGraphViewport({
             depth,
             selectedRelations,
           )
-        : buildOntologyLayout(shownGraph, focus, depth, selectedRelations),
-    [shownGraph, focus, depth, selectedRelations, exploration],
+        : overview
+          ? buildOverviewLayout(shownGraph, selectedRelations)
+          : buildOntologyLayout(shownGraph, focus, depth, selectedRelations),
+    [shownGraph, focus, depth, selectedRelations, exploration, overview],
   );
   /** 카드 아래 줄의 관계·속성 수입니다. 부분 조회가 알려 준 전체 수가 있으면 그것을 씁니다. */
   const { degree, attributeCounts } = useMemo((): {
@@ -351,7 +381,8 @@ function OntologyGraphViewport({
     ? Math.min(
         maxFitZoom,
         Math.max(
-          exploration && !view.fitAll ? 0.9 : 0.1,
+          // 문서 지도는 시안(OD-01 · 02)처럼 카드를 읽을 수 있는 크기를 지키고 넘치는 쪽은 끌어서 봅니다.
+          (exploration && !view.fitAll) || documentMap ? 0.9 : 0.1,
           Math.min(
             (size.width - coveredRight - 24) / Math.max(1, layout.width),
             (size.height - 24) / Math.max(1, layout.height),
@@ -391,7 +422,18 @@ function OntologyGraphViewport({
             coveredRight / 2,
           y: (anchor.y + anchor.height / 2 - layout.height / 2) * zoom,
         }
-      : { x: -coveredRight / 2, y: 0 }
+      : {
+          // 문서 지도가 보이는 폭보다 넓으면 왼쪽 첫 열부터 보이게 둡니다(넘친 오른쪽은 끌어서 봅니다).
+          x:
+            -coveredRight / 2 +
+            (documentMap
+              ? Math.max(
+                  0,
+                  (layout.width * zoom - (size.width - coveredRight - 32)) / 2,
+                )
+              : 0),
+          y: 0,
+        }
     : view;
   /** 새 시작점으로 이동할 때만 그 카드를 드러내며 관계 페이지 추가는 카메라를 건드리지 않습니다. */
   const revealFocus = useEffectEvent((): void => {
@@ -738,6 +780,26 @@ function OntologyGraphViewport({
   }
 
   /** 노드는 같은 문서·개체 참조를 상세 선택으로 전달합니다. 시안 OE: 유형 머리 · 이름 · 관계/속성 수. */
+  /** 카드 높이에 들어가는 속성 줄(이름 · 값)입니다. */
+  function attributeRows(node: LayoutNode): [string, string][] {
+    const room = Math.max(
+      0,
+      Math.floor((node.height - cardBaseHeight) / attributeRowHeight),
+    );
+    if (room === 0) return [];
+    const rows: [string, string][] = [];
+    for (const edge of graph.assertions) {
+      if (rows.length >= room) break;
+      if (edge.collection !== 'attributes' || edge.subject !== node.key)
+        continue;
+      const value =
+        'value' in edge
+          ? (edge as MapEdge & { value: KnowledgeValue }).value.value
+          : undefined;
+      rows.push([edge.label, ontologyValueLabel(value)]);
+    }
+    return rows;
+  }
   function renderConcept(node: LayoutNode): JSX.Element {
     const dim = filtering && !active.has(node.key) && !node.topic;
     const known = isKnownType(node.concept.entity.type);
@@ -799,15 +861,34 @@ function OntologyGraphViewport({
         <strong className="flex min-h-0 flex-1 items-center truncate px-3 font-semibold">
           <span className="truncate">{node.concept.entity.label}</span>
         </strong>
+        {/* 시안 카드: 속성 이름 · 값 줄(카드 높이에 들어가는 만큼) */}
+        {attributeRows(node).map(
+          ([name, value]: [string, string], index: number): JSX.Element => (
+            <span
+              key={`${name}:${index}`}
+              className="flex h-6 shrink-0 items-center justify-between gap-2 border-t px-3 text-xs"
+            >
+              <span className="truncate text-muted-foreground">{name}</span>
+              <span className="truncate font-mono">{value}</span>
+            </span>
+          ),
+        )}
         <span className="flex h-7 shrink-0 items-center gap-3 border-t bg-muted/30 px-3 text-xs text-muted-foreground">
           <span className="flex items-center gap-1">
             <Network className="size-3" aria-hidden="true" />
             관계 {relationTotal}
           </span>
-          <span className="flex items-center gap-1">
-            <ListTree className="size-3" aria-hidden="true" />
-            속성 {attributeTotal}
-          </span>
+          {documentCounts ? (
+            <span className="flex items-center gap-1">
+              <FileText className="size-3" aria-hidden="true" />
+              문서 {documentCounts.get(node.concept.entity.label) ?? 1}
+            </span>
+          ) : (
+            <span className="flex items-center gap-1">
+              <ListTree className="size-3" aria-hidden="true" />
+              속성 {attributeTotal}
+            </span>
+          )}
         </span>
       </button>
     );
@@ -927,6 +1008,7 @@ function OntologyGraphViewport({
                   }}
                 >
                   <button
+                    data-slot="edge-pill"
                     type="button"
                     className={cn(
                       'flex max-w-40 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -964,8 +1046,14 @@ function OntologyGraphViewport({
           </div>
         </div>
 
-        {/* 왼쪽 위: 중심과 보이는 범위 (시안 OE-02 · 03) */}
-        <div className="absolute left-4 right-4 top-4 flex flex-wrap items-start gap-2">
+        {/* 왼쪽 위: 중심과 보이는 범위 (시안 OE-02 · 03). 문서 지도 전체 보기에는 없습니다(시안 OD-01). */}
+        <div
+          className="absolute left-4 top-4 flex flex-wrap items-start gap-2"
+          style={{
+            right: 16 + coveredRight,
+            display: overview ? 'none' : undefined,
+          }}
+        >
           <div
             className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border bg-popover p-1.5 pl-3 text-sm shadow-md"
             aria-label="지도 중심"
@@ -1059,11 +1147,25 @@ function OntologyGraphViewport({
               </Button>
             )}
             {exploration?.toolbar}
+            {documentMap && (
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="중심 풀고 문서 전체 보기"
+                title="문서 전체 보기"
+                onClick={documentMap.onLeaveFocus}
+              >
+                <X />
+              </Button>
+            )}
           </div>
         </div>
 
-        {/* 왼쪽 아래: 보기 · 누르면 숨김 (시안 OE-01) */}
-        <div className="absolute bottom-4 left-4 grid max-w-[min(420px,calc(100%-2rem))] gap-2 rounded-lg border bg-popover p-3 text-xs shadow-md">
+        {/* 왼쪽 아래: 보기 · 누르면 숨김 (시안 OE-01). 문서 지도에는 없습니다(시안 OD-01). */}
+        <div
+          style={documentMap ? { display: 'none' } : undefined}
+          className="absolute bottom-4 left-4 grid max-w-[min(420px,calc(100%-2rem))] gap-2 rounded-lg border bg-popover p-3 text-xs shadow-md"
+        >
           <span className="font-medium">
             보기 · 누르면 숨김
             {appliedHidden > 0 && (
@@ -1084,6 +1186,7 @@ function OntologyGraphViewport({
                 const off = hiddenTypes.includes(type);
                 return (
                   <button
+                    data-slot="map-control"
                     key={type}
                     type="button"
                     aria-pressed={!off}
@@ -1116,6 +1219,7 @@ function OntologyGraphViewport({
               const off = hiddenOrigins.includes(origin);
               return (
                 <button
+                  data-slot="map-control"
                   key={origin}
                   type="button"
                   aria-pressed={!off}
@@ -1146,6 +1250,7 @@ function OntologyGraphViewport({
               <span className="mr-1 text-muted-foreground">관계 종류</span>
               {layout.relationCounts.map((item: RelationCount): JSX.Element => (
                 <button
+                  data-slot="map-control"
                   key={item.label}
                   type="button"
                   aria-pressed={relations.includes(item.label)}
@@ -1162,6 +1267,7 @@ function OntologyGraphViewport({
               ))}
               {relations.length > 0 && (
                 <button
+                  data-slot="map-control"
                   type="button"
                   className="px-1 text-primary hover:underline"
                   onClick={clearRelations}
@@ -1178,10 +1284,43 @@ function OntologyGraphViewport({
           )}
         </div>
 
+        {/* 문서 지도 배율: ‘− 110% +’ (시안 OD-01) */}
+        {documentMap && (
+          <div
+            className="absolute bottom-4 flex items-center gap-1 rounded-lg border bg-background p-1 shadow-sm"
+            style={{ right: 16 + coveredRight }}
+          >
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="그래프 축소"
+              onClick={(): void => changeZoom(zoom - 0.1)}
+            >
+              <Minus />
+            </Button>
+            <span
+              className="w-12 text-center text-sm tabular-nums"
+              aria-label={`그래프 배율 ${Math.round(zoom * 100)}%`}
+            >
+              {Math.round(zoom * 100)}%
+            </span>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              aria-label="그래프 확대"
+              onClick={(): void => changeZoom(zoom + 0.1)}
+            >
+              <Plus />
+            </Button>
+          </div>
+        )}
         {/* 오른쪽 아래: 배율 (시안 OE-01) */}
         <div
           className="absolute bottom-4 flex items-center gap-2 rounded-lg border bg-popover p-1.5 shadow-md"
-          style={{ right: 16 + coveredRight }}
+          style={{
+            right: 16 + coveredRight,
+            display: documentMap ? 'none' : undefined,
+          }}
         >
           <Button
             variant="ghost"
@@ -1212,6 +1351,7 @@ function OntologyGraphViewport({
             <Plus />
           </Button>
           <button
+            data-slot="map-control"
             type="button"
             className="w-11 rounded-sm text-right text-xs tabular-nums hover:text-primary"
             aria-label={`그래프 배율 ${Math.round(zoom * 100)}%, 누르면 100%`}

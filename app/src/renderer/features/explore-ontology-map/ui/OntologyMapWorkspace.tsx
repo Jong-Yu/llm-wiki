@@ -5,11 +5,12 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useMemo,
   useRef,
   useState,
 } from 'react';
-import type { ChangeEvent, JSX } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import type { ChangeEvent, JSX, SubmitEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import {
   Alert,
   AlertActions,
@@ -19,14 +20,21 @@ import {
   ErrorState,
   toast,
   PermissionNotice,
+  EmptyState as KitEmptyState,
+  InputGroup,
   ScreenNotices,
+  Spinner,
+  ToggleGroup,
+  ToggleGroupItem,
 } from '@renderer/shared/ui/kit';
 import {
   BanIcon,
   CheckIcon,
   CircleAlertIcon,
+  CircleHelpIcon,
   PencilIcon,
   RefreshCwIcon,
+  SearchIcon,
   InfoIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
@@ -38,7 +46,11 @@ import type {
 } from '@contracts/knowledge.contract';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
-import { invalidatesScope, loadCorrectionBasis } from '../api/ontologyMap.api';
+import {
+  invalidatesScope,
+  loadCorrectionBasis,
+  saveOntologyDecision,
+} from '../api/ontologyMap.api';
 import {
   ontologyWorkspaceRoute,
   ontologyWorkspaceView,
@@ -185,6 +197,19 @@ export function OntologyMapWorkspace({
     candidate,
     policy,
   } = ontologyWorkspaceView(model.snapshot, route, query);
+  // 시안 카드 ‘문서 N’: 지금 읽은 문서들에서 같은 이름의 개념이 나오는 문서 수입니다.
+  const documentCounts = useMemo((): Map<string, number> => {
+    const counts = new Map<string, number>();
+    for (const knowledge of model.snapshot?.documents ?? []) {
+      const names = new Set(
+        knowledge.effectiveGraph.entities.map(
+          (entity: { label: string }): string => entity.label,
+        ),
+      );
+      for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    return counts;
+  }, [model.snapshot]);
   const scopeLost = !!model.error && invalidatesScope(model.error);
   // 패널 여백·선택 강조·열기/닫기가 같은 현재 선택을 기준으로 판단합니다.
   const inspectorVisible = inspectorOpen && !!selection && !scopeLost;
@@ -387,18 +412,195 @@ export function OntologyMapWorkspace({
       true,
     );
     // 저장이 확인된 뒤에만 짧은 알림을 띄웁니다(시안 OD-05). 관계선 색은 다시 읽은 지도에 반영됩니다.
-    toast.success(
+    announceSaved(
+      draft.basis,
+      receipt,
+      draft.kind === 'relation-new' ? 'relation' : 'review',
       draft.kind === 'relation-new'
         ? '새 관계를 저장했습니다'
         : draft.kind === 'edit'
           ? '근거 정정을 저장했습니다'
           : '판단을 저장했습니다',
-      draft.kind === 'relation-new'
-        ? undefined
-        : {
-            description:
-              draft.basis.assertion.description ?? draft.basis.assertion.label,
-          },
+    );
+  }
+  /** 시안 OD-05: 저장 알림의 ‘되돌리기’. 이유는 ‘저장 직후 되돌림’으로 채워 바로 보냅니다. */
+  async function undoSaved(
+    basis: CorrectionBasis,
+    receipt: CorrectionReceipt,
+    kind: 'review' | 'relation',
+  ): Promise<void> {
+    const input = {
+      document: basis.assertion.document,
+      event_id: receipt.eventId,
+      expected_state_revision: receipt.stateRevision,
+      reason: '저장 직후 되돌림',
+    };
+    const {
+      permissions: _permissions,
+      connectionId,
+      ...expectedScope
+    } = basis.scope;
+    const result = await saveOntologyDecision(
+      basis,
+      kind === 'relation'
+        ? {
+            connectionId,
+            expectedScope,
+            operation: 'relationUndo',
+            input: {
+              ...input,
+              request_id: crypto.randomUUID().replaceAll('-', ''),
+              kind: 'source',
+            },
+          }
+        : { connectionId, operation: 'reviewUndo', input },
+    );
+    if (!mounted.current) return;
+    if (!result.ok) {
+      if (invalidatesScope(result.error)) invalidate();
+      toast.error('되돌리지 못했습니다', {
+        description: result.error.message,
+      });
+      return;
+    }
+    await model.refreshDocument(basis.assertion.document);
+    toast.success('되돌렸습니다', { id: 'ontology-decision' });
+  }
+  function announceSaved(
+    basis: CorrectionBasis,
+    receipt: CorrectionReceipt,
+    kind: 'review' | 'relation',
+    title: string,
+    description?: string,
+  ): void {
+    const canUndo = basis.scope.permissions.includes('ontology_review');
+    // 저장 알림은 하나만 둡니다. ‘되돌리기’는 늘 마지막 저장을 가리킵니다.
+    toast.success(title, {
+      id: 'ontology-decision',
+      description:
+        kind === 'relation'
+          ? undefined
+          : (description ??
+            basis.assertion.description ??
+            basis.assertion.label),
+      action: canUndo
+        ? {
+            label: '되돌리기',
+            onClick: (): void => {
+              void undoSaved(basis, receipt, kind);
+            },
+          }
+        : undefined,
+    });
+  }
+  /** 시안 OD-04: 지도의 관계선에서 바로 승인합니다. 이유는 ‘지도에서 승인’으로 채웁니다. */
+  const [quickSaving, setQuickSaving] = useState(false);
+  // 시안 OD-04 · 06: 지도에서 바로 승인한 결과가 불확실하거나 실패하면 지도 위 안내 자리에 알립니다.
+  const [quickNotice, setQuickNotice] = useState<
+    | { phase: 'checking' }
+    | { phase: 'failed'; assertion: MapAssertion; message: string }
+    | null
+  >(null);
+  async function quickAccept(assertion: MapAssertion): Promise<void> {
+    if (!model.snapshot || quickSaving) return;
+    setQuickSaving(true);
+    const loaded = await loadCorrectionBasis(
+      assertion,
+      model.snapshot.scope,
+      'review',
+    );
+    const claim = loaded.ok ? loaded.data.assertion.claim : null;
+    if (!loaded.ok || !claim) {
+      if (mounted.current) setQuickSaving(false);
+      if (!loaded.ok && invalidatesScope(loaded.error)) invalidate();
+      else
+        toast.error('승인하지 못했습니다', {
+          description: loaded.ok
+            ? '이 관계의 판단 대상을 찾지 못했습니다.'
+            : loaded.error.message,
+        });
+      return;
+    }
+    const basis = loaded.data;
+    const result = await saveOntologyDecision(basis, {
+      connectionId: basis.scope.connectionId,
+      operation: 'review',
+      input: {
+        document: basis.assertion.document,
+        claim_id: claim.claim_id,
+        expected_state_revision: basis.assertion.knowledge.stateRevision,
+        reason: '지도에서 승인',
+        action: 'accept',
+        replacement: null,
+      },
+    });
+    if (!mounted.current) return;
+    setQuickSaving(false);
+    if (!result.ok) {
+      if (invalidatesScope(result.error)) {
+        invalidate();
+        return;
+      }
+      if (result.error.code !== 'outcome_unknown') {
+        setQuickNotice({
+          phase: 'failed',
+          assertion,
+          message: result.error.message,
+        });
+        return;
+      }
+      // 응답이 끊기면 쓰기를 다시 보내지 않고 문서를 다시 읽어 이 관계가 승인됐는지만 확인합니다.
+      setQuickNotice({ phase: 'checking' });
+      const knowledge = await model.refreshDocument(basis.assertion.document);
+      if (!mounted.current) return;
+      const saved = (knowledge?.currentClaims ?? knowledge?.claims ?? []).find(
+        (item: KnowledgeClaim): boolean => item.claim_id === claim.claim_id,
+      );
+      if (
+        !knowledge ||
+        saved?.decision !== 'accept' ||
+        !saved.review_event_id
+      ) {
+        setQuickNotice({
+          phase: 'failed',
+          assertion,
+          message: knowledge
+            ? '서버에 승인이 저장되지 않았습니다.'
+            : '저장 여부를 아직 확인하지 못했습니다. 관계 상세의 검토 기록을 확인한 뒤 다시 저장해 주세요.',
+        });
+        return;
+      }
+      setQuickNotice(null);
+      setPeekKey(null);
+      announceQuick(basis, assertion, {
+        eventId: saved.review_event_id,
+        stateRevision: knowledge.stateRevision,
+        cleanupWarningCount: 0,
+      });
+      return;
+    }
+    setQuickNotice(null);
+    setPeekKey(null);
+    await model.refreshDocument(basis.assertion.document);
+    announceQuick(basis, assertion, result.data);
+  }
+  function announceQuick(
+    basis: CorrectionBasis,
+    assertion: MapAssertion,
+    receipt: CorrectionReceipt,
+  ): void {
+    // 시안 OD-05: ‘주체 → 관계 → 대상 · 승인’.
+    const name = (key: string | null): string =>
+      graph.concepts.find((concept: MapConcept): boolean => concept.key === key)
+        ?.entity.label ??
+      key ??
+      '';
+    announceSaved(
+      basis,
+      receipt,
+      'review',
+      '판단을 저장했습니다',
+      `${name(assertion.subject)} → ${assertion.label} → ${name(assertion.object)} · 승인`,
     );
   }
   useEffect((): (() => void) => {
@@ -600,8 +802,34 @@ export function OntologyMapWorkspace({
       </div>
     );
   // 앱 Header 오른쪽에는 "새 관계" 하나만 둡니다(시안 OD). 정리·문서별 검토는 직접 주소로만 열립니다.
-  const headerActions = (
+  const navigate = useNavigate();
+  // 시안 OD-09: 관계를 아직 추출하지 않은 문서의 지도는 찾기 칸과 추출 안내만 둡니다.
+  const scopedEmpty =
+    !!scopeDocument &&
+    !model.loading &&
+    !model.error &&
+    graph.concepts.length === 0 &&
+    !incomplete;
+  const [emptySearch, setEmptySearch] = useState('');
+  const headerActions = scopedEmpty ? null : (
     <HeaderActions>
+      {/* 시안 OD-01: 문서 지도 머리의 ‘지도 | 구조’. 구조는 온톨로지 전체 구조 화면입니다. */}
+      {scopeDocument && (
+        <ToggleGroup
+          type="single"
+          variant="segmented"
+          className="text-sm"
+          aria-label="보기 바꾸기"
+          value="map"
+          onValueChange={(value: string): void => {
+            if (value === 'structure')
+              void navigate('/ontology?view=structure');
+          }}
+        >
+          <ToggleGroupItem value="map">지도</ToggleGroupItem>
+          <ToggleGroupItem value="structure">구조</ToggleGroupItem>
+        </ToggleGroup>
+      )}
       <KitButton
         variant="outline"
         disabled={model.loading || !model.snapshot}
@@ -623,6 +851,7 @@ export function OntologyMapWorkspace({
   );
   const indexToggle = (
     <button
+      data-slot="map-control"
       type="button"
       className="flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
       aria-expanded={indexOpen}
@@ -672,15 +901,52 @@ export function OntologyMapWorkspace({
     !!model.snapshot &&
     !model.snapshot.scope.permissions.includes('ontology_review');
   const hasNotices = Boolean(
+    quickNotice ||
     readOnly ||
     (model.error && model.snapshot) ||
-    outdated.length > 0 ||
+    (outdated.length > 0 && !scopedEmpty) ||
     (model.snapshot && incomplete),
   );
   // 조회 안내는 대상 헤더 아래의 작업 면에 표시합니다.
   const workspaceNotices = hasNotices ? (
     <>
       {readOnly && <PermissionNotice what="관계 판단 · 정리" />}
+      {quickNotice?.phase === 'checking' && (
+        <Alert variant="warning" role="status">
+          <CircleHelpIcon />
+          <AlertTitle>판단 저장 결과를 서버에서 확인하고 있습니다</AlertTitle>
+          <AlertActions>
+            <KitButton size="sm" variant="outline" disabled>
+              <Spinner />
+              확인하는 중
+            </KitButton>
+          </AlertActions>
+        </Alert>
+      )}
+      {quickNotice?.phase === 'failed' && (
+        <Alert variant="destructive">
+          <TriangleAlertIcon />
+          <AlertTitle>판단을 저장하지 못했습니다</AlertTitle>
+          <AlertDescription role="alert">
+            {quickNotice.message} 입력한 판단과 이유는 그대로 두었습니다.
+          </AlertDescription>
+          <AlertActions>
+            <KitButton
+              size="sm"
+              variant="outline"
+              disabled={quickSaving}
+              onClick={(): void => {
+                const { assertion } = quickNotice;
+                setQuickNotice(null);
+                void quickAccept(assertion);
+              }}
+            >
+              <RefreshCwIcon />
+              다시 저장
+            </KitButton>
+          </AlertActions>
+        </Alert>
+      )}
       {model.error && model.snapshot && (
         <Alert variant="destructive">
           <CircleAlertIcon />
@@ -701,7 +967,7 @@ export function OntologyMapWorkspace({
           </AlertActions>
         </Alert>
       )}
-      {outdated.length > 0 && (
+      {outdated.length > 0 && !scopedEmpty && (
         <Alert variant="warning" role="status">
           <TriangleAlertIcon />
           <AlertTitle>
@@ -771,7 +1037,7 @@ export function OntologyMapWorkspace({
       {/* 지도를 가리는 작업 화면이 열리면 그 화면의 머리줄 단추만 보입니다(시안 OD-03). */}
       {!pageTaskOpen && headerActions}
       <div className={styles.mapWorkspace} hidden={pageTaskOpen}>
-        {!focus && (
+        {!focus && !scopedEmpty && (
           <header
             className={styles.looseHeader}
             data-scoped={Boolean(scopeDocument)}
@@ -804,12 +1070,31 @@ export function OntologyMapWorkspace({
           graph.concepts.length === 0 &&
           scopeDocument &&
           !incomplete && (
-            <EmptyState
-              framed
-              icon="info"
-              title="이 문서는 아직 관계를 추출하지 않았습니다"
-              description="관계를 추출하면 지도와 판단할 관계가 생깁니다."
-              action={
+            <div className="grid min-h-0 flex-1 content-start gap-4 overflow-auto rounded-xl bg-background p-6">
+              <form
+                role="search"
+                className="w-full max-w-sm"
+                onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
+                  event.preventDefault();
+                  const asked = emptySearch.trim();
+                  if (asked)
+                    void navigate(`/ontology?q=${encodeURIComponent(asked)}`);
+                }}
+              >
+                <InputGroup
+                  icon={SearchIcon}
+                  aria-label="개념이나 문서 찾기"
+                  placeholder="개념이나 문서 이름으로 찾기"
+                  value={emptySearch}
+                  onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                    setEmptySearch(event.target.value)
+                  }
+                />
+              </form>
+              <KitEmptyState
+                title="이 문서는 아직 관계를 추출하지 않았습니다"
+                description="관계를 추출하면 지도와 판단할 관계가 생깁니다."
+              >
                 <KitButton asChild>
                   <Link
                     to={`/document?path=${encodeURIComponent(scopeDocument)}`}
@@ -817,8 +1102,8 @@ export function OntologyMapWorkspace({
                     관계 추출
                   </Link>
                 </KitButton>
-              }
-            />
+              </KitEmptyState>
+            </div>
           )}
         {!model.loading &&
           !model.error &&
@@ -878,7 +1163,20 @@ export function OntologyMapWorkspace({
             detailsOpen={relationPanelOpen || inspectorVisible}
             overlayDetails={!relationPanelOpen}
             indexOpen={indexOpen}
-            onCloseDetails={relationPanelOpen ? closeTask : closeDetails}
+            // 시안 OD-02: 새 관계의 ×는 쓰던 내용도 함께 버립니다(따로 ‘초안 버리기’ 단추 없음).
+            onCloseDetails={
+              relationPanelOpen
+                ? (): void => {
+                    const draft = drafts.find(
+                      (item: OntologyDraft): boolean =>
+                        item.kind === 'relation-new' &&
+                        item.key === activeDraftKey,
+                    );
+                    if (draft) discardDraft(draft.key);
+                    else closeTask();
+                  }
+                : closeDetails
+            }
             index={
               <aside
                 className={styles.explorer}
@@ -1151,6 +1449,7 @@ export function OntologyMapWorkspace({
                       <div className="flex min-w-0 items-center gap-1">
                         {indexToggle}
                         <button
+                          data-slot="map-control"
                           type="button"
                           className="min-w-0 truncate rounded-sm px-1 font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:text-primary"
                           aria-pressed={focusSelected}
@@ -1168,6 +1467,17 @@ export function OntologyMapWorkspace({
                     memory={graphMemory}
                     graph={graph}
                     focus={focus}
+                    documentCounts={documentCounts}
+                    documentMap={
+                      scopeDocument
+                        ? {
+                            // 시안 OD-01: 개념을 고르기 전에는 문서의 개념을 모두 펼칩니다.
+                            overview: !route.focusKey && !selectedAssertion,
+                            onLeaveFocus: (): void =>
+                              navigateTo({ focus: null }),
+                          }
+                        : undefined
+                    }
                     selectedKey={selectedAssertion?.key || peekKey}
                     selectedConceptKey={selectedConceptKey}
                     coveredRight={inspectorVisible ? 372 : 0}
@@ -1220,14 +1530,18 @@ export function OntologyMapWorkspace({
                                     ? `“${quote}”`
                                     : '확인 가능한 원문 인용이 없습니다.'}
                                 </button>
-                                {/* 시안 OD-01: 승인 · 정정 · 반려. 판단 이유는 열린 검토 화면에서 꼭 적습니다. */}
+                                {/* 시안 OD-01 · 04: 승인은 바로 저장(이유 자동), 정정 · 반려는 판단 화면을 엽니다. */}
                                 <div className="flex items-center gap-1">
                                   <KitButton
                                     size="sm"
                                     className="flex-1"
-                                    disabled={loadingBasis || !assertion.claim}
+                                    disabled={
+                                      loadingBasis ||
+                                      quickSaving ||
+                                      !assertion.claim
+                                    }
                                     onClick={(): void =>
-                                      beginReview(assertion, 'accept')
+                                      void quickAccept(assertion)
                                     }
                                   >
                                     <CheckIcon />
