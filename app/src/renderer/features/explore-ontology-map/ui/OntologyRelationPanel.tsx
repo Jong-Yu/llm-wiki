@@ -496,7 +496,7 @@ export function OntologyRelationPanel({
             ),
           )}
           {/* 시안 OD-02: 아래 단추는 ‘관계 저장’ 하나이고 패널 맨 아래에 붙습니다. 닫기는 머리의 ×입니다. */}
-          <div className="sticky bottom-0 -mx-4 mt-auto flex justify-end gap-2 border-t bg-background px-4 py-3">
+          <div className="sticky bottom-0 -mx-4 mt-auto flex justify-end gap-2 border-t bg-background p-4">
             <KitButton type="submit" disabled={!allowed || !filled}>
               관계 저장
             </KitButton>

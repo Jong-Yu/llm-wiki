@@ -231,6 +231,12 @@ function setActionsOpenFlag(node: HTMLDivElement, open: boolean): void {
 /** 새 화면의 탐색·테마·현재 연결 표시만 조립하는 공통 앱 프레임입니다. */
 export function AppShell({ children }: AppShellProps): JSX.Element {
   const location = useLocation();
+  // 시안 OD-08: 관계 정리는 문서에서 들어가는 작업이라 메뉴는 ‘문서’를 켭니다(머리줄 뒤로 가기도 문서).
+  const activeRoute =
+    location.pathname === '/ontology' &&
+    new URLSearchParams(location.search).get('view') === 'cleanup'
+      ? '/document'
+      : location.pathname;
   const todoCount = useTodoCount();
   const todoBadge = todoCount !== null && todoCount > 99 ? '99+' : todoCount;
   const content = useRef<HTMLDivElement>(null);
@@ -583,7 +589,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   }
                   title={!sidebarOpen && !hoverOpen ? item.label : undefined}
                   aria-current={
-                    item.routes.includes(location.pathname) ? 'page' : undefined
+                    item.routes.includes(activeRoute) ? 'page' : undefined
                   }
                   onClick={openDestination}
                 >

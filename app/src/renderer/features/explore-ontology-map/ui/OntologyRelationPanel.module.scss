@@ -4,7 +4,8 @@
   flex: 1 0 auto;
   flex-direction: column;
   min-width: 0;
-  padding: 16px;
+  // 아래 저장 줄이 패널 맨 아래에 붙도록(시안 SidePanel footer) 아래 여백은 두지 않습니다.
+  padding: 16px 16px 0;
   overflow-wrap: anywhere;
   font: 13px/20px var(--wiki-font-family-ui);
   &[hidden] {

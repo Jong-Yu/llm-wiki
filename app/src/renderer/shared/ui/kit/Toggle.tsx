@@ -24,6 +24,8 @@ export const toggleVariants = cva(
         'icon-sm': 'size-8',
       },
     },
+    // 시안 분절 전환은 높이를 정하지 않고 px-2 py-1만 씁니다. 크기 값(h-8 px-3)이 덮지 않게 뒤에 다시 둡니다.
+    compoundVariants: [{ variant: 'segmented', class: 'h-auto px-2 py-1' }],
     defaultVariants: { variant: 'default', size: 'default' },
   },
 );

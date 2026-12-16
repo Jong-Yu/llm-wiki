@@ -484,7 +484,9 @@ function OntologyGraphViewport({
   const picked = layout.edges.find(
     (edge: LayoutEdge): boolean => edge.key === selectedKey,
   );
-  const filtering = !!emphasis || !!picked || hoverEdge !== null;
+  // 시안 OD-01: 문서 지도에서 관계선을 골라 판단하는 동안에는 다른 카드·선을 흐리게 하지 않습니다.
+  const filtering =
+    !!emphasis || (!documentMap && (!!picked || hoverEdge !== null));
   const active = new Set<string>();
   const states = new Map<string, { on: boolean; show: boolean }>();
   for (const edge of layout.edges) {
@@ -1060,7 +1062,7 @@ function OntologyGraphViewport({
             role="group"
           >
             <span className="flex min-w-0 items-center gap-1">
-              <span className="shrink-0 text-muted-foreground">중심</span>
+              <span className="shrink-0">중심</span>
               {heading}
             </span>
             <span

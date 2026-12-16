@@ -113,13 +113,18 @@ function measureGutter() {
 }
 
 /** 시나리오 하나를 실행합니다. 실패해도 나머지 캡처를 계속하고 실패 목록에 남깁니다. */
+// CATALOG_SIZE=1296x820처럼 주면 크기를 정하지 않은 장면을 그 창 크기로 찍습니다(시안과 같은 크기로 겹쳐 보기).
+const forcedSize = process.env.CATALOG_SIZE
+  ? (([width, height]) => ({ width, height }))(process.env.CATALOG_SIZE.split('x').map(Number))
+  : null;
 async function run(scenario, context) {
   const shoot = wanted(scenario.id);
   if (!shoot && !scenario.required) return;
+  const size = scenario.size ?? (shoot ? forcedSize : null);
   try {
     await setRules(application, scenario.rules ?? {});
-    if (scenario.size) {
-      await resize(application, scenario.size);
+    if (size) {
+      await resize(application, size);
       await page.waitForTimeout(500);
     }
     if (scenario.zoom) await zoom(scenario.zoom);
@@ -138,7 +143,7 @@ async function run(scenario, context) {
     if (shoot) await page.screenshot({ path: join(output, `${scenario.id}.fail.png`) }).catch(() => undefined);
     process.stderr.write(`실패 ${scenario.id}: ${error?.message ?? error}\n`);
   } finally {
-    if (scenario.size) await resize(application, { width: 1280, height: 900 });
+    if (size) await resize(application, { width: 1280, height: 900 });
     if (scenario.zoom) await zoom(1);
     // 장면이 고르지 않은 파일이 남으면 다음 장면의 파일 선택이 엉뚱한 파일을 받으므로 비웁니다.
     await application.evaluate(() => { globalThis.__catalogFiles.length = 0; }).catch(() => undefined);

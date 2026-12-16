@@ -51,15 +51,14 @@
   justify-content: space-between;
   gap: 8px;
   flex-shrink: 0;
-  // 지도 머리글과 같은 50px로 맞춰 두 패널의 선이 이어지게 합니다.
+  // 시안 SidePanel 머리: p-4 · 제목 text-lg · 닫기 icon-sm(32px).
   box-sizing: border-box;
-  min-height: 56px;
-  padding: 12px 12px 12px 16px;
+  padding: 16px;
   border-bottom: 1px solid var(--wiki-color-border-default);
   h2 {
     margin: 0;
-    font-size: 16px;
-    line-height: 24px;
+    font-size: 18px;
+    line-height: 28px;
     font-weight: 600;
   }
   button:where(:not([data-slot])) {
