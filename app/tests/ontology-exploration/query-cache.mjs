@@ -79,7 +79,7 @@ try {
       .fill(text);
     const count = requests.length;
     const start = performance.now();
-    await panel.getByRole('button', { name: '검색', exact: true }).click();
+    await panel.getByLabel('전체 문서에서 개념이나 문서 검색').press('Enter');
     await labels(text).first().waitFor();
     const visible = performance.now() - start;
     await page.waitForFunction(
@@ -164,7 +164,7 @@ try {
       .first()
       .waitFor();
     await panel.getByRole('textbox').fill('');
-    await panel.getByRole('button', { name: '검색', exact: true }).click();
+    await panel.getByLabel('전체 문서에서 개념이나 문서 검색').press('Enter');
     await panel.getByRole('button', { name: /예약 플랫폼/ }).click();
     await panel
       .getByRole('button', { name: /지도에 추가$/ })
@@ -185,12 +185,12 @@ try {
     checks.push('실제 cursor로 문서의 20→40→50개 개념 누적');
     // 문서 안의 개념 목록을 벗어나 같은 전역 검색 조건을 두 번 제출합니다.
     await panel.getByRole('textbox').fill('예약 서비스');
-    await panel.getByRole('button', { name: '검색', exact: true }).click();
+    await panel.getByLabel('전체 문서에서 개념이나 문서 검색').press('Enter');
     await labels('예약 서비스').first().waitFor();
     await waitRequests(requests.length);
     assert.equal(await labels('예약 서비스').count(), 10);
     count = requests.length;
-    await panel.getByRole('button', { name: '검색', exact: true }).click();
+    await panel.getByLabel('전체 문서에서 개념이나 문서 검색').press('Enter');
     await waitRequests(count + 1);
     checks.push('동일 검색 명시 실행도 최신 재조회');
     nextFailure = { code: 'forbidden', status: 403, message: '합성 권한 회수' };

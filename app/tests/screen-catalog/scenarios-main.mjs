@@ -365,19 +365,19 @@ export const scenarios = [
 
   // ── 온톨로지: 검색형 탐색 ─────────────────────────────────────────────
   { id: 'O-02', group: '온톨로지', screen: '개념 탐색', state: '검색 결과', route: '/ontology', settle: 1800,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도'); await box.press('Enter'); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도'); await box.press('Enter'); } },
   { id: 'O-02A', group: '온톨로지', screen: '개념 탐색', state: '여러 개념 고름', route: '/ontology', settle: 1200,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도'); await box.press('Enter'); await wait(page, 1800); const boxes = page.getByRole('checkbox', { name: /함께 보기로 고르기/ }); await boxes.nth(0).click(); await boxes.nth(2).click(); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도'); await box.press('Enter'); await wait(page, 1800); const boxes = page.getByRole('checkbox', { name: /함께 보기로 고르기/ }); await boxes.nth(0).click(); await boxes.nth(2).click(); } },
   { id: 'O-02B', group: '온톨로지', screen: '개념 탐색', state: '여러 개념 함께 지도', route: '/ontology', settle: 3000,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도'); await box.press('Enter'); await wait(page, 1800); const boxes = page.getByRole('checkbox', { name: /함께 보기로 고르기/ }); await boxes.nth(0).click(); await boxes.nth(2).click(); await page.getByRole('button', { name: '함께 지도로 보기' }).click(); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도'); await box.press('Enter'); await wait(page, 1800); const boxes = page.getByRole('checkbox', { name: /함께 보기로 고르기/ }); await boxes.nth(0).click(); await boxes.nth(2).click(); await page.getByRole('button', { name: '함께 지도로 보기' }).click(); } },
   { id: 'O-02C', group: '온톨로지', screen: '구조 보기', state: '유형별 개념 표', route: '/ontology', settle: 2500,
     act: async (page) => { await wait(page, 1500); await page.getByRole('radio', { name: '구조' }).or(page.getByRole('button', { name: '구조', exact: true })).first().click(); } },
   { id: 'O-03', group: '온톨로지', screen: '개념 탐색', state: '검색 결과 없음', route: '/ontology', settle: 1800,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('브레이크'); await box.press('Enter'); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('브레이크'); await box.press('Enter'); } },
   { id: 'O-04', group: '온톨로지', screen: '개념 지도', state: '개념 하나 추가', route: '/ontology', settle: 2500,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); } },
   { id: 'O-05', group: '온톨로지', screen: '개념 지도', state: '한 단계 더 넓힘', route: '/ontology', settle: 2500,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 1500); await page.getByRole('button', { name: '한 단계 넓히기' }).click(); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 1500); await page.getByRole('button', { name: '한 단계 넓히기' }).click(); } },
   { id: 'O-06', group: '온톨로지', screen: '개념 지도', state: '문서의 개념 목록(버전 복원 뒤)', route: '/ontology', settle: 2000,
     act: async (page) => { await wait(page, 1500); await text(page, '배터리 관리 시스템').click(); } },
   { id: 'O-07', group: '온톨로지', screen: '개념 탐색', state: '검색 응답이 오지 않을 때', data: 'altered', route: '/ontology', rules: { 'workspace:execute': opHang('ontologySearch') }, settle: 600 },
@@ -635,13 +635,13 @@ export const scenarios = [
     act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await page.getByRole('button', { name: '더보기' }).click(); await text(page, '템플릿 보관').click(); await button(page, '보관').click(); await wait(page, 1500); } },
   { id: 'O-09', group: '온톨로지', screen: '개념 지도', state: '개념 선택 · 상세 패널', route: '/ontology', settle: 1800,
     act: async (page) => {
-      const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 2000);
+      const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 2000);
       // 개념 상자는 한 번 누름을 더블클릭과 구분하려고 늦게 처리하므로 키보드(Enter)로 상세를 엽니다.
       const node = page.locator('[aria-label="온톨로지 연결 지도"] button[aria-pressed]').filter({ has: page.locator('strong', { hasText: /^온도 센서$/ }) }).first();
       await node.focus(); await page.keyboard.press('Enter'); await wait(page, 1500);
     } },
   { id: 'O-0A', group: '온톨로지', screen: '개념 지도', state: '한 단계 넓힘', route: '/ontology', kind: 'overlay', settle: 1000,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름 검색'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 1800); /* 시안 OE-03: 보기 메뉴 대신 떠 있는 ‘중심’ 칸에서 한 단계 넓힙니다. */ await page.getByRole('button', { name: '한 단계 넓히기' }).click(); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 1800); /* 시안 OE-03: 보기 메뉴 대신 떠 있는 ‘중심’ 칸에서 한 단계 넓힙니다. */ await page.getByRole('button', { name: '한 단계 넓히기' }).click(); } },
   { id: 'O-1A', group: '온톨로지', screen: '원문 근거 정정', state: '정정 입력', settle: 2000,
     act: async (page, context) => { await context.open(map(SENSOR, '&view=reviews')); await wait(page, 2000); await page.getByText('차량 제어기 → 사용 → 경고 관리자').first().click(); await wait(page, 1500); const url = page.url().split('#')[1].replace('mode=review', 'mode=edit'); await context.open(url); await wait(page, 1500); } },
   { id: 'O-1B', group: '온톨로지', screen: '문서별 지도', state: '새 관계 저장 완료', route: map(SENSOR, '&view=relation-new'), settle: 2000,

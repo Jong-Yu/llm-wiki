@@ -70,7 +70,7 @@ try {
     await panel.getByRole('textbox').fill(text);
     const before = await count();
     const start = performance.now();
-    await panel.getByRole('button', { name: '검색', exact: true }).click();
+    await panel.getByLabel('전체 문서에서 개념이나 문서 검색').press('Enter');
     await panel
       .locator('[aria-busy] > ul')
       .getByText(text, { exact: true })

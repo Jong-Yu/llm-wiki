@@ -576,6 +576,21 @@ export function OntologyExplorer({
       onClose={focus ? closeSearch : undefined}
       documentFilter={documentFilter}
       showIntroduction={!hasExplored && model.seeds.length === 0}
+      error={
+        !focus && model.error
+          ? {
+              title:
+                model.error.code === 'catalog_changed'
+                  ? '조회 기준이 바뀌었습니다'
+                  : '개념 지도를 불러오지 못했습니다',
+              description:
+                model.error.code === 'catalog_changed'
+                  ? '연결을 새로 불러오거나 검색을 다시 해주세요.'
+                  : model.error.message,
+              onRetry: model.reload,
+            }
+          : null
+      }
       onDocument={searchDocument}
     />
   );
@@ -656,7 +671,7 @@ export function OntologyExplorer({
           </Button>
         </div>
       )}
-      {view === 'map' && model.error && (
+      {view === 'map' && focus && model.error && (
         <Alert variant="destructive" className="m-4 mb-0 w-auto">
           <AlertTitle>
             {model.error.code === 'catalog_changed'
@@ -959,7 +974,10 @@ export function OntologyExplorer({
           )}
         </div>
       ) : (
-        <div className="flex min-h-0 flex-1 overflow-y-auto">{resultPanel}</div>
+        // 시안 OE-06~09: 찾기 화면은 흰 판 위에 둡니다(지도 판과 같은 모서리).
+        <div className="flex min-h-0 flex-1 overflow-y-auto rounded-xl bg-background">
+          {resultPanel}
+        </div>
       )}
     </div>
   );

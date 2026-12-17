@@ -22,11 +22,13 @@ import {
   Search,
   X,
 } from 'lucide-react';
+import { Link } from 'react-router';
 import {
   Badge,
   Button as KitButton,
   Checkbox,
   EmptyState,
+  ErrorState,
   Input,
   LoadingRows,
   NoResults,
@@ -64,6 +66,8 @@ type OntologySearchPanelProps = {
   onDocument: (document: string | null) => void;
   onClose?: () => void;
   showIntroduction?: boolean;
+  /** 처음 화면에서 지도를 못 불러오면 찾기 칸 아래 빨간 칸으로 보입니다(시안 OE-09). */
+  error?: { title: string; description: string; onRetry: () => void } | null;
 };
 
 /** 전역 검색과 문서의 개념 목록을 시작 화면과 지도 옆에서 공유합니다. */
@@ -279,8 +283,13 @@ export function OntologySearchPanel(
                 : '개념 탐색'}
           </h2>
         )}
+        {/* 시안 OE-06~09: 찾기 칸은 w-96 하나이고 Enter로 찾습니다(따로 ‘검색’ 단추 없음). */}
         <form
-          className="flex items-center gap-2"
+          className={cn(
+            'flex items-center gap-2',
+            // 결과가 있는 검색(시안 OE-06)은 칸을 넓게, 처음 · 없음 · 실패(OE-07~09)는 w-96입니다.
+            !onClose && !(query && page?.items.length) && 'w-96 max-w-full',
+          )}
           onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
             event.preventDefault();
             onSubmit();
@@ -295,7 +304,7 @@ export function OntologySearchPanel(
               autoFocus
               className="pl-9"
               aria-label="전체 문서에서 개념이나 문서 검색"
-              placeholder="개념이나 문서 이름 검색"
+              placeholder="개념이나 문서 이름으로 찾기"
               value={input}
               maxLength={200}
               onChange={(event: ChangeEvent<HTMLInputElement>): void =>
@@ -303,9 +312,11 @@ export function OntologySearchPanel(
               }
             />
           </label>
-          <KitButton type="submit" variant="outline">
-            검색
-          </KitButton>
+          {onClose && (
+            <KitButton type="submit" variant="outline">
+              검색
+            </KitButton>
+          )}
         </form>
         {documentFilter && (
           <div className="flex items-center gap-2 text-sm">
@@ -351,12 +362,33 @@ export function OntologySearchPanel(
             )}
           </ToggleGroup>
         )}
-        {!query && !documentFilter && showIntroduction && (
-          <EmptyState
-            icon={NetworkIcon}
-            title="어떤 개념부터 살펴볼까요?"
-            description="전체 문서에서 찾아 연결을 따라가 보세요."
+        {props.error ? (
+          <ErrorState
+            title={props.error.title}
+            description={props.error.description}
+            onRetry={props.error.onRetry}
+            retryLabel="다시 불러오기"
           />
+        ) : emptyStart ? (
+          // 시안 OE-08: 작업 공간에 문서가 없으면 개념도 없으므로 문서 등록으로 안내합니다.
+          <EmptyState
+            title="아직 개념이 없습니다"
+            description="문서를 등록하면 개념과 관계가 만들어집니다."
+          >
+            <KitButton variant="outline" asChild>
+              <Link to="/register">문서 등록</Link>
+            </KitButton>
+          </EmptyState>
+        ) : (
+          !query &&
+          !documentFilter &&
+          showIntroduction && (
+            <EmptyState
+              icon={NetworkIcon}
+              title="어떤 개념부터 살펴볼까요?"
+              description="전체 문서에서 찾아 연결을 따라가 보세요."
+            />
+          )
         )}
         <div className="grid gap-4" aria-busy={searching}>
           {page && searching && (
