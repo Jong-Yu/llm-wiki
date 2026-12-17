@@ -12,6 +12,8 @@ shadcn 시안(OE·OD 포함)에 맞춰 앱 화면을 고치던 작업을 새 세
 - 마지막 전체 검사(7aca11f 시점): 형식(`tsc`) 0, `lint` 0, 빌드 0, 검토 화면 테스트(`tests/review-workspace/run.mjs`) 통과. aa86c15 뒤에는 tsc·lint·빌드와 R-07·R-02 다시 찍기만 확인했습니다.
 - 앱을 다시 빌드해 사용자 Mac에 반영했는지는 별도로 확인하지 않았습니다. 보고할 때 "커밋만"인지 "빌드해서 보이는지"를 구분해 적습니다.
 
+- **12-17 갱신:** 온톨로지 화면(OE-01~09, OD-01~10)은 같은 크기로 겹쳐 대조해 맞췄습니다(`35441af`~`449c273`, [D-185](DECISIONS.md#d-185--온톨로지-화면oeod-시안-맞춤에서-사용자가-정한-것-2026-12-17)). 아래 판정 현황의 OE·OD 칸은 12-15 기준이라 검수 페이지를 다시 올릴 때 고쳐야 합니다. 비교 그림은 `tests/screen-catalog/capture.mjs`에 `CATALOG_SIZE=1296x820`을 주어 찍고, 시안 짝은 `app/tests/design-compare/map.txt`를 봅니다.
+
 ## 2. 검수 페이지
 
 - 링크: https://claude.ai/artifact/WdJ7RnqbxPcXJS1o5xStjD (slug `efea577e-9c5a-482e-8073-7386c19dbd14`, 최신판 `1797300814-3186`, 나만 보기)
