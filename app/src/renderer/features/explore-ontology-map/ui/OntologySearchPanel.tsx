@@ -203,7 +203,11 @@ export function OntologySearchPanel(
         <button
           data-slot="map-control"
           type="button"
-          className="flex w-full items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          // 시안 OE-06: 검색 결과의 문서는 테두리 없는 한 줄(이름 · 개념 · 관계)입니다.
+          className={cn(
+            'flex w-full items-center gap-3 rounded-lg text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+            recent ? 'border p-3' : 'px-3 py-2 text-sm',
+          )}
           title={item.title}
           aria-label={recent ? undefined : `${item.title} · 개념 목록 열기`}
           onClick={(): void => onDocument(item.ref.document)}
@@ -212,13 +216,24 @@ export function OntologySearchPanel(
             className="size-4 shrink-0 text-muted-foreground"
             aria-hidden="true"
           />
-          <span className="grid min-w-0 flex-1">
-            <span className="truncate font-medium">{item.title}</span>
-            <span className="text-xs text-muted-foreground">
-              개념 {item.concept_count.toLocaleString()} · 관계{' '}
-              {item.relation_count.toLocaleString()}
+          {recent ? (
+            <span className="grid min-w-0 flex-1">
+              <span className="truncate font-medium">{item.title}</span>
+              <span className="text-xs text-muted-foreground">
+                개념 {item.concept_count.toLocaleString()} · 관계{' '}
+                {item.relation_count.toLocaleString()}
+              </span>
             </span>
-          </span>
+          ) : (
+            <span className="min-w-0 flex-1 truncate">
+              {item.title}
+              <span className="text-muted-foreground">
+                {' '}
+                · 개념 {item.concept_count.toLocaleString()} · 관계{' '}
+                {item.relation_count.toLocaleString()}
+              </span>
+            </span>
+          )}
           {item.ref.status !== 'ready' ? (
             <Badge variant="warning">{statusLabel(item.ref.status)}</Badge>
           ) : (
