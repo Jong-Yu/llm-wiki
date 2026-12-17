@@ -1,5 +1,4 @@
 import {
-  ArrowLeft,
   Box,
   Building2,
   Check,
@@ -8,7 +7,6 @@ import {
   FileText,
   FlaskConical,
   Lightbulb,
-  ListTree,
   MapPin,
   Minus,
   Network,
@@ -21,7 +19,6 @@ import {
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
-import { documentDisplayName } from '@renderer/domains/documents';
 import {
   useEffect,
   useEffectEvent,
@@ -77,10 +74,9 @@ export type OntologyGraphCanvasProps = {
   /** 검색 중심 탐색은 도구를 한 줄에 모으고 여러 시작점을 같은 지도에 유지합니다. */
   exploration?: {
     seeds: string[];
-    onSearch: () => void;
+    /** 끝 ×: 중심을 풀고 처음 찾기 화면으로 돌아갑니다(시안 OE-02 ‘중심 풀기’). */
+    onClear: () => void;
     toolbar?: ReactNode;
-    onPrevious?: () => void;
-    previousName?: string;
   };
   graph: OntologyCanvasGraph;
   focus: MapConcept;
@@ -346,30 +342,39 @@ function OntologyGraphViewport({
           : buildOntologyLayout(shownGraph, focus, depth, selectedRelations),
     [shownGraph, focus, depth, selectedRelations, exploration, overview],
   );
-  /** 카드 아래 줄의 관계·속성 수입니다. 부분 조회가 알려 준 전체 수가 있으면 그것을 씁니다. */
-  const { degree, attributeCounts } = useMemo((): {
-    degree: Map<string, number>;
-    attributeCounts: Map<string, number>;
-  } => {
+  /** 카드 아래 줄의 관계 수입니다. 부분 조회가 알려 준 전체 수가 있으면 그것을 씁니다. */
+  const degree = useMemo((): Map<string, number> => {
     const degree = new Map<string, number>();
-    const attributeCounts = new Map<string, number>();
     const seen = new Set<string>();
     for (const edge of graph.assertions) {
       if (seen.has(edge.key)) continue;
       seen.add(edge.key);
-      if (edge.collection === 'attributes') {
-        attributeCounts.set(
-          edge.subject,
-          (attributeCounts.get(edge.subject) ?? 0) + 1,
-        );
-        continue;
-      }
+      if (edge.collection === 'attributes') continue;
       degree.set(edge.subject, (degree.get(edge.subject) ?? 0) + 1);
       if (edge.object !== null && edge.object !== edge.subject)
         degree.set(edge.object, (degree.get(edge.object) ?? 0) + 1);
     }
-    return { degree, attributeCounts };
+    return degree;
   }, [graph]);
+  /** 카드 아래 ‘문서 N’(시안 OE · OD): 같은 이름의 개념이 나오는 문서 수입니다. 문서 지도는 문서 전체에서 센 값을 받고,
+   *  탐색 지도는 지금 지도에 읽어 온 개념에서 셉니다. */
+  const conceptDocuments = useMemo((): ReadonlyMap<string, number> => {
+    if (documentCounts) return documentCounts;
+    const documents = new Map<string, Set<string>>();
+    for (const concept of graph.concepts) {
+      const set = documents.get(concept.entity.label) ?? new Set<string>();
+      set.add(concept.document);
+      documents.set(concept.entity.label, set);
+    }
+    return new Map(
+      [...documents].map(
+        ([label, set]: [string, Set<string>]): [string, number] => [
+          label,
+          set.size,
+        ],
+      ),
+    );
+  }, [graph, documentCounts]);
   const zoom = view.fit
     ? Math.min(
         maxFitZoom,
@@ -754,8 +759,6 @@ function OntologyGraphViewport({
     const picked = selectedConceptKey === node.key;
     const relationTotal =
       node.concept.relationCount ?? degree.get(node.key) ?? 0;
-    const attributeTotal =
-      node.concept.attributeCount ?? attributeCounts.get(node.key) ?? 0;
     return (
       <button
         key={node.key}
@@ -795,11 +798,6 @@ function OntologyGraphViewport({
           <span className="truncate">
             {ontologyTermLabel(node.concept.entity.type)}
           </span>
-          {node.topic && exploration && (
-            <span className="ml-auto truncate font-normal text-muted-foreground">
-              {documentDisplayName(node.concept.document)}
-            </span>
-          )}
         </span>
         <strong className="flex min-h-0 flex-1 items-center truncate px-3 font-semibold">
           <span className="truncate">{node.concept.entity.label}</span>
@@ -821,17 +819,10 @@ function OntologyGraphViewport({
             <Network className="size-3" aria-hidden="true" />
             관계 {relationTotal}
           </span>
-          {documentCounts ? (
-            <span className="flex items-center gap-1">
-              <FileText className="size-3" aria-hidden="true" />
-              문서 {documentCounts.get(node.concept.entity.label) ?? 1}
-            </span>
-          ) : (
-            <span className="flex items-center gap-1">
-              <ListTree className="size-3" aria-hidden="true" />
-              속성 {attributeTotal}
-            </span>
-          )}
+          <span className="flex items-center gap-1">
+            <FileText className="size-3" aria-hidden="true" />
+            문서 {conceptDocuments.get(node.concept.entity.label) ?? 1}
+          </span>
         </span>
       </button>
     );
@@ -1061,38 +1052,18 @@ function OntologyGraphViewport({
                   : '2단계는 흐리게'}
               </span>
             )}
-            {exploration?.onPrevious && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={!exploration.previousName}
-                aria-label={
-                  exploration.previousName
-                    ? `이전 개념 ${exploration.previousName}으로 돌아가기`
-                    : '이전 개념으로 돌아가기'
-                }
-                title={
-                  exploration.previousName
-                    ? `${exploration.previousName}으로 돌아가기`
-                    : '이전 개념으로 돌아가기'
-                }
-                onClick={exploration.onPrevious}
-              >
-                <ArrowLeft />
-              </Button>
-            )}
+            {exploration?.toolbar}
             {exploration && (
               <Button
                 variant="ghost"
-                size="sm"
-                onClick={exploration.onSearch}
-                aria-label="개념 추가"
+                size="icon-sm"
+                aria-label="중심 풀기"
+                title="중심 풀기"
+                onClick={exploration.onClear}
               >
-                <Plus />
-                개념 추가
+                <X />
               </Button>
             )}
-            {exploration?.toolbar}
             {documentMap && (
               <Button
                 variant="ghost"

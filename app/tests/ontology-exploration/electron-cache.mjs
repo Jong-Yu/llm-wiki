@@ -95,7 +95,7 @@ try {
     .getByRole('button', { name: /지도에 추가$/ })
     .first()
     .click();
-  await page.getByRole('button', { name: '개념 추가', exact: true }).waitFor();
+  await page.getByRole('button', { name: '중심 풀기', exact: true }).waitFor();
   await page.screenshot({ path: resolve(output, 'map.png') });
   assert.deepEqual(errors, []);
   const result = {

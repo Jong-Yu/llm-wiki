@@ -100,7 +100,8 @@ export function OntologySelectionBar({
                     {sourceLabel}
                   </span>
                 </button>
-                {
+                {/* 하나만 볼 때는 막대 끝 ×(중심 풀기)만 둡니다(시안 OE-02). */}
+                {concepts.length > 1 && (
                   <button
                     data-slot="map-control"
                     type="button"
@@ -112,7 +113,7 @@ export function OntologySelectionBar({
                   >
                     <X className="size-3.5" aria-hidden="true" />
                   </button>
-                }
+                )}
               </li>
             );
           },

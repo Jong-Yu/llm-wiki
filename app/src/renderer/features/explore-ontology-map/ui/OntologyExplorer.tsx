@@ -68,7 +68,6 @@ type DetailState = {
   error: OntologyFailure | null;
   loading: boolean;
 };
-type ConceptMove = { previous: OntologyMapConcept; nextKey: string };
 type RemovedConcept = {
   concept: OntologyMapConcept;
   remainsConnected: boolean;
@@ -135,7 +134,6 @@ export function OntologyExplorer({
   const [focusKey, setFocusKey] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [detail, setDetail] = useState<DetailState | null>(null);
-  const [moves, setMoves] = useState<ConceptMove[]>([]);
   const [removed, setRemoved] = useState<RemovedConcept | null>(null);
   const interactionTopic = useRef<string | null>(null);
   useEffect((): void => {
@@ -156,7 +154,6 @@ export function OntologyExplorer({
     setDetail(null);
     setFocusKey(null);
     setHasExplored(false);
-    setMoves([]);
     setRemoved(null);
   }
   const memory = camera.memory;
@@ -269,7 +266,6 @@ export function OntologyExplorer({
       setFocusKey(conceptKey(concept.document, concept.entity_id));
       setSearchOpen(keepSearching);
       setSelection(null);
-      setMoves([]);
       setRemoved(null);
       interactionTopic.current = conceptKey(
         concept.document,
@@ -291,7 +287,6 @@ export function OntologyExplorer({
       setFocusKey(conceptKey(shown.document, shown.entity_id));
       setSearchOpen(false);
       setSelection(null);
-      setMoves([]);
       setRemoved(null);
       interactionTopic.current = conceptKey(shown.document, shown.entity_id);
     })();
@@ -378,28 +373,7 @@ export function OntologyExplorer({
       setFocusKey(concept.key);
       setSelection(null);
       interactionTopic.current = concept.key;
-      if (sourceKey !== concept.key)
-        setMoves((items: ConceptMove[]): ConceptMove[] =>
-          [...items, { previous, nextKey: concept.key }].slice(-30),
-        );
-      else setMoves([]);
     });
-  }
-  /** 관계를 따라 이동한 현재 갈래만 되돌리고 다른 함께 보기 개념은 유지합니다. */
-  function previousConcept(): void {
-    const last = moves.at(-1);
-    if (!last) return;
-    const request = ++focusRequest.current;
-    void model
-      .move(last.previous, last.nextKey)
-      .then((moved: boolean): void => {
-        if (!moved || request !== focusRequest.current) return;
-        const key = conceptKey(last.previous.document, last.previous.entity_id);
-        setFocusKey(key);
-        interactionTopic.current = key;
-        setSelection(null);
-        setMoves((items: ConceptMove[]): ConceptMove[] => items.slice(0, -1));
-      });
   }
   /** 띠에 보이는 개념은 추가하지 않고 현재 위치만 옮깁니다. */
   function focusConcept(key: string): void {
@@ -415,15 +389,7 @@ export function OntologyExplorer({
       interactionTopic.current = key;
       setSearchOpen(false);
       setSelection(null);
-      setMoves([]);
     });
-  }
-  function openSearch(): void {
-    searchReturn.current =
-      document.activeElement instanceof HTMLElement
-        ? document.activeElement
-        : null;
-    setSearchOpen(true);
   }
   /** 닫힌 패널의 초점을 원래 지도 조작으로 돌려 키보드 탐색을 이어갑니다. */
   function closeSearch(): void {
@@ -437,6 +403,15 @@ export function OntologyExplorer({
     requestAnimationFrame((): void =>
       detailReturn.current?.focus({ preventScroll: true }),
     );
+  }
+  /** 시안 OE-02의 끝 ×(중심 풀기): 함께 보던 개념을 모두 빼고 처음 찾기 화면으로 돌아갑니다. */
+  function clearFocus(): void {
+    focusRequest.current += 1;
+    for (const seed of model.seeds)
+      model.remove(conceptKey(seed.concept.document, seed.concept.entity_id));
+    setRemoved(null);
+    setSelection(null);
+    setSearchOpen(false);
   }
   function remove(key: string): void {
     const seed = model.seeds.find(
@@ -458,7 +433,6 @@ export function OntologyExplorer({
       ),
     });
     model.remove(key);
-    setMoves([]);
     if (
       selection &&
       (selection.kind === 'concept' || selection.kind === 'attribute'
@@ -743,9 +717,7 @@ export function OntologyExplorer({
               memory={memory}
               exploration={{
                 seeds: seedKeys,
-                onSearch: openSearch,
-                onPrevious: previousConcept,
-                previousName: moves.at(-1)?.previous.name,
+                onClear: clearFocus,
               }}
             />
           </div>

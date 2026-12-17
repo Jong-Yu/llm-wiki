@@ -108,7 +108,7 @@ try {
     .getByRole('button', { name: /지도에 추가$/ })
     .first()
     .click();
-  await page.getByRole('button', { name: '개념 추가', exact: true }).waitFor();
+  await page.getByRole('button', { name: '중심 풀기', exact: true }).waitFor();
   await page.screenshot({ path: resolve(output, 'map.png') });
   assert.equal(
     requests.filter((row) => row.operation === 'ontologyNeighbors').length,
@@ -134,7 +134,8 @@ try {
     await page.getByRole('link', { name: '온톨로지', exact: true }).click();
     await waitRequests(count + 1);
     checks.push('화면 복귀 시 TTL 안에서도 최신 검색 재조회');
-    await page.getByRole('button', { name: '개념 추가', exact: true }).click();
+    // 지도 위 ‘개념 추가’는 시안대로 없앴으므로(12-17) 중심을 풀고 처음 찾기 화면의 결과로 돌아갑니다.
+    await page.getByRole('button', { name: '중심 풀기', exact: true }).click();
     await labels('예약 서비스').first().waitFor();
     count = requests.length;
     nextFailure = {
