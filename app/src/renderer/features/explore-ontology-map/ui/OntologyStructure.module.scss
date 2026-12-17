@@ -2,7 +2,8 @@
 .typeItem {
   border: 0;
   background: transparent;
-  padding: 6px 8px;
+  // 시안 OE-05 화면: 유형 줄은 22px 간격입니다.
+  padding: 1px 8px;
   &[aria-pressed='true'] {
     background: var(--wiki-color-ui-primary-soft);
     color: var(--wiki-color-action-primary);

@@ -32,32 +32,21 @@ import {
   Input,
   LoadingRows,
   NoResults,
-  ToggleGroup,
-  ToggleGroupItem,
 } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
 import { ontologyTermLabel } from '../model/ontologyLabels';
-
-type SearchKind = 'all' | 'concept' | 'document';
-const searchKinds: readonly { value: SearchKind; label: string }[] = [
-  { value: 'all', label: '전체' },
-  { value: 'concept', label: '개념' },
-  { value: 'document', label: '문서' },
-];
 
 type OntologySearchPanelProps = {
   query: string;
   /** 검색어를 지우고 처음 목록으로 돌아갑니다. */
   onClear: () => void;
   input: string;
-  kind: SearchKind;
   page: OntologySearchPage | null;
   searching: boolean;
   busy: string[];
   seeds: ExplorationSeed[];
   onInput: (value: string) => void;
   onSubmit: () => void;
-  onKind: (kind: SearchKind) => void;
   onAdd: (concept: OntologyMapConcept) => void;
   /** 체크한 여러 개념을 한 지도에서 함께 봅니다(시안 OE-06). 없으면 체크 칸을 두지 않습니다. */
   onAddMany?: (concepts: OntologyMapConcept[]) => void;
@@ -78,14 +67,12 @@ export function OntologySearchPanel(
     query,
     onClear,
     input,
-    kind,
     page,
     searching,
     busy,
     seeds,
     onInput,
     onSubmit,
-    onKind,
     onAdd,
     onAddMany,
     onMore,
@@ -350,32 +337,6 @@ export function OntologySearchPanel(
               목록 닫기
             </KitButton>
           </div>
-        )}
-        {query && !documentFilter && (
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            size="sm"
-            className="justify-self-start"
-            aria-label="검색 대상"
-            value={kind}
-            onValueChange={(value: string): void => {
-              if (
-                value === 'all' ||
-                value === 'concept' ||
-                value === 'document'
-              )
-                onKind(value);
-            }}
-          >
-            {searchKinds.map(
-              (option: { value: SearchKind; label: string }): JSX.Element => (
-                <ToggleGroupItem key={option.value} value={option.value}>
-                  {option.label}
-                </ToggleGroupItem>
-              ),
-            )}
-          </ToggleGroup>
         )}
         {props.error ? (
           <ErrorState

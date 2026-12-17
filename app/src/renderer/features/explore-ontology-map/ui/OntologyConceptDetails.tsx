@@ -1,4 +1,4 @@
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
 import {
@@ -48,6 +48,10 @@ type OntologyConceptDetailsProps = {
   onSelectAssertion: (assertion: MapAssertion) => void;
   /** 지도의 중심이 아닌 개념일 때만 주어지며 그 개념을 지도 중심으로 옮깁니다. */
   onMove?: (concept: MapConcept) => void;
+  /** 관계 탭 끝에 두는 연결 더 보기·새로 불러오기 같은 동작입니다. */
+  relationFooter?: ReactNode;
+  /** 근거 탭 끝에 두는 문서 링크들입니다. */
+  sourceFooter?: ReactNode;
 };
 
 /** 선택 개념의 관계와 속성을 읽기 목록으로 제공하고 각 항목에서 기존 근거 상세로 연결합니다. */
@@ -60,6 +64,8 @@ export function OntologyConceptDetails({
   onScopeInvalidated,
   onSelectAssertion,
   onMove,
+  relationFooter,
+  sourceFooter,
 }: OntologyConceptDetailsProps): JSX.Element {
   const location = useLocation();
   const related = assertions.filter(
@@ -137,11 +143,13 @@ export function OntologyConceptDetails({
     ],
   ];
   return (
-    <Tabs defaultValue="summary" className="grid gap-3">
+    // 시안 OE-04: 개요 · 속성 · 관계 · 근거 네 탭이며 관계 탭을 먼저 엽니다.
+    <Tabs defaultValue="relations" className="grid">
       <TabsList>
         <TabsTrigger value="summary">개요</TabsTrigger>
         <TabsTrigger value="attributes">속성 {attributes.length}</TabsTrigger>
         <TabsTrigger value="relations">관계 {relations.length}</TabsTrigger>
+        <TabsTrigger value="sources">근거</TabsTrigger>
       </TabsList>
       <TabsContent value="summary" className="grid gap-4">
         <div className="flex flex-wrap items-center gap-2">
@@ -163,44 +171,6 @@ export function OntologyConceptDetails({
             </Button>
           )}
         </div>
-        {anchor ? (
-          <section aria-label="원문 근거 내용" className="grid gap-2">
-            <h3 className="m-0 text-xs font-medium text-muted-foreground">
-              원문 근거
-            </h3>
-            <p className="m-0 text-muted-foreground">
-              이 표시는 문서의 원문 위치를 가리킵니다.
-            </p>
-            {anchorValue !== null && typeof anchorValue === 'object' ? (
-              <details>
-                <summary className="cursor-pointer">
-                  원문 메타데이터 보기
-                </summary>
-                <OntologyValue value={anchorValue} />
-              </details>
-            ) : (
-              <blockquote className="m-0 border-l-2 border-primary pl-3 leading-6">
-                <OntologyValue value={anchorValue} />
-              </blockquote>
-            )}
-          </section>
-        ) : (
-          <OntologyGlossaryCard
-            concept={concept}
-            knowledge={knowledge}
-            scope={scope}
-            active={active}
-            onScopeInvalidated={onScopeInvalidated}
-          />
-        )}
-        {provenance && (
-          <section aria-label="출처와 귀속" className="grid gap-1">
-            <h3 className="m-0 text-xs font-medium text-muted-foreground">
-              출처와 귀속
-            </h3>
-            <OntologyValue value={provenance} />
-          </section>
-        )}
         {Object.keys(additional).length > 0 && (
           <section aria-label="추가 개념 정보" className="grid gap-1">
             <h3 className="m-0 text-xs font-medium text-muted-foreground">
@@ -307,7 +277,49 @@ export function OntologyConceptDetails({
               현재 조회 범위에 연결된 관계가 없습니다.
             </p>
           )}
+          {relationFooter}
         </section>
+      </TabsContent>
+      <TabsContent value="sources" className="grid gap-4">
+        {anchor ? (
+          <section aria-label="원문 근거 내용" className="grid gap-2">
+            <h3 className="m-0 text-xs font-medium text-muted-foreground">
+              원문 근거
+            </h3>
+            <p className="m-0 text-muted-foreground">
+              이 표시는 문서의 원문 위치를 가리킵니다.
+            </p>
+            {anchorValue !== null && typeof anchorValue === 'object' ? (
+              <details>
+                <summary className="cursor-pointer">
+                  원문 메타데이터 보기
+                </summary>
+                <OntologyValue value={anchorValue} />
+              </details>
+            ) : (
+              <blockquote className="m-0 border-l-2 border-primary pl-3 leading-6">
+                <OntologyValue value={anchorValue} />
+              </blockquote>
+            )}
+          </section>
+        ) : (
+          <OntologyGlossaryCard
+            concept={concept}
+            knowledge={knowledge}
+            scope={scope}
+            active={active}
+            onScopeInvalidated={onScopeInvalidated}
+          />
+        )}
+        {provenance && (
+          <section aria-label="출처와 귀속" className="grid gap-1">
+            <h3 className="m-0 text-xs font-medium text-muted-foreground">
+              출처와 귀속
+            </h3>
+            <OntologyValue value={provenance} />
+          </section>
+        )}
+        {sourceFooter}
       </TabsContent>
     </Tabs>
   );
@@ -315,7 +327,7 @@ export function OntologyConceptDetails({
 
 const originText: Record<MapAssertion['origin'], string> = {
   machine: 'AI 추출',
-  expert: '전문가 판단',
+  expert: '전문가 승인',
   candidate: '후보',
 };
 const originIcon: Record<MapAssertion['origin'], LucideIcon> = {

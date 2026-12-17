@@ -37,7 +37,11 @@ import type {
 } from '../model/ontologyMap.types';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
 import { OntologyConceptDetails } from './OntologyConceptDetails';
-import { OntologyGraphCanvas } from './OntologyGraphCanvas';
+import {
+  OntologyGraphCanvas,
+  typeColor,
+  typeIcon,
+} from './OntologyGraphCanvas';
 import type { OntologyGraphView } from './OntologyGraphCanvas';
 import { OntologySearchPanel } from './OntologySearchPanel';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
@@ -100,11 +104,11 @@ export function OntologyExplorer({
   const location = useLocation();
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
-  const [kind, setKind] = useState<'all' | 'concept' | 'document'>('all');
   const [documentFilter, setDocumentFilter] = useState<string | null>(null);
   const model = useOntologyExploration(
     documentFilter ? '' : query,
-    kind,
+    // 시안 OE-06: 검색은 개념과 문서를 함께 보여 주며 따로 거르는 단추가 없습니다.
+    'all',
     active && workspaceActive,
     documentFilter,
   );
@@ -549,7 +553,6 @@ export function OntologyExplorer({
     <OntologySearchPanel
       query={query}
       input={input}
-      kind={kind}
       page={model.page}
       searching={model.searching}
       busy={model.busy}
@@ -564,12 +567,10 @@ export function OntologyExplorer({
         const next = input.trim();
         if (documentFilter) {
           setDocumentFilter(null);
-          setKind('all');
           setQuery(next);
         } else if (next === query) model.refreshSearch();
         else setQuery(next);
       }}
-      onKind={setKind}
       onAdd={add}
       onAddMany={addMany}
       onMore={model.searchMore}
@@ -611,6 +612,108 @@ export function OntologyExplorer({
   );
   const selectionKicker =
     selection?.kind === 'concept' ? selection.concept.type : null;
+  const conceptRelations =
+    selection?.kind === 'concept'
+      ? loadedAssertions.filter(
+          (assertion: MapAssertion): boolean =>
+            assertion.collection !== 'attributes' &&
+            (assertion.subject === selectionKey ||
+              assertion.object === selectionKey),
+        )
+      : [];
+  /** 시안 OE-04 머리 아래 줄: 관계 · 같은 이름 개념이 나온 문서 · 판단 대기(후보) 수입니다. */
+  const conceptSummary =
+    selection?.kind === 'concept'
+      ? `관계 ${(selectedSeed?.total ?? conceptRelations.length).toLocaleString()} · 문서 ${new Set(
+          (full?.concepts ?? [])
+            .filter(
+              (concept: MapConcept): boolean =>
+                concept.entity.label === selection.concept.name,
+            )
+            .map((concept: MapConcept): string => concept.document)
+            .concat(selection.concept.document),
+        ).size.toLocaleString()} · 판단 대기 ${conceptRelations
+          .filter(
+            (assertion: MapAssertion): boolean =>
+              assertion.origin === 'candidate',
+          )
+          .length.toLocaleString()}`
+      : null;
+  const relationActions =
+    selection?.kind === 'concept' ? (
+      <div className="grid gap-2">
+        {selectedSeed ? (
+          <>
+            {selectedSeed.stale ||
+            shownDetail?.error?.code === 'catalog_changed' ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="justify-self-start"
+                onClick={(): void => {
+                  setSelection(null);
+                  model.refresh(selectedSeed);
+                }}
+              >
+                이 개념의 연결 새로 불러오기
+              </Button>
+            ) : (
+              selectedSeed.cursor && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="justify-self-start"
+                  disabled={model.busy.includes(selectionKey)}
+                  onClick={(): void => model.more(selectedSeed)}
+                >
+                  {model.busy.includes(selectionKey)
+                    ? '불러오는 중'
+                    : `연결 ${Math.min(20, selectedSeed.total - selectedSeed.edges.length)}개 더 보기`}
+                </Button>
+              )
+            )}
+            {selectedSeed.coverage && (
+              <OntologyCoverageNotice
+                coverage={selectedSeed.coverage}
+                scope="이 문서의 지도 조회"
+              />
+            )}
+          </>
+        ) : (
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              className="justify-self-start"
+              disabled={model.busy.includes(selectionKey)}
+              onClick={(): void => add(selection.concept)}
+            >
+              이 개념의 연결 불러오기
+            </Button>
+          </>
+        )}
+      </div>
+    ) : null;
+  const documentLinks = selectionDocument ? (
+    <div className="grid gap-1 border-t pt-3 [&_a]:text-primary [&_a]:hover:underline [&_a]:inline-flex [&_a]:items-center [&_a]:gap-1">
+      <Link {...evidenceLink}>
+        <Icon name="file-text" size={14} />
+        {documentDisplayName(selectionDocument)}
+      </Link>
+      <Link
+        to={`/ontology?path=${encodeURIComponent(selectionDocument)}&from=map`}
+      >
+        문서의 전체 온톨로지 보기
+      </Link>
+      {model.scope?.permissions.includes('ontology_review') && (
+        <Link
+          to={`/ontology?path=${encodeURIComponent(selectionDocument)}&document=${encodeURIComponent(selectionDocument)}&view=relation-new`}
+        >
+          관계 추가
+        </Link>
+      )}
+    </div>
+  ) : null;
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <HeaderActions>
@@ -737,33 +840,52 @@ export function OntologyExplorer({
             />
           </div>
           {selection && (
+            // 시안 OE-04: w-96 판, 머리는 유형 · 이름 · '관계 N · 문서 N · 판단 대기 N' 세 줄입니다.
             <aside
-              className="flex w-[360px] shrink-0 flex-col border-l bg-card"
+              className="flex w-96 shrink-0 flex-col border-l bg-background"
               aria-label={selectionTitle}
             >
-              <header className="flex items-start gap-2 border-b p-4">
-                <div className="grid min-w-0 flex-1 gap-1">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {selectionKicker
-                      ? ontologyTermLabel(selectionKicker)
-                      : selectionTitle}
+              <header className="grid gap-1 border-b p-4">
+                {selectionKicker ? (
+                  <span
+                    className="flex items-center gap-2 text-xs font-medium"
+                    style={{ color: typeColor(selectionKicker) }}
+                  >
+                    {((): JSX.Element => {
+                      const KickerIcon = typeIcon(selectionKicker);
+                      return (
+                        <KickerIcon className="size-3.5" aria-hidden="true" />
+                      );
+                    })()}
+                    {ontologyTermLabel(selectionKicker)}
                   </span>
-                  <h2 className="m-0 truncate text-lg font-semibold">
+                ) : (
+                  <span className="text-xs font-medium text-muted-foreground">
+                    {selectionTitle}
+                  </span>
+                )}
+                <div className="flex items-center gap-2">
+                  <h2 className="m-0 min-w-0 flex-1 truncate text-lg font-semibold">
                     {selection.kind === 'concept'
                       ? selection.concept.name
                       : selection.kind === 'attribute'
                         ? selection.owner.name
                         : selectionTitle}
                   </h2>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="상세 닫기"
+                    onClick={closeDetail}
+                  >
+                    <X />
+                  </Button>
                 </div>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="상세 닫기"
-                  onClick={closeDetail}
-                >
-                  <X />
-                </Button>
+                {conceptSummary && (
+                  <p className="m-0 text-xs text-muted-foreground">
+                    {conceptSummary}
+                  </p>
+                )}
               </header>
               <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4 text-sm">
                 {selection.kind === 'attribute' && (
@@ -781,69 +903,7 @@ export function OntologyExplorer({
                     개념 정보로 돌아가기
                   </Button>
                 )}
-                {selection.kind === 'concept' && (
-                  <div className="grid gap-2 rounded-lg border p-3">
-                    <strong className="text-xs font-medium text-muted-foreground">
-                      지도 연결
-                    </strong>
-                    {selectedSeed ? (
-                      <>
-                        <span>
-                          조회 가능한 관계 {selectedSeed.edges.length} /{' '}
-                          {selectedSeed.total}개 · 속성{' '}
-                          {selectedSeed.concept.attribute_count}개
-                        </span>
-                        {selectedSeed.stale ||
-                        shownDetail?.error?.code === 'catalog_changed' ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="justify-self-start"
-                            onClick={(): void => {
-                              setSelection(null);
-                              model.refresh(selectedSeed);
-                            }}
-                          >
-                            이 개념의 연결 새로 불러오기
-                          </Button>
-                        ) : (
-                          selectedSeed.cursor && (
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              className="justify-self-start"
-                              disabled={model.busy.includes(selectionKey)}
-                              onClick={(): void => model.more(selectedSeed)}
-                            >
-                              {model.busy.includes(selectionKey)
-                                ? '불러오는 중'
-                                : `연결 ${Math.min(20, selectedSeed.total - selectedSeed.edges.length)}개 더 보기`}
-                            </Button>
-                          )
-                        )}
-                        {selectedSeed.coverage && (
-                          <OntologyCoverageNotice
-                            coverage={selectedSeed.coverage}
-                            scope="이 문서의 지도 조회"
-                          />
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <span>이웃으로 표시한 개념입니다.</span>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="justify-self-start"
-                          disabled={model.busy.includes(selectionKey)}
-                          onClick={(): void => add(selection.concept)}
-                        >
-                          이 개념의 연결 불러오기
-                        </Button>
-                      </>
-                    )}
-                  </div>
-                )}
+                {!fullConcept && relationActions}
                 {shownDetail?.loading && (
                   <div
                     role="status"
@@ -895,6 +955,8 @@ export function OntologyExplorer({
                         ? undefined
                         : move
                     }
+                    relationFooter={relationActions}
+                    sourceFooter={documentLinks}
                   />
                 )}
                 {fullAssertion && (
@@ -949,26 +1011,7 @@ export function OntologyExplorer({
                       확인해 주세요.
                     </p>
                   )}
-                {selectionDocument && (
-                  <div className="grid gap-1 border-t pt-3 [&_a]:text-primary [&_a]:hover:underline [&_a]:inline-flex [&_a]:items-center [&_a]:gap-1">
-                    <Link {...evidenceLink}>
-                      <Icon name="file-text" size={14} />
-                      {documentDisplayName(selectionDocument)}
-                    </Link>
-                    <Link
-                      to={`/ontology?path=${encodeURIComponent(selectionDocument)}&from=map`}
-                    >
-                      문서의 전체 온톨로지 보기
-                    </Link>
-                    {model.scope?.permissions.includes('ontology_review') && (
-                      <Link
-                        to={`/ontology?path=${encodeURIComponent(selectionDocument)}&document=${encodeURIComponent(selectionDocument)}&view=relation-new`}
-                      >
-                        관계 추가
-                      </Link>
-                    )}
-                  </div>
-                )}
+                {!fullConcept && documentLinks}
               </div>
             </aside>
           )}

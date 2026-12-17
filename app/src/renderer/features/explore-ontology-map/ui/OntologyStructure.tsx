@@ -5,10 +5,13 @@ import { conceptTypeSchema } from '@contracts/ontologyExploration.contract';
 import type {
   ConceptType,
   OntologyMapConcept,
+  OntologyMapPreview,
   OntologySearchItem,
   OntologySearchPage,
   OntologyTypesPage,
 } from '@contracts/ontologyExploration.contract';
+import { ArrowRight, Check, Sparkles } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { cn } from '@renderer/shared/lib/cn';
 import {
@@ -32,6 +35,7 @@ import { ontologyTypes } from '../model/ontologyLabels';
 import type { OntologyScope } from '../model/ontologyMap.types';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
 import { typeColor, typeIcon } from './OntologyGraphCanvas';
+import { explorationLabel } from '../model/useOntologyExploration';
 import styles from './OntologyStructure.module.scss';
 
 type OntologyStructureProps = {
@@ -67,6 +71,7 @@ export function OntologyStructure({
   onOpen,
 }: OntologyStructureProps): JSX.Element {
   const [selected, setSelected] = useState<ConceptType | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const types = useQuery(ontologyTypesOptions(scope));
   const concepts = useInfiniteQuery({
     ...ontologySearchOptions(scope, {
@@ -84,17 +89,26 @@ export function OntologyStructure({
       ),
   );
   const total = concepts.data?.pages[0]?.total ?? 0;
+  const rowKey = (row: ConceptRow): string =>
+    `${row.concept.document}:${row.concept.entity_id}`;
+  // 시안 OE-05: 고른 줄이 없으면 첫 줄의 상세를 오른쪽에 보입니다.
+  const current =
+    rows.find((row: ConceptRow): boolean => rowKey(row) === picked) ?? rows[0];
+  const pendingTotal = rows.reduce(
+    (sum: number, row: ConceptRow): number => sum + (row.pending_count ?? 0),
+    0,
+  );
   const coverage = types.data?.coverage;
   return (
     // 시안 OE-05: 왼쪽 유형 목록과 오른쪽 표를 세로 선으로 나눈 한 판입니다.
-    <div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)] divide-x overflow-hidden rounded-lg border bg-card">
+    <div className="grid min-h-0 flex-1 grid-cols-[220px_minmax(0,1fr)_300px] divide-x overflow-hidden rounded-lg border bg-card">
       <nav
         aria-label="개념 유형"
         className="flex min-h-0 flex-col gap-0.5 overflow-auto p-3"
       >
         <p className="mb-1 px-2 text-xs text-muted-foreground">
           {types.data
-            ? `유형 · 개념 ${types.data.total} · 문서 ${types.data.documents}`
+            ? `유형 · 개념 ${types.data.total}`
             : '유형별 개수를 세는 중'}
         </p>
         {[
@@ -124,6 +138,7 @@ export function OntologyStructure({
               return (
                 <button
                   key={item.value ?? 'all'}
+                  data-slot="map-control"
                   type="button"
                   aria-pressed={selected === item.value}
                   disabled={item.value !== null && item.count === 0}
@@ -179,36 +194,40 @@ export function OntologyStructure({
           <NoResults />
         ) : (
           <>
-            <p className="flex items-baseline gap-2 text-sm">
-              <span className="font-semibold">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="m-0 whitespace-nowrap text-md font-semibold">
                 {selected ? typeLabel(selected) : '전체'}
+              </h2>
+              <span className="whitespace-nowrap text-sm text-muted-foreground">
+                개념 {total}
+                {rows.length < total ? ` 중 ${rows.length}` : ''} · 판단 대기{' '}
+                {pendingTotal}
               </span>
-              <span className="text-xs text-muted-foreground">
-                개념 {total}개 중 {rows.length}개 · 같은 이름이라도 문서마다
-                따로 셉니다
-              </span>
-            </p>
-            <Table className="text-sm">
+            </div>
+            {/* 시안 OE-05: 표는 가로 여백 없이 줄 높이 24px, 머리는 작은 글씨입니다. */}
+            <Table className="text-sm [&_td]:px-0 [&_td]:py-0.5 [&_td]:pr-3 [&_th]:h-auto [&_th]:px-0 [&_th]:py-1 [&_th]:pr-3 [&_th]:text-xs">
               <TableHeader>
                 <TableRow>
                   <TableHead>개념</TableHead>
                   <TableHead>유형</TableHead>
+                  <TableHead>관계</TableHead>
+                  <TableHead>판단 대기</TableHead>
                   <TableHead>문서</TableHead>
-                  <TableHead className="text-right">관계</TableHead>
-                  <TableHead className="text-right">판단 대기</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {rows.map((row: ConceptRow): JSX.Element => (
                   <TableRow
-                    key={`${row.concept.document}:${row.concept.entity_id}`}
-                    className="[&>td]:py-1.5"
+                    key={rowKey(row)}
+                    className={cn(row === current && 'bg-primary-soft/40')}
                   >
                     <TableCell>
                       <button
+                        data-slot="map-control"
                         type="button"
                         className={styles.conceptName}
-                        onClick={(): void => onOpen(row.concept)}
+                        aria-pressed={row === current}
+                        onClick={(): void => setPicked(rowKey(row))}
                       >
                         {row.concept.name}
                       </button>
@@ -227,13 +246,10 @@ export function OntologyStructure({
                         {typeLabel(row.concept.type)}
                       </span>
                     </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {documentDisplayName(row.concept.document)}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">
+                    <TableCell className="tabular-nums">
                       {row.relation_count}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
+                    <TableCell className="tabular-nums">
                       {row.pending_count === undefined ? (
                         <span className="text-muted-foreground">—</span>
                       ) : (row.pending_count ?? 1) > 0 ? (
@@ -244,8 +260,11 @@ export function OntologyStructure({
                             : row.pending_count}
                         </Badge>
                       ) : (
-                        <span className="text-muted-foreground">0</span>
+                        <span className="text-muted-foreground">—</span>
                       )}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground">
+                      {documentDisplayName(row.concept.document)}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -267,6 +286,92 @@ export function OntologyStructure({
           </>
         )}
       </section>
+      {/* 시안 OE-05 오른쪽 상세: 유형 · 이름 · 정보 · 관계 미리보기. 하위 유형 · 다른 이름 · 정의 · 의견은 자료가 없어 로드맵에 둡니다. */}
+      <aside
+        aria-label="개념 상세"
+        className="flex min-h-0 flex-col gap-4 overflow-auto p-4 text-sm"
+      >
+        {current && (
+          <>
+            <div className="grid gap-1">
+              <span
+                className="flex items-center gap-2 text-xs font-medium"
+                style={{ color: typeColor(current.concept.type) }}
+              >
+                {((): JSX.Element => {
+                  const Kicker = typeIcon(current.concept.type);
+                  return <Kicker aria-hidden="true" className="size-3.5" />;
+                })()}
+                {typeLabel(current.concept.type)}
+              </span>
+              <h2 className="m-0 text-lg font-semibold">
+                {current.concept.name}
+              </h2>
+            </div>
+            <dl className="m-0 grid grid-cols-[88px_1fr] gap-y-2">
+              <dt className="text-muted-foreground">유형</dt>
+              <dd className="m-0">{typeLabel(current.concept.type)}</dd>
+              <dt className="text-muted-foreground">문서</dt>
+              <dd className="m-0 break-words">
+                {documentDisplayName(current.concept.document)}
+              </dd>
+              <dt className="text-muted-foreground">속성</dt>
+              <dd className="m-0">{current.concept.attribute_count}</dd>
+            </dl>
+            <div className="grid gap-1">
+              <span className="text-xs font-medium text-muted-foreground">
+                관계 {current.relation_count}
+              </span>
+              {current.previews.map(
+                (preview: OntologyMapPreview, index: number): JSX.Element => {
+                  const OriginIcon = originIcons[preview.origin];
+                  return (
+                    <div
+                      key={`${preview.label}:${preview.other_name}:${index}`}
+                      className="flex items-center gap-2 rounded-md border px-2 py-0.5"
+                    >
+                      <span className="truncate">{preview.other_name}</span>
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="size-3.5 shrink-0 text-muted-foreground"
+                      />
+                      <span className="truncate">
+                        {explorationLabel(preview)}
+                      </span>
+                      <OriginIcon
+                        aria-label={originLabels[preview.origin]}
+                        className="ml-auto size-3.5 shrink-0 text-muted-foreground"
+                      />
+                    </div>
+                  );
+                },
+              )}
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={(): void => onOpen(current.concept)}
+            >
+              지도에서 보기
+            </Button>
+          </>
+        )}
+      </aside>
     </div>
   );
 }
+
+/** 미리보기는 후보 여부를 주지 않으므로 AI 추출과 사람이 정한 관계(전문가 승인)만 나눕니다. */
+const originIcons: Record<OntologyMapPreview['origin'], LucideIcon> = {
+  machine: Sparkles,
+  reviewed: Check,
+  policy: Check,
+  independent: Check,
+};
+const originLabels: Record<OntologyMapPreview['origin'], string> = {
+  machine: 'AI 추출',
+  reviewed: '전문가 승인',
+  policy: '전문가 승인',
+  independent: '전문가 승인',
+};

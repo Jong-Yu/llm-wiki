@@ -62,7 +62,8 @@ export function TabsContent({
   return (
     <TabsPrimitive.Content
       data-slot="tabs-content"
-      className={cn('focus-ring mt-6', className)}
+      // 화면 쪽 grid·flex 클래스가 HTML hidden을 이기지 않도록 닫힌 탭은 숨깁니다.
+      className={cn('focus-ring mt-6 data-[state=inactive]:hidden', className)}
       {...props}
     />
   );
