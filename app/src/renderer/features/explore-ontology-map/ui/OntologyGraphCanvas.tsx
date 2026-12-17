@@ -993,10 +993,8 @@ function OntologyGraphViewport({
             aria-label="지도 중심"
             role="group"
           >
-            <span className="flex min-w-0 items-center gap-1">
-              <span className="shrink-0">중심</span>
-              {heading}
-            </span>
+            {/* 사용자 결정(12-17): ‘중심’ 글자 없이 이름만 둡니다(묶음 이름 ‘지도 중심’은 읽기 도구용으로 남김). */}
+            <span className="flex min-w-0 items-center">{heading}</span>
             {/* 사용자 요청(12-17): 높이를 옆의 진입 · 진출 · 모두 전환(p-0.5 · 단추 24px)과 같게 둡니다. */}
             <span
               className="flex items-center rounded-md border p-0.5"
