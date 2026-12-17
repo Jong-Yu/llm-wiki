@@ -5,14 +5,11 @@ import {
   Check,
   CircleHelp,
   Cpu,
-  Eye,
-  EyeOff,
   FileText,
   FlaskConical,
   Lightbulb,
   ListTree,
   MapPin,
-  Maximize,
   Minus,
   Network,
   Plus,
@@ -34,7 +31,6 @@ import {
   useState,
 } from 'react';
 import type {
-  ChangeEvent,
   CSSProperties,
   FocusEvent,
   JSX,
@@ -64,7 +60,6 @@ import type {
   MapRectangle,
   OntologyDepth,
   OntologyLayout,
-  RelationCount,
 } from '../model/buildOntologyLayout';
 import {
   Button,
@@ -200,6 +195,9 @@ function rectangleStyle(rectangle: MapRectangle): CSSProperties {
 }
 
 /** 선택 개념 변경은 표시 수명만 새로 시작하며 원본 그래프의 범위를 바꾸지 않습니다. */
+const noFilters: string[] = [];
+const noOrigins: Origin[] = [];
+
 export function OntologyGraphCanvas(
   props: OntologyGraphCanvasProps,
 ): JSX.Element {
@@ -244,9 +242,8 @@ function OntologyGraphViewport({
       : focus.key;
   const remembered = memory.get(memoryKey);
   const [depth, setDepth] = useState<OntologyDepth>(remembered?.depth ?? 1);
-  const [relations, setRelations] = useState<string[]>(
-    remembered?.relations ?? [],
-  );
+  // 보기 상자(관계 · 유형 · 출처 숨김)는 시안대로 없앴습니다(12-17). 예전에 숨긴 값이 남아 보이지 않게 늘 모두 보입니다.
+  const relations = noFilters;
   const [view, setView] = useState<ViewPosition>(
     remembered?.view ?? {
       x: 0,
@@ -259,12 +256,8 @@ function OntologyGraphViewport({
   const [direction, setDirection] = useState<Direction>(
     remembered?.direction ?? 'all',
   );
-  const [hiddenOrigins, setHiddenOrigins] = useState<Origin[]>(
-    remembered?.hiddenOrigins ?? [],
-  );
-  const [hiddenTypes, setHiddenTypes] = useState<string[]>(
-    remembered?.hiddenTypes ?? [],
-  );
+  const hiddenOrigins = noOrigins;
+  const hiddenTypes = noFilters;
   useEffect((): void => {
     memory.set(memoryKey, {
       view,
@@ -400,15 +393,6 @@ function OntologyGraphViewport({
       ).size > 1,
     [graph],
   );
-  const typeCounts = useMemo((): Map<string, number> => {
-    const counts = new Map<string, number>();
-    for (const concept of graph.concepts)
-      counts.set(
-        concept.entity.type,
-        (counts.get(concept.entity.type) ?? 0) + 1,
-      );
-    return counts;
-  }, [graph]);
   const anchor = exploration
     ? (layout.nodes.find(
         (node: LayoutNode): boolean => node.key === exploration.seeds[0],
@@ -466,17 +450,6 @@ function OntologyGraphViewport({
       setView({ x: 0, y: 0, zoom: 1, fit: true, fitAll: true });
     previousTopicCount.current = topicCount;
   }, [topicCount]);
-  const presentTypes = [...typeCounts.keys()].sort(
-    (a: string, b: string): number => {
-      const order = (type: string): number => {
-        const index = ontologyTypes.findIndex(
-          (item: { value: string }): boolean => item.value === type,
-        );
-        return index < 0 ? ontologyTypes.length : index;
-      };
-      return order(a) - order(b) || a.localeCompare(b);
-    },
-  );
   // 지도에 이미 가져온 개념 중 지금 범위·조건 때문에 보이지 않는 개수입니다.
   const hiddenCount = Math.max(0, graph.concepts.length - layout.nodes.length);
   // 강조 기준은 마우스를 올린 개념, 없으면 상세에 열어 둔 개념입니다.
@@ -554,41 +527,9 @@ function OntologyGraphViewport({
     setDepth(next);
     resetView();
   }
-  function toggleRelation(label: string): void {
-    onClearSelection();
-    setRelations((current: string[]): string[] =>
-      current.includes(label)
-        ? current.filter((item: string): boolean => item !== label)
-        : [...current, label],
-    );
-    resetView();
-  }
   function changeDirection(next: Direction): void {
     onClearSelection();
     setDirection(next);
-    resetView();
-  }
-  function toggleOrigin(origin: Origin): void {
-    onClearSelection();
-    setHiddenOrigins((current: Origin[]): Origin[] =>
-      current.includes(origin)
-        ? current.filter((item: Origin): boolean => item !== origin)
-        : [...current, origin],
-    );
-    resetView();
-  }
-  function toggleType(type: string): void {
-    onClearSelection();
-    setHiddenTypes((current: string[]): string[] =>
-      current.includes(type)
-        ? current.filter((item: string): boolean => item !== type)
-        : [...current, type],
-    );
-    resetView();
-  }
-  function clearRelations(): void {
-    onClearSelection();
-    setRelations([]);
     resetView();
   }
 
@@ -1065,14 +1006,16 @@ function OntologyGraphViewport({
               <span className="shrink-0">중심</span>
               {heading}
             </span>
+            {/* 사용자 요청(12-17): 높이를 옆의 진입 · 진출 · 모두 전환(p-0.5 · 단추 24px)과 같게 둡니다. */}
             <span
-              className="flex items-center rounded-md border"
+              className="flex items-center rounded-md border p-0.5"
               role="group"
               aria-label="보이는 범위"
             >
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="size-6 rounded-sm"
                 aria-label="한 단계 줄이기"
                 disabled={depth <= 1}
                 onClick={(): void => changeDepth(1)}
@@ -1088,6 +1031,7 @@ function OntologyGraphViewport({
               <Button
                 variant="ghost"
                 size="icon-sm"
+                className="size-6 rounded-sm"
                 aria-label="한 단계 넓히기"
                 disabled={depth >= 2}
                 onClick={(): void => changeDepth(2)}
@@ -1106,8 +1050,8 @@ function OntologyGraphViewport({
                   changeDirection(value);
               }}
             >
-              <ToggleGroupItem value="in">들어오는</ToggleGroupItem>
-              <ToggleGroupItem value="out">나가는</ToggleGroupItem>
+              <ToggleGroupItem value="in">진입</ToggleGroupItem>
+              <ToggleGroupItem value="out">진출</ToggleGroupItem>
               <ToggleGroupItem value="all">모두</ToggleGroupItem>
             </ToggleGroup>
             {hiddenCount > 0 && (
@@ -1163,166 +1107,11 @@ function OntologyGraphViewport({
           </div>
         </div>
 
-        {/* 왼쪽 아래: 보기 · 누르면 숨김 (시안 OE-01). 문서 지도에는 없습니다(시안 OD-01). */}
+        {/* 배율은 ‘− 110% +’ 하나입니다. 시안에서 보기 상자 · 끌기 배율은 개념을 고르기 전 기본 지도(OE-01)에만 있고,
+            앱 지도는 늘 중심 개념이 있어 OE-02 · OD-01처럼 둡니다(12-17 사용자 지적). */}
         <div
-          style={documentMap ? { display: 'none' } : undefined}
-          className="absolute bottom-4 left-4 grid max-w-[min(420px,calc(100%-2rem))] gap-2 rounded-lg border bg-popover p-3 text-xs shadow-md"
-        >
-          <span className="font-medium">
-            보기 · 누르면 숨김
-            {appliedHidden > 0 && (
-              <span className="font-normal text-muted-foreground">
-                {' '}
-                · {appliedHidden}개 숨김
-              </span>
-            )}
-          </span>
-          {presentTypes.length > 1 && (
-            <div
-              className="flex flex-wrap gap-1"
-              role="group"
-              aria-label="유형으로 걸러 보기"
-            >
-              {presentTypes.map((type: string): JSX.Element => {
-                const TypeIcon = typeIcon(type);
-                const off = hiddenTypes.includes(type);
-                return (
-                  <button
-                    data-slot="map-control"
-                    key={type}
-                    type="button"
-                    aria-pressed={!off}
-                    className={cn(
-                      'flex items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-accent',
-                      off && 'text-muted-foreground line-through',
-                    )}
-                    onClick={(): void => toggleType(type)}
-                  >
-                    <TypeIcon
-                      className="size-3"
-                      style={off ? undefined : { color: typeColor(type) }}
-                      aria-hidden="true"
-                    />
-                    {ontologyTermLabel(type)}
-                    <span className="text-muted-foreground">
-                      {typeCounts.get(type) ?? 0}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          <div
-            className="flex flex-wrap gap-1"
-            role="group"
-            aria-label="선 종류로 걸러 보기"
-          >
-            {origins.map((origin: Origin): JSX.Element => {
-              const off = hiddenOrigins.includes(origin);
-              return (
-                <button
-                  data-slot="map-control"
-                  key={origin}
-                  type="button"
-                  aria-pressed={!off}
-                  className={cn(
-                    'flex items-center gap-1 rounded-full border px-2 py-0.5',
-                    off
-                      ? 'text-muted-foreground line-through'
-                      : originChip[origin],
-                  )}
-                  onClick={(): void => toggleOrigin(origin)}
-                >
-                  {off ? (
-                    <EyeOff className="size-3" aria-hidden="true" />
-                  ) : (
-                    <Eye className="size-3" aria-hidden="true" />
-                  )}
-                  {originLabels[origin]}
-                </button>
-              );
-            })}
-          </div>
-          {layout.relationCounts.length > 1 && (
-            <div
-              className="flex flex-wrap items-center gap-1"
-              role="group"
-              aria-label="관계 이름으로 걸러 보기"
-            >
-              <span className="mr-1 text-muted-foreground">관계 종류</span>
-              {layout.relationCounts.map((item: RelationCount): JSX.Element => (
-                <button
-                  data-slot="map-control"
-                  key={item.label}
-                  type="button"
-                  aria-pressed={relations.includes(item.label)}
-                  className={cn(
-                    'flex items-center gap-1 rounded-full border px-2 py-0.5 hover:bg-accent',
-                    relations.includes(item.label) &&
-                      'border-primary/50 bg-primary-soft text-primary',
-                  )}
-                  onClick={(): void => toggleRelation(item.label)}
-                >
-                  {item.label}
-                  <small className="text-muted-foreground">{item.count}</small>
-                </button>
-              ))}
-              {relations.length > 0 && (
-                <button
-                  data-slot="map-control"
-                  type="button"
-                  className="px-1 text-primary hover:underline"
-                  onClick={clearRelations}
-                >
-                  선택 풀기
-                </button>
-              )}
-            </div>
-          )}
-          {layout.unresolvedCount > 0 && appliedHidden === 0 && (
-            <span className="text-muted-foreground">
-              끝점 미확인 {layout.unresolvedCount}개
-            </span>
-          )}
-        </div>
-
-        {/* 문서 지도 배율: ‘− 110% +’ (시안 OD-01) */}
-        {documentMap && (
-          <div
-            className="absolute bottom-4 flex items-center gap-1 rounded-lg border bg-background p-1 shadow-sm"
-            style={{ right: 16 + coveredRight }}
-          >
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="그래프 축소"
-              onClick={(): void => changeZoom(zoom - 0.1)}
-            >
-              <Minus />
-            </Button>
-            <span
-              className="w-12 text-center text-sm tabular-nums"
-              aria-label={`그래프 배율 ${Math.round(zoom * 100)}%`}
-            >
-              {Math.round(zoom * 100)}%
-            </span>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label="그래프 확대"
-              onClick={(): void => changeZoom(zoom + 0.1)}
-            >
-              <Plus />
-            </Button>
-          </div>
-        )}
-        {/* 오른쪽 아래: 배율 (시안 OE-01) */}
-        <div
-          className="absolute bottom-4 flex items-center gap-2 rounded-lg border bg-popover p-1.5 shadow-md"
-          style={{
-            right: 16 + coveredRight,
-            display: documentMap ? 'none' : undefined,
-          }}
+          className="absolute bottom-4 flex items-center gap-1 rounded-lg border bg-background p-1 shadow-sm"
+          style={{ right: 16 + coveredRight }}
         >
           <Button
             variant="ghost"
@@ -1332,18 +1121,12 @@ function OntologyGraphViewport({
           >
             <Minus />
           </Button>
-          <input
-            type="range"
-            min={10}
-            max={maxZoom * 100}
-            step={5}
-            value={Math.round(zoom * 100)}
-            aria-label="그래프 배율"
-            className="h-1.5 w-24 cursor-pointer accent-primary"
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              changeZoom(Number(event.target.value) / 100)
-            }
-          />
+          <span
+            className="w-12 text-center text-sm tabular-nums"
+            aria-label={`그래프 배율 ${Math.round(zoom * 100)}%`}
+          >
+            {Math.round(zoom * 100)}%
+          </span>
           <Button
             variant="ghost"
             size="icon-sm"
@@ -1351,27 +1134,6 @@ function OntologyGraphViewport({
             onClick={(): void => changeZoom(zoom + 0.1)}
           >
             <Plus />
-          </Button>
-          <button
-            data-slot="map-control"
-            type="button"
-            className="w-11 rounded-sm text-right text-xs tabular-nums hover:text-primary"
-            aria-label={`그래프 배율 ${Math.round(zoom * 100)}%, 누르면 100%`}
-            title="누르면 100%"
-            onClick={(): void => changeZoom(1)}
-          >
-            {Math.round(zoom * 100)}%
-          </button>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="화면에 맞춤"
-            title="화면에 맞춤"
-            onClick={(): void =>
-              setView({ x: 0, y: 0, zoom: 1, fit: true, fitAll: true })
-            }
-          >
-            <Maximize />
           </Button>
         </div>
 

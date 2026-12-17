@@ -19,7 +19,7 @@ import {
 } from '../model/ontologyCorrection.schema';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { XIcon } from 'lucide-react';
-import { Badge, Input, Textarea } from '@renderer/shared/ui/kit';
+import { Badge, Input } from '@renderer/shared/ui/kit';
 import type { OntologyCorrectionValues } from '../model/ontologyCorrection.schema';
 import type {
   CorrectionBasis,
@@ -127,7 +127,8 @@ export function OntologyCorrectionPage({
     const result = await saveOntologyCorrection(
       basis,
       replacement,
-      values.reason,
+      // 예전에 보관한 초안은 이유가 비어 있을 수 있어 정해진 이유로 채웁니다.
+      values.reason.trim() || '근거 정정',
     );
     saving.current = false;
     if (!mounted.current) return;
@@ -295,22 +296,6 @@ export function OntologyCorrectionPage({
             {form.formState.errors.condition && (
               <p role="alert" id={`${errorId}-condition`}>
                 {form.formState.errors.condition.message}
-              </p>
-            )}
-            <label className="grid gap-2 text-sm font-medium">
-              수정 이유
-              <Textarea
-                {...form.register('reason')}
-                rows={2}
-                aria-invalid={!!form.formState.errors.reason}
-                aria-describedby={
-                  form.formState.errors.reason ? `${errorId}-reason` : undefined
-                }
-              />
-            </label>
-            {form.formState.errors.reason && (
-              <p role="alert" id={`${errorId}-reason`}>
-                {form.formState.errors.reason.message}
               </p>
             )}
             <details className="grid gap-3">

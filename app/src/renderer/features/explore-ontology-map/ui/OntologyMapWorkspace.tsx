@@ -849,20 +849,6 @@ export function OntologyMapWorkspace({
       </KitButton>
     </HeaderActions>
   );
-  const indexToggle = (
-    <button
-      data-slot="map-control"
-      type="button"
-      className="flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
-      aria-expanded={indexOpen}
-      disabled={!focus}
-      aria-label={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
-      title={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
-      onClick={(): void => setIndexOpen(!indexOpen)}
-    >
-      <Icon name="panel-left" />
-    </button>
-  );
   const workspaceHeader = (
     <div className={styles.header}>
       <div>
@@ -1447,7 +1433,6 @@ export function OntologyMapWorkspace({
                     notices={workspaceNotices}
                     heading={
                       <div className="flex min-w-0 items-center gap-1">
-                        {indexToggle}
                         <button
                           data-slot="map-control"
                           type="button"

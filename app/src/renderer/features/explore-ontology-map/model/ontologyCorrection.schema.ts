@@ -16,11 +16,8 @@ export const ontologyCorrectionSchema = z.object({
     .max(4096),
   value: z.string().max(4096),
   condition: z.string().max(4096),
-  reason: z
-    .string()
-    .trim()
-    .min(1, '수정 이유를 입력해 주세요.')
-    .max(1000, '수정 이유는 1000자 이내로 입력해 주세요.'),
+  // 화면에 칸이 없으므로 비어도 막지 않고 저장할 때 ‘근거 정정’으로 채웁니다.
+  reason: z.string().trim().max(1000),
 });
 export type OntologyCorrectionValues = z.infer<typeof ontologyCorrectionSchema>;
 
@@ -45,7 +42,8 @@ export function correctionDefaults(
     label: basis.assertion.label,
     value: displayValue(value.value),
     condition: typeof condition === 'string' ? condition : '',
-    reason: '',
+    // 수정 이유 칸은 두지 않고 정해진 이유로 저장합니다(12-17 사용자 결정, 시안 OD-03).
+    reason: '근거 정정',
   };
 }
 

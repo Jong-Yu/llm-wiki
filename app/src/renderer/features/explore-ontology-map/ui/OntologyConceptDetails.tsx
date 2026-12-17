@@ -116,14 +116,14 @@ export function OntologyConceptDetails({
   }
   const groups: [string, MapAssertion[]][] = [
     [
-      '들어오는 관계',
+      '진입 관계',
       relations.filter(
         (assertion: MapAssertion): boolean =>
           assertion.origin !== 'candidate' && assertion.subject !== concept.key,
       ),
     ],
     [
-      '나가는 관계',
+      '진출 관계',
       relations.filter(
         (assertion: MapAssertion): boolean =>
           assertion.origin !== 'candidate' && assertion.subject === concept.key,

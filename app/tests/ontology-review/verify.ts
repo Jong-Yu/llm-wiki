@@ -343,7 +343,8 @@ async function verify(): Promise<void> {
     zoom: true,
   });
   await capture('ontology-correction-light');
-  await field('textarea[name=reason]', '원문을 확인하며 작성 중인 정정 초안');
+  // 수정 이유 칸은 없앴으므로(12-17 사용자 결정, ‘근거 정정’ 자동) 접힌 관계 이름 칸으로 초안 보관을 확인합니다.
+  await field('input[name=label]', '정정 초안 관계');
   window.setContentSize(480, 740);
   await assertComparisonLayout(true);
   await auditAccessibility(window, 'redesign-ontology-correction-narrow', {
@@ -358,7 +359,7 @@ async function verify(): Promise<void> {
   await click('초안 보관하고 닫기');
   await click('원문 근거 정정');
   await until(
-    "document.querySelector('[data-workspace-page]:not([hidden]) textarea[name=reason]')?.value==='원문을 확인하며 작성 중인 정정 초안'",
+    "document.querySelector('[data-workspace-page]:not([hidden]) input[name=label]')?.value==='정정 초안 관계'",
   );
   await click('초안 보관하고 닫기');
   window.setContentSize(1280, 900);
@@ -899,13 +900,19 @@ async function pickConcept(label: string, name: string): Promise<void> {
     `(${input})?.value===${JSON.stringify(name)} || (!(${input}) && [...document.querySelectorAll('[data-pane=details] span')].some(e=>!e.closest('[hidden]') && e.textContent===${JSON.stringify(name)}))`,
   );
 }
-/** 개념 목록이 접혀 있으면 열고, 이름이 같은 개념 버튼을 누릅니다. */
+/** 지도 카드(없으면 개념 목록)에서 이름이 같은 개념을 누릅니다. 도구 막대의 개념 목록 단추는 없앴습니다(12-17 사용자 결정). */
 async function pickFromIndex(name: string): Promise<void> {
-  const selector = `[data-workspace-route][data-active=true] [data-pane=index] button[title=${JSON.stringify(`${name} · review.md`)}]`;
-  const visible = `(() => { const b = document.querySelector('${selector}'); return !!b && b.getBoundingClientRect().width > 0; })()`;
-  if (!(await js(visible))) await click('개념 목록 열기');
+  const title = JSON.stringify(`${name} · review.md`);
+  const selector = `[data-workspace-route][data-active=true] :is([data-pane=main], [data-pane=index]) button[title=${title}]`;
+  const visible = `[...document.querySelectorAll('${selector}')].some(b => b.getBoundingClientRect().width > 0)`;
+  // 지도에 안 보이면 개념 목록이 늘 펼쳐지는 넓은 창(본문 1200px 이상)에서 고릅니다.
+  const widen = !(await js(visible));
+  if (widen) window.setContentSize(1700, 900);
   await until(visible);
-  await js(`document.querySelector('${selector}').click()`);
+  await js(
+    `[...document.querySelectorAll('${selector}')].find(b => b.getBoundingClientRect().width > 0).click()`,
+  );
+  if (widen) window.setContentSize(1280, 900);
 }
 /** 새 관계 폼은 주체·관계·대상·이유만 받으므로 같은 순서로 채웁니다. */
 async function fillRelation(
