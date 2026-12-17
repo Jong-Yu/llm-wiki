@@ -54,7 +54,6 @@ type OntologySearchPanelProps = {
   documentFilter: string | null;
   onDocument: (document: string | null) => void;
   onClose?: () => void;
-  showIntroduction?: boolean;
   /** 처음 화면에서 지도를 못 불러오면 찾기 칸 아래 빨간 칸으로 보입니다(시안 OE-09). */
   error?: { title: string; description: string; onRetry: () => void } | null;
 };
@@ -89,8 +88,9 @@ export function OntologySearchPanel(
     seeds.length === 0 &&
     !onClose &&
     !searching;
-  const showIntroduction =
-    !onClose && (props.showIntroduction !== false || emptyStart);
+  // 첫 화면(사용자 결정 12-17, C안을 단순하게): 찾기 칸과 안내 칸만 두고 최근 문서 목록은 보이지 않습니다.
+  const startPage = recent && !onClose;
+  const showIntroduction = startPage;
   const statusLabel = (status: string): string =>
     status === 'needs_reextraction' || status === 'stale'
       ? '다시 추출 필요'
@@ -367,18 +367,18 @@ export function OntologySearchPanel(
           )
         )}
         <div className="grid gap-4" aria-busy={searching}>
-          {page && searching && (
+          {page && searching && !startPage && (
             <p className="m-0 text-sm text-muted-foreground" role="status">
               검색 결과를 갱신하고 있습니다.
             </p>
           )}
-          {!page && searching ? (
+          {!page && searching && !startPage ? (
             <div role="status" aria-label="검색 결과 불러오는 중">
               <LoadingRows rows={recent ? 5 : 3} />
             </div>
           ) : (
             <>
-              {concepts && concepts.length > 0 && (
+              {!startPage && concepts && concepts.length > 0 && (
                 <section className="grid gap-1">
                   <h3 className="m-0 text-sm font-medium text-muted-foreground">
                     개념 {concepts.length.toLocaleString()}
@@ -394,7 +394,7 @@ export function OntologySearchPanel(
                   </ul>
                 </section>
               )}
-              {documents && documents.length > 0 && (
+              {!startPage && documents && documents.length > 0 && (
                 <section className="grid gap-1">
                   <h3 className="m-0 flex items-center text-sm font-medium text-muted-foreground">
                     <span className="flex-1">
@@ -448,13 +448,13 @@ export function OntologySearchPanel(
           {page?.items.length === 0 && !recent && (
             <NoResults query={query} onClear={onClear} />
           )}
-          {page && (
+          {page && !startPage && (
             <OntologyCoverageNotice
               coverage={page.coverage}
               scope="검색 대상 전체 문서"
             />
           )}
-          {page && page.items.length > 0 && (
+          {page && !startPage && page.items.length > 0 && (
             <footer className="flex items-center gap-2 text-xs text-muted-foreground">
               <span className="flex-1">
                 {recent

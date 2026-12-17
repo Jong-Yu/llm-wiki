@@ -120,7 +120,6 @@ export function OntologyExplorer({
         : 'map',
   );
   const [searchOpen, setSearchOpen] = useState(false);
-  const [hasExplored, setHasExplored] = useState(false);
   // 문서 지도에서 넘어온 주소를 따릅니다: ‘구조’(?view=structure)는 구조 화면, 빈 문서 지도의 찾기(?q=)는 그 검색.
   const [routeKey, setRouteKey] = useState<string | null>(null);
   if (routeKey !== location.key) {
@@ -132,7 +131,6 @@ export function OntologyExplorer({
       setView('map');
       setInput(asked);
       setQuery(asked);
-      setHasExplored(true);
     }
   }
   const [focusKey, setFocusKey] = useState<string | null>(null);
@@ -157,7 +155,6 @@ export function OntologyExplorer({
     setSelection(null);
     setDetail(null);
     setFocusKey(null);
-    setHasExplored(false);
     setRemoved(null);
   }
   const memory = camera.memory;
@@ -488,7 +485,6 @@ export function OntologyExplorer({
     });
   }
   function searchDocument(document: string | null): void {
-    setHasExplored(true);
     setDocumentFilter(document);
   }
 
@@ -563,7 +559,6 @@ export function OntologyExplorer({
         setQuery('');
       }}
       onSubmit={(): void => {
-        setHasExplored(true);
         const next = input.trim();
         if (documentFilter) {
           setDocumentFilter(null);
@@ -576,7 +571,6 @@ export function OntologyExplorer({
       onMore={model.searchMore}
       onClose={focus ? closeSearch : undefined}
       documentFilter={documentFilter}
-      showIntroduction={!hasExplored && model.seeds.length === 0}
       error={
         !focus && model.error
           ? {
