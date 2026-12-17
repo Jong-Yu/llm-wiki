@@ -463,7 +463,7 @@ export const scenarios = [
   { id: 'C-19', group: 'AI 채팅', screen: 'AI 채팅', state: 'AI 연결 전', data: 'altered', route: '/chat', rules: AI_REQUIRED, settle: 1800 },
   { id: 'C-20', group: 'AI 채팅', screen: 'AI 채팅', state: '열 수 없는 대화 주소', route: '/chat?conversationId=' + 'b'.repeat(32), settle: 2000 },
   { id: 'C-21', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 질문이 검토 판단 확인 필요로 멈춤', route: '/chat', settle: 1500,
-    act: async (page) => { await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).click(); await page.getByRole('button', { name: /질문하기$/ }).click(); await ask(page, '이번 주 센서 점검 결과를 정리해줘 #템플릿'); await wait(page, 15000); } },
+    act: async (page) => { await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).first().click(); await page.getByRole('button', { name: /질문하기$/ }).click(); await ask(page, '이번 주 센서 점검 결과를 정리해줘 #템플릿'); await wait(page, 15000); } },
   { id: 'C-22', group: 'AI 채팅', screen: 'AI 채팅', state: '대화 불러오는 중', data: 'altered', route: '/chat', rules: { 'recovery:execute': hang }, settle: 600 },
   { id: 'C-30', group: 'AI 채팅', screen: '산출물', state: '결과물 없음', route: '/artifact', settle: 1500 },
 
@@ -792,7 +792,7 @@ export const scenarios = [
   { id: 'C-34', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 양식으로 만든 파일 답변', route: '/templates?mode=register', settle: 2500,
     act: async (page, context) => {
       await page.getByLabel('템플릿 이름').fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await button(page, '파일 선택').click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); await button(page, '템플릿 등록').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000);
-      await context.open('/chat'); await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).click(); await page.getByRole('button', { name: /질문하기$/ }).click();
+      await context.open('/chat'); await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).first().click(); await page.getByRole('button', { name: /질문하기$/ }).click();
       await ask(page, '이번 주 점검 결과를 양식으로 정리해줘 #템플릿');
       await page.getByText(/주간 보고 양식 템플릿 · .*KB/).first().waitFor({ timeout: 60000 });
     } },

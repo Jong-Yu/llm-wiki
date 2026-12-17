@@ -15,6 +15,7 @@ from core.modules.documents.metadata import parse_document, render_document
 from core.modules.documents.store import WikiStore
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
+from core.modules.templates.store import TemplateStore
 from core.tests.poc_access.fixtures import _PERMISSIONS, _publish, canonical_json_bytes
 
 TENANT = "sdv-platform"
@@ -134,8 +135,12 @@ def seed(root, user_id):
         wiki.save(document, render_document(body, title=title, **metadata), expected_revision=previous)
         return wiki.read(document)
 
-    # 1) 온도 센서: 관계·속성·후보가 있고 일부만 검토한 현재 그래프
+    # 1) 온도 센서: 관계·속성·후보가 있고 일부만 검토한 현재 그래프. 시안(DH)처럼 버전 3까지 쌓는다.
     body = "# 온도 센서 인터페이스\n\n" + "\n".join(SENSOR_LINES) + "\n"
+    for draft in (SENSOR_LINES[:6], SENSOR_LINES[:7]):
+        save("설계/온도-센서-인터페이스.md", "# 온도 센서 인터페이스\n\n" + "\n".join(draft) + "\n",
+             "온도 센서 인터페이스", tags=["센서", "인터페이스"],
+             description="냉각수 온도 센서와 경고 관리자의 연결 규칙")
     sensor = save("설계/온도-센서-인터페이스.md", body, "온도 센서 인터페이스",
                   tags=["센서", "인터페이스"], description="냉각수 온도 센서와 경고 관리자의 연결 규칙")
     ontology.generate("설계/온도-센서-인터페이스.md", sensor.revision, [
@@ -205,7 +210,86 @@ def seed(root, user_id):
     removed = save("정책/데이터-보관-정책.md", "# 데이터 보관 정책\n\n주행 기록은 90일 동안 보관한다.\n",
                    "데이터 보관 정책", tags=["정책"])
     trash.move_to_trash(wiki, "정책/데이터-보관-정책.md", removed.revision, actor=actor)
+    seed_templates(policy, user_id)
     print("seeded", TENANT, flush=True)
+
+
+def _docx(title, lines):
+    """한 쪽짜리 Word 양식. 칸은 {{이름}} 자리표시로 둔다."""
+    from io import BytesIO
+    from docx import Document
+    document = Document()
+    document.add_heading(title, 0)
+    for line in lines:
+        document.add_paragraph(line)
+    stream = BytesIO()
+    document.save(stream)
+    return stream.getvalue()
+
+
+def _xlsx(title, header):
+    from io import BytesIO
+    from openpyxl import Workbook
+    book = Workbook()
+    sheet = book.active
+    sheet.title = title[:30]
+    sheet.append(header)
+    sheet.append(["{{" + name + "}}" for name in header])
+    stream = BytesIO()
+    book.save(stream)
+    return stream.getvalue()
+
+
+def _pptx(title):
+    """python-pptx 없이 슬라이드 한 장짜리 최소 PPTX를 만든다(core 템플릿 시험과 같은 구성)."""
+    from io import BytesIO
+    from zipfile import ZipFile
+    p = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    a = "http://schemas.openxmlformats.org/drawingml/2006/main"
+    parts = {
+        "[Content_Types].xml": '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
+            '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/></Types>',
+        "ppt/presentation.xml": f'<p:presentation xmlns:p="{p}"/>',
+        "ppt/slides/slide1.xml": f'<p:sld xmlns:p="{p}" xmlns:a="{a}"><p:cSld><p:spTree><p:sp><p:txBody>'
+            f'<a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>{title}</a:t></a:r></a:p>'
+            '<a:p><a:r><a:t>{{검토 요약}}</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>',
+    }
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        for name, text in parts.items():
+            archive.writestr(name, text)
+    return stream.getvalue()
+
+
+# 시안(TP)의 템플릿 6개: 이름·파일·분류·쓰인 횟수·별표
+TEMPLATES = [
+    ("주간 보고 양식", "주간보고.docx", "보고서", 12, True),
+    ("부품 점검 기록표", "점검기록.xlsx", "기록표", 7, True),
+    ("설계 검토 발표", "설계검토.pptx", "발표", 3, False),
+    ("회의록", "회의록.docx", "보고서", 9, False),
+    ("시험 결과 요약", "시험결과.docx", "보고서", 2, False),
+    ("변경 요청서", "변경요청.docx", "요청서", 1, False),
+]
+
+
+def seed_templates(policy, user_id):
+    """앱 사용자 이름으로 범위를 얻어 시안과 같은 템플릿·쓰인 횟수·별표를 만든다."""
+    value, _ = policy._load()
+    token = AuthService(policy).login(value["users"][user_id]["display_name"])["token"]
+    store = TemplateStore(policy.authorize(token, TENANT, "source_write"))
+    for index, (name, filename, category, used, starred) in enumerate(TEMPLATES):
+        content = (_xlsx(name, ["부품", "점검 결과", "점검자"]) if filename.endswith(".xlsx")
+                   else _pptx(name) if filename.endswith(".pptx")
+                   else _docx(name, ["{{요약}}", "{{세부 내용}}"]))
+        saved = store.save(request_id=f"{index:032x}", name=name, instructions="각 항목은 한 문장으로 요약하세요.",
+                           filename=filename, content=content, category=category, example_questions=[])
+        template_id = saved["id"] if isinstance(saved, dict) and "id" in saved else saved["template"]["id"]
+        for _ in range(used):
+            store.record_use(template_id)
+        if starred:
+            store.set_star(template_id, True)
 
 
 if __name__ == "__main__":
