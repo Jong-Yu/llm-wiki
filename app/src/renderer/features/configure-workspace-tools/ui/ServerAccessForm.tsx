@@ -21,6 +21,8 @@ type ServerAccessFormProps = {
   onModeChange: () => void;
   /** 탭 바로 아래에 보일 알림입니다(시안 LG-07: 로그인 실패 알림은 탭 아래). */
   notice?: ReactNode;
+  /** 서버가 계정을 거절했는지입니다(시안 LG-07: 이름 칸을 빨간 테두리로 표시). */
+  nameRejected?: boolean;
 };
 
 /** 이름과 한 서버 주소만 입력받으며 인증 비밀은 main에서 자동 처리합니다. */
@@ -33,6 +35,7 @@ export function ServerAccessForm({
   onConnect,
   onModeChange,
   notice,
+  nameRejected = false,
 }: ServerAccessFormProps): JSX.Element {
   const [mode, setMode] = useState<'login' | 'signup'>('login');
   const [editing, setEditing] = useState(false);
@@ -138,6 +141,7 @@ export function ServerAccessForm({
               spellCheck={false}
               placeholder={mode === 'signup' ? '사용할 이름' : '가입한 이름'}
               error={errors.name?.message}
+              aria-invalid={nameRejected || undefined}
             />
             <TextField
               {...register('serverUrl')}

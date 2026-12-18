@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { JSX, SubmitEvent } from 'react';
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { FileText, Plus, Upload, X } from 'lucide-react';
-import { Button as KitButton } from '@renderer/shared/ui/kit';
+import { Input, Button as KitButton } from '@renderer/shared/ui/kit';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type {
   TemplateDetail,
@@ -38,7 +38,6 @@ export function TemplateEditor({
   session,
   initial,
   onSaved,
-  onCancel,
 }: TemplateEditorProps): JSX.Element {
   const [basis, setBasis] = useState(initial);
   const [file, setFile] = useState<TemplateFile | null>(null);
@@ -173,7 +172,8 @@ export function TemplateEditor({
   }
   const nameField = (
     <TextField
-      label="템플릿 이름"
+      label="이름"
+      placeholder="예: 주간 보고 양식"
       {...form.register('name')}
       maxLength={200}
       error={form.formState.errors.name?.message}
@@ -182,35 +182,49 @@ export function TemplateEditor({
   const fields = (
     <>
       {nameField}
-      {/* 시안 TP-08: 가운데 정렬한 점선 파일 칸입니다. */}
-      <div className="grid justify-items-center gap-1 rounded-lg border border-dashed bg-muted/30 p-6 text-center">
+      {/* 시안 TP-08/TP-09: ‘양식 파일’ 칸. 고르기 전에는 점선 칸, 고른 뒤에는 파일 한 줄과 ‘바꾸기’입니다. */}
+      <div className="grid gap-2">
+        <span className="text-sm font-medium">양식 파일</span>
         {filename ? (
-          <FileText
-            aria-hidden="true"
-            className="size-5 text-muted-foreground"
-          />
+          <div className="flex items-center gap-2 rounded-lg border px-3 py-2.5 text-sm">
+            <FileText aria-hidden="true" className="size-4 text-info" />
+            <span className="min-w-0 flex-1 truncate">
+              {filename} ·{' '}
+              {(
+                (file?.sizeBytes ?? basis?.sizeBytes ?? 0) / 1024
+              ).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}{' '}
+              KB
+            </span>
+            <KitButton
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              onClick={(): void => {
+                void chooseFile();
+              }}
+            >
+              바꾸기
+            </KitButton>
+          </div>
         ) : (
-          <Upload aria-hidden="true" className="size-5 text-muted-foreground" />
+          <button
+            type="button"
+            data-slot="template-file-drop"
+            disabled={busy}
+            onClick={(): void => {
+              void chooseFile();
+            }}
+            className="focus-ring grid justify-items-center gap-1 rounded-lg border border-dashed border-input px-6 py-5 text-center text-sm text-muted-foreground hover:bg-muted/40"
+          >
+            <Upload aria-hidden="true" className="size-5" />
+            <span>
+              <span className="text-primary">고르기</span>
+            </span>
+            <small className="text-xs">
+              문서 · 시트 · 슬라이드 · PDF · 그림 · 최대 20 MiB
+            </small>
+          </button>
         )}
-        <h3 className="m-0 text-sm font-medium">
-          {filename || '가져올 양식 파일'}
-        </h3>
-        <small className="text-xs text-muted-foreground">
-          {filename
-            ? `${((file?.sizeBytes ?? basis?.sizeBytes ?? 0) / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`
-            : '문서, 슬라이드, 시트, PDF, 이미지 등 · 최대 20 MiB'}
-        </small>
-        <KitButton
-          variant="outline"
-          size="sm"
-          className="mt-2"
-          disabled={busy}
-          onClick={(): void => {
-            void chooseFile();
-          }}
-        >
-          {filename ? '파일 다시 선택' : '파일 선택'}
-        </KitButton>
         {form.formState.errors.filename && (
           <p className={styles.error} role="alert">
             {form.formState.errors.filename.message}
@@ -219,10 +233,10 @@ export function TemplateEditor({
       </div>
       <TextareaField
         label="지침"
+        rows={5}
         {...form.register('instructions')}
         maxLength={12000}
         error={form.formState.errors.instructions?.message}
-        description="AI 채팅에서 이 템플릿을 선택하면 함께 적용됩니다."
         placeholder={
           '각 화면에 목적과 예외 상태를 포함하세요.\n근거가 없는 내용은 임의로 확정하지 말고 질문하세요.'
         }
@@ -232,7 +246,6 @@ export function TemplateEditor({
         {...form.register('category')}
         maxLength={40}
         placeholder="예: 보고서"
-        description="갤러리에서 같은 분류끼리 거를 수 있습니다."
         error={form.formState.errors.category?.message}
       />
       <fieldset className="m-0 grid gap-2 border-0 p-0">
@@ -241,21 +254,22 @@ export function TemplateEditor({
           (field: { id: string }, index: number): JSX.Element => (
             <div key={field.id} className="grid gap-1">
               <div className="flex items-center gap-2">
-                <input
-                  className={styles.exampleInput}
+                <Input
+                  className="flex-1 text-sm"
                   aria-label={`예시 질문 ${index + 1}`}
                   maxLength={200}
                   placeholder="예: 지난주 회의록으로 주간 보고 만들어 줘"
                   {...form.register(`examples.${index}.text`)}
                 />
-                <button
+                <KitButton
                   type="button"
-                  className={styles.starButton}
+                  variant="ghost"
+                  size="icon-sm"
                   aria-label={`예시 질문 ${index + 1} 빼기`}
                   onClick={(): void => examples.remove(index)}
                 >
                   <X aria-hidden="true" className="size-4" />
-                </button>
+                </KitButton>
               </div>
               {form.formState.errors.examples?.[index]?.text && (
                 <p className={styles.error} role="alert">
@@ -276,9 +290,6 @@ export function TemplateEditor({
             예시 질문 더하기
           </KitButton>
         )}
-        <small className={styles.caption}>
-          템플릿 상세에서 누르면 이 템플릿을 고른 채팅 입력창에 넣습니다.
-        </small>
       </fieldset>
     </>
   );
@@ -292,24 +303,13 @@ export function TemplateEditor({
             저장 안 함
           </span>
         )}
-        {basis && (
-          <KitButton variant="outline" disabled={busy} onClick={onCancel}>
-            취소
-          </KitButton>
-        )}
         <KitButton
           disabled={busy || (!basis && (!filename || !name.trim()))}
           onClick={(): void => {
             void form.handleSubmit(save)();
           }}
         >
-          {basis
-            ? busy
-              ? '저장 중…'
-              : '저장'
-            : busy
-              ? '등록 중…'
-              : '템플릿 등록'}
+          {busy ? '저장 중…' : '저장'}
         </KitButton>
       </HeaderActions>
       {error && (
@@ -393,11 +393,6 @@ export function TemplateEditor({
         <fieldset disabled={busy} className={styles.fields}>
           <div className="grid gap-4">{fields}</div>
         </fieldset>
-        {basis && (
-          <p className={styles.footer}>
-            저장하지 않은 초안은 앱을 닫으면 사라집니다.
-          </p>
-        )}
       </form>
     </section>
   );

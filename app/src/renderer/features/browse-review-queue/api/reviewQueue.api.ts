@@ -21,6 +21,7 @@ type ReviewScope = {
   expectedScope: WorkspaceScope;
   domain: string | null;
   viewpoint: string | null;
+  canJudge: boolean;
 };
 
 /** 권한 변경과 목록 변경은 일반 조회 실패와 구분해 이전 자료의 사용을 제한합니다. */
@@ -116,6 +117,7 @@ async function readScope(): Promise<ReviewScope> {
     },
     domain: profile.domain,
     viewpoint: profile.viewpoint,
+    canJudge: membership.permissions.includes('ontology_review'),
   };
 }
 
@@ -224,7 +226,10 @@ export async function readReviewQueuePage(
       'invalid_response',
       '검토 목록의 선택 범위 또는 페이지 상태가 일치하지 않습니다.',
     );
-  return presentReviewQueue(value, scopeKey(scope));
+  return {
+    ...presentReviewQueue(value, scopeKey(scope)),
+    canJudge: scope.canJudge,
+  };
 }
 
 /** 할 일 묶음 조회의 거르기입니다(종류·문서·글자). 바뀌면 첫 쪽부터 다시 읽습니다. */
@@ -316,5 +321,5 @@ export async function readTodoPage(
       'invalid_response',
       '할 일 목록의 거르기 또는 페이지 상태가 일치하지 않습니다.',
     );
-  return presentTodo(value, scopeKey(scope));
+  return { ...presentTodo(value, scopeKey(scope)), canJudge: scope.canJudge };
 }

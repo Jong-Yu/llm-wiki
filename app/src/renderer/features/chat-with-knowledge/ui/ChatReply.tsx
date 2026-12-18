@@ -18,8 +18,17 @@ import {
   webBasisSummary,
 } from '../model/chatCitations';
 import { validUses } from '../model/citationUses';
-import { BookOpen, ChevronRight, FileText, Globe } from 'lucide-react';
 import {
+  BookOpen,
+  ChevronRight,
+  FileText,
+  Globe,
+  TriangleAlert,
+} from 'lucide-react';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
   Badge,
   Collapsible,
   CollapsibleContent,
@@ -221,9 +230,14 @@ export function ChatReply({
       </CollapsibleContent>
     </Collapsible>
   ) : (
-    <StatusNotice variant="box" tone="warning">
-      이 답변에는 저장된 인용이 없어요. 확인된 근거로 단정할 수 없어요.
-    </StatusNotice>
+    // 시안 CH-14: 제목이 있는 주의 상자입니다.
+    <Alert variant="warning">
+      <TriangleAlert />
+      <AlertTitle>근거 없는 답변입니다</AlertTitle>
+      <AlertDescription>
+        문서에서 확인한 내용이 아니므로 결정에 쓰기 전에 원문을 확인하세요.
+      </AlertDescription>
+    </Alert>
   );
   const file = !!format && !!body.trim() && turn.status !== 'failed';
   return (

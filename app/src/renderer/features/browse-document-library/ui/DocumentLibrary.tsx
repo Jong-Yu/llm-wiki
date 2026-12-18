@@ -55,6 +55,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ChangeEvent, SubmitEvent, MouseEvent, JSX } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import { rememberDocumentTitles } from '@renderer/shared/lib/routeTitle';
 import {
   LIBRARY_SEARCH_EVENT,
   useDocumentLibrary,
@@ -186,6 +187,16 @@ export function DocumentLibrary({
       });
   }, [refreshError]);
   const rows = ready?.rows ?? [];
+  // 시안 OD·RC: 온톨로지·관계 화면 머리는 파일 이름 대신 목록에서 본 문서 제목을 씁니다.
+  useEffect((): void => {
+    rememberDocumentTitles(
+      (ready?.rows ?? []).flatMap((row: LibraryRow): [string, string][] =>
+        row.item.kind === 'wiki' && typeof row.item.metadata?.title === 'string'
+          ? [[row.item.document, row.item.metadata.title]]
+          : [],
+      ),
+    );
+  }, [ready]);
   const aiRequired = useAiConnection().status === 'required';
   const sourceItems = rows.flatMap((row: LibraryRow): LibrarySourceItem[] =>
     row.item.kind === 'source' ? [row.item] : [],
@@ -433,7 +444,6 @@ export function DocumentLibrary({
                 variant="outline"
                 size="icon"
                 aria-label="새로고침"
-                className={tab === 'trash' ? 'ml-auto' : undefined}
                 disabled={refreshing}
                 onClick={tab === 'trash' ? trash.refresh : library.refresh}
               >

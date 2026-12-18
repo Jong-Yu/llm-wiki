@@ -9,10 +9,12 @@ import {
   ArrowLeftIcon,
   ArrowUpRight,
   Loader2,
+  RefreshCw,
   TriangleAlert,
 } from 'lucide-react';
 import {
   Alert,
+  AlertActions,
   AlertDescription,
   AlertTitle,
   Button as KitButton,
@@ -21,6 +23,15 @@ import { RecentAccounts } from './RecentAccounts';
 import { AssignmentWaiting } from './AssignmentWaiting';
 import { ServerAccessForm } from './ServerAccessForm';
 import styles from './WorkspaceTools.module.scss';
+
+/** 서버 주소에서 사람이 알아볼 호스트 이름만 꺼냅니다. 주소가 아니면 그대로 둡니다. */
+function serverHost(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+}
 
 type WorkspaceLoginProps = {
   children: ReactNode;
@@ -42,6 +53,8 @@ export function WorkspaceLogin({
   // 최근 계정이 있으면 계정 고르기를 먼저 보이고, ‘다른 계정으로 로그인’을 누르면 입력 화면으로 갑니다.
   const [other, setOther] = useState(false);
   const [tried, setTried] = useState<RememberedAccount | null>(null);
+  // 시안 LG-11: 저장한 로그인에 주의가 있으면 먼저 ‘다시 로그인 / 로그아웃’만 묻고, 고르면 입력 칸을 엽니다.
+  const [relogin, setRelogin] = useState(false);
   const waiting =
     tools.connection?.status === 'connected' &&
     tools.connection.workspaces.length === 0;
@@ -71,9 +84,13 @@ export function WorkspaceLogin({
   if (admin && adminContent) return <>{adminContent}</>;
   const account = tools.connection?.rememberedAccount;
   const recent = tools.connection?.recentAccounts ?? [];
+  const askRelogin = !waiting && !!tools.connection?.warning && !relogin;
+  // 시안 LG-10: 로그인 상태를 읽지 못하면 상자 하나에 새로고침을 둡니다.
+  const loadFailed =
+    !waiting && !tools.connection && tools.connectionPending === null;
   const choosing = !waiting && !other && recent.length > 0;
   const inlineError = choosing && tried !== null;
-  const formShown = !waiting && !choosing && !!tools.connection;
+  const formShown = !waiting && !choosing && !!tools.connection && !askRelogin;
   // 시안 LG-07: 로그인 실패는 붉은 알림 칸이며, 입력 화면에서는 탭 바로 아래에 둡니다.
   const errorAlert = tools.connectionError ? (
     <Alert variant="destructive">
@@ -110,15 +127,36 @@ export function WorkspaceLogin({
           {waiting ? null : <BrandMark className={styles.loginMark} />}
           LLM Wiki
         </h1>
-        {tools.connectionError && !inlineError && !formShown && errorAlert}
+        {tools.connectionError &&
+          !inlineError &&
+          !formShown &&
+          !loadFailed &&
+          errorAlert}
         {tools.connection?.warning && (
           <Alert variant="warning">
             <TriangleAlert />
             <AlertTitle>로그인 상태를 확인해 주세요</AlertTitle>
             <AlertDescription>{tools.connection.warning}</AlertDescription>
+            {askRelogin && (
+              <AlertActions>
+                <KitButton size="sm" onClick={(): void => setRelogin(true)}>
+                  다시 로그인
+                </KitButton>
+                <KitButton
+                  size="sm"
+                  variant="ghost"
+                  disabled={tools.connectionPending !== null}
+                  onClick={(): void => {
+                    void tools.disconnect();
+                  }}
+                >
+                  로그아웃
+                </KitButton>
+              </AlertActions>
+            )}
           </Alert>
         )}
-        {waiting ? (
+        {askRelogin ? null : waiting ? (
           <AssignmentWaiting
             account={account}
             checking={tools.connectionPending === 'refresh'}
@@ -164,8 +202,31 @@ export function WorkspaceLogin({
               onConnect={tools.connect}
               onModeChange={tools.clearConnectionError}
               notice={errorAlert}
+              nameRejected={
+                tools.connectionError?.title === '로그인하지 못했습니다'
+              }
             />
           </>
+        ) : loadFailed ? (
+          <Alert variant="destructive">
+            <TriangleAlert />
+            <AlertTitle>로그인 상태를 불러오지 못했습니다</AlertTitle>
+            <AlertDescription>
+              {tools.connectionError?.detail ??
+                '서버에 연결할 수 없습니다. 연결을 확인한 뒤 다시 시도하세요.'}
+            </AlertDescription>
+            <AlertActions>
+              <KitButton
+                size="sm"
+                onClick={(): void => {
+                  void tools.refresh();
+                }}
+              >
+                <RefreshCw />
+                새로고침
+              </KitButton>
+            </AlertActions>
+          </Alert>
         ) : (
           // 시안 LG-09: 회색 칸 안의 돌아가는 표시와 한 줄 안내입니다.
           <div
@@ -183,14 +244,26 @@ export function WorkspaceLogin({
                 className="size-4 shrink-0 text-destructive"
               />
             )}
-            {tools.connectionPending !== null
-              ? '저장한 로그인 상태를 확인하고 있습니다…'
-              : '로그인 상태를 불러오지 못했습니다.'}
+            {tools.connectionPending !== null ? (
+              // 시안 LG-09: 안내 아래에 확인 중인 계정 · 서버를 한 줄로 보입니다.
+              <span className="grid min-w-0 gap-0.5">
+                <span>저장한 로그인 상태를 확인하고 있습니다</span>
+                {account && (
+                  <span className="truncate text-xs text-muted-foreground">
+                    {[account.name, serverHost(account.serverUrl)]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </span>
+                )}
+              </span>
+            ) : (
+              '로그인 상태를 불러오지 못했습니다.'
+            )}
           </div>
         )}
         {/* 시안 CardFooter: 내용과 바닥글 사이 24 */}
         <div className="mt-6 flex flex-wrap items-center gap-3">
-          {tools.connectionError && !waiting && !inlineError && (
+          {tools.connectionError && !waiting && !inlineError && !loadFailed && (
             <KitButton
               variant="link"
               size="sm"
@@ -202,7 +275,7 @@ export function WorkspaceLogin({
               연결 다시 확인
             </KitButton>
           )}
-          {waiting ? null : (
+          {waiting || askRelogin || !tools.connection ? null : (
             <KitButton asChild variant="link" size="sm">
               <Link to="/guide">
                 사용자 가이드

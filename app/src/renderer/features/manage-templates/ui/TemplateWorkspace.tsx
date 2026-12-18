@@ -37,6 +37,7 @@ import {
   Button as KitButton,
   ErrorState,
   LoadingRows,
+  PermissionNotice,
 } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
 import { TemplateList } from './TemplateList';
@@ -104,13 +105,17 @@ export function TemplateWorkspace({
   if (location.mode === 'list')
     return (
       <section className={styles.root} aria-label="템플릿 등록 및 관리">
-        {canWrite && (
-          <HeaderActions>
-            <Button onClick={register}>
-              <Icon name="plus" />
-              템플릿 등록
-            </Button>
-          </HeaderActions>
+        {/* 시안 TP-10: 등록 권한이 없어도 단추 자리는 두고 잠그며, 맨 위에서 이유를 알립니다. */}
+        <HeaderActions>
+          <Button onClick={register} disabled={!canWrite}>
+            <Icon name="plus" />
+            템플릿 등록
+          </Button>
+        </HeaderActions>
+        {!canWrite && (
+          <div className="mb-6">
+            <PermissionNotice what="템플릿 등록" />
+          </div>
         )}
         {catalog.error && !catalog.data && (
           // 시안 TP-05: 목록을 못 읽으면 가운데 오류 칸을 둡니다.
@@ -156,6 +161,10 @@ export function TemplateWorkspace({
                 items={catalog.data.items}
                 onOpen={open}
                 onRegister={canWrite ? register : undefined}
+                refreshing={catalog.isFetching}
+                onRefresh={(): void => {
+                  void catalog.refetch();
+                }}
               />
             </>
           )

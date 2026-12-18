@@ -25,12 +25,6 @@ import {
 } from '@renderer/shared/ui/kit';
 import styles from './ManageDocumentContent.module.scss';
 
-/** 편집기 크기 표시: 1 KiB 미만은 바이트, 그 이상은 KB로 보입니다. */
-function formatSize(bytes: number): string {
-  return bytes < 1024
-    ? `${bytes.toLocaleString('ko-KR')} B`
-    : `${(bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`;
-}
 /** 머리 상태 줄의 ‘N줄 바뀜’: 삭제·추가 중 많은 쪽 줄 수입니다. */
 function changedLines(before: string, after: string): number {
   if (before === after) return 0;
@@ -263,10 +257,6 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
               기존 전체 본문은 이력에 보존됩니다. 의도한 변경인지 확인해 주세요.
             </StatusNotice>
           )}
-          <p className={styles.hint}>
-            저장하면 이전 본문 전체가 버전으로 보관됩니다. 저장 후에는 관계
-            재추출이 필요합니다.
-          </p>
         </>
       ) : (
         <>
@@ -299,12 +289,6 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
             spellCheck={false}
             disabled={disabled}
           />
-          <p className="m-0 flex justify-between gap-2 text-xs text-muted-foreground">
-            <span>
-              {formatSize(new TextEncoder().encode(draft.content).byteLength)}
-            </span>
-            <span>저장하지 않은 초안은 앱을 종료하면 사라집니다</span>
-          </p>
         </>
       )}
       {draft.preserved.map(

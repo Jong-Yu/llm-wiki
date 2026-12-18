@@ -93,35 +93,27 @@ export function AnswerFileCard({
               : '이 환경에서는 이 형식으로 저장할 수 없어요. 다른 형식을 골라 주세요.'}
           </span>
         </span>
-        {usable && (
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={downloading}
-            onClick={(): void => {
-              onDownload(format);
-            }}
-          >
-            <Download />
-            {downloading ? '내려받는 중…' : '내려받기'}
-          </Button>
-        )}
-        {supported.length > 0 && (
+        {/* 시안 CH-18: ‘내려받기 ▾’ 하나에서 형식을 고릅니다. 요청한 형식이 맨 위입니다. */}
+        {(usable || supported.length > 0) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="px-2"
-                disabled={downloading}
-              >
-                다른 형식으로
+              <Button size="sm" variant="outline" disabled={downloading}>
+                <Download />
+                {downloading ? '내려받는 중…' : '내려받기'}
                 <ChevronDown />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" aria-label="내려받을 형식">
               <DropdownMenuLabel>파일 형식</DropdownMenuLabel>
-              {supported.map((item: ExportFormat): JSX.Element => (
+              {(usable
+                ? [
+                    format,
+                    ...supported.filter(
+                      (item: ExportFormat): boolean => item !== format,
+                    ),
+                  ]
+                : supported
+              ).map((item: ExportFormat): JSX.Element => (
                 <DropdownMenuItem key={item} asChild>
                   <button
                     type="button"

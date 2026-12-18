@@ -296,7 +296,7 @@
   padding: var(--wiki-space-24);
 }
 .initialContent {
-  margin: var(--wiki-space-24) 0;
+  margin: 0 0 var(--wiki-space-24);
 }
 // 원문 전체 비교 밖의 기술 정보는 한 묶음으로 접어 두고 필요할 때만 엽니다.
 .advanced > summary {

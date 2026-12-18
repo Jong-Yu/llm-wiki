@@ -18,7 +18,6 @@ import {
   ToggleGroup,
   ToggleGroupItem,
   toast,
-  PermissionNotice,
 } from '@renderer/shared/ui/kit';
 import { valueObject } from '../model/buildOntologyGraph';
 import { ontologyEndpointLabel } from '../model/ontologyLabels';
@@ -171,10 +170,7 @@ export function OntologyClaimJudgment({
   const reasonError = form.formState.errors.reason;
   return (
     <div className="grid gap-4" aria-label="판단">
-      {!hasReviewPermission && (
-        // 시안 TD-10: 판단 권한이 없으면 판단 단추·이유 칸을 숨기고 맨 위에서 알립니다.
-        <PermissionNotice what="관계 판단" />
-      )}
+      {/* 시안 TD-10: 판단 권한이 없다는 안내는 할 일 화면 맨 위(목록과 판 위 전체 폭)에서 한 번 보입니다. */}
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
         <Badge variant="info">{origin}</Badge>
         {remaining !== undefined && (

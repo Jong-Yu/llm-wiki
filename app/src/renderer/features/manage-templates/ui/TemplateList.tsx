@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
-import { Plus, Star } from 'lucide-react';
+import { LoaderCircle, Plus, RefreshCw, Star } from 'lucide-react';
 import type {
   TemplateSession,
   TemplateSummary,
@@ -27,6 +27,8 @@ type TemplateListProps = {
   items: TemplateSummary[];
   onOpen: (id: string) => void;
   onRegister?: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 };
 const PAGE_SIZE = 20;
 const ALL = '__all__';
@@ -43,6 +45,8 @@ export function TemplateList({
   items,
   onOpen,
   onRegister,
+  onRefresh,
+  refreshing = false,
 }: TemplateListProps): JSX.Element {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -53,8 +57,14 @@ export function TemplateList({
   const counts = new Map<string, number>();
   for (const item of items)
     counts.set(categoryOf(item), (counts.get(categoryOf(item)) ?? 0) + 1);
+  // 시안 TP-01: 분류는 많이 쓰인 순서로, 같으면 가나다순으로 둡니다.
   const categories = [...counts.keys()].sort((a: string, b: string): number =>
-    a === NONE ? 1 : b === NONE ? -1 : a.localeCompare(b, 'ko'),
+    a === NONE
+      ? 1
+      : b === NONE
+        ? -1
+        : (counts.get(b) ?? 0) - (counts.get(a) ?? 0) ||
+          a.localeCompare(b, 'ko'),
   );
   const matches = items.filter(
     (item: TemplateSummary): boolean =>
@@ -152,57 +162,84 @@ export function TemplateList({
     </li>
   );
   return (
-    <>
-      {/* 시안 TP-01: 분류 거르기는 왼쪽, 검색은 오른쪽 한 줄입니다. */}
-      <section
-        className="flex flex-wrap items-center gap-2"
-        aria-label="템플릿 찾기"
-      >
-        {categories.length > 1 && (
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            aria-label="분류 거르기"
-            className="flex-wrap"
-            value={category}
-            onValueChange={(value: string): void => {
-              if (!value) return;
-              setCategory(value);
+    // 시안 TP-01: 도구줄·별표·모든 템플릿 사이는 넉넉히 띄웁니다.
+    <div className="grid gap-6">
+      {/* 시안 TP-01: 분류 거르기는 왼쪽, 검색은 오른쪽 한 줄입니다. 시안 TP-03: 검색 결과가 없으면 도구줄을 통째로 감추고 ‘검색어 지우기’만 둡니다. */}
+      {!(keyword && matches.length === 0) && (
+        <section
+          className="flex flex-wrap items-center gap-2"
+          aria-label="템플릿 찾기"
+        >
+          {categories.length > 1 && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              aria-label="분류 거르기"
+              className="flex-wrap"
+              value={category}
+              onValueChange={(value: string): void => {
+                if (!value) return;
+                setCategory(value);
+                setPage(0);
+              }}
+            >
+              <ToggleGroupItem value={ALL}>
+                전체
+                <span className="ml-1 font-normal opacity-70">
+                  {items.length}
+                </span>
+              </ToggleGroupItem>
+              {categories.map((value: string): JSX.Element => (
+                <ToggleGroupItem key={value} value={value}>
+                  {value === NONE ? '분류 없음' : value}
+                  <span className="ml-1 font-normal opacity-70">
+                    {counts.get(value)}
+                  </span>
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
+          <form
+            className="w-full max-w-60 sm:ml-auto"
+            role="search"
+            onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
+              event.preventDefault();
+              setSearch(query);
               setPage(0);
             }}
           >
-            <ToggleGroupItem value={ALL}>전체 {items.length}</ToggleGroupItem>
-            {categories.map((value: string): JSX.Element => (
-              <ToggleGroupItem key={value} value={value}>
-                {value === NONE ? '분류 없음' : value} {counts.get(value)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        )}
-        <form
-          className="w-full max-w-60 sm:ml-auto"
-          role="search"
-          onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
-            event.preventDefault();
-            setSearch(query);
-            setPage(0);
-          }}
-        >
-          <SearchInput
-            label="템플릿 검색"
-            placeholder="템플릿 이름 · 파일명으로 찾기"
-            maxLength={200}
-            value={query}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              setQuery(event.target.value)
-            }
-          />
-        </form>
-      </section>
+            <SearchInput
+              label="템플릿 검색"
+              placeholder="템플릿 이름 · 파일명으로 찾기"
+              maxLength={200}
+              value={query}
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                setQuery(event.target.value)
+              }
+            />
+          </form>
+          {onRefresh && (
+            // 시안 TP-01: 검색 칸 옆 새로고침 단추입니다.
+            <KitButton
+              variant="outline"
+              size="icon"
+              aria-label="새로고침"
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              {refreshing ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <RefreshCw />
+              )}
+            </KitButton>
+          )}
+        </section>
+      )}
       {star.error && <StatusNotice tone="error">{star.error}</StatusNotice>}
       {starred.length > 0 && current === 0 && (
-        <section className="grid gap-2" aria-label="별표 · 자주 씀">
-          <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+        <section className="grid gap-3" aria-label="별표 · 자주 씀">
+          <h2 className="m-0 flex items-center gap-2 text-sm font-medium text-muted-foreground">
             <Star aria-hidden="true" className="size-4" />
             별표 · 자주 씀
           </h2>
@@ -212,8 +249,8 @@ export function TemplateList({
         </section>
       )}
       {visible.length > 0 ? (
-        <section className="grid gap-2" aria-label="모든 템플릿">
-          <h2 className="text-sm font-medium text-muted-foreground">
+        <section className="grid gap-3" aria-label="모든 템플릿">
+          <h2 className="m-0 text-sm font-medium text-muted-foreground">
             {category === ALL ? '모든 템플릿' : '고른 분류'} {matches.length}
           </h2>
           <ul
@@ -256,6 +293,6 @@ export function TemplateList({
           </Button>
         </nav>
       )}
-    </>
+    </div>
   );
 }

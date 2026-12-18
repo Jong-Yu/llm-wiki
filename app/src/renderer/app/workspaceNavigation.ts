@@ -125,6 +125,15 @@ export function workspaceBreadcrumb(
       const templates: WorkspaceCrumb = { label: '템플릿', to: '/templates' };
       if (query.get('mode') === 'register')
         return [templates, { label: '템플릿 등록' }];
+      // 시안 TP-09: 편집은 ‘← 템플릿 이름 | 편집’입니다.
+      if (templateId && query.get('mode') === 'edit')
+        return [
+          {
+            label: titleOf(templateTitleKey(templateId)) ?? '템플릿 상세',
+            to: `/templates?${new URLSearchParams({ templateId })}`,
+          },
+          { label: '편집' },
+        ];
       return templateId
         ? [
             templates,
@@ -166,7 +175,7 @@ export function workspaceBreadcrumb(
             ? `/document?path=${encodeURIComponent(document)}`
             : undefined,
         },
-        { label: '관계 추출 결과 비교' },
+        { label: '관계 추출 결과' },
       ];
     }
     case '/jobs':

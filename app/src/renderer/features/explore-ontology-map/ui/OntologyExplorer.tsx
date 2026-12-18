@@ -592,6 +592,11 @@ export function OntologyExplorer({
 
   const reviewer =
     model.scope?.permissions.includes('ontology_review') ?? false;
+  // 시안 OE-07·08·09: 결과 없음 · 빈 공간 · 오류 화면은 찾기 칸과 안내만 두고 지도/구조 단추와 위치의 검색어를 감춥니다.
+  const bare =
+    !focus &&
+    view === 'map' &&
+    (!!model.error || model.page?.items.length === 0);
   useRouteTitle(
     ontologyViewTitleKey,
     !active
@@ -600,7 +605,7 @@ export function OntologyExplorer({
         ? '구조'
         : focus
           ? `${focus.entity.label} 중심`
-          : query
+          : query && !bare
             ? `‘${query}’ 검색`
             : null,
   );
@@ -711,19 +716,21 @@ export function OntologyExplorer({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <HeaderActions>
-        <ToggleGroup
-          type="single"
-          variant="segmented"
-          className="text-sm"
-          aria-label="보기 바꾸기"
-          value={view}
-          onValueChange={(value: string): void => {
-            if (value === 'map' || value === 'structure') setView(value);
-          }}
-        >
-          <ToggleGroupItem value="map">지도</ToggleGroupItem>
-          <ToggleGroupItem value="structure">구조</ToggleGroupItem>
-        </ToggleGroup>
+        {!bare && (
+          <ToggleGroup
+            type="single"
+            variant="segmented"
+            className="text-sm"
+            aria-label="보기 바꾸기"
+            value={view}
+            onValueChange={(value: string): void => {
+              if (value === 'map' || value === 'structure') setView(value);
+            }}
+          >
+            <ToggleGroupItem value="map">지도</ToggleGroupItem>
+            <ToggleGroupItem value="structure">구조</ToggleGroupItem>
+          </ToggleGroup>
+        )}
         {reviewer && focus && view === 'map' && (
           <Button variant="outline" asChild>
             <Link

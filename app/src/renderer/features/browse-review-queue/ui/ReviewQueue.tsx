@@ -28,6 +28,7 @@ import {
   ErrorState,
   InputGroup,
   LoadingRows,
+  PermissionNotice,
   ToggleGroup,
   ToggleGroupItem,
 } from '@renderer/shared/ui/kit';
@@ -961,6 +962,7 @@ export function ReviewQueue({
       tabIndex={-1}
       className="flex h-full min-h-0 flex-col gap-4 outline-none"
     >
+      {page?.canJudge === false && <PermissionNotice what="관계 판단" />}
       {!page && error && (
         <>
           {headerRefresh}

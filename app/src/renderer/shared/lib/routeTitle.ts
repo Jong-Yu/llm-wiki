@@ -6,20 +6,47 @@ type Entry = { owner: symbol; title: string };
 let entries: ReadonlyMap<string, string> = new Map();
 const owners = new Map<string, Entry>();
 const listeners = new Set<() => void>();
+/** 목록·상세에서 본 문서 제목입니다. 그 화면을 떠나도 온톨로지·관계 화면 머리에서 파일 이름 대신 씁니다. */
+const seenDocumentTitles = new Map<string, string>();
 
 function publish(): void {
-  entries = new Map(
-    [...owners].map(([key, entry]: [string, Entry]): [string, string] => [
+  entries = new Map([
+    ...[...seenDocumentTitles].map(
+      ([path, title]: [string, string]): [string, string] => [
+        documentTitleKey(path),
+        title,
+      ],
+    ),
+    ...[...owners].map(([key, entry]: [string, Entry]): [string, string] => [
       key,
       entry.title,
     ]),
-  );
+  ]);
   listeners.forEach((listener: () => void): void => listener());
 }
 
 /** 문서 상세가 제목을 알리는 키입니다. 추출 비교도 같은 문서 키를 조회합니다. */
 export function documentTitleKey(path: string): string {
   return `document:${path}`;
+}
+
+/** 목록·상세에서 본 적 있는 문서 제목입니다. 없으면 undefined입니다. */
+export function seenDocumentTitle(path: string): string | undefined {
+  return seenDocumentTitles.get(path);
+}
+
+/** 본 문서 제목을 기억합니다(경로 → 제목). 바뀐 것이 있을 때만 알립니다. */
+export function rememberDocumentTitles(
+  titles: Iterable<readonly [string, string]>,
+): void {
+  let changed = false;
+  for (const [path, title] of titles) {
+    const value = title.trim();
+    if (!path || !value || seenDocumentTitles.get(path) === value) continue;
+    seenDocumentTitles.set(path, value);
+    changed = true;
+  }
+  if (changed) publish();
 }
 
 /** 템플릿 상세와 편집이 같은 대상 이름을 알리는 키입니다. */

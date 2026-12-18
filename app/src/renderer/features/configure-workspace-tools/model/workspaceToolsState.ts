@@ -14,9 +14,10 @@ export function describeToolsConnectionFailure(
     return { title: '로그인·가입 확인', detail: error.message };
   if (error.code === 'unauthorized' || error.status === 401)
     return {
-      title: '로그인 정보를 확인해 주세요',
+      title: '로그인하지 못했습니다',
       detail:
-        '로그인을 확인할 수 없습니다. 가입한 이름으로 다시 로그인해 주세요.',
+        // 시안 LG-07: 계정을 찾지 못했음을 알리고 이름 확인이나 회원가입으로 안내합니다.
+        '이 서버에서 계정을 찾을 수 없습니다. 이름을 확인하거나 회원가입하세요.',
     };
   if (error.code === 'forbidden' || error.status === 403)
     return {

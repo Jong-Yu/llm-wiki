@@ -214,13 +214,9 @@
   gap: var(--wiki-space-12);
   margin-bottom: var(--wiki-space-24);
 }
-.editToolbar span,
-.footer {
+.editToolbar span {
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
-}
-.footer {
-  margin-top: var(--wiki-space-40);
 }
 .form :focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
@@ -346,16 +342,4 @@
 // 상세 머리의 별표는 그림 위가 아니라 배경 없이 둡니다(시안 TP-06).
 .starButton.starPlain {
   background: transparent;
-}
-.exampleInput {
-  box-sizing: border-box;
-  flex: 1;
-  min-width: 0;
-  min-height: var(--wiki-component-control-height-small);
-  padding: var(--wiki-space-5) var(--wiki-space-8);
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-radius-6);
-  background: var(--wiki-color-surface-panel);
-  color: var(--wiki-color-text-primary);
-  font: inherit;
 }

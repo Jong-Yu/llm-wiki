@@ -12,7 +12,7 @@ import {
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
-import { Bot, CircleCheck, History } from 'lucide-react';
+import { Bot, CircleCheck, History, RotateCcw } from 'lucide-react';
 import {
   Alert,
   AlertActions,
@@ -85,7 +85,8 @@ const failureActions = {
   confirm: { label: '같은 요청 확인', command: 'confirm' },
   connect: { label: 'AI 연결하기', to: '/settings?section=ai' },
   diagnose: { label: '연결 다시 확인', command: 'diagnose' },
-  retry: { label: '다시 시도', command: 'retry' },
+  retry: { label: '다시 묻기', command: 'retry' },
+  sessions: { label: '진행 중 작업 보기', to: '/sessions' },
   refresh: { label: '저장 상태 다시 확인', command: 'refresh' },
   retryAnswer: { label: '답변 다시 시도', command: 'retry' },
 } satisfies Record<string, FailureAction>;
@@ -120,7 +121,8 @@ function FailureNotice({
   const actions: Record<Problem, FailureActionId[]> = {
     pending: ['confirm'],
     connection: ['connect', 'diagnose'],
-    failed: showRetry ? ['retry'] : fallback,
+    // 시안 CH-25: ‘다시 묻기’와 ‘진행 중 작업 보기’입니다.
+    failed: showRetry ? ['retry', 'sessions'] : fallback,
     uncertain: fallback,
     recovery: fallback,
     other: fallback,
@@ -155,6 +157,8 @@ function FailureNotice({
                     void model[action.command]();
                   }}
                 >
+                  {/* 시안 CH-25: ‘다시 묻기’ 앞에 되돌림 그림을 둡니다. */}
+                  {id === 'retry' && <RotateCcw aria-hidden="true" />}
                   {action.label}
                 </Button>
               ) : (

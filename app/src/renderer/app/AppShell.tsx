@@ -15,8 +15,10 @@ import {
   ListTodoIcon,
   MessageSquareIcon,
   NetworkIcon,
+  RefreshCwIcon,
   SettingsIcon,
   ShieldIcon,
+  WifiOffIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type {
@@ -27,12 +29,16 @@ import { connectionGateway } from '@renderer/platform/connection';
 import { installUpdate, readUpdateStatus } from '@renderer/platform/update';
 import type { UpdateStatus } from '@contracts/update.contract';
 import { Icon } from '@renderer/shared/ui/Icon';
-import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
 import { TaskTray } from '@renderer/features/browse-ai-sessions';
 import { useTodoCount } from '@renderer/features/browse-review-queue';
 import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button,
   PortalContainerContext,
   Toaster,
   TooltipProvider,
@@ -128,7 +134,7 @@ const pageTitles: Readonly<Record<string, string>> = {
   '/ontology': '온톨로지',
   '/chat': 'AI 채팅',
   '/artifact': '산출물',
-  '/analysis-proposals': '관계 추출 결과 비교',
+  '/analysis-proposals': '관계 추출 결과',
   '/sessions': 'AI 세션',
   '/sessions/history': '지난 기록',
   '/jobs': '분석 작업',
@@ -154,6 +160,13 @@ const workspaceDataRoutes: readonly string[] = [
 
 /** 하위 영역이 여럿이라 헤더·본문 영역을 각각 별도 패널로 나누는 화면입니다. */
 const splitPanelRoutes: readonly string[] = ['/ontology'];
+/** 서버가 끊겨도 작성 중인 입력이 남는 화면입니다. 끊김 상자는 여기서만 보입니다. */
+const inputRoutes: readonly string[] = [
+  '/chat',
+  '/register',
+  '/document',
+  '/templates',
+];
 
 /** 공개 연결 상태만 관찰하며 화면의 권한·자료 조회는 각 feature에 맡깁니다. */
 function useConnectionDisplay(path: string): ConnectionDisplay {
@@ -745,11 +758,33 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               data-workspace-container
               tabIndex={-1}
             >
-              {serverUnreachable && (
-                <ConnectionNotice
-                  kind="server-disconnected"
-                  action={<Link to="/settings">연결 설정 확인</Link>}
-                />
+              {/* 시안 CH-29 · FR-11: 입력이 남는 화면(채팅·등록·문서·템플릿)에서만 위 상자로 알리고, 다른 화면은 아래 줄 표시만 둡니다. */}
+              {serverUnreachable && inputRoutes.includes(location.pathname) && (
+                <Alert variant="destructive" role="alert">
+                  <WifiOffIcon />
+                  <AlertTitle>서버와 연결이 끊겼습니다</AlertTitle>
+                  <AlertDescription>
+                    저장하지 않은 입력은 그대로 남아 있습니다. 연결 상태는
+                    자동으로 다시 확인합니다.
+                  </AlertDescription>
+                  <AlertActions>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={(): void => {
+                        window.dispatchEvent(
+                          new Event('wiki-connection-changed'),
+                        );
+                      }}
+                    >
+                      <RefreshCwIcon />
+                      다시 연결
+                    </Button>
+                    <Button variant="ghost" size="sm" asChild>
+                      <Link to="/settings">설정 열기</Link>
+                    </Button>
+                  </AlertActions>
+                </Alert>
               )}
               {switching && (
                 <StatusNotice tone="info" title="작업 공간을 바꾸는 중" />

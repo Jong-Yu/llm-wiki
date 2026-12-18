@@ -34,10 +34,10 @@ test.describe('AI 실행 실패', () => {
         : code === 'ai_unexpected_tool_activity'
           ? '도구 실행이 허용되지 않아 답변을 중단했어요'
           : code === 'ai_incomplete_turn'
-            ? '답변이 끝나기 전에 실행이 종료됐어요'
+            ? '답변을 마치지 못했습니다'
             : code === 'ai_execution_failed'
-              ? '답변 처리 중 오류가 발생했어요'
-            : '답변 결과를 확인하지 못했어요';
+              ? '답변을 마치지 못했습니다'
+              : '답변 결과를 확인하지 못했어요';
       await expect(failure(page)).toContainText(title);
       await expect(failure(page)).not.toContainText(code);
       // 연결 문제에는 설정, 다른 실행 실패에는 해당 요청의 재시도를 제공한다.
@@ -48,7 +48,7 @@ test.describe('AI 실행 실패', () => {
       else {
         await expect(failure(page)).toContainText('질문은 그대로 남아 있어요');
         await expect(
-          page.getByRole('button', { name: '다시 시도' }),
+          page.getByRole('button', { name: '다시 묻기' }),
         ).toBeVisible();
         await expect(
           page.getByRole('link', { name: 'AI 연결하기' }),
@@ -90,7 +90,7 @@ test.describe('AI 실행 실패', () => {
     await ask(page, '센서 경고 온도 조건은? #도구호출');
     await expect(failure(page)).toBeVisible();
     expect(await aiCalls()).toHaveLength(1);
-    await page.getByRole('button', { name: '다시 시도' }).click();
+    await page.getByRole('button', { name: '다시 묻기' }).click();
     await expect.poll(async () => (await aiCalls()).length).toBe(2);
     await expect(failure(page)).toBeVisible();
     await shot(page, '재시도-다시-실패');

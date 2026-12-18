@@ -80,10 +80,10 @@ async function setDraft(value: string): Promise<void> {
 async function downloadMarkdown(): Promise<void> {
   // 시안 CH-18 파일 카드의 형식 메뉴(Radix)는 포인터를 누를 때 열립니다.
   await until(
-    "[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='다른 형식으로'&&!x.disabled)",
+    "[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='내려받기'&&!x.disabled)",
   );
   await js(
-    "(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='다른 형식으로'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); })()",
+    "(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='내려받기'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); })()",
   );
   const menuItem = `[...document.querySelectorAll('button[role="menuitem"]')].find(x=>x.textContent.startsWith('Markdown (.md)'))`;
   await until(`Boolean(${menuItem})`);
@@ -691,7 +691,7 @@ async function verify(): Promise<void> {
     await click('대화로');
     // 일반 답변과 본문 없는/실패한 파일 답변에는 내려받기 행동이 없습니다.
     const noDownload =
-      "![...document.querySelectorAll('button')].some(x=>['내려받기','다른 형식으로'].includes(x.textContent.trim()))";
+      "![...document.querySelectorAll('button')].some(x=>['내려받기'].includes(x.textContent.trim()))";
     assert.equal(await js(noDownload), true);
     await js(
       "window.__chatChecks.answerMode='empty'; location.hash='/chat?conversationId='+'a'.repeat(32)",

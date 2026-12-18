@@ -567,6 +567,8 @@
 // 시안 OD-03: 정정 화면은 넓은 원문과 오른쪽 360px 입력 칸입니다.
 .correctionComparison {
   grid-template-columns: minmax(0, 1fr) 360px;
+  // 시안 OD-03: 원문 제목이 화면 칸 맨 위에서 바로 시작합니다.
+  padding-top: 0;
 }
 // 시안 OD-04: 판단 화면은 넓은 근거와 오른쪽 320px 판단 상자입니다.
 .reviewComparison {

@@ -102,8 +102,10 @@ export function chatRunFailure(code: string | null): ChatRunFailure {
       };
     case 'ai_incomplete_turn':
       return {
-        title: '답변이 끝나기 전에 실행이 종료됐어요',
-        message: '완료된 답변을 받지 못했습니다. 질문은 그대로 남아 있어요.',
+        // 시안 CH-25
+        title: '답변을 마치지 못했습니다',
+        message:
+          'AI 실행이 비정상으로 끝났습니다. 질문은 그대로 남아 있어요. 같은 질문을 다시 보낼 수 있습니다.',
         connection: false,
       };
     case 'ai_timeout':
@@ -143,7 +145,7 @@ export function chatRunFailure(code: string | null): ChatRunFailure {
           connection: false,
         };
       return {
-        title: '답변 처리 중 오류가 발생했어요',
+        title: '답변을 마치지 못했습니다',
         message: '작업을 완료하지 못했습니다. 질문은 그대로 남아 있어요.',
         connection: false,
       };

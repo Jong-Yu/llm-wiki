@@ -123,6 +123,8 @@
   p {
     margin: 0 0 12px;
     white-space: pre-line;
+    // 시안 DH-01: 원문 한 줄은 28px 줄에 4px 사이를 두어 32px 간격으로 보입니다.
+    line-height: 32px;
   }
   ul,
   ol {

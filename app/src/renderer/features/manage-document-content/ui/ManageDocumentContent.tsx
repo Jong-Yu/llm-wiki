@@ -20,6 +20,7 @@ import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import {
   documentTitleKey,
+  rememberDocumentTitles,
   useRouteTitle,
 } from '@renderer/shared/lib/routeTitle';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
@@ -374,6 +375,9 @@ function LoadedDocument({
   );
   // 이미 읽은 제목을 위치 경로·탭 제목에 알립니다.
   useRouteTitle(documentTitleKey(current.document), displayName);
+  useEffect((): void => {
+    rememberDocumentTitles([[current.document, displayName]]);
+  }, [current.document, displayName]);
   const extractionBlocked =
     !session.canExtract || model.restoration !== null || editing;
   const relationValue = relationChecked ? relations?.value : undefined;
@@ -418,7 +422,7 @@ function LoadedDocument({
       className={cn(
         styles.root,
         panelOpen &&
-          'grid grid-cols-1 items-start gap-6 @min-[900px]/workspace:grid-cols-[minmax(0,1fr)_320px]',
+          'grid grid-cols-1 items-start gap-6 @min-[900px]/workspace:grid-cols-[minmax(0,1fr)_344px]',
       )}
       data-layout={editing ? 'work' : 'reading'}
     >
@@ -822,7 +826,9 @@ function LoadedDocument({
               <XIcon />
             </KitButton>
           </div>
-          <PropertyList>
+          {/* 시안 DH-04: 머리 아래 줄을 긋고, 이름 칸은 100px로 둡니다. */}
+          <Separator />
+          <PropertyList className="[grid-template-columns:100px_minmax(0,1fr)]!">
             <PropertyItem
               label="설명"
               valueClassName={description ? undefined : chips.muted}
@@ -833,14 +839,18 @@ function LoadedDocument({
               label="태그"
               valueClassName={tags.length > 0 ? undefined : chips.muted}
             >
-              {tags.length > 0 ? tags.join(', ') : '없음'}
-            </PropertyItem>
-            <PropertyItem label="형식·크기">
-              Markdown ·{' '}
-              {(bytes / 1024).toLocaleString('ko-KR', {
-                maximumFractionDigits: 1,
-              })}{' '}
-              KB
+              {/* 시안 DH-04: 태그는 칩으로 보입니다. 형식·크기는 제목 아래 줄과 같아 빼었습니다. */}
+              {tags.length > 0 ? (
+                <span className="flex flex-wrap gap-1">
+                  {tags.map((tag: string): JSX.Element => (
+                    <KitBadge key={tag} variant="neutral">
+                      {tag}
+                    </KitBadge>
+                  ))}
+                </span>
+              ) : (
+                '없음'
+              )}
             </PropertyItem>
             <PropertyItem label="원본">
               {current.metadata?.source
@@ -850,7 +860,7 @@ function LoadedDocument({
             <PropertyItem label="작성">
               {authorshipLabel(current.authorship, session.principal)}
             </PropertyItem>
-            <PropertyItem label="저장 경로">{current.document}</PropertyItem>
+            <PropertyItem label="저장 위치">{current.document}</PropertyItem>
           </PropertyList>
           <Separator />
           <DocumentVersionList

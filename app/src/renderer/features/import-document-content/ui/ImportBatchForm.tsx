@@ -367,7 +367,8 @@ export function ImportBatchForm({
       />
     );
   return (
-    <div className="mx-auto grid w-full max-w-form gap-4">
+    // 시안 RG-05: 등록 권한이 없으면 안내 상자가 본문 폭 전체를 씁니다.
+    <div className={`mx-auto grid w-full gap-4 ${allowed ? 'max-w-form' : ''}`}>
       {allowed ? null : <PermissionNotice what="문서 등록" />}
       {aiRequired ? (
         <Alert variant="info" role="status">

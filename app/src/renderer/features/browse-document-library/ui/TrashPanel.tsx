@@ -123,7 +123,7 @@ export function TrashPanel({
   if (!model.page) return <LoadingRows rows={4} />;
   if (items.length === 0)
     return (
-      <div className="grid place-items-center gap-2 rounded-lg border border-dashed py-16 text-center">
+      <div className="mt-2 grid place-items-center gap-2 rounded-lg border border-dashed py-16 text-center">
         <ClockIcon className="size-6 text-muted-foreground" />
         <p className="font-medium">휴지통이 비어 있습니다</p>
         <p className="text-sm text-muted-foreground">
@@ -205,7 +205,7 @@ export function TrashPanel({
         <ul
           aria-label="휴지통 항목"
           className={cn(
-            'overflow-hidden rounded-lg border',
+            'm-0 list-none overflow-hidden rounded-lg border p-0',
             model.loading && 'opacity-60',
           )}
         >

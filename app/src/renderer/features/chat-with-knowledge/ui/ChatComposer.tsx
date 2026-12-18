@@ -136,7 +136,7 @@ type ChatComposerProps = {
   running: boolean;
   /** 이미 오간 대화가 있는지입니다. 있으면 "이어서 질문하세요"로 안내합니다. */
   inConversation: boolean;
-  /** 마지막 오류 뒤라면 "질문을 수정해서 다시 보낼 수도 있어요"로 안내합니다. */
+  /** 마지막 오류 뒤인지입니다. 시안대로 "이어서 질문하세요"로 안내합니다. */
   afterError: boolean;
   /** 마지막 답변이 파일 형식 요청에 답한 것이면 형식 추천 안내를 보입니다. */
   fileHint: boolean;
@@ -286,13 +286,6 @@ export function ChatComposer({
       (item: TemplateSummary): boolean => `tpl-${item.id}` === template,
     ) ?? templateById(template);
   const modelLabel = currentModel === 'default' ? '' : ` · ${currentModel}`;
-  // 시안 CH: 평소 안내(Enter 전송…)는 입력칸 밑에 띄우지 않고 읽기 도구에만 남깁니다.
-  const defaultHint =
-    !sessionHint &&
-    !running &&
-    !locked &&
-    attachments.length === 0 &&
-    !fileHint;
 
   const fileActions = [onPickFile && '＋', onDropFiles && '끌어다 놓기']
     .filter(Boolean)
@@ -418,15 +411,14 @@ export function ChatComposer({
               ? '질문을 입력하세요'
               : answeringClarification
                 ? '답변을 입력하세요'
-                : running
-                  ? '답변이 끝나면 이어서 질문할 수 있어요'
-                  : afterError
-                    ? '질문을 수정해서 다시 보낼 수도 있어요'
-                    : attachments.length > 0
-                      ? '첨부한 자료에 대해 질문하세요'
-                      : inConversation
-                        ? '이어서 질문하세요'
-                        : '문서에 대해 질문하세요'
+                : // 시안 CH-10 · CH-25: 답변 중이거나 실패 뒤에도 ‘이어서 질문하세요’로 안내합니다.
+                  running || afterError
+                  ? '이어서 질문하세요'
+                  : attachments.length > 0
+                    ? '첨부한 자료에 대해 질문하세요'
+                    : inConversation
+                      ? '이어서 질문하세요'
+                      : '문서에 대해 질문하세요'
           }
           disabled={disabled || reading}
           role={mention ? 'combobox' : undefined}
@@ -552,9 +544,8 @@ export function ChatComposer({
       </form>
       <p
         id="knowledge-chat-hint"
-        className={
-          defaultHint && !answeringClarification ? styles.srOnly : styles.hint
-        }
+        // 시안 CH-10~20: 입력창 아래 안내 줄은 화면에 두지 않고 화면 읽기 프로그램에만 전합니다(되물음 답변만 보임).
+        className={answeringClarification ? styles.hint : styles.srOnly}
       >
         {answeringClarification
           ? '답변을 보내면 이어서 진행해요. 자료·양식 변경은 새 대화에서 해 주세요.'
