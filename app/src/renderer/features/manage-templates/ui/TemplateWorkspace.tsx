@@ -113,7 +113,7 @@ export function TemplateWorkspace({
           </Button>
         </HeaderActions>
         {!canWrite && (
-          <div className="mb-6">
+          <div className="mb-5">
             <PermissionNotice what="템플릿 등록" />
           </div>
         )}

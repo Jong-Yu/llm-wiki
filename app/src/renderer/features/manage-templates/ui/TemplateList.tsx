@@ -238,7 +238,7 @@ export function TemplateList({
       )}
       {star.error && <StatusNotice tone="error">{star.error}</StatusNotice>}
       {starred.length > 0 && current === 0 && (
-        <section className="grid gap-3" aria-label="별표 · 자주 씀">
+        <section className="grid gap-2.5" aria-label="별표 · 자주 씀">
           <h2 className="m-0 flex items-center gap-2 text-sm font-medium text-muted-foreground">
             <Star aria-hidden="true" className="size-4" />
             별표 · 자주 씀
@@ -249,7 +249,7 @@ export function TemplateList({
         </section>
       )}
       {visible.length > 0 ? (
-        <section className="grid gap-3" aria-label="모든 템플릿">
+        <section className="grid gap-2.5" aria-label="모든 템플릿">
           <h2 className="m-0 text-sm font-medium text-muted-foreground">
             {category === ALL ? '모든 템플릿' : '고른 분류'} {matches.length}
           </h2>
