@@ -23,6 +23,13 @@ const aiModelsShape = {
   claude: aiModelSchema,
 };
 export const aiModelsSchema = z.object(aiModelsShape).strict();
+/**
+ * 질문 답변의 생각 깊이(시안 CH-09: 빠르게·보통·깊게, D-186). null은 고르지 않음으로,
+ * 도구 기본값(Claude는 D-179의 low, Codex는 도구 기본)을 그대로 씁니다.
+ */
+export const aiEffortSchema = z.enum(['low', 'medium', 'high']);
+export type AiEffort = z.infer<typeof aiEffortSchema>;
+export const DEFAULT_AI_EFFORT: AiEffort | null = null;
 const runtimeSettingsShape = {
   root: z.string().max(4096),
   python: z.string().max(4096),
@@ -33,7 +40,11 @@ const runtimeSettingsShape = {
   tessdata: z.string().max(4096),
 };
 export const runtimeSettingsSchema = z
-  .object({ ...runtimeSettingsShape, models: aiModelsSchema })
+  .object({
+    ...runtimeSettingsShape,
+    models: aiModelsSchema,
+    effort: aiEffortSchema.nullable(),
+  })
   .strict();
 /** 모델 필드가 없던 옛 저장 파일을 읽기 위한 형태입니다(없으면 모두 default). */
 export const storedRuntimeSettingsSchema = z
@@ -46,6 +57,7 @@ export const storedRuntimeSettingsSchema = z
       })
       .strict()
       .default({ codex: DEFAULT_AI_MODEL, claude: DEFAULT_AI_MODEL }),
+    effort: aiEffortSchema.nullable().default(DEFAULT_AI_EFFORT),
   })
   .strict();
 export type RuntimeSettings = z.infer<typeof runtimeSettingsSchema>;
@@ -63,6 +75,9 @@ export const runtimeRequestSchema = z.discriminatedUnion('operation', [
       provider: aiProviderSchema,
       model: aiModelSchema,
     })
+    .strict(),
+  z
+    .object({ operation: z.literal('select-effort'), effort: aiEffortSchema })
     .strict(),
   z
     .object({ operation: z.literal('choose'), kind: runtimePathKindSchema })

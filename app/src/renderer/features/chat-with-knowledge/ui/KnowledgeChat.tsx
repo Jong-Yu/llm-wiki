@@ -3,6 +3,7 @@ import { useTemplateCatalogQuery } from '@renderer/domains/templates';
 import { templatesGateway } from '@renderer/platform/templates';
 import { Icon } from '@renderer/shared/ui/Icon';
 import type { ExportFormat } from '@contracts/fileExports.contract';
+import type { AiEffort, AiProvider } from '@contracts/runtime.contract';
 import { ConnectionNotice, EmptyState } from '@renderer/shared/ui/PageNotice';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
@@ -27,7 +28,6 @@ import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { chatTitleKey, useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { Button as KitButton, Hint } from '@renderer/shared/ui/kit';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import { aiModelOptions } from '../model/aiModelOptions';
 import {
   downloadAnswerMarkdown,
   loadChatAccess,
@@ -352,15 +352,17 @@ function ConnectedKnowledgeChat({
       : model.runtime?.activeProvider === 'codex'
         ? 'Codex'
         : 'AI';
-  const currentModel = model.runtime?.activeModel ?? 'default';
-  const fixedOptions = model.runtime
-    ? aiModelOptions[model.runtime.activeProvider]
-    : [];
-  const modelOptions = fixedOptions.some(
-    (option: { value: string }): boolean => option.value === currentModel,
-  )
-    ? fixedOptions
-    : [...fixedOptions, { value: currentModel, label: currentModel }];
+  // 시안 CH-09: 고르지 않았으면 도구 기본값을 보입니다(Claude는 D-179의 빠르게, Codex는 보통).
+  const effort: AiEffort =
+    model.runtime?.settings.effort ??
+    (model.runtime?.activeProvider === 'claude' ? 'low' : 'medium');
+  const providerStatus =
+    model.runtime?.cliConnection?.provider === model.runtime?.activeProvider &&
+    model.runtime?.cliConnection?.status === 'connected'
+      ? '연결됨'
+      : aiUnavailable
+        ? '연결 필요'
+        : '사용 중';
   const failedRun =
     model.run?.status === 'failed' || model.run?.local.status === 'failed';
   const answerCount = model.run?.answers.length ?? 0;
@@ -973,10 +975,14 @@ function ConnectedKnowledgeChat({
                 webEnabled={model.thread.webEnabled}
                 onWebEnabled={model.setWebEnabled}
                 providerName={provider}
-                models={modelOptions}
-                currentModel={currentModel}
-                onModel={(value: string): void => {
-                  void model.selectModel(value);
+                provider={model.runtime?.activeProvider ?? null}
+                providerStatus={providerStatus}
+                effort={effort}
+                onProvider={(value: AiProvider): void => {
+                  void model.selectProvider(value);
+                }}
+                onEffort={(value: AiEffort): void => {
+                  void model.selectEffort(value);
                 }}
                 modelDisabled={modelDisabled}
                 scope={

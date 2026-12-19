@@ -11,7 +11,7 @@ import type {
   SubmitEvent,
 } from 'react';
 import { Icon } from '@renderer/shared/ui/Icon';
-import type { AiModelOption } from '../model/aiModelOptions';
+import type { AiEffort, AiProvider } from '@contracts/runtime.contract';
 import { templateById } from '../model/answerTemplates';
 import type { TemplateSummary } from '@contracts/templates.contract';
 import {
@@ -34,28 +34,44 @@ import {
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@renderer/shared/ui/kit';
 
 type ComposerModelProps = {
   providerName: string;
-  models: readonly AiModelOption[];
-  currentModel: string;
-  onModel: (value: string) => void;
+  /** 지금 답하는 AI입니다. 아직 모르면 null입니다. */
+  provider: AiProvider | null;
+  /** 지금 AI의 연결 상태 말(예: 연결됨)입니다. */
+  status: string;
+  /** 고른 생각 깊이입니다. 고르지 않았으면 도구 기본값을 보입니다. */
+  effort: AiEffort;
+  onProvider: (value: AiProvider) => void;
+  onEffort: (value: AiEffort) => void;
   disabled: boolean;
   locked: boolean;
 };
-/** 시안 CH-09: 입력칸 도구 줄의 ‘● Codex ⌄’에서 모델을 고릅니다. 답할 AI 자체는 설정에서 바꿉니다. */
+const PROVIDERS: { value: AiProvider; label: string }[] = [
+  { value: 'codex', label: 'Codex' },
+  { value: 'claude', label: 'Claude Code' },
+];
+const EFFORTS: { value: AiEffort; label: string; hint?: string }[] = [
+  { value: 'low', label: '빠르게' },
+  { value: 'medium', label: '보통' },
+  { value: 'high', label: '깊게', hint: '토큰 더 씀' },
+];
+/** 시안 CH-09: 입력칸 도구 줄의 ‘● Codex ⌄’에서 답할 AI와 생각 깊이를 고릅니다(D-186). */
 function ComposerModel({
   providerName,
-  models,
-  currentModel,
-  onModel,
+  provider,
+  status,
+  effort,
+  onProvider,
+  onEffort,
   disabled,
   locked,
 }: ComposerModelProps): JSX.Element {
-  const label = (option: AiModelOption): string =>
-    option.value === 'default' ? '기본 설정' : option.label;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -64,7 +80,7 @@ function ComposerModel({
           variant="ghost"
           size="sm"
           className="h-8 gap-1 px-2 text-muted-foreground"
-          aria-label={`모델 고르기 · ${providerName}`}
+          aria-label={`답할 AI 고르기 · ${providerName}`}
           disabled={disabled}
         >
           <span
@@ -72,20 +88,51 @@ function ComposerModel({
             className={`size-2 rounded-full ${locked ? 'bg-muted-foreground' : 'bg-success'}`}
           />
           {providerName}
-          {currentModel !== 'default' && (
-            <span className="text-xs">· {currentModel}</span>
-          )}
           <ChevronDown className="!size-3.5" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent side="top" align="start" className="w-56">
-        <DropdownMenuLabel>모델 · {providerName}</DropdownMenuLabel>
-        <DropdownMenuRadioGroup value={currentModel} onValueChange={onModel}>
-          {models.map((option: AiModelOption): JSX.Element => (
-            <DropdownMenuRadioItem key={option.value} value={option.value}>
-              {label(option)}
-            </DropdownMenuRadioItem>
-          ))}
+      <DropdownMenuContent side="top" align="start" className="w-64">
+        <DropdownMenuLabel>답할 AI</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={provider ?? ''}
+          onValueChange={(value: string): void => {
+            if (value === 'codex' || value === 'claude') onProvider(value);
+          }}
+        >
+          {PROVIDERS.map(
+            (option: { value: AiProvider; label: string }): JSX.Element => (
+              <DropdownMenuRadioItem key={option.value} value={option.value}>
+                {option.label}
+                <DropdownMenuShortcut>
+                  {option.value === provider ? status : '바꾸면 연결 확인'}
+                </DropdownMenuShortcut>
+              </DropdownMenuRadioItem>
+            ),
+          )}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>생각 깊이</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={effort}
+          onValueChange={(value: string): void => {
+            if (value === 'low' || value === 'medium' || value === 'high')
+              onEffort(value);
+          }}
+        >
+          {EFFORTS.map(
+            (option: {
+              value: AiEffort;
+              label: string;
+              hint?: string;
+            }): JSX.Element => (
+              <DropdownMenuRadioItem key={option.value} value={option.value}>
+                {option.label}
+                {option.hint && (
+                  <DropdownMenuShortcut>{option.hint}</DropdownMenuShortcut>
+                )}
+              </DropdownMenuRadioItem>
+            ),
+          )}
         </DropdownMenuRadioGroup>
       </DropdownMenuContent>
     </DropdownMenu>
@@ -113,9 +160,11 @@ type ChatComposerProps = {
   onWebEnabled: (value: boolean) => void;
   /** AI 이름(예: Claude Code)과 선택한 모델입니다. 안내 문구와 ＋ 메뉴에 보입니다. */
   providerName: string;
-  models: readonly AiModelOption[];
-  currentModel: string;
-  onModel: (value: string) => void;
+  provider: AiProvider | null;
+  providerStatus: string;
+  effort: AiEffort;
+  onProvider: (value: AiProvider) => void;
+  onEffort: (value: AiEffort) => void;
   modelDisabled: boolean;
   /** 질문 범위가 고정된 경우의 문서 이름과 해제 동작입니다. */
   scope: {
@@ -170,9 +219,11 @@ export function ChatComposer({
   webEnabled,
   onWebEnabled,
   providerName,
-  models,
-  currentModel,
-  onModel,
+  provider,
+  providerStatus,
+  effort,
+  onProvider,
+  onEffort,
   modelDisabled,
   scope,
   locked,
@@ -285,7 +336,6 @@ export function ChatComposer({
     registeredTemplates.find(
       (item: TemplateSummary): boolean => `tpl-${item.id}` === template,
     ) ?? templateById(template);
-  const modelLabel = currentModel === 'default' ? '' : ` · ${currentModel}`;
 
   const fileActions = [onPickFile && '＋', onDropFiles && '끌어다 놓기']
     .filter(Boolean)
@@ -506,9 +556,11 @@ export function ChatComposer({
           )}
           <ComposerModel
             providerName={providerName}
-            models={models}
-            currentModel={currentModel}
-            onModel={onModel}
+            provider={provider}
+            status={providerStatus}
+            effort={effort}
+            onProvider={onProvider}
+            onEffort={onEffort}
             disabled={modelDisabled || optionsDisabled}
             locked={locked}
           />
@@ -558,7 +610,7 @@ export function ChatComposer({
                   ? attachmentHint
                   : fileHint
                     ? '파일이 필요하면 원하는 형식을 말해 주세요'
-                    : `Enter 전송 · Shift+Enter 줄바꿈 · ${providerName}${modelLabel}`))}
+                    : `Enter 전송 · Shift+Enter 줄바꿈 · ${providerName}`))}
       </p>
     </div>
   );

@@ -13,7 +13,11 @@ import type {
   ExportFormat,
   MarkdownExportResult,
 } from '@contracts/fileExports.contract';
-import type { AiProvider, RuntimeSnapshot } from '@contracts/runtime.contract';
+import type {
+  AiEffort,
+  AiProvider,
+  RuntimeSnapshot,
+} from '@contracts/runtime.contract';
 import type {
   WorkspaceOperation,
   WorkspaceRequest,
@@ -449,6 +453,42 @@ export async function selectChatModel(
     throw new ChatRequestError(
       'model_unavailable',
       '모델을 바꾸지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
+    );
+  }
+}
+
+/** 시안 CH-09: 채팅에서 답할 AI를 바꿉니다. 로그인돼 있으면 다음 질문부터 바로 쓰고, 아니면 로그인 창을 엽니다. */
+export async function selectChatProvider(
+  provider: AiProvider,
+): Promise<RuntimeSnapshot> {
+  try {
+    await executeRuntime({ operation: 'select-provider', provider });
+    const snapshot = await executeRuntime({ operation: 'connect-cli' });
+    useAiConnection.update(snapshot);
+    return snapshot;
+  } catch {
+    throw new ChatRequestError(
+      'model_unavailable',
+      '답할 AI를 바꾸지 못했습니다. 설정에서 연결을 확인해 주세요.',
+    );
+  }
+}
+
+/** 시안 CH-09: 생각 깊이(빠르게·보통·깊게)를 저장해 다음 질문부터 씁니다. */
+export async function selectChatEffort(
+  effort: AiEffort,
+): Promise<RuntimeSnapshot> {
+  try {
+    const snapshot = await executeRuntime({
+      operation: 'select-effort',
+      effort,
+    });
+    useAiConnection.update(snapshot);
+    return snapshot;
+  } catch {
+    throw new ChatRequestError(
+      'model_unavailable',
+      '생각 깊이를 바꾸지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
     );
   }
 }

@@ -668,7 +668,7 @@ export const scenarios = [
   { id: 'S-0B', group: 'AI 세션', screen: '분석 작업 상세', state: '불러오는 중', data: 'altered', route: '/jobs?jobId=' + 'a'.repeat(32), rules: { 'analysis:read': hang }, settle: 800 },
   { id: 'C-24', group: 'AI 채팅', screen: 'AI 채팅', state: '모델 선택 메뉴(Claude)', data: 'altered', route: '/chat', kind: 'overlay', settle: 800,
     rules: { 'runtime:execute': { mode: 'transform', fn: "if (value && value.ok) { value.data.activeProvider = 'claude'; } return value;" } },
-    act: async (page) => { /* 시안 CH-09: 입력칸 도구 줄의 모델 단추에서 고릅니다. */ await page.getByRole('button', { name: /모델 고르기/ }).click(); } },
+    act: async (page) => { /* 시안 CH-09: 입력칸 도구 줄의 AI 단추에서 답할 AI와 생각 깊이를 고릅니다. */ await page.getByRole('button', { name: /답할 AI 고르기/ }).click(); } },
 
   { id: 'T-16', group: '템플릿', screen: '템플릿 상세', state: '보관된 템플릿', settle: 1500,
     act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1500); } },

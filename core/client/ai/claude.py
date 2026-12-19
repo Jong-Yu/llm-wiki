@@ -421,8 +421,8 @@ class ClaudeAdapter(CodexAdapter):
                 await self._check_question_profile(executable, env)
                 metadata["question_profile"]["feature_support_checked"] = True
                 # 질문 답변에만 추론 강도를 요청한다(D-179). 추출·대조 등 다른 호출은 바꾸지 않는다.
-                from .question_profile import CLAUDE_EFFORT
-                effort = CLAUDE_EFFORT if getattr(self, "_question_effort_supported", False) else None
+                from .question_profile import question_effort
+                effort = question_effort() if getattr(self, "_question_effort_supported", False) else None
                 if effort is not None:
                     arguments.extend(["--effort", effort])
                 metadata["question_profile"]["effort"] = effort

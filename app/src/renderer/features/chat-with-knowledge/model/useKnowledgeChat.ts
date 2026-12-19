@@ -2,7 +2,11 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import { useAiConnection } from '@renderer/platform/aiConnection';
-import type { RuntimeSnapshot } from '@contracts/runtime.contract';
+import type {
+  AiEffort,
+  AiProvider,
+  RuntimeSnapshot,
+} from '@contracts/runtime.contract';
 import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { isDocumentPath } from '@contracts/documents.contract';
 import { createChatRecovery } from '../api/chatRecovery';
@@ -24,7 +28,8 @@ import {
   ChatRequestError,
   chatRunsApi,
   readChatRuntime,
-  selectChatModel,
+  selectChatEffort,
+  selectChatProvider,
   requestChat,
   runChat,
 } from '../api/knowledgeChat.api';
@@ -79,8 +84,10 @@ export type KnowledgeChatModel = {
   runtime: RuntimeSnapshot | null;
   /** 이 PC에서 이어 갈 AI 세션이 있는지입니다. 확인 전·불가·실패는 null입니다. */
   resumable: boolean | null;
-  /** 입력창에서 고른 모델을 바로 저장해 다음 질문부터 씁니다. */
-  selectModel: (value: string) => Promise<void>;
+  /** 시안 CH-09: 입력창에서 답할 AI를 바꿉니다. */
+  selectProvider: (value: AiProvider) => Promise<void>;
+  /** 시안 CH-09: 입력창에서 생각 깊이를 바꿉니다. */
+  selectEffort: (value: AiEffort) => Promise<void>;
   pending: ChatPending | null;
   setDraft: (value: string) => void;
   /** 붙여넣은 글이나 파일에서 읽은 글을 첨부 칩으로 더합니다. 한도를 넘으면 앞부분만 담고 알립니다. */
@@ -1148,14 +1155,29 @@ export function useKnowledgeChat(
         setError('');
       }
     },
-    /** 입력창에서 고른 모델을 바로 저장해 다음 질문부터 씁니다. 실패하면 이전 선택을 유지하고 알립니다. */
-    selectModel: async (value: string): Promise<void> => {
+    /** 고른 AI·생각 깊이를 바로 저장해 다음 질문부터 씁니다. 실패하면 이전 선택을 유지하고 알립니다. */
+    selectProvider: async (value: AiProvider): Promise<void> => {
       if (!runtime || busy || chatRunActive(run)) return;
+      if (value === runtime.activeProvider) return;
       try {
-        await selectChatModel(runtime.activeProvider, value);
+        await selectChatProvider(value);
       } catch (cause: unknown) {
         setError(
-          cause instanceof Error ? cause.message : '모델을 바꾸지 못했습니다.',
+          cause instanceof Error
+            ? cause.message
+            : '답할 AI를 바꾸지 못했습니다.',
+        );
+      }
+    },
+    selectEffort: async (value: AiEffort): Promise<void> => {
+      if (!runtime || busy || chatRunActive(run)) return;
+      try {
+        await selectChatEffort(value);
+      } catch (cause: unknown) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : '생각 깊이를 바꾸지 못했습니다.',
         );
       }
     },

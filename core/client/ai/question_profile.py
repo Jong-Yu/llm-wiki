@@ -34,6 +34,15 @@ SETTINGS = (
 # Claude 질문 답변의 추론 강도(D-179). 이미 고정된 근거를 정리하는 일이라 low에서 품질은 같고
 # 토큰·시간이 약 1/3 줄었다. CLI가 --effort를 모르면 요청하지 않고 기록에 남긴다.
 CLAUDE_EFFORT = "low"
+# 앱의 ‘생각 깊이’(시안 CH-09, D-186). 사용자가 고른 값만 받고 그 밖에는 위 기본값을 쓴다.
+_EFFORTS = {"low", "medium", "high"}
+
+
+def question_effort():
+    """앱이 WIKI_AI_EFFORT로 넘긴 생각 깊이. 없거나 모르는 값이면 기본(low)."""
+    import os
+    value = os.environ.get("WIKI_AI_EFFORT", "")
+    return value if value in _EFFORTS else CLAUDE_EFFORT
 
 # Large registered-template responses share output capacity with reasoning.
 # This explicit request is observable; it does not assert a provider default
