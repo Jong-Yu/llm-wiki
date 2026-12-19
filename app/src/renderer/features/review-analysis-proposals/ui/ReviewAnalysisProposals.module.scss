@@ -77,8 +77,8 @@
   line-height: var(--wiki-component-control-line-height);
   margin: 0 0 var(--wiki-space-12);
 }
-.workspace h3,
-.workspace h4 {
+.workspace h3:where(:not([data-slot])),
+.workspace h4:where(:not([data-slot])) {
   font-size: var(--wiki-font-size-13);
   line-height: var(--wiki-component-control-line-height);
   margin: 0 0 var(--wiki-space-8);
@@ -128,7 +128,7 @@
 .form > :is(h2, h3, p, details) {
   margin-block: 0;
 }
-.form > button {
+.form > button:where(:not([data-slot])) {
   align-self: flex-start;
 }
 .form label {
@@ -136,9 +136,9 @@
   flex-direction: column;
   gap: var(--wiki-space-6);
 }
-.form input:not([type='checkbox']),
-.form textarea,
-.form select {
+.form input:where(:not([data-slot])):not([type='checkbox']),
+.form textarea:where(:not([data-slot])),
+.form select:where(:not([data-slot])) {
   width: 100%;
   min-width: 0;
   box-sizing: border-box;
@@ -149,15 +149,15 @@
   color: var(--wiki-color-text-primary);
   font: inherit;
 }
-.form input:not([type='checkbox']),
-.form select {
+.form input:where(:not([data-slot])):not([type='checkbox']),
+.form select:where(:not([data-slot])) {
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
 }
-.form select {
+.form select:where(:not([data-slot])) {
   padding-right: var(--wiki-component-control-height);
 }
-.form textarea {
+.form textarea:where(:not([data-slot])) {
   resize: vertical;
 }
 .form
@@ -181,7 +181,7 @@
   gap: var(--wiki-space-8);
   min-height: var(--wiki-component-control-height-small);
 }
-.check input {
+.check input:where(:not([data-slot])) {
   flex: 0 0 auto;
   width: var(--wiki-space-16);
   height: var(--wiki-space-16);
@@ -296,32 +296,7 @@
   padding: var(--wiki-space-24);
 }
 .initialContent {
-  margin: var(--wiki-space-24) 0;
-}
-.emptyCard {
-  display: grid;
-  justify-items: center;
-  gap: var(--wiki-space-12);
-  padding: var(--wiki-space-32) var(--wiki-space-16);
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-component-control-radius);
-  color: var(--wiki-color-text-secondary);
-  text-align: center;
-  h2,
-  p {
-    margin: 0;
-  }
-  h2 {
-    color: var(--wiki-color-text-primary);
-    font-size: var(--wiki-font-size-14);
-  }
-  details {
-    justify-self: stretch;
-    text-align: left;
-  }
-  > :last-child {
-    margin-bottom: 0;
-  }
+  margin: 0 0 var(--wiki-space-24);
 }
 // 원문 전체 비교 밖의 기술 정보는 한 묶음으로 접어 두고 필요할 때만 엽니다.
 .advanced > summary {
@@ -421,7 +396,7 @@
   align-items: center;
   gap: var(--wiki-space-8) var(--wiki-space-16);
 }
-.removedRow > button {
+.removedRow > button:where(:not([data-slot])) {
   margin-left: auto;
 }
 

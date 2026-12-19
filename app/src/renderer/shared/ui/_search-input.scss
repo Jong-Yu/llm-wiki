@@ -12,7 +12,7 @@
   padding: var(--wiki-space-7) var(--wiki-space-12);
   background: var(--wiki-color-surface-canvas);
   color: var(--wiki-color-text-secondary);
-  input {
+  input:where(:not([data-slot])) {
     box-sizing: border-box;
     width: 100%;
     min-width: 0;

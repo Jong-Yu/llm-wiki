@@ -3,6 +3,8 @@ import {
   adminWorkspaceTitleKey,
   artifactTitleKey,
   documentTitleKey,
+  ontologyViewTitleKey,
+  chatTitleKey,
   sourceTitleKey,
   templateTitleKey,
 } from '@renderer/shared/lib/routeTitle';
@@ -51,15 +53,20 @@ export function workspacePageKey(pathname: string, search: string): string {
 /**
  * 화면 칸이 페이지 여백 없이 끝까지 붙는 화면입니다. 높이를 꽉 채워 칸을 나누는 지도·검토·채팅·비교·가이드가 해당하며
  * 이 화면들은 안쪽 여백을 스스로 정합니다. 나머지 화면은 칸이 넣는 공통 여백을 씁니다(UI RULES 3.1).
+ * 원본과 등록할 내용을 나란히 고치는 내용 확인(`/documents?workflowId=…`)도 시안 CR처럼 끝까지 붙입니다.
  */
-export function workspacePageBleeds(pathname: string): boolean {
-  return [
-    '/ontology',
-    '/review',
-    '/chat',
-    '/analysis-proposals',
-    '/guide',
-  ].includes(pathname);
+export function workspacePageBleeds(
+  pathname: string,
+  search: string = '',
+): boolean {
+  if (
+    pathname === '/documents' &&
+    new URLSearchParams(search).has('workflowId')
+  )
+    return true;
+  return ['/ontology', '/chat', '/analysis-proposals', '/guide'].includes(
+    pathname,
+  );
 }
 
 /** 직접 주소 진입에서는 대상의 상위 화면을 명시적으로 선택합니다. */
@@ -118,6 +125,15 @@ export function workspaceBreadcrumb(
       const templates: WorkspaceCrumb = { label: '템플릿', to: '/templates' };
       if (query.get('mode') === 'register')
         return [templates, { label: '템플릿 등록' }];
+      // 시안 TP-09: 편집은 ‘← 템플릿 이름 | 편집’입니다.
+      if (templateId && query.get('mode') === 'edit')
+        return [
+          {
+            label: titleOf(templateTitleKey(templateId)) ?? '템플릿 상세',
+            to: `/templates?${new URLSearchParams({ templateId })}`,
+          },
+          { label: '편집' },
+        ];
       return templateId
         ? [
             templates,
@@ -159,7 +175,7 @@ export function workspaceBreadcrumb(
             ? `/document?path=${encodeURIComponent(document)}`
             : undefined,
         },
-        { label: '관계 추출 결과 비교' },
+        { label: '관계 추출 결과' },
       ];
     }
     case '/jobs':
@@ -167,15 +183,13 @@ export function workspaceBreadcrumb(
     case '/documents':
     case '/tasks':
       if (query.has('jobId')) return [documents, { label: '등록 진행' }];
-      if (query.has('workflowId'))
-        return [
-          documents,
-          {
-            label:
-              titleOf(`workflow:${query.get('workflowId') ?? ''}`) ??
-              '내용 확인',
-          },
-        ];
+      if (query.has('workflowId')) {
+        // 시안 CR: 문서 이름 > 내용 확인
+        const title = titleOf(`workflow:${query.get('workflowId') ?? ''}`);
+        return title
+          ? [documents, { label: title }, { label: '내용 확인' }]
+          : [documents, { label: '내용 확인' }];
+      }
       return query.get('taskId')
         ? [
             documents,
@@ -196,12 +210,30 @@ export function workspaceBreadcrumb(
       ];
     case '/notifications':
       return [{ label: '할 일' }];
-    case '/ontology':
-      return [{ label: '온톨로지' }];
+    case '/ontology': {
+      // 시안 OE·OD: ‘온톨로지 › 경고 관리자 중심’ · ‘온톨로지 › 문서 이름’
+      const document = query.get('path');
+      if (document)
+        return [
+          { label: '온톨로지', to: '/ontology' },
+          {
+            label:
+              titleOf(documentTitleKey(document)) ?? documentLabel(document),
+          },
+        ];
+      const view = titleOf(ontologyViewTitleKey);
+      return view
+        ? [{ label: '온톨로지' }, { label: view }]
+        : [{ label: '온톨로지' }];
+    }
     case '/review':
       return [{ label: '할 일' }];
-    case '/chat':
-      return [{ label: 'AI 채팅' }];
+    case '/chat': {
+      const conversation = titleOf(chatTitleKey);
+      return conversation
+        ? [{ label: 'AI 채팅' }, { label: conversation }]
+        : [{ label: 'AI 채팅' }];
+    }
     case '/sessions':
       return [{ label: 'AI 세션' }];
     case '/sessions/history':

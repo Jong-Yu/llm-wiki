@@ -40,14 +40,17 @@
   *::after {
     box-sizing: border-box;
   }
-  :where(button, input) {
-    font: inherit;
-    color: inherit;
-    outline-offset: var(--wiki-space-4);
-  }
-  button:disabled {
-    cursor: not-allowed;
-    opacity: var(--wiki-opacity-disabled);
+  // 기본 모양은 base 층에 둡니다. 층 밖이면 시안 클래스(text-foreground · focus-ring 등)를 늘 이깁니다.
+  @layer base {
+    :where(button, input):where(:not([data-slot])) {
+      font: inherit;
+      color: inherit;
+      outline-offset: var(--wiki-space-4);
+    }
+    :where(button:disabled):where(:not([data-slot])) {
+      cursor: not-allowed;
+      opacity: var(--wiki-opacity-disabled);
+    }
   }
   :is(button, input):focus-visible {
     outline: var(--wiki-border-width-selected) solid
@@ -58,12 +61,14 @@
 .login {
   box-sizing: border-box;
   width: 100%;
-  max-width: 460px;
+  // 시안 로그인 Card: max-w-md(448) · p-6 · rounded-xl · shadow-sm
+  max-width: 448px;
   margin: auto;
-  padding: var(--wiki-space-32);
+  padding: var(--wiki-space-24);
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  border-radius: var(--wiki-radius-12, 12px);
   background-color: var(--wiki-color-surface-canvas);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
   flex-shrink: 0;
   h1 {
     margin: 0 0 var(--wiki-space-24);
@@ -74,10 +79,34 @@
     color: var(--wiki-color-text-secondary);
   }
 }
+.login .loginBrand,
 .loginBrand {
+  // 시안 Brand: 표시 24 · 간격 8 · 16px 600 · 글자 사이 조금 좁게
   display: flex;
   align-items: center;
-  gap: var(--wiki-space-12);
+  gap: var(--wiki-space-8);
+  margin: 0;
+  font-size: var(--wiki-font-size-16);
+  font-weight: var(--wiki-font-weight-semibold, 600);
+  line-height: 24px;
+  letter-spacing: -0.025em;
+}
+
+.login.waiting {
+  // 시안 WT: w-[420px] · grid gap-4, 이름은 14px 600 글자만
+  display: grid;
+  gap: var(--wiki-space-16);
+  max-width: 420px;
+  .loginBrand {
+    font-size: var(--wiki-font-size-14);
+    line-height: 22px;
+    letter-spacing: normal;
+  }
+}
+
+// 시안 CardHeader(p-6) 아래 CardContent까지 24: 폼 자체 위 여백 8에 16을 더합니다.
+.login:not(.waiting) .loginBrand {
+  margin-bottom: var(--wiki-space-16);
 }
 
 .login .loginMark {
@@ -97,16 +126,19 @@
   border: 0;
 }
 .accountModes {
+  // 시안 LG-05: shadcn 밑줄 탭과 같게, 칸 아래 1px 선 위에 고른 탭만 2px 주황 밑줄입니다.
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0;
   min-width: 0;
+  height: 40px;
   padding: 0;
-  margin: 0;
+  // 시안 TabsContent mt-2: 탭 아래 첫 칸까지 폼 간격 16에 8을 더합니다.
+  margin: 0 0 var(--wiki-space-8);
   border: 0;
   border-bottom: 1px solid var(--wiki-color-border-default);
   border-radius: 0;
-  background-color: var(--wiki-color-surface-canvas);
+  background: transparent;
   label {
     position: relative;
     display: block;
@@ -114,21 +146,28 @@
     justify-self: stretch;
   }
   span {
-    display: block;
-    padding: var(--wiki-space-9) var(--wiki-space-12);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 40px;
+    margin-bottom: -1px;
+    padding: 0 4px;
     border: 0;
-    border-bottom: var(--wiki-border-width-selected) solid transparent;
-    border-radius: var(--wiki-component-control-radius);
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
     color: var(--wiki-color-text-secondary);
     font-size: var(--wiki-font-size-14);
-    text-align: center;
+    font-weight: var(--wiki-font-weight-medium);
     cursor: pointer;
+    transition: color 0.15s;
   }
+  span:hover {
+    color: var(--wiki-color-text-primary);
+  }
+  // 시안 LG-05: 고른 탭은 진한 글자와 주황 밑줄입니다.
   input:checked + span {
     border-bottom-color: var(--wiki-color-action-primary);
-    color: var(--wiki-color-action-primary);
-    background-color: var(--wiki-color-surface-canvas);
-    font-weight: var(--wiki-font-weight-semibold);
+    color: var(--wiki-color-text-primary);
   }
   input:focus-visible + span {
     outline: var(--wiki-border-width-selected) solid
@@ -164,11 +203,6 @@
   padding: 0;
   margin: 0;
   border: 0;
-}
-.fields input:not([type='checkbox']) {
-  font-size: var(--wiki-font-size-13);
-  padding: var(--wiki-space-7) var(--wiki-space-12);
-  background-color: var(--wiki-color-surface-canvas);
 }
 .note.workspaceNote {
   margin-top: var(--wiki-space-8);
@@ -230,7 +264,7 @@
     opacity: var(--wiki-opacity-disabled);
   }
 }
-.layout button:disabled {
+.layout button:where(:not([data-slot])):disabled {
   cursor: not-allowed;
   opacity: 0.45;
 }
@@ -267,7 +301,7 @@
       font-size: var(--wiki-font-size-13);
       font-weight: 400;
     }
-    > select {
+    > select:where(:not([data-slot])) {
       grid-column: 2;
       grid-row: 1;
     }
@@ -414,11 +448,6 @@
     font-size: var(--wiki-font-size-12);
   }
 }
-.restart {
-  margin: var(--wiki-space-5) 0 0;
-  color: var(--wiki-color-status-warning);
-  font-size: var(--wiki-font-size-12);
-}
 @container workspace (width < 640px) {
   .scopeFields {
     grid-template-columns: 1fr;
@@ -487,10 +516,6 @@
   }
 }
 
-.fields input:not([type='checkbox']) {
-  min-height: var(--wiki-component-control-height);
-  line-height: var(--wiki-component-control-line-height);
-}
 .textButton {
   min-height: var(--wiki-component-control-height);
 }
@@ -623,12 +648,10 @@
   align-items: center;
   justify-content: space-between;
 }
-.aiFold,
 .foldButton {
   min-width: 0;
   border-top: 1px solid var(--wiki-color-border-default);
 }
-.aiFold > summary,
 .foldButton {
   display: flex;
   align-items: baseline;
@@ -640,32 +663,10 @@
   color: var(--wiki-color-text-primary);
   cursor: pointer;
 }
-.aiFold > summary {
-  list-style: none;
-  &::-webkit-details-marker {
-    display: none;
-  }
-}
 .chevron {
   margin-inline-start: auto;
   color: var(--wiki-color-text-secondary);
   font-size: 11.5px;
-}
-.aiFold[open] > summary > .chevron {
-  transform: rotate(90deg);
-}
-.aiFold[data-hide-closed='true']:not([open]) {
-  display: none;
-}
-.foldHint {
-  min-width: 0;
-  margin-inline-start: auto;
-  color: var(--wiki-color-text-secondary);
-  font-size: 11.5px;
-  overflow-wrap: anywhere;
-}
-.foldHint + .chevron {
-  margin-inline-start: 0;
 }
 .foldButton {
   border-inline: 0;
@@ -677,8 +678,7 @@
 
 @media (pointer: coarse) {
   .provider,
-  .foldButton,
-  .aiFold > summary {
+  .foldButton {
     min-height: var(--wiki-component-control-height-touch);
   }
 }
@@ -704,7 +704,7 @@
 .assignmentRefresh {
   position: relative;
   display: inline-flex;
-  > button {
+  > button:where(:not([data-slot])) {
     width: var(--wiki-component-control-height-small);
     min-width: 32px;
     padding: 0;

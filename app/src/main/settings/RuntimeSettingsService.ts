@@ -40,6 +40,8 @@ import {
   aiProviderSchema,
   isAiRuntimePreparationFailure,
   storedRuntimeSettingsSchema,
+  aiEffortSchema,
+  DEFAULT_AI_EFFORT,
 } from '@contracts/runtime.contract';
 import type {
   RuntimeSettings,
@@ -224,6 +226,7 @@ export class RuntimeSettingsService {
         process.env.TESSDATA_PREFIX ||
         (process.env.WIKI_TESSERACT ? '' : bundled?.tessdata || ''),
       models: { codex: DEFAULT_AI_MODEL, claude: DEFAULT_AI_MODEL },
+      effort: DEFAULT_AI_EFFORT,
     };
     this.#initial = { ...this.#settings };
   }
@@ -299,6 +302,8 @@ export class RuntimeSettingsService {
     process.env.WIKI_CLAUDE_CLI = value.claude;
     // 시작 때 선택한 제공자의 모델만 실행기에 전달합니다('default'면 인자를 넘기지 않음).
     process.env.WIKI_AI_MODEL = value.models[value.provider];
+    if (value.effort) process.env.WIKI_AI_EFFORT = value.effort;
+    else delete process.env.WIKI_AI_EFFORT;
     if (value.root) {
       process.env.WIKI_CLIENT_ROOT = value.root;
       process.env.WIKI_ANALYSIS_PROJECT_ROOT = value.root;
@@ -402,6 +407,19 @@ export class RuntimeSettingsService {
       models: { ...this.#initial.models, [name]: value },
     };
     if (this.#initial.provider === name) process.env.WIKI_AI_MODEL = value;
+    return this.snapshot();
+  }
+  /** 생각 깊이는 고르는 즉시 저장하고 다음 질문부터 씁니다(시안 CH-09, D-186). */
+  async selectEffort(effort: string): Promise<RuntimeSnapshot> {
+    if (this.#busy || this.#issue) throw new Error('settings_unavailable');
+    const value = aiEffortSchema.parse(effort);
+    const base = this.#savedSettings ?? this.#settings;
+    const saved = { ...base, effort: value };
+    await this.#writeSettings(saved);
+    this.#savedSettings = saved;
+    this.#settings = { ...this.#settings, effort: value };
+    this.#initial = { ...this.#initial, effort: value };
+    process.env.WIKI_AI_EFFORT = value;
     return this.snapshot();
   }
   /**

@@ -4,6 +4,7 @@ import {
   TEMPLATES_CHANNELS,
   templateSessionSchema,
   templateChooseFileSchema,
+  templateDropFileSchema,
   templateReadRequestSchema,
   templateSaveRequestSchema,
   templateArchiveRequestSchema,
@@ -39,6 +40,14 @@ export function registerTemplateHandlers(
           templateChooseFileSchema.parse(value),
           getWindow() ?? undefined,
         ),
+    ],
+    [
+      TEMPLATES_CHANNELS.dropFile,
+      (value: unknown): Promise<unknown> => {
+        const request = templateDropFileSchema.parse(value);
+        const { filename, bytes, previousFileId, ...session } = request;
+        return service.selectBytes(session, filename, bytes, previousFileId);
+      },
     ],
     [
       TEMPLATES_CHANNELS.save,

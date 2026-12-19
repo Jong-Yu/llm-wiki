@@ -413,9 +413,11 @@ class ProposalExecution:
             if draft is None:
                 await self.current()
                 self.emit("progress", phase="extracting")
+                cache = ({"cache_prefix_characters": assembled["cache_prefix_characters"]}
+                         if getattr(adapter, "supports_cache_prefix", False) else {})
                 draft = await self.guarded(adapter.run(prompt=assembled["prompt"], schema=assembled["schema"],
                     output_schema=assembled["cli_schema"], directory=self.directory / "invocation",
-                    on_event=CandidatePreview(self.emit)), lease)
+                    on_event=CandidatePreview(self.emit), **cache), lease)
                 record(self.directory, "draft.json", draft)
                 text = json.dumps(draft["value"]["submission"], ensure_ascii=False)
                 raw = text.encode("utf-8")

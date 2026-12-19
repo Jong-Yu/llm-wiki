@@ -21,36 +21,42 @@
       ) minmax(0, 1fr);
   }
 }
-:where(.appShell) {
-  &,
-  *,
-  *::before,
-  *::after {
-    box-sizing: border-box;
-  }
-  // 공통 부품(data-slot)은 Tailwind 층의 색을 쓰므로 층 밖 규칙으로 덮지 않습니다.
-  :where(button, input, textarea, select):not([data-slot]) {
-    font: inherit;
-    color: inherit;
-  }
-  :where(a):not([data-slot]) {
-    color: inherit;
-    text-decoration: none;
-  }
-  :where(a:hover):not([data-slot]) {
-    color: var(--wiki-color-action-primary);
-  }
-  :where(h1, h2, h3, p) {
-    margin: 0;
-  }
-  :where(svg) {
-    flex-shrink: 0;
-  }
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--wiki-color-border-default) transparent;
+// 초기화는 Tailwind의 base 층에 둡니다. 층 밖에 두면 층 안의 유틸리티(text-primary 등)를 늘 이겨
+// 링크·단추에 준 색이 사라집니다(예: 주황이어야 할 ‘글 붙여넣기’가 검게 보임).
+@layer base {
+  :where(.appShell) {
+    &,
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+    // 공통 부품(data-slot)은 Tailwind 층의 색을 쓰므로 층 밖 규칙으로 덮지 않습니다.
+    // 초기화는 세부도 0(:where)으로 두어 각 부품의 클래스(예: 주 단추의 흰 글자)를 덮지 않게 합니다.
+    :where(button, input, textarea, select):where(:not([data-slot])) {
+      font: inherit;
+      color: inherit;
+    }
+    :where(a):where(:not([data-slot])) {
+      color: inherit;
+      text-decoration: none;
+    }
+    :where(a:hover):where(:not([data-slot])) {
+      color: var(--wiki-color-action-primary);
+    }
+    :where(h1, h2, h3, p) {
+      margin: 0;
+    }
+    :where(svg) {
+      flex-shrink: 0;
+    }
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--wiki-color-border-default) transparent;
+    }
   }
 }
+
 .sidebar {
   grid-column: 1;
   grid-row: 1;
@@ -59,35 +65,47 @@
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  margin: var(--wiki-layout-workbench-panel-gap) 0
-    var(--wiki-layout-workbench-panel-gap)
+  // 시안 앱 틀은 바깥 p-3 pb-0: 아래는 상태줄과 바로 붙습니다.
+  margin: var(--wiki-layout-workbench-panel-gap) 0 0
     var(--wiki-layout-workbench-panel-gap);
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  // 시안 앱 틀(shell2): rounded-xl · p-3 · 칸 사이 gap-4
+  border-radius: var(--wiki-radius-12, 12px);
   background: var(--wiki-color-surface-panel);
-  padding: 0 12px 12px;
+  padding: 12px;
+  gap: 16px;
 }
 .brand {
   display: flex;
   min-width: 0;
-  height: 60px;
-  min-height: 60px;
+  height: 40px;
+  min-height: 40px;
   align-items: center;
-  gap: 10px;
-  padding: 0 6px;
-  font-size: 15px;
-  font-weight: 650;
+  gap: 8px;
+  font-size: var(--wiki-font-size-16, 16px);
+  font-weight: var(--wiki-font-weight-semibold, 600);
+  line-height: 24px;
+  letter-spacing: -0.025em;
 }
 .navigationBadge {
+  // 시안 Badge neutral(활성 메뉴에서는 default): h-5 · min-w-5 · px-1 · 12px 500
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   margin-left: auto;
   min-width: 20px;
-  padding: 0 6px;
+  height: 20px;
+  padding: 0 4px;
   border-radius: 999px;
   font-size: var(--wiki-font-size-12);
-  line-height: 18px;
-  text-align: center;
-  color: var(--wiki-color-button-primary-foreground);
-  background: var(--wiki-color-button-primary-background);
+  font-weight: var(--wiki-font-weight-medium, 500);
+  line-height: 16px;
+  color: var(--wiki-color-ui-muted-foreground);
+  background: var(--wiki-color-ui-muted);
+  [aria-current='page'] > & {
+    color: var(--wiki-color-ui-primary-foreground);
+    background: var(--wiki-color-ui-primary);
+  }
 }
 .navigationText {
   overflow: hidden;
@@ -98,12 +116,13 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: var(--wiki-component-control-height);
-  margin: 2px 0 20px;
+  min-height: 40px;
   padding: 0 var(--wiki-space-12);
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-component-control-radius);
+  border-radius: var(--wiki-radius-8, 8px);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
   font-size: var(--wiki-font-size-13);
+  font-weight: var(--wiki-font-weight-medium, 500);
   background: var(--wiki-color-surface-canvas);
 }
 .workspaceArrow {
@@ -115,16 +134,19 @@
   flex-direction: column;
   gap: 4px;
 }
-.navigation a,
+.navigation a:where(:not([data-slot])),
 .settingsLink {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: var(--wiki-space-8);
+  // 시안 NavItem: h-9 · px-3 · gap-3 · text-base(14) · 아이콘 20
+  gap: var(--wiki-space-12, 12px);
   min-height: var(--wiki-component-control-height);
   padding: 0 var(--wiki-space-12);
   border-radius: var(--wiki-component-control-radius);
   color: var(--wiki-color-text-secondary);
-  font-size: 13px;
+  font-size: var(--wiki-font-size-14, 14px);
+  line-height: 22px;
   &:hover:not([aria-current='page']) {
     background: var(--wiki-color-surface-hover);
     color: var(--wiki-color-text-primary);
@@ -132,8 +154,7 @@
   &[aria-current='page'] {
     background: var(--wiki-color-action-surface);
     color: var(--wiki-color-action-primary);
-    font-weight: var(--wiki-font-weight-semibold);
-    box-shadow: inset 2px 0 var(--wiki-color-action-primary);
+    font-weight: var(--wiki-font-weight-medium, 500);
   }
 }
 // 도움말처럼 링크 모양으로 놓는 메뉴 단추입니다.
@@ -149,8 +170,9 @@
   }
 }
 .sidebarBottom {
+  display: grid;
+  gap: 4px;
   margin-top: auto;
-  padding-top: 16px;
 }
 /* 모든 화면이 같은 구조: 위치 경로 헤더 패널 + 본문 패널(들)을 패널 간격으로 나눕니다. */
 .main {
@@ -161,7 +183,8 @@
   min-height: 0;
   flex-direction: column;
   gap: var(--wiki-layout-workbench-panel-gap);
-  margin: var(--wiki-layout-workbench-panel-gap);
+  margin: var(--wiki-layout-workbench-panel-gap)
+    var(--wiki-layout-workbench-panel-gap) 0;
   container: workbench / inline-size;
 }
 .topbar {
@@ -171,11 +194,13 @@
   flex-shrink: 0;
   align-items: center;
   justify-content: flex-start;
-  gap: 12px;
-  padding: 0 24px;
+  gap: 8px;
+  // 시안 PageHeader: h-14 · rounded-xl · px-4 · gap-2 · shadow-sm
+  padding: 0 16px;
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  border-radius: var(--wiki-radius-12, 12px);
   background: var(--wiki-color-surface-canvas);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
 }
 .sidebarToggle {
   display: inline-flex;
@@ -198,18 +223,25 @@
   }
 }
 .sidebarToggle {
-  width: var(--wiki-component-control-height);
+  // 시안 ghost icon-sm 단추: 32 · 진한 글자 · 아이콘 16
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
   padding: 0;
+  color: var(--wiki-color-text-primary);
+  border: 0;
 }
 .backButton {
   display: inline-flex;
   flex-shrink: 0;
   align-items: center;
   justify-content: center;
-  width: var(--wiki-component-control-height);
-  height: var(--wiki-component-control-height);
+  // 시안 뒤로 단추: ghost icon-sm(32)
+  width: 32px;
+  height: 32px;
+  min-height: 0;
   padding: 0;
-  border: 1px solid transparent;
+  border: 0;
   border-radius: var(--wiki-component-control-radius);
   background: transparent;
   color: var(--wiki-color-text-secondary);
@@ -219,11 +251,36 @@
     color: var(--wiki-color-text-primary);
   }
   // 다른 화면에서 건너왔으면 출발 화면 이름을 함께 보입니다.
+  // 시안: ghost sm 단추(h-8 · px-3 · gap-2 · 13px 500 · 흐린 글자 · -ml-1)
   &[data-labelled='true'] {
-    gap: var(--wiki-space-4);
+    gap: var(--wiki-space-8);
     width: auto;
-    padding: 0 var(--wiki-space-8);
-    font: inherit;
+    height: 32px;
+    margin-left: -4px;
+    padding: 0 var(--wiki-space-12);
+    font-size: var(--wiki-font-size-13);
+    font-weight: var(--wiki-font-weight-medium, 500);
+    line-height: 20px;
+  }
+}
+// 덧씌운 작업 화면의 ‘← 돌아갈 곳 | 제목’ 자리입니다. 차 있으면 위치 경로와 뒤로 단추를 숨깁니다.
+.topbarTitleSlot {
+  display: contents;
+}
+.topbarTitle {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  &:empty {
+    display: none;
+  }
+}
+.topbar:has(.topbarTitle:not(:empty)) {
+  > .backButton,
+  > .backSeparator,
+  > .breadcrumb {
+    display: none;
   }
 }
 .backSeparator {
@@ -250,11 +307,13 @@
     align-items: center;
     gap: var(--wiki-space-8);
   }
-  a {
-    color: var(--wiki-color-action-primary);
+  // 시안 PageHeader(shadcn Breadcrumb): 상위 위치는 흐린 글자, 올리면 진하게.
+  a:where(:not([data-slot])) {
+    border-radius: 4px;
+    color: var(--wiki-color-text-secondary);
     white-space: nowrap;
     &:hover {
-      text-decoration: underline;
+      color: var(--wiki-color-text-primary);
     }
   }
   li > span:last-child {
@@ -264,14 +323,20 @@
   }
 }
 .crumbSeparator {
+  display: inline-flex;
+  color: var(--wiki-color-text-secondary);
+}
+.breadcrumb li > span:not(.crumbSeparator, .crumbCurrent) {
   color: var(--wiki-color-text-secondary);
 }
 .crumbCurrent {
   margin: 0;
   overflow: hidden;
   font-size: inherit;
-  font-weight: var(--wiki-font-weight-semibold);
-  line-height: inherit;
+  // 시안 BreadcrumbPage: 진한 글자 · 500
+  font-weight: var(--wiki-font-weight-medium, 500);
+  color: var(--wiki-color-text-primary);
+  line-height: 22px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -300,6 +365,10 @@
 }
 .topbarActionsSlot {
   display: contents;
+  // 작업 공간을 고르는 동안에는 화면 행동 단추를 감춥니다.
+  &[hidden] {
+    display: none;
+  }
 }
 .topbarActionsSlot:has(.topbarActions:empty) + .actionsToggle {
   display: none !important;
@@ -310,8 +379,9 @@
   min-height: 0;
   overflow: hidden;
   border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
+  border-radius: var(--wiki-radius-12, 12px);
   background: var(--wiki-color-surface-canvas);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
   container: workspace / inline-size;
 }
 /* 화면 이동 때 프로그램이 주는 포커스(스킵 링크·스크린 리더 안내용)는 본문 전체를 감싸는 큰 윤곽선으로 보이지 않게 합니다. 안쪽 조작 요소의 포커스 표시는 그대로입니다. */
@@ -329,11 +399,11 @@
   grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  gap: 16px;
+  // 시안 상태줄: h-8 · px-4 · gap-2 · 바탕색 그대로(선 없음)
+  gap: 8px;
   min-width: 0;
-  padding: 0 12px;
-  border-top: 1px solid var(--wiki-color-border-default);
-  background: var(--wiki-color-surface-panel);
+  padding: 0 16px;
+  background: transparent;
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
   line-height: var(--wiki-font-line-height-caption);
@@ -341,23 +411,22 @@
 .connection {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-shrink: 0;
 }
 .connectedDot,
+.checkingDot,
 .disconnectedDot {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   border-radius: 50%;
-  background: var(--wiki-color-text-secondary);
+  background: var(--wiki-color-status-danger);
 }
 .connectedDot {
   background: var(--wiki-color-status-success);
 }
-.statusWorkspace {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.checkingDot {
+  background: var(--wiki-color-status-warning);
 }
 .sessionStatus {
   display: flex;
@@ -383,20 +452,18 @@
   .sidebar {
     padding-inline: 10px;
   }
-  // 접힌 사이드바에는 펼침 아이콘을 두지 않고, 마우스를 올리면 서랍처럼 열립니다.
-  .sidebarToggle {
+  // 시안 FR-02: 접힌 사이드바 맨 위에는 로고 대신 펼침 아이콘을 둡니다. 마우스를 올려도 서랍처럼 열립니다.
+  .brand {
     display: none;
   }
+  .navigationDot {
+    display: block;
+  }
+  // 시안 FR-02: 펼침 아이콘과 작업 공간 상자 사이는 칸 간격(16)만 둡니다.
   .brandRow {
     flex-direction: column;
     justify-content: center;
     gap: 4px;
-    padding-bottom: 8px;
-  }
-  .brand {
-    height: 44px;
-    min-height: 44px;
-    padding-inline: 5px;
   }
   .navigationText,
   .navigationBadge,
@@ -409,10 +476,28 @@
     border-color: transparent;
     background: transparent;
   }
-  .navigation a,
+  // 시안 FR-02: 접힌 메뉴는 40px 정사각 아이콘 단추이고 아래 단추는 진한 글자입니다.
+  .navigation a:where(:not([data-slot])),
   .settingsLink {
     justify-content: center;
+    width: 40px;
+    height: 40px;
     padding-inline: 0;
+  }
+  .navigation {
+    align-items: center;
+  }
+  // 아래 도움말·설정은 36px 정사각입니다.
+  .sidebarBottom {
+    justify-items: center;
+    .settingsLink {
+      width: 36px;
+      height: 36px;
+      min-height: 0;
+    }
+  }
+  .sidebarBottom :is(a, button) {
+    color: var(--wiki-color-text-primary);
   }
 }
 @keyframes drawerIn {
@@ -450,8 +535,12 @@
     padding-bottom: 0;
   }
   .brand {
+    display: flex;
     height: 60px;
     min-height: 60px;
+  }
+  .navigationDot {
+    display: none;
   }
   .navigationText,
   .navigationBadge,
@@ -464,10 +553,21 @@
     border-color: var(--wiki-color-border-default);
     background: var(--wiki-color-surface-canvas);
   }
-  .navigation a,
+  .navigation a:where(:not([data-slot])),
   .settingsLink {
     justify-content: flex-start;
+    width: 100%;
     padding-inline: var(--wiki-space-12);
+  }
+  .navigation {
+    align-items: stretch;
+  }
+  .sidebarBottom {
+    justify-items: stretch;
+    .settingsLink {
+      width: 100%;
+      height: 40px;
+    }
   }
 }
 @media (max-width: 899px) {
@@ -489,9 +589,6 @@
   }
   .topbar {
     padding-inline: 12px;
-  }
-  .statusWorkspace {
-    display: none;
   }
 }
 @media (max-width: 520px) {
@@ -568,4 +665,17 @@
       display: flex;
     }
   }
+}
+
+// 접힌 사이드바에서 할 일이 있으면 아이콘 오른쪽 위에 빨간 점을 보입니다(시안 FR-02).
+.navigationDot {
+  display: none;
+  position: absolute;
+  top: 6px;
+  right: 50%;
+  width: 7px;
+  height: 7px;
+  margin-right: -13px;
+  border-radius: 50%;
+  background: var(--wiki-color-action-primary);
 }

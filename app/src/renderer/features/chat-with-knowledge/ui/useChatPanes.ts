@@ -37,7 +37,8 @@ export function useChatPanes(
   const restoreEvidenceTrigger = useRef(false);
   const [layout, setLayout] = useState<ChatLayout>('narrow');
   const [activePane, setActivePane] = useState<ChatPane>('conversation');
-  const [historyPreferred, setHistoryPreferred] = useState(true);
+  // 시안 CH: 넓은 화면에서도 대화 목록은 머리글 단추로 열 때만 보입니다.
+  const [historyPreferred, setHistoryPreferred] = useState(false);
   const previousPaneRoute = useRef<{
     answer?: string;
     evidence?: string;

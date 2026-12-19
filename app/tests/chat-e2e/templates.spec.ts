@@ -55,14 +55,14 @@ async function register(
     .first()
     .click();
   await selectFile(application, filePath);
-  await page.getByRole('button', { name: '파일 선택', exact: true }).click();
+  await page.getByRole('button', { name: /고르기/ }).click();
   await page
-    .getByRole('textbox', { name: '템플릿 이름', exact: true })
+    .getByRole('textbox', { name: '이름', exact: true })
     .fill(name);
   await page
     .getByRole('textbox', { name: '지침', exact: true })
     .fill(instructions);
-  await page.getByRole('button', { name: '템플릿 등록', exact: true }).click();
+  await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '편집', exact: true }),
   ).toBeVisible();
@@ -238,10 +238,10 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     ).toBeVisible();
     await page.getByRole('button', { name: '편집', exact: true }).click();
     await expect(
-      page.getByRole('textbox', { name: '템플릿 이름' }),
+      page.getByRole('textbox', { name: '이름', exact: true }),
     ).toHaveValue('회사 화면설계서');
     await expect(
-      page.getByRole('button', { name: '파일 다시 선택' }),
+      page.getByRole('button', { name: '바꾸기', exact: true }),
     ).toBeVisible();
     await expect(
       page.getByRole('button', { name: '템플릿 정보', exact: true }),
@@ -269,8 +269,9 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     );
     await templatesMenu(page);
     const list = page.getByRole('list', { name: '템플릿 목록' });
+    // 시안 TP-01 카드는 파일명 대신 이름·형식·쓰임을 보입니다.
     await expect(
-      list.getByText('회사_화면설계서.pptx', { exact: true }),
+      list.getByRole('button', { name: '회사 화면설계서', exact: true }),
     ).toHaveCount(1);
     await expect(list).not.toContainText(/지침\s*\d+개|작성 룰/);
     await shot(page, '템플릿-목록');
@@ -430,7 +431,7 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     await register(page, app(), source, '충돌 검증 양식', '최초 지침');
     await page.getByRole('button', { name: '편집', exact: true }).click();
     await page
-      .getByRole('textbox', { name: '템플릿 이름', exact: true })
+      .getByRole('textbox', { name: '이름', exact: true })
       .fill('내가 수정한 양식 이름');
     await page.evaluate(async (): Promise<void> => {
       const bridge = window.wiki;
@@ -479,7 +480,7 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
       page.getByRole('button', { name: '최신 내용 비교' }),
     ).toBeVisible();
     await expect(
-      page.getByRole('textbox', { name: '템플릿 이름', exact: true }),
+      page.getByRole('textbox', { name: '이름', exact: true }),
     ).toHaveValue('내가 수정한 양식 이름');
     await page.getByRole('button', { name: '최신 내용 비교' }).click();
     await page
@@ -489,34 +490,19 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
       page.getByRole('textbox', { name: '지침', exact: true }),
     ).toHaveValue('다른 편집에서 갱신한 지침');
     await expect(
-      page.getByRole('textbox', { name: '템플릿 이름', exact: true }),
+      page.getByRole('textbox', { name: '이름', exact: true }),
     ).toHaveValue('내가 수정한 양식 이름');
     await selectFile(app(), replacement);
-    await page.getByRole('button', { name: '파일 다시 선택' }).click();
+    await page.getByRole('button', { name: '바꾸기', exact: true }).click();
     await page.getByRole('button', { name: '저장', exact: true }).click();
     await expect(page.getByRole('article', { name: '지침' })).toContainText(
       '다른 편집에서 갱신한 지침',
     );
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
-    await expect(
-      page.getByRole('group', { name: '템플릿 정보' }),
-    ).toContainText('교체양식.txt');
-    const target = join(workRoot, '교체한-원본.txt');
-    await saveTo(app(), target);
-    await page.getByRole('button', { name: '원본 내려받기' }).click();
-    await expect
-      .poll(async (): Promise<string> =>
-        readFile(target, 'utf8').catch((): string => ''),
-      )
-      .toBe('이름: {{이름}}\n내용: {{내용}}');
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
+    // 시안 TP-06(D-186): 상세에는 정보·더보기 단추가 없고, 미리보기 아래 줄에 파일 이름이 나옵니다.
+    await expect(page.getByText(/교체양식\.txt · 첫 장/)).toBeVisible();
     await page.getByRole('button', { name: '편집', exact: true }).click();
     await page
-      .getByRole('textbox', { name: '템플릿 이름', exact: true })
+      .getByRole('textbox', { name: '이름', exact: true })
       .fill('메뉴 왕복 중 보존할 초안');
     await page
       .getByRole('navigation', { name: '기본 메뉴' })
@@ -528,11 +514,11 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
       .click();
     await page.getByRole('button', { name: '편집', exact: true }).click();
     await expect(
-      page.getByRole('textbox', { name: '템플릿 이름', exact: true }),
+      page.getByRole('textbox', { name: '이름', exact: true }),
     ).toHaveValue('메뉴 왕복 중 보존할 초안');
   });
 
-  test('기타 파일도 등록·원본 보존하고 지원되지 않는 생성은 차단', async ({
+  test('기타 파일도 등록하고 지원되지 않는 생성은 차단', async ({
     launch,
     openChat,
     app,
@@ -560,28 +546,6 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
         .filter({ hasText: /지원/ })
         .last(),
     ).toBeVisible();
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
-    const target = join(workRoot, '보존된-원본.hwp');
-    await saveTo(app(), target);
-    await page.getByRole('button', { name: '원본 내려받기' }).click();
-    await expect
-      .poll(
-        async (): Promise<number> =>
-          (await readFile(target).catch((): Buffer => Buffer.alloc(0))).length,
-      )
-      .toBe(bytes.length);
-    expect(await readFile(target)).toEqual(bytes);
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
     await shot(page, '미지원-형식-안내');
-    await page.getByRole('button', { name: '더보기', exact: true }).click();
-    await page.getByRole('button', { name: '템플릿 보관' }).click();
-    await page.getByRole('button', { name: '보관', exact: true }).click();
-    await expect(
-      page.getByRole('button', { name: '기존 회사 양식', exact: true }),
-    ).toHaveCount(0);
   });
 });

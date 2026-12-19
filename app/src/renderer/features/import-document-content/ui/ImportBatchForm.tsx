@@ -367,7 +367,8 @@ export function ImportBatchForm({
       />
     );
   return (
-    <div className="mx-auto grid w-full max-w-form gap-4">
+    // 시안 RG-05: 등록 권한이 없으면 안내 상자가 본문 폭 전체를 씁니다.
+    <div className={`mx-auto grid w-full gap-4 ${allowed ? 'max-w-form' : ''}`}>
       {allowed ? null : <PermissionNotice what="문서 등록" />}
       {aiRequired ? (
         <Alert variant="info" role="status">
@@ -404,29 +405,37 @@ export function ImportBatchForm({
           <AlertDescription>{state.error}</AlertDescription>
         </Alert>
       ) : null}
-      <button
-        type="button"
-        data-slot="dropzone"
-        disabled={!allowed || busy}
-        onClick={(): void => {
-          void batch.choose();
-        }}
-        className="grid place-items-center gap-2 rounded-xl border-2 border-dashed px-6 py-10 text-center transition-colors hover:border-primary hover:bg-primary-soft/20 disabled:cursor-not-allowed disabled:opacity-60"
-      >
-        <span className="flex size-10 items-center justify-center rounded-full bg-muted">
+      {allowed ? (
+        <button
+          type="button"
+          data-slot="dropzone"
+          disabled={busy}
+          aria-label="파일 고르기"
+          title="파일당 최대 20 MiB"
+          onClick={(): void => {
+            void batch.choose();
+          }}
+          className="grid w-full cursor-pointer place-items-center gap-1 rounded-lg border-2 border-dashed bg-transparent py-6 text-center text-sm text-muted-foreground transition-colors hover:border-primary/50 disabled:cursor-not-allowed disabled:opacity-60"
+        >
           {state.choosing ? (
             <Spinner className="size-5" />
           ) : (
-            <UploadIcon className="size-5 text-muted-foreground" />
+            <UploadIcon className="size-5" />
           )}
-        </span>
-        <span className="font-medium">
-          {state.choosing ? '파일을 고르는 중…' : '파일 고르기'}
-        </span>
-        <span className="text-sm text-muted-foreground">
-          PDF · DOCX · XLSX · PPTX · 그림 · 여러 개 한 번에 · 파일당 최대 20 MiB
-        </span>
-      </button>
+          <span>
+            {state.choosing ? (
+              '파일을 고르는 중…'
+            ) : (
+              <>
+                끌어다 놓거나 <span className="text-primary">고르기</span>
+              </>
+            )}
+          </span>
+          <span className="text-xs">
+            PDF · DOCX · XLSX · PPTX · 그림 · 여러 개 한 번에
+          </span>
+        </button>
+      ) : null}
       {state.rejected.length > 0 ? (
         <Alert variant="warning" role="status">
           <CircleAlertIcon />
@@ -445,13 +454,18 @@ export function ImportBatchForm({
         </Alert>
       ) : null}
       {rows.length === 0 ? (
-        <p className="text-sm">
-          <Link className="text-primary hover:underline" to="?input=text">
-            글 붙여넣기
-          </Link>
-        </p>
+        allowed && (
+          <p className="m-0 text-sm">
+            <Link
+              className="text-primary no-underline hover:underline"
+              to="?input=text"
+            >
+              글 붙여넣기
+            </Link>
+          </p>
+        )
       ) : (
-        <ul aria-label="등록할 파일" className="grid gap-2">
+        <ul aria-label="등록할 파일" className="m-0 grid list-none gap-2 p-0">
           {rows.map((row: BatchRow): JSX.Element => (
             <FileRow
               key={row.key}
@@ -463,38 +477,40 @@ export function ImportBatchForm({
           ))}
         </ul>
       )}
-      <div className="flex items-center gap-3 border-t pt-4">
-        <span role="status" className="text-sm text-muted-foreground">
-          {state.uploading
-            ? `올리는 중 · ${done.length} / ${rows.length}`
-            : done.length > 0 && unresolved
-              ? `${done.length}개는 등록을 이어 갑니다 · 남은 파일을 처리해 주세요`
-              : rows.length > 0
-                ? '원본은 그대로 보관됩니다'
-                : ''}
-        </span>
-        {done.length > 0 && !state.uploading ? (
-          <Button variant="ghost" asChild>
-            <Link to="/documents">문서 목록</Link>
+      {allowed && (
+        <div className="flex items-center gap-3 border-t pt-4">
+          <span role="status" className="text-sm text-muted-foreground">
+            {state.uploading
+              ? `올리는 중 · ${done.length} / ${rows.length}`
+              : done.length > 0 && unresolved
+                ? `${done.length}개는 등록을 이어 갑니다 · 남은 파일을 처리해 주세요`
+                : rows.length > 0
+                  ? '원본은 그대로 보관됩니다'
+                  : ''}
+          </span>
+          {done.length > 0 && !state.uploading ? (
+            <Button variant="ghost" asChild>
+              <Link to="/documents">문서 목록</Link>
+            </Button>
+          ) : null}
+          <Button
+            className="ml-auto"
+            disabled={!allowed || !batch.ready()}
+            onClick={(): void => {
+              void batch.submitAll();
+            }}
+          >
+            {state.uploading ? (
+              <>
+                <RefreshCwIcon className="animate-spin" />
+                올리는 중
+              </>
+            ) : (
+              `${pending.length || rows.length}개 등록`
+            )}
           </Button>
-        ) : null}
-        <Button
-          className="ml-auto"
-          disabled={!allowed || !batch.ready()}
-          onClick={(): void => {
-            void batch.submitAll();
-          }}
-        >
-          {state.uploading ? (
-            <>
-              <RefreshCwIcon className="animate-spin" />
-              올리는 중
-            </>
-          ) : (
-            `${pending.length || rows.length}개 등록`
-          )}
-        </Button>
-      </div>
+        </div>
+      )}
     </div>
   );
 }

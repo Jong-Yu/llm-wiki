@@ -10,6 +10,15 @@ def access_dict(scope):
     return value
 
 
+def author_dict(scope):
+    """문서 작성 기록용 actor: 접근 범위에 그때의 사용자 이름을 더합니다(D-186)."""
+    value = access_dict(scope)
+    name = getattr(scope, "display_name", "")
+    if type(name) is str and name.strip() and len(name) <= 256:
+        value["display_name"] = name
+    return value
+
+
 def access_basis(scope):
     value = access_dict(scope)
     if value.get("access_revision"):

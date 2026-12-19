@@ -26,6 +26,9 @@ _PNG = b"\x89PNG\r\n\x1a\n"
 _BASE_KEYS = frozenset({"id", "revision", "name", "instructions", "filename", "size_bytes", "sha256",
                         "created_at", "updated_at", "archived"})
 _EXTRA_KEYS = frozenset({"category", "example_questions", "thumbnail"})
+# 등록한 사람(D-186). 이 기록 전에 만든 판본에는 없다.
+_AUTHOR_KEYS = frozenset({"user_id", "display_name"})
+MAX_TITLE = 200
 _ID = re.compile(r"[0-9a-f]{32}")
 _REVISION = re.compile(r"[0-9a-f]{64}")
 
@@ -64,6 +67,21 @@ def _text(value, maximum, *, nonempty=False):
     if "\x00" in value:
         raise TemplateError("invalid_template", "템플릿 내용에 허용되지 않는 문자가 있습니다.")
     return value
+
+
+def _author(value):
+    """등록한 사람 기록: 사용자 ID와 보이는 이름만 둔다."""
+    if (type(value) is not dict or set(value) != _AUTHOR_KEYS
+            or any(type(value[key]) is not str or not 0 < len(value[key]) <= 256 for key in _AUTHOR_KEYS)):
+        raise ValueError()
+    return value
+
+
+def validate_title(value):
+    """최근 쓴 대화 이름: 한 줄, 200자 이내."""
+    if type(value) is not str or not value.strip() or len(value) > MAX_TITLE or any(ord(c) < 32 for c in value):
+        raise TemplateError("invalid_template", "대화 이름은 한 줄, 200자 이내여야 합니다.")
+    return value.strip()
 
 
 def validate_category(value):
@@ -147,7 +165,8 @@ class TemplateStore:
     def _metadata(self, template_id, revision):
         """불변 메타의 전체 지문·소속·필수값을 다시 확인한다."""
         value = files.read_json(self.store, self._directory(template_id) / "versions" / (_revision(revision) + ".json"))
-        if (set(value) not in (_BASE_KEYS, _BASE_KEYS | _EXTRA_KEYS) or value["id"] != template_id
+        if (set(value) not in (_BASE_KEYS, _BASE_KEYS | _EXTRA_KEYS, _BASE_KEYS | _EXTRA_KEYS | {"author"})
+                or value["id"] != template_id
                 or value["revision"] != revision
                 or canonical_json_hash({k: v for k, v in value.items() if k != "revision"}) != revision
                 or type(value["size_bytes"]) is not int or not 0 < value["size_bytes"] <= MAX_FILE_BYTES
@@ -171,10 +190,12 @@ class TemplateStore:
                     raise ValueError()
                 if thumbnail is not None:
                     _revision(thumbnail["sha256"])
+            if "author" in value:
+                _author(value["author"])
         except (ValueError, TypeError, OverflowError, TemplateError):
             raise _corrupt() from None
-        # 옛 판본에는 분류·예시 질문·첫 장 그림이 없으므로 빈 값으로 보여 준다(저장 내용은 그대로).
-        return {"category": "", "example_questions": [], "thumbnail": None, **value}
+        # 옛 판본에는 분류·예시 질문·첫 장 그림·등록한 사람이 없으므로 빈 값으로 보여 준다(저장 내용은 그대로).
+        return {"category": "", "example_questions": [], "thumbnail": None, "author": None, **value}
 
     def _bytes(self, metadata):
         """파일 전체를 크기·SHA-256과 대조한 뒤에만 생성/다운로드에 전달한다."""
@@ -205,6 +226,7 @@ class TemplateStore:
                     usage = self._read_usage(template_id)
                     items.append({**{k: v for k, v in value.items() if k != "instructions"},
                                   "usage_count": usage["count"], "last_used_at": usage["last_used_at"],
+                                  "last_title": usage.get("last_title"),
                                   "starred": template_id in stars})
             items.sort(key=lambda item: (item["updated_at"], item["id"]), reverse=True)
             return {"items": items, "complete": True, "truncated": False}
@@ -245,17 +267,30 @@ class TemplateStore:
         if not path.exists():
             return {"count": 0, "last_used_at": None}
         value = files.read_json(self.store, path)
-        if (set(value) != {"count", "last_used_at"} or type(value["count"]) is not int or value["count"] < 0
+        if (set(value) not in ({"count", "last_used_at"}, {"count", "last_used_at", "last_title"})
+                or type(value["count"]) is not int or value["count"] < 0
                 or type(value["last_used_at"]) is not str):
             raise _corrupt()
+        if "last_title" in value:
+            try:
+                validate_title(value["last_title"])
+            except TemplateError:
+                raise _corrupt() from None
         return value
 
-    def record_use(self, template_id):
-        """결과 파일을 만든 뒤 쓰인 횟수를 하나 올린다. 템플릿 판본·원본은 바꾸지 않는다."""
+    def record_use(self, template_id, title=None):
+        """결과 파일을 만든 뒤 쓰인 횟수를 하나 올린다. 템플릿 판본·원본은 바꾸지 않는다.
+
+        title은 그 결과를 만든 대화 이름이다(시안 TP-06 ‘최근 쓴 대화’). 없으면 남기지 않는다.
+        """
+        if title is not None:
+            title = validate_title(title)
         with self._lock():
             self._catalog(template_id)
             usage = self._read_usage(template_id)
             value = {"count": usage["count"] + 1, "last_used_at": datetime.now(timezone.utc).isoformat()}
+            if title:
+                value["last_title"] = title
             files.write_json(self.store, self._usage_path(template_id), value)
             return value
 
@@ -444,6 +479,12 @@ class TemplateStore:
                         "example_questions": (keep["example_questions"] if payload.get("example_questions") is None
                                               else payload["example_questions"]),
                         "thumbnail": thumbnail_ref}
+            # 등록한 사람은 처음 판본에 남기고 수정·보관 판본에도 그대로 옮긴다. 옛 템플릿은 비워 둔다.
+            author = previous.get("author") if previous else {
+                "user_id": self.scope.user_id,
+                "display_name": (getattr(self.scope, "display_name", "") or self.scope.user_id)[:256]}
+            if author:
+                metadata["author"] = author
             revision = canonical_json_hash(metadata)
             metadata["revision"] = revision
             blob_path = files.checked(self.store, directory / "files" / (metadata["sha256"] + ".bin"))

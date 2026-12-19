@@ -3,10 +3,14 @@ import { useLocation, useSearchParams } from 'react-router';
 import {
   MissingDocument,
   SourceDetail,
+  SourceFileName,
 } from '@renderer/features/browse-document-library';
 import { ManageDocumentContent } from '@renderer/features/manage-document-content';
 import { sourceAnalysisStarter } from '../documents/sourceAnalysisStarter';
-import { DocumentRegistrationTab } from './DocumentRegistrationTab';
+import {
+  DocumentRegistrationBadge,
+  DocumentRegistrationTab,
+} from './DocumentRegistrationTab';
 import {
   RegistrationReadingDocument,
   registrationReadingReference,
@@ -29,8 +33,25 @@ function renderSource(
   );
 }
 
+function renderSourceName(sourceId: string, version: string): ReactNode {
+  return (
+    <SourceFileName
+      sourceId={sourceId}
+      version={version}
+      fallback="원본 연결됨"
+    />
+  );
+}
+
 function renderProgress(document: string, sourceId: string | null): ReactNode {
   return <DocumentRegistrationTab document={document} sourceId={sourceId} />;
+}
+
+function renderProgressBadge(
+  document: string,
+  sourceId: string | null,
+): ReactNode {
+  return <DocumentRegistrationBadge document={document} sourceId={sourceId} />;
 }
 
 function renderMissing(path: string, retry: () => void): ReactNode {
@@ -56,7 +77,9 @@ export function DocumentDetailPage(): JSX.Element {
       key={path}
       path={path}
       renderSource={renderSource}
+      renderSourceName={renderSourceName}
       renderProgress={renderProgress}
+      renderProgressBadge={renderProgressBadge}
       renderMissing={renderMissing}
     />
   );

@@ -102,6 +102,23 @@ def _history_author(store, document, history_id, *, entries=None):
             "origin": previous["origin"] if previous else {"kind": "unknown"}}
 
 
+def version_count(store, document):
+    """목록 표시용 판본 수: 보관한 이전 판 + 현재 판. 한도를 넘으면 None(알 수 없음)."""
+    directory = store._document_path(store.history_dir, document)
+    count = 0
+    try:
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.name == "changes.json" or not entry.is_file(follow_symlinks=False):
+                    continue
+                count += 1
+                if count >= MAX_HISTORY_ENTRIES:
+                    return None
+    except FileNotFoundError:
+        pass
+    return count + 1
+
+
 def list_versions(store, document, *, tenant, scope_key, limit=20, cursor=None):
     """캐시 연결 종료까지 실패하면 같은 권한·커서의 원본 조회로 한 번 복귀한다."""
     arguments = {"tenant": tenant, "scope_key": scope_key, "limit": limit, "cursor": cursor}

@@ -313,6 +313,17 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.assertEqual([use["match"] for use in stored["citation_uses"]], ["verified", "not_found"])
         self.assertEqual(stored["excerpt_validation"], "server_text_match")
 
+    def test_answer_support_self_report_is_stored_with_answer(self):
+        execution = self.start()
+        _, served = self.evidence(execution)
+        payload = self.answer_payload(execution, served)
+        for wrong in ({"level": "maybe"}, {"level": "none", "gaps": ["x"] * 6}, {"level": "partial", "gaps": [" "]}):
+            self.post(f"/question-runs/{execution['run_id']}/answers", {**payload, "support": wrong}, 422)
+        self.submit(execution, {**payload, "support": {"level": "partial", "gaps": ["이메일 알림 여부"]}})
+        stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")["record"]["events"][-1]
+        self.assertEqual(stored["support"], {"level": "partial", "gaps": ["이메일 알림 여부"],
+                                             "origin": "model_self_report"})
+
     def test_answer_cannot_forge_unread_id_mismatched_quote_or_duplicate_id(self):
         execution = self.start()
         _, result = self.evidence(execution, line_count=1)

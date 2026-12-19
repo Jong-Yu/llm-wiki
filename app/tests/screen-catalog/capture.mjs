@@ -16,7 +16,7 @@ import {
   startServer,
 } from './runtime.mjs';
 import { authScenarios, scenarios } from './scenarios.mjs';
-import { collectElements } from './elements.mjs';
+import { collectElements, collectLayerLeaks } from './elements.mjs';
 
 const output = resolve(process.argv[2] ?? 'test-results/screen-catalog');
 const filters = process.argv.slice(3);
@@ -64,6 +64,9 @@ async function capture(scenario) {
     // CATALOG_GUTTER=1이면 화면 본문(현재 화면 칸)과 첫 내용 사이 여백을 재어 남깁니다(페이지 여백 검수용).
     if (process.env.CATALOG_GUTTER) gutters[scenario.id] = await page.evaluate(measureGutter);
     // 확대 장면은 좌표가 사진과 어긋나므로 요소 수집에서 뺍니다.
+    // CATALOG_LEAKS=1이면 층 밖 옛 규칙이 Tailwind 유틸리티를 덮는 곳을 남깁니다(시안 클래스 무시 검사).
+    if (process.env.CATALOG_LEAKS)
+      await writeFile(join(output, `${scenario.id}.leaks.json`), JSON.stringify(await page.evaluate(collectLayerLeaks), null, 1));
     if (process.env.CATALOG_ELEMENTS)
       await writeFile(join(output, `${scenario.id}.elements.json`), JSON.stringify(await page.evaluate(collectElements)));
   }
@@ -110,13 +113,18 @@ function measureGutter() {
 }
 
 /** 시나리오 하나를 실행합니다. 실패해도 나머지 캡처를 계속하고 실패 목록에 남깁니다. */
+// CATALOG_SIZE=1296x820처럼 주면 크기를 정하지 않은 장면을 그 창 크기로 찍습니다(시안과 같은 크기로 겹쳐 보기).
+const forcedSize = process.env.CATALOG_SIZE
+  ? (([width, height]) => ({ width, height }))(process.env.CATALOG_SIZE.split('x').map(Number))
+  : null;
 async function run(scenario, context) {
   const shoot = wanted(scenario.id);
   if (!shoot && !scenario.required) return;
+  const size = scenario.size ?? (shoot ? forcedSize : null);
   try {
     await setRules(application, scenario.rules ?? {});
-    if (scenario.size) {
-      await resize(application, scenario.size);
+    if (size) {
+      await resize(application, size);
       await page.waitForTimeout(500);
     }
     if (scenario.zoom) await zoom(scenario.zoom);
@@ -135,8 +143,10 @@ async function run(scenario, context) {
     if (shoot) await page.screenshot({ path: join(output, `${scenario.id}.fail.png`) }).catch(() => undefined);
     process.stderr.write(`실패 ${scenario.id}: ${error?.message ?? error}\n`);
   } finally {
-    if (scenario.size) await resize(application, { width: 1280, height: 900 });
+    if (size) await resize(application, { width: 1280, height: 900 });
     if (scenario.zoom) await zoom(1);
+    // 장면이 고르지 않은 파일이 남으면 다음 장면의 파일 선택이 엉뚱한 파일을 받으므로 비웁니다.
+    await application.evaluate(() => { globalThis.__catalogFiles.length = 0; }).catch(() => undefined);
     await page.keyboard.press('Escape').catch(() => undefined);
   }
 }

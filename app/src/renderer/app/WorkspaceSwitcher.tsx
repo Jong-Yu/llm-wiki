@@ -1,3 +1,4 @@
+import { rememberWorkspaceUse } from './WorkspacePicker';
 import { useEffect, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import type {
@@ -5,7 +6,9 @@ import type {
   WorkspaceMembership,
 } from '@contracts/connection.contract';
 import { connectionGateway } from '@renderer/platform/connection';
+import { CheckIcon, ChevronsUpDownIcon, FolderOpenIcon } from 'lucide-react';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { toast, Button as KitButton } from '@renderer/shared/ui/kit';
 import styles from './WorkspaceSwitcher.module.scss';
 
 type WorkspaceSwitcherProps = {
@@ -46,7 +49,9 @@ export function WorkspaceSwitcher({
   const current = workspaces.find(
     (item: WorkspaceMembership): boolean => item.id === currentId,
   );
-  const name = current?.displayName || '이름 없는 작업 공간';
+  const name = !currentId
+    ? '작업 공간 선택'
+    : current?.displayName || '이름 없는 작업 공간';
   const selectable = workspaces.length > 1;
 
   useEffect((): (() => void) => {
@@ -90,8 +95,24 @@ export function WorkspaceSwitcher({
     onSwitchingChange(false);
     if (!alive.current) return;
     setSwitching(false);
-    if (result?.ok) onNavigate();
-    else setFailed(true);
+    if (result?.ok) {
+      if (result.data.status === 'connected')
+        rememberWorkspaceUse(result.data.userId, workspace.id);
+      onNavigate();
+      return;
+    }
+    // 시안 FR-04: 목록은 그대로 두고 오른쪽 아래 알림 + 작업 공간 칸의 빨간 점으로 알립니다.
+    setFailed(true);
+    toast.error(
+      `‘${workspace.displayName || '이름 없는 작업 공간'}’로 바꾸지 못했습니다`,
+      {
+        description: '지금 작업 공간을 그대로 씁니다.',
+        action: {
+          label: '다시 시도',
+          onClick: (): void => void choose(workspace),
+        },
+      },
+    );
   };
 
   /** 작성 중인 초안이 있으면 전환 전에 한 번 확인합니다. */
@@ -140,31 +161,45 @@ export function WorkspaceSwitcher({
         data-failed={failed}
         onClick={(): void => setOpen(!open)}
       >
-        <Icon name="folder-open" />
-        <span className={styles.text}>{switching ? '전환 중…' : name}</span>
-        <Icon name="chevron-down" className={styles.arrow} />
+        <FolderOpenIcon className={styles.icon} aria-hidden="true" />
+        <span className={styles.label}>
+          <span className={styles.caption}>작업 공간</span>
+          <span
+            className={styles.text}
+            data-placeholder={!currentId || undefined}
+          >
+            {switching ? '전환 중…' : name}
+          </span>
+        </span>
+        <ChevronsUpDownIcon className={styles.arrow} aria-hidden="true" />
+        {failed && <span className={styles.failedDot} aria-hidden="true" />}
       </button>
       {open && (
-        <ul className={styles.list} role="listbox" aria-label="작업 공간">
-          {workspaces.map((item: WorkspaceMembership): JSX.Element => (
-            <li key={item.id} role="presentation">
-              <button
-                type="button"
-                role="option"
-                aria-selected={item.id === currentId}
-                className={styles.option}
-                onClick={(): void => request(item)}
-              >
-                <span className={styles.check}>
-                  {item.id === currentId && <Icon name="check" />}
-                </span>
-                <span className={styles.text}>
-                  {item.displayName || '이름 없는 작업 공간'}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        // 시안 FR-03: 고르기 칸 아래에 떠 있는 목록(제목 · 폴더 아이콘 · 오른쪽 ✓)입니다.
+        <div className={styles.popup}>
+          <p className={styles.popupTitle}>작업 공간</p>
+          <ul className={styles.list} role="listbox" aria-label="작업 공간">
+            {workspaces.map((item: WorkspaceMembership): JSX.Element => (
+              <li key={item.id} role="presentation">
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={item.id === currentId}
+                  className={styles.option}
+                  onClick={(): void => request(item)}
+                >
+                  <FolderOpenIcon className={styles.icon} aria-hidden="true" />
+                  <span className={styles.text}>
+                    {item.displayName || '이름 없는 작업 공간'}
+                  </span>
+                  {item.id === currentId && (
+                    <CheckIcon className={styles.check} aria-hidden="true" />
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {pendingDraft && (
         <div
@@ -174,22 +209,24 @@ export function WorkspaceSwitcher({
         >
           <p>작성 중인 초안은 이 작업 공간으로 옮겨지지 않습니다.</p>
           <div className={styles.confirmActions}>
-            <button type="button" onClick={(): void => setPendingDraft(null)}>
+            <KitButton
+              variant="outline"
+              size="sm"
+              type="button"
+              onClick={(): void => setPendingDraft(null)}
+            >
               취소
-            </button>
-            <button
+            </KitButton>
+            <KitButton
+              variant="default"
+              size="sm"
               type="button"
               onClick={(): void => void choose(pendingDraft)}
             >
               전환
-            </button>
+            </KitButton>
           </div>
         </div>
-      )}
-      {failed && (
-        <p className={styles.error} role="alert">
-          작업 공간을 바꾸지 못했습니다. 현재 작업 공간은 그대로입니다.
-        </p>
       )}
     </div>
   );

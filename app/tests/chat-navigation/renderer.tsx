@@ -27,8 +27,10 @@ import type {
   ChatTurn,
 } from '@renderer/features/chat-with-knowledge/model/chatState';
 import '@renderer/shared/theme/tokens.css';
+import '@renderer/shared/theme/ui.css';
 import '@renderer/shared/theme/controls.scss';
 import { AppShell } from '@renderer/app/AppShell';
+import { TooltipProvider } from '@renderer/shared/ui/kit';
 import { visualActivity } from '../ai-sessions/visualFixtures';
 const visual = new URLSearchParams(location.search).has('visual');
 const clarificationMode = new URLSearchParams(location.search).has(
@@ -743,7 +745,10 @@ createRoot(root).render(
             <TestActivity />
           </AppShell>
         ) : (
-          <TestActivity />
+          // 앱 틀 없이 띄울 때도 말풍선 도움말(Tooltip)이 쓰는 제공자를 둡니다.
+          <TooltipProvider>
+            <TestActivity />
+          </TooltipProvider>
         )}
       </HashRouter>
     </ReadQueriesProvider>

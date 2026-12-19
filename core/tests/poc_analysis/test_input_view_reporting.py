@@ -14,6 +14,7 @@ from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.runtime.client_platform import private_directory, write_new
 from core.tests.poc_analysis import test_draft_workflow as fixtures
+from core.tests.poc_analysis.test_source_line_reference import prompt_data
 
 
 class ReportingAdapter(fixtures.DraftAdapter):
@@ -113,13 +114,11 @@ class InputViewReportingTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('input_view_reporting', full['assembly'])
         self.assertNotIn('INPUT_VIEW_REPORTING', full['prompt'])
         self.assertEqual(selected['schema'], full['schema'])
-        full_data = json.loads(full['prompt'].split('\nFIXED_INPUT_DATA\n', 1)[1])
-        selected_data = json.loads(selected['prompt'].split('\nFIXED_INPUT_DATA\n', 1)[1])
         original_context = json.loads(captured['components']['data/context.json'])
-        self.assertEqual(json.loads(full_data['components']['data/context.json']), original_context)
-        compact_context = json.loads(selected_data['components']['data/context.json'])
-        selected_lines = json.loads(selected['prompt'].split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nPUBLISHED_RULES\n', 1)[0])
-        full_lines = json.loads(full['prompt'].split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nPUBLISHED_RULES\n', 1)[0])
+        self.assertEqual(prompt_data(full['prompt'])[1], original_context)
+        _, compact_context = prompt_data(selected['prompt'])
+        selected_lines = json.loads(selected['prompt'].split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nFIXED_INPUT_DATA\n', 1)[0])
+        full_lines = json.loads(full['prompt'].split('\nSOURCE_LINE_REFERENCE\n', 1)[1].split('\nFIXED_INPUT_DATA\n', 1)[0])
         self.assertEqual(selected_lines, full_lines)
         line_source = next(row['source'] for row in compact_context['documents'] if row['document'] == selected_lines['document'])
         self.assertEqual(''.join(row['text'] for row in selected_lines['lines']), line_source['content'])

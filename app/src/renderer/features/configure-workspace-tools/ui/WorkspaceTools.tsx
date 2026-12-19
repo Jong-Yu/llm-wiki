@@ -1,9 +1,9 @@
-import { Button } from '@renderer/shared/ui/Button';
 import { useEffect, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import type { WorkspaceMembership } from '@contracts/connection.contract';
 import { cn } from '@renderer/shared/lib/cn';
-import { PageSection } from '@renderer/shared/ui/kit';
+import { LogOut } from 'lucide-react';
+import { Button as KitButton, PageSection } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { useWorkspaceTools } from '../model/useWorkspaceTools';
@@ -31,6 +31,20 @@ type SettingsSectionProps = {
 };
 
 /** 설정 한 칸입니다. 주소로 고른 칸은 왼쪽 줄로 표시합니다. */
+/** 시안 ST-01 ‘· 편집·검토 권한’처럼 지금 작업 공간의 쓰기 권한을 짧게 붙입니다. */
+function roleLabel(permissions: string[] | undefined): string {
+  if (!permissions) return '';
+  const edit = permissions.includes('write');
+  const review = permissions.includes('ontology_review');
+  return edit && review
+    ? ' · 편집·검토 권한'
+    : edit
+      ? ' · 편집 권한'
+      : review
+        ? ' · 검토 권한'
+        : ' · 읽기 권한';
+}
+
 function SettingsSection({
   id,
   title,
@@ -48,6 +62,8 @@ function SettingsSection({
       description={description}
       highlighted={highlighted}
       aria-busy={busy}
+      // 시안 ST-01: 첫 칸도 위아래 24px 여백을 둡니다.
+      className="first:pt-6"
     >
       {children}
     </PageSection>
@@ -75,7 +91,8 @@ export function WorkspaceTools({
     if (!focus) return;
     document
       .getElementById(`settings-${focus}`)
-      ?.scrollIntoView({ block: 'start' });
+      // 시안 ST-02~05: 이미 보이는 칸은 움직이지 않고, 진단 칸은 끝까지 보이게 내립니다.
+      ?.scrollIntoView({ block: focus === 'diagnostics' ? 'end' : 'nearest' });
   }, [focus, location.key, runtimeLoaded]);
   const connected =
     tools.connection?.status === 'connected' ? tools.connection : null;
@@ -116,53 +133,45 @@ export function WorkspaceTools({
           busy={busy}
         >
           {connected ? (
-            <div className={styles.card}>
-              <span className={styles.avatar} aria-hidden="true">
-                {Array.from(connected.displayName ?? '사')[0]}
-              </span>
-              <div>
-                <strong>{connected.displayName ?? '로그인한 사용자'}</strong>
-                <div className={styles.note}>
-                  {connected.serverUrl.replace(/api\/v1\/$/, '')}
-                </div>
-              </div>
-              <div className={styles.cardActions}>
-                <span className={styles.goodBadge}>
-                  {busy ? '확인 중' : '연결됨'}
-                </span>
-                <button
-                  type="button"
-                  className={styles.textButton}
-                  disabled={busy}
-                  onClick={(): void => {
-                    void tools.refresh();
-                  }}
+            // 시안 ST-01: 머리글자 · 이름 · 주소와 연결 상태 한 줄, 오른쪽에 연결 확인 · 로그아웃입니다.
+            <div className="grid gap-3">
+              <div className="flex items-center gap-3">
+                <span
+                  className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft text-sm font-medium text-primary"
+                  aria-hidden="true"
                 >
-                  연결 확인
-                </button>
-                <Button
-                  variant="surface"
-                  type="button"
-                  className={styles.button}
+                  {Array.from(connected.displayName ?? '사')[0]}
+                </span>
+                <div className="grid min-w-0 flex-1 gap-0.5">
+                  <strong className="truncate font-medium">
+                    {connected.displayName ?? '로그인한 사용자'}
+                    {roleLabel(
+                      connected.workspaces.find(
+                        (item: WorkspaceMembership): boolean =>
+                          item.id === connected.selection?.tenant,
+                      )?.permissions,
+                    )}
+                  </strong>
+                  <span className="truncate text-sm text-muted-foreground">
+                    {connected.serverUrl.replace(/api\/v1\/$/, '')} ·{' '}
+                    <span className="text-success">
+                      {busy ? '확인 중' : '연결됨'}
+                    </span>
+                  </span>
+                </div>
+                <KitButton
+                  variant="ghost"
                   disabled={busy}
                   onClick={(): void => {
                     void tools.disconnect();
                   }}
                 >
+                  <LogOut />
                   로그아웃
-                </Button>
+                </KitButton>
               </div>
-              <div className={styles.cardFooter}>
-                <p className={styles.note}>
-                  현재 작업 공간{' '}
-                  <strong>
-                    {connected.workspaces.find(
-                      (item: WorkspaceMembership): boolean =>
-                        item.id === connected.selection?.tenant,
-                    )?.displayName ?? '선택 안 함'}
-                  </strong>
-                </p>
-                {/* 전환은 사이드바가 맡고, 아직 고르지 않았을 때만 여기서 고릅니다. */}
+              {/* 시안 ST-01: 계정은 한 줄입니다. 작업 공간 전환은 사이드바가 맡고, 아직 고르지 않았을 때만 여기서 고릅니다. */}
+              <div className="grid gap-2 empty:hidden">
                 {!connected.selection?.tenant && (
                   <WorkspaceAccessForm
                     key={`${connected.connectionId}:${connected.policyRevision}`}
@@ -239,12 +248,7 @@ export function WorkspaceTools({
         </SettingsSection>
         <SettingsSection
           id="ai"
-          title={
-            tools.runtime?.restartRequired
-              ? 'AI 프로그램 · 재시작 필요'
-              : 'AI 프로그램'
-          }
-          description="질문과 문서 처리에 쓸 AI를 고르고 연결합니다."
+          title="AI 프로그램"
           highlighted={focus === 'ai'}
         >
           <PersonalAiSettings
@@ -273,7 +277,6 @@ export function WorkspaceTools({
         <SettingsSection
           id="diagnostics"
           title="진단 · 프로그램 위치"
-          description="문서 처리에 쓰는 프로그램의 위치와 확인 결과입니다."
           highlighted={focus === 'diagnostics'}
         >
           <div ref={setDiagnosticsHost} />

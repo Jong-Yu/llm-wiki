@@ -20,6 +20,7 @@ import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import {
   documentTitleKey,
+  rememberDocumentTitles,
   useRouteTitle,
 } from '@renderer/shared/lib/routeTitle';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
@@ -37,8 +38,16 @@ import type {
   DocumentRelations,
   DocumentRelationStatus,
 } from '../api/documentContent.api';
-import { CheckIcon, InfoIcon, NetworkIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  InfoIcon,
+  NetworkIcon,
+  PencilIcon,
+  TriangleAlertIcon,
+  XIcon,
+} from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
+import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
 import {
   Alert,
@@ -48,24 +57,26 @@ import {
   Button as KitButton,
   EmptyState,
   Hint,
+  LoadingProse,
+  PermissionNotice,
   Separator,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from '@renderer/shared/ui/kit';
+import { DocumentInfoEditor } from './DocumentInfoEditor';
 import { DocumentMarkdown } from './DocumentMarkdown';
 import { DocumentEditor, DocumentEditorActions } from './DocumentEditor';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
-  DocumentVersionMenu,
+  DocumentVersionList,
   DocumentVersionView,
 } from './DocumentVersionHistory';
 import {
   DocumentExtractionBanner,
   DocumentExtractionButton,
 } from './DocumentExtraction';
-import { SkeletonBar, SkeletonText } from '@renderer/shared/ui/Skeleton';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
 
@@ -126,8 +137,15 @@ type DocumentTabs = {
     version: string,
     onVersionChange: (version: string) => void,
   ) => ReactNode;
+  /** 머리줄의 ‘원본 파일이름’입니다. 없으면 ‘원본 연결됨’을 보입니다. */
+  renderSourceName?: (sourceId: string, version: string) => ReactNode;
   /** 등록 진행 탭 안에 그릴 화면입니다. */
   renderProgress?: (document: string, sourceId: string | null) => ReactNode;
+  /** 등록 진행 탭 이름 옆의 상태 표시(시안 DH)입니다. */
+  renderProgressBadge?: (
+    document: string,
+    sourceId: string | null,
+  ) => ReactNode;
 };
 
 /** 인증 범위가 확인된 문서의 본문·원본·버전과 관계 상태를 탭 없이 조합합니다. */
@@ -137,7 +155,9 @@ function LoadedDocument({
   refreshing,
   refreshError,
   renderSource,
+  renderSourceName,
   renderProgress,
+  renderProgressBadge,
 }: LoadedDocumentProps): JSX.Element {
   const model = useDocumentEditing({ current: session.current, onInvalidated });
   const active = useWorkspaceActivity();
@@ -223,6 +243,7 @@ function LoadedDocument({
           ? '현재 본문 다시 확인 후 복원할 버전을 다시 비교해 주세요.'
           : null;
   const current = model.current;
+  const [infoEditing, setInfoEditing] = useState(false);
   const evidenceLocation = useMemo(
     (): DocumentEvidenceLocation | null =>
       readDocumentEvidence(parameters, location.state, current.document),
@@ -360,9 +381,36 @@ function LoadedDocument({
   );
   // 이미 읽은 제목을 위치 경로·탭 제목에 알립니다.
   useRouteTitle(documentTitleKey(current.document), displayName);
+  useEffect((): void => {
+    rememberDocumentTitles([[current.document, displayName]]);
+  }, [current.document, displayName]);
   const extractionBlocked =
     !session.canExtract || model.restoration !== null || editing;
   const relationValue = relationChecked ? relations?.value : undefined;
+  const relationStatus: DocumentRelationStatus = relationChecked
+    ? (relationValue?.status ?? 'unknown')
+    : 'unknown';
+  const relationNeedsRun =
+    relationStatus === 'stale' || relationStatus === 'missing';
+  // 할 일의 ‘관계 추출’(시안 TD-04)은 extract=1로 이 화면을 열고, 관계 상태를 읽은 뒤 한 번만 추출을 시작합니다.
+  const extractRequested = parameters.get('extract') === '1';
+  const startRequestedExtraction = useEffectEvent((): void => {
+    const next = new URLSearchParams(parameters);
+    next.delete('extract');
+    setParameters(next, { replace: true });
+    if (
+      relationNeedsRun &&
+      !extractionBlocked &&
+      !aiRequired &&
+      extraction.canPrepare
+    )
+      void extraction.run();
+  });
+  useEffect((): void => {
+    if (active && extractRequested && relationChecked)
+      startRequestedExtraction();
+  }, [active, extractRequested, relationChecked]);
+  const bodyText = (current.body ?? current.content).trim();
   const badge = relationBadge(
     relationChecked,
     relationValue?.status ?? 'unknown',
@@ -372,6 +420,14 @@ function LoadedDocument({
       (row: DocumentRelationRow): boolean =>
         !row.candidate && row.decision === 'unreviewed',
     ).length ?? 0;
+  const updatedRecord =
+    current.authorship?.status === 'recorded'
+      ? current.authorship.updated
+      : null;
+  const updatedAt =
+    updatedRecord && typeof updatedRecord.recorded_at === 'string'
+      ? updatedRecord.recorded_at
+      : null;
   const versionCount = history.page
     ? `${history.page.items.length + 1}${history.page.next_cursor ? '+' : ''}`
     : null;
@@ -380,7 +436,7 @@ function LoadedDocument({
       className={cn(
         styles.root,
         panelOpen &&
-          'grid grid-cols-1 items-start gap-6 @min-[900px]/workspace:grid-cols-[minmax(0,1fr)_320px]',
+          'grid grid-cols-1 items-start gap-6 @min-[900px]/workspace:grid-cols-[minmax(0,1fr)_344px]',
       )}
       data-layout={editing ? 'work' : 'reading'}
     >
@@ -412,6 +468,8 @@ function LoadedDocument({
               model={model}
               onClose={(): void => setEditing(false)}
             />
+          ) : !session.canWrite ? (
+            <KitBadge variant="neutral">읽기 전용 · 편집 권한 없음</KitBadge>
           ) : (
             <>
               {dirty && (
@@ -436,19 +494,11 @@ function LoadedDocument({
                   <InfoIcon />
                 </KitButton>
               </Hint>
-              <DocumentExtractionButton
-                model={extraction}
-                disabled={extractionBlocked}
-              />
               <Button
-                variant="primary"
+                variant={relationNeedsRun ? 'surface' : 'primary'}
                 type="submit"
-                className={styles.primaryButton}
                 disabled={
-                  !session.canWrite ||
-                  model.busy ||
-                  model.restoration !== null ||
-                  versionId !== null
+                  model.busy || model.restoration !== null || versionId !== null
                 }
                 onClick={(): void => {
                   setEditing(true);
@@ -456,52 +506,80 @@ function LoadedDocument({
               >
                 <Icon name="pencil" /> 본문 편집
               </Button>
+              <DocumentExtractionButton
+                model={extraction}
+                disabled={extractionBlocked}
+                relationStatus={relationStatus}
+              />
             </>
           )}
         </HeaderActions>
-        {!editing && (
-          <header className="grid gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-semibold" data-slot="title">
-                {displayName}
-              </h1>
-              <KitBadge variant={badge.variant}>
-                {badge.variant === 'success' && <CheckIcon />}
-                {badge.label}
-              </KitBadge>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Markdown ·{' '}
-              {(bytes / 1024).toLocaleString('ko-KR', {
-                maximumFractionDigits: 1,
-              })}{' '}
-              KB
-              {versionCount ? ` · 버전 ${versionCount}` : ''}
-              {sourceRef ? ' · 원본 연결됨' : ''}
-            </p>
-          </header>
-        )}
-        <Tabs value={view} onValueChange={changeView} className="grid gap-4">
-          {!editing && !versionId && (
-            <TabsList>
-              <TabsTrigger value="body">본문</TabsTrigger>
-              {sourceRef && <TabsTrigger value="source">원본</TabsTrigger>}
-              <TabsTrigger value="progress">등록 진행</TabsTrigger>
-              <TabsTrigger value="relations">
-                관계
-                {relationValue && relationValue.rows.length > 0 && (
-                  <KitBadge variant="neutral" className="px-1">
-                    {relationValue.rows.length}
-                  </KitBadge>
-                )}
+        {!editing && !session.canWrite && <PermissionNotice what="본문 편집" />}
+        <header className="grid gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold" data-slot="title">
+              {displayName}
+            </h1>
+            <KitBadge variant={badge.variant}>
+              {badge.variant === 'success' && <CheckIcon />}
+              {badge.label}
+            </KitBadge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Markdown ·{' '}
+            {(bytes / 1024).toLocaleString('ko-KR', {
+              maximumFractionDigits: 1,
+            })}{' '}
+            KB
+            {versionCount ? ` · 버전 ${versionCount}` : ''}
+            {/* 시안 DH-01: ‘2026.11.26 19:52 수정 · 원본 센서-점검-기준.pdf’ */}
+            {updatedAt ? ` · ${formatTimestamp(updatedAt)} 수정` : ''}
+            {sourceRef && (
+              <>
+                {' · '}
+                {renderSourceName
+                  ? renderSourceName(sourceRef.id, sourceRef.version)
+                  : '원본 연결됨'}
+              </>
+            )}
+          </p>
+        </header>
+        <Tabs
+          value={view}
+          onValueChange={changeView}
+          className="grid min-w-0 gap-4"
+        >
+          <TabsList className="max-w-full overflow-x-auto overflow-y-hidden [scrollbar-width:none]">
+            <TabsTrigger value="body">본문</TabsTrigger>
+            {sourceRef && (
+              <TabsTrigger value="source" disabled={editing || !!versionId}>
+                원본
               </TabsTrigger>
-            </TabsList>
-          )}
+            )}
+            <TabsTrigger value="progress" disabled={editing || !!versionId}>
+              등록 진행
+              {renderProgressBadge?.(current.document, sourceRef?.id ?? null)}
+            </TabsTrigger>
+            <TabsTrigger value="relations" disabled={editing || !!versionId}>
+              관계
+              {relationValue && relationValue.rows.length > 0 && (
+                <KitBadge variant="neutral" className="px-1">
+                  {relationValue.rows.length}
+                </KitBadge>
+              )}
+            </TabsTrigger>
+          </TabsList>
           <TabsContent value="body" className="mt-0 grid gap-4">
-            {!session.canWrite && (
-              <StatusNotice title="읽기 전용 문서">
-                현재 권한에는 본문 수정이 포함되어 있지 않습니다.
-              </StatusNotice>
+            {!editing && !versionId && relationStatus === 'stale' && (
+              <Alert variant="warning">
+                <TriangleAlertIcon />
+                <AlertTitle>
+                  본문이 바뀌어 관계를 다시 추출해야 합니다
+                </AlertTitle>
+                <AlertDescription>
+                  지금 관계는 이전 버전 본문 기준입니다.
+                </AlertDescription>
+              </Alert>
             )}
             {model.receipt && (
               <StatusNotice
@@ -559,7 +637,7 @@ function LoadedDocument({
                   <Button
                     variant="surface"
                     type="submit"
-                    className={styles.button}
+
                     disabled={model.busy}
                     onClick={(): void => {
                       void model.checkRestoration();
@@ -588,7 +666,7 @@ function LoadedDocument({
                 <Button
                   variant="surface"
                   type="submit"
-                  className={styles.button}
+
                   disabled={history.busy || model.busy}
                   onClick={(): void => {
                     void retryHistory();
@@ -639,6 +717,23 @@ function LoadedDocument({
                 restoreDisabledReason={restoreDisabledReason}
                 onRestore={model.restore}
               />
+            ) : bodyText === '' || bodyText === `# ${displayName}` ? (
+              <EmptyState
+                icon={InfoIcon}
+                title="본문이 비어 있습니다"
+                description="원본에서 글을 만들지 못했거나 모두 지운 상태입니다."
+              >
+                {session.canWrite && (
+                  <KitButton
+                    variant="outline"
+                    disabled={model.busy || model.restoration !== null}
+                    onClick={(): void => setEditing(true)}
+                  >
+                    <PencilIcon />
+                    본문 쓰기
+                  </KitButton>
+                )}
+              </EmptyState>
             ) : (
               <section className={styles.documentBody} aria-label="문서 본문">
                 <DocumentMarkdown
@@ -732,13 +827,57 @@ function LoadedDocument({
       {panelOpen && (
         <aside
           aria-label="문서 정보"
-          className="top-0 grid grid-cols-1 gap-4 rounded-lg border bg-card p-4 @min-[900px]/workspace:sticky"
+          className="grid grid-cols-1 content-start gap-4 border-t pt-4 @min-[900px]/workspace:sticky @min-[900px]/workspace:top-[calc(-1*var(--page-gutter,24px))] @min-[900px]/workspace:-my-[var(--page-gutter,24px)] @min-[900px]/workspace:-mr-[var(--page-gutter,24px)] @min-[900px]/workspace:min-h-[calc(100vh-120px)] @min-[900px]/workspace:border-t-0 @min-[900px]/workspace:border-l @min-[900px]/workspace:bg-card @min-[900px]/workspace:p-4"
         >
-          <div>
-            <h2 className="text-md font-semibold">문서 정보</h2>
-            <p className="text-xs text-muted-foreground">속성 · 원본 · 버전</p>
+          <div className="flex items-start gap-2">
+            <div className="grid flex-1">
+              <h2 className="m-0 text-lg font-semibold">문서 정보</h2>
+              <p className="m-0 text-xs text-muted-foreground">
+                속성 · 원본 · 버전
+              </p>
+            </div>
+            <KitButton
+              variant="ghost"
+              size="icon-sm"
+              aria-label="문서 정보 닫기"
+              onClick={(): void =>
+                updateParameters((next: URLSearchParams): void => {
+                  next.delete('panel');
+                })
+              }
+            >
+              <XIcon />
+            </KitButton>
           </div>
-          <PropertyList>
+          {/* 시안 DH-04: 머리 아래 줄을 긋고, 이름 칸은 100px로 둡니다. */}
+          <Separator />
+          {infoEditing ? (
+            <DocumentInfoEditor
+              current={current}
+              onCancel={(): void => setInfoEditing(false)}
+              onSaved={async (): Promise<void> => {
+                await model.refreshCurrent('history');
+                setInfoEditing(false);
+              }}
+            />
+          ) : (
+            session.canWrite &&
+            !editing &&
+            !!current.documentId && (
+              // D-186 6번 A안: 본문 편집에서 뺀 제목·태그·설명은 여기서 고칩니다.
+              <KitButton
+                size="sm"
+                variant="outline"
+                className="w-fit"
+                disabled={model.busy || dirty}
+                onClick={(): void => setInfoEditing(true)}
+              >
+                <PencilIcon />
+                제목·태그·설명 고치기
+              </KitButton>
+            )
+          )}
+          <PropertyList className="[grid-template-columns:100px_minmax(0,1fr)]!">
             <PropertyItem
               label="설명"
               valueClassName={description ? undefined : chips.muted}
@@ -749,14 +888,18 @@ function LoadedDocument({
               label="태그"
               valueClassName={tags.length > 0 ? undefined : chips.muted}
             >
-              {tags.length > 0 ? tags.join(', ') : '없음'}
-            </PropertyItem>
-            <PropertyItem label="형식·크기">
-              Markdown ·{' '}
-              {(bytes / 1024).toLocaleString('ko-KR', {
-                maximumFractionDigits: 1,
-              })}{' '}
-              KB
+              {/* 시안 DH-04: 태그는 칩으로 보입니다. 형식·크기는 제목 아래 줄과 같아 빼었습니다. */}
+              {tags.length > 0 ? (
+                <span className="flex flex-wrap gap-1">
+                  {tags.map((tag: string): JSX.Element => (
+                    <KitBadge key={tag} variant="neutral">
+                      {tag}
+                    </KitBadge>
+                  ))}
+                </span>
+              ) : (
+                '없음'
+              )}
             </PropertyItem>
             <PropertyItem label="원본">
               {current.metadata?.source
@@ -766,17 +909,15 @@ function LoadedDocument({
             <PropertyItem label="작성">
               {authorshipLabel(current.authorship, session.principal)}
             </PropertyItem>
-            <PropertyItem label="저장 경로">{current.document}</PropertyItem>
+            <PropertyItem label="저장 위치">{current.document}</PropertyItem>
           </PropertyList>
           <Separator />
-          <div className="grid grid-cols-1 gap-2 [&_button]:max-w-full">
-            <h3 className="text-sm font-semibold">버전</h3>
-            <DocumentVersionMenu
-              model={history}
-              selectedId={versionId}
-              onSelect={selectVersion}
-            />
-          </div>
+          <DocumentVersionList
+            model={history}
+            authorship={current.authorship}
+            selectedId={versionId}
+            onSelect={selectVersion}
+          />
         </aside>
       )}
     </div>
@@ -787,7 +928,9 @@ function LoadedDocument({
 export function ManageDocumentContent({
   path,
   renderSource,
+  renderSourceName,
   renderProgress,
+  renderProgressBadge,
   renderMissing,
 }: ManageDocumentContentProps): JSX.Element {
   const [parameters] = useSearchParams();
@@ -804,34 +947,33 @@ export function ManageDocumentContent({
         </Link>
       </div>
     );
+  // 불러오는 동안에도 문서 이름 · 탭을 먼저 보이고 본문 자리만 뼈대로 둡니다(시안 DH-10).
   if (model.state.status === 'loading')
     return (
       <div
-        className={styles.root}
+        className="grid gap-4"
         role="status"
         aria-busy="true"
         aria-label="본문을 불러오고 있습니다"
       >
-        <div className={chips.chipRow} aria-hidden="true">
-          <span className={chips.chip}>
-            <SkeletonBar shape="badge" />
-          </span>
-          <span className={chips.chip}>
-            <SkeletonBar shape="badge" />
-          </span>
-          <span className={chips.chip}>
-            <SkeletonBar shape="badge" />
-          </span>
-        </div>
-        <div
-          className={`${styles.documentBody} ${chips.skeleton}`}
-          aria-hidden="true"
-        >
-          <SkeletonBar shape="heading" />
-          <SkeletonText lines={4} />
-          <SkeletonBar shape="title" />
-          <SkeletonText lines={5} />
-        </div>
+        <header className="grid gap-1">
+          <h1 className="text-2xl font-semibold" data-slot="title">
+            {documentDisplayName(path)}
+          </h1>
+          <p className="text-sm text-muted-foreground">Markdown</p>
+        </header>
+        <Tabs value="body">
+          <TabsList aria-hidden="true">
+            <TabsTrigger value="body">본문</TabsTrigger>
+            <TabsTrigger value="progress" disabled>
+              등록 진행
+            </TabsTrigger>
+            <TabsTrigger value="relations" disabled>
+              관계
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+        <LoadingProse />
       </div>
     );
   if (
@@ -856,7 +998,7 @@ export function ManageDocumentContent({
           <Button
             variant="primary"
             type="submit"
-            className={styles.primaryButton}
+
             onClick={model.retry}
           >
             다시 불러오기
@@ -878,7 +1020,9 @@ export function ManageDocumentContent({
       refreshing={model.refreshing}
       refreshError={model.refreshError}
       renderSource={renderSource}
+      renderSourceName={renderSourceName}
       renderProgress={renderProgress}
+      renderProgressBadge={renderProgressBadge}
     />
   );
 }

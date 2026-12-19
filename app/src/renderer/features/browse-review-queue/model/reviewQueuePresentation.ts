@@ -26,6 +26,20 @@ function explicitLabel(value: KnowledgeJson | undefined): string {
 }
 
 /** 추출 상태를 사용자가 다음 행동을 판단할 수 있는 안내로 바꿉니다. */
+/** 목록 한 줄에 보이는 짧은 추출 상태입니다. */
+function graphStatusTitle(status: string): string {
+  switch (status) {
+    case 'stale':
+      return '원문이 바뀌어 관계를 다시 추출해야 함';
+    case 'missing':
+      return '관계 추출 전';
+    case 'ready':
+      return '추출 결과 확인 가능';
+    default:
+      return '추출 결과 확인 필요';
+  }
+}
+
 function graphStatusLabel(status: string): string {
   switch (status) {
     case 'stale':
@@ -97,14 +111,15 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
   const path = encodeURIComponent(document);
   if (item.kind === 'document_graph') {
     const stale = item.graph_status === 'stale';
+    // 시안 TD-04: 목록 제목은 추출 상태 한 줄, 상세 제목은 문서 이름입니다.
     return {
       ...base,
       document,
       statusLabel: stale ? '추출 기준 변경' : '추출 상태 확인',
-      title: stale ? '원문 변경 후 관계 재확인' : '관계 추출 상태 확인',
-      detail: `${graphStatusLabel(item.graph_status)}. 저장된 본문과 기존 추출 결과를 확인한 뒤 재추출을 준비할 수 있습니다.`,
+      title: graphStatusTitle(item.graph_status),
+      detail: `${graphStatusLabel(item.graph_status)}. 문서에서 저장된 본문과 기존 추출 결과를 확인한 뒤 관계를 다시 추출할 수 있습니다.`,
       href: `/document?path=${path}`,
-      actionLabel: '재추출 확인',
+      actionLabel: stale ? '관계 다시 추출' : '관계 추출',
     };
   }
   if (item.kind === 'pending_document_event')

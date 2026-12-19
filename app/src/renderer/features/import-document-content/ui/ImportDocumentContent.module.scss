@@ -13,7 +13,7 @@
   gap: var(--wiki-space-16);
   flex-wrap: wrap;
   border-bottom: 1px solid var(--wiki-color-border-default);
-  button {
+  button:where(:not([data-slot])) {
     border: 0;
     border-bottom: 2px solid transparent;
     padding: var(--wiki-space-7) 0;
@@ -44,8 +44,8 @@
   label {
     font-weight: 600;
   }
-  input,
-  textarea {
+  input:where(:not([data-slot])),
+  textarea:where(:not([data-slot])) {
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
@@ -56,17 +56,17 @@
     padding: var(--wiki-space-7) var(--wiki-space-12);
     font: inherit;
   }
-  input {
+  input:where(:not([data-slot])) {
     min-height: var(--wiki-component-control-height);
     line-height: var(--wiki-component-control-line-height);
   }
-  textarea {
+  textarea:where(:not([data-slot])) {
     min-height: 16rem;
     resize: vertical;
     line-height: 1.6;
   }
-  input[aria-invalid='true'],
-  textarea[aria-invalid='true'] {
+  input:where(:not([data-slot]))[aria-invalid='true'],
+  textarea:where(:not([data-slot]))[aria-invalid='true'] {
     border-color: var(--wiki-color-status-danger);
   }
   small {
@@ -144,11 +144,11 @@
   p + p {
     margin-top: var(--wiki-space-8);
   }
-  > a {
+  > a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
     margin-left: var(--wiki-space-12);
   }
-  > button {
+  > button:where(:not([data-slot])) {
     margin-top: var(--wiki-space-12);
   }
 }
@@ -201,7 +201,7 @@
     display: grid;
     gap: var(--wiki-space-16);
     margin-top: var(--wiki-space-12);
-    > button {
+    > button:where(:not([data-slot])) {
       justify-self: start;
     }
   }
@@ -242,7 +242,7 @@
 @container workspace (width < 560px) {
   .dropZone {
     grid-template-columns: auto minmax(0, 1fr);
-    > button {
+    > button:where(:not([data-slot])) {
       grid-column: 2;
       justify-self: start;
     }
@@ -261,7 +261,7 @@
   flex-wrap: wrap;
   gap: var(--wiki-space-8) var(--wiki-space-16);
 }
-.resultLinks a {
+.resultLinks a:where(:not([data-slot])) {
   border-color: transparent;
   padding-inline: 0;
   color: var(--wiki-color-action-primary);

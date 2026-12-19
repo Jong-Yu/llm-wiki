@@ -47,6 +47,8 @@ class StorageHTTP(unittest.TestCase):
         self.assertEqual(first['revision'],sha256(first['content'].encode()).hexdigest())
         self.assertEqual(first['authorship']['created']['actor']['user_id'],self.user['user_id'])
         self.assertEqual(first['authorship']['created']['origin'],{'kind':'human'})
+        # D-186: 다른 사용자가 읽어도 이름이 보이도록 작성 당시 이름을 남긴다.
+        self.assertEqual(first['authorship']['created']['actor']['display_name'],'저장 사용자')
         changed = first['content'].replace('title: "example"','title: "편집 제목"').replace('tags: []','tags: ["한글"]')
         response = self.save(changed,first['revision'],reason='설명 수정')
         self.assertEqual(response.status_code,200,response.text)

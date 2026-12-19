@@ -3,8 +3,11 @@ import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 
 /** 일반 질문과 추가 질문 카드의 직접 답변 입력을 접근 가능한 이름으로 찾습니다. */
+// 질문 칸은 @문서 고르기를 지원하므로 역할이 combobox입니다.
 export const composer = (page: Page): Locator =>
-  page.getByRole('textbox', { name: /^(질문|답변)$/ });
+  page
+    .getByRole('textbox', { name: /^(질문|답변)$/ })
+    .or(page.getByRole('combobox', { name: /^(질문|답변)$/ }));
 /** 대화(질문·답변) 영역입니다. */
 export const conversation = (page: Page): Locator =>
   page.getByRole('log', { name: '질문과 답변' });
@@ -30,7 +33,21 @@ export async function answered(page: Page): Promise<Locator> {
 
 /** 새 대화를 시작합니다. */
 export async function newConversation(page: Page): Promise<void> {
-  await page.getByRole('button', { name: '새 대화' }).click();
+  // 대화 목록이 열려 있으면 머리글과 목록 양쪽에 ‘새 대화’가 있습니다.
+  await page
+    .getByRole('button', { name: '새 대화', exact: true })
+    .first()
+    .click();
+}
+
+/** 시안 CH: 대화 목록은 머리글의 ‘대화 목록 열기’로 엽니다. 이미 열려 있으면 그대로 둡니다. */
+export async function openHistory(page: Page): Promise<void> {
+  const open = page.getByRole('button', { name: '대화 목록 열기' });
+  const list = page.getByRole('complementary', { name: '대화 목록' });
+  // 다시 연 직후에는 머리글이 늦게 그려지므로 단추나 목록 중 하나가 보일 때까지 기다립니다.
+  await open.or(list).first().waitFor();
+  if (await open.isVisible()) await open.click();
+  await expect(list).toBeVisible();
 }
 
 /** 창 크기를 바꿉니다. Electron에서는 페이지 뷰포트가 아니라 창 자체를 조절해야 합니다. */

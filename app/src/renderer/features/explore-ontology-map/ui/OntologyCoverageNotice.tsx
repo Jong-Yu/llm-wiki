@@ -2,7 +2,6 @@ import type { JSX } from 'react';
 import { Link } from 'react-router';
 import type { OntologySearchPage } from '@contracts/ontologyExploration.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
-import styles from './OntologyExplorer.module.scss';
 
 type OntologyCoverageNoticeProps = {
   coverage: OntologySearchPage['coverage'];
@@ -38,8 +37,8 @@ export function OntologyCoverageNotice({
     documents.set(item.document, codes);
   }
   return (
-    <details className={styles.coverage}>
-      <summary>
+    <details className="text-xs text-muted-foreground [overflow-wrap:anywhere] [&_a]:text-primary [&_a:hover]:underline [&_p]:my-2">
+      <summary className="cursor-pointer">
         {documents.size > 0
           ? `문서 ${documents.size}개의 일부 정보를 확인하지 못했습니다`
           : '일부 정보를 확인하지 못했습니다'}
@@ -56,7 +55,7 @@ export function OntologyCoverageNotice({
           주세요.
         </p>
       )}
-      <ul>
+      <ul className="m-0 pl-5">
         {[...documents].map(
           ([document, codes]: [string, Set<string>]): JSX.Element => (
             <li key={document}>

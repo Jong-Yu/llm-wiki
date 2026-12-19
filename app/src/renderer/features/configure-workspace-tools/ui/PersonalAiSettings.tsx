@@ -1,7 +1,7 @@
 import { Button } from '@renderer/shared/ui/Button';
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ClipboardCopyIcon, SendIcon } from 'lucide-react';
+import { ClipboardCopyIcon, RefreshCw, SendIcon } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import type { JSX, ReactNode } from 'react';
@@ -60,7 +60,6 @@ export function PersonalAiSettings({
   const titleId = useId();
   const advancedId = useId();
   const pathButton = useRef<HTMLButtonElement>(null);
-  const usageFold = useRef<HTMLDetailsElement>(null);
   const selected = state?.settings.provider;
   const level =
     pending === 'connect-cli' ||
@@ -73,26 +72,17 @@ export function PersonalAiSettings({
         : 'unknown';
   const busy = pending !== null || level === 'checking';
   const connection = state?.cliConnection;
-  const connected = level === 'verified' || level === 'login';
   const showUsage =
     Boolean(accountUsage) &&
     (level === 'verified' || (level === 'login' && usageLinkKey !== null));
-  const pathsNeeded = Boolean(
-    state && (!state.settings.root || !state.settings.python),
-  );
 
   useEffect((): void => {
-    if (usageLinkKey !== null && showUsage && usageFold.current) {
-      usageFold.current.open = true;
-      usageFold.current.querySelector('summary')?.focus();
-    }
+    // 사용량 링크로 들어오면 카드 안의 한도 막대를 보이게 합니다.
+    if (usageLinkKey !== null && showUsage)
+      document
+        .getElementById('account-usage')
+        ?.scrollIntoView({ block: 'center' });
   }, [usageLinkKey, showUsage]);
-
-  /** ‘위치 바꾸기’는 아래 진단 칸으로 옮겨 지금 AI의 위치 선택 단추에 초점을 둡니다. */
-  function openPaths(): void {
-    diagnosticsHost?.scrollIntoView({ block: 'start', behavior: 'smooth' });
-    pathButton.current?.focus({ preventScroll: true });
-  }
 
   async function copyDiagnostics(): Promise<void> {
     if (!state) return;
@@ -129,7 +119,7 @@ export function PersonalAiSettings({
           <Button
             variant="surface"
             type="button"
-            className={styles.button}
+
             disabled={busy}
             onClick={(): void => {
               void onRequest({ operation: 'read' });
@@ -139,19 +129,19 @@ export function PersonalAiSettings({
           </Button>
         </div>
       )}
-      <div
-        className={styles.providers}
-        role="group"
-        aria-label="연결할 AI 선택"
-      >
-        {(['claude', 'codex'] as const).map(
-          (provider: AiProvider): JSX.Element => (
+      {/* 시안 ST-01: AI마다 카드 한 장. 쓰는 AI는 상태·행동까지, 다른 AI는 누르면 바꿉니다. */}
+      <div className="grid gap-2" role="group" aria-label="연결할 AI 선택">
+        {(selected === 'codex'
+          ? (['codex', 'claude'] as const)
+          : (['claude', 'codex'] as const)
+        ).map((provider: AiProvider): JSX.Element => {
+          const pick = (
             <button
-              key={provider}
               type="button"
-              className={styles.provider}
+              data-slot="provider-pick"
               aria-pressed={selected === provider}
               disabled={busy || !state}
+              className="rounded-sm bg-transparent p-0 text-left font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-100"
               onClick={(): void => {
                 if (provider !== selected)
                   void onRequest({ operation: 'select-provider', provider });
@@ -159,40 +149,49 @@ export function PersonalAiSettings({
             >
               {providers[provider]}
             </button>
-          ),
-        )}
+          );
+          if (state && provider === selected)
+            return (
+              <AiStatusCard
+                key={provider}
+                level={level}
+                providerName={providers[selected]}
+                name={pick}
+                connection={
+                  connection?.provider === selected ? connection : undefined
+                }
+                busy={busy}
+                issue={Boolean(state.issue)}
+                onRequest={onRequest}
+                canDiagnose={
+                  selected === 'claude' && state.platform === 'win32'
+                }
+                diagnosing={pending === 'diagnose-claude'}
+                diagnosticReport={state.diagnosticReport}
+                usage={showUsage ? accountUsage : undefined}
+              />
+            );
+          return (
+            <div
+              key={provider}
+              className="relative flex items-center gap-3 rounded-lg border p-4 hover:bg-accent/40"
+            >
+              <span
+                aria-hidden="true"
+                className="size-4 shrink-0 rounded-full border border-input"
+              />
+              <div className="grid min-w-0 flex-1 font-medium [&>button]:after:absolute [&>button]:after:inset-0">
+                {pick}
+                <span className="text-sm font-normal text-muted-foreground">
+                  고르면 이 AI로 질문과 문서 분석을 합니다
+                </span>
+              </div>
+            </div>
+          );
+        })}
       </div>
       {state && selected && (
         <>
-          <AiStatusCard
-            level={level}
-            providerName={providers[selected]}
-            connection={
-              connection?.provider === selected ? connection : undefined
-            }
-            busy={busy}
-            issue={Boolean(state.issue)}
-            onRequest={onRequest}
-            onChangePath={openPaths}
-            advancedId={advancedId}
-            canDiagnose={selected === 'claude' && state.platform === 'win32'}
-            diagnosing={pending === 'diagnose-claude'}
-            diagnosticReport={state.diagnosticReport}
-          />
-          {connected && pathsNeeded && (
-            <StatusNotice
-              tone="warning"
-              title="문서 처리 프로그램을 선택해 주세요"
-            >
-              아래 ‘진단 · 프로그램 위치’에서 프로그램 폴더와 Python 실행 파일을
-              선택하세요.
-            </StatusNotice>
-          )}
-          {state.restartRequired && (
-            <p className={styles.restart} role="status">
-              변경한 위치를 적용하려면 앱을 종료한 뒤 다시 열어 주세요.
-            </p>
-          )}
           {diagnosticsHost
             ? createPortal(
                 <div
@@ -236,6 +235,18 @@ export function PersonalAiSettings({
                       <SendIcon />
                       오류 보고에 붙여 열기
                     </KitButton>
+                    {/* 시안 ST-01: 진단 칸 맨 아래 한 줄에 복사 · 오류 보고 · 다시 점검을 둡니다. */}
+                    <KitButton
+                      size="sm"
+                      variant="ghost"
+                      disabled={busy || level === 'waiting'}
+                      onClick={(): void => {
+                        void onRequest({ operation: 'diagnose' });
+                      }}
+                    >
+                      <RefreshCw />
+                      {pending === 'diagnose' ? '점검하는 중…' : '다시 점검'}
+                    </KitButton>
                     {copied ? (
                       <span
                         role="status"
@@ -251,22 +262,6 @@ export function PersonalAiSettings({
                 diagnosticsHost,
               )
             : null}
-          {showUsage && (
-            <details ref={usageFold} className={styles.aiFold}>
-              <summary>
-                계정 사용량 (참고)
-                <span className={styles.foldHint}>
-                  {selected === 'claude'
-                    ? 'Claude는 한도 수치를 제공하지 않아요'
-                    : 'Codex 계정 잔여 한도 보기'}
-                </span>
-                <span className={styles.chevron} aria-hidden="true">
-                  ›
-                </span>
-              </summary>
-              {accountUsage}
-            </details>
-          )}
         </>
       )}
     </section>

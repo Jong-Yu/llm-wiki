@@ -134,7 +134,7 @@ try {
   await page.getByRole('link', { name: '온톨로지', exact: true }).click();
   const panel = page.getByRole('region', { name: '전체 문서에서 개념 찾기' });
   await panel.getByRole('textbox').fill('예약 서비스');
-  await panel.getByRole('button', { name: '검색', exact: true }).click();
+  await panel.getByLabel('전체 문서에서 개념이나 문서 검색').press('Enter');
   await panel
     .locator('li')
     .filter({ hasText: '예약-플랫폼' })

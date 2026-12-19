@@ -418,9 +418,53 @@ class QuestionCliProfileTests(unittest.IsolatedAsyncioTestCase):
             profile = result["execution"]["question_profile"]
             self.assertEqual(profile, {"version": VERSION, "instructions_file": FILENAME,
                 "instructions_sha256": sha256(INSTRUCTIONS.encode()).hexdigest(),
-                "instructions_argument": "--append-system-prompt", "feature_support_checked": True})
+                "instructions_argument": "--append-system-prompt", "feature_support_checked": True, "effort": None})
+            self.assertNotIn("--effort", arguments)
             self.assertEqual(result["execution"]["prompt_sha256"], sha256(b"frozen").hexdigest())
             self.assertEqual(json.loads((directory / "execution.json").read_bytes())["question_profile"], profile)
+
+    async def test_claude_profile_requests_low_effort_only_for_question_answers(self):
+        calls = []
+        help_output = b"--append-system-prompt <prompt> --effort <level>"
+        with TemporaryDirectory() as root, patch("core.client.ai.claude._execute",
+                mock_claude_execute(calls, help_output=help_output)):
+            adapter = claude()
+            result = await adapter.run(prompt="frozen", schema=SCHEMA, directory=Path(root).resolve() / "question",
+                                       question_profile=True)
+            arguments = calls[1][0]
+            self.assertEqual(arguments[arguments.index("--effort") + 1], "low")
+            self.assertEqual(result["execution"]["question_profile"]["effort"], "low")
+            await adapter.run(prompt="frozen", schema=SCHEMA, directory=Path(root).resolve() / "plain")
+            self.assertNotIn("--effort", calls[-1][0])
+
+    async def test_claude_cache_prefix_marks_only_the_fixed_front_block(self):
+        calls = []
+        help_output = b"--append-system-prompt <prompt> --input-format <format>"
+        with TemporaryDirectory() as root, patch("core.client.ai.claude._execute",
+                mock_claude_execute(calls, help_output=help_output)):
+            adapter = claude()
+            result = await adapter.run(prompt="fixed rules|changing data", schema=SCHEMA,
+                                       directory=Path(root).resolve() / "cached", cache_prefix_characters=12)
+            arguments, options = calls[-1]
+            self.assertEqual(arguments[arguments.index("--input-format") + 1], "stream-json")
+            content = json.loads(options["prompt"])["message"]["content"]
+            self.assertEqual(content, [
+                {"type": "text", "text": "fixed rules|", "cache_control": {"type": "ephemeral", "ttl": "1h"}},
+                {"type": "text", "text": "changing data"}])
+            self.assertEqual(result["execution"]["cache_prefix"], {"characters": 12, "ttl": "1h", "utf8_bytes": 12})
+            for wrong in (0, 25, 26, "12", True):
+                with self.subTest(wrong=wrong), self.assertRaises(AIAdapterError):
+                    await adapter.run(prompt="fixed rules|changing data", schema=SCHEMA,
+                                      directory=Path(root).resolve() / "wrong", cache_prefix_characters=wrong)
+        calls = []
+        with TemporaryDirectory() as root, patch("core.client.ai.claude._execute", mock_claude_execute(calls)):
+            # stream-json 입력을 모르는 CLI는 한 덩어리 그대로 보낸다.
+            result = await claude().run(prompt="fixed rules|changing data", schema=SCHEMA,
+                                        directory=Path(root).resolve() / "plain", cache_prefix_characters=12)
+            arguments, options = calls[-1]
+            self.assertNotIn("--input-format", arguments)
+            self.assertEqual(options["prompt"], b"fixed rules|changing data")
+            self.assertEqual(result["execution"]["cache_prefix"], {"skipped": "stream_json_input_unavailable"})
 
     async def test_claude_profile_requires_boolean_and_refuses_sessions_and_web_before_execution(self):
         calls = []

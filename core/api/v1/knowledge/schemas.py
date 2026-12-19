@@ -181,6 +181,8 @@ class QuestionContextRequest(ProfileRequest):
     mode: Literal["full", "on_demand"] = "full"
     retrieval_scope: Literal["selected", "workspace"] | None = None
     lookup_question: str | None = Field(None, min_length=1, max_length=65536)
+    # 이 PC의 AI가 질문을 문서 용어로 바꾼 검색어다. 문서 순위에만 쓰고 근거로 쓰지 않는다(D-182).
+    search_terms: str | None = Field(None, min_length=1, max_length=2000)
     # 검색으로 관련 자료를 찾지 못한 질문을 "근거 없음"으로 고정해 AI가 위키에 없다고 답하게 한다.
     # 명시한 경우에만 빈 선택을 허용하며, 기본값(거부)은 그대로다.
     allow_empty: bool = False
@@ -190,7 +192,7 @@ class QuestionContextRequest(ProfileRequest):
     def serialize(self, handler):
         """생략한 새 필드가 기존 요청의 hash·재시도 비교를 바꾸지 않게 한다."""
         value = handler(self)
-        for key in ("retrieval_scope", "lookup_question"):
+        for key in ("retrieval_scope", "lookup_question", "search_terms"):
             if value.get(key) is None:
                 value.pop(key, None)
         if not self.allow_empty:

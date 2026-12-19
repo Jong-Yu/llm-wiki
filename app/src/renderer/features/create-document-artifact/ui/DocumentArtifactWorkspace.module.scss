@@ -20,13 +20,13 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
-  a {
+  a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
     text-decoration: none;
   }
-  button,
-  input,
-  textarea {
+  button:where(:not([data-slot])),
+  input:where(:not([data-slot])),
+  textarea:where(:not([data-slot])) {
     font: inherit;
   }
   :is(button, a, input, textarea, summary):focus-visible {
@@ -90,9 +90,11 @@
   > :first-child {
     margin-top: 0;
   }
+  // 시안 AR-01: 결과물 제목은 24/32 · 600입니다.
   h1 {
     font-size: var(--wiki-font-size-24);
-    line-height: 1.4;
+    font-weight: 600;
+    line-height: 32px;
     margin-bottom: var(--wiki-space-16);
   }
   h2 {
@@ -144,7 +146,7 @@
   code {
     font-family: var(--wiki-font-family-mono);
   }
-  input {
+  input:where(:not([data-slot])) {
     accent-color: var(--wiki-color-action-primary);
   }
 }
@@ -226,8 +228,8 @@
   label {
     font-weight: 600;
   }
-  input,
-  textarea {
+  input:where(:not([data-slot])),
+  textarea:where(:not([data-slot])) {
     width: 100%;
     color: var(--wiki-color-text-primary);
     background: var(--wiki-color-surface-canvas);
@@ -235,12 +237,12 @@
     border-radius: var(--wiki-component-control-radius);
     padding: var(--wiki-space-7) var(--wiki-space-12);
   }
-  input {
+  input:where(:not([data-slot])) {
     min-height: var(--wiki-component-control-height);
     line-height: var(--wiki-component-control-line-height);
     margin-bottom: var(--wiki-space-12);
   }
-  textarea {
+  textarea:where(:not([data-slot])) {
     min-height: 28rem;
     resize: vertical;
     padding: var(--wiki-space-12);

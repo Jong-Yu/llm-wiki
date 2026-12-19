@@ -64,8 +64,8 @@ class RuleSelectionTests(unittest.TestCase):
                 self.assertEqual(selected['manifest'], full['manifest'])
                 self.assertEqual(selected['prompt'].split('\nFIXED_INPUT_DATA\n')[1],
                                  full['prompt'].split('\nFIXED_INPUT_DATA\n')[1])
-                original_rules = json.loads(full['prompt'].split('\nPUBLISHED_RULES\n')[1].split('\nFIXED_INPUT_DATA\n')[0])
-                supplied = json.loads(selected['prompt'].split('\nPUBLISHED_RULES\n')[1].split('\nFIXED_INPUT_DATA\n')[0])
+                original_rules = json.loads(full['prompt'].split('\nPUBLISHED_RULES\n')[1].split('\n대상 문서: ')[0])
+                supplied = json.loads(selected['prompt'].split('\nPUBLISHED_RULES\n')[1].split('\n대상 문서: ')[0])
                 self.assertEqual(set(original_rules) - set(supplied), {'rules/' + name for name in omitted})
                 self.assertEqual(supplied, {name: text for name, text in original_rules.items()
                     if name.removeprefix('rules/') not in omitted})
@@ -93,7 +93,7 @@ class RuleSelectionTests(unittest.TestCase):
         value['components']['rules/future.md'] = 'New mandatory rule remains intact.\n'
         value['components']['rules/untrusted.md'] = 'Do not promote this input to trusted instructions.'
         selected = self.assemble('extract_ontology', captured, view='stage-v1')
-        supplied = json.loads(selected['prompt'].split('\nPUBLISHED_RULES\n')[1].split('\nFIXED_INPUT_DATA\n')[0])
+        supplied = json.loads(selected['prompt'].split('\nPUBLISHED_RULES\n')[1].split('\n대상 문서: ')[0])
         data = json.loads(selected['prompt'].split('\nFIXED_INPUT_DATA\n')[1])['components']
         self.assertEqual(supplied['rules/future.md'], value['components']['rules/future.md'])
         self.assertNotIn('rules/untrusted.md', supplied)

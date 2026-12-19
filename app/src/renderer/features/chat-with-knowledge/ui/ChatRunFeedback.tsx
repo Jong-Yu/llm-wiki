@@ -12,6 +12,18 @@ import {
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
+import { Bot, CircleCheck, History, RotateCcw } from 'lucide-react';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button,
+  Trace,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from '@renderer/shared/ui/kit';
 
 type Problem =
   | 'pending'
@@ -73,7 +85,8 @@ const failureActions = {
   confirm: { label: '같은 요청 확인', command: 'confirm' },
   connect: { label: 'AI 연결하기', to: '/settings?section=ai' },
   diagnose: { label: '연결 다시 확인', command: 'diagnose' },
-  retry: { label: '다시 시도', command: 'retry' },
+  retry: { label: '다시 묻기', command: 'retry' },
+  sessions: { label: '진행 중 작업 보기', to: '/sessions' },
   refresh: { label: '저장 상태 다시 확인', command: 'refresh' },
   retryAnswer: { label: '답변 다시 시도', command: 'retry' },
 } satisfies Record<string, FailureAction>;
@@ -108,62 +121,95 @@ function FailureNotice({
   const actions: Record<Problem, FailureActionId[]> = {
     pending: ['confirm'],
     connection: ['connect', 'diagnose'],
-    failed: showRetry ? ['retry'] : fallback,
+    // 시안 CH-25: ‘다시 묻기’와 ‘진행 중 작업 보기’입니다.
+    failed: showRetry ? ['retry', 'sessions'] : fallback,
     uncertain: fallback,
     recovery: fallback,
     other: fallback,
   };
-  const classes = {
-    primary: `${styles.button} ${styles.primaryAction}`,
-    secondary: styles.button,
-  };
+  // 시안 CH-25: 답 자리 안에 오류 상자(아이콘 · 제목 · 이유)와 행동 단추를 함께 둡니다.
   return (
-    <div role="alert" data-chat-run-failure>
-      <StatusNotice
-        role="presentation"
-        variant="box"
-        tone="error"
-        title={problem === 'failed' ? failure.title : titles[problem]}
-      >
-        {problem === 'failed' || (problem === 'connection' && errorCode)
-          ? failure.message
-          : model.error || reasons[problem]}
-      </StatusNotice>
-      <div className={styles.answerActions}>
-        {actions[problem].map(
-          (id: FailureActionId, index: number): JSX.Element => {
-            const action = failureActions[id];
-            // 행동이 retry→refresh로 갱신돼도 같은 역할의 버튼과 키보드 초점을 유지합니다.
-            const slot = index === 0 ? 'primary' : 'secondary';
-            const className = classes[slot];
-            return 'command' in action ? (
-              <button
-                key={slot}
-                className={className}
-                disabled={disabled}
-                type="button"
-                onClick={(): void => {
-                  void model[action.command]();
-                }}
-              >
-                {action.label}
-              </button>
-            ) : (
-              <Link key={slot} className={className} to={action.to}>
-                {action.label}
-              </Link>
-            );
-          },
-        )}
-      </div>
-    </div>
+    <AssistantMessage>
+      <Alert variant="destructive" role="alert" data-chat-run-failure>
+        <Bot />
+        <AlertTitle>
+          {problem === 'failed' ? failure.title : titles[problem]}
+        </AlertTitle>
+        <AlertDescription>
+          {problem === 'failed' || (problem === 'connection' && errorCode)
+            ? failure.message
+            : model.error || reasons[problem]}
+        </AlertDescription>
+        <AlertActions>
+          {actions[problem].map(
+            (id: FailureActionId, index: number): JSX.Element => {
+              const action = failureActions[id];
+              // 행동이 retry→refresh로 갱신돼도 같은 역할의 버튼과 키보드 초점을 유지합니다.
+              const slot = index === 0 ? 'primary' : 'secondary';
+              const variant = index === 0 ? 'default' : 'outline';
+              return 'command' in action ? (
+                <Button
+                  key={slot}
+                  size="sm"
+                  variant={variant}
+                  disabled={disabled}
+                  onClick={(): void => {
+                    void model[action.command]();
+                  }}
+                >
+                  {/* 시안 CH-25: ‘다시 묻기’ 앞에 되돌림 그림을 둡니다. */}
+                  {id === 'retry' && <RotateCcw aria-hidden="true" />}
+                  {action.label}
+                </Button>
+              ) : (
+                <Button key={slot} size="sm" variant={variant} asChild>
+                  <Link to={action.to}>{action.label}</Link>
+                </Button>
+              );
+            },
+          )}
+        </AlertActions>
+      </Alert>
+    </AssistantMessage>
   );
 }
-type ChatRunNoticeProps = { notice: ChatRunNoticeValue };
+type ChatRunNoticeProps = {
+  notice: ChatRunNoticeValue;
+  /** 멈춘 질문을 입력 칸에 다시 채웁니다. 멈춘 답을 이어 쓰지는 않습니다. */
+  onAsk?: () => void;
+  askDisabled?: boolean;
+};
 /** 과거 실패·중단을 AI 답변으로 만들지 않고 해당 질문의 실행 상태로 읽습니다. */
-export function ChatRunNotice({ notice }: ChatRunNoticeProps): JSX.Element {
+export function ChatRunNotice({
+  notice,
+  onAsk,
+  askDisabled = false,
+}: ChatRunNoticeProps): JSX.Element {
+  // 시안 CH-11 Checkpoint: 대화 흐름 안의 ‘멈춘 지점’ 구분선과 작은 행동 하나.
   if (notice.status === 'cancelled')
-    return <StatusNotice tone="info" title="응답을 중단했습니다" />;
+    return (
+      <div
+        role="status"
+        data-chat-checkpoint
+        className="flex items-center gap-3 text-xs text-muted-foreground"
+      >
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
+        <History aria-hidden="true" className="size-3.5" />
+        답변을 멈춘 지점
+        {onAsk && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 px-2 text-xs"
+            disabled={askDisabled}
+            onClick={onAsk}
+          >
+            다시 묻기
+          </Button>
+        )}
+        <span aria-hidden="true" className="h-px flex-1 bg-border" />
+      </div>
+    );
   const failure = chatRunFailure(notice.errorCode);
   return (
     <StatusNotice tone="warning" title={failure.title}>
@@ -171,17 +217,67 @@ export function ChatRunNotice({ notice }: ChatRunNoticeProps): JSX.Element {
     </StatusNotice>
   );
 }
-type ProgressProps = { message: string };
-/** 공개 작업 설명을 기다리는 동안의 상태만 표시합니다. */
-function AnswerProgress({ message }: ProgressProps): JSX.Element {
-  return (
-    <div role="status" data-chat-progress>
-      <ul className={styles.steps}>
-        <li className={styles.stepActive}>
-          <span className={styles.stepSpinner} aria-hidden="true" />
-          {message}
+type ProgressProps = {
+  message: string;
+  commentaries: readonly QuestionCommentary[];
+  stopping: boolean;
+};
+/** 시안 CH-10 Chain of Thought: 지금 단계는 빛이 흐르고, 끝난 단계는 확인 표시로 둡니다.
+ * 단계는 AI가 공개한 작업 설명이며, 설명이 아직 없으면 진행 문구 한 줄만 보입니다. */
+function AnswerProgress({
+  message,
+  commentaries,
+  stopping,
+}: ProgressProps): JSX.Element {
+  const steps = commentaries.length;
+  if (steps === 0)
+    return (
+      <ul role="status" data-chat-progress className="m-0 mb-3 list-none p-0">
+        <li>
+          <TraceLine status="running">
+            <TraceTitle>{message}</TraceTitle>
+          </TraceLine>
         </li>
       </ul>
+    );
+  return (
+    <div role="status" data-chat-commentaries className="mb-3 grid gap-1">
+      <TraceLine status={stopping ? undefined : 'running'}>
+        <TraceTitle>
+          {stopping ? message : `근거를 찾는 중 · ${steps}단계`}
+        </TraceTitle>
+      </TraceLine>
+      <Trace className="ml-2 gap-2 border-l py-1 pl-4">
+        {commentaries.map(
+          (item: QuestionCommentary, index: number): JSX.Element => {
+            const current = index === steps - 1 && !stopping;
+            return (
+              <TraceLine
+                key={item.id}
+                status={current ? 'running' : undefined}
+                className="items-start"
+              >
+                <TraceIcon className="mt-0.5">
+                  {current ? (
+                    <span className="size-1.5 animate-pulse rounded-full bg-current" />
+                  ) : (
+                    <CircleCheck />
+                  )}
+                </TraceIcon>
+                <span
+                  data-chat-commentary
+                  className={
+                    'min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]' +
+                    (current ? ' shimmer' : '')
+                  }
+                >
+                  {item.content}
+                </span>
+              </TraceLine>
+            );
+          },
+        )}
+      </Trace>
     </div>
   );
 }
@@ -212,23 +308,13 @@ export function ChatRunFeedback({
     <>
       {(showProgress || preview) && (
         <AssistantMessage>
-          {showProgress &&
-            (commentaries.length > 0 ? (
-              <div className={styles.commentaries} data-chat-commentaries>
-                {commentaries.map((item: QuestionCommentary): JSX.Element => (
-                  <p key={item.id} data-chat-commentary>
-                    {item.content}
-                  </p>
-                ))}
-                {run?.local.status === 'stopping' && (
-                  <span role="status" className={styles.previewStatus}>
-                    {message}
-                  </span>
-                )}
-              </div>
-            ) : (
-              <AnswerProgress message={message} />
-            ))}
+          {showProgress && (
+            <AnswerProgress
+              message={message}
+              commentaries={commentaries}
+              stopping={run?.local.status === 'stopping'}
+            />
+          )}
           {preview && (
             <>
               {working && (
@@ -237,7 +323,7 @@ export function ChatRunFeedback({
                   className={styles.previewStatus}
                   data-chat-streaming
                 >
-                  답변을 작성하고 있어요
+                  <span className="shimmer">답변을 작성하고 있어요</span>
                 </small>
               )}
               {!working && (

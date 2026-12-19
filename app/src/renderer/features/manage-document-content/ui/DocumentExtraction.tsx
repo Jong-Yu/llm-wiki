@@ -45,12 +45,15 @@ function isRunning(model: DocumentExtractionModel): boolean {
 type ExtractionButtonProps = {
   model: DocumentExtractionModel;
   disabled: boolean;
+  /** 관계 상태: 최신이면 실행 중·확인할 결과가 없을 때 단추를 숨깁니다(시안 DH-01). */
+  relationStatus: 'ready' | 'stale' | 'missing' | 'unknown';
 };
 /** 준비와 시작을 한 번에 실행하는 상단 버튼. 응답 유실 후에는 같은 요청의 결과 확인으로 바뀝니다. */
 export function DocumentExtractionButton({
   model,
   disabled,
-}: ExtractionButtonProps): JSX.Element {
+  relationStatus,
+}: ExtractionButtonProps): JSX.Element | null {
   const { state } = model;
   const running = isRunning(model);
   // AI 연결이 필요하면 새 추출만 막습니다. 이유는 화면 맨 위 연결 알림이 알립니다.
@@ -65,7 +68,7 @@ export function DocumentExtractionButton({
       <Button
         variant="surface"
         type="button"
-        className={styles.button}
+
         disabled={model.busy || disabled}
         onClick={(): void => {
           void confirm();
@@ -74,11 +77,13 @@ export function DocumentExtractionButton({
         <Icon name="refresh-cw" /> 결과 확인
       </Button>
     );
+  // 관계가 최신이면 머리에 다시 추출 단추를 두지 않습니다. 다시 추출이 필요하면 주 단추입니다(시안 DH-02).
+  if (relationStatus === 'ready' && !running && !state.prepared) return null;
+  const primary = relationStatus === 'stale' || relationStatus === 'missing';
   return (
     <Button
-      variant="surface"
+      variant={primary ? 'primary' : 'surface'}
       type="button"
-      className={styles.button}
       disabled={
         running ||
         disabled ||
@@ -90,7 +95,11 @@ export function DocumentExtractionButton({
       }}
     >
       {running ? <Spinner /> : <Icon name="refresh-cw" />}
-      {running ? '추출 중…' : '관계 재추출'}
+      {running
+        ? '추출 중…'
+        : relationStatus === 'missing'
+          ? '관계 추출'
+          : '관계 다시 추출'}
     </Button>
   );
 }
@@ -203,7 +212,7 @@ export function DocumentExtractionBanner({
           <Button
             variant="primary"
             type="button"
-            className={styles.primaryButton}
+
             onClick={(): void => {
               void model.start();
             }}

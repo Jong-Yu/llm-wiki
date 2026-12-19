@@ -14,7 +14,7 @@
   flex-wrap: wrap;
   gap: var(--wiki-space-8);
   margin-bottom: var(--wiki-space-12);
-  a {
+  a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
     display: inline-flex;
     align-items: center;
@@ -63,7 +63,7 @@
   display: grid;
   gap: var(--wiki-space-4);
   min-width: 0;
-  input {
+  input:where(:not([data-slot])) {
     width: 100%;
     box-sizing: border-box;
     min-width: 0;
@@ -154,7 +154,7 @@
   }
 }
 
-.rowActions a {
+.rowActions a:where(:not([data-slot])) {
   color: var(--wiki-color-action-primary);
   display: inline-flex;
   align-items: center;
@@ -272,15 +272,17 @@
 }
 
 .stepMark {
+  // 시안 DH-13 단계 번호: 28 원 · 연한 테두리 · 13px 500
   display: grid;
   place-items: center;
   flex: 0 0 28px;
   height: 28px;
   box-sizing: border-box;
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-radius-circle);
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: 9999px;
   color: var(--wiki-color-text-secondary);
-  font-size: var(--wiki-font-size-12);
+  font-size: var(--wiki-font-size-13);
+  font-weight: var(--wiki-font-weight-medium, 500);
 }
 
 .progressFocus {
@@ -383,8 +385,8 @@
     overflow-wrap: anywhere;
     color: var(--wiki-color-text-secondary);
   }
-  > a,
-  > button {
+  > a:where(:not([data-slot])),
+  > button:where(:not([data-slot])) {
     flex-shrink: 0;
   }
 }
@@ -466,7 +468,7 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
-  a {
+  a:where(:not([data-slot])) {
     color: var(--wiki-color-action-primary);
     display: inline-flex;
     align-items: center;
@@ -508,7 +510,7 @@
   flex-wrap: nowrap;
   flex-shrink: 0;
   white-space: nowrap;
-  a {
+  a:where(:not([data-slot])) {
     color: inherit;
   }
   .attention {
@@ -588,7 +590,7 @@
     grid-template-columns: 1fr;
     gap: var(--wiki-space-4);
   }
-  .related > a {
+  .related > a:where(:not([data-slot])) {
     flex: 1;
   }
 }

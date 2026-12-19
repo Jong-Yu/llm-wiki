@@ -66,6 +66,8 @@ const wikiItemSchema = z.object({
   sourceStatus: z.enum(['unlinked', 'linked', 'unknown']),
   /** 서버가 목록과 함께 준 관계 추출 상태입니다. 옛 서버는 주지 않습니다. */
   graphStatus: graphStatusSchema.optional(),
+  /** 목록 표시용 판본 수(현재 판 포함)입니다. 서버가 주지 않으면 없습니다. */
+  versionCount: z.number().int().min(1).optional(),
 });
 export const sourceFormatSchema = z.enum([
   'md',
@@ -226,6 +228,7 @@ const rawWikiSchema = z.strictObject({
   revision: textSchema,
   source_status: z.enum(['unlinked', 'linked', 'unknown']),
   graph_status: graphStatusSchema.optional(),
+  version_count: z.number().int().min(1).optional(),
 });
 const rawSourceSchema = z.strictObject({
   kind: z.literal('source'),
@@ -330,6 +333,7 @@ export function parseLinkedDocuments(
           authorship: item.authorship,
           sourceStatus: item.source_status,
           ...(item.graph_status ? { graphStatus: item.graph_status } : {}),
+          ...(item.version_count ? { versionCount: item.version_count } : {}),
         },
       ];
     },
@@ -379,6 +383,7 @@ export function parseDocumentListResponse(
             revision: item.revision,
             sourceStatus: item.source_status,
             ...(item.graph_status ? { graphStatus: item.graph_status } : {}),
+            ...(item.version_count ? { versionCount: item.version_count } : {}),
           },
     ),
     scope: data.scope,

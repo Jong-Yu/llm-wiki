@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
-import { CheckIcon, LoaderCircleIcon, SquareIcon, XIcon } from 'lucide-react';
+import {
+  CheckIcon,
+  FileCogIcon,
+  LoaderCircleIcon,
+  MessageSquareIcon,
+  SquareIcon,
+  XIcon,
+} from 'lucide-react';
 import type { AiActivity } from '@contracts/aiSessions.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { useAiConnection } from '@renderer/platform/aiConnection';
@@ -184,6 +191,7 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
                 model.stopping === key || item.status === 'stopping';
               return (
                 <li key={key} className="flex items-center gap-3 px-3 py-2">
+                  <KindIcon kind={item.kind} />
                   <span className="grid min-w-0 flex-1">
                     {href ? (
                       <Link
@@ -230,6 +238,7 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
                   key={activityKey(item)}
                   className="flex items-center gap-3 px-3 py-2"
                 >
+                  <KindIcon kind={item.kind} />
                   <span className="grid min-w-0 flex-1">
                     {href ? (
                       <Link
@@ -285,5 +294,16 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** 시안 FR-06: 줄 앞에 작업 종류(AI 질문은 말풍선, 문서 분석·추출은 문서)를 보입니다. */
+function KindIcon({ kind }: { kind: string }): JSX.Element {
+  const Icon = kind === 'question' ? MessageSquareIcon : FileCogIcon;
+  return (
+    <Icon
+      className="size-4 shrink-0 text-muted-foreground"
+      aria-hidden="true"
+    />
   );
 }

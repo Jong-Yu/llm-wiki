@@ -67,6 +67,20 @@ function citationLines(value: KnowledgeValue): string {
   if (start && end) return start === end ? `${start}줄` : `${start}–${end}줄`;
   return start ? `${start}줄부터` : end ? `${end}줄까지` : '';
 }
+/** 시안 CH-13: 문서 카드의 ‘3·4·8행 외’처럼 앞 세 곳의 시작 줄만 보입니다. 줄이 없으면 빈 글입니다. */
+export function citationLineSummary(values: readonly KnowledgeValue[]): string {
+  const lines = [
+    ...new Set(
+      values
+        .map((value: KnowledgeValue): number =>
+          Number(citationText(value, 'start_line')),
+        )
+        .filter((line: number): boolean => Number.isInteger(line) && line > 0),
+    ),
+  ].sort((a: number, b: number): number => a - b);
+  if (!lines.length) return '';
+  return `${lines.slice(0, 3).join('·')}행${lines.length > 3 ? ' 외' : ''}`;
+}
 /** 근거 칩 이름: 문서 이름과 줄 범위. */
 export function citationChip(value: KnowledgeValue): string {
   if (citationText(value, 'kind') === 'web')

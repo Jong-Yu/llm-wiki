@@ -206,14 +206,12 @@ try {
     .locator('[data-notification-row]')
     .first()
     .evaluate((element) => element.getBoundingClientRect().height);
-  assert.equal(rowHeight, 64);
-  const filters = list().getByRole('group', { name: '알림 필터' });
-  await expect(filters.getByRole('button', { name: /^전체/ })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  );
+  // 시안 TD-05의 한 줄(점·아이콘·제목/설명·시각·열기) 높이입니다.
+  assert.ok(rowHeight >= 44 && rowHeight <= 64, `row height ${rowHeight}`);
+  // 시안은 필터 없이 처리할 일 | 소식 탭과 찾기만 둡니다.
+  await expect(list().getByRole('group', { name: '알림 필터' })).toHaveCount(0);
   await expect(
-    filters.getByRole('button', { name: /^내용 확인 필요/ }),
+    list().getByRole('searchbox', { name: '소식 찾기' }),
   ).toBeVisible();
   await layout('notification-list');
   await audit('notification-list');
@@ -254,22 +252,27 @@ try {
     '알림 삭제는 아이콘 전용 / 키보드 설명·Escape / 긴 문서명에도 행·행동 위치 유지',
   );
 
-  const filterPositions = () =>
-    filters.getByRole('button').evaluateAll((buttons) =>
-      buttons.map((button) => {
-        const { x, y, width, height } = button.getBoundingClientRect();
-        return { x, y, width, height };
-      }),
-    );
-  const positions = await filterPositions();
+  const toolbarPositions = () =>
+    list()
+      .getByRole('button', { name: /^(표시된 알림 읽음|새로고침)$/ })
+      .evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const { x, y, width, height } = button.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      );
+  const positions = await toolbarPositions();
   await control('fail', 'list');
-  await filters.getByRole('button', { name: /^읽지 않음/ }).click();
+  await list().getByRole('button', { name: '새로고침', exact: true }).click();
   await expect(list().getByRole('alert')).toContainText('합성 네트워크 실패');
-  assert.deepEqual(await filterPositions(), positions);
-  await filters.getByRole('button', { name: /^전체/ }).click();
+  await expect(list().locator('[data-notification-row]')).toHaveCount(5);
+  assert.deepEqual(await toolbarPositions(), positions);
+  await list().getByRole('button', { name: '새로고침', exact: true }).click();
   await expect(list().getByRole('alert')).toHaveCount(0);
-  assert.deepEqual(await filterPositions(), positions);
-  pass('필터 변경·조회 실패·복구 동안 건수 배지와 버튼 위치 유지');
+  assert.deepEqual(await toolbarPositions(), positions);
+  pass(
+    '조회 실패 동안 마지막 목록 유지 · 복구 후 안내 사라짐 · 도구줄 위치 유지',
+  );
   const beforeDelete = await snapshot();
   const deleteButton = list().getByRole('button', {
     name: '합성 처리 기록 2 알림 삭제',
@@ -291,12 +294,11 @@ try {
   await list().getByRole('button', { name: '표시된 알림 읽음' }).click();
   assert.equal((await snapshot()).calls.approve ?? 0, 0);
   assert.equal((await snapshot()).calls.continue ?? 0, 0);
-  await filters.getByRole('button', { name: /^내용 확인 필요/ }).click();
-  await expect(list().locator('[data-notification-row]')).toHaveCount(1);
+  // 읽어도 내용 확인이 남은 문서는 '내용 확인' 행동을 그대로 둡니다.
   await expect(
-    filters.getByRole('button', { name: /^내용 확인 필요/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  pass('읽음 처리 후에도 등록 내용 확인 필요 필터에 문서 유지');
+    list().getByRole('button', { name: '내용 확인', exact: true }),
+  ).toHaveCount(1);
+  pass('읽음 처리 후에도 내용 확인이 남은 문서는 내용 확인 행동 유지');
   await list().getByRole('button', { name: '내용 확인', exact: true }).click();
   await available();
   pass(
@@ -983,9 +985,7 @@ try {
   await expect(imageRecovery()).toBeDisabled();
   assert.equal((await snapshot()).calls.recoverImages ?? 0, 0);
   await reset(detail, () => control('pptxLowConfidence'));
-  await work()
-    .getByRole('switch', { name: '내용이 없는 구간입니다' })
-    .click();
+  await work().getByRole('switch', { name: '내용이 없는 구간입니다' }).click();
   await expect(imageRecovery()).toBeDisabled();
   assert.equal((await snapshot()).calls.recoverImages ?? 0, 0);
   pass(

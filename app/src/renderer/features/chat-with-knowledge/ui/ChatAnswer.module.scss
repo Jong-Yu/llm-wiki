@@ -1,14 +1,15 @@
 .markdown {
   max-inline-size: 100%;
+  // 시안 MessageResponse는 16/28이지만 사용자 결정(12-15)으로 15/24로 줄였습니다. 문단 사이 12.
   font-size: var(--wiki-font-size-15);
-  line-height: 1.75;
+  line-height: 24px;
   word-break: keep-all;
   overflow-wrap: anywhere;
 
   p,
   ul,
   ol {
-    margin: 0 0 var(--wiki-space-14);
+    margin: 0 0 var(--wiki-space-12);
   }
   // 표·코드는 대화 열의 가용 폭을 쓰고 긴 설명만 읽기 폭을 제한합니다.
   > p,
@@ -39,11 +40,9 @@
     line-height: 1.45;
   }
   h1 {
-    font-size: var(--wiki-font-size-20);
-  }
-  h2 {
     font-size: var(--wiki-font-size-18);
   }
+  h2,
   h3 {
     font-size: var(--wiki-font-size-16);
   }
@@ -123,24 +122,44 @@
 
 // 본문 인용 번호: 누르면 그 문장의 근거 구절을 패널에서 칠합니다.
 .citationUse {
-  padding: 0 var(--wiki-space-2);
+  // 시안 CH-12 Inline Citation: 문장 끝의 작은 문서 칩.
+  // 전역 단추 최소 높이(36)를 받지 않고 글줄 안의 20px 칩으로 둡니다.
+  min-height: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  margin-inline: 2px;
+  padding: 0 4px;
   border: 0;
-  border-radius: var(--wiki-radius-4);
-  background: transparent;
-  color: var(--wiki-color-action-primary);
-  font: inherit;
+  border-radius: 4px;
+  background: var(--wiki-color-ui-secondary, var(--wiki-color-surface-hover));
+  color: var(--wiki-color-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 20px;
+  vertical-align: baseline;
   cursor: pointer;
-
-  &:hover {
-    text-decoration: underline;
+  svg {
+    width: 12px;
+    height: 12px;
+  }
+  &:hover,
+  &[aria-pressed='true'] {
+    background: var(
+      --wiki-color-ui-primary-soft,
+      var(--wiki-color-action-surface)
+    );
+    color: var(--wiki-color-action-primary);
   }
   &:focus-visible {
-    outline: 2px solid var(--wiki-color-action-primary);
+    outline: 2px solid var(--wiki-color-ui-ring);
     outline-offset: 1px;
   }
-  &[aria-pressed='true'] {
-    background: var(--wiki-color-status-warning-surface);
-    color: inherit;
-    font-weight: 600;
-  }
+}
+
+// 시안 H-1: 구절을 확인하지 못한 문장 끝 꼬리표는 경고 색의 작은 글자입니다.
+.unverified {
+  color: var(--wiki-color-status-warning);
+  font-size: var(--wiki-font-size-13);
 }

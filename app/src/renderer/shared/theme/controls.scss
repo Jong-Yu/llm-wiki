@@ -1,97 +1,113 @@
 // 공통 높이·선택 화살표·포커스를 한 곳에서 관리하며 화면별 업무 배치는 건드리지 않습니다.
 // data-slot이 붙은 개선 시안 공통 부품(shared/ui/kit)은 ui.css가 맡으므로 제외합니다.
-:where(.wiki-theme) {
-  :where(
-    button:not([data-slot]),
-    input:not([data-slot]),
-    textarea:not([data-slot]),
-    select:not([data-slot])
-  ) {
-    box-sizing: border-box;
-  }
-  :where(button:not([data-slot])) {
-    min-height: var(--wiki-component-control-height);
-    line-height: var(--wiki-component-control-line-height);
-    font-family: var(--wiki-font-family-ui);
-    font-size: var(--wiki-font-size-13);
-    vertical-align: middle;
-    cursor: pointer;
-  }
-  :where(button:disabled:not([data-slot])) {
-    cursor: not-allowed;
-    opacity: var(--wiki-opacity-disabled);
-  }
-  :where(button, a, input, textarea, select, summary):where(
-      :not([data-slot])
-    ):focus-visible {
-    outline: 2px solid var(--wiki-color-action-primary);
-    outline-offset: 2px;
-  }
-  :where(svg.lucide) {
-    display: inline-block;
-    flex-shrink: 0;
-    vertical-align: middle;
-  }
-  :where(
-    input:not([data-slot]),
-    textarea:not([data-slot]),
-    select:not([data-slot])
-  ) {
-    color: var(--wiki-color-text-primary);
-    background-color: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-control);
-    border-radius: var(--wiki-component-control-radius);
-    padding: 7px 12px;
-    font-family: var(--wiki-font-family-ui);
-    font-size: var(--wiki-font-size-13);
-    line-height: var(--wiki-component-control-line-height);
-  }
-  :where(input[type='checkbox'], input[type='radio']):where(:not([data-slot])) {
-    width: var(--wiki-component-control-icon-size);
-    height: var(--wiki-component-control-icon-size);
-    min-height: 0;
-    margin: 0;
-    padding: 0;
-    flex-shrink: 0;
-    accent-color: var(--wiki-color-action-primary);
-  }
-  :where(
-    label:has(> input[type='checkbox']),
-    label:has(> input[type='radio'])
-  ) {
-    display: flex;
-    align-items: center;
-    gap: var(--wiki-space-8);
-    min-height: var(--wiki-component-control-height-small);
-  }
-  :where(input, textarea, select):where(
-      :not([data-slot])
-    )[aria-invalid='true'] {
-    border-color: var(--wiki-color-status-danger);
-  }
-  :where(input, textarea):where(:not([data-slot]))[readonly] {
-    color: var(--wiki-color-text-primary);
-  }
-  :where(button:enabled:not([data-slot])):active {
-    box-shadow: inset 0 0 0 1px currentColor;
+// 기본 단추·입력 모양은 Tailwind base 층에 둡니다. 층 밖에 두면 특이도 0(:where)이어도
+// 층 안의 유틸리티(text-xs · h-7 · rounded-full 등)를 늘 이겨 시안 클래스가 무시됩니다.
+// 옛 화면의 SCSS 모듈(층 밖)은 그대로 이 기본값을 덮습니다.
+@layer base {
+  :where(.wiki-theme) {
+    :where(
+      button:not([data-slot]),
+      input:not([data-slot]),
+      textarea:not([data-slot]),
+      select:not([data-slot])
+    ) {
+      box-sizing: border-box;
+    }
+    :where(button:not([data-slot])) {
+      min-height: var(--wiki-component-control-height);
+      line-height: var(--wiki-component-control-line-height);
+      font-family: var(--wiki-font-family-ui);
+      font-size: var(--wiki-font-size-13);
+      vertical-align: middle;
+      cursor: pointer;
+    }
+    :where(button:disabled:not([data-slot])) {
+      cursor: not-allowed;
+      opacity: var(--wiki-opacity-disabled);
+    }
+    :where(button, a, input, textarea, select, summary):where(
+        :not([data-slot])
+      ):focus-visible {
+      outline: 2px solid var(--wiki-color-action-primary);
+      outline-offset: 2px;
+    }
+    :where(svg.lucide) {
+      display: inline-block;
+      flex-shrink: 0;
+      vertical-align: middle;
+    }
+    :where(
+      input:not([data-slot]),
+      textarea:not([data-slot]),
+      select:not([data-slot])
+    ) {
+      // 시안 Input·Textarea: border-input/60 · shadow-sm · px-3 · text-base(14/22) · 높이 36
+      color: var(--wiki-color-text-primary);
+      background-color: var(--wiki-color-surface-canvas);
+      border: 1px solid
+        color-mix(in oklab, var(--wiki-color-border-control) 60%, transparent);
+      border-radius: var(--wiki-component-control-radius);
+      box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
+      padding: 6px 12px;
+      font-family: var(--wiki-font-family-ui);
+      font-size: var(--wiki-font-size-14);
+      // 14px에서 22px(시안 Input). 글자를 키우면 줄 높이도 함께 커집니다.
+      line-height: calc(22 / 14);
+    }
+    :where(textarea:not([data-slot])) {
+      padding-block: 8px;
+    }
+    :where(input[type='checkbox'], input[type='radio']):where(:not([data-slot])) {
+      width: var(--wiki-component-control-icon-size);
+      height: var(--wiki-component-control-icon-size);
+      min-height: 0;
+      margin: 0;
+      padding: 0;
+      box-shadow: none;
+      flex-shrink: 0;
+      accent-color: var(--wiki-color-action-primary);
+    }
+    :where(
+      label:has(> input[type='checkbox']),
+      label:has(> input[type='radio'])
+    ) {
+      display: flex;
+      align-items: center;
+      gap: var(--wiki-space-8);
+      min-height: var(--wiki-component-control-height-small);
+    }
+    :where(input, textarea, select):where(
+        :not([data-slot])
+      )[aria-invalid='true'] {
+      border-color: var(--wiki-color-status-danger);
+    }
+    :where(input, textarea):where(:not([data-slot]))[readonly] {
+      color: var(--wiki-color-text-primary);
+    }
+    :where(button:enabled:not([data-slot])):active {
+      box-shadow: inset 0 0 0 1px currentColor;
+    }
   }
 }
 
 // 선택 화살표 영역은 고정하고 오류·비활성·크기 표시는 각 컨트롤에 맡깁니다.
-:where(.wiki-theme) :where(select:not([multiple]):not([size])) {
+:where(.wiki-theme) :where(select:not([multiple]):not([size]):not([data-slot])) {
   box-sizing: border-box;
   min-width: 0;
   min-height: var(--wiki-component-control-height);
-  padding: 7px 36px 7px 12px;
-  border: 1px solid var(--wiki-color-border-control);
+  padding: 6px 36px 6px 12px;
+  border: 1px solid
+    color-mix(in oklab, var(--wiki-color-border-control) 60%, transparent);
   border-radius: var(--wiki-component-control-radius);
+  box-shadow: 0 1px 2px 0 rgb(20 24 32 / 0.06);
   background-color: var(--wiki-color-surface-canvas);
   color: var(--wiki-color-text-primary);
   font-family: inherit;
-  font-size: 13px;
-  line-height: var(--wiki-component-control-line-height);
+  font-size: var(--wiki-font-size-14);
+  // 14px에서 22px(시안 Input). 글자를 키우면 줄 높이도 함께 커집니다.
+  line-height: calc(22 / 14);
 }
-:root .wiki-theme select:not([multiple]):not([size]) {
+:root .wiki-theme select:where(:not([data-slot])):not([multiple]):not([size]) {
   appearance: none;
   padding-inline-end: 36px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23616161' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
@@ -99,11 +115,15 @@
   background-size: 16px 16px;
   background-repeat: no-repeat;
 }
-:root .wiki-theme[data-wiki-theme='dark'] select:not([multiple]):not([size]) {
+:root
+  .wiki-theme[data-wiki-theme='dark']
+  select:where(:not([data-slot])):not([multiple]):not([size]) {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%239d9d9d' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 @media (forced-colors: active) {
-  :root .wiki-theme select:not([multiple]):not([size]) {
+  :root
+    .wiki-theme
+    select:where(:not([data-slot])):not([multiple]):not([size]) {
     appearance: auto;
     background-image: none;
   }
@@ -115,5 +135,12 @@
     --wiki-component-control-height-small: var(
       --wiki-component-control-height-touch
     );
+  }
+}
+
+// 범위 막대는 입력 칸 그림자를 받지 않습니다.
+@layer base {
+  :where(.wiki-theme) :where(input[type='range']:not([data-slot])) {
+    box-shadow: none;
   }
 }

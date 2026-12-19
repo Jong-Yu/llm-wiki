@@ -492,6 +492,11 @@ class CodexAdapter:
                               "--enable", profile.FEATURE])
             for setting in profile.SETTINGS:
                 arguments.extend(["-c", setting + "=false"])
+            if question_profile and os.environ.get("WIKI_AI_EFFORT") in {"low", "medium", "high"}:
+                # 앱에서 고른 생각 깊이를 질문 답변에만 요청한다(D-186). 고르지 않았으면 도구 기본값을 둔다.
+                effort = os.environ["WIKI_AI_EFFORT"]
+                arguments.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
+                settings["model_reasoning_effort"] = effort
             profile_metadata = {"version": profile.VERSION, "instructions_file": profile.FILENAME,
                 "instructions_sha256": sha256(instructions).hexdigest(), "settings": settings,
                 "enabled_features": [profile.FEATURE], "feature_support_checked": False}

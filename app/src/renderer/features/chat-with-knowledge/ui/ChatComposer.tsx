@@ -11,7 +11,7 @@ import type {
   SubmitEvent,
 } from 'react';
 import { Icon } from '@renderer/shared/ui/Icon';
-import type { AiModelOption } from '../model/aiModelOptions';
+import type { AiEffort, AiProvider } from '@contracts/runtime.contract';
 import { templateById } from '../model/answerTemplates';
 import type { TemplateSummary } from '@contracts/templates.contract';
 import {
@@ -26,6 +26,118 @@ import { AttachmentChips } from './AttachmentChips';
 import { ComposerMenu } from './ComposerMenu';
 import { ComposerWebSearch } from './ComposerWebSearch';
 import styles from './ChatComposer.module.scss';
+import { ChevronDown } from 'lucide-react';
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from '@renderer/shared/ui/kit';
+
+type ComposerModelProps = {
+  providerName: string;
+  /** 지금 답하는 AI입니다. 아직 모르면 null입니다. */
+  provider: AiProvider | null;
+  /** 지금 AI의 연결 상태 말(예: 연결됨)입니다. */
+  status: string;
+  /** 고른 생각 깊이입니다. 고르지 않았으면 도구 기본값을 보입니다. */
+  effort: AiEffort;
+  onProvider: (value: AiProvider) => void;
+  onEffort: (value: AiEffort) => void;
+  disabled: boolean;
+  locked: boolean;
+};
+const PROVIDERS: { value: AiProvider; label: string }[] = [
+  { value: 'codex', label: 'Codex' },
+  { value: 'claude', label: 'Claude Code' },
+];
+const EFFORTS: { value: AiEffort; label: string; hint?: string }[] = [
+  { value: 'low', label: '빠르게' },
+  { value: 'medium', label: '보통' },
+  { value: 'high', label: '깊게', hint: '토큰 더 씀' },
+];
+/** 시안 CH-09: 입력칸 도구 줄의 ‘● Codex ⌄’에서 답할 AI와 생각 깊이를 고릅니다(D-186). */
+function ComposerModel({
+  providerName,
+  provider,
+  status,
+  effort,
+  onProvider,
+  onEffort,
+  disabled,
+  locked,
+}: ComposerModelProps): JSX.Element {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 gap-1 px-2 text-muted-foreground"
+          aria-label={`답할 AI 고르기 · ${providerName}`}
+          disabled={disabled}
+        >
+          <span
+            aria-hidden="true"
+            className={`size-2 rounded-full ${locked ? 'bg-muted-foreground' : 'bg-success'}`}
+          />
+          {providerName}
+          <ChevronDown className="!size-3.5" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="start" className="w-64">
+        <DropdownMenuLabel>답할 AI</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={provider ?? ''}
+          onValueChange={(value: string): void => {
+            if (value === 'codex' || value === 'claude') onProvider(value);
+          }}
+        >
+          {PROVIDERS.map(
+            (option: { value: AiProvider; label: string }): JSX.Element => (
+              <DropdownMenuRadioItem key={option.value} value={option.value}>
+                {option.label}
+                <DropdownMenuShortcut>
+                  {option.value === provider ? status : '바꾸면 연결 확인'}
+                </DropdownMenuShortcut>
+              </DropdownMenuRadioItem>
+            ),
+          )}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuLabel>생각 깊이</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={effort}
+          onValueChange={(value: string): void => {
+            if (value === 'low' || value === 'medium' || value === 'high')
+              onEffort(value);
+          }}
+        >
+          {EFFORTS.map(
+            (option: {
+              value: AiEffort;
+              label: string;
+              hint?: string;
+            }): JSX.Element => (
+              <DropdownMenuRadioItem key={option.value} value={option.value}>
+                {option.label}
+                {option.hint && (
+                  <DropdownMenuShortcut>{option.hint}</DropdownMenuShortcut>
+                )}
+              </DropdownMenuRadioItem>
+            ),
+          )}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
 
 type AddResult = 'added' | 'truncated' | 'full';
 type ChatComposerProps = {
@@ -33,7 +145,7 @@ type ChatComposerProps = {
   answeringClarification?: boolean;
   onDraft: (value: string) => void;
   attachments: readonly ChatAttachment[];
-  onAddAttachment: (text: string) => AddResult;
+  onAddAttachment: (text: string, name?: string) => AddResult;
   /** 파일 선택 대화상자를 열어 읽고 첨부합니다. 사용자에게 보일 안내 문장을 돌려주며, 없으면 파일 첨부 항목을 숨깁니다. */
   onPickFile?: () => Promise<string | null>;
   /** 놓은 파일을 한 번에 첨부하고 표시할 안내를 돌려줍니다. */
@@ -43,13 +155,16 @@ type ChatComposerProps = {
   registeredTemplates?: readonly TemplateSummary[];
   templateNotice?: string;
   onTemplate: (id: string) => void;
+  onOpenTemplates?: () => void;
   webEnabled: boolean;
   onWebEnabled: (value: boolean) => void;
   /** AI 이름(예: Claude Code)과 선택한 모델입니다. 안내 문구와 ＋ 메뉴에 보입니다. */
   providerName: string;
-  models: readonly AiModelOption[];
-  currentModel: string;
-  onModel: (value: string) => void;
+  provider: AiProvider | null;
+  providerStatus: string;
+  effort: AiEffort;
+  onProvider: (value: AiProvider) => void;
+  onEffort: (value: AiEffort) => void;
   modelDisabled: boolean;
   /** 질문 범위가 고정된 경우의 문서 이름과 해제 동작입니다. */
   scope: {
@@ -70,7 +185,7 @@ type ChatComposerProps = {
   running: boolean;
   /** 이미 오간 대화가 있는지입니다. 있으면 "이어서 질문하세요"로 안내합니다. */
   inConversation: boolean;
-  /** 마지막 오류 뒤라면 "질문을 수정해서 다시 보낼 수도 있어요"로 안내합니다. */
+  /** 마지막 오류 뒤인지입니다. 시안대로 "이어서 질문하세요"로 안내합니다. */
   afterError: boolean;
   /** 마지막 답변이 파일 형식 요청에 답한 것이면 형식 추천 안내를 보입니다. */
   fileHint: boolean;
@@ -100,12 +215,15 @@ export function ChatComposer({
   registeredTemplates = [],
   templateNotice,
   onTemplate,
+  onOpenTemplates,
   webEnabled,
   onWebEnabled,
   providerName,
-  models,
-  currentModel,
-  onModel,
+  provider,
+  providerStatus,
+  effort,
+  onProvider,
+  onEffort,
   modelDisabled,
   scope,
   locked,
@@ -218,7 +336,6 @@ export function ChatComposer({
     registeredTemplates.find(
       (item: TemplateSummary): boolean => `tpl-${item.id}` === template,
     ) ?? templateById(template);
-  const modelLabel = currentModel === 'default' ? '' : ` · ${currentModel}`;
 
   const fileActions = [onPickFile && '＋', onDropFiles && '끌어다 놓기']
     .filter(Boolean)
@@ -262,8 +379,8 @@ export function ChatComposer({
   }
 
   /** 붙여넣은 자료의 한도를 확인한 결과를 같은 위치에 표시합니다. */
-  function addText(text: string): void {
-    const result = onAddAttachment(text);
+  function addText(text: string, name?: string): void {
+    const result = onAddAttachment(text, name);
     setNotice(
       result === 'full'
         ? ATTACHMENT_FULL_MESSAGE
@@ -344,15 +461,14 @@ export function ChatComposer({
               ? '질문을 입력하세요'
               : answeringClarification
                 ? '답변을 입력하세요'
-                : running
-                  ? '답변이 끝나면 이어서 질문할 수 있어요'
-                  : afterError
-                    ? '질문을 수정해서 다시 보낼 수도 있어요'
-                    : attachments.length > 0
-                      ? '첨부한 자료에 대해 질문하세요'
-                      : inConversation
-                        ? '이어서 질문하세요'
-                        : '문서에 대해 질문하세요'
+                : // 시안 CH-10 · CH-25: 답변 중이거나 실패 뒤에도 ‘이어서 질문하세요’로 안내합니다.
+                  running || afterError
+                  ? '이어서 질문하세요'
+                  : attachments.length > 0
+                    ? '첨부한 자료에 대해 질문하세요'
+                    : inConversation
+                      ? '이어서 질문하세요'
+                      : '문서에 대해 질문하세요'
           }
           disabled={disabled || reading}
           role={mention ? 'combobox' : undefined}
@@ -422,10 +538,7 @@ export function ChatComposer({
             registeredTemplates={registeredTemplates}
             templateNotice={templateNotice}
             onTemplate={onTemplate}
-            models={models}
-            currentModel={currentModel}
-            onModel={onModel}
-            modelDisabled={modelDisabled}
+            onOpenTemplates={onOpenTemplates}
             onPasteText={addText}
             onPickFile={
               onPickFile &&
@@ -441,6 +554,16 @@ export function ChatComposer({
               onEnabledChange={onWebEnabled}
             />
           )}
+          <ComposerModel
+            providerName={providerName}
+            provider={provider}
+            status={providerStatus}
+            effort={effort}
+            onProvider={onProvider}
+            onEffort={onEffort}
+            disabled={modelDisabled || optionsDisabled}
+            locked={locked}
+          />
           {attachments.length > 0 && (
             <span className={styles.counter}>
               합계 {total.toLocaleString()} /{' '}
@@ -471,7 +594,11 @@ export function ChatComposer({
           )}
         </div>
       </form>
-      <p id="knowledge-chat-hint" className={styles.hint}>
+      <p
+        id="knowledge-chat-hint"
+        // 시안 CH-10~20: 입력창 아래 안내 줄은 화면에 두지 않고 화면 읽기 프로그램에만 전합니다(되물음 답변만 보임).
+        className={answeringClarification ? styles.hint : styles.srOnly}
+      >
         {answeringClarification
           ? '답변을 보내면 이어서 진행해요. 자료·양식 변경은 새 대화에서 해 주세요.'
           : (sessionHint ??
@@ -483,7 +610,7 @@ export function ChatComposer({
                   ? attachmentHint
                   : fileHint
                     ? '파일이 필요하면 원하는 형식을 말해 주세요'
-                    : `Enter 전송 · Shift+Enter 줄바꿈 · ${providerName}${modelLabel}`))}
+                    : `Enter 전송 · Shift+Enter 줄바꿈 · ${providerName}`))}
       </p>
     </div>
   );

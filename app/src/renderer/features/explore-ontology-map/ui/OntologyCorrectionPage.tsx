@@ -1,4 +1,10 @@
 import { Icon } from '@renderer/shared/ui/Icon';
+import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Button,
+} from '@renderer/shared/ui/kit';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { SubmitEvent, JSX } from 'react';
 import { useForm } from 'react-hook-form';
@@ -9,7 +15,11 @@ import {
   buildCorrection,
   correctionDefaults,
   ontologyCorrectionSchema,
+  sourceSlice,
 } from '../model/ontologyCorrection.schema';
+import { documentDisplayName } from '@renderer/domains/documents';
+import { XIcon } from 'lucide-react';
+import { Badge, Input } from '@renderer/shared/ui/kit';
 import type { OntologyCorrectionValues } from '../model/ontologyCorrection.schema';
 import type {
   CorrectionBasis,
@@ -22,7 +32,7 @@ import {
 } from '../api/ontologyMap.api';
 import { valueObject } from '../model/buildOntologyGraph';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
-import { OntologyReferencePane } from './OntologyReferencePane';
+import { OntologyReferencePane, evidenceRange } from './OntologyReferencePane';
 import styles from './OntologyMapWorkspace.module.scss';
 import { useOntologyTaskFocus } from '../model/useOntologyTaskFocus';
 
@@ -50,6 +60,7 @@ export function OntologyCorrectionPage({
 }: OntologyCorrectionPageProps): JSX.Element {
   const focusAnchor = useOntologyTaskFocus(open);
   const errorId = useId();
+  const formId = `${errorId}-form`;
   const [state, setState] = useState<SaveState>({ phase: 'idle' });
   const mounted = useRef(true);
   const saving = useRef(false);
@@ -71,13 +82,35 @@ export function OntologyCorrectionPage({
         state.error.status === 409 ||
         state.error.retry === 'reconcile'));
   const attribute = basis.assertion.collection === 'attributes';
+  // 시안 OD-03: 원문 줄을 눌러 근거 범위를 고릅니다. 처음 값은 저장된 근거입니다.
+  const original = evidenceRange(basis);
+  const [range, setRange] = useState<[number, number] | null>(original);
+  const rangeChanged =
+    range !== null &&
+    (original === null || range[0] !== original[0] || range[1] !== original[1]);
+  /** 한 줄을 누르면 그 줄만, Shift를 누르면 처음 줄부터 누른 줄까지 고릅니다. */
+  function pickLine(line: number, extend: boolean): void {
+    setRange((current: [number, number] | null): [number, number] => {
+      if (!extend || !current) return [line, line];
+      const anchor = current[0];
+      return [Math.min(anchor, line), Math.max(anchor, line)];
+    });
+  }
+  const rangeLabel = (value: [number, number]): string =>
+    value[0] === value[1] ? `${value[0]}행` : `${value[0]}–${value[1]}행`;
 
   /** 명시 적용만 전송하며 중복 클릭과 응답 미확인 뒤 재전송을 막습니다. */
   async function submit(values: OntologyCorrectionValues): Promise<void> {
     if (saving.current || blocked) return;
     let replacement;
     try {
-      replacement = buildCorrection(basis, values);
+      replacement = buildCorrection(
+        basis,
+        values,
+        rangeChanged && range
+          ? sourceSlice(basis.body, range[0], range[1])
+          : undefined,
+      );
     } catch (error: unknown) {
       setState({
         phase: 'error',
@@ -94,7 +127,8 @@ export function OntologyCorrectionPage({
     const result = await saveOntologyCorrection(
       basis,
       replacement,
-      values.reason,
+      // 예전에 보관한 초안은 이유가 비어 있을 수 있어 정해진 이유로 채웁니다.
+      values.reason.trim() || '근거 정정',
     );
     saving.current = false;
     if (!mounted.current) return;
@@ -115,172 +149,217 @@ export function OntologyCorrectionPage({
       hidden={!open}
       onBack={onClose}
       title="원문 근거 정정"
-      backLabel="초안 보관하고 돌아가기"
+      backLabel={documentDisplayName(basis.assertion.document)}
       className={styles.taskPage}
+      // 시안 OD-03: 머리줄 오른쪽에 ‘초안 보관하고 닫기’와 ‘정정 저장’을 둡니다.
+      actions={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            초안 보관하고 닫기
+          </Button>
+          <Button
+            type="submit"
+            form={formId}
+            disabled={blocked || state.phase === 'saving'}
+          >
+            {state.phase === 'saving'
+              ? '저장 중…'
+              : state.phase === 'error'
+                ? '같은 기준으로 다시 저장'
+                : '정정 저장'}
+          </Button>
+        </>
+      }
     >
-      <div ref={focusAnchor}>
-        <OntologyAssertionDetails
-          assertion={basis.assertion}
-          section="summary"
+      <div
+        ref={focusAnchor}
+        tabIndex={-1}
+        className={`${styles.taskComparison} ${styles.correctionComparison}`}
+        data-ontology-comparison
+      >
+        <OntologyReferencePane
+          basis={basis}
+          fullSource
+          range={range}
+          onPickLine={blocked ? undefined : pickLine}
+          sourceTitle={`${documentDisplayName(basis.assertion.document)} · 본문`}
         />
-      </div>
-      <div className={styles.taskComparison} data-ontology-comparison>
-        <OntologyReferencePane basis={basis} fullSource />
         <section
-          className={styles.editorPane}
+          className={`${styles.editorPane} grid content-start gap-4`}
           aria-label="수정할 내용"
           data-ontology-editor
         >
-          <h2>수정할 내용</h2>
-          <p className={styles.taskHint}>
-            원문과 대조해 추출값을 수정하고 이유를 남깁니다.
-          </p>
+          <OntologyAssertionDetails
+            assertion={basis.assertion}
+            section="chain"
+          />
           <form
-            className={styles.form}
+            id={formId}
+            className="m-0 grid gap-4 border-0 p-0"
             onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
               void form.handleSubmit(submit)(event);
             }}
           >
             {state.phase === 'error' && (
-              <div role="alert" className={styles.error}>
-                <strong>수정을 적용하지 못했습니다.</strong>
-                <p>{state.error.message}</p>
-                <p>작성한 값과 이전 그래프를 유지했습니다.</p>
-                {state.error.cleanupWarningCount ? (
-                  <p>임시 파일 정리 경고 {state.error.cleanupWarningCount}건</p>
-                ) : null}
-                {blocked && (
-                  <Link
-                    to={`/document?path=${encodeURIComponent(basis.assertion.document)}`}
-                  >
-                    현재 문서와 이력 확인{' '}
-                    <Icon name="external-link" size={14} />
-                  </Link>
-                )}
-              </div>
+              <Alert variant="destructive" role="alert">
+                <AlertTitle>정정을 저장하지 못했습니다</AlertTitle>
+                <AlertDescription>
+                  <p>{state.error.message}</p>
+                  <p>작성한 값과 이전 그래프를 유지했습니다.</p>
+                  {state.error.cleanupWarningCount ? (
+                    <p>
+                      임시 파일 정리 경고 {state.error.cleanupWarningCount}건
+                    </p>
+                  ) : null}
+                  {blocked && (
+                    <Link
+                      to={`/document?path=${encodeURIComponent(basis.assertion.document)}`}
+                    >
+                      현재 문서와 이력 확인{' '}
+                      <Icon name="external-link" size={14} />
+                    </Link>
+                  )}
+                </AlertDescription>
+              </Alert>
             )}
             {state.phase === 'saved' && (
-              <div role="status" className={styles.notice}>
-                <strong>원문 근거 정정이 저장되었습니다.</strong>
-                {state.receipt.cleanupWarningCount > 0 && (
-                  <p>
-                    저장은 완료됐지만 임시 파일 정리{' '}
-                    {state.receipt.cleanupWarningCount}건을 확인해야 합니다.
-                    다시 적용하지 마세요.
-                  </p>
+              <Alert variant="success" role="status">
+                <AlertTitle>원문 근거 정정을 저장했습니다</AlertTitle>
+                <AlertDescription>
+                  {state.receipt.cleanupWarningCount > 0 && (
+                    <p>
+                      저장은 완료됐지만 임시 파일 정리{' '}
+                      {state.receipt.cleanupWarningCount}건을 확인해야 합니다.
+                      다시 적용하지 마세요.
+                    </p>
+                  )}
+                  <Button variant="outline" size="sm" onClick={onDiscard}>
+                    완료
+                  </Button>
+                </AlertDescription>
+              </Alert>
+            )}
+            <div className="grid gap-2">
+              <span className="text-sm font-medium">근거 범위</span>
+              <div className="flex flex-wrap items-center gap-2">
+                {range ? (
+                  <Badge variant="soft" className="h-8 gap-2 pl-3 pr-1 text-sm">
+                    {rangeLabel(range)}
+                    <button
+                      type="button"
+                      data-slot="range-reset"
+                      aria-label="처음 근거로 되돌리기"
+                      title="처음 근거로 되돌리기"
+                      disabled={!rangeChanged}
+                      className="rounded-sm bg-transparent p-0.5 hover:bg-primary/10 disabled:opacity-40"
+                      onClick={(): void => setRange(original)}
+                    >
+                      <XIcon className="size-3.5" />
+                    </button>
+                  </Badge>
+                ) : (
+                  <span className="text-sm text-muted-foreground">
+                    왼쪽 원문에서 줄을 눌러 고르세요.
+                  </span>
+                )}
+                {rangeChanged && range && (
+                  <span className="text-xs text-muted-foreground">
+                    원래 {original ? rangeLabel(original) : '근거 없음'} →{' '}
+                    {rangeLabel(range)}로 바꿈
+                  </span>
                 )}
               </div>
-            )}
-            {(['subject', 'object'] as const).map(
-              (field: 'subject' | 'object'): JSX.Element | null =>
-                typeof basis.assertion.value[field] === 'string' ? (
-                  <label key={field}>
-                    {field === 'subject' ? '주어' : '목적어'}
-                    <select {...form.register(field)}>
-                      {basis.assertion.knowledge.machineGraph.entities.map(
-                        (
-                          entity: (typeof basis.assertion.knowledge.machineGraph.entities)[number],
-                        ): JSX.Element => (
-                          <option key={entity.id} value={entity.id}>
-                            {entity.label}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                  </label>
-                ) : null,
-            )}
-            <label>
-              {attribute ? '속성 이름' : '관계'}
-              <input
-                {...form.register('label')}
-                aria-invalid={!!form.formState.errors.label}
-                aria-describedby={
-                  form.formState.errors.label ? `${errorId}-label` : undefined
-                }
-              />
-            </label>
-            {form.formState.errors.label && (
-              <p role="alert" id={`${errorId}-label`}>
-                {form.formState.errors.label.message}
-              </p>
-            )}
-            {attribute &&
-              (typeof basis.assertion.value.value === 'number' ||
-                typeof basis.assertion.value.value === 'string') && (
-                <label>
-                  속성 값
-                  <input
-                    {...form.register('value')}
-                    aria-invalid={!!form.formState.errors.value}
-                    aria-describedby={
-                      form.formState.errors.value
-                        ? `${errorId}-value`
-                        : undefined
-                    }
-                  />
-                </label>
-              )}
+            </div>
             {valueObject(basis.assertion.value.qualifiers) && (
-              <label>
+              <label className="grid gap-2 text-sm font-medium">
                 조건
-                <textarea
+                <Input
                   {...form.register('condition')}
-                  rows={3}
                   aria-invalid={!!form.formState.errors.condition}
                   aria-describedby={
                     form.formState.errors.condition
                       ? `${errorId}-condition`
-                      : undefined
+                      : `${errorId}-condition-hint`
                   }
                 />
+                <span
+                  id={`${errorId}-condition-hint`}
+                  className="text-xs font-normal text-muted-foreground"
+                >
+                  {original
+                    ? `${rangeLabel(original)} 근거에서 읽은 조건입니다. `
+                    : ''}
+                  고칠 수 있습니다.
+                </span>
               </label>
-            )}
-            {form.formState.errors.value && (
-              <p role="alert" id={`${errorId}-value`}>
-                {form.formState.errors.value.message}
-              </p>
             )}
             {form.formState.errors.condition && (
               <p role="alert" id={`${errorId}-condition`}>
                 {form.formState.errors.condition.message}
               </p>
             )}
-            <label>
-              수정 이유
-              <textarea
-                {...form.register('reason')}
-                rows={3}
-                aria-invalid={!!form.formState.errors.reason}
-                aria-describedby={
-                  form.formState.errors.reason ? `${errorId}-reason` : undefined
-                }
-              />
-            </label>
-            {form.formState.errors.reason && (
-              <p role="alert" id={`${errorId}-reason`}>
-                {form.formState.errors.reason.message}
+            <details className="grid gap-3">
+              <summary className="cursor-pointer text-sm text-muted-foreground">
+                {attribute
+                  ? '속성 이름 · 값 고치기'
+                  : '주어 · 목적어 · 관계 고치기'}
+              </summary>
+              {(['subject', 'object'] as const).map(
+                (field: 'subject' | 'object'): JSX.Element | null =>
+                  typeof basis.assertion.value[field] === 'string' ? (
+                    <label key={field}>
+                      {field === 'subject' ? '주어' : '목적어'}
+                      <select {...form.register(field)}>
+                        {basis.assertion.knowledge.machineGraph.entities.map(
+                          (
+                            entity: (typeof basis.assertion.knowledge.machineGraph.entities)[number],
+                          ): JSX.Element => (
+                            <option key={entity.id} value={entity.id}>
+                              {entity.label}
+                            </option>
+                          ),
+                        )}
+                      </select>
+                    </label>
+                  ) : null,
+              )}
+              <label>
+                {attribute ? '속성 이름' : '관계'}
+                <input
+                  {...form.register('label')}
+                  aria-invalid={!!form.formState.errors.label}
+                  aria-describedby={
+                    form.formState.errors.label ? `${errorId}-label` : undefined
+                  }
+                />
+              </label>
+              {form.formState.errors.label && (
+                <p role="alert" id={`${errorId}-label`}>
+                  {form.formState.errors.label.message}
+                </p>
+              )}
+              {attribute &&
+                (typeof basis.assertion.value.value === 'number' ||
+                  typeof basis.assertion.value.value === 'string') && (
+                  <label>
+                    속성 값
+                    <input
+                      {...form.register('value')}
+                      aria-invalid={!!form.formState.errors.value}
+                      aria-describedby={
+                        form.formState.errors.value
+                          ? `${errorId}-value`
+                          : undefined
+                      }
+                    />
+                  </label>
+                )}
+            </details>
+            {form.formState.errors.value && (
+              <p role="alert" id={`${errorId}-value`}>
+                {form.formState.errors.value.message}
               </p>
             )}
-            <div className={styles.actions}>
-              <button
-                type="submit"
-                disabled={blocked || state.phase === 'saving'}
-              >
-                {state.phase === 'saving'
-                  ? '적용 중…'
-                  : state.phase === 'error'
-                    ? '같은 기준으로 다시 적용'
-                    : '수정 적용'}
-              </button>
-              <button
-                type="button"
-                disabled={state.phase === 'saving'}
-                onClick={onDiscard}
-              >
-                {state.phase === 'saved' ? '완료' : '수정안 버리기'}
-              </button>
-            </div>
           </form>
         </section>
       </div>

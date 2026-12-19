@@ -27,7 +27,7 @@ export function ComposerWebSearch({
       onClick={(): void => onEnabledChange(!enabled)}
     >
       <Icon name="globe" size={16} />
-      {enabled && <span>웹</span>}
+      {enabled && <span>웹 검색</span>}
     </button>
   );
 }

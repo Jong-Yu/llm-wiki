@@ -23,16 +23,6 @@
   padding: 0;
 }
 
-.heading {
-  display: grid;
-  gap: var(--wiki-space-12);
-  margin-bottom: var(--wiki-space-24);
-  min-width: 0;
-  > button {
-    justify-self: start;
-  }
-}
-
 .body {
   min-width: 0;
 }

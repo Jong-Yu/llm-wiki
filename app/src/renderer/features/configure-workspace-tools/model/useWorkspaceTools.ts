@@ -169,7 +169,7 @@ export function useWorkspaceTools(
             setRuntimeError({
               title: '로그인 상태를 새로 읽지 못했습니다',
               detail:
-                '터미널에서 로그인한 뒤 ‘로그인 완료 확인’을 눌러 주세요.',
+                '로그인을 마치면 자동으로 다시 확인합니다. 계속 안 되면 ‘취소’ 뒤 다시 로그인해 주세요.',
             });
         }
       }

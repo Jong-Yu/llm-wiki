@@ -6,6 +6,7 @@ import {
   conversation,
   failure,
   lingeringFakeAi,
+  openHistory,
   resize,
 } from './chat';
 
@@ -64,6 +65,8 @@ test.describe('진행 중 상태·취소·복원', () => {
       await page
         .getByRole('link', { name: 'AI 채팅' })
         .click({ timeout: 30_000 });
+      // 다시 열면 마지막 대화가 바로 열리고 목록은 접혀 있으므로 목록을 펼쳐 고릅니다.
+      await openHistory(page);
       await page
         .getByRole('button', { name: /센서 경고 조건을 정리해 줘/ })
         .click();
@@ -317,7 +320,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     await expect(
       conversation(page).locator('[data-chat-progress]'),
     ).toHaveCount(0);
-    await expect(conversation(page)).toContainText('응답을 중단했습니다');
+    await expect(conversation(page)).toContainText('답변을 멈춘 지점');
     await expect(conversation(page)).not.toContainText(
       '센서 경고가 발생하는 조건과 해제 조건을 확인하겠습니다.',
     );
@@ -348,7 +351,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     await ask(page, '다시 질문 #정상');
     const answer = await answered(page);
     await expect(answer).toContainText('문서에 따르면 센서는');
-    await expect(conversation(page)).toContainText('응답을 중단했습니다');
+    await expect(conversation(page)).toContainText('답변을 멈춘 지점');
     await shot(page, '중단-후-정상');
   });
 
@@ -413,6 +416,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     await page
       .getByRole('link', { name: 'AI 채팅' })
       .click({ timeout: 30_000 });
+    await openHistory(page);
     await expect(page.getByRole('button', { name: /복원 확인/ })).toBeVisible();
     await shot(page, '재시작-후-목록');
     await page.getByRole('button', { name: /복원 확인/ }).click();
@@ -430,10 +434,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     const first = await launch();
     await openChat(first);
     await first.getByRole('link', { name: '설정', exact: true }).click();
-    await first.getByRole('tab', { name: /AI/u }).click();
-    await first
-      .getByRole('button', { name: 'AI 호출 확인', exact: true })
-      .click();
+    await first.getByRole('button', { name: '호출 확인', exact: true }).click();
     const initialCard = first.locator('[data-level="verified"]');
     await expect(initialCard).toBeVisible();
     const verifiedAt = await initialCard
@@ -444,7 +445,6 @@ test.describe('진행 중 상태·취소·복원', () => {
 
     const page = await launch();
     await page.getByRole('link', { name: '설정', exact: true }).click();
-    await page.getByRole('tab', { name: /AI/u }).click();
     const restoredCard = page.locator('[data-level="verified"]');
     await expect(restoredCard).toBeVisible();
     await expect(restoredCard.locator('time')).toHaveAttribute(
@@ -452,7 +452,7 @@ test.describe('진행 중 상태·취소·복원', () => {
       verifiedAt!,
     );
     await expect(
-      page.getByRole('button', { name: 'AI 호출 확인', exact: true }),
+      page.getByRole('button', { name: '호출 확인', exact: true }),
     ).toHaveCount(0);
     await shot(page, '재시작-호출확인-복원');
     await page.getByRole('link', { name: 'AI 채팅', exact: true }).click();

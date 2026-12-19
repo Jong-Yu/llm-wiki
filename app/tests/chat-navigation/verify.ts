@@ -47,7 +47,14 @@ async function until(source: string): Promise<void> {
   );
 }
 /** 표시된 버튼만 실행해 숨겨진 영역과 같은 이름의 행동을 혼동하지 않습니다. */
+/** 답변의 근거 목록(시안 CH-12 Sources)은 접혀 있으므로 누르기 전에 펼칩니다. */
+async function openSources(): Promise<void> {
+  await js(
+    "document.querySelectorAll('[data-chat-sources][aria-expanded=false]').forEach((trigger)=>trigger.click())",
+  );
+}
 async function click(label: string): Promise<void> {
+  await openSources();
   await until(
     `[...document.querySelectorAll('button')].some(x=>(x.textContent.trim()===${JSON.stringify(label)}||x.getAttribute('aria-label')===${JSON.stringify(label)})&&!x.disabled&&x.getBoundingClientRect().width>0)`,
   );
@@ -71,7 +78,13 @@ async function setDraft(value: string): Promise<void> {
 }
 /** 내려받기 메뉴에서 형식을 명시 선택해 현행 파일 저장 동작을 실행합니다. */
 async function downloadMarkdown(): Promise<void> {
-  await click('다른 형식으로');
+  // 시안 CH-18 파일 카드의 형식 메뉴(Radix)는 포인터를 누를 때 열립니다.
+  await until(
+    "[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='내려받기'&&!x.disabled)",
+  );
+  await js(
+    "(() => { const b=[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='내려받기'); b.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'})); })()",
+  );
   const menuItem = `[...document.querySelectorAll('button[role="menuitem"]')].find(x=>x.textContent.startsWith('Markdown (.md)'))`;
   await until(`Boolean(${menuItem})`);
   await js(`(${menuItem}).click()`);
@@ -519,8 +532,9 @@ async function verify(): Promise<void> {
     )) as [number, string, string][];
     assert.deepEqual(metrics[0], [32, '13px', '20px']);
     assert.deepEqual(metrics[2], [36, '13px', '20px']);
+    // 시안 CH-13 근거 칩은 24px 높이의 작은 글자(12px/16px)입니다.
     assert.equal(metrics[1]?.[0], 24);
-    assert.equal(metrics[1]?.[2], '20px');
+    assert.equal(metrics[1]?.[2], '16px');
     if (process.env.WIKI_CHAT_IA_CAPTURE)
       await writeFile(
         join(process.env.WIKI_CHAT_IA_CAPTURE, 'chat-wide.png'),
@@ -677,7 +691,7 @@ async function verify(): Promise<void> {
     await click('대화로');
     // 일반 답변과 본문 없는/실패한 파일 답변에는 내려받기 행동이 없습니다.
     const noDownload =
-      "![...document.querySelectorAll('button')].some(x=>['내려받기','다른 형식으로'].includes(x.textContent.trim()))";
+      "![...document.querySelectorAll('button')].some(x=>['내려받기'].includes(x.textContent.trim()))";
     assert.equal(await js(noDownload), true);
     await js(
       "window.__chatChecks.answerMode='empty'; location.hash='/chat?conversationId='+'a'.repeat(32)",
@@ -812,7 +826,7 @@ async function verify(): Promise<void> {
     );
     await js("location.hash='/chat?conversationId='+'9'.repeat(32)");
     await until(
-      "document.body.innerText.includes('선택한 대화를 열 수 없습니다')",
+      "document.body.innerText.includes('이 대화를 찾을 수 없습니다')",
     );
     assert.equal(
       await js(
@@ -1180,6 +1194,7 @@ async function verify(): Promise<void> {
       "document.querySelector('aside[aria-label=\"답변 근거\"]')?.innerText.includes('운전-모드-전환')",
     );
     await captureVisual('representative-chat-sources');
+    await openSources();
     await js(
       "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='온도-센서-인터페이스 · 1줄').click()",
     );

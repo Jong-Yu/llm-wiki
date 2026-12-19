@@ -20,14 +20,14 @@ export type DecisionCommand = Extract<
   }
 >;
 type DecisionState =
-  | { phase: 'idle' | 'saving' }
+  | { phase: 'idle' | 'saving' | 'checking' }
   | { phase: 'error'; error: OntologyFailure }
   | { phase: 'saved'; receipt: CorrectionReceipt };
 export type OntologyDecisionModel = {
   state: DecisionState;
   blocked: boolean;
   submit: (command: DecisionCommand) => Promise<void>;
-  reconcile: (requestId: string) => Promise<void>;
+  reconcile: (requestId: string) => Promise<boolean>;
   requestId: string | null;
 };
 
@@ -49,6 +49,7 @@ export function useOntologyDecision(
   }, []);
   const blocked =
     state.phase === 'saving' ||
+    state.phase === 'checking' ||
     state.phase === 'saved' ||
     (state.phase === 'error' &&
       (state.error.code === 'outcome_unknown' ||
@@ -72,15 +73,29 @@ export function useOntologyDecision(
         return;
       }
       setState({ phase: 'error', error: result.error });
+      // 응답이 끊겼으면 같은 요청의 기록을 바로 한 번 조회합니다(시안 OD-04 · 감사 E-2). 쓰기는 다시 보내지 않습니다.
+      // 저장 직후에는 기록이 아직 안 보일 수 있어 잠깐씩 기다리며 몇 번만 조회합니다.
+      if (
+        result.error.code === 'outcome_unknown' &&
+        'request_id' in command.input
+      )
+        for (const delay of [300, 1000, 2500]) {
+          await new Promise((resolve: (value: unknown) => void): void => {
+            setTimeout(resolve, delay);
+          });
+          if (!mounted.current) return;
+          if (await reconcile(command.input.request_id)) break;
+        }
     } else {
       setState({ phase: 'saved', receipt: result.data });
       onSaved(result.data);
     }
   }
   /** 요청 ID의 저장 영수증만 조회하며 쓰기를 자동으로 반복하지 않습니다. */
-  async function reconcile(requestId: string): Promise<void> {
-    if (busy.current) return;
+  async function reconcile(requestId: string): Promise<boolean> {
+    if (busy.current) return false;
     busy.current = true;
+    setState({ phase: 'checking' });
     const {
       permissions: _permissions,
       connectionId,
@@ -93,23 +108,28 @@ export function useOntologyDecision(
       input: { document: basis.assertion.document, request_id: requestId },
     });
     busy.current = false;
-    if (!mounted.current) return;
+    if (!mounted.current) return true;
     if (result.ok) {
       setState({ phase: 'saved', receipt: result.data });
       onSaved(result.data);
-    } else if (invalidatesScope(result.error)) onInvalidate();
-    else
-      setState({
-        phase: 'error',
-        error: {
-          ...result.error,
-          code: 'outcome_unknown',
-          message:
-            result.error.status === 404
-              ? '이 요청의 저장 기록이 없습니다. 현재 문서·관계와 초안을 대조한 뒤 새 요청을 시작해 주세요.'
-              : result.error.message,
-        },
-      });
+      return true;
+    }
+    if (invalidatesScope(result.error)) {
+      onInvalidate();
+      return true;
+    }
+    setState({
+      phase: 'error',
+      error: {
+        ...result.error,
+        code: 'outcome_unknown',
+        message:
+          result.error.status === 404
+            ? '아직 이 요청의 저장 기록을 찾지 못했습니다. 잠시 뒤 다시 확인해 주세요. 확인 전에는 다시 저장하지 마세요.'
+            : result.error.message,
+      },
+    });
+    return false;
   }
   return { state, blocked, submit, reconcile, requestId };
 }

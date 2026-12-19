@@ -2,17 +2,19 @@
 .typeItem {
   border: 0;
   background: transparent;
-  padding: 6px 8px;
+  // 시안 OE-05 화면: 유형 줄은 22px 간격입니다.
+  padding: 1px 8px;
   &[aria-pressed='true'] {
-    background: var(--wiki-color-surface-hover);
-    font-weight: 600;
+    background: var(--wiki-color-ui-primary-soft);
+    color: var(--wiki-color-action-primary);
+    font-weight: 500;
   }
 }
 .conceptName {
   border: 0;
   background: transparent;
   padding: 0;
-  font-weight: 600;
+  font-weight: 500;
   text-align: left;
   &:hover:not(:disabled) {
     background: transparent;

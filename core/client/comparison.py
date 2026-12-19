@@ -20,13 +20,14 @@ from core.runtime.client_platform import private_directory, write_new
 def comparison_schema(reference_ids, *, final_only=False):
     """모델은 실제 조회 참조만 고르고 미확정 후보의 이유를 반환한다."""
     refs = list(reference_ids)
-    ref = {"type": "string", "enum": refs} if refs else {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    # 조회·후보·제외 항목이 같은 허용 목록을 사용하므로 ID는 한 번만 전송한다.
+    ref = {"$ref": "#/$defs/ReferenceId"} if refs else {"type": "string", "pattern": "^[a-f0-9]{64}$"}
     note = {"type": "string", "minLength": 1, "maxLength": 2000}
     candidate = {"type": "object", "additionalProperties": False,
                  "properties": {"reference_id": ref, "reason": note,
                                 "unconfirmed": {"type": "array", "items": note, "maxItems": 20}},
                  "required": ["reference_id", "reason", "unconfirmed"]}
-    return {"type": "object", "additionalProperties": False,
+    schema = {"type": "object", "additionalProperties": False,
         "properties": {
             "action": {"type": "string", "enum": ["finish"] if final_only else ["search", "read", "document", "finish"]},
             "terms": {"type": "array", "items": {"type": "string", "minLength": 1, "maxLength": 200}, "maxItems": 12},
@@ -36,6 +37,9 @@ def comparison_schema(reference_ids, *, final_only=False):
             "excluded": {"type": "array", "items": candidate, "maxItems": 100 if refs else 0},
             "unconfirmed": {"type": "array", "items": note, "maxItems": 100}},
         "required": ["action", "terms", "reference_id", "status", "candidates", "excluded", "unconfirmed"]}
+    if refs:
+        schema["$defs"] = {"ReferenceId": {"type": "string", "enum": refs}}
+    return schema
 
 
 def comparison_prompt(state, latest, *, target_input=None):

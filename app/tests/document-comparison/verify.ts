@@ -104,6 +104,8 @@ async function click(label: string): Promise<void> {
     const found = [...document.querySelectorAll('button,a')].some(b => (b.textContent.trim() || b.getAttribute('aria-label')) === ${JSON.stringify(label)});
     const toggle = document.querySelector('button[aria-label="화면 메뉴"]');
     if (!found && toggle && toggle.getAttribute('aria-expanded') === 'false') toggle.click();
+    // 버전 보기의 비교 대상·돌아가기는 ‘자세히’ 안에 접혀 있으므로 대상이 든 접힘을 엽니다(D-186).
+    for (const b of document.querySelectorAll('details:not([open]) button')) if ((b.textContent.trim() || b.getAttribute('aria-label')) === ${JSON.stringify(label)}) b.closest('details').open = true;
   })()`);
   await until(
     `(() => { const b = [...document.querySelectorAll('button,a')].find(b => (b.textContent.trim() || b.getAttribute('aria-label')) === ${JSON.stringify(label)} && b.getBoundingClientRect().width && !b.disabled); if(!b) return false; b.click(); return true; })()`,
@@ -112,13 +114,10 @@ async function click(label: string): Promise<void> {
     'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
   );
 }
-/** 접혀 있는 편집 화면의 문서 정보(제목·태그·설명) 입력란을 펼칩니다. */
-async function openMetadata(): Promise<void> {
+/** 버전 보기의 되돌리기(‘버전 N로 되돌리기’)를 누릅니다. */
+async function clickRestore(): Promise<void> {
   await until(
-    `(() => { const b = [...document.querySelectorAll('button')].find(b => b.textContent.trim() === '문서 정보 (제목 · 태그 · 설명)'); if(!b) return false; if(b.getAttribute('aria-expanded') !== 'true') b.click(); return true; })()`,
-  );
-  await js(
-    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+    `(() => { const b = document.querySelector('button[data-version-restore]'); if (!b || b.disabled || !b.getBoundingClientRect().width) return false; b.click(); return true; })()`,
   );
 }
 /** 신규 가입의 배정 대기를 확인하고 이번 실행의 서버 계정만 작업 공간에 배정합니다. */
@@ -161,10 +160,10 @@ async function selectDocumentState(label: string): Promise<void> {
   );
 }
 
-/** 헤더 위치 경로의 '문서' 링크로 문서 목록에 돌아갑니다(편집 이력 항목을 거치지 않음). */
+/** 헤더의 '← 문서' 단추(또는 위치 경로의 '문서' 링크)로 문서 목록에 돌아갑니다(편집 이력 항목을 거치지 않음). */
 async function goToList(): Promise<void> {
   await until(
-    `(() => { const a = document.querySelector('nav[aria-label="현재 위치"] a'); if(!a || !a.getBoundingClientRect().width) return false; a.click(); return true; })()`,
+    `(() => { const a = document.querySelector('nav[aria-label="현재 위치"] a') ?? Array.from(document.querySelectorAll('header button')).find((b) => b.textContent.trim() === '문서'); if(!a || !a.getBoundingClientRect().width) return false; a.click(); return true; })()`,
   );
   await js(
     'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
@@ -357,14 +356,10 @@ async function verifyRichReading(): Promise<void> {
   await capture('document-reading-rich');
   await click('본문 편집');
   await capture('document-editing-rich');
-  // 문서 정보 입력란은 기본으로 접혀 있으므로 펼친 뒤 줄 번호 틀을 포함한 편집기 폭과 맞춰 봅니다.
-  await click('문서 정보 (제목 · 태그 · 설명)');
-  assert.ok(
-    await js(`(() => {
-    const fields = document.querySelector('fieldset').getBoundingClientRect();
-    const editor = document.querySelector('textarea[name=document-markdown]').parentElement.getBoundingClientRect();
-    return Math.abs(fields.left-editor.left)<1 && Math.abs(fields.right-editor.right)<1;
-  })()`),
+  // 시안 DH-06(D-186): 본문 편집에는 문서 정보 입력란이 없습니다.
+  assert.equal(
+    await js("!!document.querySelector('fieldset input[name=title]')"),
+    false,
   );
   for (const width of [480, 320]) {
     window.setContentSize(width, 820);
@@ -456,7 +451,7 @@ async function verifyOverlappingHistoryReads(): Promise<void> {
     );
     await click('본문 편집');
     await input('textarea[name=document-markdown]', '새로 저장한 본문\n');
-    await click('변경 내용 확인');
+    await click('변경 확인');
     assert.equal(requests, 1);
     await click('저장');
     await until("document.body.innerText.includes('본문 저장 완료')");
@@ -465,7 +460,7 @@ async function verifyOverlappingHistoryReads(): Promise<void> {
     )
       await click('문서 정보');
     await until(
-      "[...document.querySelectorAll('aside button')].some(b=>!b.disabled && b.textContent.includes('버전 2개'))",
+      "[...document.querySelectorAll('aside h3')].some(h=>h.textContent.trim()==='버전 2')",
     );
     assert.ok(requests >= 2);
     assert.ok(resume);
@@ -478,19 +473,18 @@ async function verifyOverlappingHistoryReads(): Promise<void> {
     );
     assert.ok(
       await js(
-        "[...document.querySelectorAll('aside button')].some(b=>!b.disabled && b.textContent.includes('버전 2개'))",
+        "[...document.querySelectorAll('aside h3')].some(h=>h.textContent.trim()==='버전 2')",
       ),
     );
   } finally {
     beforeHistoryRead = undefined;
     resume?.();
   }
-  await click('버전 2개 현재');
   await until(
-    '!!document.querySelector(\'[aria-label="버전 선택"] li:nth-child(2) button\')',
+    '!!document.querySelector(\'aside ul[aria-label="버전"] li:nth-child(2) button\')',
   );
   await js(
-    'document.querySelector(\'[aria-label="버전 선택"] li:nth-child(2) button\').click()',
+    'document.querySelector(\'aside ul[aria-label="버전"] li:nth-child(2) button\').click()',
   );
   await until(
     "document.querySelector('[aria-label=\"버전 변경 보기\"]')?.innerText.includes('저장 전 본문')",
@@ -553,6 +547,7 @@ async function verifyHistoryRetry(): Promise<void> {
     ),
     '저장하지 않은 내 초안',
   );
+  await click('변경 확인');
   await click('저장');
   await until(
     "document.body.innerText.includes('다른 사람이 먼저 본문을 수정했습니다')",
@@ -679,8 +674,9 @@ async function selectRestore(fixture: RestoreFixture): Promise<void> {
     against: 'current',
   });
   await js(`location.hash=${JSON.stringify('#/document?' + query)}`);
+  // 바뀌지 않은 줄은 접혀 그려지지 않으므로(시안 DH-05) 고른 판본의 비교 머리와 되돌리기 단추로 확인합니다.
   await until(
-    `document.querySelector('[aria-label="버전 변경 보기"]')?.innerText.includes('과거 버전의 합성 본문')`,
+    `(() => { const v = document.querySelector('[aria-label="버전 변경 보기"]'); return !!v && /→ 현재/.test(v.innerText) && !!v.querySelector('button[data-version-restore]'); })()`,
   );
 }
 /** 복원은 새 전체 파일 저장이며 현재 파일과 선택한 원본 이력을 보존합니다. */
@@ -721,12 +717,12 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   const success = await restoreFixture('restore-success.md');
   await selectRestore(success);
   await js(
-    "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='이 버전으로 복원').scrollIntoView({block:'end'})",
+    "document.querySelector('button[data-version-restore]').scrollIntoView({block:'end'})",
   );
   await capture('restore-comparison-wide');
   window.setContentSize(480, 820);
   await js(
-    "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='이 버전으로 복원').scrollIntoView({block:'end'})",
+    "document.querySelector('button[data-version-restore]').scrollIntoView({block:'end'})",
   );
   await capture('restore-comparison-narrow');
   assert.ok(
@@ -736,7 +732,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   );
   window.setContentSize(1440, 960);
   let requests = restorationRequests;
-  await click('이 버전으로 복원');
+  await clickRestore();
   await assertRestored(success);
   assert.equal(restorationRequests, requests + 1);
   await capture('restore-success');
@@ -784,7 +780,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   requests = restorationRequests;
   assert.ok(
     await js(
-      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='이 버전으로 복원' && b.disabled)",
+      "[...document.querySelectorAll('button[data-version-restore]')].some(b=>b.disabled)",
     ),
   );
   assert.equal((await read(dirty.document)).content, dirty.current.content);
@@ -811,7 +807,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   });
   const remote = await read(conflict.document);
   requests = restorationRequests;
-  await click('이 버전으로 복원');
+  await clickRestore();
   await until(
     "document.body.innerText.includes('복원 전에 본문이 변경되었습니다')",
   );
@@ -828,7 +824,7 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   assert.equal(restorationRequests, requests + 1);
   assert.equal((await read(conflict.document)).content, remote.content);
   await capture('restore-conflict-recompare');
-  await click('이 버전으로 복원');
+  await clickRestore();
   await assertRestored({ ...conflict, current: remote });
   assert.equal(restorationRequests, requests + 2);
   console.log(
@@ -882,11 +878,11 @@ async function verifyReadOnlyRestore(fixture: RestoreFixture): Promise<void> {
   await selectRestore(fixture);
   // 비활성 단추 옆에는 문구를 두지 않으므로 이유는 단추의 title로 확인합니다.
   await until(
-    "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='이 버전으로 복원' && b.disabled && b.title==='읽기 전용 권한에서는 버전을 복원할 수 없습니다.')",
+    "[...document.querySelectorAll('button[data-version-restore]')].some(b=>b.disabled && b.title==='읽기 전용 권한에서는 버전을 복원할 수 없습니다.')",
   );
   assert.ok(
     await js(
-      "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='이 버전으로 복원' && b.disabled)",
+      "[...document.querySelectorAll('button[data-version-restore]')].some(b=>b.disabled)",
     ),
   );
   assert.equal((await read(fixture.document)).content, before.content);
@@ -1030,67 +1026,32 @@ async function verify(): Promise<void> {
       expected_revision: current.revision,
     });
   }
-  await js("location.hash='#/document?path=comparison.md'");
+  // D-186 6번 A안: 제목·태그·설명은 본문 편집이 아니라 문서 정보 칸의 ‘고치기’에서 고치고 저장합니다.
+  await js("location.hash='#/document?panel=info&path=comparison.md'");
   await until('!!document.querySelector(\'[aria-label="문서 본문"]\')');
-  await click('본문 편집');
-  await openMetadata();
+  assert.equal(
+    await js(
+      "[...document.querySelectorAll('button')].some(b => b.textContent.trim() === '문서 정보 (제목 · 태그 · 설명)')",
+    ),
+    false,
+  );
+  await click('제목·태그·설명 고치기');
+  await until("!!document.querySelector('aside input[name=title]')");
+  await input('input[name=description]', '적용 버튼 없이 보존한 설명');
+  await input('input[name=title]', '');
+  assert.ok(
+    await js(
+      "[...document.querySelectorAll('aside button')].find(b => b.textContent.trim() === '저장').disabled",
+    ),
+  );
+  await click('취소');
+  await click('제목·태그·설명 고치기');
+  await until("!!document.querySelector('aside input[name=title]')");
   await input('input[name=description]', '적용 버튼 없이 보존한 설명');
   await input('input[name=title]', '비교 검증 제목');
   await input('input[placeholder^="태그 입력"]', '한글, 검증');
-  await click('변경 내용 확인');
-  await js(
-    'document.querySelector(\'[aria-label="문서 정보 비교"] summary\').click()',
-  );
-  await until(
-    "document.querySelector('[aria-label=\"문서 정보 비교\"]').innerText.includes('적용 버튼 없이 보존한 설명')",
-  );
-  // 비교는 사용자가 편집한 내용을 보존하고 서버 소유 참조를 펼침 안에도 남기지 않습니다.
-  const metadataComparison = await js(
-    'document.querySelector(\'[aria-label="문서 정보 비교"]\').textContent',
-  );
-  assert.equal(typeof metadataComparison, 'string');
-  assert.ok(String(metadataComparison).includes('비교 검증 제목'));
-  assert.ok(String(metadataComparison).includes('한글'));
-  assert.equal(String(metadataComparison).includes('document_id'), false);
-  assert.ok(original.documentId);
-  assert.equal(String(metadataComparison).includes(original.documentId), false);
-  assert.equal(String(metadataComparison).includes('schema_version'), false);
-  assert.ok(
-    await js(
-      "document.querySelector('[aria-label=\"본문 비교\"]').innerText.includes('변경 없음')",
-    ),
-  );
-  await click('계속 편집');
-  await openMetadata();
-  assert.equal(
-    await js("document.querySelector('input[name=description]').value"),
-    '적용 버튼 없이 보존한 설명',
-  );
-  await click('취소');
-  await click('본문 편집');
-  await openMetadata();
-  assert.equal(
-    await js("document.querySelector('input[name=title]').value"),
-    '비교 검증 제목',
-  );
-  await input('input[name=title]', '');
-  await click('변경 내용 확인');
-  await openMetadata();
-  assert.equal(
-    await js("document.querySelector('input[name=title]').value"),
-    '',
-  );
-  await click('취소');
-  await click('본문 편집');
-  await openMetadata();
-  assert.equal(
-    await js("document.querySelector('input[name=title]').value"),
-    '',
-  );
-  await input('input[name=title]', '비교 검증 제목');
-  await click('변경 내용 확인');
   await click('저장');
-  await until("document.body.innerText.includes('본문 저장 완료')");
+  await until("!document.querySelector('aside input[name=title]')");
   let saved = await read();
   assert.equal(saved.metadata?.description, '적용 버튼 없이 보존한 설명');
   assert.equal(saved.metadata?.title, '비교 검증 제목');
@@ -1104,7 +1065,7 @@ async function verify(): Promise<void> {
       ).join(''),
   );
   console.log(
-    'PASS real HTTP metadata-only save, invalid draft/read transition preservation, stable document ID and exact CRLF body',
+    'PASS real HTTP metadata-only save from the info panel, invalid title blocks save, stable document ID and exact CRLF body',
   );
   await operation('saveDocument', {
     document: 'comparison.md',
@@ -1130,7 +1091,7 @@ async function verify(): Promise<void> {
       .replace('문장 50 ', '수정 50 ')
       .replace('문장 130 ', '수정 130 '),
   );
-  await click('변경 내용 확인');
+  await click('변경 확인');
   await until(
     "document.querySelector('[aria-label=\"본문 비교\"]').innerText.includes('1 / 2 변경 구간')",
   );
@@ -1188,7 +1149,7 @@ async function verify(): Promise<void> {
   });
   await click('저장');
   await until("document.body.innerText.includes('다른 사람이 먼저')");
-  await click('최신 본문과 내 초안 비교');
+  await click('최신 내용과 비교');
   await until("!!document.querySelector('textarea[name=reconciled-document]')");
   assert.ok(
     await js(
@@ -1235,12 +1196,10 @@ async function verify(): Promise<void> {
     'PASS actual concurrent writer/CAS conflict, explicit rebase with metadata and full history retained',
   );
   await click('문서 정보');
-  // 버전 칩의 말풍선에서 저장 이력을 고르면 본문 자리에 그 버전의 변경 보기가 열립니다.
+  // 문서 정보 칸의 버전 목록에서 ‘비교’를 누르면 본문 자리에 그 버전의 변경 보기가 열립니다(시안 DH-04).
   const openVersionMenu = (): Promise<void> =>
-    until(
-      "(() => { const b = [...document.querySelectorAll('aside button')].find(b => /^버전 \\d+\\+?개/.test(b.textContent.trim()) && !b.disabled); if (!b) return false; b.click(); return true; })()",
-    );
-  const menu = '[aria-label="버전 선택"]';
+    until('!!document.querySelector(\'aside ul[aria-label="버전"]\')');
+  const menu = 'aside ul[aria-label="버전"]';
   const comparison = '[aria-label="버전 변경 보기"]';
   await openVersionMenu();
   await until(`document.querySelectorAll('${menu} li').length === 21`);
@@ -1268,7 +1227,7 @@ async function verify(): Promise<void> {
   await openVersionMenu();
   await until(`!!document.querySelector('${menu} li:nth-child(2) button')`);
   await js(
-    'document.querySelector(\'[aria-label="버전 선택"] li:nth-child(2) button\').click()',
+    'document.querySelector(\'aside ul[aria-label="버전"] li:nth-child(2) button\').click()',
   );
   await until(
     `document.querySelector('${comparison} [aria-label="본문 비교"]')?.innerText.includes('다른 사람 수정')`,
@@ -1276,10 +1235,6 @@ async function verify(): Promise<void> {
   assert.ok(
     await js("location.hash.includes('version=')"),
     'selected version is addressable',
-  );
-  assert.equal(
-    await js('document.querySelectorAll(\'[aria-label="버전 선택"]\').length'),
-    0,
   );
   await capture('history');
   window.setContentSize(480, 820);
@@ -1294,9 +1249,7 @@ async function verify(): Promise<void> {
     await js(`(() => {
       const page = document.querySelector('[data-workspace-route][data-active="true"]');
       const panel = document.querySelector('aside[aria-label="문서 정보"]');
-      const versions = panel && [...panel.querySelectorAll('button')].find(button =>
-        /^버전 /.test(button.textContent.trim())
-      );
+      const versions = panel && panel.querySelector('ul[aria-label="버전"]');
       if (!page || !panel || !versions || page.scrollWidth > page.clientWidth + 1) return false;
       const area = page.getBoundingClientRect();
       return [panel, versions].every(element => {
@@ -1326,7 +1279,10 @@ async function verify(): Promise<void> {
   await until(
     "document.querySelector('table')?.innerText.includes('comparison')",
   );
-  await click('comparison');
+  // 목록 줄은 문서 제목(앞에서 저장한 ‘비교 검증 제목’)을 보이므로, 파일 이름이 든 줄의 제목을 누릅니다.
+  await until(
+    `(() => { const row = [...document.querySelectorAll('tr')].find(r => r.innerText.includes('comparison')); const b = row?.querySelector('[data-slot=row-title]'); if (!b) return false; b.click(); return true; })()`,
+  );
   await until('!!document.querySelector(\'[aria-label="문서 본문"]\')');
   await goToList();
   await until("!!document.querySelector('tr[data-state=selected]')");
@@ -1500,11 +1456,11 @@ async function verify(): Promise<void> {
   );
   await click('변경한 위치 저장');
   await until(
-    "!![...document.querySelectorAll('[role=status]')].find(n=>n.innerText.includes('다시 열어'))",
+    "!![...document.querySelectorAll('[role=status]')].find(n=>n.innerText.includes('다시 시작하면'))",
   );
   assert.ok(
     await js(
-      "[...document.querySelectorAll('[role=status]')].find(n=>n.innerText.includes('다시 열어')).getBoundingClientRect().height>0",
+      "[...document.querySelectorAll('[role=status]')].find(n=>n.innerText.includes('다시 시작하면')).getBoundingClientRect().height>0",
     ),
   );
   await capture('settings-ai');
@@ -1563,7 +1519,8 @@ async function verify(): Promise<void> {
   assert.equal(String(sourceFacts).includes('버전 ID'), false);
   assert.equal(/[a-f0-9]{32}/.test(String(sourceFacts)), false);
   await click('문서 정보');
-  await goToList();
+  // 원본 보기의 ‘문서’ 경로는 들어온 등록 작업으로 돌아가므로 목록 주소로 바로 갑니다.
+  await js("location.hash='#/documents'");
   await click('문서 등록');
   await until(
     `!!document.querySelector('[data-slot=dropzone]') && !document.querySelector('[data-task-detail]')`,
@@ -1599,7 +1556,7 @@ async function verify(): Promise<void> {
   await js("location.hash='#/document?path=empty-fixture.md'");
   await until('!!document.querySelector(\'[aria-label="문서 본문"]\')');
   await click('본문 편집');
-  await click('변경 내용 확인');
+  await click('변경 확인');
   await until("document.body.innerText.includes('두 본문 모두 비어 있습니다')");
   assert.ok(
     await js("document.body.innerText.includes('빈 본문을 저장합니다')"),

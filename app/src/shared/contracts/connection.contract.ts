@@ -8,7 +8,11 @@ export const CONNECTION_CHANNELS = {
   restoreSaved: 'connection:restore-saved',
   forgetSaved: 'connection:forget-saved',
   forgetRecent: 'connection:forget-recent',
+  workspaceCounts: 'connection:workspace-counts',
 } as const;
+
+/** 작업 공간 고르기에 보일 공간별 위키 문서 수(D-186). 세지 못한 공간은 빠집니다. */
+export type WorkspaceCounts = Record<string, number>;
 
 /** 이 PC가 기억하는 최근 계정 수입니다. 이름·주소만 남기고 토큰은 넣지 않습니다. */
 export const RECENT_ACCOUNT_LIMIT = 5;
@@ -127,6 +131,8 @@ export type ConnectionBridge = {
   forgetSaved: () => Promise<ConnectionResult>;
   /** 최근 계정 목록에서 한 계정을 뺍니다. 지금 기억한 계정은 뺄 수 없습니다. */
   forgetRecent: (account: RememberedAccount) => Promise<ConnectionResult>;
+  /** 연결된 계정의 공간별 문서 수를 읽습니다. 실패한 공간은 빠집니다. */
+  workspaceCounts: () => Promise<WorkspaceCounts>;
 };
 export type AccessContext = {
   userId: string;

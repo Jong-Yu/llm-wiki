@@ -4,6 +4,7 @@ import {
   CircleHelpIcon,
   EllipsisIcon,
   FileTextIcon,
+  InfoIcon,
   FileType2Icon,
   Link2Icon,
   LoaderCircleIcon,
@@ -54,6 +55,7 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ChangeEvent, SubmitEvent, MouseEvent, JSX } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import { rememberDocumentTitles } from '@renderer/shared/lib/routeTitle';
 import {
   LIBRARY_SEARCH_EVENT,
   useDocumentLibrary,
@@ -185,6 +187,16 @@ export function DocumentLibrary({
       });
   }, [refreshError]);
   const rows = ready?.rows ?? [];
+  // 시안 OD·RC: 온톨로지·관계 화면 머리는 파일 이름 대신 목록에서 본 문서 제목을 씁니다.
+  useEffect((): void => {
+    rememberDocumentTitles(
+      (ready?.rows ?? []).flatMap((row: LibraryRow): [string, string][] =>
+        row.item.kind === 'wiki' && typeof row.item.metadata?.title === 'string'
+          ? [[row.item.document, row.item.metadata.title]]
+          : [],
+      ),
+    );
+  }, [ready]);
   const aiRequired = useAiConnection().status === 'required';
   const sourceItems = rows.flatMap((row: LibraryRow): LibrarySourceItem[] =>
     row.item.kind === 'source' ? [row.item] : [],
@@ -270,6 +282,10 @@ export function DocumentLibrary({
     !library.request.query &&
     !ready.incomplete;
   const trashCount = trash.page?.items.length;
+  // 탭의 문서 수는 마지막으로 전체 목록을 읽었을 때의 수를 다시 읽거나 검색하는 동안에도 둡니다(시안 DL-02 · DL-04).
+  const [docCount, setDocCount] = useState<number | null>(null);
+  const fullCount = singlePage ? rows.length : null;
+  if (fullCount !== null && fullCount !== docCount) setDocCount(fullCount);
   const refreshing = tab === 'trash' ? trash.loading : library.refreshing;
 
   /** 탭은 주소(?tab=trash)에 남겨 뒤로가기·다시 열기에서도 같은 탭을 엽니다. */
@@ -295,7 +311,11 @@ export function DocumentLibrary({
       !['ready', 'complete', 'running'].includes(status.state);
     return {
       label: needsAi ? 'AI 연결 필요' : status.label,
-      variant: needsAi ? 'warning' : statusVariants[status.state],
+      // 시안 DL-01: ‘내용 확인 필요’는 사람이 볼 차례라 주의(노랑), 중단·실패만 위험(빨강)입니다.
+      variant:
+        needsAi || status.label === '내용 확인 필요'
+          ? 'warning'
+          : statusVariants[status.state],
       spin: status.state === 'running',
       needsAi,
       path: status.path,
@@ -342,7 +362,7 @@ export function DocumentLibrary({
           <div className="flex flex-wrap items-center gap-2">
             <TabsList variant="pill">
               <TabsTrigger value="docs">
-                문서{singlePage ? ` ${rows.length}` : ''}
+                문서{docCount !== null ? ` ${docCount}` : ''}
               </TabsTrigger>
               <TabsTrigger value="trash">
                 <Trash2Icon />
@@ -381,52 +401,49 @@ export function DocumentLibrary({
                 />
               </div>
             ) : (
-              !isEmpty && (
-                <>
-                  <form
-                    className="relative ml-auto w-72 max-w-full"
-                    onSubmit={search}
-                    role="search"
-                  >
-                    <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
-                    <Input
-                      ref={input}
-                      className="pl-9"
-                      aria-label="문서 검색"
-                      placeholder="문서 이름이나 내용으로 검색 (Enter)"
-                      value={query}
-                      maxLength={200}
-                      onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-                        setQuery(event.target.value)
-                      }
-                    />
-                  </form>
-                  <Select value={filter} onValueChange={setFilter}>
-                    <SelectTrigger className="w-44" aria-label="문서 상태 필터">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {filters.map(
-                        (option: {
-                          value: StateFilter;
-                          label: string;
-                        }): JSX.Element => (
-                          <SelectItem key={option.value} value={option.value}>
-                            {option.label}
-                          </SelectItem>
-                        ),
-                      )}
-                    </SelectContent>
-                  </Select>
-                </>
-              )
+              <>
+                <form
+                  className="relative ml-auto w-72 max-w-full"
+                  onSubmit={search}
+                  role="search"
+                >
+                  <SearchIcon className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    ref={input}
+                    className="pl-9"
+                    aria-label="문서 검색"
+                    placeholder="문서 이름이나 내용으로 검색"
+                    value={query}
+                    maxLength={200}
+                    onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                      setQuery(event.target.value)
+                    }
+                  />
+                </form>
+                <Select value={filter} onValueChange={setFilter}>
+                  <SelectTrigger className="w-44" aria-label="문서 상태 필터">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {filters.map(
+                      (option: {
+                        value: StateFilter;
+                        label: string;
+                      }): JSX.Element => (
+                        <SelectItem key={option.value} value={option.value}>
+                          {option.label}
+                        </SelectItem>
+                      ),
+                    )}
+                  </SelectContent>
+                </Select>
+              </>
             )}
             <Hint label={refreshing ? '새로 불러오는 중' : '새로고침'}>
               <Button
                 variant="outline"
                 size="icon"
                 aria-label="새로고침"
-                className={tab === 'trash' || isEmpty ? 'ml-auto' : undefined}
                 disabled={refreshing}
                 onClick={tab === 'trash' ? trash.refresh : library.refresh}
               >
@@ -449,16 +466,11 @@ export function DocumentLibrary({
                 description={library.state.message}
                 onRetry={library.refresh}
                 retryLabel="다시 불러오기"
-                secondary={
-                  <Button variant="outline" asChild>
-                    <Link to="/settings">연결하기</Link>
-                  </Button>
-                }
               />
             )}
             {isEmpty && (
               <EmptyState
-                icon={FileTextIcon}
+                icon={InfoIcon}
                 title="아직 문서가 없습니다"
                 description="PDF · Word · 엑셀 · 그림을 올리면 Wiki 문서와 개념 지도가 만들어집니다."
               >
@@ -473,10 +485,7 @@ export function DocumentLibrary({
             {ready && !isEmpty && (
               <>
                 {library.request.query && (
-                  <p
-                    className="flex items-center gap-2 px-1 text-sm text-muted-foreground"
-                    aria-live="polite"
-                  >
+                  <p className="sr-only" aria-live="polite">
                     “{library.request.query}” 검색 결과 · 문서 {rows.length}개
                   </p>
                 )}
@@ -561,7 +570,10 @@ export function DocumentLibrary({
                                   <span className="truncate text-sm text-muted-foreground">
                                     {item.kind === 'source'
                                       ? `${item.format.toUpperCase()} 원본`
-                                      : `Wiki 문서 · ${item.document.split('/').at(-1) ?? ''}`}
+                                      : // 시안 DL-01: ‘Wiki 문서 · 버전 N’. 옛 서버는 파일 이름을 보입니다.
+                                        item.versionCount
+                                        ? `Wiki 문서 · 버전 ${item.versionCount}`
+                                        : `Wiki 문서 · ${item.document.split('/').at(-1) ?? ''}`}
                                     {linked.length > 1
                                       ? ` · Wiki ${linked.length}개`
                                       : ''}
@@ -644,7 +656,7 @@ export function DocumentLibrary({
                   <NoResults
                     query={library.request.query || undefined}
                     onClear={reset}
-                    clearLabel="검색 조건 초기화"
+                    clearLabel="검색어 지우기"
                   />
                 )}
                 {ready.incomplete && (

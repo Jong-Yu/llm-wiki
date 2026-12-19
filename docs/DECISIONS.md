@@ -8,6 +8,14 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-186 | `ui` | [나머지 화면 시안 맞춤에서 사용자가 정한 것](domains/ui/DECISIONS.md#d-186--나머지-화면-시안-맞춤에서-사용자가-정한-것-2026-12-19) |
+| D-185 | `ui` | [온톨로지 화면(OE·OD) 시안 맞춤에서 사용자가 정한 것](domains/ui/DECISIONS.md#d-185--온톨로지-화면oeod-시안-맞춤에서-사용자가-정한-것-2026-12-17) |
+| D-184 | `knowledge` | [저장 후 대조의 참조 목록과 큰 양식의 필드 목록 공유](domains/knowledge/DECISIONS.md#d-184--저장-후-대조의-참조-목록과-큰-양식의-필드-목록-공유-2026-12-12) |
+| D-183 | `analysis` | [추출 원문 중복 제거와 일반 질문의 첫 근거 캐시](domains/analysis/DECISIONS.md#d-183--추출-원문-중복-제거와-일반-질문의-첫-근거-캐시-2026-12-12) |
+| D-182 | `knowledge` | [일상어 질문을 AI 검색어로 바꾸고 질문 문서를 16개까지 고르기](domains/knowledge/DECISIONS.md#d-182--일상어-질문을-AI-검색어로-바꾸고-질문-문서를-16개까지-고르기-2026-12-11) |
+| D-181 | `analysis` | [Claude 호출의 고정 앞부분을 캐시 표시하기](domains/analysis/DECISIONS.md#d-181--claude-호출의-고정-앞부분을-캐시-표시하기-2026-12-10) |
+| D-180 | `knowledge` | [Claude 답변이 근거 충분 정도를 밝히고 앱이 부족한 부분을 알리기](domains/knowledge/DECISIONS.md#d-180--claude-답변이-근거-충분-정도를-밝히고-앱이-부족한-부분을-알리기-2026-12-10) |
+| D-179 | `knowledge` | [Claude 질문 답변의 추론 강도를 low로 요청하기](domains/knowledge/DECISIONS.md#d-179--claude-질문-답변의-추론-강도를-low로-요청하기-2026-12-10) |
 | D-178 | `knowledge` | [인용 번호마다 구절을 답변과 함께 저장하고 근거 패널에서 칠하기](domains/knowledge/DECISIONS.md#d-178--인용-번호마다-구절을-답변과-함께-저장하고-근거-패널에서-칠하기-2026-12-10) |
 | D-177 | `knowledge` | [채팅 인용마다 원문 구절을 받아 글자로 대조하기](domains/knowledge/DECISIONS.md#d-177--채팅-인용마다-원문-구절을-받아-글자로-대조하기-2026-12-09) |
 | D-176 | `access` | [관리자는 일반 계정의 표시로 두고 앱 안 관리자 영역에서 공간·소속 관리](domains/access/DECISIONS.md#d-176--관리자는-일반-계정의-표시로-두고-앱-안-관리자-영역에서-공간소속-관리-2026-12-07) |

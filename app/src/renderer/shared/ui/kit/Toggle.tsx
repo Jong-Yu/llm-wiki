@@ -13,6 +13,9 @@ export const toggleVariants = cva(
         default: 'bg-transparent text-muted-foreground',
         outline:
           'border border-input/60 bg-background text-foreground shadow-sm data-[state=on]:border-primary/40',
+        // 시안 보기 전환(지도 · 구조, 관계 방향): 테두리 상자 안 회색 눌림입니다.
+        segmented:
+          'h-auto rounded-sm px-2 py-1 font-normal text-foreground data-[state=on]:bg-accent data-[state=on]:font-medium data-[state=on]:text-foreground',
       },
       size: {
         default: 'h-9 px-3',
@@ -21,6 +24,8 @@ export const toggleVariants = cva(
         'icon-sm': 'size-8',
       },
     },
+    // 시안 분절 전환은 높이를 정하지 않고 px-2 py-1만 씁니다. 크기 값(h-8 px-3)이 덮지 않게 뒤에 다시 둡니다.
+    compoundVariants: [{ variant: 'segmented', class: 'h-auto px-2 py-1' }],
     defaultVariants: { variant: 'default', size: 'default' },
   },
 );

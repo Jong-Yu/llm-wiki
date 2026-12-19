@@ -14,6 +14,7 @@ from core.client.analysis import prepare
 from core.modules.access.policy import AccessPolicy
 from core.modules.access.auth import initialize_auth
 from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_analysis.test_source_line_reference import prompt_data
 from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.analysis_results.diagnostics import empty_report
@@ -33,9 +34,8 @@ class SyntheticAdapter:
 
     async def run(self, *, prompt, schema, output_schema, directory):
         self.calls += 1
-        data = json.loads(prompt.split('\nFIXED_INPUT_DATA\n', 1)[1])
-        assert data['manifest']['stage'] == 'extract_ontology'
-        context = json.loads(data['components']['data/context.json'])
+        manifest, context = prompt_data(prompt)
+        assert manifest['stage'] == 'extract_ontology'
         source = context['documents'][0]['source']
         assert source['body_start_line'] > 1
         assert source['revision'] == sha256(source['content'].encode()).hexdigest()

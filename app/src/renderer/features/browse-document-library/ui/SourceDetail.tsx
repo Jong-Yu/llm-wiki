@@ -228,7 +228,7 @@ export function SourceDetail({
               <Button
                 variant="primary"
                 type="submit"
-                className={styles.primary}
+
                 disabled={aiRequired}
                 onClick={(): void => {
                   void analysis.start(detail.item);
@@ -264,7 +264,7 @@ export function SourceDetail({
           <Button
             variant="surface"
             type="submit"
-            className={styles.button}
+
             onClick={(): void => {
               setError('');
               setDetail(null);
@@ -421,7 +421,7 @@ export function SourceDetail({
               <Button
                 variant="surface"
                 type="submit"
-                className={styles.button}
+
                 disabled={loadingLinks}
                 onClick={(): void => {
                   void loadMore();
@@ -457,7 +457,7 @@ export function SourceDetail({
               <Button
                 variant="surface"
                 type="submit"
-                className={styles.button}
+
                 disabled={exporting}
                 aria-busy={exporting}
                 onClick={(): void => {
@@ -500,7 +500,7 @@ export function SourceDetail({
                 <Button
                   variant="surface"
                   type="submit"
-                  className={styles.button}
+
                   onClick={(): void => preview.open(detail.item, detail.scope)}
                 >
                   미리보기 다시 확인

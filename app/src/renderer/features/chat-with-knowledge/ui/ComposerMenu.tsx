@@ -1,10 +1,28 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, KeyboardEvent } from 'react';
+import {
+  ChevronRightIcon,
+  ClipboardPasteIcon,
+  LayoutTemplateIcon,
+  PaperclipIcon,
+} from 'lucide-react';
 import { Icon } from '@renderer/shared/ui/Icon';
-import type { AiModelOption } from '../model/aiModelOptions';
 import { ANSWER_TEMPLATES, templateById } from '../model/answerTemplates';
 import type { TemplateSummary } from '@contracts/templates.contract';
 import styles from './ComposerMenu.module.scss';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Field,
+  Input,
+  Button as KitButton,
+  Textarea,
+} from '@renderer/shared/ui/kit';
+import { ATTACHMENT_ITEM_LIMIT } from '../model/attachments';
 
 type ComposerMenuProps = {
   disabled: boolean;
@@ -12,14 +30,12 @@ type ComposerMenuProps = {
   registeredTemplates?: readonly TemplateSummary[];
   templateNotice?: string;
   onTemplate: (id: string) => void;
-  models: readonly AiModelOption[];
-  currentModel: string;
-  onModel: (value: string) => void;
-  modelDisabled: boolean;
-  onPasteText: (text: string) => void;
+  onPasteText: (text: string, name?: string) => void;
   onPickFile?: () => void;
+  /** 있으면 템플릿을 메뉴 안 목록 대신 옆 칸(시안 CH-06)에서 고릅니다. */
+  onOpenTemplates?: () => void;
 };
-type Panel = 'main' | 'template' | 'model' | 'paste';
+type Panel = 'main' | 'template';
 type Choice = { id: string; name: string; description?: string };
 const builtinTemplates: readonly Choice[] = [
   { id: '', name: '기본 답변', description: 'AI가 알아서 씁니다' },
@@ -33,15 +49,15 @@ export function ComposerMenu({
   registeredTemplates = [],
   templateNotice,
   onTemplate,
-  models,
-  currentModel,
-  onModel,
-  modelDisabled,
+  onOpenTemplates,
   onPasteText,
   onPickFile,
 }: ComposerMenuProps): JSX.Element {
   const [panel, setPanel] = useState<Panel | null>(null);
   const [pasteText, setPasteText] = useState('');
+  const [pasteName, setPasteName] = useState('');
+  // 시안 CH-07: 자료 붙여넣기는 메뉴 안 칸이 아니라 가운데 대화상자입니다.
+  const [pasteOpen, setPasteOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -59,12 +75,6 @@ export function ComposerMenu({
     templates.find(
       (item: Choice): boolean => item.id === template && item.id !== '',
     ) ?? templateById(template);
-  const selectedModel =
-    currentModel === 'default'
-      ? '기본 설정'
-      : (models.find(
-          (option: AiModelOption): boolean => option.value === currentModel,
-        )?.label ?? currentModel);
 
   // 첨부 읽기나 응답 생성으로 잠기면 열려 있던 메뉴만 닫고 붙여넣기 초안은 남깁니다.
   if (disabled && panel !== null) setPanel(null);
@@ -109,11 +119,7 @@ export function ComposerMenu({
       close();
       return;
     }
-    if (
-      panel === 'paste' ||
-      !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)
-    )
-      return;
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
     if (!panel) {
       if (event.key === 'ArrowDown' && !disabled) {
         event.preventDefault();
@@ -200,8 +206,8 @@ export function ComposerMenu({
           ref={popup}
           id={popupId}
           className={styles.menu}
-          role={panel === 'paste' ? 'dialog' : 'menu'}
-          aria-label={panel === 'paste' ? '자료 붙여넣기' : '질문 옵션'}
+          role="menu"
+          aria-label="질문 옵션"
         >
           {panel === 'main' && (
             <>
@@ -210,12 +216,17 @@ export function ComposerMenu({
                 role="menuitem"
                 tabIndex={-1}
                 className={`${styles.menuRow} ${selectedTemplate ? styles.picked : ''}`}
-                onClick={(): void => setPanel('template')}
+                onClick={(): void => {
+                  if (!onOpenTemplates) return setPanel('template');
+                  close();
+                  onOpenTemplates();
+                }}
               >
+                <LayoutTemplateIcon aria-hidden="true" />
                 <span>템플릿</span>
                 <small>
                   {selectedTemplate?.name ?? '기본 답변'}
-                  <Icon name="chevron-right" size={12} />
+                  <ChevronRightIcon aria-hidden="true" />
                 </small>
               </button>
               <button
@@ -223,8 +234,12 @@ export function ComposerMenu({
                 role="menuitem"
                 tabIndex={-1}
                 className={styles.menuRow}
-                onClick={(): void => setPanel('paste')}
+                onClick={(): void => {
+                  close();
+                  setPasteOpen(true);
+                }}
               >
+                <ClipboardPasteIcon aria-hidden="true" />
                 <span>자료 붙여넣기</span>
                 <small>외부 글 참고</small>
               </button>
@@ -239,28 +254,10 @@ export function ComposerMenu({
                     onPickFile();
                   }}
                 >
+                  <PaperclipIcon aria-hidden="true" />
                   <span>파일 첨부</span>
-                  <small>DOCX · XLSX · PDF · 그림</small>
+                  <small>DOCX·XLSX·PDF·그림</small>
                 </button>
-              )}
-              {models.length > 1 && (
-                <>
-                  <hr />
-                  <button
-                    type="button"
-                    role="menuitem"
-                    tabIndex={-1}
-                    className={styles.menuRow}
-                    disabled={modelDisabled}
-                    onClick={(): void => setPanel('model')}
-                  >
-                    <span>모델</span>
-                    <small>
-                      {selectedModel}
-                      <Icon name="chevron-right" size={12} />
-                    </small>
-                  </button>
-                </>
               )}
             </>
           )}
@@ -270,49 +267,71 @@ export function ComposerMenu({
               {templateNotice && <p role="status">{templateNotice}</p>}
             </>
           )}
-          {panel === 'model' &&
-            choices(
-              '모델',
-              models.map((option: AiModelOption): Choice => ({
-                id: option.value,
-                name: option.value === 'default' ? '기본 설정' : option.label,
-              })),
-              currentModel,
-              onModel,
-            )}
-          {panel === 'paste' && (
-            <div className={styles.pastePanel}>
-              <label htmlFor={`${popupId}-paste`}>붙여넣을 글</label>
-              <textarea
-                id={`${popupId}-paste`}
-                rows={5}
-                value={pasteText}
-                placeholder="보도자료 같은 글을 붙여넣으세요"
-                onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-                  setPasteText(event.currentTarget.value)
-                }
-              />
-              <div className={styles.pasteActions}>
-                <button type="button" onClick={(): void => setPanel('main')}>
-                  뒤로
-                </button>
-                <button
-                  type="button"
-                  className={styles.primary}
-                  disabled={!pasteText.trim()}
-                  onClick={(): void => {
-                    onPasteText(pasteText);
-                    setPasteText('');
-                    close();
-                  }}
-                >
-                  첨부에 추가
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
+      <Dialog
+        open={pasteOpen && !disabled}
+        onOpenChange={(open: boolean): void => {
+          setPasteOpen(open);
+          if (!open) trigger.current?.focus();
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>자료 붙여넣기</DialogTitle>
+            <DialogDescription>
+              위키 밖의 글을 이번 질문에만 참고합니다. 위키에는 저장하지
+              않습니다.
+            </DialogDescription>
+          </DialogHeader>
+          <Field label="자료 이름" htmlFor={`${popupId}-paste-name`}>
+            <Input
+              id={`${popupId}-paste-name`}
+              value={pasteName}
+              maxLength={80}
+              placeholder="예: 협력사 회의록"
+              onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+                setPasteName(event.currentTarget.value)
+              }
+            />
+          </Field>
+          <Field
+            label="내용"
+            htmlFor={`${popupId}-paste`}
+            description={`최대 ${ATTACHMENT_ITEM_LIMIT.toLocaleString()}자`}
+          >
+            <Textarea
+              id={`${popupId}-paste`}
+              className="min-h-40"
+              value={pasteText}
+              onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+                setPasteText(event.currentTarget.value)
+              }
+            />
+          </Field>
+          <DialogFooter>
+            <KitButton
+              variant="outline"
+              type="button"
+              onClick={(): void => setPasteOpen(false)}
+            >
+              취소
+            </KitButton>
+            <KitButton
+              type="button"
+              disabled={!pasteText.trim()}
+              onClick={(): void => {
+                onPasteText(pasteText, pasteName.trim() || undefined);
+                setPasteText('');
+                setPasteName('');
+                setPasteOpen(false);
+              }}
+            >
+              질문에 붙이기
+            </KitButton>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

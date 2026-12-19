@@ -82,10 +82,10 @@ async function selectReview(kind: string, index: number = 0): Promise<void> {
   );
 }
 
-/** 검토 상태 필터는 select이므로 보이는 이름의 option을 골라 change를 보냅니다. */
-async function chooseFilter(label: string): Promise<void> {
+/** 종류 거르기는 시안의 ToggleGroup이므로 해당 종류의 항목을 누릅니다. */
+async function chooseKind(kind: string): Promise<void> {
   await js(
-    `(() => { const select=document.querySelector('select[aria-label="검토 상태 필터"]'); const option=[...select.options].find(o=>o.textContent.trim()===${JSON.stringify(label)}); select.value=option.value; select.dispatchEvent(new Event('change',{bubbles:true})); })()`,
+    `document.querySelector('[data-workspace-route][data-active=true] [aria-label="종류로 거르기"] [data-todo-kind=${JSON.stringify(kind)}]').click()`,
   );
 }
 
@@ -98,7 +98,7 @@ async function reload(mode: string): Promise<void> {
   );
   await click(retry ? '다시 불러오기' : '새로고침');
   await until(
-    "!document.querySelector('[data-workspace-route][data-active=true]')?.innerText.includes('검토 항목을 불러오고 있습니다')",
+    '![...document.querySelectorAll(\'[data-workspace-route][data-active=true] button[aria-label="새로고침"]\')].some(b=>b.disabled)',
   );
 }
 
@@ -110,6 +110,8 @@ async function review(): Promise<void> {
   const count = `${active}?.querySelectorAll('[data-review-kind]').length`;
   const body = `${active}?.innerText`;
   const workspace = `${active}.querySelector('[data-layout][data-detail-open]')`;
+  // 새로 읽은 목록은 넓은 화면이면 첫 관계 판단(없으면 첫 항목)을 골라 두고(시안 TD-01), 좁은 화면이면 상세를 닫아 둡니다.
+  const freshSelection = `(() => { const area=${active}; const detail=!!area.querySelector('[data-review-detail]'); const layout=area.querySelector('[data-layout]')?.dataset.layout; if (layout!=='wide') return !detail; const rows=[...area.querySelectorAll('[data-review-kind]')]; const first=rows.find(row=>!['document_graph','content_check'].includes(row.getAttribute('data-review-kind'))) ?? rows[0]; return detail && first?.querySelector('[data-review-select]')?.getAttribute('aria-pressed')==='true'; })()`;
   await until(
     `${count}===3 && !${body}.includes('검토 항목을 불러오고 있습니다')`,
   );
@@ -129,17 +131,10 @@ async function review(): Promise<void> {
     await js(`${body}.includes('일부 자료를 확인하지 못했습니다')`),
     false,
   );
+  // 다음 페이지가 있는 정상 목록은 경고 없이 "더 불러오기"만 둡니다(시안 TD-01).
   assert.equal(
-    await js(
-      `document.querySelector('[data-review-coverage] summary')?.textContent.includes('3 / 5건')`,
-    ),
-    true,
-  );
-  assert.equal(
-    await js(
-      `document.querySelector('[data-review-coverage]')?.textContent.includes('조회한 대상 5건 중 3건 불러옴')`,
-    ),
-    true,
+    await js(`!!document.querySelector('[data-review-coverage]')`),
+    false,
   );
   assert.equal(await js(`${body}.includes('제어기 · 사용 · 센서')`), true);
   assert.equal(await js(`${body}.includes('${'a'.repeat(64)}')`), false);
@@ -156,34 +151,23 @@ async function review(): Promise<void> {
     ),
     0,
   );
+  // 넓은 화면은 처음 열 때 첫 관계 판단을 골라 오른쪽 칸을 채웁니다(시안 TD-01). 좁은 화면은 목록만 보입니다.
+  const wideAtStart = (await js(`${workspace}?.dataset.layout`)) === 'wide';
   assert.equal(
-    await js(`!!${active}.querySelector('[data-review-detail]')`),
-    false,
+    await js(`${workspace}?.dataset.detailOpen`),
+    wideAtStart ? 'true' : 'false',
   );
-  assert.equal(await js(`${workspace}?.dataset.detailOpen`), 'false');
-  // 넓은 화면은 빈 상세 안내를 보이고 좁은 화면은 상세 패널을 숨깁니다.
-  assert.equal(
-    await js(
-      `${active}.querySelector('section[aria-label="선택한 검토 항목"]')?.hidden`,
-    ),
-    (await js(`${workspace}?.dataset.layout`)) !== 'wide',
-  );
+  if (wideAtStart)
+    assert.equal(
+      await js(
+        `${active}.querySelector('[data-review-kind="document_claim"] [data-review-select]')?.getAttribute('aria-pressed')`,
+      ),
+      'true',
+    );
   assert.equal(
     await js(`${active}.querySelectorAll('[data-review-select]').length`),
     3,
   );
-  assert.equal(
-    await js(`document.querySelector('[data-review-coverage]')?.open`),
-    false,
-  );
-  await js(`document.querySelector('[data-review-coverage] summary').click()`);
-  assert.equal(
-    await js(
-      `document.querySelector('[data-review-coverage]')?.innerText.includes('정해진 한도 안에서 조회한 목록이며')`,
-    ),
-    true,
-  );
-  await js(`document.querySelector('[data-review-coverage] summary').click()`);
   await auditAccessibility(window, 'flow-review-list-light', {
     textSpacing: true,
     zoom: true,
@@ -197,7 +181,7 @@ async function review(): Promise<void> {
   );
   assert.equal(
     await js(
-      `${active}.querySelector('section[aria-label="선택한 검토 항목"]')?.hidden`,
+      `${active}.querySelector('[aria-label="선택한 검토 항목"]')?.hidden`,
     ),
     false,
   );
@@ -209,9 +193,7 @@ async function review(): Promise<void> {
   });
   await capture('review-wide-first-page');
   await click('더 불러오기');
-  await until(
-    `${count}===5 && document.querySelector('[data-review-coverage] summary')?.textContent.includes('5 / 5건')`,
-  );
+  await until(`${count}===5`);
   await selectReview('pending_document_event');
   assert.equal(
     await js(`${active}.querySelector('[data-review-detail] h2')?.textContent`),
@@ -252,7 +234,7 @@ async function review(): Promise<void> {
     );
     assert.equal(
       await js(
-        `${active}.querySelector('section[aria-label="선택한 검토 항목"]')?.hidden`,
+        `${active}.querySelector('[aria-label="선택한 검토 항목"]')?.hidden`,
       ),
       false,
     );
@@ -262,7 +244,7 @@ async function review(): Promise<void> {
     await js(
       `${active}.querySelector('[data-review-action]')?.getAttribute('href')`,
     ),
-    `#/document?path=${encodeURIComponent('변경 문서.md')}`,
+    `#/document?path=${encodeURIComponent('변경 문서.md')}&extract=1`,
   );
   await selectReview('correspondence_judgment');
   assert.equal(
@@ -298,44 +280,43 @@ async function review(): Promise<void> {
     'ellipsis',
   );
   await reload('ok');
-  assert.equal(
-    await js(`!!${active}.querySelector('[data-review-detail]')`),
-    false,
-  );
+  assert.equal(await js(freshSelection), true);
   await selectReview('document_claim');
-  await chooseFilter('보류');
+  await chooseKind('extract');
   await until(
-    `${count}===1 && document.querySelector('select[aria-label="검토 상태 필터"]').selectedOptions[0].textContent==='보류'`,
+    `${count}===1 && ${active}.querySelector('[data-review-kind]')?.getAttribute('data-review-kind')==='document_graph'`,
   );
+  assert.equal(await js(freshSelection), true);
   assert.equal(
-    await js(`!!${active}.querySelector('[data-review-detail]')`),
-    false,
+    await js('window.__reviewChecks.queueCalls.at(-1).kind'),
+    'extract',
   );
-  assert.deepEqual(await js('window.__reviewChecks.queueCalls.at(-1).states'), [
-    'defer',
-  ]);
   assert.equal(
     await js('window.__reviewChecks.queueCalls.at(-1).cursor'),
     null,
   );
-  await chooseFilter('전체');
+  await chooseKind('all');
   await until(`${count}===3`);
   await js('window.__reviewChecks.holdNext=true');
   await click('더 불러오기');
   await until('window.__reviewChecks.waiting');
-  await chooseFilter('검토 대기');
-  await until(
-    `${count}===1 && document.querySelector('select[aria-label="검토 상태 필터"]').selectedOptions[0].textContent==='검토 대기'`,
-  );
+  await chooseKind('extract');
+  await until(`${count}===1`);
   await js('window.__reviewChecks.release()');
   await until('!window.__reviewChecks.waiting');
   assert.equal(await js(count), 1);
-  assert.equal(await js(`${body}.includes('보류 자료')`), false);
+  assert.equal(
+    await js(
+      `${active}.querySelector('[data-review-kind]')?.getAttribute('data-review-kind')`,
+    ),
+    'document_graph',
+  );
   console.log(
-    'PASS filter resets cursor and old next-page response cannot contaminate a new filter',
+    'PASS kind filter resets cursor and old next-page response cannot contaminate a new filter',
   );
 
-  await chooseFilter('전체');
+  await chooseKind('all');
+
   await until(`${count}===3`);
   await js("window.__reviewChecks.mode='network'");
   await click('더 불러오기');
@@ -417,7 +398,7 @@ async function review(): Promise<void> {
   await capture('review-items-narrow-dark');
   assert.equal(
     await js(
-      `[...${active}.querySelectorAll('[data-review-select]')].every(row=>{const height=row.getBoundingClientRect().height;return height>=32&&height<=40;})`,
+      `[...${active}.querySelectorAll('[data-review-select]')].every(row=>{const height=row.getBoundingClientRect().height;return height>=44&&height<=96;})`,
     ),
     true,
   );
@@ -492,7 +473,7 @@ async function review(): Promise<void> {
     await js(`${body}.includes('일부 자료를 확인하지 못했습니다')`),
     false,
   );
-  assert.equal(await js(`${body}.includes('표시할 항목이 없습니다')`), true);
+  assert.equal(await js(`${body}.includes('처리할 일이 없습니다')`), true);
   console.log(
     'PASS incomplete/limited/no-next-page and empty states remain distinct; 480 width and dark have no overflow',
   );
@@ -514,10 +495,7 @@ async function review(): Promise<void> {
     ),
     true,
   );
-  assert.equal(
-    await js(`!!${active}.querySelector('[data-review-detail]')`),
-    false,
-  );
+  assert.equal(await js(freshSelection), true);
   await reload('forbidden');
   assert.equal(await js(count), 0);
   await reload('ok');

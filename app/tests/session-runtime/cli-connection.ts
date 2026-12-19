@@ -97,6 +97,7 @@ echo '{"diagnostics":{"tesseract":{"available":true,"ready":true}}}'
         codex: cli,
         claude: cli,
         models: { codex: 'default', claude: 'default' },
+        effort: null,
       },
     }),
   );
@@ -211,6 +212,7 @@ fi
     tesseract: bundle.tesseract,
     tessdata: bundle.tessdata,
     models: { codex: 'default', claude: 'default' },
+    effort: null,
   };
   const settingsDirectory = join(directory, 'settings');
   const settingsFile = join(settingsDirectory, 'runtime.json');
@@ -526,6 +528,7 @@ async function main(): Promise<void> {
     tesseract: oldBundle.tesseract,
     tessdata: oldBundle.tessdata,
     models: { codex: 'default', claude: 'default' },
+    effort: null,
   };
   const mapped = withCurrentBundledRuntime(savedOld, newBundle, 'win32');
   assert.equal(mapped?.root, newBundle.root);

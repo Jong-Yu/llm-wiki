@@ -256,7 +256,7 @@ export function ImportDocumentProgress({
         <Button
           variant="surface"
           type="submit"
-          className={styles.button}
+
           disabled={state.busy}
           onClick={(): void => {
             void session.revalidateScope();
@@ -542,7 +542,7 @@ export function ImportDocumentProgress({
           <Button
             variant="surface"
             type="submit"
-            className={styles.button}
+
             onClick={onNewRegistration}
             disabled={state.busy || active || uncertain}
           >

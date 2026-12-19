@@ -1,27 +1,43 @@
 import { useId, useMemo, useState } from 'react';
 import type { JSX } from 'react';
+import { ChevronDown, Download, FileSpreadsheet, FileText } from 'lucide-react';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
 import type { ExportFormat } from '@contracts/fileExports.contract';
-import { availableExportFormats } from '@renderer/platform/fileExports';
+import {
+  EXPORT_FORMAT_NAMES,
+  availableExportFormats,
+} from '@renderer/platform/fileExports';
 import { markdownExportFilename } from '@contracts/fileExports.contract';
 import { fileComposition } from '../model/fileSummary';
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from '@renderer/shared/ui/kit';
+
 type AnswerFileCardProps = {
   format: ExportFormat;
   body: string;
   title: string;
   sources: number;
   preview: boolean;
+  /** 다른 형식 메뉴의 맨 위에 둘 형식입니다. */
+  recommended: ExportFormat;
   downloading: boolean;
   onDownload: (format: ExportFormat) => void;
 };
-/** 요청한 형식으로 바로 받을 수 있는 파일 카드입니다. */
+/** 시안 CH-17·18: 요청한 형식으로 바로 받는 파일 카드와, 같은 카드의 다른 형식 메뉴입니다. */
 export function AnswerFileCard({
   format,
   body,
   title,
   sources,
   preview,
+  recommended,
   downloading,
   onDownload,
 }: AnswerFileCardProps): JSX.Element {
@@ -31,19 +47,33 @@ export function AnswerFileCard({
     (): string => fileComposition(format, body),
     [format, body],
   );
-  const usable = availableExportFormats().includes(format);
+  const available = availableExportFormats();
+  const supported = available.includes(recommended)
+    ? [
+        recommended,
+        ...available.filter(
+          (item: ExportFormat): boolean => item !== recommended,
+        ),
+      ]
+    : available;
+  const usable = available.includes(format);
   const filename = markdownExportFilename(title, format);
+  const Glyph = format === 'xlsx' ? FileSpreadsheet : FileText;
   return (
     <>
-      <div className={styles.fileCard}>
-        <span className={styles.fileTile} aria-hidden="true">
-          {format.toUpperCase()}
+      <div className="flex max-w-md min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3">
+        <span
+          className="flex size-10 shrink-0 items-center justify-center rounded-md bg-background text-primary"
+          aria-hidden="true"
+        >
+          <Glyph className="size-5" />
         </span>
-        <span className={styles.fileText}>
+        <span className="grid min-w-0 flex-1">
           {preview ? (
             <button
               type="button"
-              className={styles.previewTrigger}
+              data-slot="file-preview"
+              className="truncate text-left font-medium hover:underline"
               aria-label={filename + ' 내용 미리 보기'}
               title="내용 미리 보기"
               aria-expanded={expanded}
@@ -53,27 +83,49 @@ export function AnswerFileCard({
               {filename}
             </button>
           ) : (
-            <strong>{filename}</strong>
+            <span className="truncate font-medium">{filename}</span>
           )}
-          <small>
+          <span className="truncate text-xs text-muted-foreground">
             {usable
               ? [composition, sources > 0 ? `근거 문서 ${sources}개` : '']
                   .filter(Boolean)
                   .join(' · ')
-              : '이 환경에서는 이 형식으로 저장할 수 없어요. 아래 "다른 형식으로"에서 골라 주세요.'}
-          </small>
+              : '이 환경에서는 이 형식으로 저장할 수 없어요. 다른 형식을 골라 주세요.'}
+          </span>
         </span>
-        {usable && (
-          <button
-            type="button"
-            className={`${styles.button} ${styles.primaryAction}`}
-            disabled={downloading}
-            onClick={(): void => {
-              onDownload(format);
-            }}
-          >
-            {downloading ? '내려받는 중…' : '내려받기'}
-          </button>
+        {/* 시안 CH-18: ‘내려받기 ▾’ 하나에서 형식을 고릅니다. 요청한 형식이 맨 위입니다. */}
+        {(usable || supported.length > 0) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="sm" variant="outline" disabled={downloading}>
+                <Download />
+                {downloading ? '내려받는 중…' : '내려받기'}
+                <ChevronDown />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" aria-label="내려받을 형식">
+              <DropdownMenuLabel>파일 형식</DropdownMenuLabel>
+              {(usable
+                ? [
+                    format,
+                    ...supported.filter(
+                      (item: ExportFormat): boolean => item !== format,
+                    ),
+                  ]
+                : supported
+              ).map((item: ExportFormat): JSX.Element => (
+                <DropdownMenuItem key={item} asChild>
+                  <button
+                    type="button"
+                    className="w-full"
+                    onClick={(): void => onDownload(item)}
+                  >
+                    {EXPORT_FORMAT_NAMES[item]}
+                  </button>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
       </div>
       {preview && expanded && (

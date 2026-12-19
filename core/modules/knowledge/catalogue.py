@@ -20,6 +20,7 @@ from core.modules.documents.listing import (
 )
 from core.modules.sources.store import SourceStore
 from core.modules.documents.changes import document_fields
+from core.modules.documents.history import version_count
 from core.modules.documents.metadata import parse_document
 from core.modules.documents.search import fold, search_documents
 from core.modules.ontology.status import graph_status
@@ -28,7 +29,9 @@ from core.modules.ontology.status import graph_status
 def _wiki_item(store, document, include_status=False):
     snapshot = store.read(document)
     fields = document_fields(store, document, snapshot)
-    status = {"graph_status": graph_status(store, document, snapshot.revision)} if include_status else {}
+    # 목록 화면(include_status)에만 판본 수를 함께 준다. MCP 기본 목록은 그대로 둔다(D-186).
+    status = ({"graph_status": graph_status(store, document, snapshot.revision),
+               "version_count": version_count(store, document)} if include_status else {})
     return {"document": document, "revision": snapshot.revision,
             "source_status": "linked" if fields["metadata"].get("source") else "unlinked", **status, **fields}
 

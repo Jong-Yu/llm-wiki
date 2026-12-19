@@ -52,10 +52,11 @@ export function ErrorReportForm({
         <span className="flex size-12 items-center justify-center rounded-full bg-success-soft">
           <CheckIcon className="size-6 text-success" />
         </span>
-        <h2 className="m-0 text-xl font-semibold">오류를 보고했습니다</h2>
+        <h2 className="m-0 text-xl font-semibold">보고했습니다</h2>
         {model.receipt ? (
           <p className="m-0 text-sm text-muted-foreground">
-            접수 번호 {shortReceipt(model.receipt)}
+            접수 번호 {shortReceipt(model.receipt)} · 답이 오면 할 일 › 소식에
+            알려 드립니다.
           </p>
         ) : null}
         {model.textOnly ? (
@@ -113,8 +114,7 @@ export function ErrorReportForm({
           aria-label="무엇이 잘못됐나요?"
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? 'error-report-invalid' : undefined}
-          className="min-h-32 leading-normal"
-          rows={8}
+          className="min-h-32"
           value={model.content}
           readOnly={sending}
           placeholder="무엇이 잘못됐나요? 어느 화면에서 무엇을 하다가 무엇이 보였는지 적어 주세요."
@@ -177,7 +177,8 @@ export function ErrorReportForm({
                 <span className="truncate font-mono text-xs text-muted-foreground">
                   {item.summary}
                 </span>
-                {item.preview ? (
+                {/* 시안 RP-01: 화면 사진은 처음에 꺼져 있고, 켰을 때만 미리 보기를 보입니다. */}
+                {item.preview && !off.has(item.key) ? (
                   <img
                     src={item.preview}
                     alt="함께 보낼 화면 사진 미리 보기"

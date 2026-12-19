@@ -21,7 +21,7 @@
     white-space: nowrap;
   }
 
-  a {
+  a:where(:not([data-slot])) {
     white-space: nowrap;
     color: var(--wiki-color-action-primary);
     text-underline-offset: 3px;

@@ -34,6 +34,7 @@ export const previewRuntime: RuntimeResult = {
       tesseract: '',
       tessdata: '',
       models: { codex: 'default', claude: 'default' },
+      effort: null,
     },
     activeProvider: 'codex',
     activeModel: 'default',

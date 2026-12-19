@@ -43,7 +43,9 @@ test('기록 없는 새 대화에는 토큰 안내가 없다', async ({
   const page = await launch();
   await openChat(page);
   await expect(page.getByText('무엇을 찾아볼까요?')).toBeVisible();
-  await expect(page.getByText('대화가 없습니다')).toBeVisible();
+  // 시안 CH: 대화 목록은 머리글 단추로 열며, 처음에는 비어 있습니다.
+  await page.getByRole('button', { name: '대화 목록 열기' }).click();
+  await expect(page.getByText('아직 대화가 없습니다')).toBeVisible();
   await expect(composer(page)).toBeEnabled();
   await expect(tokenHints(page)).toHaveCount(0);
   expect(await aiCalls()).toHaveLength(0);
@@ -86,7 +88,7 @@ test('선택 근거 질문은 로컬 포인터 없이 대화 재전송을 한 �
   await expect(tokenHints(page)).toHaveCount(0);
   await expect(composer(page)).toHaveAttribute(
     'placeholder',
-    '질문을 수정해서 다시 보낼 수도 있어요',
+    '이어서 질문하세요',
   );
   const calls = await aiCalls();
   expect(calls).toHaveLength(3);

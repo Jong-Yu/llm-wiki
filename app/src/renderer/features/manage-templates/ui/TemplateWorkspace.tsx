@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
-import { MessageSquare, Star } from 'lucide-react';
+import { MessageSquare, Pencil, Star, Wand2 } from 'lucide-react';
 import type {
   TemplateDetail,
   TemplateSession,
@@ -17,18 +16,20 @@ import {
   templateTitleKey,
   useRouteTitle,
 } from '@renderer/shared/lib/routeTitle';
-import {
-  notifyReadChange,
-  useReadQueries,
-} from '@renderer/shared/lib/readQueries';
+import { useReadQueries } from '@renderer/shared/lib/readQueries';
 import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { MetadataPopover } from '@renderer/shared/ui/MetadataPopover';
-import { PropertyItem } from '@renderer/shared/ui/PropertyItem';
-import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { SkeletonList, SkeletonText } from '@renderer/shared/ui/Skeleton';
+import {
+  Badge,
+  Button as KitButton,
+  ErrorState,
+  LoadingRows,
+  PermissionNotice,
+} from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
+import { shortAgo } from '@renderer/shared/lib/shortAgo';
 import { TemplateList } from './TemplateList';
 import { TemplateThumb } from './TemplateThumb';
 import { useTemplateStar } from '../model/useTemplateStar';
@@ -94,15 +95,30 @@ export function TemplateWorkspace({
   if (location.mode === 'list')
     return (
       <section className={styles.root} aria-label="템플릿 등록 및 관리">
-        {canWrite && (
-          <HeaderActions>
-            <Button onClick={register}>
-              <Icon name="plus" />
-              템플릿 등록
-            </Button>
-          </HeaderActions>
+        {/* 시안 TP-10: 등록 권한이 없어도 단추 자리는 두고 잠그며, 맨 위에서 이유를 알립니다. */}
+        <HeaderActions>
+          <Button onClick={register} disabled={!canWrite}>
+            <Icon name="plus" />
+            템플릿 등록
+          </Button>
+        </HeaderActions>
+        {!canWrite && (
+          <div className="mb-5">
+            <PermissionNotice what="템플릿 등록" />
+          </div>
         )}
-        {catalog.error && (
+        {catalog.error && !catalog.data && (
+          // 시안 TP-05: 목록을 못 읽으면 가운데 오류 칸을 둡니다.
+          <ErrorState
+            title="템플릿을 불러오지 못했습니다"
+            description={catalog.error.message}
+            retryLabel="다시 불러오기"
+            onRetry={(): void => {
+              void catalog.refetch();
+            }}
+          />
+        )}
+        {catalog.error && catalog.data && (
           <StatusNotice
             tone="error"
             action={
@@ -120,9 +136,8 @@ export function TemplateWorkspace({
           </StatusNotice>
         )}
         {!catalog.data && catalog.isPending ? (
-          <SkeletonList label="템플릿 목록을 불러오는 중">
-            <SkeletonText lines={3} />
-          </SkeletonList>
+          // 시안 TP-04: 줄 모양 뼈대입니다.
+          <LoadingRows rows={4} />
         ) : (
           catalog.data && (
             <>
@@ -136,6 +151,10 @@ export function TemplateWorkspace({
                 items={catalog.data.items}
                 onOpen={open}
                 onRegister={canWrite ? register : undefined}
+                refreshing={catalog.isFetching}
+                onRefresh={(): void => {
+                  void catalog.refetch();
+                }}
               />
             </>
           )
@@ -210,7 +229,6 @@ export function TemplateWorkspace({
       canWrite={canWrite}
       onEdit={(): void => onNavigate({ templateId: template.id, mode: 'edit' })}
       onUse={(question?: string): void => onUse(template.id, question)}
-      onArchived={list}
     />
   );
 }
@@ -223,7 +241,6 @@ type TemplateReaderProps = {
   canWrite: boolean;
   onEdit: () => void;
   onUse: (question?: string) => void;
-  onArchived: () => void;
 };
 
 /** 지침은 읽기 본문, 파일은 기존 속성 칩에 두고 원본 내려받기를 제공합니다. */
@@ -234,114 +251,56 @@ function TemplateReader({
   canWrite,
   onEdit,
   onUse,
-  onArchived,
 }: TemplateReaderProps): JSX.Element {
   const { template, generation } = detail;
   const blanks = templateBlanks(generation, template.instructions);
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [confirmArchive, setConfirmArchive] = useState(false);
-  const alive = useRef(true);
-  const lock = useRef(false);
-  const archiveRequest = useRef<string | null>(null);
   const star = useTemplateStar(session);
-  useEffect((): (() => void) => {
-    alive.current = true;
-    return (): void => {
-      alive.current = false;
-    };
-  }, []);
-  /** 사용자가 선택한 고정 판본만 내려받고 실제 저장 여부를 확인합니다. */
-  async function download(): Promise<void> {
-    if (lock.current) return;
-    lock.current = true;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      const result = await templatesGateway.downloadOriginal({
-        ...session,
-        templateId: template.id,
-        revision: template.revision,
-      });
-      if (!alive.current) return;
-      if (!result.ok) setError(result.error.message);
-      else if (result.data.started)
-        setNotice(result.data.warning ?? '원본 파일을 저장했습니다.');
-    } catch {
-      if (alive.current) setError('원본 파일을 내려받지 못했습니다.');
-    } finally {
-      lock.current = false;
-      if (alive.current) setBusy(false);
-    }
-  }
-  /** 보관은 새 선택에서만 제외하며 과거 요청에 연결된 판본은 삭제하지 않습니다. */
-  async function archive(): Promise<void> {
-    if (lock.current) return;
-    archiveRequest.current ??= crypto.randomUUID().replaceAll('-', '');
-    lock.current = true;
-    setBusy(true);
-    setError('');
-    try {
-      const result = await templatesGateway.archive({
-        ...session,
-        templateId: template.id,
-        expectedRevision: template.revision,
-        requestId: archiveRequest.current,
-      });
-      if (!alive.current) return;
-      if (!result.ok) {
-        setError(result.error.message);
-        return;
-      }
-      notifyReadChange();
-      onArchived();
-    } catch {
-      if (alive.current)
-        setError('보관 결과를 확인하지 못했습니다. 다시 확인해 주세요.');
-    } finally {
-      lock.current = false;
-      if (alive.current) setBusy(false);
-    }
-  }
   return (
     <section className={styles.root} aria-label="템플릿 등록 및 관리">
       <HeaderActions>
         {canWrite && !template.archived && (
-          <Button variant="surface" onClick={onEdit} disabled={busy}>
+          <KitButton variant="outline" onClick={onEdit}>
+            <Pencil />
             편집
-          </Button>
+          </KitButton>
         )}
-        <Button
+        <KitButton
           onClick={(): void => onUse()}
-          disabled={template.archived || !generation.supported || busy}
+          disabled={template.archived || !generation.supported}
         >
+          <MessageSquare />
           AI 채팅에서 사용
-        </Button>
+        </KitButton>
       </HeaderActions>
-      {(error || star.error) && (
-        <StatusNotice tone="error">{error || star.error}</StatusNotice>
-      )}
-      {notice && <p role="status">{notice}</p>}
-      <div className="flex items-center gap-3">
-        <p className="text-sm text-muted-foreground">
-          {[
-            templateFileType(template.filename),
-            template.category.trim(),
-            summary
-              ? summary.usageCount > 0
-                ? `${summary.usageCount}번 쓰임`
-                : '아직 안 씀'
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
+      {star.error && <StatusNotice tone="error">{star.error}</StatusNotice>}
+      {/* 시안 TP-06: 이름·형식 배지·쓰임 줄과 오른쪽 별표입니다. */}
+      <div className="flex items-start gap-3">
+        <div className="grid min-w-0 flex-1 gap-1">
+          <h1 className="m-0 flex items-center gap-2 text-2xl font-semibold">
+            <span className="truncate">{template.name}</span>
+            <Badge variant="neutral">
+              {templateFileType(template.filename)}
+            </Badge>
+          </h1>
+          <p className="m-0 text-xs text-muted-foreground">
+            {[
+              template.category.trim(),
+              summary
+                ? summary.usageCount > 0
+                  ? `${summary.usageCount}번 쓰임`
+                  : '아직 안 씀'
+                : '',
+              // 시안 TP-06: 분류 · 쓰인 횟수 · 등록한 사람(D-186).
+              template.author?.displayName ?? '',
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </p>
+        </div>
         {summary && !template.archived && (
           <button
             type="button"
-            className={styles.starButton}
+            className={`${styles.starButton} ${styles.starPlain}`}
             aria-pressed={summary.starred}
             aria-label={summary.starred ? '별표 빼기' : '별표'}
             disabled={star.pending.has(template.id)}
@@ -366,92 +325,10 @@ function TemplateReader({
           보관된 템플릿입니다. 이전 요청의 파일과 지침은 유지됩니다.
         </StatusNotice>
       )}
-      <div className={styles.chipRow}>
-        <MetadataPopover
-          icon="info"
-          label="템플릿 정보"
-          popoverLabel="템플릿 정보"
-        >
-          {(): JSX.Element => (
-            <>
-              <PropertyList>
-                <PropertyItem label="파일명">{template.filename}</PropertyItem>
-                <PropertyItem label="형식">
-                  {templateFileType(template.filename)}
-                </PropertyItem>
-                <PropertyItem label="크기">
-                  {(template.sizeBytes / 1024).toLocaleString('ko-KR', {
-                    maximumFractionDigits: 1,
-                  })}{' '}
-                  KB
-                </PropertyItem>
-              </PropertyList>
-              <div className={styles.actions}>
-                <Button
-                  variant="surface"
-                  disabled={busy}
-                  onClick={(): void => {
-                    void download();
-                  }}
-                >
-                  원본 내려받기
-                </Button>
-              </div>
-            </>
-          )}
-        </MetadataPopover>
-        {canWrite && !template.archived && (
-          <MetadataPopover
-            icon="ellipsis"
-            label="더보기"
-            popoverLabel="템플릿 관리"
-          >
-            {(close: () => void): JSX.Element => (
-              <Button
-                variant="surface"
-                disabled={busy}
-                onClick={(): void => {
-                  close();
-                  setConfirmArchive(true);
-                }}
-              >
-                템플릿 보관
-              </Button>
-            )}
-          </MetadataPopover>
-        )}
-      </div>
       {!generation.supported && (
         <StatusNotice tone="warning">
           {generation.reason ??
             '이 파일 형식은 등록·보관할 수 있지만 산출물 생성은 지원하지 않습니다.'}
-        </StatusNotice>
-      )}
-      {confirmArchive && (
-        <StatusNotice
-          tone="warning"
-          title="이 템플릿을 보관할까요?"
-          action={
-            <>
-              <Button
-                variant="surface"
-                disabled={busy}
-                onClick={(): void => setConfirmArchive(false)}
-              >
-                취소
-              </Button>
-              <Button
-                disabled={busy}
-                onClick={(): void => {
-                  void archive();
-                }}
-              >
-                보관
-              </Button>
-            </>
-          }
-        >
-          새 요청의 목록에서 제외됩니다. 이전 요청의 파일과 지침은 유지됩니다.
         </StatusNotice>
       )}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
@@ -466,9 +343,11 @@ function TemplateReader({
           </p>
         </div>
         <aside className="grid content-start gap-4">
-          <article className={styles.documentBody} aria-label="지침">
-            <h2>{template.instructions.trim() ? '지침' : '지침이 없습니다'}</h2>
-            <p className={styles.preservedText}>
+          <article className="grid gap-1" aria-label="지침">
+            <h2 className="m-0 text-xs font-medium text-muted-foreground">
+              {template.instructions.trim() ? '지침' : '지침이 없습니다'}
+            </h2>
+            <p className="m-0 whitespace-pre-wrap rounded-md border bg-background p-3 text-sm">
               {template.instructions.trim()
                 ? template.instructions
                 : '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
@@ -500,35 +379,54 @@ function TemplateReader({
               ) &&
                 canWrite &&
                 !template.archived && (
-                  <p className={styles.blankHint}>
-                    편집에서 지침에 빈칸 이름과 채우는 법을 적으면 AI가 그
-                    기준으로 채웁니다.
-                  </p>
+                  // 시안 TP-07: 안내 문장 대신 바로 편집으로 가는 단추입니다.
+                  <KitButton
+                    variant="outline"
+                    size="sm"
+                    className="w-fit"
+                    onClick={onEdit}
+                  >
+                    <Wand2 aria-hidden="true" />
+                    {((): string => {
+                      const missing = blanks.filter(
+                        (blank: TemplateBlank): boolean => !blank.explained,
+                      );
+                      return missing.length === 1
+                        ? `지침에 ‘[${missing[0]?.name}]’ 채우는 법 넣기`
+                        : `지침에 빈칸 ${missing.length}개 채우는 법 넣기`;
+                    })()}
+                  </KitButton>
                 )}
             </section>
           )}
           {template.exampleQuestions.length > 0 && (
             <section className="grid gap-1" aria-label="이렇게 물어보세요">
-              <h2 className="text-xs text-muted-foreground">
+              <h2 className="m-0 text-xs font-medium text-muted-foreground">
                 이렇게 물어보세요
               </h2>
               {template.exampleQuestions.map(
                 (question: string): JSX.Element => (
-                  <Button
+                  <KitButton
                     key={question}
-                    variant="surface"
-                    className="justify-start text-left"
-                    disabled={
-                      template.archived || !generation.supported || busy
-                    }
+                    variant="outline"
+                    className="h-auto justify-start py-2 text-left font-normal whitespace-normal"
+                    disabled={template.archived || !generation.supported}
                     onClick={(): void => onUse(question)}
                   >
                     <MessageSquare aria-hidden="true" className="size-4" />
                     {question}
-                  </Button>
+                  </KitButton>
                 ),
               )}
             </section>
+          )}
+          {summary?.lastUsedAt && (
+            // 시안 TP-06: ‘최근 쓴 대화 · ‘센서 점검 주간 보고’ 어제’. 이름 없는 대화는 날만 보입니다.
+            <p className="m-0 text-xs text-muted-foreground">
+              {summary.lastTitle
+                ? `최근 쓴 대화 · ‘${summary.lastTitle}’ ${shortAgo(summary.lastUsedAt)}`
+                : `최근 씀 · ${shortAgo(summary.lastUsedAt)}`}
+            </p>
           )}
         </aside>
       </div>

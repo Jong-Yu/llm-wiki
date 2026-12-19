@@ -139,6 +139,9 @@ class GlossaryTests(KnowledgeFixture, unittest.TestCase):
         self.reviews.review("qualified.md", action="accept", claim_id=candidate_claim["claim_id"],
             expected_state_revision=current["state_revision"], reason="isolated", actor=ACTOR)
         accepted = next(claim for claim in self.card("qualified.md")["relations"] if claim["claim_id"] == candidate_claim["claim_id"])
+        # D-186: 개념이 걸린 판단의 사유를 ‘의견’으로 최근 것부터 준다. 다른 개념의 카드에는 없다.
+        self.assertEqual([(item["reason"], item["action"], item["user_id"]) for item in self.card("qualified.md")["comments"]],
+                         [("isolated", "accept", ACTOR["user_id"])])
         self.assertEqual((accepted["collection"], accepted["original_collection"]), ("relations", "relation_candidates"))
         for action in ("defer", "reject"):
             current = self.reviews.query("qualified.md")

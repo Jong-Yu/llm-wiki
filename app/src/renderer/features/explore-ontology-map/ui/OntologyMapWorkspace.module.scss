@@ -8,30 +8,14 @@
   // 안쪽 패널 사이 간격은 공통 틀 배경이 보이도록 투명하게 둡니다.
   background-color: transparent;
   font: 13px/20px var(--wiki-font-family-ui);
-  :where(&) :where(button, input, select, textarea) {
-    font-family: inherit;
-    font-size: inherit;
-    line-height: var(--wiki-component-control-line-height);
-    color: inherit;
+  // 옛 단추 기본 모양은 Tailwind base 층에 둡니다. 층 밖 규칙은 특이도와 상관없이 Tailwind 유틸리티를
+  // 이겨 지도 카드 · 관계 이름표의 rounded-full · bg-* · p-0이 무시됐습니다(시안 OD-01 · OD-10).
+  @layer base {
+    a:where(:not([data-slot])) {
+      color: var(--wiki-color-action-primary);
+    }
   }
-  :where(&) :where(button) {
-    cursor: pointer;
-    background-color: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-default);
-    border-radius: var(--wiki-component-control-radius);
-    padding: 7px 12px;
-  }
-  :where(&) :where(button:hover:not(:disabled)) {
-    background-color: var(--wiki-color-surface-hover);
-  }
-  :where(&) :where(button:disabled) {
-    cursor: default;
-    opacity: 0.5;
-  }
-  a {
-    color: var(--wiki-color-action-primary);
-  }
-  :focus-visible {
+  :focus-visible:not([tabindex='-1']) {
     outline: 2px solid var(--wiki-color-action-primary);
     outline-offset: 2px;
   }
@@ -74,10 +58,6 @@
 .header {
   padding: 8px 24px;
 }
-// 개념 목록 열기 버튼은 목록이 접히는 1200px 미만에서만 보입니다.
-.indexToggle {
-  display: none;
-}
 .looseHeader[data-scoped='true'] {
   display: block;
 }
@@ -85,25 +65,6 @@
   .looseHeader {
     display: block;
   }
-}
-@container ontology (width < 1200px) {
-  .indexToggle {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-  }
-}
-.iconButton {
-  width: 32px;
-  padding-inline: 0;
-}
-.newRelation {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background-color: var(--wiki-color-action-surface);
-  border-color: var(--wiki-color-action-primary);
-  color: var(--wiki-color-action-primary);
 }
 .actions {
   display: flex;
@@ -129,14 +90,9 @@
     font-size: 12px;
     margin-bottom: 6px;
   }
-  input {
+  // 모양은 전역 입력 칸 기본값(시안 Input)을 씁니다.
+  input:where(:not([data-slot])) {
     width: 100%;
-    box-sizing: border-box;
-    background-color: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-default);
-    padding: 7px 12px;
-    border-radius: var(--wiki-component-control-radius);
-    font-size: 12px;
   }
 }
 .conceptScroll {
@@ -165,7 +121,7 @@
     }
   }
   // 개념은 둥근 행으로 나누고 선택한 개념은 왼쪽 막대로 표시합니다.
-  button {
+  button:where(:not([data-slot])) {
     display: flex;
     align-items: center;
     width: calc(100% - 16px);
@@ -206,9 +162,31 @@
   border-top: 1px solid var(--wiki-color-border-default);
   font-size: 12px;
   color: var(--wiki-color-text-secondary);
-  button {
+  button:where(:not([data-slot])) {
     margin-top: 8px;
     width: 100%;
+  }
+}
+@layer base {
+  :where(.root) :where(button):where(:not([data-slot])) {
+    font-family: inherit;
+    font-size: inherit;
+    line-height: var(--wiki-component-control-line-height);
+    color: inherit;
+  }
+  :where(.root) :where(button):where(:not([data-slot])) {
+    cursor: pointer;
+    background-color: var(--wiki-color-surface-canvas);
+    border: 1px solid var(--wiki-color-border-default);
+    border-radius: var(--wiki-component-control-radius);
+    padding: 7px 12px;
+  }
+  :where(.root) :where(button:hover:not(:disabled)):where(:not([data-slot])) {
+    background-color: var(--wiki-color-surface-hover);
+  }
+  :where(.root) :where(button:disabled):where(:not([data-slot])) {
+    cursor: default;
+    opacity: 0.5;
   }
 }
 .graphZone {
@@ -245,7 +223,7 @@
     font-size: 12px;
     color: var(--wiki-color-text-secondary);
   }
-  > button {
+  > button:where(:not([data-slot])) {
     flex: none;
   }
 }
@@ -276,7 +254,6 @@
 }
 .notice,
 .error,
-.range,
 .draftNotice {
   padding: 9px 18px;
   overflow-wrap: anywhere;
@@ -292,23 +269,6 @@
 .error {
   background-color: var(--wiki-color-status-danger-surface);
   color: var(--wiki-color-status-danger);
-}
-.range {
-  color: var(--wiki-color-text-secondary);
-  border-bottom: 1px solid var(--wiki-color-border-default);
-  font-size: 12px;
-  details {
-    max-height: 100px;
-    overflow: auto;
-  }
-}
-.draftNotice {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--wiki-color-border-default);
-  background-color: var(--wiki-color-action-surface);
 }
 .empty {
   display: flex;
@@ -352,27 +312,26 @@
     line-height: 20px;
     font-weight: 600;
   }
-  button,
-  input,
-  select,
-  textarea {
+  button:where(:not([data-slot])) {
     font-family: inherit;
     font-size: inherit;
     color: inherit;
   }
-  button:not([role='tab']) {
+  button:where(:not([data-slot])):not([role='tab']) {
     border: 1px solid var(--wiki-color-border-default);
     background-color: var(--wiki-color-surface-canvas);
     padding: 7px 12px;
     border-radius: var(--wiki-component-control-radius);
     cursor: pointer;
   }
-  button:disabled {
+  button:where(:not([data-slot])):disabled {
     opacity: 0.5;
     cursor: default;
   }
-  a {
-    color: var(--wiki-color-action-primary);
+  @layer base {
+    a:where(:not([data-slot])) {
+      color: var(--wiki-color-action-primary);
+    }
   }
 }
 .phrase {
@@ -420,7 +379,7 @@
     border-left: 2px solid var(--wiki-color-action-primary);
     white-space: pre-wrap;
   }
-  a,
+  a:where(:not([data-slot])),
   details {
     font-size: 12px;
   }
@@ -447,17 +406,12 @@
     gap: 6px;
     margin: 16px 0;
   }
-  input,
-  select,
-  textarea {
+  input:where(:not([data-slot])),
+  select:where(:not([data-slot])),
+  textarea:where(:not([data-slot])) {
     width: 100%;
-    box-sizing: border-box;
-    background-color: var(--wiki-color-surface-canvas);
-    border: 1px solid var(--wiki-color-border-default);
-    border-radius: var(--wiki-component-control-radius);
-    padding: 7px 12px;
   }
-  textarea {
+  textarea:where(:not([data-slot])) {
     resize: vertical;
   }
   .actions {
@@ -493,7 +447,7 @@
   min-height: 32px;
   gap: 8px;
 }
-.form input[type='checkbox'] {
+.form input:where(:not([data-slot]))[type='checkbox'] {
   width: 16px;
   height: 16px;
   margin: 2px 0;
@@ -506,15 +460,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--wiki-layout-workbench-panel-gap);
-}
-.noticePanel {
-  flex-shrink: 0;
-  min-width: 0;
-  max-height: 30%;
-  overflow: auto;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
-  background: var(--wiki-color-surface-canvas);
 }
 .mobileNotices {
   display: none;
@@ -590,9 +535,9 @@
   margin-block: 0;
 }
 
-.actions button,
-.inspector button:not([role='tab']),
-.form button {
+.actions button:not([data-slot]),
+.inspector button:not([role='tab']):not([data-slot]),
+.form button:not([data-slot]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -600,23 +545,10 @@
   min-height: var(--wiki-component-control-height);
   line-height: var(--wiki-component-control-line-height);
 }
-.search input,
-.form input:not([type='checkbox']),
-.form select {
-  min-height: var(--wiki-component-control-height);
-  line-height: var(--wiki-component-control-line-height);
-}
-.form select {
-  padding-right: 36px;
-}
-
-.actions button,
-.inspector button:not([role='tab']),
-.form button,
-.search input,
-.form input:not([type='checkbox']),
-.form select,
-.form textarea {
+// 입력·선택 칸은 전역 기본값(시안 Input)을 그대로 씁니다.
+.actions button:not([data-slot]),
+.inspector button:not([role='tab']):not([data-slot]),
+.form button:not([data-slot]) {
   border-color: var(--wiki-color-border-control);
 }
 .inspectorActions {
@@ -625,20 +557,28 @@
   gap: 8px;
   margin-bottom: 16px;
 }
-.inspector button.primaryAction {
-  background-color: var(--wiki-color-button-primary-background);
-  border-color: var(--wiki-color-button-primary-background);
-  color: var(--wiki-color-button-primary-foreground);
-  &:hover:not(:disabled) {
-    background-color: var(--wiki-color-button-primary-hover-background);
-  }
-}
 .taskComparison {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 24px;
   align-items: start;
   padding-top: 20px;
+}
+// 시안 OD-03: 정정 화면은 넓은 원문과 오른쪽 360px 입력 칸입니다.
+.correctionComparison {
+  grid-template-columns: minmax(0, 1fr) 360px;
+  // 시안 OD-03: 원문 제목이 화면 칸 맨 위에서 바로 시작합니다.
+  padding-top: 0;
+}
+// 시안 OD-04: 판단 화면은 넓은 근거와 오른쪽 320px 판단 상자입니다.
+.reviewComparison {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+// 시안 OD-03 · 04에는 두 칸 사이 세로줄이 없습니다.
+.reviewComparison .referencePane,
+.correctionComparison .referencePane {
+  padding-right: 0;
+  border-right: 0;
 }
 .referencePane,
 .editorPane {
@@ -695,7 +635,7 @@
   color: var(--wiki-color-text-secondary);
   font: 13px/20px var(--wiki-font-family-ui);
 }
-.editorPane button[type='submit'] {
+.editorPane button:where(:not([data-slot]))[type='submit'] {
   background-color: var(--wiki-color-button-primary-background);
   border-color: var(--wiki-color-button-primary-background);
   color: var(--wiki-color-button-primary-foreground);
@@ -719,7 +659,7 @@
     color: var(--wiki-color-text-secondary);
     font-size: 12px;
   }
-  > a {
+  > a:where(:not([data-slot])) {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -749,7 +689,7 @@
     border-top: 1px solid var(--wiki-color-border-default);
   }
 }
-.connectionList button {
+.connectionList button:where(:not([data-slot])) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -832,10 +772,7 @@
   padding-left: 12px;
   border-left: 2px solid var(--wiki-color-border-default);
 }
-.actions .iconButton {
-  width: 36px;
-  padding-inline: 0;
-}
+
 @container workspace (width < 900px) {
   .mapWorkspace > .header,
   .root > [data-workspace-page] {

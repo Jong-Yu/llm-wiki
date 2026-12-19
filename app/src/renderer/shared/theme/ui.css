@@ -60,19 +60,20 @@
 
   --text-*: initial;
   --text-xs: 12px;
-  --text-xs--line-height: 16px;
+  /* 줄 높이는 비율로 둡니다: 기본 크기에서는 시안 px와 같고, 글자를 키우면 함께 커집니다. */
+  --text-xs--line-height: calc(16 / 12);
   --text-sm: 13px;
-  --text-sm--line-height: 20px;
+  --text-sm--line-height: calc(20 / 13);
   --text-base: 14px;
-  --text-base--line-height: 22px;
+  --text-base--line-height: calc(22 / 14);
   --text-md: 16px;
-  --text-md--line-height: 24px;
+  --text-md--line-height: calc(24 / 16);
   --text-lg: 18px;
-  --text-lg--line-height: 26px;
+  --text-lg--line-height: calc(26 / 18);
   --text-xl: 20px;
-  --text-xl--line-height: 28px;
+  --text-xl--line-height: calc(28 / 20);
   --text-2xl: 24px;
-  --text-2xl--line-height: 32px;
+  --text-2xl--line-height: calc(32 / 24);
 
   --font-weight-*: initial;
   --font-weight-normal: 400;
@@ -99,6 +100,17 @@
 }
 
 @layer base {
+  /* 테두리 색의 기본값을 시안처럼 border 색으로 둡니다(시안 index.css의 `* { border-border }`).
+     없으면 `border` class만 붙인 곳이 글자색(currentColor)인 검은 테두리가 됩니다. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--wiki-color-ui-border);
+  }
+  /* 화면이 바뀔 때 스크립트로 초점을 옮기는 제목(tabindex=-1)에는 초점 테두리를 그리지 않습니다. */
+  [tabindex='-1']:focus {
+    outline: none;
+  }
   /* 공통 부품만 초기화합니다. 기존 화면의 요소에는 닿지 않습니다. */
   [data-slot],
   [data-slot]::before,
@@ -119,8 +131,19 @@
   button[data-slot] {
     cursor: pointer;
   }
+  /* 링크로 그린 공통 부품(단추 모양 링크 등)은 브라우저 기본 파란 글자·밑줄을 지웁니다. */
+  a[data-slot] {
+    color: inherit;
+    text-decoration: inherit;
+  }
   button[data-slot]:disabled {
     cursor: not-allowed;
+  }
+  /* 시안 표는 줄 사이 가는 선(tr의 border-b)을 씁니다. 초기화가 없으면 tr 테두리가 그려지지 않습니다. */
+  table[data-slot] {
+    border-collapse: collapse;
+    border-spacing: 0;
+    text-indent: 0;
   }
   /* 제목처럼 tabindex=-1로 초점을 옮기는 요소에는 초점 표시를 그리지 않습니다. */
   [data-slot][tabindex='-1']:focus-visible {
@@ -135,6 +158,31 @@
     box-shadow:
       0 0 0 2px var(--wiki-color-ui-background),
       0 0 0 4px var(--wiki-color-ui-ring);
+  }
+}
+
+/* 시안 AI Elements: 진행 중 글자에 흐르는 빛(shimmer) */
+@utility shimmer {
+  background: linear-gradient(
+    90deg,
+    var(--color-muted-foreground) 0%,
+    var(--color-muted-foreground) 40%,
+    var(--color-foreground) 50%,
+    var(--color-muted-foreground) 60%,
+    var(--color-muted-foreground) 100%
+  );
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2s linear infinite;
+}
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: -100% 0;
   }
 }
 

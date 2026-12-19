@@ -8,7 +8,7 @@ export const ATTACHMENT_CHANNELS = {
 
 /** 한 번에 담을 수 있는 글자 수만 전달합니다. 파일 경로·이름·형식은 받지 않습니다. */
 export const attachmentPickRequestSchema = z.strictObject({
-  limit: z.number().int().min(1).max(12000),
+  limit: z.number().int().min(1).max(20000),
 });
 export type AttachmentPickRequest = z.infer<typeof attachmentPickRequestSchema>;
 

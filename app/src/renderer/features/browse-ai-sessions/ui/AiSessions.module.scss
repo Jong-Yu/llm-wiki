@@ -99,12 +99,12 @@
 .rowActions {
   justify-content: flex-end;
 }
-.rowActions a {
+.rowActions a:where(:not([data-slot])) {
   min-height: var(--wiki-component-control-height-small);
   padding: var(--wiki-space-5) var(--wiki-space-8);
   border-color: transparent;
 }
-.root .rowActions a {
+.root .rowActions a:where(:not([data-slot])) {
   min-height: var(--wiki-component-control-height-small);
   padding: var(--wiki-space-5) var(--wiki-space-8);
   border-color: transparent;
@@ -253,9 +253,9 @@
 .empty p {
   margin: 0;
 }
-.root button,
-.actions a,
-.rowActions a {
+.root button:where(:not([data-slot])),
+.actions a:where(:not([data-slot])),
+.rowActions a:where(:not([data-slot])) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -272,13 +272,13 @@
   font-size: inherit;
   cursor: pointer;
 }
-.root button:disabled {
+.root button:where(:not([data-slot])):disabled {
   cursor: not-allowed;
   opacity: var(--wiki-opacity-disabled);
 }
-.root button:hover:not(:disabled),
-.actions a:hover,
-.rowActions a:hover {
+.root button:where(:not([data-slot])):hover:not(:disabled),
+.actions a:where(:not([data-slot])):hover,
+.rowActions a:where(:not([data-slot])):hover {
   background-color: var(--wiki-color-surface-hover);
 }
 .root .moreAction {
@@ -371,7 +371,7 @@
   gap: var(--wiki-space-12);
   max-width: var(--wiki-layout-content-form-width);
 }
-.comparisons select {
+.comparisons select:where(:not([data-slot])) {
   width: 100%;
   min-width: 0;
   min-height: var(--wiki-component-control-height);
@@ -422,7 +422,7 @@
 .resultGroup p {
   margin: 0;
 }
-.resultGroup > button {
+.resultGroup > button:where(:not([data-slot])) {
   align-self: flex-start;
 }
 .checkList {

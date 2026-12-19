@@ -10,12 +10,15 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import {
   DownloadIcon,
   FileTextIcon,
+  ChevronRightIcon,
   FilesIcon,
   ListTodoIcon,
   MessageSquareIcon,
   NetworkIcon,
+  RefreshCwIcon,
   SettingsIcon,
   ShieldIcon,
+  WifiOffIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type {
@@ -26,12 +29,16 @@ import { connectionGateway } from '@renderer/platform/connection';
 import { installUpdate, readUpdateStatus } from '@renderer/platform/update';
 import type { UpdateStatus } from '@contracts/update.contract';
 import { Icon } from '@renderer/shared/ui/Icon';
-import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
 import { TaskTray } from '@renderer/features/browse-ai-sessions';
 import { useTodoCount } from '@renderer/features/browse-review-queue';
 import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button,
   PortalContainerContext,
   Toaster,
   TooltipProvider,
@@ -43,9 +50,9 @@ import { HeaderActionsProvider } from '@renderer/shared/lib/headerActions';
 import { documentEvidenceReturnTo } from '@renderer/shared/lib/documentEvidence';
 import { workflowReturnTo } from '@renderer/shared/lib/workflowNavigation';
 import { WorkspaceSwitcher } from './WorkspaceSwitcher';
+import { WorkspacePicker } from './WorkspacePicker';
 import { HelpMenu } from './HelpMenu';
 import { AiStatusMenu } from './AiStatusMenu';
-import { SectionTabs } from './SectionTabs';
 import {
   workspaceBreadcrumb,
   workspaceParentLocation,
@@ -127,7 +134,7 @@ const pageTitles: Readonly<Record<string, string>> = {
   '/ontology': '온톨로지',
   '/chat': 'AI 채팅',
   '/artifact': '산출물',
-  '/analysis-proposals': '관계 추출 결과 비교',
+  '/analysis-proposals': '관계 추출 결과',
   '/sessions': 'AI 세션',
   '/sessions/history': '지난 기록',
   '/jobs': '분석 작업',
@@ -137,8 +144,29 @@ const pageTitles: Readonly<Record<string, string>> = {
   '/admin': '관리자',
 };
 
+/** 작업 공간의 자료를 보여 주는 화면입니다. 설정·가이드·오류 보고·관리자는 고르지 않아도 열립니다. */
+const workspaceDataRoutes: readonly string[] = [
+  '/documents',
+  '/document',
+  '/source',
+  '/register',
+  '/templates',
+  '/review',
+  '/notifications',
+  '/ontology',
+  '/chat',
+  '/artifact',
+];
+
 /** 하위 영역이 여럿이라 헤더·본문 영역을 각각 별도 패널로 나누는 화면입니다. */
-const splitPanelRoutes: readonly string[] = ['/review', '/ontology'];
+const splitPanelRoutes: readonly string[] = ['/ontology'];
+/** 서버가 끊겨도 작성 중인 입력이 남는 화면입니다. 끊김 상자는 여기서만 보입니다. */
+const inputRoutes: readonly string[] = [
+  '/chat',
+  '/register',
+  '/document',
+  '/templates',
+];
 
 /** 공개 연결 상태만 관찰하며 화면의 권한·자료 조회는 각 feature에 맡깁니다. */
 function useConnectionDisplay(path: string): ConnectionDisplay {
@@ -216,14 +244,49 @@ function setActionsOpenFlag(node: HTMLDivElement, open: boolean): void {
 /** 새 화면의 탐색·테마·현재 연결 표시만 조립하는 공통 앱 프레임입니다. */
 export function AppShell({ children }: AppShellProps): JSX.Element {
   const location = useLocation();
+  // 시안 OD-08: 관계 정리는 문서에서 들어가는 작업이라 메뉴는 ‘문서’를 켭니다(머리줄 뒤로 가기도 문서).
+  const activeRoute =
+    location.pathname === '/ontology' &&
+    new URLSearchParams(location.search).get('view') === 'cleanup'
+      ? '/document'
+      : location.pathname;
   const todoCount = useTodoCount();
   const todoBadge = todoCount !== null && todoCount > 99 ? '99+' : todoCount;
   const content = useRef<HTMLDivElement>(null);
+  // 본문에 보이는 큰 제목(h1)이 있으면 그것이 화면 제목이고, 위쪽 위치 글자는 일반 글자입니다.
+  // 큰 제목이 없는 화면(채팅·온톨로지 지도 등)만 위쪽 글자가 화면 제목을 맡습니다(시안 TP-06·AR-01).
+  const [bodyTitled, setBodyTitled] = useState<boolean>(false);
+  useEffect((): (() => void) | undefined => {
+    const root = content.current;
+    if (!root) return undefined;
+    const check = (): void => {
+      setBodyTitled(
+        [...root.querySelectorAll('h1')].some(
+          (heading: HTMLHeadingElement): boolean =>
+            !heading.closest('[hidden]'),
+        ),
+      );
+    };
+    check();
+    const observer = new MutationObserver(check);
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['hidden'],
+    });
+    return (): void => observer.disconnect();
+  }, []);
   // 화면이 Header 오른쪽에 놓는 버튼의 자리와, 좁은 폭에서 그 버튼을 접는 메뉴 상태입니다.
   // 첫 그림부터 쓸 수 있도록 자리 요소를 미리 만들고, Header가 그려질 때 붙입니다.
   const [actionsNode] = useState<HTMLDivElement>((): HTMLDivElement =>
     createActionsNode(styles.topbarActions),
   );
+  const [titleNode] = useState<HTMLDivElement>((): HTMLDivElement => {
+    const node = document.createElement('div');
+    node.className = styles.topbarTitle ?? '';
+    return node;
+  });
   const [actionsOpen, setActionsOpen] = useState(false);
   useEffect((): (() => void) => {
     setActionsOpenFlag(actionsNode, actionsOpen);
@@ -343,48 +406,64 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const serverUnreachable = connected && snapshot.serverUnreachable === true;
   const selection =
     snapshot?.status === 'connected' ? snapshot.selection : null;
-  const workspaceName =
-    snapshot?.status === 'connected'
-      ? (snapshot.workspaces.find(
-          (workspace: (typeof snapshot.workspaces)[number]): boolean =>
-            workspace.id === selection?.tenant,
-        )?.displayName ?? '작업 공간')
-      : undefined;
+  // 시안 FR-05: 작업 공간 자료 화면에서 아직 고른 작업 공간이 없으면 본문에서 고르게 합니다.
+  const needsWorkspace =
+    snapshot?.status === 'connected' &&
+    !selection &&
+    snapshot.workspaces.length > 0 &&
+    workspaceDataRoutes.includes(location.pathname);
   const connectionLabel =
     connection.status === 'loading'
-      ? '연결 확인 중'
+      ? '서버 확인 중…'
       : connection.status === 'error'
-        ? '연결 상태 확인 실패'
+        ? '서버 연결 실패'
         : serverUnreachable
           ? '서버 연결 끊김'
           : connected
-            ? '연결됨'
-            : '연결되지 않음';
+            ? '서버 연결됨'
+            : '서버 연결 안 됨';
 
   /** 작은 창에서 목적지를 열면 본문을 가리고 있던 탐색기를 접습니다. */
   const openDestination = (): void => {
     if (!window.matchMedia('(min-width: 900px)').matches) setSidebarOpen(false);
   };
 
-  const breadcrumb = workspaceBreadcrumb(
+  const knownBreadcrumb = workspaceBreadcrumb(
     location.pathname,
     location.search,
     (key: string): string | undefined => routeTitles.get(key),
   );
+  // 시안 NF-03: 없는 주소는 머리글에 ‘찾을 수 없음’을 보입니다.
+  const breadcrumb: readonly WorkspaceCrumb[] =
+    knownBreadcrumb.length === 0 && !(location.pathname in pageTitles)
+      ? [{ label: '찾을 수 없음' }]
+      : knownBreadcrumb;
   const navigate = useNavigate();
   const [switching, setSwitching] = useState<boolean>(false);
   /** 하위 화면에서만 뒤로가기를 보입니다. 맨 위 메뉴 화면은 돌아갈 곳이 없습니다. */
+  // 시안 OD-01: 온톨로지 지도는 위치 경로(온톨로지 › 문서)로 돌아가므로 뒤로 단추를 두지 않습니다.
   const canGoUp =
-    breadcrumb.length > 1 || workflowReturnTo(location.state) !== null;
+    (location.pathname !== '/ontology' &&
+      breadcrumb
+        .slice(0, -1)
+        .some((crumb: WorkspaceCrumb): boolean => !!crumb.to)) ||
+    workflowReturnTo(location.state) !== null;
   const returnTo =
     workflowReturnTo(location.state) ??
     (location.pathname === '/document'
       ? documentEvidenceReturnTo(location.state)
       : null);
   // 다른 화면에서 건너왔으면 뒤로 단추에 출발 화면 이름을 붙입니다(예: ← AI 채팅).
+  // 그 밖의 하위 화면은 시안처럼 위 단계 이름을 단추에 붙이고(← 문서 | 문서 등록) 위치 경로에서는 뺍니다.
+  const parentCrumb: WorkspaceCrumb | undefined =
+    breadcrumb[breadcrumb.length - 2];
   const backLabel = returnTo
     ? (pageTitles[returnTo.split(/[?#]/)[0] ?? ''] ?? null)
-    : null;
+    : canGoUp && parentCrumb
+      ? parentCrumb.label
+      : null;
+  const visibleCrumbs: readonly WorkspaceCrumb[] =
+    canGoUp && backLabel !== null ? breadcrumb.slice(-1) : breadcrumb;
   /** 근거 문서는 검증된 탐색 위치로, 나머지는 주소 기록과 무관하게 위치 경로의 위 단계로 돌아갑니다. */
   const goBack = (): void => {
     if (returnTo) {
@@ -467,7 +546,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   setSidebarOpen(!sidebarOpen);
                 }}
               >
-                <Icon name="panel-left" size={18} />
+                <Icon name="panel-left" size={16} />
               </button>
               <button
                 type="button"
@@ -523,16 +602,25 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   }
                   title={!sidebarOpen && !hoverOpen ? item.label : undefined}
                   aria-current={
-                    item.routes.includes(location.pathname) ? 'page' : undefined
+                    item.routes.includes(activeRoute) ? 'page' : undefined
                   }
                   onClick={openDestination}
                 >
-                  <item.icon size={18} aria-hidden="true" />
+                  <item.icon size={20} strokeWidth={1.75} aria-hidden="true" />
                   <span className={styles.navigationText}>{item.label}</span>
                   {item.path === '/review' && todoCount ? (
-                    <span className={styles.navigationBadge} aria-hidden="true">
-                      {` ${todoBadge}`}
-                    </span>
+                    <>
+                      <span
+                        className={styles.navigationBadge}
+                        aria-hidden="true"
+                      >
+                        {` ${todoBadge}`}
+                      </span>
+                      <span
+                        className={styles.navigationDot}
+                        aria-hidden="true"
+                      />
+                    </>
                   ) : null}
                 </Link>
               ))}
@@ -549,7 +637,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   }
                   onClick={openDestination}
                 >
-                  <ShieldIcon size={18} aria-hidden="true" />
+                  <ShieldIcon size={20} strokeWidth={1.75} aria-hidden="true" />
                   <span className={styles.navigationText}>관리자</span>
                 </Link>
               ) : null}
@@ -567,13 +655,20 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 }
                 onClick={openDestination}
               >
-                <SettingsIcon size={18} aria-hidden="true" />
+                <SettingsIcon size={20} strokeWidth={1.75} aria-hidden="true" />
                 <span className={styles.navigationText}>설정</span>
               </Link>
             </div>
           </aside>
           <div className={styles.main}>
             <header className={styles.topbar}>
+              <div
+                className={styles.topbarTitleSlot}
+                ref={(host: HTMLDivElement | null): void => {
+                  if (host && !host.contains(titleNode))
+                    host.replaceChildren(titleNode);
+                }}
+              />
               {canGoUp && (
                 <button
                   type="button"
@@ -583,19 +678,19 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   title={backLabel ? `${backLabel}(으)로 돌아가기` : '뒤로가기'}
                   onClick={goBack}
                 >
-                  <Icon name="arrow-left" size={18} />
+                  <Icon name="arrow-left" size={16} />
                   {backLabel}
                 </button>
               )}
               {canGoUp && backLabel && (
                 <span className={styles.backSeparator} aria-hidden="true" />
               )}
-              {breadcrumb.length > 0 && (
+              {visibleCrumbs.length > 0 && (
                 <nav className={styles.breadcrumb} aria-label="현재 위치">
                   <ol>
-                    {breadcrumb.map(
+                    {visibleCrumbs.map(
                       (crumb: WorkspaceCrumb, index: number): JSX.Element => {
-                        const last = index === breadcrumb.length - 1;
+                        const last = index === visibleCrumbs.length - 1;
                         return (
                           <li key={`${index}:${crumb.label}`}>
                             {index > 0 && (
@@ -603,13 +698,20 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                                 className={styles.crumbSeparator}
                                 aria-hidden="true"
                               >
-                                ›
+                                <ChevronRightIcon size={14} />
                               </span>
                             )}
                             {crumb.to && !last ? (
                               <Link to={crumb.to} onClick={openDestination}>
                                 {crumb.label}
                               </Link>
+                            ) : last && bodyTitled ? (
+                              <span
+                                className={styles.crumbCurrent}
+                                aria-current="page"
+                              >
+                                {crumb.label}
+                              </span>
                             ) : last ? (
                               <h1
                                 className={styles.crumbCurrent}
@@ -627,12 +729,9 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   </ol>
                 </nav>
               )}
-              <SectionTabs
-                pathname={location.pathname}
-                search={location.search}
-              />
               <div
                 className={styles.topbarActionsSlot}
+                hidden={needsWorkspace}
                 ref={(host: HTMLDivElement | null): void => {
                   if (host && !host.contains(actionsNode))
                     host.replaceChildren(actionsNode);
@@ -659,18 +758,55 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               data-workspace-container
               tabIndex={-1}
             >
-              {serverUnreachable && (
-                <ConnectionNotice
-                  kind="server-disconnected"
-                  action={<Link to="/settings">연결 설정 확인</Link>}
-                />
+              {/* 시안 CH-29 · FR-11: 입력이 남는 화면(채팅·등록·문서·템플릿)에서만 위 상자로 알리고, 다른 화면은 아래 줄 표시만 둡니다. */}
+              {serverUnreachable && inputRoutes.includes(location.pathname) && (
+                <Alert variant="destructive" role="alert">
+                  <WifiOffIcon />
+                  <AlertTitle>서버와 연결이 끊겼습니다</AlertTitle>
+                  <AlertDescription>
+                    저장하지 않은 입력은 그대로 남아 있습니다. 연결 상태는
+                    자동으로 다시 확인합니다.
+                  </AlertDescription>
+                  <AlertActions>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={(): void => {
+                        window.dispatchEvent(
+                          new Event('wiki-connection-changed'),
+                        );
+                      }}
+                    >
+                      <RefreshCwIcon />
+                      다시 연결
+                    </Button>
+                    <Button variant="ghost" size="sm" asChild>
+                      <Link to="/settings">설정 열기</Link>
+                    </Button>
+                  </AlertActions>
+                </Alert>
               )}
               {switching && (
                 <StatusNotice tone="info" title="작업 공간을 바꾸는 중" />
               )}
+              {needsWorkspace && snapshot?.status === 'connected' && (
+                <WorkspacePicker
+                  description={
+                    location.pathname === '/chat'
+                      ? '질문은 고른 작업 공간의 문서에서 근거를 찾습니다.'
+                      : '문서는 작업 공간마다 따로 있습니다.'
+                  }
+                  connectionId={snapshot.connectionId}
+                  userId={snapshot.userId}
+                  workspaces={snapshot.workspaces}
+                />
+              )}
               {/* 전환이 실패해도 입력 중인 화면이 사라지지 않도록 숨기기만 합니다. */}
-              <div hidden={switching} className={styles.contentInner}>
-                <HeaderActionsProvider node={actionsNode}>
+              <div
+                hidden={switching || needsWorkspace}
+                className={styles.contentInner}
+              >
+                <HeaderActionsProvider node={actionsNode} titleNode={titleNode}>
                   {children}
                 </HeaderActionsProvider>
               </div>
@@ -680,23 +816,22 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
             <Link to="/settings" className={styles.connection}>
               <span
                 className={
-                  connected && !serverUnreachable
-                    ? styles.connectedDot
-                    : styles.disconnectedDot
+                  connection.status === 'loading'
+                    ? styles.checkingDot
+                    : connected && !serverUnreachable
+                      ? styles.connectedDot
+                      : styles.disconnectedDot
                 }
                 aria-hidden="true"
               />
               <span>{connectionLabel}</span>
             </Link>
-            <span className={styles.statusWorkspace}>
-              {workspaceName || 'LLM Wiki'}
-            </span>
             <div className={styles.sessionStatus}>
               {update.state === 'ready' && (
                 <button
                   type="button"
                   data-slot="update-chip"
-                  className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-input/60 bg-background px-2 text-xs text-primary hover:bg-accent disabled:opacity-60"
+                  className="focus-ring inline-flex h-6 items-center gap-1 rounded-full border border-input/60 bg-background px-2 text-xs font-medium text-primary shadow-sm hover:bg-accent disabled:opacity-60"
                   disabled={installing}
                   onClick={(): void => {
                     setInstalling(true);

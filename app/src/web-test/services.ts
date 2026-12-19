@@ -334,6 +334,7 @@ export async function createWebServices(
     handlers.set(channel, { argumentCount, run });
   }
 
+  register(IPC_CHANNELS.appRelaunch, 0, (): unknown => ({ ok: true }));
   register(IPC_CHANNELS.appGetInfo, 0, (): unknown => ({
     ok: true,
     data: {
@@ -395,6 +396,9 @@ export async function createWebServices(
   );
   register(CONNECTION_CHANNELS.forgetSaved, 0, (): Promise<unknown> =>
     connection.forgetSaved(),
+  );
+  register(CONNECTION_CHANNELS.workspaceCounts, 0, (): Promise<unknown> =>
+    connection.workspaceCounts(),
   );
   register(
     CONNECTION_CHANNELS.forgetRecent,

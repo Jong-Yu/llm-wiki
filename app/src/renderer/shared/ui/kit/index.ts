@@ -122,6 +122,8 @@ export {
   ResizablePanelGroup,
 } from './Resizable';
 export { SaveUnknown } from './SaveUnknown';
+export { ScreenNotices } from './ScreenNotices';
+export type { ScreenNoticesProps } from './ScreenNotices';
 export { ScrollArea } from './ScrollArea';
 export {
   Select,
@@ -170,3 +172,4 @@ export {
   TooltipTrigger,
 } from './Tooltip';
 export { H1, H2, H3, H4, Muted } from './Typography';
+export { Trace, TraceIcon, TraceLine, TraceTitle } from './Trace';

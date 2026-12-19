@@ -29,7 +29,7 @@
   font-size: var(--wiki-font-size-16);
 }
 
-.heading a {
+.heading a:where(:not([data-slot])) {
   color: var(--wiki-color-action-primary);
 }
 

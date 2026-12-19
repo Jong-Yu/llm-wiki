@@ -36,6 +36,13 @@ class GlossaryTotals(Model):
     relations: int = Field(ge=0)
 
 
+class GlossaryComment(Model):
+    reason: str = Field(min_length=1, max_length=4096)
+    action: str = Field(max_length=64)
+    user_id: str | None = None
+    timestamp: str | None = None
+
+
 class GlossaryCard(Model):
     document: OntologyDocumentRef
     entity: dict[str, JsonValue]
@@ -44,5 +51,7 @@ class GlossaryCard(Model):
     attributes: list[GlossaryClaim] = Field(max_length=20)
     relations: list[GlossaryClaim] = Field(max_length=20)
     totals: GlossaryTotals
+    # 구조 상세의 ‘의견’(D-186): 이 개념이 걸린 판단의 사유, 최근 5개.
+    comments: list[GlossaryComment] = Field(default_factory=list, max_length=5)
     coverage: OntologyCoverage
     access: Access

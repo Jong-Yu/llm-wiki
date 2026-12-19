@@ -47,11 +47,11 @@ def text(value, name="text", limit=200):
         raise ConceptValidationError(str(error)) from error
 
 
-def documents(value, store):
+def documents(value, store, *, maximum=8):
     if value is None:
         return []
-    if not isinstance(value, list) or not 1 <= len(value) <= 8 or any(not isinstance(path, str) for path in value) or len(value) != len(set(value)):
-        raise ConceptValidationError("documents must contain 1-8 unique paths")
+    if not isinstance(value, list) or not 1 <= len(value) <= maximum or any(not isinstance(path, str) for path in value) or len(value) != len(set(value)):
+        raise ConceptValidationError(f"documents must contain 1-{maximum} unique paths")
     for path in value:
         try:
             store._document_path(store.wiki_dir, path)

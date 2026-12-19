@@ -9,19 +9,22 @@
   font: var(--wiki-font-size-13) / var(--wiki-font-line-height-ui)
     var(--wiki-font-family-ui);
   overflow-wrap: anywhere;
-  :where(h1, h2, h3, p) {
-    margin: 0;
-  }
-  h1 {
-    font-size: var(--wiki-font-size-20);
-    line-height: var(--wiki-font-line-height-heading);
-    font-weight: 600;
-  }
-  h2,
-  h3 {
-    font-size: var(--wiki-font-size-14);
-    line-height: 20px;
-    font-weight: 600;
+  // 기본 제목 모양은 base 층에 둡니다. 층 밖에 두면 시안 클래스(text-2xl 등)를 늘 이겨
+  // 문서 제목이 시안(24px)보다 작게 보였습니다.
+  @layer base {
+    :where(h1, h2, h3, p) {
+      margin: 0;
+    }
+    :where(h1) {
+      font-size: var(--wiki-font-size-20);
+      line-height: var(--wiki-font-line-height-heading);
+      font-weight: 600;
+    }
+    :where(h2, h3) {
+      font-size: var(--wiki-font-size-14);
+      line-height: 20px;
+      font-weight: 600;
+    }
   }
   > [role='status'],
   > [role='alert'] {
@@ -39,7 +42,7 @@
   gap: var(--wiki-space-8);
   margin-bottom: var(--wiki-space-12);
   font-size: var(--wiki-font-size-12);
-  a {
+  a:where(:not([data-slot])) {
     color: var(--wiki-color-text-secondary);
     text-decoration: none;
     display: inline-flex;
@@ -94,9 +97,14 @@
 .markdown {
   max-width: var(--wiki-layout-content-reading-width);
   padding-bottom: var(--wiki-space-24);
+  // 시안 DH: 본문은 16px · 줄 높이 28px, 줄마다 한 줄로 보입니다(원문 줄바꿈 유지).
   font-size: var(--wiki-font-size-16);
-  line-height: var(--wiki-font-line-height-reading);
+  line-height: 28px;
   white-space: normal;
+  // 머리에 문서 제목이 있으므로 본문 첫 줄의 같은 제목(# 제목)은 다시 보이지 않습니다.
+  > h1:first-child {
+    display: none;
+  }
   h1 {
     font-size: var(--wiki-font-size-27);
     line-height: 1.35;
@@ -113,7 +121,10 @@
     margin: 24px 0 12px;
   }
   p {
-    margin: 0 0 16px;
+    margin: 0 0 12px;
+    white-space: pre-line;
+    // 시안 DH-01: 원문 한 줄은 28px 줄에 4px 사이를 두어 32px 간격으로 보입니다.
+    line-height: 32px;
   }
   ul,
   ol {

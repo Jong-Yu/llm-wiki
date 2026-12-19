@@ -72,25 +72,27 @@ export async function registerRuntimeHandlers(
               await service.refreshConnection())
             : request.operation === 'select-model'
               ? await service.selectModel(request.provider, request.model)
-              : request.operation === 'choose'
-                ? await service.choose(request.kind)
-                : request.operation === 'save'
-                  ? await service.save()
-                  : request.operation === 'diagnose'
-                    ? await service.diagnose()
-                    : request.operation === 'discover-cli'
-                      ? await service.discoverCli()
-                      : request.operation === 'connect-cli'
-                        ? await service.connectCli()
-                        : request.operation === 'check-cli-login'
-                          ? await service.checkCliLogin()
-                          : request.operation === 'cancel-cli-login'
-                            ? service.cancelCliLogin()
-                            : request.operation === 'test-ai'
-                              ? await service.testAi()
-                              : request.operation === 'diagnose-claude'
-                                ? await service.diagnoseClaude()
-                                : await service.refreshConnection();
+              : request.operation === 'select-effort'
+                ? await service.selectEffort(request.effort)
+                : request.operation === 'choose'
+                  ? await service.choose(request.kind)
+                  : request.operation === 'save'
+                    ? await service.save()
+                    : request.operation === 'diagnose'
+                      ? await service.diagnose()
+                      : request.operation === 'discover-cli'
+                        ? await service.discoverCli()
+                        : request.operation === 'connect-cli'
+                          ? await service.connectCli()
+                          : request.operation === 'check-cli-login'
+                            ? await service.checkCliLogin()
+                            : request.operation === 'cancel-cli-login'
+                              ? service.cancelCliLogin()
+                              : request.operation === 'test-ai'
+                                ? await service.testAi()
+                                : request.operation === 'diagnose-claude'
+                                  ? await service.diagnoseClaude()
+                                  : await service.refreshConnection();
         return { ok: true, data };
       } catch {
         return {

@@ -100,6 +100,8 @@ class DocumentItem(Model):
     source_status: Literal["unlinked", "linked"]
     # 관계 추출 상태(그래프 머리 값 기준). 목록이 문서마다 따로 묻지 않게 함께 준다.
     graph_status: Literal["ready", "stale", "missing", "unknown"] | None = None
+    # 목록 표시용 판본 수(현재 판 포함). 요청하지 않았거나 셀 수 없으면 생략한다.
+    version_count: int | None = None
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
     document_id: str | None = None
     body_revision: str | None = None
@@ -111,6 +113,8 @@ class DocumentItem(Model):
         value = handler(self)
         if value.get("graph_status") is None:
             value.pop("graph_status", None)
+        if value.get("version_count") is None:
+            value.pop("version_count", None)
         return value
 
 

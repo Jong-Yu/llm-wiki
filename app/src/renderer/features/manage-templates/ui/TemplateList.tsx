@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
-import { Star } from 'lucide-react';
+import { LoaderCircle, Plus, RefreshCw, Star } from 'lucide-react';
 import type {
   TemplateSession,
   TemplateSummary,
@@ -11,7 +11,13 @@ import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { SearchInput } from '@renderer/shared/ui/SearchInput';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { ToggleGroup, ToggleGroupItem } from '@renderer/shared/ui/kit';
+import {
+  Button as KitButton,
+  EmptyState,
+  NoResults,
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@renderer/shared/ui/kit';
 import { useTemplateStar } from '../model/useTemplateStar';
 import { TemplateThumb } from './TemplateThumb';
 import styles from './TemplateWorkspace.module.scss';
@@ -21,6 +27,8 @@ type TemplateListProps = {
   items: TemplateSummary[];
   onOpen: (id: string) => void;
   onRegister?: () => void;
+  onRefresh?: () => void;
+  refreshing?: boolean;
 };
 const PAGE_SIZE = 20;
 const ALL = '__all__';
@@ -37,6 +45,8 @@ export function TemplateList({
   items,
   onOpen,
   onRegister,
+  onRefresh,
+  refreshing = false,
 }: TemplateListProps): JSX.Element {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
@@ -47,8 +57,14 @@ export function TemplateList({
   const counts = new Map<string, number>();
   for (const item of items)
     counts.set(categoryOf(item), (counts.get(categoryOf(item)) ?? 0) + 1);
+  // 시안 TP-01: 분류는 많이 쓰인 순서로, 같으면 가나다순으로 둡니다.
   const categories = [...counts.keys()].sort((a: string, b: string): number =>
-    a === NONE ? 1 : b === NONE ? -1 : a.localeCompare(b, 'ko'),
+    a === NONE
+      ? 1
+      : b === NONE
+        ? -1
+        : (counts.get(b) ?? 0) - (counts.get(a) ?? 0) ||
+          a.localeCompare(b, 'ko'),
   );
   const matches = items.filter(
     (item: TemplateSummary): boolean =>
@@ -71,15 +87,18 @@ export function TemplateList({
   const visible = matches.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
   if (items.length === 0)
     return (
-      <div className={styles.state}>
-        <Icon name="file-text" size={24} />
-        <h2>아직 템플릿이 없습니다</h2>
-        <p>
-          자주 쓰는 양식(Word · 엑셀 · PPT)을 올리면 AI 채팅에서 그 양식으로
-          답을 받습니다.
-        </p>
-        {onRegister && <Button onClick={onRegister}>템플릿 등록</Button>}
-      </div>
+      // 시안 TP-02: 점선 칸의 빈 상태와 ‘템플릿 등록’ 단추입니다.
+      <EmptyState
+        title="아직 템플릿이 없습니다"
+        description="자주 쓰는 양식(Word · 엑셀 · PPT)을 올리면 AI 채팅에서 그 양식으로 답을 받습니다."
+      >
+        {onRegister && (
+          <KitButton onClick={onRegister}>
+            <Plus />
+            템플릿 등록
+          </KitButton>
+        )}
+      </EmptyState>
     );
   const card = (item: TemplateSummary): JSX.Element => (
     <li
@@ -88,6 +107,8 @@ export function TemplateList({
     >
       <button
         type="button"
+        aria-label={item.name}
+        title={item.filename}
         className={cn(styles.cardOpen, 'grid gap-2 text-left')}
         onClick={(): void => onOpen(item.id)}
       >
@@ -141,11 +162,45 @@ export function TemplateList({
     </li>
   );
   return (
-    <>
-      <section className={styles.finder} aria-label="템플릿 찾기">
-        <div className={styles.toolbar}>
+    // 시안 TP-01: 도구줄·별표·모든 템플릿 사이는 넉넉히 띄웁니다.
+    <div className="grid gap-6">
+      {/* 시안 TP-01: 분류 거르기는 왼쪽, 검색은 오른쪽 한 줄입니다. 시안 TP-03: 검색 결과가 없으면 도구줄을 통째로 감추고 ‘검색어 지우기’만 둡니다. */}
+      {!(keyword && matches.length === 0) && (
+        <section
+          className="flex flex-wrap items-center gap-2"
+          aria-label="템플릿 찾기"
+        >
+          {categories.length > 1 && (
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              aria-label="분류 거르기"
+              className="flex-wrap"
+              value={category}
+              onValueChange={(value: string): void => {
+                if (!value) return;
+                setCategory(value);
+                setPage(0);
+              }}
+            >
+              <ToggleGroupItem value={ALL}>
+                전체
+                <span className="ml-1 font-normal opacity-70">
+                  {items.length}
+                </span>
+              </ToggleGroupItem>
+              {categories.map((value: string): JSX.Element => (
+                <ToggleGroupItem key={value} value={value}>
+                  {value === NONE ? '분류 없음' : value}
+                  <span className="ml-1 font-normal opacity-70">
+                    {counts.get(value)}
+                  </span>
+                </ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          )}
           <form
-            className={styles.search}
+            className="w-full max-w-60 sm:ml-auto"
             role="search"
             onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
               event.preventDefault();
@@ -155,7 +210,7 @@ export function TemplateList({
           >
             <SearchInput
               label="템플릿 검색"
-              placeholder="템플릿 이름 · 파일명 · 분류로 찾기 (Enter)"
+              placeholder="템플릿 이름 · 파일명으로 찾기"
               maxLength={200}
               value={query}
               onChange={(event: ChangeEvent<HTMLInputElement>): void =>
@@ -163,33 +218,28 @@ export function TemplateList({
               }
             />
           </form>
-        </div>
-        {categories.length > 1 && (
-          <ToggleGroup
-            type="single"
-            variant="outline"
-            aria-label="분류 거르기"
-            className="flex-wrap self-start"
-            value={category}
-            onValueChange={(value: string): void => {
-              if (!value) return;
-              setCategory(value);
-              setPage(0);
-            }}
-          >
-            <ToggleGroupItem value={ALL}>전체 {items.length}</ToggleGroupItem>
-            {categories.map((value: string): JSX.Element => (
-              <ToggleGroupItem key={value} value={value}>
-                {value === NONE ? '분류 없음' : value} {counts.get(value)}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        )}
-      </section>
+          {onRefresh && (
+            // 시안 TP-01: 검색 칸 옆 새로고침 단추입니다.
+            <KitButton
+              variant="outline"
+              size="icon"
+              aria-label="새로고침"
+              disabled={refreshing}
+              onClick={onRefresh}
+            >
+              {refreshing ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <RefreshCw />
+              )}
+            </KitButton>
+          )}
+        </section>
+      )}
       {star.error && <StatusNotice tone="error">{star.error}</StatusNotice>}
       {starred.length > 0 && current === 0 && (
-        <section className="grid gap-2" aria-label="별표 · 자주 씀">
-          <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
+        <section className="grid gap-2.5" aria-label="별표 · 자주 씀">
+          <h2 className="m-0 flex items-center gap-2 text-sm font-medium text-muted-foreground">
             <Star aria-hidden="true" className="size-4" />
             별표 · 자주 씀
           </h2>
@@ -199,8 +249,8 @@ export function TemplateList({
         </section>
       )}
       {visible.length > 0 ? (
-        <section className="grid gap-2" aria-label="모든 템플릿">
-          <h2 className="text-sm font-medium text-muted-foreground">
+        <section className="grid gap-2.5" aria-label="모든 템플릿">
+          <h2 className="m-0 text-sm font-medium text-muted-foreground">
             {category === ALL ? '모든 템플릿' : '고른 분류'} {matches.length}
           </h2>
           <ul
@@ -211,22 +261,16 @@ export function TemplateList({
           </ul>
         </section>
       ) : (
-        <div className={styles.state}>
-          <Icon name="search" size={24} />
-          <h2>검색 결과가 없습니다</h2>
-          <p>검색어나 분류를 바꿔 주세요.</p>
-          <Button
-            variant="surface"
-            onClick={(): void => {
-              setQuery('');
-              setSearch('');
-              setCategory(ALL);
-              setPage(0);
-            }}
-          >
-            검색 조건 초기화
-          </Button>
-        </div>
+        // 시안 TP-03: ‘…’와 맞는 결과가 없을 때 검색어를 지웁니다.
+        <NoResults
+          query={search.trim() || undefined}
+          onClear={(): void => {
+            setQuery('');
+            setSearch('');
+            setCategory(ALL);
+            setPage(0);
+          }}
+        />
       )}
       {matches.length > PAGE_SIZE && (
         <nav className={styles.pagination} aria-label="템플릿 페이지">
@@ -249,6 +293,6 @@ export function TemplateList({
           </Button>
         </nav>
       )}
-    </>
+    </div>
   );
 }

@@ -16,13 +16,19 @@ export const ontologyCorrectionSchema = z.object({
     .max(4096),
   value: z.string().max(4096),
   condition: z.string().max(4096),
-  reason: z
-    .string()
-    .trim()
-    .min(1, '수정 이유를 입력해 주세요.')
-    .max(1000, '수정 이유는 1000자 이내로 입력해 주세요.'),
+  // 화면에 칸이 없으므로 비어도 막지 않고 저장할 때 ‘근거 정정’으로 채웁니다.
+  reason: z.string().trim().max(1000),
 });
 export type OntologyCorrectionValues = z.infer<typeof ontologyCorrectionSchema>;
+
+/** 원문의 start~end 줄(1부터)을 줄 바꿈까지 그대로 잘라 서버가 같은 글을 찾게 합니다. */
+export function sourceSlice(body: string, start: number, end: number): string {
+  return body
+    .split('\n')
+    .slice(start - 1, end)
+    .join('\n')
+    .replace(/\r$/, '');
+}
 
 /** 처음 읽은 유효값에서만 초안을 만들고 새 판본으로 자동 교체하지 않습니다. */
 export function correctionDefaults(
@@ -36,7 +42,8 @@ export function correctionDefaults(
     label: basis.assertion.label,
     value: displayValue(value.value),
     condition: typeof condition === 'string' ? condition : '',
-    reason: '',
+    // 수정 이유 칸은 두지 않고 정해진 이유로 저장합니다(12-17 사용자 결정, 시안 OD-03).
+    reason: '근거 정정',
   };
 }
 
@@ -63,9 +70,15 @@ function toAssertionInput(value: KnowledgeJson): KnowledgeJson {
 export function buildCorrection(
   basis: CorrectionBasis,
   values: OntologyCorrectionValues,
+  /** 원문 줄을 눌러 바꾼 근거 인용입니다. 서버가 원문에서 다시 찾아 줄을 정합니다. */
+  evidence?: string,
 ): KnowledgeValue {
   const result = valueObject(toAssertionInput(basis.assertion.value));
   if (!result) throw new Error('수정 기준을 확인할 수 없습니다.');
+  if (evidence !== undefined) {
+    if (!evidence.trim()) throw new Error('근거가 되는 원문 줄을 골라 주세요.');
+    result.evidence = evidence;
+  }
   for (const field of ['subject', 'object'] as const) {
     if (typeof result[field] !== 'string') continue;
     if (

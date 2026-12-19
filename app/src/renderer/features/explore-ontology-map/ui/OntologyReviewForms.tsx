@@ -1,4 +1,10 @@
 import { useId, useState } from 'react';
+import {
+  Button as KitButton,
+  ToggleGroup,
+  ToggleGroupItem,
+} from '@renderer/shared/ui/kit';
+import { BanIcon, CheckIcon, PauseIcon, PencilIcon } from 'lucide-react';
 import type { JSX, SubmitEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -22,6 +28,10 @@ export type ReviewFormProps = {
   basis: CorrectionBasis;
   blocked: boolean;
   onSubmit: (command: DecisionCommand) => Promise<void>;
+  /** 지도 관계선 창에서 ‘승인’·‘반려’로 들어오면 그 결과를 미리 고릅니다(이유는 여전히 필수). */
+  initialAction?: 'accept' | 'reject';
+  /** 머리줄 ‘판단 저장’ 단추가 이 양식을 제출할 때 씁니다(시안 OD-04). */
+  formId?: string;
 };
 type AssertionFormProps = ReviewFormProps & { mode: 'review' | 'policy' };
 
@@ -31,13 +41,18 @@ function AssertionForm({
   blocked,
   onSubmit,
   mode,
+  initialAction,
+  formId,
 }: AssertionFormProps): JSX.Element {
   const errorId = useId();
   const base = mode === 'policy' ? policyInput(basis) : reviewInput(basis);
   const leaves = reviewLeaves(base);
   const form = useForm<ReviewFormValues>({
     resolver: zodResolver(reviewFormSchema),
-    defaultValues: initialReviewValues(leaves),
+    defaultValues: {
+      ...initialReviewValues(leaves),
+      ...(mode === 'review' && initialAction ? { action: initialAction } : {}),
+    },
   });
   const action = useWatch({ control: form.control, name: 'action' });
   const [error, setError] = useState<string | null>(null);
@@ -87,6 +102,7 @@ function AssertionForm({
   }
   return (
     <form
+      id={formId}
       className={styles.form}
       onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
         void form.handleSubmit(submit)(event);
@@ -110,20 +126,53 @@ function AssertionForm({
         </p>
       )}
       <fieldset disabled={locked}>
+        {/* 시안 OD-04: 판단은 승인 · 수정 · 보류 · 반려 네 단추 중 하나로 고릅니다. */}
         {mode === 'review' && (
-          <label>
-            검토 결과
-            <select {...form.register('action')}>
-              <option value="accept">
-                {candidate ? '원문 대조 후 후보 수용' : '원문 대조 확인'}
-              </option>
-              <option value="edit">
-                {candidate ? '원문 근거 정정 후 후보 수용' : '원문 근거 정정'}
-              </option>
-              <option value="reject">거절</option>
-              <option value="defer">보류</option>
-            </select>
-          </label>
+          <div className="grid gap-2">
+            <span className="text-sm font-medium" id={`${errorId}-action`}>
+              판단
+            </span>
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              className="w-full"
+              aria-labelledby={`${errorId}-action`}
+              value={action}
+              disabled={locked}
+              onValueChange={(value: string): void => {
+                if (value)
+                  form.setValue('action', value as ReviewFormValues['action'], {
+                    shouldDirty: true,
+                  });
+              }}
+            >
+              {(
+                [
+                  ['accept', candidate ? '수용' : '승인', CheckIcon],
+                  ['edit', candidate ? '정정 후 수용' : '수정', PencilIcon],
+                  ['defer', '보류', PauseIcon],
+                  ['reject', '반려', BanIcon],
+                ] as const
+              ).map(
+                ([value, label, ActionIcon]: readonly [
+                  string,
+                  string,
+                  typeof CheckIcon,
+                ]): JSX.Element => (
+                  <ToggleGroupItem
+                    key={value}
+                    value={value}
+                    data-action={value}
+                    className="flex-1"
+                  >
+                    <ActionIcon />
+                    {label}
+                  </ToggleGroupItem>
+                ),
+              )}
+            </ToggleGroup>
+          </div>
         )}
         {edit && (
           <OntologyAssertionFields
@@ -138,7 +187,7 @@ function AssertionForm({
           />
         )}
         <label>
-          {mode === 'policy' ? '업무 판단 이유' : '검토 이유'}
+          {mode === 'policy' ? '업무 판단 이유' : '판단 이유'}
           <textarea
             {...form.register('reason')}
             rows={3}
@@ -154,13 +203,16 @@ function AssertionForm({
           </p>
         )}
         {error && <p role="alert">{error}</p>}
-        <button type="submit">
-          {mode === 'policy'
-            ? '업무 판단 기록'
-            : candidate && (action === 'edit' || action === 'accept')
-              ? '근거 확인 후 후보 수용 기록'
-              : '검토 결과 기록'}
-        </button>
+        {/* 머리줄에 저장 단추가 있으면 양식 안에는 두지 않습니다. */}
+        {!(formId && !candidate) && (
+          <KitButton variant="default" size="sm" type="submit">
+            {mode === 'policy'
+              ? '업무 판단 기록'
+              : candidate && (action === 'edit' || action === 'accept')
+                ? '근거 확인 후 후보 수용 기록'
+                : '판단 저장'}
+          </KitButton>
+        )}
       </fieldset>
     </form>
   );

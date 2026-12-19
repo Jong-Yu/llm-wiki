@@ -39,7 +39,7 @@ def _basis(value):
     if (type(value) is not dict or value.get("kind") != "question_context"
             or type(value.get("scope")) is not dict
             or type(value["scope"].get("profile")) is not dict
-            or type(value.get("documents")) is not list or len(value["documents"]) > 8
+            or type(value.get("documents")) is not list or len(value["documents"]) > 16
             or type(value.get("originals")) is not list or len(value["originals"]) > 4
             or type(value.get("snapshot_revision")) is not str
             or not _HEX.fullmatch(value["snapshot_revision"])):

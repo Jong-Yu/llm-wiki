@@ -13,8 +13,6 @@ import {
   ErrorState,
   LoadingRows,
   NoResults,
-  ToggleGroup,
-  ToggleGroupItem,
   toast,
 } from '@renderer/shared/ui/kit';
 import { trashTarget } from '../api/documentTrash.api';
@@ -125,7 +123,7 @@ export function TrashPanel({
   if (!model.page) return <LoadingRows rows={4} />;
   if (items.length === 0)
     return (
-      <div className="grid place-items-center gap-2 rounded-lg border border-dashed py-16 text-center">
+      <div className="mt-3.5 grid place-items-center gap-2 rounded-lg border border-dashed py-16 text-center">
         <ClockIcon className="size-6 text-muted-foreground" />
         <p className="font-medium">휴지통이 비어 있습니다</p>
         <p className="text-sm text-muted-foreground">
@@ -136,20 +134,32 @@ export function TrashPanel({
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        <ToggleGroup
-          type="single"
-          aria-label="종류로 거르기"
-          value={kind}
-          onValueChange={(value: string): void => {
-            if (value) setKind(value as KindFilter);
-          }}
-        >
-          <ToggleGroupItem value="all">전체 {counts.all}</ToggleGroupItem>
-          <ToggleGroupItem value="wiki">
-            Wiki 문서 {counts.wiki}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="source">원본 {counts.source}</ToggleGroupItem>
-        </ToggleGroup>
+        <div role="group" aria-label="종류로 거르기" className="flex gap-2">
+          {(
+            [
+              ['all', '전체'],
+              ['wiki', 'Wiki 문서'],
+              ['source', '원본'],
+            ] as const
+          ).map(
+            ([value, label]: readonly [KindFilter, string]): JSX.Element => (
+              <button
+                key={value}
+                type="button"
+                data-slot="filter-chip"
+                aria-pressed={kind === value}
+                onClick={(): void => setKind(value)}
+                className={cn(
+                  'focus-ring rounded-full border px-3 py-1 text-sm hover:bg-muted/60',
+                  kind === value &&
+                    'border-primary bg-primary-soft text-primary hover:bg-primary-soft',
+                )}
+              >
+                {label} {counts[value]}
+              </button>
+            ),
+          )}
+        </div>
         <span className="ml-2 flex items-center gap-1 text-sm text-muted-foreground">
           <ClockIcon className="size-4" />
           지운 뒤 30일이 지나면 영구 삭제됩니다
@@ -164,12 +174,13 @@ export function TrashPanel({
             size="sm"
             variant="outline"
             disabled={chosen.length === 0 || model.busy}
+            aria-label="고른 항목 복원"
             onClick={(): void => {
               void restore(chosen);
             }}
           >
             <RotateCcwIcon />
-            고른 항목 복원
+            복원
           </Button>
         </span>
       </div>
@@ -194,7 +205,7 @@ export function TrashPanel({
         <ul
           aria-label="휴지통 항목"
           className={cn(
-            'overflow-hidden rounded-lg border',
+            'm-0 list-none overflow-hidden rounded-lg border p-0',
             model.loading && 'opacity-60',
           )}
         >

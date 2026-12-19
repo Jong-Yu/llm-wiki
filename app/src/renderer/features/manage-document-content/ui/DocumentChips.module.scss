@@ -91,54 +91,6 @@
 .muted {
   color: var(--wiki-color-text-secondary);
 }
-.versionList {
-  list-style: none;
-  margin: 0 calc(var(--wiki-space-16) * -1);
-  padding: 0;
-}
-.versionChoice {
-  box-sizing: border-box;
-  appearance: none;
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  width: 100%;
-  min-height: 36px;
-  padding: 6px var(--wiki-space-16) 6px 38px;
-  border: 0;
-  background: transparent;
-  color: var(--wiki-color-text-primary);
-  text-align: left;
-  font: inherit;
-  cursor: pointer;
-  position: relative;
-  &:hover {
-    background: var(--wiki-color-surface-hover);
-  }
-  &[aria-current='true'] {
-    background: var(--wiki-color-action-surface);
-  }
-  &[aria-current='true']::before {
-    content: '';
-    position: absolute;
-    left: 16px;
-    top: 50%;
-    width: 8px;
-    height: 8px;
-    border-radius: var(--wiki-radius-circle);
-    background: var(--wiki-color-action-primary);
-    transform: translateY(-50%);
-  }
-  &:focus-visible {
-    outline: 2px solid var(--wiki-color-action-primary);
-    outline-offset: -2px;
-  }
-  small {
-    color: var(--wiki-color-text-secondary);
-    font-size: var(--wiki-font-size-12);
-  }
-}
 .popoverNote {
   margin: var(--wiki-space-8) 0 0;
   padding-top: var(--wiki-space-8);
@@ -243,7 +195,7 @@
     outline: 2px solid var(--wiki-color-action-primary);
     outline-offset: 2px;
   }
-  input {
+  input:where(:not([data-slot])) {
     flex: 1 1 140px;
     min-width: 120px;
     border: 0;
@@ -261,7 +213,7 @@
   border: 1px solid var(--wiki-color-border-control);
   border-radius: 999px;
   font-size: var(--wiki-font-size-12);
-  button {
+  button:where(:not([data-slot])) {
     appearance: none;
     display: inline-grid;
     place-items: center;

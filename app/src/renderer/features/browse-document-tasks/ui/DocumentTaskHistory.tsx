@@ -15,6 +15,7 @@ import type {
   DocumentTaskView,
 } from '../model/documentTask.types';
 import buttonStyles from '@renderer/shared/ui/Button.module.scss';
+import { DocumentTaskTabs } from './DocumentTaskTabs';
 import styles from './DocumentTaskHistory.module.scss';
 
 export type DocumentTaskHistoryProps = {
@@ -161,15 +162,13 @@ export function DocumentTaskHistory({
               }}
             />
           )}
-          <IconButton
-            icon="arrow-right"
-            label="등록 진행 열기"
-            onClick={(): void => {
-              void navigate(progressPath);
-            }}
-          />
         </div>
       </header>
+      <DocumentTaskTabs
+        value="log"
+        nowPath={progressPath}
+        logPath={historyPath}
+      />
       <section className={styles.summary} aria-label="현재 상태">
         <div className={styles.statusLine}>
           <h2 className={styles.status} data-state={task.state}>

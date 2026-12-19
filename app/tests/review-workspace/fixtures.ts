@@ -18,7 +18,12 @@ type FixtureMode =
   | 'wrong_scope';
 type FixtureChecks = {
   calls: string[];
-  queueCalls: { states: string[]; cursor: string | null; scope: string }[];
+  queueCalls: {
+    states: string[];
+    cursor: string | null;
+    kind: string;
+    scope: string;
+  }[];
   mode: FixtureMode;
   scope: string;
   holdNext: boolean;
@@ -148,6 +153,7 @@ async function queue(value: unknown): Promise<unknown> {
   checks.queueCalls.push({
     states: request.input.states,
     cursor: request.input.cursor,
+    kind: request.input.kind,
     scope,
   });
   if (checks.holdNext) {
@@ -206,8 +212,7 @@ async function queue(value: unknown): Promise<unknown> {
   const needle = request.input.text.trim().toLocaleLowerCase();
   const searched = stated.filter(
     (item: TodoResponseItem): boolean =>
-      !needle ||
-      JSON.stringify(item).toLocaleLowerCase().includes(needle),
+      !needle || JSON.stringify(item).toLocaleLowerCase().includes(needle),
   );
   const inDocument = searched.filter(
     (item: TodoResponseItem): boolean =>

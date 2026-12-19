@@ -1,4 +1,5 @@
 import type { ChangeEvent, JSX } from 'react';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { Link } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
@@ -62,9 +63,15 @@ export function OntologyRelationDocumentChoice({
         </div>
       )}
       {hasMore && (
-        <button type="button" disabled={loading} onClick={onLoadMore}>
+        <KitButton
+          variant="outline"
+          size="sm"
+          type="button"
+          disabled={loading}
+          onClick={onLoadMore}
+        >
           다음 문서 범위 읽기
-        </button>
+        </KitButton>
       )}
     </div>
   );

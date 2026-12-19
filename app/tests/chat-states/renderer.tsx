@@ -22,7 +22,9 @@ import {
   NO_EVIDENCE_MARKER,
   splitQuestion,
 } from '@renderer/features/chat-with-knowledge/model/externalMaterial';
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import '@renderer/shared/theme/tokens.css';
+import '@renderer/shared/theme/ui.css';
 import '@renderer/shared/theme/controls.scss';
 
 /** AI 채팅의 상태별 화면을 모의 자료로 띄웁니다. 주소의 ?state= 값으로 상태를 고릅니다. */
@@ -31,6 +33,8 @@ type State =
   | 'noai'
   | 'answer'
   | 'excerpts'
+  | 'partial'
+  | 'unsupported'
   | 'nowiki'
   | 'file'
   | 'chips'
@@ -49,6 +53,8 @@ const states: readonly State[] = [
   'noai',
   'answer',
   'excerpts',
+  'partial',
+  'unsupported',
   'nowiki',
   'file',
   'chips',
@@ -68,6 +74,8 @@ const stateNames: Record<State, string> = {
   noai: 'AI 연결 전',
   answer: '근거가 있는 답변',
   excerpts: '인용 번호별 근거 구절',
+  partial: '근거 일부 부족 안내',
+  unsupported: '근거 없음 안내',
   nowiki: '관련 문서 없음',
   file: '파일 답변',
   chips: '첨부한 질문',
@@ -104,6 +112,8 @@ const hasConversation =
 const hasAnswer =
   state === 'answer' ||
   state === 'excerpts' ||
+  state === 'partial' ||
+  state === 'unsupported' ||
   state === 'reload' ||
   state === 'nowiki' ||
   state === 'file' ||
@@ -319,6 +329,22 @@ if (hasAnswer)
     reply_to: q,
     content: state === 'excerpts' ? excerptText : answerText,
     citations,
+    // AI가 스스로 밝힌 근거 부족(D-180) 모의 자료입니다.
+    ...(state === 'partial'
+      ? {
+          support: {
+            level: 'partial' as const,
+            gaps: ['경고를 운영자에게 알리는 방법', '경고 기록 보관 기간'],
+          },
+        }
+      : state === 'unsupported'
+        ? {
+            support: {
+              level: 'none' as const,
+              gaps: ['센서 교체 주기'],
+            },
+          }
+        : {}),
     ...(state === 'excerpts'
       ? {
           citation_uses: [

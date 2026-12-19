@@ -5,6 +5,8 @@ import type {
   UseInfiniteQueryOptions,
 } from '@tanstack/react-query';
 import type {
+  OntologyGlossaryCard,
+  OntologyMapConcept,
   OntologyNeighborsInput,
   OntologyNeighborPage,
   OntologySearchInput,
@@ -17,6 +19,7 @@ import type {
   OntologyScope,
 } from '../model/ontologyMap.types';
 import {
+  loadOntologyGlossary,
   loadOntologyNeighbors,
   loadOntologyTypes,
   searchOntology,
@@ -118,6 +121,43 @@ export function ontologyTypesOptions(scope: OntologyScope | null): {
           message: '현재 작업 공간을 확인해 주세요.',
         });
       const result = await loadOntologyTypes(scope, {});
+      if (!result.ok) throw new OntologyQueryError(result.error);
+      return result.data;
+    },
+  };
+}
+
+/** 구조 상세의 정의(원문 구절)·의견(판단 사유)을 고른 개념의 판본으로 읽습니다(D-186). */
+export function ontologyConceptNotesOptions(
+  scope: OntologyScope | null,
+  concept: OntologyMapConcept | undefined,
+): {
+  queryKey: readonly unknown[];
+  queryFn: () => Promise<OntologyGlossaryCard>;
+  enabled: boolean;
+} {
+  const revision = concept?.ref.state_revision ?? null;
+  return {
+    queryKey: [
+      ...scopeKey(scope),
+      'notes',
+      concept?.document,
+      concept?.entity_id,
+      revision,
+    ],
+    enabled: scope !== null && !!concept && revision !== null,
+    queryFn: async (): Promise<OntologyGlossaryCard> => {
+      if (!scope || !concept || revision === null)
+        throw new OntologyQueryError({
+          code: 'selection_required',
+          message: '개념을 다시 골라 주세요.',
+        });
+      const result = await loadOntologyGlossary(scope, {
+        document: concept.document,
+        entity_id: concept.entity_id,
+        expected_state_revision: revision,
+        limit: 1,
+      });
       if (!result.ok) throw new OntologyQueryError(result.error);
       return result.data;
     },

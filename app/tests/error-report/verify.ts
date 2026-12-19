@@ -229,10 +229,10 @@ async function verify(): Promise<void> {
     "document.body.innerText.includes('오류 보고를 저장하지 못했습니다.')",
   );
   assert.equal(await js("document.querySelector('textarea').value"), draft);
-  // 도움말 메뉴로 다시 들어왔으므로 쓴 글 끝에 ‘보고 전 화면’이 붙습니다.
+  // 도움말 메뉴로 다시 들어왔으므로 쓴 글 끝에 ‘지금 화면’이 붙습니다.
   assert.deepEqual(await js('window.__vocChecks.calls[0]'), {
     connectionId: 'fixture',
-    content: `${draft.trimEnd()}\n\n---\n함께 보낸 정보\n- 보고 전 화면: 문서 (/documents)\n`,
+    content: `${draft.trimEnd()}\n\n---\n함께 보낸 정보\n- 지금 화면: 문서 (/documents)\n`,
     // 서버가 칸별로 보관하도록 같은 정보를 따로도 보냅니다(A8).
     attachments: { screen: '문서 (/documents)' },
   });
@@ -272,7 +272,7 @@ async function verify(): Promise<void> {
     "window.__vocChecks.finish({ok:true,data:{report_id:'a'.repeat(32),created_at:'2026-11-26T00:00:00Z'}})",
   );
   await navigate('오류 보고', '/report');
-  await until("document.body.innerText.includes('오류를 보고했습니다')");
+  await until("document.body.innerText.includes('보고했습니다')");
   assert.equal(
     await js("document.body.innerText.includes('접수 번호 AAAAAAAA')"),
     true,
@@ -307,7 +307,7 @@ async function verify(): Promise<void> {
   window.webContents.sendInputEvent({ type: 'char', keyCode: '\r' });
   window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
   await until(
-    "window.__vocChecks.calls.length===4 && document.body.innerText.includes('오류를 보고했습니다')",
+    "window.__vocChecks.calls.length===4 && document.body.innerText.includes('보고했습니다')",
   );
   assert.deepEqual(rendererErrors, []);
   assertions += 2;

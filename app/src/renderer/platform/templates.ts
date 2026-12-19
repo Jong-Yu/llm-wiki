@@ -1,6 +1,7 @@
 import {
   templateSessionSchema,
   templateChooseFileSchema,
+  templateDropFileSchema,
   templateReadRequestSchema,
   templateSaveRequestSchema,
   templateArchiveRequestSchema,
@@ -20,6 +21,7 @@ import type {
   TemplatesBridge,
   TemplateSession,
   TemplateChooseFileRequest,
+  TemplateDropFileRequest,
   TemplateReadRequest,
   TemplateSaveRequest,
   TemplateArchiveRequest,
@@ -58,6 +60,12 @@ export const templatesGateway: TemplatesBridge = {
   ): Promise<TemplateFileResult> =>
     templateFileResultSchema.parse(
       await bridge().chooseFile(templateChooseFileSchema.parse(request)),
+    ),
+  dropFile: async (
+    request: TemplateDropFileRequest,
+  ): Promise<TemplateFileResult> =>
+    templateFileResultSchema.parse(
+      await bridge().dropFile(templateDropFileSchema.parse(request)),
     ),
   save: async (request: TemplateSaveRequest): Promise<TemplateDetailResult> =>
     templateDetailResultSchema.parse(

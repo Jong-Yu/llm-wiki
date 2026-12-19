@@ -103,6 +103,12 @@ class TemplateHTTP(unittest.TestCase):
         self.assertIn("filename*=UTF-8''", response.headers["Content-Disposition"])
         invalid = self.client.post(path, headers=self.headers, json={"content": content.replace(field, "unknown")})
         self.assertEqual(invalid.status_code, 422, invalid.text)
+        # D-186: 결과를 만든 대화 이름이 목록의 ‘최근 쓴 대화’로 남고, 등록한 사람도 함께 나온다.
+        named = self.client.post(path, headers=self.headers, json={"content": content, "conversation": "센서 점검 주간 보고"})
+        self.assertEqual(named.status_code, 200, named.text)
+        item = self.client.get(self.prefix, headers=self.headers).json()["data"]["items"][0]
+        self.assertEqual((item["usage_count"], item["last_title"]), (2, "센서 점검 주간 보고"))
+        self.assertEqual(item["author"]["user_id"], self.user["user_id"])
 
     def test_original_above_json_limit_is_streamed_without_truncation(self):
         original = b"original\x00" * (2 * 1024 * 1024)

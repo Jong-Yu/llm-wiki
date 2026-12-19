@@ -102,11 +102,6 @@ export function RecentAccounts({
                       {serverLabel(account.serverUrl)}
                     </span>
                   </span>
-                  {isTried && connecting ? (
-                    <Loader2Icon className="size-4 animate-spin text-primary" />
-                  ) : (
-                    <ChevronRightIcon className="size-4 text-muted-foreground" />
-                  )}
                 </button>
                 {sameAccount(remembered, account) ? null : (
                   <DropdownMenu>
@@ -128,6 +123,18 @@ export function RecentAccounts({
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
+                )}
+                {/* 시안 LG-01·LG-02: 더보기 뒤 맨 오른쪽에 이동 표시(로그인 중이면 도는 표시)를 둡니다. */}
+                {isTried && connecting ? (
+                  <Loader2Icon
+                    className="size-4 shrink-0 animate-spin text-primary"
+                    aria-label="로그인 중"
+                  />
+                ) : (
+                  <ChevronRightIcon
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                 )}
               </div>
               {failed ? (

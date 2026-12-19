@@ -1,53 +1,57 @@
 import { documentDisplayName } from '@renderer/domains/documents';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, MouseEvent, ReactNode, RefObject } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import {
+  ArrowLeftIcon,
   ArrowRightIcon,
   CheckIcon,
+  CircleAlertIcon,
+  CircleDashedIcon,
+  ClipboardCheckIcon,
+  FileSearchIcon,
   FileTextIcon,
-  GitBranchIcon,
-  ListChecksIcon,
+  FileWarningIcon,
+  PauseIcon,
+  RefreshCwIcon,
   SearchIcon,
-  SparklesIcon,
+  XIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
+  Alert,
+  AlertDescription,
+  AlertTitle,
+  Badge,
+  Button,
+  EmptyState,
+  ErrorState,
   InputGroup,
+  LoadingRows,
+  PermissionNotice,
   ToggleGroup,
   ToggleGroupItem,
 } from '@renderer/shared/ui/kit';
-import { Button } from '@renderer/shared/ui/Button';
-import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { EmptyState } from '@renderer/shared/ui/PageNotice';
-import { Icon } from '@renderer/shared/ui/Icon';
-import { SkeletonBar, SkeletonList } from '@renderer/shared/ui/Skeleton';
+import { cn } from '@renderer/shared/lib/cn';
+import { friendlyError } from '@renderer/shared/lib/friendlyError';
+import { shortAgo } from '@renderer/shared/lib/shortAgo';
+import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { useReviewQueue } from '../model/useReviewQueue';
+import { TodoTabs } from './TodoTabs';
 import {
   reviewQueueKindLabel,
   reviewQueueSkippedReason,
-  summarizeTodo,
   todoKind,
   todoKindLabels,
 } from '../model/reviewQueuePresentation';
-import type {
-  TodoDocument,
-  TodoFilter,
-} from '../model/reviewQueuePresentation';
+import type { TodoFilter } from '../model/reviewQueuePresentation';
 import type {
   ReviewQueueItem,
   ReviewQueuePage as ReviewQueueResult,
   ReviewQueueState,
   TodoKind,
 } from '../model/reviewQueue.types';
-import styles from './ReviewQueue.module.scss';
 
-type ReviewFilter = ReviewQueueState | 'all';
-type ReviewFilterOption = {
-  value: ReviewFilter;
-  label: string;
-  states: readonly ReviewQueueState[];
-};
 type ReviewQueueEntryProps = {
   item: ReviewQueueItem;
   selected: boolean;
@@ -63,7 +67,7 @@ type ReviewQueueDetailProps = {
   onClose: () => void;
 };
 type ReviewQueueResultsProps = {
-  /** 목록 위쪽에 붙는 필터·새로고침·조회 범위입니다. */
+  /** 목록 위쪽에 붙는 구간 탭·거르기·검색·새로고침입니다. */
   toolbar: ReactNode;
   notices: ReactNode;
   /** 목록이 가려진 좁은 화면의 상세에서도 다시 조회할 수 있게 합니다. */
@@ -71,7 +75,6 @@ type ReviewQueueResultsProps = {
   page: ReviewQueueResult;
   /** 종류·문서·검색을 적용해 실제로 보이는 항목입니다. */
   items: readonly ReviewQueueItem[];
-  counts: Record<ReviewQueueState, number>;
   /** 거르기 때문에 비었는지 구별합니다. */
   filtered: boolean;
   busy: boolean;
@@ -95,23 +98,25 @@ type FinishedDocument = {
   nextKey: string | null;
   nextDocument: string | null;
 };
-type ReviewStateProps = { item: ReviewQueueItem };
 /** 항목을 판단하는 화면은 업무 feature가 채우고, 없으면 기본 상세를 보여 줍니다. */
 export type RenderReviewWorkbench = (
   item: ReviewQueueItem,
   onDecided: () => void,
+  /** 같은 목록에 남은 관계 판단 수(판단 칸 머리의 ‘남은 판단’) */
+  remaining: number,
+  /** 판단하지 않고 목록의 다음 항목을 엽니다. */
+  onSkip: () => void,
 ) => ReactNode | null;
-/** 서버 검토함 밖에서 합치는 할 일(등록 알림의 내용 확인)입니다. */
 export type ReviewQueueProps = {
   renderWorkbench?: RenderReviewWorkbench;
 };
 type SkippedItem = ReviewQueueResult['skipped'][number];
 
-const filters: readonly ReviewFilterOption[] = [
-  { value: 'all', label: '전체', states: ['unreviewed', 'defer', 'pending'] },
-  { value: 'unreviewed', label: '검토 대기', states: ['unreviewed'] },
-  { value: 'defer', label: '보류', states: ['defer'] },
-  { value: 'pending', label: '다시 검토', states: ['pending'] },
+// 할 일은 판단 대기·보류·다시 검토를 한 목록에 모읍니다(시안에는 상태 거르기가 없음).
+const queueStates: readonly ReviewQueueState[] = [
+  'unreviewed',
+  'defer',
+  'pending',
 ];
 
 const emptyKindCounts: Record<TodoKind | 'all', number> = {
@@ -120,10 +125,16 @@ const emptyKindCounts: Record<TodoKind | 'all', number> = {
   content: 0,
   extract: 0,
 };
-const kindIcons: Record<TodoKind, LucideIcon> = {
-  relation: GitBranchIcon,
-  content: ListChecksIcon,
-  extract: SparklesIcon,
+/** 종류별 줄 앞 둥근 아이콘과 색(시안 K) */
+const kindLooks: Record<TodoKind, { icon: LucideIcon; tone: string }> = {
+  relation: { icon: CircleDashedIcon, tone: 'bg-info-soft text-info' },
+  content: { icon: FileWarningIcon, tone: 'bg-warning-soft text-warning' },
+  extract: { icon: FileSearchIcon, tone: 'bg-muted text-muted-foreground' },
+};
+const kindToggleIcons: Record<TodoKind, { icon: LucideIcon; tone: string }> = {
+  relation: { icon: CircleDashedIcon, tone: 'text-info' },
+  content: { icon: FileWarningIcon, tone: 'text-warning' },
+  extract: { icon: FileSearchIcon, tone: '' },
 };
 const todoKinds: readonly (TodoKind | 'all')[] = [
   'all',
@@ -132,31 +143,33 @@ const todoKinds: readonly (TodoKind | 'all')[] = [
   'extract',
 ];
 
-/** 목록과 상세에서 동일한 상태 이름을 표시합니다. */
-function ReviewState({ item }: ReviewStateProps): JSX.Element {
+/**
+ * 추출 상태 항목은 제목에 실제 상태(관계 추출 전 · 다시 추출 필요)가 있어 덧붙임 문구를 두지 않습니다(시안 TD-04).
+ * 판단 항목은 보류 · 다시 검토일 때만 붙입니다.
+ */
+function showReviewState(item: ReviewQueueItem): boolean {
+  return item.kind !== 'document_graph' && item.status !== 'unreviewed';
+}
+
+/** 판단 대기가 아닌 항목의 상태(보류 · 다시 검토)를 작게 붙입니다. */
+function ReviewState({ item }: { item: ReviewQueueItem }): JSX.Element {
+  const StateIcon = item.status === 'defer' ? PauseIcon : CircleAlertIcon;
   return (
-    <span className={styles.state} data-state={item.status}>
-      <Icon
-        name={
-          item.status === 'defer'
-            ? 'pause'
-            : item.status === 'pending'
-              ? 'circle-alert'
-              : 'circle-help'
-        }
-        size={13}
-      />
+    <span
+      data-state={item.status}
+      className={cn(
+        'inline-flex items-center gap-1',
+        item.status === 'pending' ? 'text-warning' : 'text-muted-foreground',
+      )}
+    >
+      <StateIcon className="size-3" aria-hidden="true" />
       {item.statusLabel}
     </span>
   );
 }
 
-function KindIcon({ kind }: { kind: ReviewQueueItem['kind'] }): JSX.Element {
-  const Kind = kindIcons[todoKind(kind)];
-  return <Kind className={styles.kindIcon} aria-hidden="true" />;
-}
-
-/** 행은 선택만 담당하고 목적지 이동과 근거 확인은 선택 상세에서 제공합니다. */
+/** 줄 아래 보조 한 줄 — 문서 이름 · 근거 위치 */
+/** 행은 선택만 담당하고 목적지 이동과 근거 확인은 오른쪽 칸에서 제공합니다. */
 function ReviewQueueEntry({
   item,
   selected,
@@ -164,11 +177,13 @@ function ReviewQueueEntry({
   detailId,
   onSelect,
 }: ReviewQueueEntryProps): JSX.Element {
+  const look = kindLooks[todoKind(item.kind)];
+  const KindIcon = look.icon;
   return (
-    <li className={styles.item} data-review-kind={item.kind}>
+    <li data-review-kind={item.kind}>
       <button
         type="button"
-        className={styles.row}
+        data-slot="list-row"
         data-review-select=""
         aria-pressed={selected}
         aria-controls={detailId}
@@ -176,26 +191,48 @@ function ReviewQueueEntry({
         onClick={(event: MouseEvent<HTMLButtonElement>): void =>
           onSelect(item.key, event.currentTarget)
         }
+        className={cn(
+          'focus-ring flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left hover:bg-muted/60 disabled:cursor-not-allowed disabled:opacity-60',
+          selected && 'bg-primary-soft/60 hover:bg-primary-soft/60',
+        )}
       >
-        <KindIcon kind={item.kind} />
-        <span className={styles.kindLabel}>
-          {reviewQueueKindLabel(item.kind)}
+        <span
+          className={cn(
+            'flex size-8 shrink-0 items-center justify-center rounded-full',
+            look.tone,
+          )}
+          aria-hidden="true"
+        >
+          <KindIcon className="size-4" />
         </span>
-        <span className={styles.rowTitle} data-review-title="">
-          {item.title}
+        <span className="grid min-w-0 flex-1 gap-0.5">
+          <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            {reviewQueueKindLabel(item.kind)}
+            {showReviewState(item) && <ReviewState item={item} />}
+          </span>
+          <span className="truncate font-medium" data-review-title="">
+            {item.title}
+          </span>
+          {item.document && (
+            <span className="truncate text-sm text-muted-foreground">
+              <span data-review-document="">
+                {documentDisplayName(item.document)}
+              </span>
+              {item.evidence?.location && ` · ${item.evidence.location}`}
+            </span>
+          )}
         </span>
-        {item.document && (
-          <span className={styles.rowDocument} data-review-document="">
-            {documentDisplayName(item.document)}
+        {item.time && (
+          <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+            {shortAgo(item.time)}
           </span>
         )}
-        {item.status !== 'unreviewed' && <ReviewState item={item} />}
       </button>
     </li>
   );
 }
 
-/** 선택한 대상의 전체 제목·원문 인용·행동을 한곳에서 확인합니다. */
+/** 판단 칸이 없는 항목(내용 확인 · 추출 상태 등)의 오른쪽 칸입니다. */
 function ReviewQueueDetail({
   item,
   narrow,
@@ -203,73 +240,96 @@ function ReviewQueueDetail({
   headingRef,
   onClose,
 }: ReviewQueueDetailProps): JSX.Element {
+  const kind = todoKind(item.kind);
+  const graph = item.kind === 'document_graph';
   return (
     <>
-      <div className={styles.detailToolbar}>
-        <div className={styles.detailIdentity}>
-          <span>{reviewQueueKindLabel(item.kind)}</span>
-          <ReviewState item={item} />
-        </div>
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Badge
+          variant={
+            kind === 'content'
+              ? 'warning'
+              : kind === 'relation'
+                ? 'info'
+                : 'neutral'
+          }
+        >
+          {reviewQueueKindLabel(item.kind)}
+        </Badge>
+        {showReviewState(item) && <ReviewState item={item} />}
+        {item.time && <span>{shortAgo(item.time)}</span>}
         <Button
-          variant="secondary"
-          size="small"
-          className={narrow ? undefined : styles.iconButton}
+          variant="ghost"
+          size={narrow ? 'sm' : 'icon-sm'}
+          className="ml-auto"
           aria-label={narrow ? '목록으로' : '상세 닫기'}
           title={narrow ? '목록으로' : '상세 닫기'}
           onClick={onClose}
         >
-          <Icon name={narrow ? 'arrow-left' : 'x'} />
+          {narrow ? <ArrowLeftIcon /> : <XIcon />}
           {narrow && '목록으로'}
         </Button>
       </div>
-      <div className={styles.detailContent}>
-        <h2 ref={headingRef} tabIndex={-1}>
-          {item.title}
-        </h2>
-        {notices}
-        <dl className={styles.properties}>
-          <dt>문서</dt>
-          <dd>
-            {item.document ? (
+      <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
+        {graph && item.document
+          ? documentDisplayName(item.document)
+          : item.title}
+      </h2>
+      {graph && <p className="text-sm text-muted-foreground">{item.title}</p>}
+      {notices}
+      {graph ? null : item.document ? (
+        <Link
+          to={`/document?path=${encodeURIComponent(item.document)}`}
+          className="focus-ring inline-flex w-fit items-center gap-1 text-sm text-primary hover:underline"
+        >
+          <FileTextIcon className="size-4" aria-hidden="true" />
+          {documentDisplayName(item.document)}
+        </Link>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          {item.kind === 'content_check' ? '등록 중인 원본' : '문서 간 대응'}
+        </p>
+      )}
+      {/* 추출 상태는 위 한 줄(관계 추출 전 등)이 곧 설명이라 긴 문단을 두지 않습니다(시안 TD-04). */}
+      {item.detail && !graph && (
+        <p className="text-sm text-muted-foreground">{item.detail}</p>
+      )}
+      {item.evidence && (
+        <section
+          aria-label="원문 근거"
+          className="grid gap-1 rounded-lg bg-muted/50 p-3 text-sm leading-6"
+        >
+          <span className="text-xs text-muted-foreground">
+            원문 근거
+            {item.evidence.location ? ` · ${item.evidence.location}` : ''}
+          </span>
+          <blockquote data-review-evidence="" className="whitespace-pre-wrap">
+            {item.evidence.quote}
+          </blockquote>
+        </section>
+      )}
+      {item.kind !== 'correspondence_judgment' &&
+        item.href &&
+        item.actionLabel && (
+          <div className="flex flex-wrap gap-2">
+            {/* 시안 TD-04: ‘관계 추출’은 문서 화면을 열며 바로 추출을 시작하고, ‘문서 열기’는 문서만 엽니다. */}
+            <Button asChild size="sm" className="w-fit">
               <Link
-                to={`/document?path=${encodeURIComponent(item.document)}`}
-                className={styles.documentLink}
+                to={graph ? `${item.href}&extract=1` : item.href}
+                data-review-action=""
               >
-                <Icon name="file-text" />
-                {documentDisplayName(item.document)}
+                {graph && <RefreshCwIcon />}
+                {item.actionLabel}
+                {!graph && <ArrowRightIcon />}
               </Link>
-            ) : item.kind === 'content_check' ? (
-              '등록 중인 원본'
-            ) : (
-              '문서 간 대응'
+            </Button>
+            {graph && (
+              <Button asChild size="sm" variant="outline" className="w-fit">
+                <Link to={item.href}>문서 열기</Link>
+              </Button>
             )}
-          </dd>
-        </dl>
-        {item.detail && <p className={styles.description}>{item.detail}</p>}
-        {item.kind !== 'correspondence_judgment' &&
-          item.href &&
-          item.actionLabel && (
-            <Link
-              to={item.href}
-              className={styles.primaryAction}
-              data-review-action=""
-            >
-              {item.actionLabel}
-              <Icon name="arrow-right" />
-            </Link>
-          )}
-        {item.evidence && (
-          <section className={styles.evidence} aria-label="원문 근거">
-            <header>
-              <h3>원문 근거</h3>
-              {item.evidence.location && <span>{item.evidence.location}</span>}
-            </header>
-            <blockquote data-review-evidence="">
-              {item.evidence.quote}
-            </blockquote>
-          </section>
+          </div>
         )}
-      </div>
     </>
   );
 }
@@ -281,7 +341,6 @@ function ReviewQueueResults({
   onRefresh,
   page,
   items,
-  counts,
   filtered,
   busy,
   refreshRequired,
@@ -306,6 +365,18 @@ function ReviewQueueResults({
   const [selectedKey, setSelectedKey] = useState<string | null>(
     initialSelectedKey,
   );
+  // 판단 직후 다음 문서 안내(finished)가 있거나 목록을 새로 확인해야 하면 자동으로 고르지 않습니다.
+  const autoPicked = useRef(initialFinished !== null || refreshRequired);
+  // 자동으로 고른 항목은 좁은 화면으로 바뀌면 풀어 목록이 먼저 보이게 합니다. 사람이 고르면 비웁니다.
+  const autoKey = useRef<string | null>(null);
+  const firstPick = useRef<string | null>(
+    (
+      items.find(
+        (entry: ReviewQueueItem): boolean =>
+          todoKind(entry.kind) === 'relation',
+      ) ?? items[0]
+    )?.key ?? null,
+  );
   const item = refreshRequired
     ? undefined
     : items.find(
@@ -316,15 +387,33 @@ function ReviewQueueResults({
   useLayoutEffect((): (() => void) | undefined => {
     const element = root.current;
     if (!element) return;
-    /** 화면 전체가 아닌 실제 본문 너비로 두 패널의 표시 여부를 결정합니다. */
+    /** 화면 전체가 아닌 실제 본문 너비로 두 칸의 표시 여부를 결정합니다. */
     const measure = (): void => {
       const pageWidth =
         element.closest('[data-review-page]')?.getBoundingClientRect().width ??
         element.getBoundingClientRect().width;
       const nextWide = pageWidth >= 900;
-      if (!nextWide && listPane.current?.contains(document.activeElement))
+      if (!nextWide && autoKey.current !== null) {
+        const auto = autoKey.current;
+        autoKey.current = null;
+        setSelectedKey((current: string | null): string | null =>
+          current === auto ? null : current,
+        );
+      } else if (
+        !nextWide &&
+        listPane.current?.contains(document.activeElement)
+      )
         pendingFocus.current = 'detail';
       setWide(nextWide);
+      // 넓은 화면에서 처음 열면 첫 관계 판단(없으면 첫 항목)을 골라 오른쪽 칸을 채웁니다(시안 TD-01).
+      if (nextWide && !autoPicked.current) {
+        autoPicked.current = true;
+        setSelectedKey((current: string | null): string | null => {
+          if (current !== null) return current;
+          autoKey.current = firstPick.current;
+          return firstPick.current;
+        });
+      }
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -372,46 +461,69 @@ function ReviewQueueResults({
   /** 선택 행 참조는 목록으로 돌아갈 때만 사용하고 서버 참조와 분리합니다. */
   function select(key: string, button: HTMLButtonElement): void {
     setFinished(null);
+    autoKey.current = null;
     selectedButton.current = button;
     pendingFocus.current = 'detail';
     setSelectedKey(key);
   }
 
+  /** 판단하지 않고 목록의 다음 항목(끝이면 처음)을 엽니다. */
+  function skip(): void {
+    const index = items.findIndex(
+      (entry: ReviewQueueItem): boolean => entry.key === selectedKey,
+    );
+    const next = items[index + 1] ?? items[0];
+    if (!next || next.key === selectedKey) return;
+    setSelectedKey(next.key);
+  }
+
   /** 숨겨진 목록을 다시 표시한 다음 원래 선택 행으로 초점을 돌립니다. */
   function close(): void {
     pendingFocus.current = 'list';
+    autoKey.current = null;
     setSelectedKey(null);
   }
 
+  const remaining = items.filter(
+    (entry: ReviewQueueItem): boolean => todoKind(entry.kind) === 'relation',
+  ).length;
   const workbench = item
-    ? (renderWorkbench?.(item, (): void => {
-        const index = items.findIndex(
-          (entry: ReviewQueueItem): boolean => entry.key === item.key,
-        );
-        const document = item.document;
-        const left = items.some(
-          (entry: ReviewQueueItem): boolean =>
-            entry.key !== item.key &&
-            entry.document === document &&
-            todoKind(entry.kind) === 'relation',
-        );
-        if (document && !left) {
-          const next =
-            items.find(
-              (entry: ReviewQueueItem): boolean =>
-                entry.document !== null &&
-                entry.document !== document &&
-                todoKind(entry.kind) === 'relation',
-            ) ?? null;
-          onDecided(null, {
-            document,
-            nextKey: next?.key ?? null,
-            nextDocument: next?.document ?? null,
-          });
-          return;
-        }
-        onDecided(items[index + 1]?.key ?? items[index - 1]?.key ?? null, null);
-      }) ?? null)
+    ? (renderWorkbench?.(
+        item,
+        (): void => {
+          const index = items.findIndex(
+            (entry: ReviewQueueItem): boolean => entry.key === item.key,
+          );
+          const document = item.document;
+          const left = items.some(
+            (entry: ReviewQueueItem): boolean =>
+              entry.key !== item.key &&
+              entry.document === document &&
+              todoKind(entry.kind) === 'relation',
+          );
+          if (document && !left) {
+            const next =
+              items.find(
+                (entry: ReviewQueueItem): boolean =>
+                  entry.document !== null &&
+                  entry.document !== document &&
+                  todoKind(entry.kind) === 'relation',
+              ) ?? null;
+            onDecided(null, {
+              document,
+              nextKey: next?.key ?? null,
+              nextDocument: next?.document ?? null,
+            });
+            return;
+          }
+          onDecided(
+            items[index + 1]?.key ?? items[index - 1]?.key ?? null,
+            null,
+          );
+        },
+        remaining,
+        skip,
+      ) ?? null)
     : null;
   const nextCount = finished?.nextDocument
     ? items.filter(
@@ -422,20 +534,28 @@ function ReviewQueueResults({
     : 0;
   const doneCard =
     finished && !item ? (
-      <div className={styles.done} data-review-done="">
-        <div className={styles.doneHead}>
-          <span className={styles.doneMark} aria-hidden="true">
-            <CheckIcon />
+      <div className="grid content-start gap-4" data-review-done="">
+        <div className="flex items-start gap-3">
+          <span
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-success-soft text-success"
+            aria-hidden="true"
+          >
+            <CheckIcon className="size-4" />
           </span>
-          <div>
-            <h2 tabIndex={-1}>이 문서의 관계를 모두 판단했습니다</h2>
-            <p>{documentDisplayName(finished.document)}</p>
+          <div className="grid gap-0.5">
+            <h2 tabIndex={-1} className="text-lg font-semibold">
+              이 문서의 관계를 모두 판단했습니다
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {documentDisplayName(finished.document)}
+            </p>
           </div>
         </div>
         {finished.nextKey && finished.nextDocument ? (
           <button
             type="button"
-            className={styles.nextDocument}
+            data-slot="list-row"
+            className="focus-ring flex items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent"
             onClick={(): void => {
               const key = finished.nextKey;
               setFinished(null);
@@ -443,28 +563,38 @@ function ReviewQueueResults({
               setSelectedKey(key);
             }}
           >
-            <span>
-              <small>다음으로 판단할 문서</small>
-              <strong>{documentDisplayName(finished.nextDocument)}</strong>
-              <small>판단 대기 {nextCount}</small>
+            <span className="grid min-w-0 flex-1 gap-0.5">
+              <span className="text-xs text-muted-foreground">
+                다음으로 판단할 문서
+              </span>
+              <span className="truncate font-medium">
+                {documentDisplayName(finished.nextDocument)}
+              </span>
+              <span className="text-xs text-muted-foreground">
+                판단 대기 {nextCount}
+              </span>
             </span>
-            <span className={styles.nextAction}>
+            <span className="flex shrink-0 items-center gap-1 text-sm font-medium text-primary">
               이어서 판단
-              <ArrowRightIcon aria-hidden="true" />
+              <ArrowRightIcon className="size-4" aria-hidden="true" />
             </span>
           </button>
         ) : (
-          <p>판단할 관계가 남은 다른 문서가 없습니다.</p>
+          <p className="text-sm text-muted-foreground">
+            판단할 관계가 남은 다른 문서가 없습니다.
+          </p>
         )}
-        <div className={styles.doneLinks}>
-          <Link
-            to={`/ontology?path=${encodeURIComponent(finished.document)}&document=${encodeURIComponent(finished.document)}`}
-          >
-            판단 결과를 지도에서 보기
-          </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" asChild>
+            <Link
+              to={`/ontology?path=${encodeURIComponent(finished.document)}&document=${encodeURIComponent(finished.document)}`}
+            >
+              판단 결과를 지도에서 보기
+            </Link>
+          </Button>
           <Button
-            variant="secondary"
-            size="small"
+            variant="ghost"
+            size="sm"
             onClick={(): void => setFinished(null)}
           >
             할 일 전체 ({items.length})
@@ -475,22 +605,29 @@ function ReviewQueueResults({
   return (
     <div
       ref={root}
-      className={styles.workspace}
       data-layout={wide ? 'wide' : 'narrow'}
       data-detail-open={Boolean(item)}
+      className={cn(
+        'grid min-h-0 flex-1 gap-6',
+        wide ? 'grid-cols-[minmax(0,1fr)_384px]' : 'grid-cols-1',
+      )}
     >
       <section
         ref={listPane}
-        className={`${styles.panel} ${styles.listPane}`}
         aria-label="검토 목록"
         hidden={!showList}
         tabIndex={-1}
+        // grid 클래스가 hidden 속성의 display:none을 덮지 않도록 클래스로도 숨깁니다.
+        className={cn(
+          'grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto outline-none',
+          !showList && 'hidden',
+        )}
       >
         {toolbar}
         {notices}
         {!wide && doneCard}
         {items.length === 0 && !busy && (
-          <p className={styles.listEmpty}>
+          <p className="px-3 py-6 text-sm text-muted-foreground">
             {filtered
               ? '고른 조건에 맞는 항목이 없습니다.'
               : hasIncompleteScope
@@ -499,7 +636,7 @@ function ReviewQueueResults({
           </p>
         )}
         {items.length > 0 && (
-          <ul className={styles.list} aria-label="처리할 일">
+          <ul className="m-0 grid list-none gap-1 p-0" aria-label="처리할 일">
             {items.map((entry: ReviewQueueItem): JSX.Element => (
               <ReviewQueueEntry
                 key={entry.key}
@@ -513,17 +650,18 @@ function ReviewQueueResults({
           </ul>
         )}
         {(page.nextCursor || hasIncompleteScope) && (
-          <div className={styles.pagination}>
+          <div className="flex items-center justify-center py-2">
             {page.nextCursor ? (
               <Button
-                variant="secondary"
+                variant="outline"
+                size="sm"
                 onClick={onLoadMore}
                 disabled={busy || refreshRequired}
               >
                 더 불러오기
               </Button>
             ) : (
-              <p className={styles.note}>
+              <p className="text-xs text-muted-foreground">
                 더 불러올 페이지는 없습니다. 조회 한도와 누락 안내를 확인해
                 주세요.
               </p>
@@ -531,31 +669,35 @@ function ReviewQueueResults({
           </div>
         )}
       </section>
-      <section
+      <aside
         key={item?.key ?? 'unselected'}
         id={`${id}-detail`}
-        className={`${styles.panel} ${styles.detailPane}`}
         aria-label="선택한 검토 항목"
         hidden={!item && !wide}
         data-review-detail={item ? '' : undefined}
+        className={cn(
+          'grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto rounded-xl border p-4',
+          !item && !wide && 'hidden',
+        )}
       >
         {item && workbench ? (
           <>
             {!wide && (
-              <div className={styles.backBar}>
-                <Button variant="secondary" size="small" onClick={close}>
-                  <Icon name="arrow-left" />
+              <div className="flex items-center gap-2">
+                <Button variant="ghost" size="sm" onClick={close}>
+                  <ArrowLeftIcon />
                   목록으로
                 </Button>
                 <Button
-                  variant="secondary"
-                  size="small"
+                  variant="outline"
+                  size="icon-sm"
+                  className="ml-auto"
                   onClick={onRefresh}
                   disabled={busy}
                   aria-label="새로고침"
                   title="새로고침"
                 >
-                  <Icon name="refresh-cw" />
+                  <RefreshCwIcon />
                 </Button>
               </div>
             )}
@@ -574,51 +716,51 @@ function ReviewQueueResults({
         ) : wide && doneCard ? (
           doneCard
         ) : (
-          <div className={styles.empty}>
-            <Icon name="clipboard-check" size={24} />
+          <div className="grid justify-items-center gap-2 py-10 text-center">
+            <ClipboardCheckIcon
+              className="size-6 text-muted-foreground"
+              aria-hidden="true"
+            />
             {items.length === 0 && !busy ? (
               <>
-                <h2>처리할 일이 없습니다</h2>
-                <p>새 관계가 추출되거나 등록 내용 확인이 생기면 쌓입니다.</p>
+                <h2 className="font-medium">처리할 일이 없습니다</h2>
+                <p className="text-sm text-muted-foreground">
+                  새 판단 · 확인 항목이 생기면 여기에 올라옵니다.
+                </p>
               </>
             ) : (
               <>
-                <h2>처리할 일을 목록에서 선택하세요</h2>
-                <p>
-                  검토 대기 {counts.unreviewed} · 보류 {counts.defer} · 다시
-                  검토 {counts.pending}
+                <h2 className="font-medium">목록에서 처리할 일을 고르세요</h2>
+                <p className="text-sm text-muted-foreground">
+                  고른 항목의 근거와 판단 칸이 여기에 열립니다.
                 </p>
               </>
             )}
           </div>
         )}
-      </section>
+      </aside>
     </div>
   );
 }
 
-/** 현재 작업 공간의 검토 대상을 조회하고 목록·원문·판단을 분리된 패널로 보여 줍니다. */
+/** 현재 작업 공간의 할 일을 조회하고 목록과 오른쪽 판단 칸으로 보여 줍니다(시안 TodoInbox). */
 export function ReviewQueue({
   renderWorkbench,
 }: ReviewQueueProps): JSX.Element {
-  const [filter, setFilter] = useState<ReviewFilter>('all');
+  const [params, setParams] = useSearchParams();
+  // 문서 상세 · 지도의 ‘할 일에서 판단’은 ?document= 로 그 문서만 거른 채 들어옵니다(TD-02).
+  const routeDocument = params.get('document');
   const [todo, setTodo] = useState<TodoFilter>({
     kind: 'all',
-    document: null,
+    document: routeDocument,
     query: '',
   });
   // 판단 저장 뒤 목록을 다시 읽어도 다음 항목이 이어서 열리게 하는 힌트입니다.
   const [advance, setAdvance] = useState<{
-    filter: ReviewFilter;
     key: string | null;
     finished: FinishedDocument | null;
   } | null>(null);
   const queuePanel = useRef<HTMLDivElement>(null);
-  const refocusFilter = useRef(false);
-  const selected =
-    filters.find(
-      (option: ReviewFilterOption): boolean => option.value === filter,
-    ) ?? filters[0];
   // 글자는 입력을 멈춘 뒤 서버에 보냅니다(글자마다 다시 읽지 않음).
   const [appliedText, setAppliedText] = useState('');
   useEffect((): (() => void) => {
@@ -628,327 +770,255 @@ export function ReviewQueue({
     return (): void => window.clearTimeout(timer);
   }, [todo.query]);
   // 종류·문서·글자 거르기와 개수는 서버가 전체에서 계산합니다(할 일 묶음 조회).
-  const model = useReviewQueue(selected.states, {
+  const model = useReviewQueue(queueStates, {
     kind: todo.kind,
     document: todo.document,
     text: appliedText,
   });
   const page = model.page;
-  const loaded = page?.items ?? [];
-  const summary = {
-    visible: loaded,
-    kindCounts: page?.kindCounts ?? emptyKindCounts,
-    documents: (page?.documents ?? []).map(
-      (entry: { path: string; count: number }): TodoDocument => ({
-        ...entry,
-        name: documentDisplayName(entry.path),
-      }),
-    ),
-    counts: summarizeTodo(loaded, { kind: 'all', document: null, query: '' })
-      .counts,
-  };
+  const items = page?.items ?? [];
+  const kindCounts = page?.kindCounts ?? emptyKindCounts;
   const filtered =
     todo.kind !== 'all' || todo.document !== null || todo.query.trim() !== '';
-  // 필터를 바꾸면 목록 패널이 다시 만들어지므로 새 필터 상자로 초점을 되돌립니다.
-  useLayoutEffect((): void => {
-    if (!refocusFilter.current || !page) return;
-    const select = queuePanel.current?.querySelector('select');
-    if (select) {
-      refocusFilter.current = false;
-      select.focus({ preventScroll: true });
-    }
-  });
   const hasIncompleteScope =
     page !== null &&
     (!page.scopeComplete || page.truncated || page.skipped.length > 0);
-  // 조회 안내는 필터 헤더 뒤, 해당 목록의 스크롤 영역 안에 둡니다.
+  const error = model.error ? friendlyError(model.error) : null;
+  const reload = (): void => {
+    setAdvance(null);
+    model.reload();
+  };
+  /** 문서 거르기를 풀면 주소의 document도 지웁니다. */
+  const clearDocument = (): void => {
+    setTodo({ ...todo, document: null });
+    if (routeDocument !== null) {
+      const next = new URLSearchParams(params);
+      next.delete('document');
+      setParams(next, { replace: true });
+    }
+  };
+  // 조회 안내는 도구줄 아래, 목록 위에 둡니다.
   const queueNotices = (
-    <div className={styles.listNotices}>
-      {model.error && page && (
-        <StatusNotice tone="error" title="검토함을 불러오지 못했습니다">
-          {model.error}
-        </StatusNotice>
+    <div className="grid gap-2 empty:hidden">
+      {error && page && (
+        <Alert variant="destructive">
+          <AlertTitle>할 일을 새로 불러오지 못했습니다</AlertTitle>
+          <AlertDescription>{error}</AlertDescription>
+        </Alert>
       )}
       {(model.refreshRequired || page?.requiresRefresh) && (
-        <StatusNotice tone="warning" title="목록을 새로 확인해 주세요">
-          조회 기준이 바뀌었습니다. 새로고침으로 첫 목록부터 다시 확인할 수
-          있습니다.
-        </StatusNotice>
+        <Alert variant="warning">
+          <AlertTitle>목록을 새로 확인해 주세요</AlertTitle>
+          <AlertDescription>
+            조회 기준이 바뀌었습니다. 새로고침으로 첫 목록부터 다시 확인할 수
+            있습니다.
+          </AlertDescription>
+        </Alert>
       )}
-      {model.busy && page && (
-        <p className={styles.loading} role="status">
-          검토 항목을 불러오고 있습니다…
-        </p>
-      )}
-      {page && (
-        <>
-          {(hasIncompleteScope || page.messages.length > 0) && (
-            <StatusNotice tone="warning" title="조회 안내">
-              {page.messages.length > 0
-                ? page.messages.map(
-                    (message: string, index: number): JSX.Element => (
-                      <p
-                        key={`${index}:${message}`}
-                        className={styles.noticeMessage}
-                      >
-                        {message}
-                      </p>
-                    ),
-                  )
-                : '일부 대상만 확인했습니다. 누락된 자료와 조회 한도를 확인해 주세요.'}
-            </StatusNotice>
-          )}
-          {page.skipped.length > 0 && (
-            <details className={styles.skipped} data-review-skipped="">
-              <summary>확인하지 못한 대상 {page.skipped.length}건</summary>
-              <ul>
-                {page.skipped.map(
-                  (item: SkippedItem, index: number): JSX.Element => (
-                    <li key={`${index}:${item.kind}:${item.reference}`}>
-                      <strong>
-                        {item.kind === 'document'
-                          ? documentDisplayName(item.reference)
-                          : reviewQueueKindLabel(item.kind)}
-                      </strong>
-                      <span>{reviewQueueSkippedReason(item.code)}</span>
-                    </li>
+      {page && (hasIncompleteScope || page.messages.length > 0) && (
+        <Alert variant="warning" data-review-coverage="">
+          <AlertTitle>
+            일부만 불러왔습니다 · {page.items.length.toLocaleString('ko-KR')} /{' '}
+            {page.totalItems.toLocaleString('ko-KR')}건
+          </AlertTitle>
+          <AlertDescription>
+            {page.messages.length > 0
+              ? page.messages.map(
+                  (message: string, index: number): JSX.Element => (
+                    <p key={`${index}:${message}`}>{message}</p>
                   ),
-                )}
-              </ul>
-            </details>
-          )}
+                )
+              : '정해진 한도 안에서 조회했습니다. 누락된 자료와 조회 한도를 확인해 주세요.'}
+          </AlertDescription>
+        </Alert>
+      )}
+      {page && page.skipped.length > 0 && (
+        <details
+          className="rounded-md border px-3 py-2 text-sm"
+          data-review-skipped=""
+        >
+          <summary className="cursor-pointer text-muted-foreground">
+            확인하지 못한 대상 {page.skipped.length}건
+          </summary>
+          <ul className="m-0 mt-2 grid list-none gap-1 p-0">
+            {page.skipped.map(
+              (entry: SkippedItem, index: number): JSX.Element => (
+                <li
+                  key={`${index}:${entry.kind}:${entry.reference}`}
+                  className="flex gap-2"
+                >
+                  <strong className="font-medium">
+                    {entry.kind === 'document'
+                      ? documentDisplayName(entry.reference)
+                      : reviewQueueKindLabel(entry.kind)}
+                  </strong>
+                  <span className="text-muted-foreground">
+                    {reviewQueueSkippedReason(entry.code)}
+                  </span>
+                </li>
+              ),
+            )}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+  const toolbar = (
+    <>
+      <TodoTabs tab="todo" count={page ? kindCounts.all : null} />
+      <div className="flex flex-wrap items-center gap-2">
+        <ToggleGroup
+          type="single"
+          variant="outline"
+          size="sm"
+          aria-label="종류로 거르기"
+          value={todo.kind}
+          onValueChange={(value: string): void => {
+            if (value) setTodo({ ...todo, kind: value as TodoKind | 'all' });
+          }}
+        >
+          {todoKinds.map((kind: TodoKind | 'all'): JSX.Element => {
+            const look = kind === 'all' ? null : kindToggleIcons[kind];
+            const KindIcon = look?.icon;
+            return (
+              <ToggleGroupItem key={kind} value={kind} data-todo-kind={kind}>
+                {KindIcon && <KindIcon className={look.tone} />}
+                {kind === 'all' ? '전체' : todoKindLabels[kind]}
+                <span className="tabular-nums text-muted-foreground">
+                  {kindCounts[kind]}
+                </span>
+              </ToggleGroupItem>
+            );
+          })}
+        </ToggleGroup>
+        {todo.document && (
+          <Badge variant="outline" className="h-8 gap-2 pl-3 pr-1 text-sm">
+            문서: {documentDisplayName(todo.document)}
+            <button
+              type="button"
+              data-slot="chip-remove"
+              aria-label="문서 거르기 풀기"
+              className="focus-ring rounded-sm p-0.5 hover:bg-muted"
+              onClick={clearDocument}
+            >
+              <XIcon className="!size-3.5" />
+            </button>
+          </Badge>
+        )}
+        <div className="ml-auto flex items-center gap-2">
+          <InputGroup
+            icon={SearchIcon}
+            type="search"
+            aria-label="할 일 찾기"
+            placeholder="개념 · 문서로 찾기"
+            containerClassName="h-8 w-64"
+            value={todo.query}
+            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
+              setTodo({ ...todo, query: event.target.value })
+            }
+          />
+          <Button
+            variant="outline"
+            size="icon-sm"
+            onClick={reload}
+            disabled={model.busy}
+            aria-label="새로고침"
+            title="새로고침"
+          >
+            <RefreshCwIcon className={cn(model.busy && 'animate-spin')} />
+          </Button>
+        </div>
+      </div>
+    </>
+  );
+  // 목록을 아직 못 받은 동안(불러오는 중 · 실패)은 탭과 상태만 보이고, 새로고침은 머리줄에 둡니다(TD-07 · TD-08).
+  const headerRefresh = (
+    <HeaderActions>
+      <Button
+        variant="outline"
+        size="icon"
+        onClick={reload}
+        disabled={model.busy}
+        aria-label="새로고침"
+        title="새로고침"
+      >
+        <RefreshCwIcon />
+      </Button>
+    </HeaderActions>
+  );
+  // 일부 대상을 확인하지 못한 0건은 "할 일 없음"이 아니므로 목록 칸에서 조회 안내와 함께 보입니다.
+  const empty =
+    page !== null &&
+    kindCounts.all === 0 &&
+    !filtered &&
+    !error &&
+    !hasIncompleteScope &&
+    page.messages.length === 0;
+  return (
+    <div
+      ref={queuePanel}
+      data-review-page=""
+      aria-label="검토할 항목"
+      tabIndex={-1}
+      className="flex h-full min-h-0 flex-col gap-4 outline-none"
+    >
+      {page?.canJudge === false && <PermissionNotice what="관계 판단" />}
+      {!page && error && (
+        <>
+          {headerRefresh}
+          <TodoTabs tab="todo" />
+          <ErrorState
+            title="할 일을 불러오지 못했습니다"
+            description={error}
+            onRetry={reload}
+            retryLabel="다시 불러오기"
+          />
         </>
       )}
-    </div>
-  );
-  const listToolbar = (
-    <div className={styles.listToolbar}>
-      <div className={styles.filterRow}>
-        <select
-          className={styles.filter}
-          aria-label="검토 상태 필터"
-          value={filter}
-          onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-            setAdvance(null);
-            refocusFilter.current = true;
-            setFilter(
-              filters.find(
-                (option: ReviewFilterOption): boolean =>
-                  option.value === event.target.value,
-              )?.value ?? 'all',
-            );
-          }}
-        >
-          {filters.map((option: ReviewFilterOption): JSX.Element => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-        <InputGroup
-          icon={SearchIcon}
-          type="search"
-          aria-label="할 일 찾기"
-          placeholder="제목·문서 찾기"
-          containerClassName={styles.search}
-          value={todo.query}
-          onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-            setTodo({ ...todo, query: event.target.value })
-          }
-        />
-        <Button
-          variant="secondary"
-          size="small"
-          onClick={(): void => {
-            setAdvance(null);
+      {!page && !error && (
+        <>
+          {headerRefresh}
+          <TodoTabs tab="todo" />
+          <LoadingRows rows={6} />
+        </>
+      )}
+      {empty && (
+        <>
+          {headerRefresh}
+          <TodoTabs tab="todo" count={0} />
+          <EmptyState
+            icon={ClipboardCheckIcon}
+            title="처리할 일이 없습니다"
+            description="새 판단 · 확인 항목이 생기면 여기에 올라옵니다."
+          />
+        </>
+      )}
+      {page && !empty && (
+        <ReviewQueueResults
+          key={`${page.scopeKey}:${page.snapshotRevision}:${model.refreshRequired || page.requiresRefresh}`}
+          toolbar={toolbar}
+          notices={queueNotices}
+          onRefresh={reload}
+          page={page}
+          items={items}
+          filtered={filtered}
+          busy={model.busy}
+          refreshRequired={model.refreshRequired || page.requiresRefresh}
+          hasIncompleteScope={hasIncompleteScope}
+          onLoadMore={model.loadMore}
+          fallbackFocus={queuePanel}
+          initialSelectedKey={advance?.key ?? null}
+          renderWorkbench={renderWorkbench}
+          initialFinished={advance?.finished ?? null}
+          onDecided={(
+            nextKey: string | null,
+            finished: FinishedDocument | null,
+          ): void => {
+            setAdvance({ key: nextKey, finished });
             model.reload();
           }}
-          disabled={model.busy}
-          aria-label="새로고침"
-          title="새로고침"
-        >
-          <Icon name="refresh-cw" />
-        </Button>
-      </div>
-      <ToggleGroup
-        type="single"
-        aria-label="종류로 거르기"
-        className={styles.kinds}
-        value={todo.kind}
-        onValueChange={(value: string): void => {
-          if (value) setTodo({ ...todo, kind: value as TodoKind | 'all' });
-        }}
-      >
-        {todoKinds.map((kind: TodoKind | 'all'): JSX.Element => (
-          <ToggleGroupItem key={kind} value={kind} data-todo-kind={kind}>
-            {kind === 'all' ? '전체' : todoKindLabels[kind]}
-            <span className={styles.kindCount}>{summary.kindCounts[kind]}</span>
-          </ToggleGroupItem>
-        ))}
-      </ToggleGroup>
-      {summary.documents.length > 1 && (
-        <div className={styles.documentChips} aria-label="문서로 거르기">
-          {summary.documents.map((entry: TodoDocument): JSX.Element => (
-            <button
-              key={entry.path}
-              type="button"
-              className={styles.chip}
-              aria-pressed={todo.document === entry.path}
-              onClick={(): void =>
-                setTodo({
-                  ...todo,
-                  document: todo.document === entry.path ? null : entry.path,
-                })
-              }
-            >
-              <FileTextIcon aria-hidden="true" />
-              {entry.name}
-              <span>{entry.count}</span>
-            </button>
-          ))}
-        </div>
+        />
       )}
-      <details className={styles.coverage} data-review-coverage="">
-        <summary
-          data-partial={page ? page.items.length < page.totalItems : false}
-        >
-          <span>검토 항목</span>
-          <span className={styles.coverageCount}>
-            {page
-              ? `${page.items.length.toLocaleString('ko-KR')} / ${page.totalItems.toLocaleString('ko-KR')}건`
-              : '조회 범위'}
-          </span>
-          <Icon name="chevron-down" size={14} />
-        </summary>
-        <div className={styles.coverageBody}>
-          <p>
-            현재 작업 공간 · {selected.label}
-            {page && (
-              <>
-                {' · '}조회한 대상 {page.totalItems.toLocaleString('ko-KR')}
-                건 중 {page.items.length.toLocaleString('ko-KR')}건 불러옴
-              </>
-            )}
-          </p>
-          <p>
-            정해진 한도 안에서 조회한 목록이며 문서마다 확인 시점이 다를 수
-            있습니다.
-          </p>
-        </div>
-      </details>
-    </div>
-  );
-  return (
-    <div className={styles.root} data-review-page="">
-      <div
-        ref={queuePanel}
-        className={styles.queuePanel}
-        aria-label="검토할 항목"
-        tabIndex={-1}
-      >
-        {model.error && !page && (
-          <section
-            className={`${styles.panel} ${styles.initialPanel}`}
-            aria-label="검토 목록"
-          >
-            {listToolbar}
-            {queueNotices}
-            <EmptyState
-              className={styles.initialState}
-              title="검토함을 불러오지 못했습니다"
-              description={model.error}
-              action={
-                <Button
-                  variant="secondary"
-                  size="small"
-                  onClick={(): void => {
-                    setAdvance(null);
-                    model.reload();
-                  }}
-                  disabled={model.busy}
-                >
-                  다시 불러오기
-                </Button>
-              }
-            />
-          </section>
-        )}
-        {model.busy && !page && !model.error && (
-          <div className={`${styles.workspace} ${styles.queueLoading}`}>
-            <section
-              className={`${styles.panel} ${styles.listPane}`}
-              aria-label="검토 목록"
-            >
-              {listToolbar}
-              {queueNotices}
-              <SkeletonList
-                label="검토 항목을 불러오는 중"
-                className={styles.queueSkeleton}
-              >
-                <div className={styles.groupTitle} aria-hidden="true">
-                  <SkeletonBar shape="icon" />
-                  <SkeletonBar shape="badge" />
-                </div>
-                {[0, 1, 2, 3, 4, 5].map((index: number): JSX.Element => (
-                  <div className={styles.row} key={index} aria-hidden="true">
-                    <SkeletonBar shape="icon" className={styles.skeletonDot} />
-                    <span className={styles.rowTitle}>
-                      <SkeletonBar shape="title" />
-                    </span>
-                    <SkeletonBar shape="badge" />
-                  </div>
-                ))}
-              </SkeletonList>
-            </section>
-            <section
-              className={`${styles.panel} ${styles.detailPane} ${styles.loadingDetail}`}
-              aria-hidden="true"
-            >
-              <div className={styles.empty}>
-                <SkeletonBar shape="icon" />
-                <SkeletonBar shape="line" />
-                <SkeletonBar shape="badge" />
-              </div>
-            </section>
-          </div>
-        )}
-        {page && (
-          <>
-            <ReviewQueueResults
-              key={`${filter}:${page.scopeKey}:${page.snapshotRevision}:${model.refreshRequired || page.requiresRefresh}`}
-              toolbar={listToolbar}
-              notices={queueNotices}
-              onRefresh={(): void => {
-                setAdvance(null);
-                model.reload();
-              }}
-              page={page}
-              items={summary.visible}
-              counts={summary.counts}
-              filtered={filtered}
-              busy={model.busy}
-              refreshRequired={model.refreshRequired || page.requiresRefresh}
-              hasIncompleteScope={hasIncompleteScope}
-              onLoadMore={model.loadMore}
-              fallbackFocus={queuePanel}
-              initialSelectedKey={
-                advance?.filter === filter ? advance.key : null
-              }
-              renderWorkbench={renderWorkbench}
-              initialFinished={
-                advance?.filter === filter ? advance.finished : null
-              }
-              onDecided={(
-                nextKey: string | null,
-                finished: FinishedDocument | null,
-              ): void => {
-                setAdvance({ filter, key: nextKey, finished });
-                model.reload();
-              }}
-            />
-          </>
-        )}
-      </div>
     </div>
   );
 }

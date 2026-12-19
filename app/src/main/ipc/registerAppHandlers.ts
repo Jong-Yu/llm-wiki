@@ -1,7 +1,10 @@
 import { app, ipcMain } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import { IPC_CHANNELS } from '@contracts/app.contract';
-import type { GetAppInfoResult } from '@contracts/app.contract';
+import type {
+  GetAppInfoResult,
+  RelaunchAppResult,
+} from '@contracts/app.contract';
 import { isAppSender } from './isAppSender';
 
 /** 호출 창·최상위 프레임·정확한 문서와 무인자 요청을 모두 확인합니다. */
@@ -36,6 +39,22 @@ export function registerAppHandlers(
           platform: process.platform,
         },
       };
+    },
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.appRelaunch,
+    (event: IpcMainInvokeEvent, ...args: unknown[]): RelaunchAppResult => {
+      if (!isAppSender(event, getWindow, rendererLocation) || args.length !== 0)
+        return {
+          ok: false,
+          error: { code: 'forbidden', detail: '허용되지 않은 앱 요청입니다.' },
+        };
+      // 응답을 보낸 뒤 닫히도록 다음 차례에 다시 엽니다. 닫기 전 정리는 평소 종료와 같습니다.
+      setTimeout((): void => {
+        app.relaunch();
+        app.quit();
+      }, 0);
+      return { ok: true };
     },
   );
 }

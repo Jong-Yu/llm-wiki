@@ -6,6 +6,7 @@ import {
   composer,
   conversation,
   newConversation,
+  openHistory,
   resize,
 } from './chat';
 import type { Page } from '@playwright/test';
@@ -111,6 +112,7 @@ test.describe('선택한 외부 웹 근거', () => {
     await ask(page, '위키에 없는 주제의 외부 의견도 확인해 줘 #근거');
     const answer = await answered(page);
     await expect(answer).toContainText('외부 웹 자료 1개 확인');
+    await answer.locator('[data-chat-sources]').click();
     await expect(
       answer.getByRole('button', { name: /근거 1 확인 · 웹/ }),
     ).toBeVisible();
@@ -165,6 +167,86 @@ test.describe('선택한 외부 웹 근거', () => {
     ]);
   });
 
+  test('근거가 부족한 답 아래에서 한 번만 웹을 켜고 다시 묻는다', async ({
+    launch,
+    app,
+    openChat,
+    seedWiki,
+    shot,
+  }) => {
+    const page = await launch();
+    await openChat(page);
+    await seedWiki();
+    const content = '외부 자료의 경고 해제 조건 발췌입니다.';
+    await app().evaluate(
+      ({ ipcMain }, { text, hash }) => {
+        ipcMain.removeHandler('question-runs:web-search');
+        ipcMain.handle('question-runs:web-search', (_event, request) => {
+          process.env.WIKI_TEST_WEB_QUESTIONS = JSON.stringify([
+            ...JSON.parse(process.env.WIKI_TEST_WEB_QUESTIONS ?? '[]'),
+            request.question,
+          ]);
+          return {
+            web: {
+              query: '경고 해제 조건',
+              status: 'complete',
+              sources: [
+                {
+                  url: 'https://www.python.org/about/',
+                  title: '공개 자료',
+                  content: text,
+                  content_sha256: hash,
+                  retrieved_at: new Date().toISOString(),
+                },
+              ],
+              warnings: [],
+            },
+          };
+        });
+      },
+      {
+        text: content,
+        hash: createHash('sha256').update(content).digest('hex'),
+      },
+    );
+    // 기본 가짜 답은 끝 문단이 ‘문서에서 확인되지 않았습니다’라 근거 부족으로 봅니다(D-186).
+    await ask(page, '센서 경고와 해제 조건을 알려 줘');
+    const first = await answered(page);
+    const card = first.getByRole('group', { name: '웹 검색 허락' });
+    await expect(card).toBeVisible();
+    await shot(page, '웹-허락-카드');
+    await card.getByRole('button', { name: '거부' }).click();
+    await expect(card).toContainText('거부함');
+    await expect(
+      page.getByRole('button', { name: '웹 검색', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'false');
+    await ask(page, '센서 경고와 해제 조건을 다시 알려 줘');
+    const second = await answered(page);
+    await second
+      .getByRole('group', { name: '웹 검색 허락' })
+      .getByRole('button', { name: '이번만 허락' })
+      .click();
+    await expect
+      .poll(async (): Promise<string[]> =>
+        app().evaluate(() =>
+          JSON.parse(process.env.WIKI_TEST_WEB_QUESTIONS ?? '[]'),
+        ),
+      )
+      .toEqual(['센서 경고와 해제 조건을 다시 알려 줘']);
+    const third = conversation(page)
+      .getByRole('article')
+      .filter({ hasText: '답변' })
+      .nth(2);
+    await expect(third).toContainText('외부 웹', { timeout: 30000 });
+    await expect(
+      third.getByRole('group', { name: '웹 검색 허락' }),
+    ).toHaveCount(0);
+    // 웹 검색 단추는 그대로 꺼져 있습니다.
+    await expect(
+      page.getByRole('button', { name: '웹 검색', exact: true }),
+    ).toHaveAttribute('aria-pressed', 'false');
+  });
+
   test('웹 조회 실패를 보관하고 내부 근거로 답변을 계속한다', async ({
     launch,
     app,
@@ -191,13 +273,18 @@ test.describe('선택한 외부 웹 근거', () => {
     const answer = await answered(page);
     await expect(answer).toContainText('외부 웹 검색 · 조회하지 못함');
     // 한 문서의 여러 구절을 인용해도 내부 문서 세 개의 출처는 모두 유지해야 합니다.
+    await answer.locator('[data-chat-sources]').click();
     await expect
       .poll(async (): Promise<string[]> =>
         [
           ...new Set(
-            await answer
-              .getByRole('button', { name: /근거 \d 확인/ })
-              .allTextContents(),
+            (
+              await answer
+                .getByRole('button', { name: /근거 \d 확인/ })
+                .allTextContents()
+            ).map((text: string): string =>
+              text.replace(/\s*(?:· )?근거 \d+$/, ''),
+            ),
           ),
         ].sort(),
       )
@@ -225,6 +312,7 @@ test.describe('선택한 외부 웹 근거', () => {
     await newConversation(page);
     const draft = '다음 검토에서 확인할 사항을 정리해 줘';
     await composer(page).fill(draft);
+    await openHistory(page);
     const history = page.getByRole('complementary', { name: '대화 목록' });
     await expect(history.getByText('저장된 대화', { exact: true })).toHaveCount(
       0,

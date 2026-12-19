@@ -291,7 +291,7 @@ async function verify(): Promise<void> {
   pass(
     'document ontology deep link reads only the requested document without a modal',
   );
-  await click('화면에 맞춤');
+  // 문서 지도는 시안(OD-01)처럼 ‘− N% +’만 있고 처음부터 문서 개념이 펼쳐져 있어 맞춤을 누르지 않습니다.
   if (process.env.WIKI_A11Y === '1') {
     const selectedDepth =
       '[data-workspace-route][data-active=true] [aria-label="보이는 범위"] button[aria-pressed=true]';
@@ -312,11 +312,21 @@ async function verify(): Promise<void> {
   await js(
     'document.querySelector(\'button[title="누르면 개념 정보를 열고 닫습니다"]\').click()',
   );
+  // 개념 상세는 관계 탭으로 열립니다(시안 OE-04 개요 · 속성 · 관계 · 근거). 근거 탭의 원문 근거를 확인한 뒤 관계 탭으로 돌아갑니다.
   await until(
-    'document.querySelectorAll(\'[aria-label="연결된 관계"] button\').length > 0',
+    "[...document.querySelectorAll('[role=tab]')].some((tab) => tab.textContent === '근거')",
+  );
+  await js(
+    "[...document.querySelectorAll('[role=tab]')].find((tab) => tab.textContent === '근거').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))",
   );
   await until(
-    "document.querySelector('[aria-label=\"연결된 관계\"]').parentElement.textContent.includes('예약 서비스는 일정 조회 서비스를 사용한다.')",
+    "[...document.querySelectorAll('[role=tabpanel]')].some((panel) => panel.textContent.includes('예약 서비스는 일정 조회 서비스를 사용한다.'))",
+  );
+  await js(
+    "[...document.querySelectorAll('[role=tab]')].find((tab) => tab.textContent.startsWith('관계 ')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))",
+  );
+  await until(
+    'document.querySelectorAll(\'[aria-label="연결된 관계"] button\').length > 0',
   );
   assert.equal(
     await js(
@@ -339,7 +349,8 @@ async function verify(): Promise<void> {
     zoom: true,
   });
   await capture('ontology-correction-light');
-  await field('textarea[name=reason]', '원문을 확인하며 작성 중인 정정 초안');
+  // 수정 이유 칸은 없앴으므로(12-17 사용자 결정, ‘근거 정정’ 자동) 접힌 관계 이름 칸으로 초안 보관을 확인합니다.
+  await field('input[name=label]', '정정 초안 관계');
   window.setContentSize(480, 740);
   await assertComparisonLayout(true);
   await auditAccessibility(window, 'redesign-ontology-correction-narrow', {
@@ -349,12 +360,14 @@ async function verify(): Promise<void> {
   window.setContentSize(320, 740);
   await assertComparisonLayout(true);
   await capture('ontology-correction-320');
-  await click('초안 보관하고 돌아가기');
+  // 좁은 창에서는 머리줄 단추가 ‘화면 메뉴’로 접히므로 넓혀서 닫습니다.
+  window.setContentSize(1280, 900);
+  await click('초안 보관하고 닫기');
   await click('원문 근거 정정');
   await until(
-    "document.querySelector('[data-workspace-page]:not([hidden]) textarea[name=reason]')?.value==='원문을 확인하며 작성 중인 정정 초안'",
+    "document.querySelector('[data-workspace-page]:not([hidden]) input[name=label]')?.value==='정정 초안 관계'",
   );
-  await click('수정안 버리기');
+  await click('초안 보관하고 닫기');
   window.setContentSize(1280, 900);
   await ready();
   pass(
@@ -423,7 +436,7 @@ async function verify(): Promise<void> {
     "[...document.querySelectorAll('[data-pane=details] textarea[name=reason]')].find(e=>!e.closest('[hidden]'))?.value === '문서별 보관 초안 A'",
   );
   assert.equal(await js("document.querySelectorAll('dialog[open]').length"), 0);
-  await click('취소');
+  await click('새 관계 닫기');
   pass(
     'new relation drafts stay with their document and browser back restores the chooser',
   );
@@ -456,7 +469,7 @@ async function verify(): Promise<void> {
   await capture('ontology-source-review-narrow');
   window.setContentSize(1280, 900);
   await assertComparisonLayout(false);
-  await field('select[name=action]', 'edit');
+  await chooseAction('edit');
   await until(
     "!!document.querySelector('[data-workspace-page]:not([hidden]) form select[name^=leaves]')",
   );
@@ -464,10 +477,8 @@ async function verify(): Promise<void> {
     `(() => { const form=document.querySelector('[data-workspace-page]:not([hidden]) form'); for(const [label,value] of [['주체','gamma'],['대상','alpha']]) { const f=[...form.querySelectorAll('label')].find(x=>x.textContent.trim().startsWith(label)).querySelector('select'); f.value=value; f.dispatchEvent(new Event('change',{bubbles:true})); } })()`,
   );
   await field('textarea[name=reason]', '격리 원문 정정');
-  await click('검토 결과 기록');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await click('판단 저장');
+  await until('/[?&]saved=/.test(location.href)');
   assert.equal(
     await js(
       `(async () => { const c=await window.wiki.connection.getState(); const k=await window.wiki.knowledge.read({connectionId:c.data.connectionId,document:'review.md'}); return k.data.effectiveGraph.relations[0].subject; })()`,
@@ -488,9 +499,7 @@ async function verify(): Promise<void> {
     `(() => { const section=document.querySelector('[data-workspace-page]:not([hidden]) section[aria-label="전문가 업무 판단"]'); const f=section.querySelector('textarea[name=reason]'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(f,'격리 업무 판단'); f.dispatchEvent(new Event('input',{bubbles:true})); })()`,
   );
   await click('업무 판단 기록');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await until('/[?&]saved=/.test(location.href)');
   pass('real expert policy records separately from source review');
   await ready();
   await openReviews();
@@ -512,9 +521,7 @@ async function verify(): Promise<void> {
     '격리 정책 되돌림',
   );
   await click('선택 판단 되돌림 기록');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await until('/[?&]saved=/.test(location.href)');
   pass(
     'real history and policy inverse event preserve prior source correction',
   );
@@ -527,23 +534,18 @@ async function verify(): Promise<void> {
   // 패널이 열린 동안 개념 목록의 개념을 누르면 비어 있는 주체, 대상 순서로 채워집니다.
   await pickFromIndex('일정 조회 서비스');
   await until(
-    "[...document.querySelectorAll('[data-pane=details] input[role=combobox]')].filter(e=>!e.closest('[hidden]')).map(e=>e.value).join('|')==='일정 조회 서비스|'",
+    "[...document.querySelectorAll('[data-pane=details] input[role=combobox]')].filter(e=>!e.closest('[hidden]')).map(e=>e.value).join('|')==='' && [...document.querySelectorAll('[data-pane=details] span')].some(e=>!e.closest('[hidden]') && e.textContent==='일정 조회 서비스')",
   );
   await pickFromIndex('재고 서비스');
   await until(
-    "[...document.querySelectorAll('[data-pane=details] input[role=combobox]')].filter(e=>!e.closest('[hidden]')).map(e=>e.value).join('|')==='일정 조회 서비스|재고 서비스'",
+    "[...document.querySelectorAll('[data-pane=details] input[role=combobox]')].filter(e=>!e.closest('[hidden]')).map(e=>e.value).join('|')==='재고 서비스'",
   );
   await field('select[name=predicate]', 'depends_on');
-  await field('textarea[name=reason]', '빠진 관계를 전문가 의견으로 추가');
+  await writeReason('빠진 관계를 전문가 의견으로 추가');
   loseNext = true;
-  await click('저장');
-  await until(
-    "[...document.querySelectorAll('[data-pane=details] [role=alert]')].find(e=>!e.closest('[hidden]'))?.innerText.includes('저장')",
-  );
-  await click('추가 요청 저장 여부 확인');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await click('관계 저장');
+  // 응답이 끊기면 앱이 같은 요청의 기록을 바로 조회해 저장 여부를 정합니다(시안 OD-04).
+  await until('/[?&]saved=/.test(location.href)');
   const counts = await js(
     `(async()=>{const c=await window.wiki.connection.getState();const k=await window.wiki.knowledge.read({connectionId:c.data.connectionId,document:'review.md'});return {machine:k.data.machineGraph.relations.length,current:k.data.effectiveGraph.relations.length,added:k.data.relationHistory.length,raw:k.data.claims.length};})()`,
   );
@@ -581,9 +583,7 @@ async function verify(): Promise<void> {
     '독립 추가 되돌림',
   );
   await click('선택 판단 되돌림 기록');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await until('/[?&]saved=/.test(location.href)');
   pass('authored relation can be undone through its own audit record');
   await ready();
   await selectTheme('dark');
@@ -603,10 +603,8 @@ async function verify(): Promise<void> {
   });
   await inspectContrast('flow-ontology-policy-dark');
   await capture('relation-policy-dark');
-  await click('저장');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await click('관계 저장');
+  await until('/[?&]saved=/.test(location.href)');
   pass(
     'independent expert relation saves without requiring an existing claim or fabricated evidence',
   );
@@ -619,11 +617,9 @@ async function verify(): Promise<void> {
   );
   assert.equal(await knowledgeCount('candidate.md', 'history'), 0);
   pass('candidate acceptance without evidence fails without adding history');
-  await field('select[name=action]', 'defer');
-  await click('검토 결과 기록');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await chooseAction('defer');
+  await click('판단 저장');
+  await until('/[?&]saved=/.test(location.href)');
   await ready();
   await review('candidate.md', '의존성');
   assert.ok(
@@ -631,7 +627,7 @@ async function verify(): Promise<void> {
       "document.querySelector('[data-workspace-page]:not([hidden])')?.innerText.includes('보류')",
     ),
   );
-  await field('select[name=action]', 'edit');
+  await chooseAction('edit');
   await js(
     `(() => { const label=[...document.querySelectorAll('[data-workspace-page]:not([hidden]) form label')].find(x=>x.textContent.trim()==='원문 인용'); const box=label.parentElement.querySelector('input[type=checkbox]'); if(box?.checked) box.click(); })()`,
   );
@@ -672,9 +668,7 @@ async function verify(): Promise<void> {
     '명시 인용을 확인해 후보 수용',
   );
   await click('근거 확인 후 후보 수용 기록');
-  await until(
-    "document.body.innerText.includes('관계 변경이 저장되었습니다.')",
-  );
+  await until('/[?&]saved=/.test(location.href)');
   pass(
     'deferred candidate remains selectable; explicit evidence accepts it and arrow keys move focus without selection and explicit tab activation preserves draft',
   );
@@ -685,7 +679,7 @@ async function verify(): Promise<void> {
     `(async()=>{const c=(await window.wiki.connection.getState()).data; const k=(await window.wiki.knowledge.read({connectionId:c.connectionId,document:'review.md'})).data; const r=await window.wiki.workspace.execute({connectionId:c.connectionId, expectedScope:{userId:c.userId,tenant:c.selection.tenant,profileId:c.selection.profile,policyRevision:c.policyRevision,accessRevision:c.accessRevision},operation:'review',input:{document:'review.md',action:'defer',claim_id:k.claims[0].claim_id,expected_state_revision:k.stateRevision,reason:'concurrent isolated review',replacement:null}});if(!r.ok)throw new Error('Second reviewer failed');})()`,
   );
   const beforeConflict = writes;
-  await click('검토 결과 기록');
+  await click('판단 저장');
   await until(
     "!!document.querySelector('[data-workspace-page]:not([hidden]) [role=alert]')",
   );
@@ -710,7 +704,7 @@ async function verify(): Promise<void> {
   await field('textarea[name=reason]', '응답 유실 검토');
   const beforeLost = writes;
   loseNext = true;
-  await click('검토 결과 기록');
+  await click('판단 저장');
   await until(
     "document.querySelector('[data-workspace-page]:not([hidden]) [role=alert]')?.innerText.includes('저장 여부')",
   );
@@ -896,7 +890,7 @@ async function openReviews(): Promise<void> {
 }
 /** 이름 검색 combobox에서 개념 이름을 입력하고 목록의 정확한 항목을 고릅니다. */
 async function pickConcept(label: string, name: string): Promise<void> {
-  const input = `[...${inForm('label')}].find(x=>x.textContent.trim()===${JSON.stringify(label)}).parentElement.querySelector('input[role=combobox]')`;
+  const input = `[...${inForm('label')}].find(x=>x.textContent.trim()===${JSON.stringify(label)})?.parentElement?.querySelector('input[role=combobox]')`;
   await js(`(() => { const i=${input}; i.focus(); })()`);
   await js(
     `(() => { const i=${input}; Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(i,${JSON.stringify(name)}); i.dispatchEvent(new Event('input',{bubbles:true})); })()`,
@@ -907,15 +901,24 @@ async function pickConcept(label: string, name: string): Promise<void> {
   await js(
     `[...${inForm('[role=listbox] [role=option]')}].find(o=>o.querySelector('span')?.textContent===${JSON.stringify(name)}).dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))`,
   );
-  await until(`${input}.value===${JSON.stringify(name)}`);
+  // 주체는 고르면 ‘개념 · 지도에서 고른 개념 · 바꾸기’ 한 줄로 바뀝니다(시안 OD-02).
+  await until(
+    `(${input})?.value===${JSON.stringify(name)} || (!(${input}) && [...document.querySelectorAll('[data-pane=details] span')].some(e=>!e.closest('[hidden]') && e.textContent===${JSON.stringify(name)}))`,
+  );
 }
-/** 개념 목록이 접혀 있으면 열고, 이름이 같은 개념 버튼을 누릅니다. */
+/** 지도 카드(없으면 개념 목록)에서 이름이 같은 개념을 누릅니다. 도구 막대의 개념 목록 단추는 없앴습니다(12-17 사용자 결정). */
 async function pickFromIndex(name: string): Promise<void> {
-  const selector = `[data-workspace-route][data-active=true] [data-pane=index] button[title=${JSON.stringify(`${name} · review.md`)}]`;
-  const visible = `(() => { const b = document.querySelector('${selector}'); return !!b && b.getBoundingClientRect().width > 0; })()`;
-  if (!(await js(visible))) await click('개념 목록 열기');
+  const title = JSON.stringify(`${name} · review.md`);
+  const selector = `[data-workspace-route][data-active=true] :is([data-pane=main], [data-pane=index]) button[title=${title}]`;
+  const visible = `[...document.querySelectorAll('${selector}')].some(b => b.getBoundingClientRect().width > 0)`;
+  // 지도에 안 보이면 개념 목록이 늘 펼쳐지는 넓은 창(본문 1200px 이상)에서 고릅니다.
+  const widen = !(await js(visible));
+  if (widen) window.setContentSize(1700, 900);
   await until(visible);
-  await js(`document.querySelector('${selector}').click()`);
+  await js(
+    `[...document.querySelectorAll('${selector}')].find(b => b.getBoundingClientRect().width > 0).click()`,
+  );
+  if (widen) window.setContentSize(1280, 900);
 }
 /** 새 관계 폼은 주체·관계·대상·이유만 받으므로 같은 순서로 채웁니다. */
 async function fillRelation(
@@ -927,13 +930,24 @@ async function fillRelation(
   await pickConcept('주체', subject);
   await field('select[name=predicate]', predicate);
   await pickConcept('대상', object);
+  await writeReason(reason);
+}
+/** 두 개념이 나온 원문 문장이 있으면 고르기 목록이 먼저 보이므로 ‘직접 쓰기’로 근거 칸을 엽니다. */
+async function writeReason(reason: string): Promise<void> {
+  await js(
+    "[...document.querySelectorAll('[data-pane=details] button')].find(e=>!e.closest('[hidden]') && e.textContent.trim()==='직접 쓰기')?.click()",
+  );
+  await until(
+    "!![...document.querySelectorAll('[data-pane=details] textarea[name=reason]')].find(e=>!e.closest('[hidden]'))",
+  );
   await field('textarea[name=reason]', reason);
 }
 
 /** 다음 사용자가 열기 전에 저장 후 문서 재조회가 끝났는지 확인합니다. */
 async function ready(): Promise<void> {
+  // 관계를 아직 추출하지 않은 문서의 지도는 시안(OD-09)처럼 머리줄 단추 없이 ‘관계 추출’ 안내만 둡니다.
   await until(
-    "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='새 관계' && !b.disabled)",
+    "[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='새 관계' && !b.disabled) || [...document.querySelectorAll('[data-workspace-route][data-active=true] a')].some(a=>a.textContent.trim()==='관계 추출')",
   );
 }
 /** 거절·보류·과거 주장도 문서별 목록에서 선택합니다. */
@@ -986,6 +1000,12 @@ async function openRelationDocument(name: string): Promise<void> {
 /** 열린 작업 페이지 또는 새 관계 패널(오른쪽 상세 패널) 안의 요소를 찾는 브라우저 쪽 식을 만듭니다. */
 function inForm(selector: string): string {
   return `[...document.querySelectorAll('[data-workspace-page]:not([hidden]) ${selector}, [data-pane=details] ${selector}')].filter(e=>!e.closest('[hidden]'))`;
+}
+/** 판단 네 단추(승인 · 수정 · 보류 · 반려) 중 하나를 값으로 골라 누릅니다. */
+async function chooseAction(action: string): Promise<void> {
+  await js(
+    `[...document.querySelectorAll('[data-workspace-page]:not([hidden]) [data-action]')].find(b=>!b.closest('[hidden]') && b.dataset.action===${JSON.stringify(action)}).click()`,
+  );
 }
 async function field(selector: string, value: string): Promise<void> {
   await js(

@@ -1,4 +1,4 @@
-import { ATTACHMENT_COUNT_LIMIT } from './attachments';
+import { ATTACHMENT_COUNT_LIMIT, ATTACHMENT_ITEM_LIMIT } from './attachments';
 import { z } from 'zod';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
@@ -22,6 +22,13 @@ export const chatTurnSchema = z.object({
   status: z.enum(['complete', 'failed']).optional(),
   citations: z.array(knowledgeValueSchema).optional(),
   citation_uses: z.array(citationUseSchema).max(1024).optional(),
+  /** AI가 스스로 밝힌 근거 충분 정도(D-180). 의미 검증이 아니며 없으면 표시하지 않습니다. */
+  support: z
+    .object({
+      level: z.enum(['full', 'partial', 'none']),
+      gaps: z.array(z.string().min(1).max(300)).max(5),
+    })
+    .optional(),
   basis: knowledgeValueSchema.optional(),
   reply_to: id.nullable().optional(),
   clarification: questionClarificationSchema.optional(),
@@ -53,7 +60,7 @@ const attachmentSchema = z.object({
   id: z.string().min(1).max(64),
   kind: z.enum(['text', 'file']),
   name: z.string().min(1).max(200),
-  text: z.string().max(12000),
+  text: z.string().max(ATTACHMENT_ITEM_LIMIT),
   truncated: z.boolean(),
 });
 const chatThreadBase = z.object({

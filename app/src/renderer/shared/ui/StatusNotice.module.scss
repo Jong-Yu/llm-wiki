@@ -12,8 +12,9 @@
   overflow-wrap: anywhere;
 }
 .info {
-  --notice-accent: var(--wiki-color-text-secondary);
-  --notice-background: transparent;
+  // 시안 Alert info: 파란 강조선과 옅은 파란 바탕(진회색 선을 쓰지 않음).
+  --notice-accent: var(--wiki-color-ui-info);
+  --notice-background: var(--wiki-color-ui-info-soft);
 }
 .success {
   --notice-accent: var(--wiki-color-status-success);

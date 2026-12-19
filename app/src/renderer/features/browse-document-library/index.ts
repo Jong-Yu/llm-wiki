@@ -1,5 +1,6 @@
 export { DocumentLibrary } from './ui/DocumentLibrary';
 export { SourceDetail } from './ui/SourceDetail';
+export { SourceFileName } from './ui/SourceFileName';
 export type {
   LibrarySourceItem,
   LibraryScope,

@@ -10,7 +10,7 @@ export type InputGroupProps = ComponentProps<'input'> & {
   containerClassName?: string;
 };
 
-/** 입력 묶음 — 앞 아이콘·입력·뒤 단추를 한 테두리 안에 둡니다. */
+/** 입력 묶음 — 앞 아이콘·입력·뒤 단추를 한 테두리 안에 둡니다. 테두리 · 글자 크기는 시안 Input(border-input/60 · text-base)과 같습니다. */
 export function InputGroup({
   icon: LeadingIcon,
   trailing,
@@ -22,7 +22,7 @@ export function InputGroup({
     <div
       data-slot="input-group"
       className={cn(
-        'flex h-9 items-center gap-2 rounded-md border bg-background px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring/40',
+        'flex h-9 items-center gap-2 rounded-md border border-input/60 bg-background px-3 shadow-sm focus-within:ring-2 focus-within:ring-ring/40',
         containerClassName,
       )}
     >
@@ -32,7 +32,7 @@ export function InputGroup({
       <input
         data-slot="input-group-input"
         className={cn(
-          'h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground',
+          'h-full min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted-foreground',
           className,
         )}
         {...props}

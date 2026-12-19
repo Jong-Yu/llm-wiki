@@ -1,0 +1,119 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import {
+  NewsError,
+  dismissNews,
+  markNewsSeen,
+  readNews,
+} from '../api/news.api';
+import type { NewsItem, NewsPage } from '../api/news.api';
+
+/** 파일 이름만 보입니다(폴더는 뺍니다). */
+function fileName(path: string): string {
+  return (path.split('/').at(-1) ?? path).replace(/\.md$/, '');
+}
+
+/** 소식 한 줄의 제목과 설명입니다. */
+export function newsText(item: NewsItem): { title: string; meta: string } {
+  if (item.kind === 'relations_ready')
+    return {
+      title: `관계 ${item.count}개를 할 일에 올림`,
+      meta: `${fileName(item.document)} · 관계 추출 결과`,
+    };
+  const who =
+    item.origin === 'ai'
+      ? `${item.actor_name ?? '누군가'}(AI)`
+      : (item.actor_name ?? '누군가');
+  return {
+    title: item.actor_name
+      ? `${who}님이 새 버전 저장`
+      : '새 버전 저장(저장한 사람 모름)',
+    meta: [
+      fileName(item.document),
+      item.count > 1 ? `7일 동안 ${item.count}번 저장` : '',
+      item.reason ?? '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+  };
+}
+
+export type NewsModel = {
+  /** 소식 조회가 없는 옛 서버면 null로 두고 줄을 섞지 않습니다. */
+  page: NewsPage | null;
+  error: string | null;
+  busy: boolean;
+  reload: () => Promise<void>;
+  markSeen: () => Promise<void>;
+  dismiss: (key: string) => Promise<void>;
+};
+
+/** 소식: 최근 7일 안에 다른 사람이 저장한 문서와 관계 추출 요약. 7일이 지나면 저절로 빠집니다. */
+export function useNews(scope: SourceConversionScope): NewsModel {
+  const active = useWorkspaceActivity();
+  const [page, setPage] = useState<NewsPage | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [unsupported, setUnsupported] = useState(false);
+  const live = useRef(true);
+  const load = useCallback(async (): Promise<void> => {
+    try {
+      const value = await readNews(scope);
+      if (!live.current) return;
+      setPage(value);
+      setError(null);
+    } catch (cause: unknown) {
+      if (!live.current) return;
+      if (cause instanceof NewsError && cause.unsupported) {
+        setUnsupported(true);
+        return;
+      }
+      setError(
+        cause instanceof Error ? cause.message : '소식을 읽지 못했습니다.',
+      );
+    }
+  }, [scope]);
+  useEffect((): (() => void) => {
+    live.current = true;
+    queueMicrotask((): void => {
+      if (live.current) void load();
+    });
+    return (): void => {
+      live.current = false;
+    };
+  }, [load]);
+  useEffect((): (() => void) | undefined => {
+    if (!active) return;
+    const timer = window.setInterval((): void => {
+      void load();
+    }, 60000);
+    return (): void => window.clearInterval(timer);
+  }, [active, load]);
+
+  async function act(run: () => Promise<void>): Promise<void> {
+    setBusy(true);
+    try {
+      await run();
+      await load();
+    } catch (cause: unknown) {
+      if (live.current)
+        setError(
+          cause instanceof Error ? cause.message : '소식을 바꾸지 못했습니다.',
+        );
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
+
+  return {
+    page: unsupported ? null : page,
+    error: unsupported ? null : error,
+    busy,
+    reload: load,
+    markSeen: (): Promise<void> =>
+      act((): Promise<void> => markNewsSeen(scope)),
+    dismiss: (key: string): Promise<void> =>
+      act((): Promise<void> => dismissNews(scope, key)),
+  };
+}

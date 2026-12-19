@@ -26,6 +26,15 @@ import {
   titleFromFilename,
 } from '../model/importTargetName';
 import styles from './ImportDocumentContent.module.scss';
+import { CircleAlertIcon, RefreshCwIcon } from 'lucide-react';
+import {
+  Alert,
+  AlertActions,
+  AlertDescription,
+  AlertTitle,
+  Button as KitButton,
+  PermissionNotice,
+} from '@renderer/shared/ui/kit';
 
 type ImportDocumentFormProps = {
   session: ImportRegistrationSession;
@@ -156,7 +165,7 @@ export function ImportDocumentForm({
   const aiRequired = useAiConnection().status === 'required';
   return (
     <form
-      className={styles.form}
+      className={`${styles.form} mx-auto grid w-full max-w-form gap-4`}
       onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
         void form.handleSubmit(submit, focusMissingFile)(event);
       }}
@@ -177,71 +186,77 @@ export function ImportDocumentForm({
         />
       )}
       {(!scope.canRegister || !scope.canPrepare) && (
-        <div className={styles.notice} role="status">
-          이 작업 공간에서 문서를 등록하려면 원본·위키·관계 작성 권한이
-          필요합니다.
-        </div>
+        <PermissionNotice what="문서 등록" />
       )}
       {state.notice && (
-        <p className={styles.notice} role="status">
+        <p className="m-0 text-sm text-muted-foreground" role="status">
           {state.notice}
         </p>
       )}
       {state.error && (
-        <section
-          className={`${styles.notice} ${styles.errorNotice}`}
-          role="alert"
-        >
-          <h2>
+        <Alert variant="destructive">
+          <CircleAlertIcon />
+          <AlertTitle>
             {state.requestId
               ? '등록 결과 확인이 필요합니다'
               : state.errorStage === 'file'
                 ? '파일을 선택하지 못했습니다'
                 : '원본을 저장하지 못했습니다'}
-          </h2>
-          <p>{state.error}</p>
-          <p>선택한 파일과 입력한 제목·본문은 그대로 유지됩니다.</p>
-          {state.requestId ? (
-            <Button
-              variant="surface"
-              type="button"
-              className={styles.button}
-              disabled={state.busy}
-              onClick={(): void => {
-                void checkRegistration();
-              }}
-            >
-              등록 결과 확인
-            </Button>
-          ) : state.errorStage === 'file' ? (
-            <Button
-              variant="surface"
-              type="button"
-              className={styles.button}
-              disabled={locked}
-              onClick={(): void => {
-                void chooseFile();
-              }}
-            >
-              파일 다시 선택
-            </Button>
-          ) : (
-            <Button
-              variant="surface"
-              type="submit"
-              className={styles.button}
-              disabled={locked}
-            >
-              다시 시도
-            </Button>
-          )}
-          <Link to="/settings">연결하기</Link>
-        </section>
+          </AlertTitle>
+          <AlertDescription role="alert">
+            {state.error} 선택한 파일과 입력한 제목·본문은 그대로 유지됩니다.
+          </AlertDescription>
+          <AlertActions>
+            {state.requestId ? (
+              <KitButton
+                size="sm"
+                variant="outline"
+                disabled={state.busy}
+                onClick={(): void => {
+                  void checkRegistration();
+                }}
+              >
+                <RefreshCwIcon />
+                등록 결과 확인
+              </KitButton>
+            ) : state.errorStage === 'file' ? (
+              <KitButton
+                size="sm"
+                variant="outline"
+                disabled={locked}
+                onClick={(): void => {
+                  void chooseFile();
+                }}
+              >
+                파일 다시 선택
+              </KitButton>
+            ) : (
+              <KitButton
+                size="sm"
+                variant="outline"
+                type="submit"
+                disabled={locked}
+              >
+                <RefreshCwIcon />
+                다시 시도
+              </KitButton>
+            )}
+            <KitButton size="sm" variant="ghost" asChild>
+              <Link to="/settings">연결 확인</Link>
+            </KitButton>
+          </AlertActions>
+        </Alert>
       )}
       <fieldset className={styles.fields} disabled={locked}>
         <legend className={styles.srOnly}>문서 등록 입력</legend>
         <WorkspaceSection
-          title={replacement ? `파일 교체 · ${replacement.title}` : '원본 입력'}
+          title={
+            replacement
+              ? `파일 교체 · ${replacement.title}`
+              : textOnly
+                ? '글 붙여넣기'
+                : '원본 입력'
+          }
         >
           {!replacement && !textOnly && (
             <div className={styles.tabs} role="group" aria-label="등록 방식">
@@ -279,7 +294,7 @@ export function ImportDocumentForm({
               <Button
                 variant="surface"
                 ref={fileButton}
-                className={styles.button}
+
                 type="button"
                 aria-describedby={
                   errors.fileId ? 'import-file-error' : undefined
@@ -332,25 +347,16 @@ export function ImportDocumentForm({
         </p>
       )}
       {conflict && (
-        <section className={`${styles.notice} ${styles.warning}`} role="alert">
-          <h2>이름이 겹칩니다</h2>
-          <p>
+        <Alert variant="warning" role="alert">
+          <CircleAlertIcon />
+          <AlertTitle>이름이 겹칩니다</AlertTitle>
+          <AlertDescription>
             ‘{conflict.existing.replace(/\.md$/, '')}’ 문서가 이미 있습니다.
             기존 문서는 덮어쓰지 않습니다.
-          </p>
-          <div className={styles.actions}>
-            <Button
-              variant="surface"
-              type="button"
-              className={styles.button}
-              onClick={(): void => setConflict(null)}
-            >
-              취소
-            </Button>
-            <Button
-              variant="primary"
-              type="button"
-              className={`${styles.button} ${styles.primary}`}
+          </AlertDescription>
+          <AlertActions>
+            <KitButton
+              size="sm"
               disabled={locked}
               onClick={(): void => {
                 void register({
@@ -360,9 +366,16 @@ export function ImportDocumentForm({
               }}
             >
               번호를 붙여 등록 ({conflict.numbered.replace(/\.md$/, '')})
-            </Button>
-          </div>
-        </section>
+            </KitButton>
+            <KitButton
+              size="sm"
+              variant="ghost"
+              onClick={(): void => setConflict(null)}
+            >
+              취소
+            </KitButton>
+          </AlertActions>
+        </Alert>
       )}
       {state.busy && (
         <p role="status" className={styles.pending}>
@@ -371,8 +384,8 @@ export function ImportDocumentForm({
             : '파일을 확인하고 있습니다…'}
         </p>
       )}
-      <div className={styles.actions}>
-        <span className={styles.caption}>
+      <div className="flex flex-wrap items-center gap-2 border-t pt-4">
+        <span className="mr-auto text-sm text-muted-foreground">
           {replacement
             ? '이전 파일과 처리 기록은 보관됩니다. 새 파일로 등록을 이어갑니다.'
             : '원본은 그대로 보관됩니다.'}
@@ -383,14 +396,12 @@ export function ImportDocumentForm({
           </Link>
         )}
         {textOnly && (
-          <Link className={styles.button} to="/register">
-            파일로 등록
-          </Link>
+          <KitButton variant="ghost" asChild>
+            <Link to="/register">파일로 등록</Link>
+          </KitButton>
         )}
-        <Button
-          variant="primary"
+        <KitButton
           type="submit"
-          className={`${styles.button} ${styles.primary}`}
           disabled={
             locked ||
             checking ||
@@ -403,7 +414,7 @@ export function ImportDocumentForm({
             : replacement
               ? '교체하고 등록 계속'
               : '문서 등록'}
-        </Button>
+        </KitButton>
       </div>
     </form>
   );

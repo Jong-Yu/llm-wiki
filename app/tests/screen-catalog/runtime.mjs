@@ -159,8 +159,10 @@ async function installInterceptor(application) {
             globalThis.__catalogPending.push({ event, resolve });
           });
         const next = () => original(event, ...args);
-        if (rule.mode === 'replace') return rule.fn(args, undefined, next);
-        return rule.fn(args, await next(), next);
+        // 규칙 안에서 응답을 멈출 때도 요청을 붙잡아 둡니다(hold).
+        const hold = () => new Promise((resolve) => globalThis.__catalogPending.push({ event, resolve }));
+        if (rule.mode === 'replace') return rule.fn(args, undefined, next, hold);
+        return rule.fn(args, await next(), next, hold);
       });
     }
     // 파일 선택 창 대신 캡처가 지정한 파일을 돌려줍니다.
@@ -188,7 +190,7 @@ export async function setRules(application, rules = {}) {
         {
           mode: rule.mode,
           // 캡처 스크립트가 직접 쓴 규칙만 실행합니다.
-          fn: rule.fn ? new Function('args', 'value', 'next', rule.fn) : null,
+          fn: rule.fn ? new Function('args', 'value', 'next', 'hold', rule.fn) : null,
         },
       ]),
     );

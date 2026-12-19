@@ -385,6 +385,50 @@ export class ConnectionService {
   }
 
   /** 최근 계정 목록에서 한 계정을 뺍니다. 지금 기억한 계정과 자동 로그인 설정은 그대로 둡니다. */
+  /** 작업 공간 고르기의 ‘문서 N’(시안 LG, D-186). 읽기 권한이 있는 공간만, 실패는 빼고 돌려줍니다. */
+  async workspaceCounts(): Promise<Record<string, number>> {
+    const active = this.#active;
+    const token = this.#token;
+    if (!active || !token) return {};
+    const counts: Record<string, number> = {};
+    await Promise.all(
+      active.workspaces
+        .filter((item: WorkspaceMembership): boolean =>
+          item.permissions.includes('read'),
+        )
+        .slice(0, 20)
+        .map(async (item: WorkspaceMembership): Promise<void> => {
+          const controller = new AbortController();
+          const timer = setTimeout((): void => controller.abort(), 10_000);
+          try {
+            const result = await readApiJson(
+              `${active.serverUrl}tenants/${encodeURIComponent(item.id)}/documents/count`,
+              token,
+              controller,
+            );
+            const data =
+              result.ok &&
+              typeof result.value === 'object' &&
+              result.value !== null &&
+              'data' in result.value
+                ? (result.value as { data: unknown }).data
+                : null;
+            const value =
+              typeof data === 'object' && data !== null && 'documents' in data
+                ? data.documents
+                : null;
+            if (Number.isSafeInteger(value) && (value as number) >= 0)
+              counts[item.id] = value as number;
+          } catch {
+            // 문서 수는 보조 표시라 실패한 공간은 숫자 없이 둡니다.
+          } finally {
+            clearTimeout(timer);
+          }
+        }),
+    );
+    return this.#active === active ? counts : {};
+  }
+
   async forgetRecent(account: RememberedAccount): Promise<ConnectionResult> {
     const same = (item: RememberedAccount): boolean =>
       item.name === account.name && item.serverUrl === account.serverUrl;

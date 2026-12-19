@@ -1,6 +1,12 @@
 import { WorkspaceLogin } from '@renderer/features/configure-workspace-tools';
 import type { JSX } from 'react';
-import { Link, Navigate, Route, Routes, useLocation } from 'react-router';
+import {
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+} from 'react-router';
 import type { Location } from 'react-router';
 import { DocumentLibraryPage } from '@renderer/pages/documents/DocumentLibraryPage';
 import { RegisterDocumentPage } from '@renderer/pages/register/RegisterDocumentPage';
@@ -20,6 +26,7 @@ import { ReviewQueuePage } from '@renderer/pages/review/ReviewQueuePage';
 import { UserGuidePage } from '@renderer/pages/guide/UserGuidePage';
 import { ErrorReportPage } from '@renderer/pages/report/ErrorReportPage';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
+import { Button, EmptyState } from '@renderer/shared/ui/kit';
 import { TemplatesPage } from '@renderer/pages/templates/TemplatesPage';
 import { AdminPage } from '@renderer/pages/admin/AdminPage';
 import { AccessRequestPanel } from '@renderer/features/manage-workspace-admin';
@@ -53,12 +60,22 @@ function DocumentConnectionsRedirect(): JSX.Element {
   );
 }
 
-/** 없는 주소를 임의 문서로 대체하지 않고 현재 위치에서 복구 경로를 제공합니다. */
+/** 없는 주소를 임의 문서로 대체하지 않고 현재 위치에서 복구 경로를 제공합니다(시안 NF-03). */
 function MissingPage(): JSX.Element {
+  const navigate = useNavigate();
   return (
-    <WorkspacePage title="이 화면을 찾을 수 없습니다" standalone>
-      <p>주소가 올바른지 확인하거나 목록에서 대상을 다시 선택해 주세요.</p>
-      <Link to="/documents">문서 목록으로</Link>
+    <WorkspacePage title="찾을 수 없음">
+      <EmptyState
+        title="없는 주소입니다"
+        description="주소가 바뀌었거나 잘못 입력됐습니다."
+      >
+        <Button
+          variant="outline"
+          onClick={(): void => void navigate('/documents')}
+        >
+          문서 목록
+        </Button>
+      </EmptyState>
     </WorkspacePage>
   );
 }

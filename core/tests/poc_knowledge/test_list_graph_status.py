@@ -21,6 +21,16 @@ class ListGraphStatusTests(KnowledgeFixture, unittest.TestCase):
         self.wiki.save("a.md", snapshot.content.replace(BODY.strip(), "A uses C."), expected_revision=snapshot.revision)
         self.assertEqual(self.statuses(include_status=True)["a.md"], "stale")
 
+    def test_version_count_is_opt_in_and_counts_kept_versions(self):
+        self.document("a.md")
+        page = list_catalogue(self.wiki, tenant="team", scope_key="scope")
+        self.assertNotIn("version_count", page["items"][0])
+        first = list_catalogue(self.wiki, tenant="team", scope_key="scope", include_status=True)["items"][0]
+        snapshot = self.wiki.read("a.md")
+        self.wiki.save("a.md", snapshot.content.replace(BODY.strip(), "A uses C."), expected_revision=snapshot.revision)
+        second = list_catalogue(self.wiki, tenant="team", scope_key="scope", include_status=True)["items"][0]
+        self.assertEqual(second["version_count"], first["version_count"] + 1)
+
     def test_unreadable_graph_is_unknown_not_missing(self):
         self.document("a.md")
         self.generate("a.md")

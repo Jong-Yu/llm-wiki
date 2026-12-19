@@ -2,7 +2,11 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import { useAiConnection } from '@renderer/platform/aiConnection';
-import type { RuntimeSnapshot } from '@contracts/runtime.contract';
+import type {
+  AiEffort,
+  AiProvider,
+  RuntimeSnapshot,
+} from '@contracts/runtime.contract';
 import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { isDocumentPath } from '@contracts/documents.contract';
 import { createChatRecovery } from '../api/chatRecovery';
@@ -24,7 +28,8 @@ import {
   ChatRequestError,
   chatRunsApi,
   readChatRuntime,
-  selectChatModel,
+  selectChatEffort,
+  selectChatProvider,
   requestChat,
   runChat,
 } from '../api/knowledgeChat.api';
@@ -79,8 +84,10 @@ export type KnowledgeChatModel = {
   runtime: RuntimeSnapshot | null;
   /** 이 PC에서 이어 갈 AI 세션이 있는지입니다. 확인 전·불가·실패는 null입니다. */
   resumable: boolean | null;
-  /** 입력창에서 고른 모델을 바로 저장해 다음 질문부터 씁니다. */
-  selectModel: (value: string) => Promise<void>;
+  /** 시안 CH-09: 입력창에서 답할 AI를 바꿉니다. */
+  selectProvider: (value: AiProvider) => Promise<void>;
+  /** 시안 CH-09: 입력창에서 생각 깊이를 바꿉니다. */
+  selectEffort: (value: AiEffort) => Promise<void>;
   pending: ChatPending | null;
   setDraft: (value: string) => void;
   /** 붙여넣은 글이나 파일에서 읽은 글을 첨부 칩으로 더합니다. 한도를 넘으면 앞부분만 담고 알립니다. */
@@ -96,6 +103,8 @@ export type KnowledgeChatModel = {
   setWebEnabled: (value: boolean) => void;
   setWebQuery: (value: string) => void;
   send: () => Promise<void>;
+  /** 근거가 부족했던 질문을 사용자가 허락한 경우에만 웹을 켜고 한 번 다시 묻습니다(D-186). */
+  askWithWebOnce: (question: string) => Promise<void>;
   retry: () => Promise<void>;
   refresh: () => Promise<void>;
   confirm: () => Promise<void>;
@@ -439,8 +448,10 @@ export function useKnowledgeChat(
   }
 
   /** 검색과 고정 근거 준비가 성공한 질문만 저장 후 명시 실행합니다. */
-  async function send(): Promise<void> {
+  async function send(once?: { question: string }): Promise<void> {
     await perform(async (): Promise<void> => {
+      // ‘이번만 허락’: 첨부·템플릿 없이 원래 질문 문장만, 이 한 번만 웹을 켭니다. 토글 값은 바꾸지 않습니다.
+      const webEnabled = once ? true : thread.webEnabled;
       if (
         stateRef.current.pending ||
         thread.startUnconfirmed ||
@@ -451,17 +462,17 @@ export function useKnowledgeChat(
       if (!access.permissions.includes('conversation_write'))
         throw new Error('현재 작업 공간에 대화 작성 권한이 없습니다.');
       const question = chatQuestionSchema.parse({
-        question: thread.draft,
+        question: once ? once.question : thread.draft,
       }).question;
       const clarification = chatAwaitingClarification(conversationRef.current);
-      if (clarification) {
+      if (clarification && !once) {
         await replyToClarification(clarification);
         return;
       }
-      const attachments = thread.attachments;
+      const attachments = once ? [] : thread.attachments;
       // 저장·전송하는 질문은 붙여넣은 자료를 구분 표지와 함께 포함하고, 제목과 검색에는 질문 문장을 씁니다.
-      const template = templateById(thread.template);
-      const registeredId = registeredTemplateId(thread.template);
+      const template = once ? null : templateById(thread.template);
+      const registeredId = once ? null : registeredTemplateId(thread.template);
       const selected = registeredId
         ? await templatesGateway.read({ ...session, templateId: registeredId })
         : null;
@@ -472,7 +483,7 @@ export function useKnowledgeChat(
         attachments,
         template,
         false,
-        thread.webEnabled,
+        webEnabled,
         snapshot,
       );
       if (content.length > 65536)
@@ -485,13 +496,24 @@ export function useKnowledgeChat(
       setSubmitted({ id: questionTurnId, content, threadId: thread.id });
       setFoundCount(null);
       setPhase('관련 문서와 연결된 근거를 찾고 있어요');
-      if (thread.webEnabled) setPhase('외부 웹 자료와 출처를 확인하고 있어요');
+      if (webEnabled) setPhase('외부 웹 자료와 출처를 확인하고 있어요');
       // 토글이 켜진 질문 문장만 조사하며 첨부·위키·이전 대화는 외부 입력에 포함하지 않습니다.
-      const web = thread.webEnabled
+      const web = webEnabled
         ? (await chatRunsApi.webSearch({ ...session, question })).web
         : null;
+      setPhase('질문을 문서에 쓰인 말로 바꾸고 있어요');
+      // 일상어 질문도 정답 문서를 찾도록 질문 문장만 AI에 보내 검색어로 풀어 옵니다(D-182).
+      // 실패·시간 초과는 빈 목록이며, 그때는 원래 질문으로 서버 색인이 문서를 고릅니다.
+      const terms =
+        question.trim().length <= 2000
+          ? (
+              await chatRunsApi
+                .searchTerms({ ...session, question })
+                .catch((): { terms: string[] } => ({ terms: [] }))
+            ).terms
+          : [];
+      const searchTerms = terms.join(' ').slice(0, 2000).trim();
       setPhase('관련 문서와 연결된 근거를 찾고 있어요');
-      // 별도 AI 검색어 확장 없이 서버의 질문 색인이 관련 문서와 예외를 함께 찾는다.
       patchThread({
         noEvidenceQuestion: null,
         searchNotice: '관련 문서와 검토 근거를 준비하고 있어요.',
@@ -503,6 +525,7 @@ export function useKnowledgeChat(
         mode: 'on_demand',
         retrieval_scope: 'workspace',
         lookup_question: question,
+        ...(searchTerms ? { search_terms: searchTerms } : {}),
         documents: thread.documents,
         required_documents: thread.documents,
         allow_empty: true,
@@ -598,9 +621,14 @@ export function useKnowledgeChat(
         },
       );
       patchThread({
-        draft: '',
-        attachments: [],
-        template: registeredId ? thread.template : '',
+        // ‘이번만 허락’으로 다시 물은 경우에는 쓰던 다음 질문·첨부를 지우지 않습니다.
+        ...(once
+          ? {}
+          : {
+              draft: '',
+              attachments: [],
+              template: registeredId ? thread.template : '',
+            }),
         draftRevision: null,
         questionTurnId,
         runId: null,
@@ -1136,21 +1164,37 @@ export function useKnowledgeChat(
         setError('');
       }
     },
-    /** 입력창에서 고른 모델을 바로 저장해 다음 질문부터 씁니다. 실패하면 이전 선택을 유지하고 알립니다. */
-    selectModel: async (value: string): Promise<void> => {
+    /** 고른 AI·생각 깊이를 바로 저장해 다음 질문부터 씁니다. 실패하면 이전 선택을 유지하고 알립니다. */
+    selectProvider: async (value: AiProvider): Promise<void> => {
       if (!runtime || busy || chatRunActive(run)) return;
+      if (value === runtime.activeProvider) return;
       try {
-        await selectChatModel(runtime.activeProvider, value);
+        await selectChatProvider(value);
       } catch (cause: unknown) {
         setError(
-          cause instanceof Error ? cause.message : '모델을 바꾸지 못했습니다.',
+          cause instanceof Error
+            ? cause.message
+            : '답할 AI를 바꾸지 못했습니다.',
+        );
+      }
+    },
+    selectEffort: async (value: AiEffort): Promise<void> => {
+      if (!runtime || busy || chatRunActive(run)) return;
+      try {
+        await selectChatEffort(value);
+      } catch (cause: unknown) {
+        setError(
+          cause instanceof Error
+            ? cause.message
+            : '생각 깊이를 바꾸지 못했습니다.',
         );
       }
     },
     retryRecovery: (): void => {
       if (!ready) setRecoveryAttempt(recoveryAttempt + 1);
     },
-    send,
+    send: (): Promise<void> => send(),
+    askWithWebOnce: (question: string): Promise<void> => send({ question }),
     retry,
     refresh,
     confirm,

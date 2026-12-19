@@ -136,7 +136,7 @@ async function run(): Promise<void> {
       false,
     );
     await selectDocument('document_claim', 'review');
-    // 원문 주장은 줄 번호가 있는 원문과 판단 위젯이 상세를 대신합니다.
+    // 원문 주장은 근거 줄(앞뒤 한 줄)과 판단 위젯이 상세를 대신합니다(시안 TD-01).
     await until(
       '!!document.querySelector(\'[data-workspace-route][data-active=true] [data-review-detail] [aria-label="원문"]\') && !!document.querySelector(\'[data-workspace-route][data-active=true] [data-review-detail] [aria-label="판단 선택"]\')',
     );
@@ -144,7 +144,7 @@ async function run(): Promise<void> {
       await js(
         'document.querySelector(\'[data-workspace-route][data-active=true] [data-review-detail] a[href="#/document?path=review.md"]\')?.textContent.trim()',
       ),
-      '문서 열기 ↗',
+      '문서 열기',
     );
     assert.equal(
       await js(

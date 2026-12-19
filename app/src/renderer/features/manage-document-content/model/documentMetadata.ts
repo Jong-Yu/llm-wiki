@@ -195,6 +195,6 @@ export function authorshipLabel(
       ? actor.display_name
       : principal?.userId === user
         ? principal.displayName
-        : '이름 미기록';
+        : user;
   return `${kind === 'ai' ? 'AI 작성' : kind === 'human' ? '사람 수정' : '작성 경로 미기록'} · 요청·반영 사용자 ${displayName}`;
 }

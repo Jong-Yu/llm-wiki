@@ -1,5 +1,6 @@
 import { documentDisplayName } from '@renderer/domains/documents';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import type { ChangeEvent, JSX } from 'react';
 import { Link } from 'react-router';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
@@ -160,9 +161,15 @@ export function KnowledgeComparisons({
       title="기존 지식 대조"
       className={styles.comparisons}
       actions={
-        <button type="button" disabled={model.busy} onClick={model.reload}>
+        <KitButton
+          variant="outline"
+          size="sm"
+          type="button"
+          disabled={model.busy}
+          onClick={model.reload}
+        >
           대조 결과 새로고침
-        </button>
+        </KitButton>
       }
     >
       {model.error && <p role="alert">{model.error}</p>}
@@ -259,7 +266,9 @@ export function KnowledgeComparisons({
             )}
             {model.local?.resultId &&
               model.local.resultId !== model.selectedId && (
-                <button
+                <KitButton
+                  variant="outline"
+                  size="sm"
                   type="button"
                   disabled={model.busy}
                   onClick={(): void => {
@@ -268,10 +277,12 @@ export function KnowledgeComparisons({
                   }}
                 >
                   새 대조 결과 보기
-                </button>
+                </KitButton>
               )}
             <div className={styles.actions}>
-              <button
+              <KitButton
+                variant="outline"
+                size="sm"
                 type="button"
                 disabled={
                   model.busy ||
@@ -284,9 +295,11 @@ export function KnowledgeComparisons({
                 }}
               >
                 최신 자료로 검색·대조 다시 실행
-              </button>
+              </KitButton>
               {(running || detail.status === 'running') && (
-                <button
+                <KitButton
+                  variant="outline"
+                  size="sm"
                   type="button"
                   disabled={model.busy || model.local?.status === 'stopping'}
                   onClick={(): void => {
@@ -294,7 +307,7 @@ export function KnowledgeComparisons({
                   }}
                 >
                   이 대조 중단
-                </button>
+                </KitButton>
               )}
             </div>
             <p className={styles.note}>
