@@ -36,6 +36,7 @@ import type { OntologyScope } from '../model/ontologyMap.types';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
 import { typeColor, typeIcon } from './OntologyGraphCanvas';
 import { explorationLabel } from '../model/useOntologyExploration';
+import { predicateText } from '../model/buildOntologyGraph';
 import styles from './OntologyStructure.module.scss';
 
 type OntologyStructureProps = {
@@ -72,6 +73,8 @@ export function OntologyStructure({
 }: OntologyStructureProps): JSX.Element {
   const [selected, setSelected] = useState<ConceptType | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
+  // 시안 OE-05 ‘전체 / 전문가 판단만 / AI 추출 포함’: 불러온 개념을 관계의 판단 상태로 거릅니다(D-186).
+  const [origin, setOrigin] = useState<'all' | 'reviewed' | 'machine'>('all');
   const types = useQuery(ontologyTypesOptions(scope));
   const concepts = useInfiniteQuery({
     ...ontologySearchOptions(scope, {
@@ -89,12 +92,22 @@ export function OntologyStructure({
       ),
   );
   const total = concepts.data?.pages[0]?.total ?? 0;
+  const shown = rows.filter((row: ConceptRow): boolean =>
+    origin === 'all'
+      ? true
+      : origin === 'machine'
+        ? row.pending_count !== 0
+        : row.pending_count !== null &&
+          row.pending_count !== undefined &&
+          row.relation_count - row.pending_count > 0,
+  );
   const rowKey = (row: ConceptRow): string =>
     `${row.concept.document}:${row.concept.entity_id}`;
   // 시안 OE-05: 고른 줄이 없으면 첫 줄의 상세를 오른쪽에 보입니다.
   const current =
-    rows.find((row: ConceptRow): boolean => rowKey(row) === picked) ?? rows[0];
-  const pendingTotal = rows.reduce(
+    shown.find((row: ConceptRow): boolean => rowKey(row) === picked) ??
+    shown[0];
+  const pendingTotal = shown.reduce(
     (sum: number, row: ConceptRow): number => sum + (row.pending_count ?? 0),
     0,
   );
@@ -170,6 +183,39 @@ export function OntologyStructure({
             그 밖의 유형 {types.data.other}개
           </p>
         )}
+        {types.data && types.data.relations.length > 0 && (
+          // 시안 OE-05: 유형 아래 ‘관계 종류’ 목록(이름 · 개수). AI 추출만 있는 관계는 ‘(후보)’로 둡니다(D-186).
+          <section aria-label="관계 종류" className="mt-4 grid gap-0.5">
+            <p className="mb-1 px-2 text-xs text-muted-foreground">관계 종류</p>
+            {types.data.relations.map(
+              (item: OntologyTypesPage['relations'][number]): JSX.Element => (
+                <div
+                  key={item.label}
+                  className="flex items-center justify-between gap-2 px-2 py-1 text-sm"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <ArrowRight
+                      aria-hidden="true"
+                      className="size-3.5 shrink-0 text-muted-foreground"
+                    />
+                    <span className="truncate">
+                      {predicateText(item.label)}
+                      {item.machine === item.count ? ' (후보)' : ''}
+                    </span>
+                  </span>
+                  <span className="text-xs tabular-nums text-muted-foreground">
+                    {item.count}
+                  </span>
+                </div>
+              ),
+            )}
+            {!types.data.relations_complete && (
+              <p className="px-2 text-xs text-muted-foreground">
+                관계가 많아 일부만 셌습니다
+              </p>
+            )}
+          </section>
+        )}
       </nav>
       <section
         aria-label="개념 표"
@@ -199,10 +245,41 @@ export function OntologyStructure({
                 {selected ? typeLabel(selected) : '전체'}
               </h2>
               <span className="whitespace-nowrap text-sm text-muted-foreground">
-                개념 {total}
-                {rows.length < total ? ` 중 ${rows.length}` : ''} · 판단 대기{' '}
-                {pendingTotal}
+                개념 {origin === 'all' ? total : shown.length}
+                {origin === 'all' && rows.length < total
+                  ? ` 중 ${rows.length}`
+                  : ''}{' '}
+                · 판단 대기 {pendingTotal}
               </span>
+              <div
+                role="group"
+                aria-label="판단 상태로 거르기"
+                className="ml-auto inline-flex rounded-md border p-0.5"
+              >
+                {(
+                  [
+                    ['all', '전체'],
+                    ['reviewed', '전문가 판단만'],
+                    ['machine', 'AI 추출 포함'],
+                  ] as const
+                ).map(
+                  ([value, label]: readonly [
+                    'all' | 'reviewed' | 'machine',
+                    string,
+                  ]): JSX.Element => (
+                    <button
+                      key={value}
+                      type="button"
+                      data-slot="map-control"
+                      aria-pressed={origin === value}
+                      onClick={(): void => setOrigin(value)}
+                      className="rounded-sm px-2 py-0.5 text-xs text-muted-foreground aria-pressed:bg-muted aria-pressed:font-medium aria-pressed:text-foreground"
+                    >
+                      {label}
+                    </button>
+                  ),
+                )}
+              </div>
             </div>
             {/* 시안 OE-05: 표는 가로 여백 없이 줄 높이 24px, 머리는 작은 글씨입니다. */}
             <Table className="text-sm [&_td]:px-0 [&_td]:py-0.5 [&_td]:pr-3 [&_th]:h-auto [&_th]:px-0 [&_th]:py-1 [&_th]:pr-3 [&_th]:text-xs">
@@ -216,7 +293,7 @@ export function OntologyStructure({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {rows.map((row: ConceptRow): JSX.Element => (
+                {shown.map((row: ConceptRow): JSX.Element => (
                   <TableRow
                     key={rowKey(row)}
                     className={cn(row === current && 'bg-primary-soft/40')}

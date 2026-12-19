@@ -160,8 +160,17 @@ class OntologyTypeCount(Model):
     count: int = Field(ge=0)
 
 
+class OntologyRelationKind(Model):
+    label: Text
+    count: int = Field(ge=1)
+    machine: int = Field(ge=0)
+
+
 class OntologyTypesPage(Model):
     types: list[OntologyTypeCount] = Field(min_length=9, max_length=9)
+    # 관계 종류 목록(시안 OE-05, D-186): 이름별 개수, 많은 순 최대 30개. 다 세지 못하면 relations_complete=False.
+    relations: list[OntologyRelationKind] = Field(default_factory=list, max_length=30)
+    relations_complete: bool = True
     other: int = Field(ge=0)
     total: int = Field(ge=0)
     documents: int = Field(ge=0)

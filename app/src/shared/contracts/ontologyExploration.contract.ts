@@ -198,6 +198,18 @@ export const ontologyTypesPageSchema = z.strictObject({
   other: count,
   total: count,
   documents: count,
+  /** 관계 종류 목록(시안 OE-05, D-186). 옛 서버는 주지 않습니다. */
+  relations: z
+    .array(
+      z.strictObject({
+        label: text,
+        count: z.number().int().min(1),
+        machine: count,
+      }),
+    )
+    .max(30)
+    .default([]),
+  relations_complete: z.boolean().default(true),
   index_revision: revision,
   coverage,
   access,

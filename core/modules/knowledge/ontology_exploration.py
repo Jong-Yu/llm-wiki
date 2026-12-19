@@ -30,6 +30,9 @@ CONCEPT_TYPES = ("person", "organization", "system", "physical_object", "substan
 MAX_NEIGHBOR_DEPTH = 3
 # 판단 대기 수를 셀 때 개념 하나에서 살펴볼 관계 수 상한.
 PENDING_SCAN = 200
+# 관계 종류 목록(시안 OE-05, D-186)에서 이름별로 셀 관계의 상한. 넘으면 relations_complete=False.
+RELATION_SCAN = 5000
+RELATION_KINDS = 30
 
 
 def _normalized(value):
@@ -292,8 +295,31 @@ def explore_types(owner, *, document=None):
                   for value in CONCEPT_TYPES]
         documents = index.count(NAMESPACE, scope, filters={"state": "document",
             **({"owner": document} if document is not None else {})})
+        relations, complete = _relation_kinds(index, scope, document)
         return {"types": counts, "other": total - sum(item["count"] for item in counts), "total": total,
-                "documents": documents, "index_revision": revision, "coverage": coverage}
+                "documents": documents, "relations": relations, "relations_complete": complete,
+                "index_revision": revision, "coverage": coverage}
+
+
+def _relation_kinds(index, scope, document):
+    """관계 이름별 개수(많은 순, 최대 RELATION_KINDS개)와 AI 추출 그대로인 수. 다 세지 못하면 complete=False."""
+    filters = {"state": "edge", **({"owner": document} if document is not None else {})}
+    counts, machine, seen, after = Counter(), Counter(), 0, None
+    while seen < RELATION_SCAN:
+        rows = index.page(NAMESPACE, scope, after=after, limit=min(500, RELATION_SCAN - seen), filters=filters)
+        if not rows:
+            break
+        for key, payload in rows:
+            edge = payload["item"]
+            counts[edge["label"]] += 1
+            if edge["origin"] == "machine":
+                machine[edge["label"]] += 1
+        seen += len(rows)
+        after = rows[-1][0]
+    complete = seen < RELATION_SCAN or not index.page(NAMESPACE, scope, after=after, limit=1, filters=filters)
+    ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
+    return ([{"label": label, "count": count, "machine": machine[label]} for label, count in ordered[:RELATION_KINDS]],
+            complete and len(ordered) <= RELATION_KINDS)
 
 
 def explore_search(owner, text="", *, kind="all", document=None, concept_type=None, cursor=None, limit=20):

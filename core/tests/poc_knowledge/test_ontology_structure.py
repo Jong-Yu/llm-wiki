@@ -45,6 +45,11 @@ class OntologyStructureTests(KnowledgeFixture, unittest.TestCase):
         one = self.service.explore_types(document="chain.md")
         self.assertEqual(({item["type"]: item["count"] for item in one["types"]}["system"], one["total"],
                           one["documents"]), (2, 4, 1))
+        # D-186: 관계 종류 목록은 이름별 개수를 많은 순으로 주고, AI 추출 그대로인 수를 함께 센다.
+        self.assertEqual(value["relations"][0], {"label": "uses", "count": 2, "machine": 2})
+        self.assertEqual({item["label"] for item in value["relations"]}, {"uses", "depends_on", "part_of"})
+        self.assertTrue(value["relations_complete"])
+        self.assertEqual([item["label"] for item in one["relations"]], ["depends_on", "part_of", "uses"])
 
     def test_concept_table_filters_by_type_with_relation_and_pending_counts(self):
         page = self.service.explore_search(kind="concept", concept_type="system")
