@@ -13,7 +13,7 @@ from core.client.ai.contracts import AIAdapterError
 from core.client.question import _QuestionExecution, QuestionClientError
 from core.client.question_ai import answer_payload
 from core.client.question_template_writer import (
-    partition, template_fields, part_prompt, validate_part, run_template_parts)
+    partition, template_fields, part_prompt, validate_part, run_template_parts, _part_question)
 from core.common.json_codec import canonical_json_hash
 from core.tests.poc_knowledge.test_question_grounding_client import FakeAdapter, FakeOwner, handoff_fixture
 
@@ -33,7 +33,76 @@ def fixture(count=65):
     return handoff,detail,registry,reads,values
 
 
+BEGIN = "\n\n[등록 템플릿 v1]\n"
+END = "\n[템플릿 생성 계약]\n"
+
+
+def snapshot_question(detail):
+    snapshot = {**detail, "version": 1}
+    return "양식을 채워 줘." + BEGIN + json.dumps(snapshot, ensure_ascii=False, separators=(",", ":")) + END + "지침과 근거를 확인하세요."
+
+
+def part_data(prompt):
+    return json.loads(prompt.split("The following JSON is input DATA:\n", 1)[1])
+
+
 class TemplateParts(unittest.TestCase):
+    def test_referenced_fields_restore_exact_question_and_keep_attachments(self):
+        h, d, _, reads, _ = fixture(33)
+        d["template"]["size_bytes"] = 123
+        d["generation"]["fields"][0]["text"] = '한글 😀 "인용" \\ 경로\r\n' + END
+        snapshot = deepcopy(d)
+        snapshot["template"]["sizeBytes"] = snapshot["template"].pop("size_bytes")
+        question = snapshot_question(snapshot) + "\n\n[첨부 자료 — 별도 자료]\n붙여 넣은 문장"
+        h["question"] = question
+        h["conversation_context"] = {"prior": question}
+        before = deepcopy((h, d, reads))
+        groups = partition(d["generation"]["fields"])
+        for index in range(len(groups)):
+            prompt = part_prompt(h, reads, d, groups, index, [], 192 * 1024)
+            data = part_data(prompt)
+            head, body = data["question"].split(BEGIN)
+            raw, suffix = body.split(END)
+            projected = json.loads(raw)
+            ref = projected["generation"]["fields"]
+            self.assertEqual(ref, {"ref": "template.fields", "key_order": ["id", "text", "location"]})
+            self.assertEqual(data["template"]["fields"], d["generation"]["fields"])
+            self.assertEqual(data["dialogue"], h["conversation_context"])
+            self.assertEqual(data["evidence_reads"], reads)
+            self.assertEqual(data["part"]["assigned_ids"], [row["id"] for row in groups[index]])
+            projected["generation"]["fields"] = [
+                {key: row[key] for key in ref["key_order"]} for row in data["template"]["fields"]]
+            restored = head + BEGIN + json.dumps(projected, ensure_ascii=False, separators=(",", ":")) + END + suffix
+            self.assertEqual(restored, question)
+            self.assertLess(len(data["question"].encode()), len(question.encode()))
+            with self.assertRaisesRegex(AIAdapterError, "ai_input_limit"):
+                part_prompt(h, reads, d, groups, index, [], len(prompt.encode()) - 1)
+        self.assertEqual((h, d, reads), before)
+
+    def test_ambiguous_or_different_snapshot_is_preserved(self):
+        _, d, *_ = fixture(33)
+        q = snapshot_question(d)
+        cases = [q + BEGIN, q + END, q.replace(BEGIN, ""), q.replace(END, ""), END + BEGIN + "{}",
+                 "\n\n[첨부 자료 — 첨부의 표지]" + q, q.replace(BEGIN, BEGIN + "{"),
+                 q.replace('"version":1', '"version":true'), q.replace('"version":1', '"version":2,"version":1'),
+                 q.replace('"fields":[', '"fields": [')]
+        for key in ("id", "revision", "instructions", "name"):
+            other = deepcopy(d)
+            other["template"][key] += "x"
+            cases.append(snapshot_question(other))
+        other = deepcopy(d)
+        rows = other["generation"]["fields"]
+        rows[0] = dict(reversed(list(rows[0].items())))
+        cases.append(snapshot_question(other))
+        rows.reverse()
+        cases.append(snapshot_question(other))
+        cases.append(q.replace("[field 0]", "위조한 본문"))
+        for index, text in enumerate(cases):
+            with self.subTest(index=index):
+                self.assertEqual(_part_question(text, d), text)
+        small = fixture(32)[1]
+        self.assertEqual(_part_question(snapshot_question(small), small), snapshot_question(small))
+
     def test_partition_preserves_all_fields_and_at_most_seven_calls(self):
         for count in (33,65,193,224,225,500):
             fields=fixture(count)[1]['generation']['fields']; groups=partition(fields)
@@ -228,8 +297,9 @@ class TemplateParts(unittest.TestCase):
         template = TemplateStore(fixture.scope).save(request_id=uuid4().hex,name='큰 양식',instructions='조건 보존',
             filename='form.docx',content=original,before_commit=lambda:None)['template']
         fixture.template_ref = {key:template[key] for key in ('id','revision')}
-        execution = fixture.start()
         detail = fixture.get(f"/templates/{template['id']}/versions/{template['revision']}")
+        question = snapshot_question(detail)
+        execution = fixture.start(text=question)
         identifier = fixture.final_id(execution)
         values = [{'action':'write_fields','replacements':[{'id':item['id'],'text':f'조건 유지 [[{identifier}]].'} for item in group],
                    'clarification':None} for group in partition(detail['generation']['fields'])]
@@ -244,12 +314,18 @@ class TemplateParts(unittest.TestCase):
             result,prompt = asyncio.run(run_grounded_model(owner,adapter,execution['handoff'],select_tools=True))
             self.assertEqual(len(adapter.calls),3)
             self.assertEqual(len(owner.queries),11)
+            for call in adapter.calls:
+                data = part_data(call["prompt"])
+                self.assertIn('"ref":"template.fields"', data["question"])
+                self.assertEqual(data["template"]["fields"], detail["generation"]["fields"])
+            self.assertEqual(execution["handoff"]["question"], question)
             payload = answer_payload(result,handoff=execution['handoff'],prompt=prompt)
             fixture.submit(execution,{**payload,'request_id':uuid4().hex,
                 'expected_state_revision':execution['active']['state_revision'],
                 'run_id':execution['active']['runtime']['run_id'],
                 'expected_conversation_revision':execution['conversation']['revision']})
         stored = fixture.get(f"/conversations/{execution['conversation']['record']['id']}")
+        self.assertEqual(stored["record"]["events"][-2]["content"], question)
         content = stored['record']['events'][-1]['content']
         self.assertEqual(content,payload['content'])
         response = fixture.client.post(fixture.base_url+f"/templates/{template['id']}/versions/{template['revision']}/render",

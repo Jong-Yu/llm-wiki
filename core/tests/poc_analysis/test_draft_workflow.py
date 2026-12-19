@@ -27,6 +27,7 @@ from core.runtime.application import create_application
 from core.runtime.client_platform import private_directory, write_new
 from core.runtime.extraction_schema import build_submission_schema
 from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_analysis.test_source_line_reference import prompt_data
 
 
 class DraftAdapter:
@@ -48,8 +49,8 @@ class DraftAdapter:
         if isinstance(outcome, BaseException):
             write_new(directory / "failure.json", canonical_json_bytes({"error_type": type(outcome).__name__}))
             raise outcome
-        data = json.loads(prompt.split("\nFIXED_INPUT_DATA\n", 1)[1].split("\nDRAFT_REPAIR\n", 1)[0])
-        source = json.loads(data["components"]["data/context.json"])["documents"][0]["source"]
+        manifest, context = prompt_data(prompt)
+        source = context["documents"][0]["source"]
         assert sha256(source["content"].encode()).hexdigest() == source["revision"]
         report = empty_report()
         if outcome == "unread":
@@ -70,7 +71,6 @@ class DraftAdapter:
             elif outcome == "diagnostic_limit":
                 report["warnings"] = ["x" * 2000] * 150
             elif outcome == "diagnostic_input_mismatch":
-                manifest = data["manifest"]
                 report.update(schema_version=2, rule_results=[{
                     "rule_id": f"R-S{number:02d}", "status": "not_run", "reason": "Not checked.",
                     "finding_indices": []} for number in range(1, 11)], findings=[], semantic_check={

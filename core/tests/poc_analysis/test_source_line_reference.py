@@ -15,6 +15,24 @@ from core.modules.documents.metadata import parse_document
 from core.modules.ontology.anchors import normalize_anchor
 
 
+def prompt_data(prompt):
+    """모의 모델도 실제로 받은 자료만으로 문서와 판본을 복원한다."""
+    front, fixed = prompt.split('\nFIXED_INPUT_DATA\n', 1)
+    data = json.loads(fixed.split('\nDRAFT_REPAIR\n', 1)[0])
+    context = json.loads(data['components']['data/context.json'])
+    for row in context['documents']:
+        source = row.get('source')
+        if not source or 'content_ref' not in source:
+            continue
+        ref = source.pop('content_ref')
+        assert 'content' not in source and ref == 'SOURCE_LINE_REFERENCE'
+        view = json.loads(front.split('\nSOURCE_LINE_REFERENCE\n', 1)[1])
+        assert view['document'] == row['document'] == source['document']
+        source['content'] = ''.join(line['text'] for line in view['lines'])
+        assert sha256(source['content'].encode()).hexdigest() == view['source_revision'] == source['revision']
+    return data['manifest'], context
+
+
 class SourceLineReferenceTests(unittest.TestCase):
     def setUp(self):
         self.source = '---\r\n한국어 😀\n\n마지막 줄'
@@ -99,6 +117,54 @@ class SourceLineReferenceTests(unittest.TestCase):
                     with self.assertRaises(ResultError):
                         diagnostics.validate(report, self.manifest, self.captured['components'], {'document': 'target.md'})
                 self.assertEqual(self.captured, before)
+
+    def test_one_exact_target_copy_when_line_view_fits(self):
+        self.set_source('한글 😀\r\n\nSOURCE_LINE_REFERENCE\n' + '본문\f검증\u2028' * 60)
+        parts = self.captured['components']
+        context = json.loads(parts['data/context.json'])
+        parts['data/context.json'] = canonical_json_bytes(context).decode()
+        before = deepcopy(self.captured)
+        result = self.assemble()
+        prompt = result['prompt']
+        meta = result['assembly']['source_line_reference']
+        fixed = prompt.split('\nFIXED_INPUT_DATA\n')[1]
+        rows = json.loads(json.loads(fixed)['components']['data/context.json'])['documents']
+        self.assertNotIn('content', rows[0]['source'])
+        self.assertEqual(rows[0]['source']['content_ref'], 'SOURCE_LINE_REFERENCE')
+        self.assertEqual(rows[1], context['documents'][1])
+        self.assertEqual(canonical_json_bytes(prompt_data(prompt)[1]).decode(), parts['data/context.json'])
+        self.assertEqual(self.captured, before)
+        self.assertGreater(meta['referenced_content_savings_bytes'], 0)
+        self.assertEqual(len(prompt.encode()) + meta['referenced_content_savings_bytes'], meta['expanded_prompt_utf8_bytes'])
+        self.assertEqual(len(fixed.encode()), result['assembly']['sizes']['supplied_data_utf8_bytes'])
+        with patch.object(assembly, 'MAX_INPUT_BYTES', meta['expanded_prompt_utf8_bytes'] - 1):
+            fallback = self.assemble()
+        self.assertNotIn('\nSOURCE_LINE_REFERENCE\n', fallback['prompt'])
+        self.assertEqual(prompt_data(fallback['prompt'])[1], context)
+        self.assertEqual(fallback['assembly']['source_line_reference']['referenced_content_savings_bytes'], 0)
+
+    def test_short_canonical_source_stays_inline(self):
+        self.set_source('abc')
+        parts = self.captured['components']
+        parts['data/context.json'] = canonical_json_bytes(json.loads(parts['data/context.json'])).decode()
+        result = self.assemble()
+        self.assertEqual(result['assembly']['source_line_reference']['referenced_content_savings_bytes'], 0)
+        self.assertEqual(prompt_data(result['prompt'])[1]['documents'][0]['source']['content'], 'abc')
+
+    def test_reference_preserves_previous_budget_boundary(self):
+        self.set_source('a\n' * 100)
+        parts = self.captured['components']
+        parts['data/context.json'] = canonical_json_bytes(json.loads(parts['data/context.json'])).decode()
+        # v2 지침이 1,223바이트였다. 지침만 짧아져도 생략하던 줄 보기가 새로 들어갈 수 있다.
+        expanded = self.assemble()['assembly']['source_line_reference']['expanded_prompt_utf8_bytes']
+        previous = expanded - len(assembly.SOURCE_LINE_REFERENCE_GUIDANCE.encode()) + 1223
+        with patch.object(assembly, 'MAX_INPUT_BYTES', previous - 1):
+            omitted = self.assemble()
+        self.assertNotIn('\nSOURCE_LINE_REFERENCE\n', omitted['prompt'])
+        self.assertEqual(prompt_data(omitted['prompt'])[1]['documents'][0]['source']['content'], self.source)
+        with patch.object(assembly, 'MAX_INPUT_BYTES', previous):
+            included = self.assemble()
+        self.assertGreater(included['assembly']['source_line_reference']['referenced_content_savings_bytes'], 0)
 
     def test_multiline_quote_uses_first_and_last_character_coordinates(self):
         self.set_source('head\fsecond\r\nthird\vend')

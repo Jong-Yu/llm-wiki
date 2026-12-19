@@ -13,6 +13,8 @@ from uuid import uuid4
 from unittest.mock import patch
 
 import httpx2
+from jsonschema import Draft202012Validator
+from core.client.ai.codex import _strict_schema
 from core.client.comparison import run_comparison, comparison_schema
 from core.common.json_codec import canonical_json_hash
 from core.modules.personal.comparisons import ComparisonStore, KIND
@@ -25,6 +27,41 @@ from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTITIES, RELATIONS
 from core.runtime.application import create_application
+
+
+class ComparisonSchemaTests(unittest.TestCase):
+    def test_lookup_candidates_and_exclusions_share_one_allowlist(self):
+        refs = ["a" * 64, "b" * 64]
+        for final_only in (False, True):
+            source = comparison_schema(refs, final_only=final_only)
+            for schema in (source, _strict_schema(source)):
+                Draft202012Validator.check_schema(schema)
+                self.assertEqual(schema["$defs"]["ReferenceId"]["enum"], refs)
+                self.assertEqual(json.dumps(schema).count(refs[0]), 1)
+                validator = Draft202012Validator(schema)
+                finish = dict(action="finish", terms=[], reference_id=None, status="complete",
+                              candidates=[], excluded=[], unconfirmed=[])
+                self.assertTrue(validator.is_valid(finish))
+                read = dict(finish, action="read", reference_id=refs[0])
+                self.assertEqual(validator.is_valid(read), not final_only)
+                self.assertFalse(validator.is_valid(dict(read, reference_id="f" * 64)))
+                for field in ("candidates", "excluded"):
+                    for ref in (*refs, "f" * 64, None):
+                        row = dict(reference_id=ref, reason="Check scope", unconfirmed=[])
+                        self.assertEqual(validator.is_valid({**finish, field: [row]}), ref in refs)
+
+    def test_no_references_keeps_pattern_and_disallows_result_items(self):
+        source = comparison_schema([])
+        for schema in (source, _strict_schema(source)):
+            self.assertNotIn("$defs", schema)
+            validator = Draft202012Validator(schema)
+            finish = dict(action="finish", terms=[], reference_id=None, status="complete",
+                          candidates=[], excluded=[], unconfirmed=[])
+            self.assertTrue(validator.is_valid(finish))
+            self.assertFalse(validator.is_valid(dict(finish, reference_id="bad")))
+            for field in ("candidates", "excluded"):
+                row = dict(reference_id="a" * 64, reason="Unseen", unconfirmed=[])
+                self.assertFalse(validator.is_valid({**finish, field: [row]}))
 
 
 class ComparisonFixture(KnowledgeFixture):
@@ -323,7 +360,7 @@ class ComparisonHttpTests(unittest.IsolatedAsyncioTestCase):
         calls = []
         async def adapter(*, prompt, output_schema, directory):
             calls.append(json.loads(prompt.split("\n", 1)[1]))
-            refs = output_schema["properties"]["reference_id"]["anyOf"][0]["enum"]
+            refs = output_schema["$defs"]["ReferenceId"]["enum"]
             value = dict(action="finish", terms=[], reference_id=None, status="complete",
                 candidates=[dict(reference_id=refs[0], reason="A shared expression, meaning unresolved", unconfirmed=["Scope and exceptions"])],
                 excluded=[], unconfirmed=["Not every document was read"])

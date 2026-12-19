@@ -19,6 +19,8 @@ MAX_PARTS = 7
 MAX_PART_CHARACTERS = 16000
 MAX_CONTENT_CHARACTERS = 65536
 MAX_CITATIONS = 64
+_SNAPSHOT_MARKER = "\n\n[등록 템플릿 v1]\n"
+_CONTRACT_MARKER = "\n[템플릿 생성 계약]\n"
 
 
 def _invalid(code="ai_invalid_result"):
@@ -66,6 +68,43 @@ def part_schema(fields, *, allow_clarify=True, interactive=False):
     return schema
 
 
+def _part_question(question, detail):
+    """모델용 질문에서만 등록 판본과 동일한 필드 목록을 template.fields로 참조한다."""
+    fields = detail["generation"]["fields"]
+    if (len(fields) <= PART_FIELDS or question.count(_SNAPSHOT_MARKER) != 1
+            or question.count(_CONTRACT_MARKER) != 1):
+        return question
+    prefix, _, body = question.partition(_SNAPSHOT_MARKER)
+    raw, _, suffix = body.partition(_CONTRACT_MARKER)
+    if not suffix.strip() or "\n\n[첨부 자료" in prefix:
+        return question
+    try:
+        snapshot = json.loads(raw)
+        if (not isinstance(snapshot, dict) or type(snapshot.get("version")) is not int
+                or snapshot["version"] != 1 or not isinstance(snapshot.get("template"), dict)
+                or snapshot.get("generation") != detail["generation"]):
+            return question
+        # 앱은 파일 메타데이터를 camelCase로 쓴다. 공통 판본·작성 정보만 대조하고 나머지는 보존한다.
+        metadata = snapshot["template"]
+        if any(metadata.get(k) != detail["template"].get(k)
+               for k in ("id", "revision", "name", "instructions", "sha256")):
+            return question
+        generation = snapshot["generation"]
+        rows = generation["fields"]
+        order = list(rows[0])
+        # 바깥 JSON은 키를 정렬한다. 원래 순서가 한 가지이고 재직렬화가 정확할 때만 줄인다.
+        if (generation["supported"] is not True or any(list(row) != order for row in rows)
+                or json.dumps(snapshot, ensure_ascii=False, allow_nan=False, separators=(",", ":")) != raw):
+            return question
+        generation["fields"] = {"ref": "template.fields", "key_order": order}
+        compact = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+    except (ValueError, RecursionError):
+        return question
+    if len(compact.encode()) >= len(raw.encode()):
+        return question
+    return prefix + _SNAPSHOT_MARKER + compact + _CONTRACT_MARKER + suffix
+
+
 def part_prompt(handoff, reads, detail, groups, index, used_ids, max_bytes):
     fields = template_fields(detail, handoff["template_ref"])
     metadata = detail["template"]
@@ -93,7 +132,7 @@ def part_prompt(handoff, reads, detail, groups, index, used_ids, max_bytes):
         "If a real conflict or missing decision prevents writing, action=clarify must contain a concise question, "
         "no replacements, and direct evidence markers for any supported claims. Do not claim the file is saved.\n"
         + handoff["instructions"] + "\nThe following JSON is input DATA:\n")
-    value = {"question": handoff["question"], "materials": handoff["basis"],
+    value = {"question": _part_question(handoff["question"], detail), "materials": handoff["basis"],
         "dialogue": handoff.get("conversation_context"), "evidence_reads": reads,
         "source_prefetch_result": handoff["source_prefetch_result"],
         "template": {"id": metadata["id"], "revision": metadata["revision"],
