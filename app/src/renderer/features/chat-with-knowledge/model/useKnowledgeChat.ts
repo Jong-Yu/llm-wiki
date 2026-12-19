@@ -103,6 +103,8 @@ export type KnowledgeChatModel = {
   setWebEnabled: (value: boolean) => void;
   setWebQuery: (value: string) => void;
   send: () => Promise<void>;
+  /** 근거가 부족했던 질문을 사용자가 허락한 경우에만 웹을 켜고 한 번 다시 묻습니다(D-186). */
+  askWithWebOnce: (question: string) => Promise<void>;
   retry: () => Promise<void>;
   refresh: () => Promise<void>;
   confirm: () => Promise<void>;
@@ -446,8 +448,10 @@ export function useKnowledgeChat(
   }
 
   /** 검색과 고정 근거 준비가 성공한 질문만 저장 후 명시 실행합니다. */
-  async function send(): Promise<void> {
+  async function send(once?: { question: string }): Promise<void> {
     await perform(async (): Promise<void> => {
+      // ‘이번만 허락’: 첨부·템플릿 없이 원래 질문 문장만, 이 한 번만 웹을 켭니다. 토글 값은 바꾸지 않습니다.
+      const webEnabled = once ? true : thread.webEnabled;
       if (
         stateRef.current.pending ||
         thread.startUnconfirmed ||
@@ -458,17 +462,17 @@ export function useKnowledgeChat(
       if (!access.permissions.includes('conversation_write'))
         throw new Error('현재 작업 공간에 대화 작성 권한이 없습니다.');
       const question = chatQuestionSchema.parse({
-        question: thread.draft,
+        question: once ? once.question : thread.draft,
       }).question;
       const clarification = chatAwaitingClarification(conversationRef.current);
-      if (clarification) {
+      if (clarification && !once) {
         await replyToClarification(clarification);
         return;
       }
-      const attachments = thread.attachments;
+      const attachments = once ? [] : thread.attachments;
       // 저장·전송하는 질문은 붙여넣은 자료를 구분 표지와 함께 포함하고, 제목과 검색에는 질문 문장을 씁니다.
-      const template = templateById(thread.template);
-      const registeredId = registeredTemplateId(thread.template);
+      const template = once ? null : templateById(thread.template);
+      const registeredId = once ? null : registeredTemplateId(thread.template);
       const selected = registeredId
         ? await templatesGateway.read({ ...session, templateId: registeredId })
         : null;
@@ -479,7 +483,7 @@ export function useKnowledgeChat(
         attachments,
         template,
         false,
-        thread.webEnabled,
+        webEnabled,
         snapshot,
       );
       if (content.length > 65536)
@@ -492,9 +496,9 @@ export function useKnowledgeChat(
       setSubmitted({ id: questionTurnId, content, threadId: thread.id });
       setFoundCount(null);
       setPhase('관련 문서와 연결된 근거를 찾고 있어요');
-      if (thread.webEnabled) setPhase('외부 웹 자료와 출처를 확인하고 있어요');
+      if (webEnabled) setPhase('외부 웹 자료와 출처를 확인하고 있어요');
       // 토글이 켜진 질문 문장만 조사하며 첨부·위키·이전 대화는 외부 입력에 포함하지 않습니다.
-      const web = thread.webEnabled
+      const web = webEnabled
         ? (await chatRunsApi.webSearch({ ...session, question })).web
         : null;
       setPhase('질문을 문서에 쓰인 말로 바꾸고 있어요');
@@ -617,9 +621,14 @@ export function useKnowledgeChat(
         },
       );
       patchThread({
-        draft: '',
-        attachments: [],
-        template: registeredId ? thread.template : '',
+        // ‘이번만 허락’으로 다시 물은 경우에는 쓰던 다음 질문·첨부를 지우지 않습니다.
+        ...(once
+          ? {}
+          : {
+              draft: '',
+              attachments: [],
+              template: registeredId ? thread.template : '',
+            }),
         draftRevision: null,
         questionTurnId,
         runId: null,
@@ -1184,7 +1193,8 @@ export function useKnowledgeChat(
     retryRecovery: (): void => {
       if (!ready) setRecoveryAttempt(recoveryAttempt + 1);
     },
-    send,
+    send: (): Promise<void> => send(),
+    askWithWebOnce: (question: string): Promise<void> => send({ question }),
     retry,
     refresh,
     confirm,

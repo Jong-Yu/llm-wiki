@@ -779,6 +779,17 @@ function ConnectedKnowledgeChat({
                     }
                     templateSnapshot={question?.registeredTemplate}
                     templateSession={access.session}
+                    onAllowWeb={
+                      latest?.id === turn.id &&
+                      !!question?.question &&
+                      (turn.support?.level === 'none' ||
+                        turn.support?.level === 'partial' ||
+                        (question?.noEvidence ?? false))
+                        ? (): void => {
+                            void model.askWithWebOnce(question.question);
+                          }
+                        : undefined
+                    }
                     downloading={downloading}
                     disabled={
                       actionsDisabled ||

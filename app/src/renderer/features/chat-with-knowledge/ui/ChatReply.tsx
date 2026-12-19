@@ -1,4 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { Check, ShieldQuestion, X } from 'lucide-react';
+import { Button } from '@renderer/shared/ui/kit';
 import type { JSX } from 'react';
 import type { ChatTurn } from '../model/chatState';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
@@ -67,6 +69,59 @@ function SupportNotice({ support }: SupportNoticeProps): JSX.Element {
     </StatusNotice>
   );
 }
+type WebPermissionProps = {
+  disabled: boolean;
+  onAllow: () => void;
+};
+/** 시안 C-16 ‘거부 / 이번만 허락’: 자료로 답하지 못한 질문을 웹을 켜고 한 번 다시 물을지 묻습니다(D-186). */
+function WebPermission({ disabled, onAllow }: WebPermissionProps): JSX.Element {
+  const [decided, setDecided] = useState<'approved' | 'denied' | null>(null);
+  return (
+    <div
+      role="group"
+      aria-label="웹 검색 허락"
+      className="flex items-start gap-3 rounded-lg border bg-warning-soft/60 p-3 text-sm"
+    >
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-warning">
+        <ShieldQuestion aria-hidden="true" className="size-4" />
+      </span>
+      <div className="grid flex-1 gap-1">
+        <span className="font-medium">웹에서 더 찾아볼까요?</span>
+        <span className="text-muted-foreground">
+          질문 문장만 웹 검색에 보내 위키 밖 페이지를 읽고, 웹 근거는 따로
+          표시합니다. 거부하면 위키 문서로만 답한 지금 답을 둡니다.
+        </span>
+      </div>
+      {decided ? (
+        <span className="text-sm text-muted-foreground">
+          {decided === 'approved' ? '허락함' : '거부함'}
+        </span>
+      ) : (
+        <div className="flex shrink-0 gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(): void => setDecided('denied')}
+          >
+            <X />
+            거부
+          </Button>
+          <Button
+            size="sm"
+            disabled={disabled}
+            onClick={(): void => {
+              setDecided('approved');
+              onAllow();
+            }}
+          >
+            <Check />
+            이번만 허락
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
 type ChatReplyProps = {
   turn: ChatTurn;
   citations: KnowledgeValue[];
@@ -84,6 +139,8 @@ type ChatReplyProps = {
   onCopyError: () => void;
   templateSnapshot?: TemplateSnapshot;
   templateSession?: TemplateSession;
+  /** 최근 답의 근거가 부족하고 웹을 쓰지 않았을 때만 줍니다(D-186). */
+  onAllowWeb?: () => void;
 };
 /** 저장된 답변 하나에 본문, 실제 근거, 요청한 파일, 가능한 동작만 붙입니다. */
 export function ChatReply({
@@ -102,6 +159,7 @@ export function ChatReply({
   onCopyError,
   templateSnapshot,
   templateSession,
+  onAllowWeb,
 }: ChatReplyProps): JSX.Element {
   const ordinary = splitOutputDirective(turn.content);
   const plan = templateSnapshot ? splitTemplateResult(turn.content) : null;
@@ -280,6 +338,9 @@ export function ChatReply({
       />
       {turn.support && turn.support.level !== 'full' && (
         <SupportNotice support={turn.support} />
+      )}
+      {onAllowWeb && !webIncluded && turn.status !== 'failed' && (
+        <WebPermission disabled={disabled} onAllow={onAllowWeb} />
       )}
       {turn.status === 'failed' && (
         <StatusNotice variant="box" tone="warning">
