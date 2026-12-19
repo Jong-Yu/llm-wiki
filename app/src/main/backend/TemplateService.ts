@@ -74,6 +74,11 @@ const metadataSchema = z.object({
     .optional(),
   usage_count: z.number().optional(),
   last_used_at: z.string().nullable().optional(),
+  last_title: z.string().nullable().optional(),
+  author: z
+    .object({ user_id: z.string(), display_name: z.string() })
+    .nullable()
+    .optional(),
   starred: z.boolean().optional(),
 });
 type TemplateConnection = Pick<
@@ -131,6 +136,15 @@ function metadata(value: unknown): Record<string, unknown> {
     ...(item.usage_count !== undefined ? { usageCount: item.usage_count } : {}),
     ...(item.last_used_at !== undefined
       ? { lastUsedAt: item.last_used_at }
+      : {}),
+    ...(item.last_title !== undefined ? { lastTitle: item.last_title } : {}),
+    ...(item.author !== undefined
+      ? {
+          author: item.author && {
+            userId: item.author.user_id,
+            displayName: item.author.display_name,
+          },
+        }
       : {}),
   };
 }
@@ -409,6 +423,8 @@ export class TemplateService {
       const { dialog } = await import('electron');
       const options = {
         title: '템플릿 파일 선택',
+        // 시안 TP-08: 양식은 Word·Excel·PowerPoint 세 형식만 받습니다(D-186).
+        filters: [{ name: '양식 파일', extensions: ['docx', 'xlsx', 'pptx'] }],
         properties: ['openFile'] satisfies Array<'openFile'>,
       };
       const selection = parent
@@ -470,10 +486,11 @@ export class TemplateService {
     request: TemplateSession,
     filename: string,
     bytes: Uint8Array,
+    previousFileId?: string,
   ): Promise<TemplateFileResult> {
     const context = await this.#context(request, true);
     if ('ok' in context) return context;
-    return this.#select(context, filename, bytes);
+    return this.#select(context, filename, bytes, previousFileId);
   }
 
   /** 선택 자료 수를 제한하며 scope가 바뀐 파일은 다시 사용하지 않습니다. */
@@ -676,7 +693,11 @@ export class TemplateService {
       context,
       `/${request.templateId}/versions/${request.revision}/render`,
       'POST',
-      { content: request.content, profile: context.selection.profile },
+      {
+        content: request.content,
+        profile: context.selection.profile,
+        ...(request.conversation ? { conversation: request.conversation } : {}),
+      },
     );
     if (!rendered.ok) return rendered;
     if (

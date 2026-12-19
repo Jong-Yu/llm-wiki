@@ -313,6 +313,7 @@ export function ChatReply({
             session={templateSession}
             snapshot={templateSnapshot}
             content={turn.content}
+            conversation={title}
           />
         )}
       {(showEvidence || file) && !templateSnapshot && (

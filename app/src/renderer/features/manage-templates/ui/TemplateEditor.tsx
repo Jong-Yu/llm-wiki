@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { JSX, SubmitEvent } from 'react';
+import type { DragEvent, JSX, SubmitEvent } from 'react';
 import { useFieldArray, useForm, useWatch } from 'react-hook-form';
 import { FileText, Plus, Upload, X } from 'lucide-react';
 import { Input, Button as KitButton } from '@renderer/shared/ui/kit';
@@ -25,6 +25,15 @@ import {
 } from '../model/templateForm';
 import type { TemplateFormValues } from '../model/templateForm';
 import styles from './TemplateWorkspace.module.scss';
+
+const TEMPLATE_FILE_PATTERN = /\.(docx|xlsx|pptx)$/i;
+const MAX_TEMPLATE_BYTES = 20 * 1024 * 1024;
+/** 끌어다 놓은 파일만 받고 브라우저가 파일을 열지 않게 막습니다. */
+function allowFileDrag(event: DragEvent<HTMLElement>): void {
+  if (!event.dataTransfer.types.includes('Files')) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+}
 
 type TemplateEditorProps = {
   session: TemplateSession;
@@ -63,16 +72,30 @@ export function TemplateEditor({
   }, []);
 
   /** 실제 선택한 바이트는 main에 남기고 공개 파일 정보만 폼에 반영합니다. */
-  async function chooseFile(): Promise<void> {
+  async function chooseFile(dropped?: File): Promise<void> {
     if (lock.current) return;
+    // 시안 TP-08: 끌어다 놓은 파일도 Word·Excel·PowerPoint 세 형식만 받습니다(D-186).
+    if (dropped && !TEMPLATE_FILE_PATTERN.test(dropped.name)) {
+      setError('DOCX · XLSX · PPTX 파일만 양식으로 쓸 수 있습니다.');
+      return;
+    }
+    if (dropped && dropped.size > MAX_TEMPLATE_BYTES) {
+      setError('템플릿 파일은 20 MiB 이하여야 합니다.');
+      return;
+    }
     lock.current = true;
     setBusy(true);
     setError('');
     try {
-      const result = await templatesGateway.chooseFile({
-        ...session,
-        ...(file ? { previousFileId: file.fileId } : {}),
-      });
+      const previous = file ? { previousFileId: file.fileId } : {};
+      const result = dropped
+        ? await templatesGateway.dropFile({
+            ...session,
+            ...previous,
+            filename: dropped.name,
+            bytes: new Uint8Array(await dropped.arrayBuffer()),
+          })
+        : await templatesGateway.chooseFile({ ...session, ...previous });
       if (!alive.current) return;
       if (!result.ok) {
         if (result.error.code !== 'cancelled') setError(result.error.message);
@@ -99,7 +122,6 @@ export function TemplateEditor({
     const payload = {
       name: values.name,
       instructions: values.instructions,
-      category: values.category.trim(),
       exampleQuestions: exampleQuestions(values),
       ...(basis
         ? { templateId: basis.id, expectedRevision: basis.revision }
@@ -214,15 +236,19 @@ export function TemplateEditor({
             onClick={(): void => {
               void chooseFile();
             }}
-            className="focus-ring grid justify-items-center gap-1 rounded-lg border border-dashed border-input px-6 py-5 text-center text-sm text-muted-foreground hover:bg-muted/40"
+            onDragOver={allowFileDrag}
+            onDrop={(event: DragEvent<HTMLButtonElement>): void => {
+              event.preventDefault();
+              const dropped = event.dataTransfer.files[0];
+              if (dropped && !busy) void chooseFile(dropped);
+            }}
+            className="focus-ring grid place-items-center gap-1 rounded-lg border-2 border-dashed py-4 text-center text-sm text-muted-foreground hover:bg-muted/40"
           >
             <Upload aria-hidden="true" className="size-5" />
             <span>
-              <span className="text-primary">고르기</span>
+              끌어다 놓거나 <span className="text-primary">고르기</span>
             </span>
-            <small className="text-xs">
-              문서 · 시트 · 슬라이드 · PDF · 그림 · 최대 20 MiB
-            </small>
+            <small className="text-xs">DOCX · XLSX · PPTX · 최대 20 MiB</small>
           </button>
         )}
         {form.formState.errors.filename && (
@@ -241,13 +267,7 @@ export function TemplateEditor({
           '각 화면에 목적과 예외 상태를 포함하세요.\n근거가 없는 내용은 임의로 확정하지 말고 질문하세요.'
         }
       />
-      <TextField
-        label="분류"
-        {...form.register('category')}
-        maxLength={40}
-        placeholder="예: 보고서"
-        error={form.formState.errors.category?.message}
-      />
+
       <fieldset className="m-0 grid gap-2 border-0 p-0">
         <legend className="mb-2 text-sm font-medium">이렇게 물어보세요</legend>
         {examples.fields.map(

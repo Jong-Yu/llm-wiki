@@ -38,7 +38,7 @@ test.describe('정상 흐름', () => {
     await expect(answer).toContainText('근거 문서를 확인했습니다');
     // 같은 문서의 여러 구절을 인용할 수 있으므로 씨앗 문서 세 개의 실제 포함 여부를 확인합니다.
     await answer.locator('[data-chat-sources]').click();
-    await expect.poll(async (): Promise<string[]> => [...new Set((await answer.getByRole('button', { name: /근거 \d 확인/ }).allTextContents()).map((text: string): string => text.replace(/ · 근거 \d+$/, '')))].sort()).toEqual(['경고-온도', '센서-경고', '운전-모드']);
+    await expect.poll(async (): Promise<string[]> => [...new Set((await answer.getByRole('button', { name: /근거 \d 확인/ }).allTextContents()).map((text: string): string => text.replace(/\s*(?:· )?근거 \d+$/, '')))].sort()).toEqual(['경고-온도', '센서-경고', '운전-모드']);
     await expect(conversation(page).getByText('검색으로 찾은 3개 문서')).toHaveCount(0);
     await expect(composer(page)).toHaveValue('');
     await shot(page, '근거-답변');

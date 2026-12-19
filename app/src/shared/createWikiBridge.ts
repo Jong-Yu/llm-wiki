@@ -117,6 +117,7 @@ import {
   TEMPLATES_CHANNELS,
   templateSessionSchema,
   templateChooseFileSchema,
+  templateDropFileSchema,
   templateReadRequestSchema,
   templateSaveRequestSchema,
   templateArchiveRequestSchema,
@@ -135,6 +136,7 @@ import {
 import type {
   TemplateSession,
   TemplateChooseFileRequest,
+  TemplateDropFileRequest,
   TemplateReadRequest,
   TemplateSaveRequest,
   TemplateArchiveRequest,
@@ -415,6 +417,15 @@ export function createWikiBridge(
           await invoke(
             TEMPLATES_CHANNELS.chooseFile,
             templateChooseFileSchema.parse(request),
+          ),
+        ),
+      dropFile: async (
+        request: TemplateDropFileRequest,
+      ): Promise<TemplateFileResult> =>
+        templateFileResultSchema.parse(
+          await invoke(
+            TEMPLATES_CHANNELS.dropFile,
+            templateDropFileSchema.parse(request),
           ),
         ),
       save: async (

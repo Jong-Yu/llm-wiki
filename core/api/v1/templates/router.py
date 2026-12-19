@@ -157,7 +157,7 @@ async def render_version(request: Request, tenant: str, template_id: Identifier,
         reauthorize(request, tenant, token, "read", value.profile, expected=scope)
         # 결과 파일을 만든 것을 ‘쓰인 횟수’로 센다. 세기에 실패해도 만든 결과는 돌려준다.
         try:
-            TemplateStore(scope).record_use(template_id)
+            TemplateStore(scope).record_use(template_id, value.conversation)
         except (OSError, ValueError):
             pass
         return _binary(metadata, content, generated=True)

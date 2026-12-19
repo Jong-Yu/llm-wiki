@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import type {
   TemplatePreparedResult,
@@ -22,6 +22,8 @@ type TemplateAnswerFileProps = {
   session: TemplateSession;
   snapshot: TemplateSnapshot;
   content: string;
+  /** 이 답변의 대화 이름입니다. 템플릿의 ‘최근 쓴 대화’로 남습니다(D-186). */
+  conversation?: string;
 };
 
 /** 실제 고정판 렌더가 성공한 파일만 완료 카드로 보여 줍니다. */
@@ -29,7 +31,16 @@ export function TemplateAnswerFile({
   session,
   snapshot,
   content,
+  conversation,
 }: TemplateAnswerFileProps): JSX.Element {
+  // 이름 없는 대화(‘새 대화’·‘AI 답변’)는 최근 쓴 대화로 남기지 않습니다.
+  const named = useMemo(
+    (): { conversation?: string } =>
+      conversation && !['새 대화', 'AI 답변'].includes(conversation)
+        ? { conversation }
+        : {},
+    [conversation],
+  );
   const [file, setFile] = useState<TemplatePreparedResult | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
@@ -48,6 +59,7 @@ export function TemplateAnswerFile({
           templateId,
           revision,
           content,
+          ...named,
         });
         if (!active) return;
         if (result.ok) setFile(result.data);
@@ -61,7 +73,7 @@ export function TemplateAnswerFile({
     return (): void => {
       active = false;
     };
-  }, [session, templateId, revision, content, attempt]);
+  }, [session, templateId, revision, content, attempt, named]);
 
   /** 메모리에서 만료된 파일도 같은 원본 판본과 답변으로 다시 만듭니다. */
   async function download(): Promise<void> {
@@ -79,6 +91,7 @@ export function TemplateAnswerFile({
           templateId,
           revision,
           content,
+          ...named,
         });
         if (!prepared.ok) {
           setError(prepared.error.message);

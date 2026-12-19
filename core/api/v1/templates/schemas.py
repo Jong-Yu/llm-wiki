@@ -36,3 +36,5 @@ class TemplateStar(TemplateProfile):
 
 class TemplateRender(TemplateProfile):
     content: str = Field(min_length=1, max_length=65536)
+    # 이 결과를 만든 대화 이름(시안 TP-06 ‘최근 쓴 대화’). 없으면 남기지 않는다.
+    conversation: str | None = Field(None, max_length=200)

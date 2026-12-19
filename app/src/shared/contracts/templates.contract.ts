@@ -5,6 +5,7 @@ export const TEMPLATES_CHANNELS = {
   list: 'templates:list',
   read: 'templates:read',
   chooseFile: 'templates:choose-file',
+  dropFile: 'templates:drop-file',
   save: 'templates:save',
   archive: 'templates:archive',
   downloadOriginal: 'templates:download-original',
@@ -43,6 +44,17 @@ export const templateSessionSchema = z.strictObject(scope);
 export const templateChooseFileSchema = z.strictObject({
   ...scope,
   previousFileId: id.optional(),
+});
+/** 시안 TP-08: 끌어다 놓은 양식 파일입니다. 바이트는 선택과 같은 이름·크기 검사를 거칩니다. */
+export const templateDropFileSchema = z.strictObject({
+  ...scope,
+  previousFileId: id.optional(),
+  filename,
+  bytes: z
+    .instanceof(Uint8Array)
+    .refine(
+      (value: Uint8Array): boolean => value.byteLength <= 20 * 1024 * 1024,
+    ),
 });
 export const templateReadRequestSchema = z.strictObject({
   ...scope,
@@ -91,6 +103,8 @@ export const templatePrepareResultRequestSchema = z.strictObject({
   templateId: id,
   revision,
   content: z.string().min(1).max(65536),
+  /** 이 결과를 만든 대화 이름입니다. 템플릿의 ‘최근 쓴 대화’로 남습니다. */
+  conversation: z.string().trim().min(1).max(200).optional(),
 });
 export const templateDownloadResultRequestSchema = z.strictObject({
   ...scope,
@@ -115,6 +129,14 @@ export const templateMetadataSchema = z.object({
     .object({ sha256: revision, sizeBytes: z.number().int().min(1) })
     .nullable()
     .default(null),
+  /** 등록한 사람입니다(D-186). 옛 템플릿은 비어 있습니다. */
+  author: z
+    .object({
+      userId: z.string().min(1).max(256),
+      displayName: z.string().min(1).max(256),
+    })
+    .nullable()
+    .default(null),
 });
 export const templateSummarySchema = templateMetadataSchema
   .omit({
@@ -123,6 +145,8 @@ export const templateSummarySchema = templateMetadataSchema
   .extend({
     usageCount: z.number().int().min(0).default(0),
     lastUsedAt: z.string().nullable().default(null),
+    /** 마지막으로 결과를 만든 대화 이름입니다(시안 TP-06 ‘최근 쓴 대화’). */
+    lastTitle: z.string().max(200).nullable().default(null),
     starred: z.boolean().default(false),
   });
 export const templateGenerationSchema = z.object({
@@ -213,6 +237,7 @@ export type TemplateSession = z.infer<typeof templateSessionSchema>;
 export type TemplateChooseFileRequest = z.infer<
   typeof templateChooseFileSchema
 >;
+export type TemplateDropFileRequest = z.infer<typeof templateDropFileSchema>;
 export type TemplateReadRequest = z.infer<typeof templateReadRequestSchema>;
 export type TemplateSaveRequest = z.infer<typeof templateSaveRequestSchema>;
 export type TemplateArchiveRequest = z.infer<
@@ -255,6 +280,7 @@ export type TemplatesBridge = {
   chooseFile: (
     request: TemplateChooseFileRequest,
   ) => Promise<TemplateFileResult>;
+  dropFile: (request: TemplateDropFileRequest) => Promise<TemplateFileResult>;
   save: (request: TemplateSaveRequest) => Promise<TemplateDetailResult>;
   archive: (request: TemplateArchiveRequest) => Promise<TemplateDetailResult>;
   downloadOriginal: (

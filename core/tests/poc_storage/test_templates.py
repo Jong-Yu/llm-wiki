@@ -50,6 +50,24 @@ class TemplateStorage(unittest.TestCase):
         self.assertEqual(failure.exception.code, "template_archived")
         self.assertEqual(list(self.wiki.wiki_dir.iterdir()), [])
 
+    def test_author_is_kept_across_versions_and_last_conversation_is_recorded(self):
+        """D-186: 등록한 사람은 첫 판본에서 옮겨 가고, 최근 쓴 대화 이름은 쓰임 기록에만 남는다."""
+        self.scope.display_name = "김디자인"
+        original = self.create()["template"]
+        self.assertEqual(original["author"], {"user_id": "alice", "display_name": "김디자인"})
+        self.templates.scope = SimpleNamespace(store=self.wiki, tenant="project", user_id="bob", display_name="박수정")
+        second = self.update(original)["template"]
+        self.assertEqual(second["author"], original["author"])
+        item = self.templates.list()["items"][0]
+        self.assertEqual((item["usage_count"], item["last_title"]), (0, None))
+        self.templates.record_use(original["id"], "센서 점검 주간 보고")
+        self.assertEqual(self.templates.list()["items"][0]["last_title"], "센서 점검 주간 보고")
+        self.templates.record_use(original["id"])
+        item = self.templates.list()["items"][0]
+        self.assertEqual((item["usage_count"], item["last_title"]), (2, None))
+        with self.assertRaises(TemplateError):
+            self.templates.record_use(original["id"], "줄\n바꿈")
+
     def test_replayed_create_after_update_returns_original_and_rejects_changed_payload(self):
         request = uuid4().hex
         result = self.create(request_id=request)

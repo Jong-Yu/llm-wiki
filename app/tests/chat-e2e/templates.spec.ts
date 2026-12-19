@@ -55,7 +55,7 @@ async function register(
     .first()
     .click();
   await selectFile(application, filePath);
-  await page.getByRole('button', { name: /^고르기/ }).click();
+  await page.getByRole('button', { name: /고르기/ }).click();
   await page
     .getByRole('textbox', { name: '이름', exact: true })
     .fill(name);
@@ -498,23 +498,8 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     await expect(page.getByRole('article', { name: '지침' })).toContainText(
       '다른 편집에서 갱신한 지침',
     );
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
-    await expect(
-      page.getByRole('group', { name: '템플릿 정보' }),
-    ).toContainText('교체양식.txt');
-    const target = join(workRoot, '교체한-원본.txt');
-    await saveTo(app(), target);
-    await page.getByRole('button', { name: '원본 내려받기' }).click();
-    await expect
-      .poll(async (): Promise<string> =>
-        readFile(target, 'utf8').catch((): string => ''),
-      )
-      .toBe('이름: {{이름}}\n내용: {{내용}}');
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
+    // 시안 TP-06(D-186): 상세에는 정보·더보기 단추가 없고, 미리보기 아래 줄에 파일 이름이 나옵니다.
+    await expect(page.getByText(/교체양식\.txt · 첫 장/)).toBeVisible();
     await page.getByRole('button', { name: '편집', exact: true }).click();
     await page
       .getByRole('textbox', { name: '이름', exact: true })
@@ -533,7 +518,7 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     ).toHaveValue('메뉴 왕복 중 보존할 초안');
   });
 
-  test('기타 파일도 등록·원본 보존하고 지원되지 않는 생성은 차단', async ({
+  test('기타 파일도 등록하고 지원되지 않는 생성은 차단', async ({
     launch,
     openChat,
     app,
@@ -561,28 +546,6 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
         .filter({ hasText: /지원/ })
         .last(),
     ).toBeVisible();
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
-    const target = join(workRoot, '보존된-원본.hwp');
-    await saveTo(app(), target);
-    await page.getByRole('button', { name: '원본 내려받기' }).click();
-    await expect
-      .poll(
-        async (): Promise<number> =>
-          (await readFile(target).catch((): Buffer => Buffer.alloc(0))).length,
-      )
-      .toBe(bytes.length);
-    expect(await readFile(target)).toEqual(bytes);
-    await page
-      .getByRole('button', { name: '템플릿 정보', exact: true })
-      .click();
     await shot(page, '미지원-형식-안내');
-    await page.getByRole('button', { name: '더보기', exact: true }).click();
-    await page.getByRole('button', { name: '템플릿 보관' }).click();
-    await page.getByRole('button', { name: '보관', exact: true }).click();
-    await expect(
-      page.getByRole('button', { name: '기존 회사 양식', exact: true }),
-    ).toHaveCount(0);
   });
 });
