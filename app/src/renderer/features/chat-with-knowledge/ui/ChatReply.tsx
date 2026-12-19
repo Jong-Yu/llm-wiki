@@ -139,7 +139,7 @@ type ChatReplyProps = {
   onCopyError: () => void;
   templateSnapshot?: TemplateSnapshot;
   templateSession?: TemplateSession;
-  /** 최근 답의 근거가 부족하고 웹을 쓰지 않았을 때만 줍니다(D-186). */
+  /** 최근 답에만 줍니다. 근거가 부족하고 웹을 쓰지 않은 답에서만 카드가 보입니다(D-186). */
   onAllowWeb?: () => void;
 };
 /** 저장된 답변 하나에 본문, 실제 근거, 요청한 파일, 가능한 동작만 붙입니다. */
@@ -339,9 +339,16 @@ export function ChatReply({
       {turn.support && turn.support.level !== 'full' && (
         <SupportNotice support={turn.support} />
       )}
-      {onAllowWeb && !webIncluded && turn.status !== 'failed' && (
-        <WebPermission disabled={disabled} onAllow={onAllowWeb} />
-      )}
+      {onAllowWeb &&
+        !webIncluded &&
+        turn.status !== 'failed' &&
+        // Claude는 근거 충분 정도를 밝히고(D-180), 밝히지 않는 도구는 끝 문단의 ‘확인되지 않음’으로 판단합니다.
+        (noWiki ||
+          (turn.support
+            ? turn.support.level !== 'full'
+            : endsWithLimitation)) && (
+          <WebPermission disabled={disabled} onAllow={onAllowWeb} />
+        )}
       {turn.status === 'failed' && (
         <StatusNotice variant="box" tone="warning">
           이 답변은 실패 상태로 저장되었어요.

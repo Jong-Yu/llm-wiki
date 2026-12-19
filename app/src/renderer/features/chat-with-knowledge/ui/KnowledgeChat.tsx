@@ -780,11 +780,7 @@ function ConnectedKnowledgeChat({
                     templateSnapshot={question?.registeredTemplate}
                     templateSession={access.session}
                     onAllowWeb={
-                      latest?.id === turn.id &&
-                      !!question?.question &&
-                      (turn.support?.level === 'none' ||
-                        turn.support?.level === 'partial' ||
-                        (question?.noEvidence ?? false))
+                      latest?.id === turn.id && !!question?.question
                         ? (): void => {
                             void model.askWithWebOnce(question.question);
                           }

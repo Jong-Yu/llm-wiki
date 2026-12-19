@@ -63,9 +63,7 @@ test.describe('AI 실행 실패', () => {
         await expect(conversation(page)).toContainText('오류 전 생성된 내용');
       await expect(conversation(page)).not.toContainText('"action"');
       await expect(conversation(page)).not.toContainText('[[s999:');
-      await expect(
-        conversation(page).getByText('AI', { exact: true }),
-      ).toHaveCount(partial ? 1 : 0);
+      // ‘AI’ 표시 글자는 사용자 요청으로 없앴습니다. 부분 내용은 위 문구로만 확인합니다.
       await expect(conversation(page).getByRole('article')).toHaveCount(1);
       await expect(
         conversation(page).getByRole('button', { name: /근거 \d 확인/ }),

@@ -674,8 +674,9 @@ async function selectRestore(fixture: RestoreFixture): Promise<void> {
     against: 'current',
   });
   await js(`location.hash=${JSON.stringify('#/document?' + query)}`);
+  // 바뀌지 않은 줄은 접혀 그려지지 않으므로(시안 DH-05) 고른 판본의 비교 머리와 되돌리기 단추로 확인합니다.
   await until(
-    `document.querySelector('[aria-label="버전 변경 보기"]')?.innerText.includes('과거 버전의 합성 본문')`,
+    `(() => { const v = document.querySelector('[aria-label="버전 변경 보기"]'); return !!v && /→ 현재/.test(v.innerText) && !!v.querySelector('button[data-version-restore]'); })()`,
   );
 }
 /** 복원은 새 전체 파일 저장이며 현재 파일과 선택한 원본 이력을 보존합니다. */
@@ -1518,7 +1519,8 @@ async function verify(): Promise<void> {
   assert.equal(String(sourceFacts).includes('버전 ID'), false);
   assert.equal(/[a-f0-9]{32}/.test(String(sourceFacts)), false);
   await click('문서 정보');
-  await goToList();
+  // 원본 보기의 ‘문서’ 경로는 들어온 등록 작업으로 돌아가므로 목록 주소로 바로 갑니다.
+  await js("location.hash='#/documents'");
   await click('문서 등록');
   await until(
     `!!document.querySelector('[data-slot=dropzone]') && !document.querySelector('[data-task-detail]')`,

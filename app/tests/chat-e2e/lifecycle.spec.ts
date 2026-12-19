@@ -6,6 +6,7 @@ import {
   conversation,
   failure,
   lingeringFakeAi,
+  openHistory,
   resize,
 } from './chat';
 
@@ -64,6 +65,8 @@ test.describe('진행 중 상태·취소·복원', () => {
       await page
         .getByRole('link', { name: 'AI 채팅' })
         .click({ timeout: 30_000 });
+      // 다시 열면 마지막 대화가 바로 열리고 목록은 접혀 있으므로 목록을 펼쳐 고릅니다.
+      await openHistory(page);
       await page
         .getByRole('button', { name: /센서 경고 조건을 정리해 줘/ })
         .click();
@@ -413,6 +416,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     await page
       .getByRole('link', { name: 'AI 채팅' })
       .click({ timeout: 30_000 });
+    await openHistory(page);
     await expect(page.getByRole('button', { name: /복원 확인/ })).toBeVisible();
     await shot(page, '재시작-후-목록');
     await page.getByRole('button', { name: /복원 확인/ }).click();
@@ -430,9 +434,7 @@ test.describe('진행 중 상태·취소·복원', () => {
     const first = await launch();
     await openChat(first);
     await first.getByRole('link', { name: '설정', exact: true }).click();
-    await first
-      .getByRole('button', { name: '호출 확인', exact: true })
-      .click();
+    await first.getByRole('button', { name: '호출 확인', exact: true }).click();
     const initialCard = first.locator('[data-level="verified"]');
     await expect(initialCard).toBeVisible();
     const verifiedAt = await initialCard

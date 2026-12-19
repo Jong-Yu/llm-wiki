@@ -43,10 +43,11 @@ export async function newConversation(page: Page): Promise<void> {
 /** 시안 CH: 대화 목록은 머리글의 ‘대화 목록 열기’로 엽니다. 이미 열려 있으면 그대로 둡니다. */
 export async function openHistory(page: Page): Promise<void> {
   const open = page.getByRole('button', { name: '대화 목록 열기' });
+  const list = page.getByRole('complementary', { name: '대화 목록' });
+  // 다시 연 직후에는 머리글이 늦게 그려지므로 단추나 목록 중 하나가 보일 때까지 기다립니다.
+  await open.or(list).first().waitFor();
   if (await open.isVisible()) await open.click();
-  await expect(
-    page.getByRole('complementary', { name: '대화 목록' }),
-  ).toBeVisible();
+  await expect(list).toBeVisible();
 }
 
 /** 창 크기를 바꿉니다. Electron에서는 페이지 뷰포트가 아니라 창 자체를 조절해야 합니다. */
