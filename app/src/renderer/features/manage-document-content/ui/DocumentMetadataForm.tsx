@@ -25,6 +25,8 @@ type DocumentMetadataFormProps = {
   onChange: (fields: EditableMetadata) => void;
   /** 편집 화면은 접힌 한 줄로 시작하고, 충돌 재반영 화면은 펼쳐 둡니다. */
   collapsible?: boolean;
+  /** 문서 정보 칸 안에서 쓸 때는 이미 제목이 있으므로 ‘문서 정보’ 머리를 뺍니다. */
+  hideLegend?: boolean;
 };
 
 /** 제목·태그·설명만 편집하며 ID와 원본 버전은 읽기 전용으로 유지합니다. */
@@ -35,6 +37,7 @@ export function DocumentMetadataForm({
   onChange,
   values,
   collapsible = false,
+  hideLegend = false,
 }: DocumentMetadataFormProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const {
@@ -75,7 +78,7 @@ export function DocumentMetadataForm({
         disabled={disabled}
         className={styles.metadataFields}
       >
-        {!collapsible && <legend>문서 정보</legend>}
+        {!collapsible && !hideLegend && <legend>문서 정보</legend>}
         <TextField
           label="제목"
           {...register('title')}

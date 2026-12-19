@@ -1,4 +1,6 @@
+import { useMemo } from 'react';
 import type { JSX } from 'react';
+import { compareLines } from '@renderer/shared/lib/lineComparison';
 import { ArrowLeftIcon, RotateCcwIcon } from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
 import {
@@ -98,6 +100,19 @@ export function DocumentVersionView({
     model.page && !model.page.next_cursor ? model.page.items.length + 1 : null;
   const mode: VersionComparisonTarget =
     against === 'previous' && canPrevious ? 'previous' : 'current';
+  const leftText =
+    mode === 'previous'
+      ? previous?.status === 'content'
+        ? previous.content
+        : ''
+      : (selected?.content ?? '');
+  const rightText =
+    mode === 'previous' ? (selected?.content ?? '') : current.content;
+  const changedLines = useMemo((): number => {
+    if (!selected) return 0;
+    const diff = compareLines(leftText, rightText);
+    return diff.added + diff.removed;
+  }, [selected, leftText, rightText]);
   return (
     <section aria-label="버전 변경 보기" aria-busy={model.busy}>
       {/* 시안 DH-05: 한 줄 머리(비교 대상 배지 · 바뀐 줄 수 · 되돌리기) 아래에 한 줄 흐름 비교를 둡니다. */}
@@ -110,42 +125,12 @@ export function DocumentVersionView({
               : `${selectedLabel} → 현재${currentNumber !== null ? `(버전 ${currentNumber})` : ''}`}
         </KitBadge>
         {selected && (
+          // 시안 DH-05 간단 비교: 배지 옆에 바뀐 줄 수만 둡니다. 비교 대상·저장 시각은 ‘자세히’에 있습니다.
           <span className="text-muted-foreground">
-            {historyTime(selected.archived_at)}에 저장됨
+            {changedLines > 0 ? `${changedLines}줄 바뀜` : '바뀐 줄 없음'}
           </span>
         )}
-        <div
-          className="ml-auto inline-flex max-w-full flex-wrap rounded-md border"
-          role="group"
-          aria-label="비교 대상"
-        >
-          <KitButton
-            size="sm"
-            variant="ghost"
-            className="rounded-r-none aria-pressed:bg-primary-soft aria-pressed:text-primary"
-            aria-pressed={mode === 'previous'}
-            disabled={!selected || !canPrevious}
-            onClick={(): void => onAgainst('previous')}
-          >
-            {previousNumber !== null
-              ? `버전 ${previousNumber}과 비교`
-              : '바로 앞 버전과 비교'}
-          </KitButton>
-          <KitButton
-            size="sm"
-            variant="ghost"
-            className="rounded-l-none border-l aria-pressed:bg-primary-soft aria-pressed:text-primary"
-            aria-pressed={mode === 'current'}
-            disabled={!selected}
-            onClick={(): void => onAgainst('current')}
-          >
-            현재 본문과 비교
-          </KitButton>
-        </div>
-        <KitButton size="sm" variant="ghost" onClick={onClose}>
-          <ArrowLeftIcon />
-          현재 본문으로 돌아가기
-        </KitButton>
+        <span className="ml-auto" />
         <KitButton
           size="sm"
           variant="outline"
@@ -198,13 +183,7 @@ export function DocumentVersionView({
                   ? `버전 ${selectedNumber}`
                   : '선택한 버전'
             }
-            left={
-              mode === 'previous'
-                ? previous?.status === 'content'
-                  ? previous.content
-                  : ''
-                : selected.content
-            }
+            left={leftText}
             rightTitle={
               mode === 'previous'
                 ? selectedNumber !== null
@@ -212,13 +191,59 @@ export function DocumentVersionView({
                   : '선택한 버전'
                 : '현재 본문'
             }
-            right={mode === 'previous' ? selected.content : current.content}
+            right={rightText}
+            hideSummary
           />
-          <p className={styles.hint}>
-            복원하면 선택한 버전이 새 저장이 되고 지금 본문은 버전으로 남습니다.
-            제목·태그·원본 연결은 당시 정보로 돌아갑니다. 과거 관계와 검토
-            승인은 복원하지 않습니다.
-          </p>
+          {/* 시안 DH-05: 비교 대상 바꾸기·저장 시각·되돌리기 안내는 펼쳐서 봅니다(D-186). */}
+          <details className="mt-3 text-sm">
+            <summary className="cursor-pointer text-muted-foreground">
+              자세히
+            </summary>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              {selected && (
+                <span className="text-muted-foreground">
+                  {historyTime(selected.archived_at)}에 저장됨
+                </span>
+              )}
+              <div
+                className="inline-flex max-w-full flex-wrap rounded-md border"
+                role="group"
+                aria-label="비교 대상"
+              >
+                <KitButton
+                  size="sm"
+                  variant="ghost"
+                  className="rounded-r-none aria-pressed:bg-primary-soft aria-pressed:text-primary"
+                  aria-pressed={mode === 'previous'}
+                  disabled={!selected || !canPrevious}
+                  onClick={(): void => onAgainst('previous')}
+                >
+                  {previousNumber !== null
+                    ? `버전 ${previousNumber}과 비교`
+                    : '바로 앞 버전과 비교'}
+                </KitButton>
+                <KitButton
+                  size="sm"
+                  variant="ghost"
+                  className="rounded-l-none border-l aria-pressed:bg-primary-soft aria-pressed:text-primary"
+                  aria-pressed={mode === 'current'}
+                  disabled={!selected}
+                  onClick={(): void => onAgainst('current')}
+                >
+                  현재 본문과 비교
+                </KitButton>
+              </div>
+              <KitButton size="sm" variant="ghost" onClick={onClose}>
+                <ArrowLeftIcon />
+                현재 본문으로 돌아가기
+              </KitButton>
+            </div>
+            <p className={styles.hint}>
+              복원하면 선택한 버전이 새 저장이 되고 지금 본문은 버전으로
+              남습니다. 제목·태그·원본 연결은 당시 정보로 돌아갑니다. 과거
+              관계와 검토 승인은 복원하지 않습니다.
+            </p>
+          </details>
         </>
       )}
     </section>

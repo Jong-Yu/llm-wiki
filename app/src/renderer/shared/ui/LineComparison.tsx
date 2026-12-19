@@ -12,6 +12,8 @@ type LineComparisonProps = {
   rightTitle: string;
   leftOffset?: number;
   rightOffset?: number;
+  /** 바깥 머리줄이 바뀐 줄 수를 이미 보이면 이 칸의 요약 글은 화면 읽기용으로만 둡니다. */
+  hideSummary?: boolean;
 };
 type LineCellProps = {
   line: ComparedLine | undefined;
@@ -100,6 +102,7 @@ export function LineComparison({
   rightTitle,
   leftOffset = 0,
   rightOffset = 0,
+  hideSummary = false,
 }: LineComparisonProps): JSX.Element {
   // 같은 비교 내 이동에서 큰 문서를 다시 계산하지 않습니다.
   const diff = useMemo(
@@ -137,7 +140,11 @@ export function LineComparison({
   return (
     <section className={styles.root} aria-label="줄별 비교">
       <div className={styles.toolbar}>
-        <h4 ref={heading} tabIndex={-1}>
+        <h4
+          ref={heading}
+          tabIndex={-1}
+          className={hideSummary ? styles.srOnly : undefined}
+        >
           {changedRows > 0 ? `바뀐 줄 ${changedRows}개` : '바뀐 줄 없음'}
           {change && !all && (
             <span className={styles.note}>· 앞뒤 {context}줄 함께</span>

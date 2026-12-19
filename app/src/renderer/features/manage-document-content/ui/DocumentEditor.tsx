@@ -260,15 +260,7 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
         </>
       ) : (
         <>
-          <DocumentMetadataForm
-            key={draft.base.revision}
-            base={draft.base}
-            content={draft.content}
-            disabled={disabled}
-            values={draft.metadata}
-            onChange={model.changeMetadata}
-            collapsible
-          />
+          {/* 시안 DH-06: 본문 편집에는 본문만 둡니다. 제목·태그·설명은 문서 정보 칸의 ‘고치기’에서 고칩니다(D-186). */}
           <label className="sr-only" htmlFor={editorId}>
             Markdown 본문
           </label>

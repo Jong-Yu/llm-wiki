@@ -65,6 +65,7 @@ import {
   TabsList,
   TabsTrigger,
 } from '@renderer/shared/ui/kit';
+import { DocumentInfoEditor } from './DocumentInfoEditor';
 import { DocumentMarkdown } from './DocumentMarkdown';
 import { DocumentEditor, DocumentEditorActions } from './DocumentEditor';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
@@ -242,6 +243,7 @@ function LoadedDocument({
           ? '현재 본문 다시 확인 후 복원할 버전을 다시 비교해 주세요.'
           : null;
   const current = model.current;
+  const [infoEditing, setInfoEditing] = useState(false);
   const evidenceLocation = useMemo(
     (): DocumentEvidenceLocation | null =>
       readDocumentEvidence(parameters, location.state, current.document),
@@ -849,6 +851,32 @@ function LoadedDocument({
           </div>
           {/* 시안 DH-04: 머리 아래 줄을 긋고, 이름 칸은 100px로 둡니다. */}
           <Separator />
+          {infoEditing ? (
+            <DocumentInfoEditor
+              current={current}
+              onCancel={(): void => setInfoEditing(false)}
+              onSaved={async (): Promise<void> => {
+                await model.refreshCurrent('history');
+                setInfoEditing(false);
+              }}
+            />
+          ) : (
+            session.canWrite &&
+            !editing &&
+            !!current.documentId && (
+              // D-186 6번 A안: 본문 편집에서 뺀 제목·태그·설명은 여기서 고칩니다.
+              <KitButton
+                size="sm"
+                variant="outline"
+                className="w-fit"
+                disabled={model.busy || dirty}
+                onClick={(): void => setInfoEditing(true)}
+              >
+                <PencilIcon />
+                제목·태그·설명 고치기
+              </KitButton>
+            )
+          )}
           <PropertyList className="[grid-template-columns:100px_minmax(0,1fr)]!">
             <PropertyItem
               label="설명"
