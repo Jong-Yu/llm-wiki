@@ -122,7 +122,7 @@ try {
     await page.locator('[data-action-count]').innerText(),
   );
   const bounds = [];
-  for (const id of ['4', '5', '6', '7']) {
+  for (const id of ['4', '5', '6']) {
     await page.goto(
       `${pathToFileURL(file).href}#/documents?taskId=${id.repeat(32)}`,
     );
@@ -164,6 +164,24 @@ try {
     Math.max(...bounds.map((box) => box.y)) -
       Math.min(...bounds.map((box) => box.y)) <=
       1,
+  );
+  // 시안 JB-01(D-186): 끝난 작업은 단계 막대 대신 결과 요약 표와 ‘분석 당시 원본 열기’를 보입니다.
+  await page.goto(
+    `${pathToFileURL(file).href}#/documents?taskId=${'7'.repeat(32)}`,
+  );
+  await expect(page.getByRole('tab', { name: '현재 작업' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(page.locator('[data-stage]')).toHaveCount(0);
+  await expect(page.locator('[data-progress-focus]')).toContainText(
+    '저장한 문서',
+  );
+  await expect(
+    page.getByRole('link', { name: '분석 당시 원본 열기', exact: true }),
+  ).toBeVisible();
+  await expect(page.locator('[data-action-count]')).toHaveText(
+    String(progressActionCount),
   );
   await page.goto(`${pathToFileURL(file).href}#/documents?loading=1`);
   const loadingBounds = await page
@@ -207,7 +225,7 @@ try {
     .click();
   await page.getByRole('link', { name: '작업으로 돌아가기' }).click();
   assert.equal(page.url(), serverUrl);
-  await page.getByRole('button', { name: '실행 기록', exact: true }).click();
+  await page.getByRole('tab', { name: '처리 기록', exact: true }).click();
   await page.getByRole('link', { name: '작업으로 돌아가기' }).click();
   assert.equal(page.url(), serverUrl);
   await expect(page.locator('[data-action-count]')).toHaveText(
@@ -356,9 +374,8 @@ try {
   await page
     .getByRole('button', { name: '검사 응답 도착', exact: true })
     .click();
-  await expect(
-    page.getByRole('heading', { name: '등록 완료', exact: true }),
-  ).toBeVisible();
+  // 시안 JB-01(D-186): 끝난 작업은 결과 요약 표의 ‘결과’ 줄에 상태를 보입니다.
+  await expect(page.locator('[data-progress-focus]')).toContainText('등록 완료');
   await expect(resume).toHaveCount(0);
   remoteCounts = await page.evaluate(() =>
     window.__remoteProgressChecks.counts(),
@@ -426,9 +443,7 @@ try {
   await expect(page.locator('[data-action-count]')).toHaveText(
     String(beforeHistoryActions + 2),
   );
-  await page
-    .getByRole('button', { name: '등록 진행 열기', exact: true })
-    .click();
+  await page.getByRole('tab', { name: '현재 작업', exact: true }).click();
   await expect(page.locator('[data-task-detail]')).toBeVisible();
   await expect(page.locator('[data-action-count]')).toHaveText(
     String(beforeHistoryActions + 2),
@@ -498,7 +513,7 @@ try {
   await expect(page).toHaveURL(/workflowId=c+&returnTask=c+/);
   await expect(page.locator('[data-action-count]')).toHaveText('0');
   await page.goBack();
-  await page.getByRole('button', { name: '등록 진행 열기' }).click();
+  await page.getByRole('tab', { name: '현재 작업' }).click();
   await expect(page.locator('[data-task-detail]')).toBeVisible();
   await expect(
     page.getByRole('link', { name: '등록할 내용 확인' }),
