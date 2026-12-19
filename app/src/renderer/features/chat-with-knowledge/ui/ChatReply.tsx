@@ -14,6 +14,7 @@ import {
 } from '../model/fileSummary';
 import {
   citationChip,
+  citationLineSummary,
   citationText,
   webBasisSummary,
 } from '../model/chatCitations';
@@ -170,10 +171,23 @@ export function ChatReply({
             { web: boolean; items: number[] },
           ]): JSX.Element => {
             const Glyph = group.web ? Globe : FileText;
+            const first = group.items[0] ?? 0;
+            const lines = citationLineSummary(
+              group.items.map(
+                (index: number): KnowledgeValue => citations[index],
+              ),
+            );
+            // 시안 CH-13: 문서마다 카드 하나(이름 · ‘3·4·8행 외’ · 근거 수). 누르면 첫 근거부터 오른쪽에 엽니다.
             return (
-              <div
+              <button
                 key={key}
-                className="flex min-w-0 items-start gap-3 rounded-lg border bg-muted/40 p-3 text-sm"
+                type="button"
+                data-slot="citation-card"
+                data-chat-evidence-trigger={turn.id + ':' + first}
+                aria-label={`근거 ${first + 1} 확인 · ${citationChip(citations[first])} · 근거 ${group.items.length}개`}
+                title="인용문과 출처 보기"
+                className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={(): void => onEvidence(first)}
               >
                 <span
                   className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground"
@@ -181,49 +195,18 @@ export function ChatReply({
                 >
                   <Glyph className="size-4" />
                 </span>
-                <span className="grid min-w-0 flex-1 gap-1.5">
+                <span className="grid min-w-0 flex-1">
                   <span className="truncate font-medium">
                     {key.replace(/^web:/, '')}
                   </span>
-                  <span className="flex flex-wrap gap-1">
-                    {group.items.map((index: number): JSX.Element => (
-                      <button
-                        key={index}
-                        type="button"
-                        data-slot="citation-chip"
-                        className="inline-flex h-6 items-center rounded-sm bg-background px-1.5 text-xs text-muted-foreground hover:bg-primary-soft hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        data-chat-evidence-trigger={turn.id + ':' + index}
-                        aria-label={`근거 ${index + 1} 확인 · ${citationChip(citations[index])}`}
-                        title="인용문과 출처 보기"
-                        onClick={(): void => onEvidence(index)}
-                      >
-                        {citationChip(citations[index]).includes(' · ') ? (
-                          <>
-                            <span className="sr-only">
-                              {citationChip(citations[index]).split(' · ')[0]}
-                              {' · '}
-                            </span>
-                            {citationChip(citations[index])
-                              .split(' · ')
-                              .slice(1)
-                              .join(' · ')}
-                          </>
-                        ) : (
-                          // 줄 위치가 없으면 문서 이름을 되풀이하지 않고 근거 번호로 구분합니다.
-                          <>
-                            <span className="sr-only">
-                              {citationChip(citations[index])}
-                              {' · '}
-                            </span>
-                            근거 {index + 1}
-                          </>
-                        )}
-                      </button>
-                    ))}
-                  </span>
+                  {lines && (
+                    <span className="truncate text-xs text-muted-foreground">
+                      {lines}
+                    </span>
+                  )}
                 </span>
                 <Badge variant="outline">근거 {group.items.length}</Badge>
-              </div>
+              </button>
             );
           },
         )}
