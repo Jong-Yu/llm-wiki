@@ -25,7 +25,7 @@ function chipBadge(item: ChatAttachment): string {
     : 'FILE';
 }
 
-/** "붙여넣은 텍스트 #1 +24줄", "3,200자 읽음", "앞 12,000자만 읽음"처럼 얼마나 담았는지 알립니다. */
+/** "붙여넣은 텍스트 #1 +24줄", "3,200자 읽음", "앞 20,000자만 읽음"처럼 얼마나 담았는지 알립니다. */
 function chipDetail(item: ChatAttachment): string {
   if (item.kind === 'text')
     return item.truncated

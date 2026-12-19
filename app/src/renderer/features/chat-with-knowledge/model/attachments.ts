@@ -12,7 +12,7 @@ export type ChatAttachment = {
 
 /** 첨부 하나·전체의 글자 수 한도입니다. 서버의 한 턴 한도(65,536자)와 AI 입력 크기 안에서 정합니다. */
 export const ATTACHMENT_COUNT_LIMIT = 20;
-export const ATTACHMENT_ITEM_LIMIT = 12000;
+export const ATTACHMENT_ITEM_LIMIT = 20000;
 export const ATTACHMENT_TOTAL_LIMIT = 40000;
 export const ATTACHMENT_FULL_MESSAGE = `첨부는 최대 ${ATTACHMENT_COUNT_LIMIT}개, 전체 ${ATTACHMENT_TOTAL_LIMIT.toLocaleString()}자까지 담을 수 있어요.`;
 /** 이보다 길거나 줄이 많은 붙여넣기는 입력창에 풀지 않고 칩으로 접습니다. */

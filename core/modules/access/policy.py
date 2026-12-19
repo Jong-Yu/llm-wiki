@@ -54,6 +54,8 @@ class AccessScope:
     policy_revision: str
     store: WikiStore
     access_revision: str = ""
+    # 작성 기록에 남길 그때의 사용자 이름입니다. 권한 판단에는 쓰지 않습니다.
+    display_name: str = ""
 
 
 def _object(pairs):
@@ -379,4 +381,5 @@ class AccessPolicy:
             policy_revision=revision,
             store=store,
             access_revision=self.access_revision(policy, user_id),
+            display_name=policy["users"][user_id].get("display_name", user_id),
         )

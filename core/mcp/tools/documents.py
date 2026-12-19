@@ -10,7 +10,7 @@ from pydantic import Field, StrictInt, StrictStr
 
 from core.mcp.results import _error_details, _invoke, _relative_path
 from core.mcp.schemas import RevisionInput
-from core.common.access import access_dict
+from core.common.access import access_dict, author_dict
 from core.mcp.request_context import _authorized_scope
 from core.mcp.tools.analysis_jobs import _job_authorizer
 from core.modules.access.policy import AccessDenied
@@ -104,7 +104,7 @@ def _register_document_tools(server: MCPServer, get_store: Callable[[], WikiStor
         def write():
             from core.modules.documents.history import save_content
             scope = _authorized_scope.get()
-            actor = access_dict(scope) if scope is not None else None
+            actor = author_dict(scope) if scope is not None else None
             def before_commit():
                 if scope is None:
                     return

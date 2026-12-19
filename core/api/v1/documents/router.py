@@ -11,6 +11,7 @@ from core.modules.access.policy import AccessScope
 from core.modules.knowledge.catalogue import list_catalogue
 from core.modules.documents.history import list_versions, read_version, save_content, restore_version
 from core.modules.documents.changes import document_fields
+from core.common.access import author_dict
 from .schemas import ContentQuery, DocumentContent, DocumentPage, CatalogueQuery, VersionsQuery, SaveContent, RestoreContent, TrashDocument, TrashQuery, RestoreMany
 from core.modules.documents import trash
 from core.modules.documents.store import RevisionConflictError, StorageBusyError
@@ -117,7 +118,7 @@ async def save(request: Request, tenant: str, token: Annotated[str, Depends(cred
     """본문 편집을 공통 저장기에 넘겨 수정 전 전체 이력과 기준 판본을 지킨다."""
     def operation(scope, body):
         return save_content(scope.store, body.document, body.content, body.expected_revision,
-            actor=access_value(scope), origin="human", reason=body.reason, prepare_metadata=True,
+            actor=author_dict(scope), origin="human", reason=body.reason, prepare_metadata=True,
             before_commit=lambda: reauthorize(request, tenant, token, "write", body.profile, expected=scope))
     return await json_operation(request, tenant, token, SaveContent, "write", operation)
 
@@ -143,6 +144,6 @@ async def restore(request: Request, tenant: str, token: Annotated[str, Depends(c
     """과거 본문을 새 저장으로 적용하되 그래프나 승인 상태를 자동 복원하지 않는다."""
     def operation(scope, body):
         return restore_version(scope.store, body.document, body.history_id, body.expected_revision,
-            actor=access_value(scope), reason=body.reason,
+            actor=author_dict(scope), reason=body.reason,
             before_commit=lambda: reauthorize(request, tenant, token, "write", body.profile, expected=scope))
     return await json_operation(request, tenant, token, RestoreContent, "write", operation)

@@ -86,11 +86,13 @@ export function WorkspaceLogin({
   const recent = tools.connection?.recentAccounts ?? [];
   const askRelogin = !waiting && !!tools.connection?.warning && !relogin;
   // 시안 LG-10: 로그인 상태를 읽지 못하면 상자 하나에 새로고침을 둡니다.
+  // ‘다른 계정으로 로그인’을 누르면 상태를 못 읽었어도 입력 화면을 엽니다.
   const loadFailed =
-    !waiting && !tools.connection && tools.connectionPending === null;
+    !waiting && !tools.connection && tools.connectionPending === null && !other;
   const choosing = !waiting && !other && recent.length > 0;
   const inlineError = choosing && tried !== null;
-  const formShown = !waiting && !choosing && !!tools.connection && !askRelogin;
+  const formShown =
+    !waiting && !choosing && (!!tools.connection || other) && !askRelogin;
   // 시안 LG-07: 로그인 실패는 붉은 알림 칸이며, 입력 화면에서는 탭 바로 아래에 둡니다.
   const errorAlert = tools.connectionError ? (
     <Alert variant="destructive">
@@ -191,7 +193,7 @@ export function WorkspaceLogin({
               setOther(true);
             }}
           />
-        ) : tools.connection ? (
+        ) : tools.connection || other ? (
           <>
             <ServerAccessForm
               remembered
@@ -224,6 +226,17 @@ export function WorkspaceLogin({
               >
                 <RefreshCw />
                 새로고침
+              </KitButton>
+              {/* 시안 LG-10: 새로고침 옆에 다른 계정으로 로그인 */}
+              <KitButton
+                size="sm"
+                variant="outline"
+                onClick={(): void => {
+                  tools.clearConnectionError();
+                  setOther(true);
+                }}
+              >
+                다른 계정으로 로그인
               </KitButton>
             </AlertActions>
           </Alert>
@@ -263,18 +276,6 @@ export function WorkspaceLogin({
         )}
         {/* 시안 CardFooter: 내용과 바닥글 사이 24 */}
         <div className="mt-6 flex flex-wrap items-center gap-3">
-          {tools.connectionError && !waiting && !inlineError && !loadFailed && (
-            <KitButton
-              variant="link"
-              size="sm"
-              disabled={tools.connectionPending !== null}
-              onClick={(): void => {
-                void tools.refresh();
-              }}
-            >
-              연결 다시 확인
-            </KitButton>
-          )}
           {waiting || askRelogin || !tools.connection ? null : (
             <KitButton asChild variant="link" size="sm">
               <Link to="/guide">

@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from core.api.dependencies import access_value
+from core.common.access import author_dict
 from core.modules.access.auth import AuthService
 from core.modules.access.policy import AccessPolicy
 from core.modules.documents import trash
@@ -126,13 +127,16 @@ def seed(root, user_id):
     ontology = OntologyStore(wiki)
     reviews = ReviewStore(wiki)
 
-    def save(document, body, title, **metadata):
+    author = author_dict(scope)
+
+    def save(document, body, title, origin="human", **metadata):
         previous = None
         if (wiki.wiki_dir / document).exists():
             snapshot = wiki.read(document)
             previous = snapshot.revision
             metadata["document_id"] = parse_document(snapshot.content).metadata["document_id"]
-        wiki.save(document, render_document(body, title=title, **metadata), expected_revision=previous)
+        wiki.save(document, render_document(body, title=title, **metadata), expected_revision=previous,
+                  actor=author, origin=origin)
         return wiki.read(document)
 
     # 1) 온도 센서: 관계·속성·후보가 있고 일부만 검토한 현재 그래프. 시안(DH)처럼 버전 3까지 쌓는다.

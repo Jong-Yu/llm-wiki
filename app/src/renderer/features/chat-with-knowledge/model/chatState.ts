@@ -1,4 +1,4 @@
-import { ATTACHMENT_COUNT_LIMIT } from './attachments';
+import { ATTACHMENT_COUNT_LIMIT, ATTACHMENT_ITEM_LIMIT } from './attachments';
 import { z } from 'zod';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
@@ -60,7 +60,7 @@ const attachmentSchema = z.object({
   id: z.string().min(1).max(64),
   kind: z.enum(['text', 'file']),
   name: z.string().min(1).max(200),
-  text: z.string().max(12000),
+  text: z.string().max(ATTACHMENT_ITEM_LIMIT),
   truncated: z.boolean(),
 });
 const chatThreadBase = z.object({
