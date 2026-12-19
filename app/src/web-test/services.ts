@@ -397,6 +397,9 @@ export async function createWebServices(
   register(CONNECTION_CHANNELS.forgetSaved, 0, (): Promise<unknown> =>
     connection.forgetSaved(),
   );
+  register(CONNECTION_CHANNELS.workspaceCounts, 0, (): Promise<unknown> =>
+    connection.workspaceCounts(),
+  );
   register(
     CONNECTION_CHANNELS.forgetRecent,
     1,

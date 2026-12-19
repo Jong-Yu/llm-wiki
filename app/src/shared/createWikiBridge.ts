@@ -350,6 +350,7 @@ import type {
   AccountRequest,
   ConnectionResult,
   RememberedAccount,
+  WorkspaceCounts,
   SelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 import {
@@ -1052,6 +1053,21 @@ export function createWikiBridge(
         parseConnectionResult(
           await invoke(CONNECTION_CHANNELS.forgetRecent, account),
         ),
+      /** 공간별 문서 수만 받습니다. 형식이 맞지 않는 값은 버립니다. */
+      workspaceCounts: async (): Promise<WorkspaceCounts> => {
+        const value: unknown = await invoke(
+          CONNECTION_CHANNELS.workspaceCounts,
+        );
+        if (typeof value !== 'object' || value === null) return {};
+        return Object.fromEntries(
+          Object.entries(value).filter(
+            ([key, count]: [string, unknown]): boolean =>
+              key.length <= 64 &&
+              Number.isSafeInteger(count) &&
+              (count as number) >= 0,
+          ),
+        ) as WorkspaceCounts;
+      },
       /** 서버 연결 요청과 비밀 없는 응답만 지정된 채널로 전달합니다. */
       connect: async (request: ConnectRequest): Promise<ConnectionResult> =>
         parseConnectionResult(

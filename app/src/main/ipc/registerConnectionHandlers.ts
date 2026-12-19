@@ -401,6 +401,11 @@ export async function registerConnectionHandlers(
     service.forgetSaved(),
   );
   register(
+    CONNECTION_CHANNELS.workspaceCounts,
+    0,
+    (): Promise<Record<string, number>> => service.workspaceCounts(),
+  );
+  register(
     CONNECTION_CHANNELS.forgetRecent,
     1,
     (value: unknown): Promise<ConnectionResult> =>

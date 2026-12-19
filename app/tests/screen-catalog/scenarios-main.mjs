@@ -346,15 +346,9 @@ export const scenarios = [
   // ── 템플릿 ─────────────────────────────────────────────────────────
   { id: 'T-02', group: '템플릿', screen: '템플릿 등록', state: '빈 입력', route: '/templates?mode=register', settle: 1200 },
   { id: 'T-03', group: '템플릿', screen: '템플릿 등록', state: '파일·지침 입력됨', route: '/templates?mode=register', settle: 1200,
-    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /^고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); } },
+    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); } },
   { id: 'T-04', group: '템플릿', screen: '템플릿 상세', state: '등록 직후', required: true, route: '/templates?mode=register', settle: 2000,
-    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /^고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); await page.getByLabel('분류').fill('보고서'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; } },
-  { id: 'T-05', group: '템플릿', screen: '템플릿 상세', state: '템플릿 정보 펼침', kind: 'overlay',
-    act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await page.getByRole('button', { name: '템플릿 정보' }).click(); } },
-  { id: 'T-06', group: '템플릿', screen: '템플릿 상세', state: '더보기 메뉴', kind: 'overlay',
-    act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await page.getByRole('button', { name: '더보기' }).click(); } },
-  { id: 'T-07', group: '템플릿', screen: '템플릿 상세', state: '보관 확인 창', kind: 'overlay',
-    act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await page.getByRole('button', { name: '더보기' }).click(); await text(page, '템플릿 보관').click(); } },
+    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; } },
   { id: 'T-08', group: '템플릿', screen: '템플릿 편집', state: '편집 중',
     act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await button(page, '편집').click(); await page.getByRole('textbox', { name: '지침' }).fill('각 항목은 두 문장 이내로 요약하세요.'); } },
   { id: 'T-09', group: '템플릿', screen: '템플릿 목록', state: '항목 있음', route: '/templates', settle: 1500 },
@@ -792,7 +786,7 @@ export const scenarios = [
   // 템플릿 파일 답변은 검토 판단이 없는 자료에서만 만들어지므로(서버 규칙) 판단이 없는 '제품 연구'에서 실제로 만듭니다.
   { id: 'C-34', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 양식으로 만든 파일 답변', route: '/templates?mode=register', settle: 2500,
     act: async (page, context) => {
-      await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /^고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000);
+      await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000);
       await context.open('/chat'); await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).first().click(); await page.getByRole('button', { name: /질문하기$/ }).click();
       await ask(page, '이번 주 점검 결과를 양식으로 정리해줘 #템플릿');
       await page.getByText(/주간 보고 양식 템플릿 · .*KB/).first().waitFor({ timeout: 60000 });

@@ -227,6 +227,13 @@ def _indexed_keys(store, namespace, scope, entries, *, after, limit, reverse=Fal
         return None
 
 
+def count_documents(store: WikiStore) -> dict:
+    """작업 공간 고르기에 보일 위키 문서 수(D-186). 다 세지 못하면 complete=False."""
+    with store._write_lock():
+        records, skipped, _scanned, truncated = _scan(store)
+    return {"documents": len(records), "complete": not skipped and not truncated}
+
+
 def list_documents(store: WikiStore, *, tenant: str, scope_key: str,
                    limit: int = DEFAULT_PAGE_SIZE, cursor: str | None = None,
                    include_status: bool = False) -> dict:

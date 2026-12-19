@@ -11,6 +11,7 @@ from core.modules.access.policy import AccessScope
 from core.modules.knowledge.catalogue import list_catalogue
 from core.modules.documents.history import list_versions, read_version, save_content, restore_version
 from core.modules.documents.changes import document_fields
+from core.modules.documents.listing import count_documents
 from core.common.access import author_dict
 from .schemas import ContentQuery, DocumentContent, DocumentPage, CatalogueQuery, VersionsQuery, SaveContent, RestoreContent, TrashDocument, TrashQuery, RestoreMany
 from core.modules.documents import trash
@@ -21,6 +22,12 @@ from core.modules.sources.contracts import SourceConflictError
 from core.modules.sources.store import SourceStore
 
 router = APIRouter(tags=["documents"])
+
+
+@router.get("/documents/count", response_model=Envelope[dict[str, JsonValue]])
+def document_count(query: Annotated[TrashQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
+    """작업 공간 고르기에 보일 현재 권한 범위의 위키 문서 수를 읽는다(D-186)."""
+    return envelope({**count_documents(scope.store), "access": access_value(scope)})
 
 
 @router.get("/documents/trash", response_model=Envelope[dict[str, JsonValue]])

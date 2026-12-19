@@ -17,6 +17,25 @@ from .values import _display_collection
 
 
 MAX_PASSAGE_CHARACTERS = 4000
+# 구조 상세의 ‘의견’(시안 OE-05, D-186): 이 개념이 걸린 판단에 사람이 적은 사유, 최근 것부터.
+MAX_COMMENTS = 5
+
+
+def _comments(entry, entity_id):
+    """개념이 주체·대상인 판단 기록의 사유를 최근 순으로 모은다. 되돌린 판단과 되돌림 기록은 사유만 보인다."""
+    found = []
+    for event in reversed(entry.get("history") or []):
+        reason = event.get("reason")
+        claim = (event.get("target") or {}).get("claim") or {}
+        if (not isinstance(reason, str) or not reason.strip()
+                or entity_id not in (claim.get("subject"), claim.get("object"))):
+            continue
+        found.append({"reason": reason.strip(), "action": event.get("action") or "",
+                      "user_id": (event.get("actor") or {}).get("user_id"),
+                      "timestamp": event.get("timestamp")})
+        if len(found) == MAX_COMMENTS:
+            break
+    return found
 
 
 def _source_passage(entry, entity):
@@ -121,5 +140,5 @@ def glossary(owner, document, entity_id, expected_state_revision, *, limit=10):
             skipped.append({"document": document, "code": "source_context_limit"})
         return {"document": _ref(entry), "entity": deepcopy(entity), "source_passage": passage,
                 "source_passage_status": passage_status,
-                **selected, "totals": totals,
+                **selected, "totals": totals, "comments": _comments(entry, entity_id),
                 "coverage": {"complete": not skipped and not truncated, "truncated": truncated, "skipped": skipped}}

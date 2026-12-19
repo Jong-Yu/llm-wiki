@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { conceptTypeSchema } from '@contracts/ontologyExploration.contract';
 import type {
   ConceptType,
+  OntologyGlossaryCard,
   OntologyMapConcept,
   OntologyMapPreview,
   OntologySearchItem,
@@ -29,6 +30,7 @@ import {
 } from '@renderer/shared/ui/kit';
 import {
   ontologySearchOptions,
+  ontologyConceptNotesOptions,
   ontologyTypesOptions,
 } from '../api/ontologyExploration.queries';
 import { ontologyTypes } from '../model/ontologyLabels';
@@ -107,6 +109,8 @@ export function OntologyStructure({
   const current =
     shown.find((row: ConceptRow): boolean => rowKey(row) === picked) ??
     shown[0];
+  const notes = useQuery(ontologyConceptNotesOptions(scope, current?.concept));
+  const definition = conceptDefinition(notes.data);
   const pendingTotal = shown.reduce(
     (sum: number, row: ConceptRow): number => sum + (row.pending_count ?? 0),
     0,
@@ -394,6 +398,15 @@ export function OntologyStructure({
               </dd>
               <dt className="text-muted-foreground">속성</dt>
               <dd className="m-0">{current.concept.attribute_count}</dd>
+              {/* 시안 OE-05 ‘정의’: 정의문 대신 개념이 나온 원문 구절을 보입니다(D-186). */}
+              {definition && (
+                <>
+                  <dt className="text-muted-foreground">정의</dt>
+                  <dd className="m-0 leading-6" title="개념이 나온 원문 구절">
+                    {definition}
+                  </dd>
+                </>
+              )}
             </dl>
             <div className="grid gap-1">
               <span className="text-xs font-medium text-muted-foreground">
@@ -424,6 +437,33 @@ export function OntologyStructure({
                 },
               )}
             </div>
+            {notes.data && notes.data.comments.length > 0 && (
+              // 시안 OE-05 ‘의견’: 이 개념이 걸린 판단에 사람이 적은 사유입니다(D-186).
+              <div className="grid gap-1">
+                <span className="text-xs font-medium text-muted-foreground">
+                  의견 {notes.data.comments.length}
+                </span>
+                {notes.data.comments.map(
+                  (
+                    item: OntologyGlossaryCard['comments'][number],
+                    index: number,
+                  ): JSX.Element => (
+                    <div
+                      key={`${item.timestamp ?? ''}-${index}`}
+                      className="rounded-md bg-muted p-2 leading-6"
+                    >
+                      {item.reason}
+                      {item.user_id ? (
+                        <span className="text-muted-foreground">
+                          {' '}
+                          — {item.user_id}
+                        </span>
+                      ) : null}
+                    </div>
+                  ),
+                )}
+              </div>
+            )}
             <Button
               variant="outline"
               size="sm"
@@ -452,3 +492,19 @@ const originLabels: Record<OntologyMapPreview['origin'], string> = {
   policy: '전문가 승인',
   independent: '전문가 승인',
 };
+
+/** 개체에 붙은 원문 표현을 먼저, 없으면 원문 문단을 정의 자리에 씁니다. */
+function conceptDefinition(card: OntologyGlossaryCard | undefined): string {
+  if (!card) return '';
+  const evidence = card.entity.evidence;
+  const quote =
+    typeof evidence === 'string'
+      ? evidence
+      : typeof evidence === 'object' &&
+          evidence !== null &&
+          !Array.isArray(evidence) &&
+          typeof evidence.quote === 'string'
+        ? evidence.quote
+        : (card.source_passage?.quote ?? '');
+  return quote.trim();
+}

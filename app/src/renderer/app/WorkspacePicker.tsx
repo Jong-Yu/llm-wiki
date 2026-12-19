@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { ArrowRightIcon, FolderOpenIcon, Loader2Icon } from 'lucide-react';
-import type { WorkspaceMembership } from '@contracts/connection.contract';
+import type {
+  WorkspaceCounts,
+  WorkspaceMembership,
+} from '@contracts/connection.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import {
   Alert,
@@ -90,6 +93,20 @@ export function WorkspacePicker({
   const [failed, setFailed] = useState<string | null>(null);
   const [usage, setUsage] = useState<Usage>((): Usage => readUsage(userId));
   const autoTried = useRef(false);
+  // 시안 LG: 카드 아래 줄에 ‘문서 N · 마지막으로 쓴 곳’. 세지 못한 공간은 숫자 없이 둡니다(D-186).
+  const [counts, setCounts] = useState<WorkspaceCounts>({});
+  useEffect((): (() => void) => {
+    let live = true;
+    void connectionGateway
+      .workspaceCounts()
+      .then((value: WorkspaceCounts): void => {
+        if (live) setCounts(value);
+      })
+      .catch((): void => undefined);
+    return (): void => {
+      live = false;
+    };
+  }, [connectionId]);
 
   const open = async (workspace: WorkspaceMembership): Promise<void> => {
     setOpening(workspace.id);
@@ -145,7 +162,14 @@ export function WorkspacePicker({
       <ul className="m-0 grid list-none gap-2 p-0">
         {ordered.map((workspace: WorkspaceMembership): JSX.Element => {
           const last = workspace.id === usage.last;
-          const used = usedLabel(usage.at[workspace.id], last);
+          const used = [
+            counts[workspace.id] === undefined
+              ? ''
+              : `문서 ${counts[workspace.id]}`,
+            usedLabel(usage.at[workspace.id], last),
+          ]
+            .filter(Boolean)
+            .join(' · ');
           return (
             <li key={workspace.id}>
               <button

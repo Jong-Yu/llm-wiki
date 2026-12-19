@@ -278,13 +278,23 @@ class TrashApiTests(ServerFixture):
         self.actor = access_value(self.scope)
         self.saved = self.scope.store.save("example.md", "Exact body\r\n", expected_revision=None)
 
+    def count(self):
+        response = self.client.get(self.prefix + "/documents/count", headers=self.headers())
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["data"]["documents"], response.json()["data"]["complete"]
+
     def test_document_api_round_trip_and_cas(self):
         body = {"document": "example.md", "expected_revision": self.saved.revision}
+        # D-186: 작업 공간 고르기의 문서 수는 휴지통 문서를 빼고 센다.
+        self.assertEqual(self.count(), (1, True))
+        self.assertEqual(self.client.get(self.prefix + "/documents/count", params={"extra": "1"},
+                                         headers=self.headers()).status_code, 422)
         wrong = self.client.post(self.prefix + "/documents/trash", json={**body, "expected_revision": "0" * 64}, headers=self.headers())
         self.assertEqual(wrong.status_code, 409)
         response = self.client.post(self.prefix + "/documents/trash", json=body, headers=self.headers())
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["data"]["state"], "trashed")
+        self.assertEqual(self.count(), (0, True))
         listing = self.client.get(self.prefix + "/documents/trash", headers=self.headers())
         self.assertEqual(listing.status_code, 200, listing.text)
         self.assertTrue(listing.json()["data"]["complete"])
