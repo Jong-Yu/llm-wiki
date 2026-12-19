@@ -276,7 +276,9 @@ def list_documents(store: WikiStore, *, tenant: str, scope_key: str,
             status = {}
             if include_status:
                 from core.modules.ontology.status import graph_status
-                status = {"graph_status": graph_status(store, document, snapshot.revision)}
+                from .history import version_count
+                status = {"graph_status": graph_status(store, document, snapshot.revision),
+                          "version_count": version_count(store, document)}
             items.append({"document": document, "revision": snapshot.revision,
                           "source_status": "linked" if fields["metadata"].get("source") else "unlinked",
                           **status, **fields})

@@ -1,3 +1,4 @@
+import { editReason } from '../model/versionChange';
 import { knowledgeGateway } from '@renderer/platform/knowledge';
 import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import { sameAccessRevision } from '@contracts/connection.contract';
@@ -192,6 +193,8 @@ export async function saveDocumentContent(
 ): Promise<ContentResult<SaveReceipt>> {
   try {
     if (!(await verifyContentScope(base))) return changedScope();
+    // 시안 DH-04: 버전 목록에 ‘본문 2줄 수정’처럼 보이도록 바뀐 내용을 함께 기록합니다.
+    const reason = editReason(base.content, content);
     const result = await workspaceGateway.execute({
       connectionId: base.connectionId,
       expectedScope: contentScope(base),
@@ -200,6 +203,7 @@ export async function saveDocumentContent(
         document: base.document,
         content,
         expected_revision: base.revision,
+        ...(reason ? { reason } : {}),
       },
     });
     if (!result.ok) return result;

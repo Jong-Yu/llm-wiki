@@ -572,6 +572,8 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
       document,
       content,
       expected_revision: revision.nullable(),
+      /** 서버 작성 기록에 남길 바뀐 내용 한 줄입니다(예: ‘본문 2줄 수정’). */
+      reason: z.string().min(1).max(2000).optional(),
     }),
   }),
   z.strictObject({

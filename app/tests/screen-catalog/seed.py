@@ -129,24 +129,24 @@ def seed(root, user_id):
 
     author = author_dict(scope)
 
-    def save(document, body, title, origin="human", **metadata):
+    def save(document, body, title, origin="human", reason=None, **metadata):
         previous = None
         if (wiki.wiki_dir / document).exists():
             snapshot = wiki.read(document)
             previous = snapshot.revision
             metadata["document_id"] = parse_document(snapshot.content).metadata["document_id"]
         wiki.save(document, render_document(body, title=title, **metadata), expected_revision=previous,
-                  actor=author, origin=origin)
+                  actor=author, origin=origin, reason=reason)
         return wiki.read(document)
 
     # 1) 온도 센서: 관계·속성·후보가 있고 일부만 검토한 현재 그래프. 시안(DH)처럼 버전 3까지 쌓는다.
     body = "# 온도 센서 인터페이스\n\n" + "\n".join(SENSOR_LINES) + "\n"
-    for draft in (SENSOR_LINES[:6], SENSOR_LINES[:7]):
+    for draft, reason in ((SENSOR_LINES[:6], None), (SENSOR_LINES[:7], "본문 1줄 수정")):
         save("설계/온도-센서-인터페이스.md", "# 온도 센서 인터페이스\n\n" + "\n".join(draft) + "\n",
-             "온도 센서 인터페이스", tags=["센서", "인터페이스"],
+             "온도 센서 인터페이스", reason=reason, tags=["센서", "인터페이스"],
              description="냉각수 온도 센서와 경고 관리자의 연결 규칙")
     sensor = save("설계/온도-센서-인터페이스.md", body, "온도 센서 인터페이스",
-                  tags=["센서", "인터페이스"], description="냉각수 온도 센서와 경고 관리자의 연결 규칙")
+                  reason="본문 %d줄 수정" % (len(SENSOR_LINES) - 7), tags=["센서", "인터페이스"], description="냉각수 온도 센서와 경고 관리자의 연결 규칙")
     ontology.generate("설계/온도-센서-인터페이스.md", sensor.revision, [
         entity("sensor", "온도 센서", "physical_object", SENSOR_LINES[0]),
         entity("can", "CAN 버스", "system", SENSOR_LINES[1]),

@@ -3,6 +3,7 @@ import { useLocation, useSearchParams } from 'react-router';
 import {
   MissingDocument,
   SourceDetail,
+  SourceFileName,
 } from '@renderer/features/browse-document-library';
 import { ManageDocumentContent } from '@renderer/features/manage-document-content';
 import { sourceAnalysisStarter } from '../documents/sourceAnalysisStarter';
@@ -28,6 +29,16 @@ function renderSource(
       version={version}
       analysisStarter={sourceAnalysisStarter}
       embedded={{ onVersionChange }}
+    />
+  );
+}
+
+function renderSourceName(sourceId: string, version: string): ReactNode {
+  return (
+    <SourceFileName
+      sourceId={sourceId}
+      version={version}
+      fallback="원본 연결됨"
     />
   );
 }
@@ -66,6 +77,7 @@ export function DocumentDetailPage(): JSX.Element {
       key={path}
       path={path}
       renderSource={renderSource}
+      renderSourceName={renderSourceName}
       renderProgress={renderProgress}
       renderProgressBadge={renderProgressBadge}
       renderMissing={renderMissing}

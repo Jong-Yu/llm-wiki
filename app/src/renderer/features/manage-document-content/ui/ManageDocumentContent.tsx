@@ -47,6 +47,7 @@ import {
   XIcon,
 } from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
+import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
 import {
   Alert,
@@ -135,6 +136,8 @@ type DocumentTabs = {
     version: string,
     onVersionChange: (version: string) => void,
   ) => ReactNode;
+  /** 머리줄의 ‘원본 파일이름’입니다. 없으면 ‘원본 연결됨’을 보입니다. */
+  renderSourceName?: (sourceId: string, version: string) => ReactNode;
   /** 등록 진행 탭 안에 그릴 화면입니다. */
   renderProgress?: (document: string, sourceId: string | null) => ReactNode;
   /** 등록 진행 탭 이름 옆의 상태 표시(시안 DH)입니다. */
@@ -151,6 +154,7 @@ function LoadedDocument({
   refreshing,
   refreshError,
   renderSource,
+  renderSourceName,
   renderProgress,
   renderProgressBadge,
 }: LoadedDocumentProps): JSX.Element {
@@ -414,6 +418,14 @@ function LoadedDocument({
       (row: DocumentRelationRow): boolean =>
         !row.candidate && row.decision === 'unreviewed',
     ).length ?? 0;
+  const updatedRecord =
+    current.authorship?.status === 'recorded'
+      ? current.authorship.updated
+      : null;
+  const updatedAt =
+    updatedRecord && typeof updatedRecord.recorded_at === 'string'
+      ? updatedRecord.recorded_at
+      : null;
   const versionCount = history.page
     ? `${history.page.items.length + 1}${history.page.next_cursor ? '+' : ''}`
     : null;
@@ -518,7 +530,16 @@ function LoadedDocument({
             })}{' '}
             KB
             {versionCount ? ` · 버전 ${versionCount}` : ''}
-            {sourceRef ? ' · 원본 연결됨' : ''}
+            {/* 시안 DH-01: ‘2026.11.26 19:52 수정 · 원본 센서-점검-기준.pdf’ */}
+            {updatedAt ? ` · ${formatTimestamp(updatedAt)} 수정` : ''}
+            {sourceRef && (
+              <>
+                {' · '}
+                {renderSourceName
+                  ? renderSourceName(sourceRef.id, sourceRef.version)
+                  : '원본 연결됨'}
+              </>
+            )}
           </p>
         </header>
         <Tabs
@@ -865,6 +886,7 @@ function LoadedDocument({
           <Separator />
           <DocumentVersionList
             model={history}
+            authorship={current.authorship}
             selectedId={versionId}
             onSelect={selectVersion}
           />
@@ -878,6 +900,7 @@ function LoadedDocument({
 export function ManageDocumentContent({
   path,
   renderSource,
+  renderSourceName,
   renderProgress,
   renderProgressBadge,
   renderMissing,
@@ -969,6 +992,7 @@ export function ManageDocumentContent({
       refreshing={model.refreshing}
       refreshError={model.refreshError}
       renderSource={renderSource}
+      renderSourceName={renderSourceName}
       renderProgress={renderProgress}
       renderProgressBadge={renderProgressBadge}
     />

@@ -570,7 +570,10 @@ export function DocumentLibrary({
                                   <span className="truncate text-sm text-muted-foreground">
                                     {item.kind === 'source'
                                       ? `${item.format.toUpperCase()} 원본`
-                                      : `Wiki 문서 · ${item.document.split('/').at(-1) ?? ''}`}
+                                      : // 시안 DL-01: ‘Wiki 문서 · 버전 N’. 옛 서버는 파일 이름을 보입니다.
+                                        item.versionCount
+                                        ? `Wiki 문서 · 버전 ${item.versionCount}`
+                                        : `Wiki 문서 · ${item.document.split('/').at(-1) ?? ''}`}
                                     {linked.length > 1
                                       ? ` · Wiki ${linked.length}개`
                                       : ''}

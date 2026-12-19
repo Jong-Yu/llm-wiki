@@ -797,6 +797,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                       : '문서는 작업 공간마다 따로 있습니다.'
                   }
                   connectionId={snapshot.connectionId}
+                  userId={snapshot.userId}
                   workspaces={snapshot.workspaces}
                 />
               )}

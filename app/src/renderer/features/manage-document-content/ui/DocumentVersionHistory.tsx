@@ -17,6 +17,7 @@ import type {
 } from '../api/documentContent.api';
 import type { DocumentHistoryModel } from '../model/useDocumentHistory';
 import { DocumentComparison } from './DocumentComparison';
+import { describeChange } from '../model/versionChange';
 import styles from './ManageDocumentContent.module.scss';
 
 export type VersionComparisonTarget = 'previous' | 'current';
@@ -54,6 +55,8 @@ function historyTime(value: string | null): string {
 
 type DocumentVersionMenuProps = {
   model: DocumentHistoryModel;
+  /** 현재 버전 줄에 ‘시각 · 바뀐 내용’을 적을 서버 작성 기록입니다. */
+  authorship?: DocumentContent['authorship'];
   selectedId: string | null;
   onSelect: (historyId: string | null) => void;
 };
@@ -225,6 +228,7 @@ export function DocumentVersionView({
 /** 문서 정보 칸의 버전 목록(시안 DH-04): 현재 버전을 칠하고 이전 버전마다 ‘비교’를 둡니다. */
 export function DocumentVersionList({
   model,
+  authorship,
   selectedId,
   onSelect,
 }: DocumentVersionMenuProps): JSX.Element {
@@ -239,6 +243,25 @@ export function DocumentVersionList({
     );
   const count = `${page.items.length + 1}${page.next_cursor ? '+' : ''}`;
   const latest = page.items[0];
+  // 시안 DH-04: 현재 버전도 ‘19:52 · 본문 2줄 수정’처럼 마지막 저장 시각과 바뀐 내용을 적습니다.
+  const updated = authorship?.status === 'recorded' ? authorship.updated : null;
+  const updatedAt =
+    updated && typeof updated.recorded_at === 'string'
+      ? updated.recorded_at
+      : null;
+  const currentSub = updatedAt
+    ? [
+        historyTime(updatedAt),
+        describeChange(
+          typeof updated?.reason === 'string' ? updated.reason : null,
+          updated?.origin,
+        ),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : latest
+      ? `${historyTime(latest.archived_at)} 이후`
+      : '';
   return (
     <div className="grid gap-1">
       <h3 className="m-0 text-sm font-semibold">버전 {count}</h3>
@@ -252,9 +275,9 @@ export function DocumentVersionList({
         >
           <span className="grid flex-1">
             <span className="text-sm font-medium">현재 버전</span>
-            {latest && (
+            {currentSub && (
               <span className="text-xs text-muted-foreground">
-                {historyTime(latest.archived_at)} 이후
+                {currentSub}
               </span>
             )}
           </span>
@@ -268,15 +291,18 @@ export function DocumentVersionList({
             </KitButton>
           )}
         </li>
-        {page.items.map((item: VersionItem): JSX.Element => {
+        {page.items.map((item: VersionItem, index: number): JSX.Element => {
           const number = versionNumber(page, item.history_id);
-          const sub = [
-            historyTime(item.archived_at),
-            historyAuthor(item),
-            item.reason ?? '',
-          ]
+          // 시안 DH-04: ‘시각 · 바뀐 내용’. 가장 처음 버전은 ‘처음 등록’, 작성자는 마우스를 올리면 보입니다.
+          const first = !page.next_cursor && index === page.items.length - 1;
+          const change =
+            first && !item.reason?.trim()
+              ? '처음 등록'
+              : describeChange(item.reason, item.origin);
+          const sub = [historyTime(item.archived_at), change]
             .filter(Boolean)
             .join(' · ');
+          const author = historyAuthor(item);
           const on = selectedId === item.history_id;
           return (
             <li
@@ -296,9 +322,14 @@ export function DocumentVersionList({
                 <span
                   className="truncate text-xs text-muted-foreground"
                   title={
-                    item.archived_at
-                      ? formatTimestampWithZone(item.archived_at)
-                      : undefined
+                    [
+                      item.archived_at
+                        ? formatTimestampWithZone(item.archived_at)
+                        : '',
+                      author,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ') || undefined
                   }
                 >
                   {sub}

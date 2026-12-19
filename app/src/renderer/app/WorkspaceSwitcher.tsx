@@ -1,3 +1,4 @@
+import { rememberWorkspaceUse } from './WorkspacePicker';
 import { useEffect, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import type {
@@ -95,6 +96,8 @@ export function WorkspaceSwitcher({
     if (!alive.current) return;
     setSwitching(false);
     if (result?.ok) {
+      if (result.data.status === 'connected')
+        rememberWorkspaceUse(result.data.userId, workspace.id);
       onNavigate();
       return;
     }
