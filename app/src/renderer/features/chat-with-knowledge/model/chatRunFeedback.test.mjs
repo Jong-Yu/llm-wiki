@@ -460,7 +460,14 @@ await test('오류 안내는 도구·형식·미완료·연결을 구분하고 �
   );
   assert.equal(chatRunFailure('ai_cli_event_rejected').connection, false);
   assert.match(chatRunFailure('ai_invalid_result').title, /결과/);
-  assert.match(chatRunFailure('ai_incomplete_turn').title, /끝나기 전/);
+  assert.equal(
+    chatRunFailure('ai_incomplete_turn').title,
+    '답변을 마치지 못했습니다',
+  );
+  assert.match(
+    chatRunFailure('ai_incomplete_turn').message,
+    /비정상으로 끝났습니다/,
+  );
   assert.equal(chatRunFailure('ai_cli_unavailable').connection, true);
   assert.equal(chatRunFailure('ai_execution_failed').connection, false);
   assert.equal(chatRunFailure('unknown').connection, false);
@@ -473,7 +480,12 @@ await test('오류 안내는 도구·형식·미완료·연결을 구분하고 �
     chatRunFailure('ai_windows_dependency_missing').connection,
     true,
   );
-  assert.match(chatRunFailure('unknown').title, /답변 처리 중 오류/);
+  assert.equal(chatRunFailure('unknown').title, '답변을 마치지 못했습니다');
+  assert.match(chatRunFailure('unknown').message, /작업을 완료하지 못했습니다/);
+  assert.notEqual(
+    chatRunFailure('unknown').message,
+    chatRunFailure('ai_incomplete_turn').message,
+  );
   const notices = rememberChatRunNotice(
     [],
     run({

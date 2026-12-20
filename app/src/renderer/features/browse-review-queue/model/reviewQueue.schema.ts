@@ -31,6 +31,8 @@ export const reviewQueueItemSchema = z.discriminatedUnion('kind', [
     status: z.enum(['unreviewed', 'defer']),
     ref: documentRef,
     claim: knowledgeClaimSchema,
+    subject_label: z.string().optional(),
+    object_label: z.string().optional(),
   }),
   z.object({
     key,
@@ -56,6 +58,10 @@ export const reviewQueueItemSchema = z.discriminatedUnion('kind', [
 ]);
 
 const todoExtras = {
+  display_number: z
+    .string()
+    .regex(/^[RT]-\d+$/)
+    .optional(),
   todo_kind: z.enum(['relation', 'content', 'extract']),
   time: z.string().nullable(),
   document: text.refine(isDocumentPath).nullable(),
@@ -66,6 +72,7 @@ const contentCheck = z.object({
   status: z.literal('unreviewed'),
   workflow_id: id,
   title: z.string().max(4096),
+  warning_count: z.number().int().nonnegative().nullish(),
   created_at: z.string().nullable(),
   ...todoExtras,
 });

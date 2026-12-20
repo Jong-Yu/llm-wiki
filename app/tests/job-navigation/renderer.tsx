@@ -149,6 +149,48 @@ Object.defineProperty(window, 'wiki', {
     },
     ...(visual
       ? {
+          sources: {
+            versions: async (): Promise<unknown> => {
+              const { source_ref: ref } = visualJob().job;
+              const access = {
+                userId: 'fixture-user',
+                tenant: 'fixture',
+                profileId: 'default',
+                domain: null,
+                viewpoint: null,
+                policyRevision: 'e'.repeat(64),
+              };
+              const latest = 'a'.repeat(32);
+              return {
+                ok: true,
+                data: {
+                  connectionId: 'fixture',
+                  sourceId: ref.source_id,
+                  currentVersion: latest,
+                  title: '센서 경고 조건',
+                  documents: [],
+                  registrationRevision: ref.registration_revision,
+                  access,
+                  traceId: '3'.repeat(32),
+                  versions: [ref.source_version, latest].map(
+                    (sourceVersion: string, index: number) => ({
+                      sourceVersion,
+                      sourceSha256: index ? '0'.repeat(64) : ref.source_sha256,
+                      sizeBytes: ref.size_bytes,
+                      kind: 'file',
+                      format: 'pdf',
+                      filename: '센서-경고-조건.pdf',
+                      title: '센서 경고 조건',
+                      createdAt: index
+                        ? '2026-11-01T01:41:00Z'
+                        : '2026-10-31T01:41:00Z',
+                      actor: access,
+                    }),
+                  ),
+                },
+              };
+            },
+          },
           aiSessions: {
             read: async (): Promise<unknown> => ({
               ...visualActivity,
@@ -236,7 +278,15 @@ function Fixture(): JSX.Element {
   }, []);
   if (visual)
     return (
-      <MemoryRouter initialEntries={['/jobs?jobId=' + jobId]}>
+      <MemoryRouter
+        initialEntries={[
+          {
+            pathname: '/jobs',
+            search: '?jobId=' + jobId,
+            state: { workflowReturnTo: '/documents?jobId=' + jobId },
+          },
+        ]}
+      >
         <AppShell>
           <RetainedWorkspace
             render={(): JSX.Element => <AnalysisJobWorkspace jobId={jobId} />}

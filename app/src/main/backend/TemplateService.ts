@@ -13,6 +13,7 @@ import {
 } from '@contracts/templates.contract';
 import type {
   TemplateSession,
+  TemplateListRequest,
   TemplateChooseFileRequest,
   TemplateReadRequest,
   TemplateSaveRequest,
@@ -213,6 +214,7 @@ export class TemplateService {
     method: 'GET' | 'POST' | 'PUT' = 'GET',
     body?: FormData | Record<string, unknown>,
     mutation: boolean = false,
+    search?: string,
   ): Promise<BytesResult> {
     const controller = new AbortController();
     this.#requests.add(controller);
@@ -221,7 +223,7 @@ export class TemplateService {
       if (!this.#connection.isAnalysisCurrent(context)) return changed();
       const query =
         method === 'GET'
-          ? `?${new URLSearchParams({ profile: context.selection.profile }).toString()}`
+          ? `?${new URLSearchParams({ profile: context.selection.profile, ...(search ? { search } : {}) }).toString()}`
           : '';
       const response = await fetchServerApi(
         `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/templates${path}${query}`,
@@ -302,8 +304,16 @@ export class TemplateService {
     method: 'GET' | 'POST' | 'PUT' = 'GET',
     body?: FormData | Record<string, unknown>,
     mutation: boolean = false,
+    search?: string,
   ): Promise<JsonResult> {
-    const result = await this.#request(context, path, method, body, mutation);
+    const result = await this.#request(
+      context,
+      path,
+      method,
+      body,
+      mutation,
+      search,
+    );
     if (!result.ok) return result;
     try {
       const value: unknown = JSON.parse(
@@ -336,10 +346,17 @@ export class TemplateService {
   }
 
   /** 목록에는 지침 전체나 파일 바이트를 포함하지 않습니다. */
-  async list(request: TemplateSession): Promise<TemplateListResult> {
+  async list(request: TemplateListRequest): Promise<TemplateListResult> {
     const context = await this.#context(request);
     if ('ok' in context) return context;
-    const result = await this.#json(context, '');
+    const result = await this.#json(
+      context,
+      '',
+      'GET',
+      undefined,
+      false,
+      request.search,
+    );
     if (!result.ok) return result;
     try {
       const page = z

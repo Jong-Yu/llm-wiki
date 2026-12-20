@@ -11,6 +11,11 @@ export const authScenarios = [
     screen: '로그인',
     state: '첫 실행 · 로그인 탭',
     required: true,
+    after: async (page) => {
+      await page.getByRole('button', { name: '로그인', exact: true }).click();
+      await page.getByText('이름을 입력해 주세요.', { exact: true }).waitFor();
+      await page.getByText('서버 주소를 입력해 주세요.', { exact: true }).waitFor();
+    },
   },
   {
     id: 'A-02',
@@ -20,6 +25,11 @@ export const authScenarios = [
     required: true,
     act: async (page) => {
       await page.getByText('회원가입', { exact: true }).click();
+    },
+    after: async (page) => {
+      await page.getByRole('button', { name: '가입하고 시작', exact: true }).click();
+      await page.getByText('이름을 입력해 주세요.', { exact: true }).waitFor();
+      await page.getByText('서버 주소를 입력해 주세요.', { exact: true }).waitFor();
     },
   },
   {
@@ -101,7 +111,7 @@ export const authScenarios = [
     },
   },
   {
-    id: 'A-13',
+    id: 'A-13R',
     group: '로그인',
     screen: '배정 대기',
     state: '관리자에게 배정 요청 칸',
@@ -123,6 +133,22 @@ export const authScenarios = [
       await page.getByRole('button', { name: '관리자에게 배정 요청' }).click();
       await page.getByText(/관리자 1명에게 보냄/).waitFor();
     },
+  },
+  {
+    id: 'A-14B', group: '로그인', screen: '배정 대기', state: '관리자에게 다시 알림',
+    data: 'altered', route: '/documents',
+    rules: { 'admin:call': { mode: 'transform', fn: "if (value?.ok && value.data.request) { value.data.request.count = 2; value.data.request.notified_at = new Date().toISOString(); } return value;" } },
+    act: async (page) => { await page.getByText(/방금 다시 알림/).waitFor(); },
+  },
+  {
+    id: 'A-14C', group: '로그인', screen: '배정 대기', state: '배정 확인 실패',
+    data: 'altered', route: '/documents',
+    rules: { 'connection:refresh-access': { mode: 'replace', fn: "return { ok: false, error: { code: 'network_unavailable', message: '서버에 연결할 수 없습니다.' } };" } },
+    act: async (page) => {
+      await page.getByRole('button', { name: '지금 확인', exact: true }).click();
+      await page.getByText('배정 여부를 확인하지 못했습니다').waitFor();
+    },
+    after: async (page, context) => { await context.rules({}); await context.open('/documents'); },
   },
   {
     id: 'A-08',

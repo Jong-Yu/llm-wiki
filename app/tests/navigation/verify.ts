@@ -178,7 +178,9 @@ async function verify(): Promise<void> {
   await input('input[name=serverUrl]', serverUrl);
   await js("document.querySelector('input[value=signup]').click()");
   await click('가입하고 시작');
-  await until("document.body.innerText.includes('작업 공간 배정을 기다리고 있습니다')");
+  await until(
+    "document.body.innerText.includes('작업 공간 배정을 기다리고 있습니다')",
+  );
   const waiting = parseConnectionResult(
     await js('window.wiki.connection.getState()'),
   );
@@ -278,7 +280,9 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     ),
     false,
   );
-  await js('document.querySelector(\'button[aria-label="뒤로가기"]\').click()');
+  await js(
+    'document.querySelector(\'button[aria-label$="뒤로가기"]\').click()',
+  );
   await until("location.hash === '#/documents'");
   assert.equal(
     await js(
@@ -372,7 +376,9 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     `!!document.querySelector(${JSON.stringify(active + ' textarea[name=document-markdown]')})`,
   );
   await input(active + ' textarea[name=document-markdown]', draft);
-  await input(active + ' input[name=description]', '메뉴 이동 뒤 유지할 설명');
+  // D-186에 따라 본문 편집과 문서 정보 수정은 분리합니다.
+  const descriptionField = `document.querySelector(${JSON.stringify(active + ' input[name=description]')})`;
+  assert.equal(await js(`!!${descriptionField}`), false);
   await click('취소');
   // 문서 상세는 탭으로 나뉘었습니다(개선 시안 DH). 관계 탭에서 지도로 갑니다.
   await tab('관계');
@@ -390,14 +396,9 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     ),
     draft,
   );
-  assert.equal(
-    await js(
-      `document.querySelector(${JSON.stringify(active + ' input[name=description]')}).value`,
-    ),
-    '메뉴 이동 뒤 유지할 설명',
-  );
+  assert.equal(await js(`!!${descriptionField}`), false);
   pass(
-    'document editor draft and metadata survive ontology/settings navigation',
+    'document body draft survives ontology/settings navigation and metadata stays separate',
   );
   await go(docB);
   await until(visibleIncludes('문서 B'));
@@ -426,9 +427,11 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   assert.ok(
     await js(`(() => {
     const source = document.querySelector(${JSON.stringify(active)});
-    const select = source.querySelector('select').getBoundingClientRect();
-    const download = [...source.querySelectorAll('button')].find(button => button.textContent.includes('내려받기')).getBoundingClientRect();
-    return select.height === 28 && download.height === 28 && Math.abs(select.top + select.height / 2 - download.top - download.height / 2) < 1;
+    const details = source.querySelector('aside[aria-label="원본 정보"]');
+    const preview = source.querySelector('[aria-label="원본 내용"]').getBoundingClientRect();
+    const select = details.querySelector('select').getBoundingClientRect();
+    const download = [...details.querySelectorAll('button')].find(button => button.textContent.includes('내려받기')).getBoundingClientRect();
+    return preview.width > 0 && preview.right <= details.getBoundingClientRect().left && select.height >= 32 && download.height >= 28 && select.bottom <= download.top && Math.abs(select.left - download.left) < 1;
   })()`),
   );
   await capture('source-reading-wide');
@@ -468,7 +471,8 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   await go('/jobs');
   await until(visibleIncludes('분석 작업'));
   await go('/analysis-proposals?document=navigation-a.md');
-  await until(visibleIncludes('관계 추출 결과 비교'));
+  await until(visibleIncludes('관계 추출 결과'));
+  await until(visibleIncludes('비교할 결과가 없습니다'));
   assert.equal(await js("!!document.querySelector('dialog[open]')"), false);
   pass(
     'session, job, and proposal comparison addresses render actual pages without dialogs',
@@ -490,7 +494,10 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   );
   const picked = ['navigation-a.md', 'register-batch.md', 'register-batch.txt'];
   for (const name of picked)
-    await writeFile(join(root, name), `# ${name}\n\n여러 파일 등록 검증 본문\n`);
+    await writeFile(
+      join(root, name),
+      `# ${name}\n\n여러 파일 등록 검증 본문\n`,
+    );
   // 네이티브 선택 창 대신 고른 경로만 돌려줍니다. 읽기·검사는 제품 main이 그대로 합니다.
   Object.assign(dialog, {
     showOpenDialog: async (): Promise<Electron.OpenDialogReturnValue> => ({
@@ -506,7 +513,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
     `document.querySelector(${JSON.stringify(active + ' [data-slot="dropzone"]')}).click()`,
   );
   await until(
-    "document.querySelectorAll('[aria-label=\"등록할 파일\"] > li').length === 3",
+    'document.querySelectorAll(\'[aria-label="등록할 파일"] > li\').length === 3',
   );
   await until(visibleIncludes('같은 이름 확인 중') + ' === false');
   assert.equal(

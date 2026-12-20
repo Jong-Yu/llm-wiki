@@ -1,3 +1,9 @@
+import { useDocumentRouteTitles } from '@renderer/features/browse-document-library';
+import {
+  useRouteTitles,
+  seenDocumentHeading,
+  documentTitleKey,
+} from '@renderer/shared/lib/routeTitle';
 import { WorkspaceLogin } from '@renderer/features/configure-workspace-tools';
 import type { JSX } from 'react';
 import {
@@ -32,6 +38,26 @@ import { AdminPage } from '@renderer/pages/admin/AdminPage';
 import { AccessRequestPanel } from '@renderer/features/manage-workspace-admin';
 import { AppShell } from './AppShell';
 import { RetainedWorkspace } from './RetainedWorkspace';
+
+/** 로그인한 작업 공간에서만 목록을 거치지 않고 연 문서의 이름을 읽습니다. */
+function WorkspaceTitles(): null {
+  const location = useLocation();
+  const titles = useRouteTitles();
+  const params = new URLSearchParams(location.search);
+  const document = params.get('path') ?? params.get('document');
+  useDocumentRouteTitles(
+    ['/chat', '/review'].includes(location.pathname) ||
+      (['/document', '/analysis-proposals', '/ontology'].includes(
+        location.pathname,
+      ) &&
+        !!document &&
+        (!titles.has(documentTitleKey(document)) ||
+          (location.pathname === '/document' &&
+            seenDocumentHeading(document)?.sizeBytes === undefined))),
+    location.pathname === '/document',
+  );
+  return null;
+}
 
 /** 이전 화면 주소의 문서·대화 선택값을 유지하며 현재 주소로 연결합니다. */
 function LegacyRouteRedirect(): JSX.Element {
@@ -129,8 +155,9 @@ export function App(): JSX.Element {
       adminContent={
         location.pathname === '/admin' ? <AdminPage standalone /> : undefined
       }
-      waitingExtra={<AccessRequestPanel />}
+      waitingRequest={AccessRequestPanel}
     >
+      <WorkspaceTitles />
       <AppShell>
         <RetainedWorkspace render={renderWorkspaceRoutes} />
       </AppShell>

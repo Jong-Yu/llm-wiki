@@ -131,6 +131,32 @@ assert.equal(partial.steps[1]?.state, 'complete');
 assert.equal(partial.steps[2]?.state, 'failed');
 assert.equal(partial.hasPreviousResults, false);
 assert.equal(partial.primaryAction, null);
+assert.equal(partial.steps[1]?.recordedAt, undefined);
+const timed = structuredClone(detail);
+const savedWiki = timed.receipts[0]?.receipt;
+if (!savedWiki) throw new Error('Wiki 저장 영수증 누락');
+const savedAt = '2026-10-31T01:43:00Z';
+const failedAt = '2026-10-31T01:44:00Z';
+savedWiki.recorded_at = savedAt;
+timed.job.events = [
+  {
+    kind: 'reported',
+    timestamp: failedAt,
+    details: { run_id: timed.job.run_id, reported_status: 'failed' },
+  },
+];
+const timedView = buildDocumentTaskView(linkedTask, { analysis: timed });
+assert.equal(timedView.steps[1]?.recordedAt, savedAt);
+assert.equal(timedView.steps[2]?.recordedAt, failedAt);
+assert.equal(timedView.attempts.length, linkedTask.conversions.length);
+timed.job.run_id = '7'.repeat(32);
+savedWiki.recorded_at = 'not-a-time';
+const otherRun = buildDocumentTaskView(linkedTask, { analysis: timed });
+assert.equal(otherRun.steps[1]?.recordedAt, undefined);
+assert.equal(otherRun.steps[2]?.recordedAt, undefined);
+console.log(
+  'PASS 현재 저장·실패 시각만 표시하고 다른 실행의 종료 시각과 변환 횟수를 구분',
+);
 const live = structuredClone(detail);
 live.local.status = 'running';
 assert.equal(
@@ -359,7 +385,7 @@ activeOntology.job.active_input_ref = {
 const ontologyView = buildDocumentTaskView(linkedTask, {
   analysis: activeOntology,
 });
-assert.equal(ontologyView.status, '온톨로지 구성 중');
+assert.equal(ontologyView.status, '관계 추출 중');
 assert.equal(ontologyView.measurement, null);
 assert.equal(ontologyView.steps[1]?.state, 'complete');
 const missingWikiProof = structuredClone(activeOntology);
@@ -374,7 +400,7 @@ assert.equal(
   'ontology',
 );
 const serverOnly = buildAnalysisProgressView(activeOntology, true);
-assert.equal(serverOnly.status, '온톨로지 구성 중');
+assert.equal(serverOnly.status, '관계 추출 중');
 assert.equal(serverOnly.steps[0]?.state, 'unavailable');
 assert.equal(serverOnly.completedStepCount, 1);
 assert.equal(serverOnly.measurement, null);
@@ -418,7 +444,7 @@ const resumable = buildDocumentTaskView(linkedTask, {
   processing: { ...oldSession, detail, phase: 'partial' },
 });
 assert.equal(resumable.primaryAction?.id, 'execute');
-assert.equal(resumable.primaryAction?.label, '온톨로지 재개');
+assert.equal(resumable.primaryAction?.label, '관계 추출 재개');
 assert.equal(
   buildDocumentTaskView(linkedTask, {
     analysis: detail,

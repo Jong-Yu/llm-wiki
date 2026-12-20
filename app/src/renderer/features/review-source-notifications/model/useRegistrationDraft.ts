@@ -12,6 +12,7 @@ import { RegistrationDraftController } from './RegistrationDraftController';
 
 type DraftModel = {
   restored: RegistrationDraft | null;
+  restoredAt: string | null;
   ready: boolean;
   status: string;
   pending: boolean;
@@ -29,6 +30,7 @@ export function useRegistrationDraft(
   const generation = useRef(0);
   const writes = useRef({ generation: 0, count: 0 });
   const [restored, setRestored] = useState<RegistrationDraft | null>(null);
+  const [restoredAt, setRestoredAt] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [status, setStatus] = useState('초안을 확인하고 있습니다.');
   const [pending, setPending] = useState(false);
@@ -44,6 +46,7 @@ export function useRegistrationDraft(
       if (generation.current !== current) return;
       setReady(false);
       setRestored(null);
+      setRestoredAt(null);
       setStatus('초안을 확인하고 있습니다.');
       if (identityKey) {
         if (!hasRegistrationDraftBridge()) {
@@ -60,6 +63,7 @@ export function useRegistrationDraft(
             .then((draft: RegistrationDraft | null): void => {
               if (generation.current !== current) return;
               setRestored(draft);
+              setRestoredAt(instance.restoredAt);
               setReady(true);
               setStatus(
                 draft
@@ -127,5 +131,5 @@ export function useRegistrationDraft(
     },
     [],
   );
-  return { restored, ready, status, pending, reload, save, clear };
+  return { restored, restoredAt, ready, status, pending, reload, save, clear };
 }

@@ -148,23 +148,17 @@ class InputViewReportingTests(unittest.IsolatedAsyncioTestCase):
 
     @fixtures.isolated_server
     async def test_warning_does_not_hide_actual_unread_or_trigger_repair(self):
+        # 미독은 숨기지 않고 그대로 저장 진단에 남는다. 저장은 막지 않는다(D-191).
         self.seed_history_before_capture()
         self.capture_assembly()
         adapter = ReportingAdapter(unread=True)
-        with patch('core.client.semantic_check.run_semantic_check') as checker:
-            with self.assertRaises(Exception) as stopped:
-                await self.execute(adapter, input_view='current-review-v1', semantic_check=True)
-        self.assertEqual(client_error_code(stopped.exception), 'analysis_input_incomplete')
-        checker.assert_not_called()
+        await self.execute(adapter, input_view='current-review-v1')
         self.assertEqual(adapter.calls, 1)
-        self.assertFalse(self.graph_writes()[0]['save'])
+        self.assertTrue(self.graph_writes()[0]['save'])
         self.assertEqual(self.graph_writes()[0]['diagnostics'], adapter.values[0]['diagnostics'])
-        self.assertEqual(self.failures()[0]['receipts'][-1]['state'], 'draft')
-        self.assertEqual(self.failures()[0]['receipts'][-1]['diagnostics']['report'], adapter.values[0]['diagnostics'])
-        self.assertEqual(OntologyStore(self.wiki)._path('context.md').read_bytes(), self.graph_before)
+        self.assertTrue(self.graph_writes()[0]['diagnostics']['unread_ranges'])
         self.assertEqual(ReviewStore(self.wiki)._path('context.md').read_bytes(), self.review_before)
-        self.assertFalse(OntologyStore(self.wiki)._path('pump.md').exists())
-        self.assertEqual(list((self.root / 'work').rglob('draft-validation.json')), [])
+        self.assertTrue(OntologyStore(self.wiki)._path('pump.md').exists())
 
     def test_full_configuration_retains_legacy_shape_and_hash(self):
         adapter = ReportingAdapter()

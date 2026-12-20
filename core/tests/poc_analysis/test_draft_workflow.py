@@ -374,18 +374,14 @@ class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.failures()[0]["error_code"], "ai_cancelled")
 
     @isolated_server
-    async def test_unread_is_preserved_as_draft_without_repair_or_semantic_check(self):
+    async def test_unread_is_saved_with_its_diagnostics_without_repair(self):
+        # 관계 추출의 미독은 저장을 막지 않고 진단으로 남긴다(D-191).
         adapter = DraftAdapter(("unread",))
-        with patch("core.client.semantic_check.run_semantic_check") as checker:
-            with self.assertRaises(Exception) as stopped:
-                await self.execute(adapter, semantic_check=True)
-        self.assertEqual(client_error_code(stopped.exception), "analysis_input_incomplete")
-        checker.assert_not_called()
+        await self.execute(adapter)
         self.assertEqual(adapter.calls, 1)
         self.assertEqual(len(self.graph_writes()), 1)
-        self.assertFalse(self.graph_writes()[0]["save"])
-        self.assertEqual(self.failures()[0]["receipts"][-1]["state"], "draft")
-        self.assert_no_graph()
+        self.assertTrue(self.graph_writes()[0]["save"])
+        self.assertTrue(self.graph_writes()[0]["diagnostics"]["unread_ranges"])
 
     @isolated_server
     async def test_changed_source_after_generation_stops_before_repair(self):

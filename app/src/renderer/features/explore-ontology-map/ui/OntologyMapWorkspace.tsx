@@ -50,6 +50,7 @@ import {
   invalidatesScope,
   loadCorrectionBasis,
   saveOntologyDecision,
+  workspaceScopeForOntology,
 } from '../api/ontologyMap.api';
 import {
   ontologyWorkspaceRoute,
@@ -435,11 +436,8 @@ export function OntologyMapWorkspace({
       expected_state_revision: receipt.stateRevision,
       reason: '저장 직후 되돌림',
     };
-    const {
-      permissions: _permissions,
-      connectionId,
-      ...expectedScope
-    } = basis.scope;
+    const { connectionId } = basis.scope;
+    const expectedScope = workspaceScopeForOntology(basis.scope);
     const result = await saveOntologyDecision(
       basis,
       kind === 'relation'

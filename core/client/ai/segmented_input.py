@@ -17,18 +17,25 @@ from .rule_selection import COMMON_INSTRUCTIONS, STAGE_INSTRUCTIONS, select_rule
 
 
 POLICY = "whole_source_cumulative_windows_and_retained_limits_v6"
-ENABLED = False  # 새 원문의 구간 경계 근거 재검토가 끝나지 않아 비활성을 유지한다.
+ENABLED = True  # 큰 문서를 한 번에 분석할 수 없어 사용자가 구간 분할을 켜기로 했다(2026-12-20). 경계 재검토가 끝나지 않으면 결과를 공개하지 않는다.
 WINDOW_BYTES = 256 * 1024
 OVERLAP_BYTES = 8 * 1024
 MAX_SEGMENTS = 128
 MAX_CACHE_GENERATIONS = 8
 MAX_SOURCE_LINES = 1024 * 1024
 MAX_WINDOW_LINES = 16384
+# 주제별 나눠 추출(D-190): 제목(## ) 경계에서 이 글자 수 안으로 묶고, 묶음마다 따로 AI를 부른다.
+# 한 번 응답의 출력 길이(실측 약 6만 토큰)와 Claude의 입력 창을 함께 넘지 않게 작게 잡는다.
+PART_POLICY = "heading_parts_independent_v7"
+PART_CHARACTERS = 40_000
+PART_TRIGGER_CHARACTERS = 60_000
+MAX_PARTS = 512
+MAX_PARALLEL_PARTS = 3
 
 
-def configuration():
+def configuration(window_bytes=WINDOW_BYTES):
     """재개 시 처리 정책과 바이트 경계를 실행 설정에 함께 고정한다."""
-    return {"policy": POLICY, "window_bytes": WINDOW_BYTES, "overlap_bytes": OVERLAP_BYTES,
+    return {"policy": POLICY, "window_bytes": window_bytes, "overlap_bytes": OVERLAP_BYTES,
             "max_segments": MAX_SEGMENTS, "max_cache_generations": MAX_CACHE_GENERATIONS,
             "max_source_lines": MAX_SOURCE_LINES, "max_window_lines": MAX_WINDOW_LINES,
             "prompt_bytes": MAX_INPUT_BYTES,
@@ -92,9 +99,63 @@ def plan(source, *, window_bytes=WINDOW_BYTES, overlap_bytes=OVERLAP_BYTES, coor
     return ranges
 
 
-def cache_binding(manifest, *, source_revision, execution_config_sha256, input_view, rules_view):
+def plan_parts(source, *, part_characters=PART_CHARACTERS, coordinates=None):
+    """본문을 겹침 없이 빠짐없이 덮는다. '## ' 제목 경계를 우선하고, 한 절이 너무 길면 문단·줄에서 자른다."""
+    if type(source) is not str or type(part_characters) is not int or part_characters < 4:
+        raise AnalysisClientError("segmented_coverage_invalid")
+    coordinates = coordinates or source_coordinates(source)
+    start = len(source) - len(parse_document(source).body)
+    if start == len(source):
+        raise AnalysisClientError("segmented_source_empty")
+    headings = [match.start() + 1 for match in re.compile(r"\n## ").finditer(source, max(start - 1, 0))]
+    ranges = []
+    while start < len(source):
+        limit = min(len(source), start + part_characters)
+        line_limit = bisect_right(coordinates["diagnostics"], start) - 1 + MAX_WINDOW_LINES
+        if line_limit < len(coordinates["diagnostics"]):
+            limit = min(limit, coordinates["diagnostics"][line_limit])
+        end = limit
+        if limit < len(source):
+            cut = [at for at in headings if start < at <= limit]
+            if cut:
+                end = cut[-1]
+            else:
+                minimum = start + (limit - start) // 2
+                paragraph = source.rfind("\n\n", minimum, limit)
+                newline = source.rfind("\n", minimum, limit)
+                end = paragraph + 2 if paragraph >= minimum else newline + 1 if newline >= minimum else limit
+        if end <= start:
+            raise AnalysisClientError("segmented_coverage_invalid")
+        content = source[start:end]
+        ranges.append({"index": len(ranges), "start": start, "end": end,
+                       "sha256": sha256(content.encode("utf-8")).hexdigest()})
+        if len(ranges) > MAX_PARTS:
+            raise AnalysisClientError("segmented_source_limit")
+        start = end
+    return ranges
+
+
+def part_configuration(part_characters=PART_CHARACTERS):
+    """재개 시 나눠 추출 정책과 묶음 크기를 실행 설정에 함께 고정한다."""
+    return {"policy": PART_POLICY, "part_characters": part_characters, "max_segments": MAX_PARTS,
+            "max_parallel": MAX_PARALLEL_PARTS, "max_cache_generations": MAX_CACHE_GENERATIONS,
+            "max_source_lines": MAX_SOURCE_LINES, "max_window_lines": MAX_WINDOW_LINES,
+            "prompt_bytes": MAX_INPUT_BYTES, "publication": "single_complete_graph",
+            "reconciliation": "none_independent_parts_with_part_prefixed_ids"}
+
+
+def part_characters_for(adapter):
+    """AI가 더 작은 묶음을 원하면 그 값을 쓴다."""
+    value = getattr(adapter, "part_characters", None)
+    if type(value) is int and 4096 <= value <= PART_CHARACTERS:
+        return value
+    return PART_CHARACTERS
+
+
+def cache_binding(manifest, *, source_revision, execution_config_sha256, input_view, rules_view,
+                  window_bytes=WINDOW_BYTES, policy=None):
     """실행 ID를 제외한 전체 의존 판본·권한·규약·설정을 캐시에 고정한다."""
-    return {"policy": configuration(), "job_id": manifest["job_id"], "tenant": manifest["tenant"],
+    return {"policy": policy or configuration(window_bytes), "job_id": manifest["job_id"], "tenant": manifest["tenant"],
         "actor": manifest["actor"], "source_revision": source_revision,
         "target_document": manifest["target_document"], "selection": manifest["selection"],
         "dependency": manifest["dependency"], "dependency_revision": manifest["dependency_revision"],
@@ -183,14 +244,14 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
         "coordinates": "full_file_unicode_character_offsets", "lines": _line_view(source, segment, coordinates)})
     view_data["data/context.json"] = canonical_json_bytes(context).decode("utf-8")
     phase = phase or ("extract" if graph is None else "reconcile")
-    if phase not in {"extract", "reconcile"}:
+    if phase not in {"extract", "reconcile", "part"} or phase == "part" and (graph is not None or initial_report is not None):
         raise AnalysisClientError("segmented_phase_invalid")
     if graph is not None:
         view_data["data/segmented-graph.json"] = canonical_json_bytes(graph).decode("utf-8")
     if initial_report is not None:
         view_data["data/initial-diagnostics.json"] = canonical_json_bytes({
             "report": initial_report, "concerns": unresolved}).decode("utf-8")
-    view_manifest["segmented_input"] = {"policy": POLICY, "phase": phase,
+    view_manifest["segmented_input"] = {"policy": PART_POLICY if phase == "part" else POLICY, "phase": phase,
         "source_revision": revision, "segment": segment, "full_source_retained_locally": True,
         "partial_result_will_not_be_published": True}
     trusted, audit = select_rules(trusted, stage="extract_ontology", view=rules_view, output_schema=schema)
@@ -212,6 +273,11 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
         "발행 진단 스키마가 v1을 허용하면 이러한 표현 한계는 v1 보고로 보존할 수 있다. "
         "v2의 실패한 규칙 판정을 통과로 바꾸지 않는다. "
         "같은 이름만으로 서로 다른 실체를 합치지 않는다. 경계에서 문맥이 부족하면 진단에 남긴다.\n")
+    if phase == "part":
+        instruction += ("이번 window는 문서를 주제(제목) 경계로 나눈 묶음 하나다. 다른 묶음은 별도 호출이 따로 추출하고, "
+            "결과는 묶음별 ID 접두어를 붙여 한 그래프로 합친다. 이번 window 안의 명시 주장만 빠짐없이 그래프로 옮긴다. "
+            "window 밖의 개체를 끝점으로 쓰지 않는다. 다른 묶음과의 연결이 원문에 보이면 이번 범위 안의 개체로 표현하거나 "
+            "warnings에 남기되, 그것만으로 omissions나 unread_ranges에 기록하지 않는다.\n")
     if graph is not None:
         instruction += (("앞선 구간까지 보존한 " if phase == "extract" else "모든 구간의 추출을 모은 ")
             + "data/segmented-graph.json이 있다. 이 그래프는 검토할 자료다. "
@@ -244,7 +310,7 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
     if len(prompt.encode("utf-8")) > MAX_INPUT_BYTES:
         raise AnalysisClientError("segmented_context_limit")
     return {"prompt": prompt, "schema": schema, "cli_schema": deepcopy(schema), "identity": identity,
-            "assembly": {"policy": POLICY, "phase": phase, "segment": segment, "source_revision": revision,
+            "assembly": {"policy": PART_POLICY if phase == "part" else POLICY, "phase": phase, "segment": segment, "source_revision": revision,
                 "prompt_sha256": sha256(prompt.encode("utf-8")).hexdigest(),
                 "schema_sha256": canonical_json_hash(schema),
                 "published_schema_sha256": sha256(components["rules/submission.schema.json"].encode()).hexdigest(),

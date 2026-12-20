@@ -4,6 +4,7 @@ import type {
   ProposalExecutionResult,
   ProposalExecutionStart,
 } from '@contracts/proposalExecution.contract';
+import { sameSentenceTarget } from '@contracts/analysisProposals.contract';
 import type { ProposalScope } from '../api/analysisProposal.api';
 import { proposalExpectedScope } from '../api/analysisProposal.api';
 import type { ProposalRecord } from './analysisProposal.schema';
@@ -102,7 +103,21 @@ export class ProposalExecutionSession {
       detail.local.status === 'stopping'
     )
       return false;
-    const job = z.object({ state: z.string() }).safeParse(detail.server?.job);
+    const job = z
+      .object({ state: z.string(), reported_status: z.string().nullish() })
+      .safeParse(detail.server?.job);
+    // 서버의 claimed 상태는 CLI가 중단을 보고한 뒤에도 유지됩니다. 저장 미확인에는 새 실행을 열지 않습니다.
+    if (
+      this.#state.request?.sentence &&
+      detail.local.status === 'failed' &&
+      detail.local.phase === 'failed' &&
+      detail.server?.state === 'ready' &&
+      job.success &&
+      (job.data.state === 'awaiting_cli' ||
+        (job.data.state === 'claimed' &&
+          job.data.reported_status === 'stopped'))
+    )
+      return true;
     return (
       ['candidate_ready', 'cancelled', 'superseded', 'basis_changed'].includes(
         typeof detail.server?.state === 'string' ? detail.server.state : '',
@@ -116,7 +131,7 @@ export class ProposalExecutionSession {
     this.#state = { ...this.#state, ...patch };
     for (const listener of this.#listeners) listener();
   }
-  /** 응답의 추출 결과과 실행 ID를 대조하고 다른 실행 결과를 숨깁니다. */
+  /** 시작·조회·복원에서 요청한 실행과 문장 범위를 유지합니다. */
   #accept(result: ProposalExecutionResult): void {
     if (!result.ok) {
       this.#set({
@@ -136,12 +151,16 @@ export class ProposalExecutionSession {
     if (
       result.data.proposalId !== this.#state.request?.proposalId ||
       (this.#state.executionId ?? this.#state.request?.requestId) !==
-        result.data.executionId
+        result.data.executionId ||
+      !sameSentenceTarget(
+        this.#state.request?.sentence?.target,
+        result.data.server?.sentence_target,
+      )
     ) {
       this.#set({
         busy: false,
         detail: null,
-        error: '응답의 추출 결과·실행 ID가 달라 결과를 숨겼습니다.',
+        error: '요청한 실행이나 추출 범위와 응답이 달라 결과를 숨겼습니다.',
       });
       return;
     }
@@ -153,7 +172,19 @@ export class ProposalExecutionSession {
     });
   }
   /** 현재 후보·원문·규약 기준에 대한 명시 동작에서만 AI를 시작합니다. */
-  async start(record: ProposalRecord, semanticCheck: boolean): Promise<void> {
+  async start(
+    record: ProposalRecord,
+    semanticCheck: boolean,
+    sentence?: ProposalExecutionStart['sentence'],
+  ): Promise<void> {
+    if (sentence) {
+      if (semanticCheck || !record.candidate_ref) return;
+      if (
+        this.canPrepareNext() &&
+        record.active_execution_id === this.#state.executionId
+      )
+        this.prepareNext();
+    }
     if (this.#state.busy || this.#state.request) return;
     const request: ProposalExecutionStart = {
       connectionId: this.scope.connectionId,
@@ -163,6 +194,7 @@ export class ProposalExecutionSession {
       expectedStateRevision: record.state_revision,
       candidateRevision: record.candidate_ref?.candidate_revision ?? null,
       semanticCheck,
+      ...(sentence ? { sentence } : {}),
     };
     this.#set({ busy: true, request, error: null });
     try {

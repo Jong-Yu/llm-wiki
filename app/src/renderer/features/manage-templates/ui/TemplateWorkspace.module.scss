@@ -272,6 +272,8 @@
   gap: 8px;
   h2 {
     display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
     align-items: baseline;
     gap: 8px;
     margin: 0;
@@ -303,11 +305,16 @@
     background-color: var(--wiki-color-status-warning-surface);
   }
   li span {
+    min-width: 0;
+    flex: 1 1 8rem;
+    overflow-wrap: anywhere;
     color: var(--wiki-color-text-secondary);
     font-size: 12px;
   }
   // 시안 TP-07 자리표시 칩: 주 색 옅은 바탕의 굵은 글자입니다.
   li code {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     padding: 0 4px;
     border-radius: 4px;
     background-color: color-mix(

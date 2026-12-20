@@ -265,9 +265,11 @@ function analysisState(
     (detail?.receiptErrors.length ?? 0) > 0
   )
     return 'unconfirmed';
+  // 실행이 실패·중단을 보고하면 서버도 남은 lease를 실행 중으로 보지 않습니다.
   if (
     detail?.local.status === 'running' ||
-    job.lease_status === 'active' ||
+    (job.lease_status === 'active' &&
+      !['failed', 'stopped'].includes(job.reported_status ?? '')) ||
     running
   )
     return 'running';
@@ -593,7 +595,7 @@ export function buildDocumentTaskView(
       id: 'execute',
       label:
         stageView.activeStep === 'ontology'
-          ? '온톨로지 재개'
+          ? '관계 추출 재개'
           : 'Wiki 생성 재개',
     };
   const warnings =
@@ -606,6 +608,7 @@ export function buildDocumentTaskView(
     detailPath: documentTaskPath(task.taskId),
     title: task.item.title,
     fileName: `${task.item.format.toUpperCase()} 원본`,
+    format: task.item.format,
     sourceId: task.source.sourceId,
     sourceVersion: task.source.sourceVersion,
     updatedAt: task.updatedAt,
@@ -649,7 +652,7 @@ export function buildDocumentTaskView(
         index: number,
       ): DocumentTaskView['attempts'][number] => ({
         id: attempt.requestId,
-        title: `문자 변환 ${index + 1}회`,
+        title: `${stageView.steps[0].title}${task.conversions.length > 1 ? ` ${index + 1}회` : ''}`,
         state:
           textReviewScopes(attempt).length > 0
             ? '문자 확인 필요'

@@ -183,13 +183,27 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                     with timings.measure("preparation", operation="assemble_input", stage=stage):
                         assembled = assemble_input(fixed, stage_directory, stage=stage, target_document=document,
                                                    input_view=input_view, rules_view=rules_view)
+                        input_chars = getattr(underlying_adapter, "max_input_chars", None)
+                        if (stage == "extract_ontology" and type(input_chars) is int
+                                and len(assembled["prompt"]) > input_chars):
+                            # 선택한 AI가 한 번에 받는 문자 수를 넘으면 8 MiB 초과와 같은 나눠 추출로 보낸다.
+                            raise AnalysisClientError("analysis_prompt_limit")
+                        if stage == "extract_ontology":
+                            from .segmented_input import PART_TRIGGER_CHARACTERS
+                            from .draft_validation import fixed_basis
+                            body = fixed_basis(fixed, stage_directory, document)["source"]
+                            from core.modules.documents.metadata import parse_document
+                            if len(parse_document(body).body) > PART_TRIGGER_CHARACTERS:
+                                # 입력은 들어가도 한 번의 응답에 다 담을 수 없는 크기다(D-190).
+                                raise AnalysisClientError("analysis_prompt_limit")
                 except AnalysisClientError as error:
                     if stage != "extract_ontology" or error.code != "analysis_prompt_limit":
                         raise
                     from .segmented_input import ENABLED
                     if not ENABLED:
                         raise
-                    from .segmented_workflow import run as run_segmented
+                    from .part_workflow import run as run_parts
+                    from .segmented_input import part_characters_for
                     captured = load_input(fixed, stage_directory)
                     if any(captured["manifest"]["actor"][key] != value for key, value in initial_profile.items()):
                         raise AnalysisClientError("analysis_profile_changed")
@@ -203,11 +217,12 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                         await timings.wait("currentness", _current_input(client, common, selected, fixed, revision),
                                            operation="input", stage=stage)
 
-                    result = await run_segmented(fixed=fixed, directory=stage_directory,
+                    result = await run_parts(fixed=fixed, directory=stage_directory,
                         job_directory=directory.parent, document=document, adapter=adapter, lease=lease,
                         current=segment_current, executions=executions,
                         execution_config_sha256=execution_config_sha256, input_view=input_view,
-                        rules_view=rules_view, semantic_check=semantic_check, timings=timings)
+                        rules_view=rules_view, semantic_check=semantic_check, timings=timings,
+                        part_characters=part_characters_for(underlying_adapter))
                     target = next(item for item in captured["manifest"]["dependency"]["documents"]
                                   if item["document"] == document)
                     arguments = {**common, **selected, "expected_job_revision": revision,
@@ -289,7 +304,8 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                     lease.check()
                     payload = result["value"]
                     diagnostics = payload["diagnostics"]
-                    incomplete = bool(diagnostics["unread_ranges"] or stage == "prepare_wiki" and diagnostics["omissions"])
+                    # 관계 추출의 미독·누락은 저장하고 진단으로 남긴다(D-191). 위키 본문 준비만 막는다.
+                    incomplete = bool(stage == "prepare_wiki" and (diagnostics["unread_ranges"] or diagnostics["omissions"]))
                     arguments = {**common, **selected, "expected_job_revision": revision,
                         "bundle_id": fixed["bundle_id"], "bundle_revision": fixed["bundle_revision"],
                         "request_id": uuid4().hex, "document": document,

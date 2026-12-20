@@ -76,28 +76,6 @@ export function SourceDetail({
   const [exporting, setExporting] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('md');
-  const [infoOpen, setInfoOpen] = useState(false);
-  const infoRoot = useRef<HTMLDivElement>(null);
-  // 문서 상세의 말풍선처럼 밖을 누르거나 Esc를 누르면 닫습니다.
-  useEffect((): (() => void) | undefined => {
-    if (!infoOpen) return;
-    const outside = (event: MouseEvent): void => {
-      if (
-        event.target instanceof Node &&
-        !infoRoot.current?.contains(event.target)
-      )
-        setInfoOpen(false);
-    };
-    const escape = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setInfoOpen(false);
-    };
-    document.addEventListener('mousedown', outside);
-    document.addEventListener('keydown', escape);
-    return (): void => {
-      document.removeEventListener('mousedown', outside);
-      document.removeEventListener('keydown', escape);
-    };
-  }, [infoOpen]);
   const preview = useLibrarySourcePreview();
   const aiRequired = useAiConnection().status === 'required';
   const analysis = useSourceAnalysis(
@@ -175,6 +153,15 @@ export function SourceDetail({
     }
   }
   const state = preview.state;
+  const selected = detail?.versions.versions.find(
+    (item: SourceDetailValue['versions']['versions'][number]): boolean =>
+      item.sourceVersion === detail.item.sourceVersion,
+  );
+  const progressPath =
+    analysisView?.progressPath ??
+    (analysisView?.jobId
+      ? `/documents?${new URLSearchParams({ jobId: analysisView.jobId })}`
+      : null);
   const firstLinked = linked?.documents[0];
   const exportFormats = availableExportFormats().filter(
     (item: ExportFormat): boolean => item in EXPORT_FORMAT_LABELS,
@@ -295,227 +282,239 @@ export function SourceDetail({
       )}
       {detail && (
         <>
-          <div className={styles.sourceToolbar}>
-            <label className={styles.sourceVersionChoice}>
-              <span className={styles.srOnly}>버전</span>
-              <select
-                aria-label="버전"
-                value={detail.item.sourceVersion}
-                onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-                  if (embedded) embedded.onVersionChange(event.target.value);
-                  else setParameters({ sourceId, version: event.target.value });
-                }}
-              >
-                {detail.versions.versions.map(
-                  (
-                    item: SourceDetailValue['versions']['versions'][number],
-                  ): JSX.Element => (
-                    <option key={item.sourceVersion} value={item.sourceVersion}>
-                      {versionTime(item.createdAt)}
-                      {item.sourceVersion === detail.versions.currentVersion
-                        ? ' · 최신'
-                        : ''}
-                    </option>
-                  ),
-                )}
-              </select>
-            </label>
-            <span className={styles.chip}>
-              {detail.item.format.toUpperCase()} ·{' '}
-              {detail.item.sizeBytes < 1024
-                ? `${detail.item.sizeBytes.toLocaleString('ko-KR')} B`
-                : `${(detail.item.sizeBytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`}
-            </span>
-            <div className={styles.infoPopoverRoot} ref={infoRoot}>
-              <button
-                type="button"
-                className={styles.chip}
-                aria-expanded={infoOpen}
-                aria-controls="source-facts"
-                onClick={(): void =>
-                  setInfoOpen((open: boolean): boolean => !open)
-                }
-              >
-                <Icon name="info" size={14} />
-                문서 정보
-                <Icon name="chevron-down" size={14} data-open={infoOpen} />
-              </button>
-              {infoOpen && (
-                <div
-                  className={styles.infoPopover}
-                  role="group"
-                  aria-label="문서 정보"
-                >
-                  <dl id="source-facts" className={styles.sourceFacts}>
-                    {detail.versions.versions
-                      .filter(
-                        (
-                          item: SourceDetailValue['versions']['versions'][number],
-                        ): boolean =>
-                          item.sourceVersion === detail.item.sourceVersion,
-                      )
-                      .map(
-                        (
-                          item: SourceDetailValue['versions']['versions'][number],
-                        ): JSX.Element => (
-                          <div key={item.sourceVersion}>
-                            <dt>등록 시각</dt>
-                            <dd>{formatTimestampWithZone(item.createdAt)}</dd>
-                          </div>
-                        ),
-                      )}
-                  </dl>
-                </div>
-              )}
-            </div>
-            <button
-              className={`${styles.chip} ${styles.linkChip}`}
-              disabled={!state || state.downloading}
-              aria-busy={state?.downloading}
-              onClick={(): void => {
-                void preview.download();
-              }}
-            >
-              {state?.downloading ? (
-                <Spinner size={14} />
-              ) : (
-                <Icon name="download" size={14} />
-              )}
-              {state?.downloading ? '내려받는 중…' : '내려받기'}
-            </button>
-            {!linked ? (
-              <span
-                className={styles.chip}
-                role="status"
-                aria-label="생성된 문서를 불러오는 중"
-              >
-                <SkeletonBar shape="badge" />
-              </span>
-            ) : linked.documents.length === 0 ? (
-              <span className={`${styles.chip} ${styles.mutedChip}`}>
-                생성된 문서 없음
-              </span>
-            ) : (
-              linked.documents.map(
-                (
-                  item: LinkedSourceDocuments['documents'][number],
-                ): JSX.Element => (
-                  <Link
-                    key={item.document}
-                    className={`${styles.chip} ${styles.linkChip}`}
-                    to={`/document?${new URLSearchParams({ path: item.document })}`}
-                  >
-                    <Icon name="file-text" size={14} />
-                    생성된 문서:{' '}
-                    {documentDisplayName(
-                      item.document,
-                      typeof item.metadata?.title === 'string'
-                        ? item.metadata.title
-                        : undefined,
-                    )}
-                  </Link>
-                ),
-              )
-            )}
-            {linked?.nextCursor && (
-              <Button
-                variant="surface"
-                type="submit"
-
-                disabled={loadingLinks}
-                onClick={(): void => {
-                  void loadMore();
-                }}
-              >
-                {loadingLinks && <Spinner />}
-                {loadingLinks ? '조회 중…' : '다음 문서 범위 확인'}
-              </Button>
-            )}
-            {canExport && (
+          <div className={styles.sourceLayout}>
+            <aside className={styles.sourceDetails} aria-label="원본 정보">
+              <div className="grid gap-1">
+                <strong className="font-medium">
+                  {selected?.filename ?? detail.item.title}
+                </strong>
+                <span className="text-sm text-muted-foreground">
+                  {detail.item.format.toUpperCase()} ·{' '}
+                  {detail.item.sizeBytes < 1024
+                    ? `${detail.item.sizeBytes.toLocaleString('ko-KR')} B`
+                    : `${(detail.item.sizeBytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`}
+                  {analysisView?.pageCount
+                    ? ` · ${analysisView.pageCount}쪽`
+                    : ''}
+                </span>
+              </div>
               <label className={styles.sourceVersionChoice}>
-                <span className={styles.srOnly}>내보내기 형식</span>
+                <span className="text-sm text-muted-foreground">버전</span>
                 <select
-                  aria-label="내보내기 형식"
-                  value={exportFormat}
-                  disabled={exporting}
+                  aria-label="버전"
+                  value={detail.item.sourceVersion}
                   onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
-                    const next = exportFormatSchema.safeParse(
-                      event.target.value,
-                    );
-                    if (next.success) setExportFormat(next.data);
+                    if (embedded) embedded.onVersionChange(event.target.value);
+                    else
+                      setParameters({ sourceId, version: event.target.value });
                   }}
                 >
-                  {exportFormats.map((item: ExportFormat): JSX.Element => (
-                    <option key={item} value={item}>
-                      {EXPORT_FORMAT_LABELS[item]}
-                    </option>
-                  ))}
+                  {detail.versions.versions.map(
+                    (
+                      item: SourceDetailValue['versions']['versions'][number],
+                      index: number,
+                    ): JSX.Element => (
+                      <option
+                        key={item.sourceVersion}
+                        value={item.sourceVersion}
+                      >
+                        버전 {index + 1} · {versionTime(item.createdAt)}
+                        {item.sourceVersion === detail.versions.currentVersion
+                          ? ' · 최신'
+                          : ''}
+                      </option>
+                    ),
+                  )}
                 </select>
               </label>
-            )}
-            {canExport && (
-              <Button
-                variant="surface"
-                type="submit"
-
-                disabled={exporting}
-                aria-busy={exporting}
+              <button
+                className={`${styles.chip} ${styles.linkChip}`}
+                disabled={!state || state.downloading}
+                aria-busy={state?.downloading}
                 onClick={(): void => {
-                  void exportCurrent();
+                  void preview.download();
                 }}
               >
-                {exporting ? <Spinner /> : <Icon name="download" />}
-                {exporting ? '내보내는 중…' : '내보내기'}
-              </Button>
-            )}
-          </div>
-          {state?.downloadMessage && (
-            <p role={state.downloadFailed ? 'alert' : 'status'}>
-              {state.downloadMessage}
-            </p>
-          )}
-          {exportMessage && <p role="status">{exportMessage}</p>}
-          {canExport && restoresPoorly && (
-            <p className={styles.notice}>
-              내보내기는 변환된 문서를 저장합니다. 원본 표·서식·그림은
-              ‘내려받기’로 받아 주세요.
-            </p>
-          )}
-          {linked?.incomplete && (
-            <p className={styles.notice} role="status">
-              생성된 문서 목록의 일부만 확인했습니다.
-            </p>
-          )}
-          <section className={styles.sourcePreview} aria-label="원본 내용">
-            {!state?.result ? (
-              <SkeletonList
-                label="원본 미리보기를 불러오는 중"
-                className={styles.sourceSkeleton}
-              >
-                <SkeletonText lines={8} />
-              </SkeletonList>
-            ) : !state.result.ok ? (
-              <div role="alert">
-                <p>{state.result.error.message}</p>
+                {state?.downloading ? (
+                  <Spinner size={14} />
+                ) : (
+                  <Icon name="download" size={14} />
+                )}
+                {state?.downloading ? '내려받는 중…' : '내려받기'}
+              </button>
+              <div className="grid min-w-0 gap-1">
+                <span className="text-sm text-muted-foreground">
+                  이 원본으로 만든 문서
+                </span>
+                {!linked ? (
+                  <span
+                    className={styles.chip}
+                    role="status"
+                    aria-label="생성된 문서를 불러오는 중"
+                  >
+                    <SkeletonBar shape="badge" />
+                  </span>
+                ) : linked.documents.length === 0 ? (
+                  <span className={`${styles.chip} ${styles.mutedChip}`}>
+                    생성된 문서 없음
+                  </span>
+                ) : (
+                  linked.documents.map(
+                    (
+                      item: LinkedSourceDocuments['documents'][number],
+                    ): JSX.Element => (
+                      <Link
+                        key={item.document}
+                        className="flex min-w-0 items-center gap-1 py-1 text-primary hover:underline"
+                        to={`/document?${new URLSearchParams({ path: item.document })}`}
+                      >
+                        <Icon name="file-text" size={14} />
+                        <span className={styles.srOnly}>생성된 문서: </span>
+                        {documentDisplayName(
+                          item.document,
+                          typeof item.metadata?.title === 'string'
+                            ? item.metadata.title
+                            : undefined,
+                        )}
+                      </Link>
+                    ),
+                  )
+                )}
+                {linked?.nextCursor && (
+                  <Button
+                    variant="surface"
+                    type="submit"
+
+                    disabled={loadingLinks}
+                    onClick={(): void => {
+                      void loadMore();
+                    }}
+                  >
+                    {loadingLinks && <Spinner />}
+                    {loadingLinks ? '조회 중…' : '다음 문서 범위 확인'}
+                  </Button>
+                )}
+              </div>
+              <div className="grid gap-1">
+                <span className="text-sm text-muted-foreground">등록</span>
+                {selected && (
+                  <time
+                    dateTime={selected.createdAt}
+                    title={formatTimestampWithZone(selected.createdAt)}
+                  >
+                    {versionTime(selected.createdAt)}
+                  </time>
+                )}
+                {analysisView?.label && <span>{analysisView.label}</span>}
+                {progressPath && (
+                  <Link
+                    className="w-fit py-1 text-primary hover:underline"
+                    to={progressPath}
+                  >
+                    등록 진행 보기
+                  </Link>
+                )}
+              </div>
+              {canExport && (
+                <label className={styles.sourceVersionChoice}>
+                  <span className={styles.srOnly}>내보내기 형식</span>
+                  <select
+                    aria-label="내보내기 형식"
+                    value={exportFormat}
+                    disabled={exporting}
+                    onChange={(event: ChangeEvent<HTMLSelectElement>): void => {
+                      const next = exportFormatSchema.safeParse(
+                        event.target.value,
+                      );
+                      if (next.success) setExportFormat(next.data);
+                    }}
+                  >
+                    {exportFormats.map((item: ExportFormat): JSX.Element => (
+                      <option key={item} value={item}>
+                        {EXPORT_FORMAT_LABELS[item]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {canExport && (
                 <Button
                   variant="surface"
                   type="submit"
 
-                  onClick={(): void => preview.open(detail.item, detail.scope)}
+                  disabled={exporting}
+                  aria-busy={exporting}
+                  onClick={(): void => {
+                    void exportCurrent();
+                  }}
                 >
-                  미리보기 다시 확인
+                  {exporting ? <Spinner /> : <Icon name="download" />}
+                  {exporting ? '내보내는 중…' : '내보내기'}
                 </Button>
-              </div>
-            ) : state.result.data.previewStatus === 'text' ? (
-              <pre>{state.result.data.content || '본문이 비어 있습니다.'}</pre>
-            ) : (
-              <div className={styles.previewUnavailable}>
-                <Icon name="file-text" size={24} />
-                <h2>이 형식은 미리보기를 지원하지 않습니다</h2>
-                <p>원본을 내려받아 확인할 수 있습니다.</p>
-              </div>
-            )}
-          </section>
+              )}
+              {state?.downloadMessage && (
+                <p role={state.downloadFailed ? 'alert' : 'status'}>
+                  {state.downloadMessage}
+                </p>
+              )}
+              {exportMessage && <p role="status">{exportMessage}</p>}
+              {canExport && restoresPoorly && (
+                <p className={styles.notice}>
+                  내보내기는 변환된 문서를 저장합니다. 원본 표·서식·그림은
+                  ‘내려받기’로 받아 주세요.
+                </p>
+              )}
+              {linked?.incomplete && (
+                <p className={styles.notice} role="status">
+                  생성된 문서 목록의 일부만 확인했습니다.
+                </p>
+              )}
+            </aside>
+            <section className={styles.sourcePreview} aria-label="원본 내용">
+              {!state?.result ? (
+                <SkeletonList
+                  label="원본 미리보기를 불러오는 중"
+                  className={styles.sourceSkeleton}
+                >
+                  <SkeletonText lines={8} />
+                </SkeletonList>
+              ) : !state.result.ok ? (
+                <div role="alert">
+                  <p>{state.result.error.message}</p>
+                  <Button
+                    variant="surface"
+                    type="submit"
+
+                    onClick={(): void =>
+                      preview.open(detail.item, detail.scope)
+                    }
+                  >
+                    미리보기 다시 확인
+                  </Button>
+                </div>
+              ) : state.result.data.previewStatus === 'text' ? (
+                <pre>
+                  {state.result.data.content || '본문이 비어 있습니다.'}
+                </pre>
+              ) : (
+                <div className={styles.previewUnavailable}>
+                  <Icon name="file-text" size={24} />
+                  <h2>{selected?.filename ?? detail.item.title}</h2>
+                  <p>원본을 내려받아 확인할 수 있습니다.</p>
+                  <Button
+                    variant="surface"
+                    disabled={state.downloading}
+                    onClick={(): void => {
+                      void preview.download();
+                    }}
+                  >
+                    <Icon name="download" />
+                    원본 내려받기
+                  </Button>
+                </div>
+              )}
+            </section>
+          </div>
         </>
       )}
     </section>

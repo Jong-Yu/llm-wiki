@@ -5,6 +5,7 @@
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 from pathlib import Path
 import re
@@ -110,7 +111,8 @@ class ProposalExecution:
         value = await _call(self.http, "GET", self.endpoint("/executions/" + self.execution_id))
         if value.get("proposal_id") != self.proposal_id or value.get("execution_id") != self.execution_id:
             raise AnalysisClientError("proposal_execution_mismatch")
-        if self.execution and any(value.get(key) != self.execution.get(key) for key in ("input_revision", "job_id", "plan_ref")):
+        if self.execution and any(value.get(key) != self.execution.get(key) for key in
+                                  ("input_revision", "job_id", "plan_ref", "sentence_target", "sentence_sha256")):
             raise AnalysisClientError("proposal_execution_mismatch")
         return value
 
@@ -257,8 +259,23 @@ class ProposalExecution:
             if cancelled:
                 self.cancellation = "unconfirmed"
 
+    @asynccontextmanager
+    async def _running_client(self):
+        """문장 실행이 제출 전에 실패하면 연결이 닫히기 전에 기존 실행의 중단을 보고한다."""
+        async with Client(streamable_http_client(self.base + "/mcp", http_client=self.http), mode="legacy") as client:
+            self.client = client
+            try:
+                yield client
+            except Exception as error:
+                if (self.execution.get("sentence_target") and self.job_revision and not self.pending
+                        and client_error_code(error) not in {"proposal_cancelled", "proposal_execution_cancelled"}):
+                    await self.stop()
+                raise
+            finally:
+                self.client = None
+
     async def execute(self, *, adapter, execution_id, request_id, expected_proposal_revision, reason,
-                      semantic_check, resume, cancel, receipt_request_id):
+                      semantic_check, resume, cancel, receipt_request_id, sentence_sha256=None):
         self.writable = adapter is not None or cancel
         try:
             self.check_cancel()
@@ -310,12 +327,17 @@ class ProposalExecution:
             else:
                 self.execution_id = execution_id
             self.execution = await self.read_execution()
+            focused = self.execution.get("sentence_target") is not None
+            if (focused != (self.execution.get("sentence_sha256") is not None)
+                    or sentence_sha256 is not None and sentence_sha256 != self.execution.get("sentence_sha256")
+                    or focused and semantic_check):
+                raise AnalysisClientError("proposal_sentence_scope_invalid")
             if start_body and (self.execution.get("payload_hash") != canonical_json_hash({
                     key: value for key, value in start_body.items() if key != "request_id"})
                     or self.execution.get("proposal_state_revision") != start_body["expected_state_revision"]):
                 raise AnalysisClientError("proposal_execution_mismatch")
             if previous and any(previous.get(key) != self.execution.get(key) for key in
-                                ("input_revision", "job_id", "plan_ref", "execution_revision")):
+                                ("input_revision", "job_id", "plan_ref", "execution_revision", "sentence_target", "sentence_sha256")):
                 raise AnalysisClientError("proposal_execution_mismatch")
             self.pending = None
             self.job_id = self.execution.get("job_id")
@@ -339,8 +361,7 @@ class ProposalExecution:
                 return self.finish("cancelled")
             if adapter is None and not resume:
                 return self.finish("prepared", execution=self.execution)
-            async with Client(streamable_http_client(self.base + "/mcp", http_client=self.http), mode="legacy") as client:
-                self.client = client
+            async with self._running_client() as client:
                 mcp_access = await tool_call(client, "access_context", {})
                 if (mcp_access.get("user_id") != access.get("user_id") or mcp_access.get("access_revision", mcp_access.get("policy_revision")) != access.get("access_revision", access.get("policy_revision"))):
                     raise AnalysisClientError("api_mcp_access_mismatch")
@@ -373,7 +394,8 @@ class ProposalExecution:
                 raise
             code = client_error_code(error) or ("proposal_cancelled" if isinstance(error, asyncio.CancelledError) else "proposal_execution_failed")
             cancelled = code in {"proposal_cancelled", "proposal_execution_cancelled"}
-            await self.stop(cancelled)
+            if cancelled:
+                await self.stop(cancelled=True)
             status = "unconfirmed" if self.pending else "cancelled" if cancelled else "partial" if self.candidate_saved else "failed"
             return self.finish(status, code)
 
@@ -404,7 +426,12 @@ class ProposalExecution:
 
     async def run_stages(self, adapter, lease_revision):
         document = self.proposal["basis"]["target_document"]
-        assembled = assemble_input(self.fixed, self.directory, stage="extract_ontology", target_document=document)
+        sentence = self.execution.get("sentence_target")
+        if sentence is not None and self.semantic_check:
+            # 기존 의미 검사에는 전체 문서가 필요하므로 문장 요청에 이어 실행할 수 없다.
+            raise AnalysisClientError("proposal_sentence_scope_invalid")
+        assembled = assemble_input(self.fixed, self.directory, stage="extract_ontology", target_document=document,
+            sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
         record(self.directory, "assembly.json", assembled["assembly"])
         target = next(item for item in assembled["manifest"]["dependency"]["documents"] if item["document"] == document)
         async with LeaseKeeper(self.http, tenant=self.tenant, job_id=self.job_id, run_id=self.run_id,
@@ -426,6 +453,16 @@ class ProposalExecution:
             observed = draft["execution"]
             if observed.get("status") != "completed" or observed.get("prompt_sha256") != assembled["assembly"]["prompt_sha256"]:
                 raise AnalysisClientError("proposal_draft_mismatch")
+            if sentence is not None:
+                from core.modules.analysis_proposals.sentences import check_fragment, sentence_window
+                source = next(row["source"] for row in self.proposal["basis"]["documents"] if row["document"] == document)
+                try:
+                    window = sentence_window(source["content"], sentence)
+                    if window["sha256"] != self.execution["sentence_sha256"] or source["revision"] != target["source_revision"]:
+                        raise AnalysisClientError("proposal_sentence_changed")
+                    check_fragment(window, draft["value"]["submission"], draft["value"].get("diagnostics"))
+                except (KeyError, TypeError, AttributeError, ValueError):
+                    raise AnalysisClientError("proposal_sentence_evidence_invalid") from None
             execution = {key: observed.get(key) for key in ("provider", "cli_version", "requested_model", "reported_model",
                         "prompt_sha256", "schema_sha256", "output_sha256")}
             execution["published_schema_sha256"] = assembled["assembly"]["published_schema_sha256"]
@@ -459,7 +496,7 @@ class ProposalExecution:
 async def run_proposal(*, base_url, tenant, token, work_dir, proposal_id, profile=None, adapter=None,
                        execution_id=None, request_id=None, expected_proposal_revision=None,
                        reason="Explicit personal AI re-extraction", semantic_check=False, resume_dir=None,
-                       cancel=False, receipt_request_id=None, on_event=None, cancel_event=None):
+                       cancel=False, receipt_request_id=None, on_event=None, cancel_event=None, sentence_sha256=None):
     """인증된 사용자 범위를 확인하고 명시 adapter에서만 AI 실행을 시작한다."""
     base = server_url(base_url)
     _identifier(proposal_id)
@@ -474,6 +511,9 @@ async def run_proposal(*, base_url, tenant, token, work_dir, proposal_id, profil
         raise AnalysisClientError("proposal_mode_conflict")
     if cancel and not execution_id or semantic_check and adapter is None:
         raise AnalysisClientError("proposal_execution_required")
+    if sentence_sha256 is not None and (not execution_id or semantic_check
+            or re.fullmatch(r"[0-9a-f]{64}", sentence_sha256) is None):
+        raise AnalysisClientError("proposal_sentence_scope_invalid")
     if expected_proposal_revision is not None and re.fullmatch(r"[0-9a-f]{64}", expected_proposal_revision) is None:
         raise AnalysisClientError("invalid_proposal_revision")
     if not isinstance(reason, str) or not 1 <= len(reason) <= 1000:
@@ -494,4 +534,5 @@ async def run_proposal(*, base_url, tenant, token, work_dir, proposal_id, profil
             directory=directory, on_event=on_event, cancel_event=cancel_event)
         return await runner.execute(adapter=adapter, execution_id=execution_id, request_id=request_id,
             expected_proposal_revision=expected_proposal_revision, reason=reason, semantic_check=semantic_check,
-            resume=bool(resume_dir), cancel=cancel, receipt_request_id=receipt_request_id)
+            resume=bool(resume_dir), cancel=cancel, receipt_request_id=receipt_request_id,
+            sentence_sha256=sentence_sha256)

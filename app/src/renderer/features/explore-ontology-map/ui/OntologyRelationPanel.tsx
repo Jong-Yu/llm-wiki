@@ -1,3 +1,4 @@
+import { workspaceScopeForOntology } from '../api/ontologyMap.api';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { JSX, SubmitEvent } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
@@ -205,11 +206,8 @@ export function OntologyRelationPanel({
   async function submit(values: RelationValues): Promise<void> {
     if (!allowed || model.blocked) return;
     const requestId = crypto.randomUUID().replaceAll('-', '');
-    const {
-      permissions: _permissions,
-      connectionId,
-      ...expectedScope
-    } = basis.scope;
+    const { connectionId } = basis.scope;
+    const expectedScope = workspaceScopeForOntology(basis.scope);
     await model.submit({
       connectionId,
       expectedScope,

@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type {
-  AiActivity,
-  AiSessionsSnapshot,
-} from '@contracts/aiSessions.contract';
+import type { AiActivity } from '@contracts/aiSessions.contract';
+import type { SessionActivitySnapshot } from '../api/sessionActivity.api';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   readSessionActivity,
@@ -11,7 +9,7 @@ import {
 import { SessionScopeError } from '../api/aiSessions.api';
 
 type ActivityState = {
-  snapshot: AiSessionsSnapshot | null;
+  snapshot: SessionActivitySnapshot | null;
   error: string | null;
   busy: boolean;
   stopping: string | null;
@@ -24,7 +22,9 @@ export function useSessionActivity(
   connectionId?: string | null,
 ): ActivityState {
   const active = useWorkspaceActivity();
-  const [snapshot, setSnapshot] = useState<AiSessionsSnapshot | null>(null);
+  const [snapshot, setSnapshot] = useState<SessionActivitySnapshot | null>(
+    null,
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [stopping, setStopping] = useState<string | null>(null);

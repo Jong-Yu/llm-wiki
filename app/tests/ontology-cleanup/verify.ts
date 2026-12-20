@@ -225,7 +225,31 @@ async function verify(): Promise<void> {
   );
   await click('로그인');
   await until('!!document.querySelector(\'a[href="#/ontology"]\')');
+  // OD-08 문서별 지도에서는 문서를 다시 고르는 칸이 없어야 합니다.
+  await js("location.hash = '/ontology?path=cleanup.md&view=cleanup'");
+  await settled();
+  assert.equal(await itemCount(), 1);
+  assert.equal(
+    await js(
+      `!!${visiblePage}.querySelector('select[aria-label="정리할 문서"]')`,
+    ),
+    false,
+  );
+  if (process.env.WIKI_CLEANUP_CAPTURE_DIR) {
+    await js(
+      "(() => {localStorage.setItem('llm-wiki.theme-preference','light');window.dispatchEvent(new StorageEvent('storage',{key:'llm-wiki.theme-preference'}));})()",
+    );
+    await until(
+      "document.querySelector('.wiki-theme').dataset.wikiTheme === 'light'",
+    );
+    window.setContentSize(1296, 820);
+    await until('innerWidth===1296 && innerHeight===820');
+    await capture('OD-08');
+    window.setContentSize(1280, 900);
+  }
+  pass('scoped cleanup shows the selected document only');
   await js('document.querySelector(\'a[href="#/ontology"]\').click()');
+  await until("location.hash==='#/ontology'");
   await openCleanup();
   await preview('cleanup.md');
   // 시안 OD-08: 고르는 칸 · 이유 칸 · 탭 없이 정리할 항목과 ‘반영’ 하나만 보입니다.
@@ -247,6 +271,16 @@ async function verify(): Promise<void> {
       textSpacing: true,
     });
     window.setContentSize(1280, 900);
+  }
+  if (process.env.WIKI_CLEANUP_CAPTURE_DIR) {
+    await js(
+      "(() => {localStorage.setItem('llm-wiki.theme-preference','light');window.dispatchEvent(new StorageEvent('storage',{key:'llm-wiki.theme-preference'}));})()",
+    );
+    await until(
+      "document.querySelector('.wiki-theme').dataset.wikiTheme === 'light'",
+    );
+    window.setContentSize(1296, 820);
+    await until('innerWidth===1296 && innerHeight===820');
   }
   await capture('preview');
   window.setContentSize(480, 740);

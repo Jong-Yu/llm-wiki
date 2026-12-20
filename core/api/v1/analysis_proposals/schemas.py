@@ -74,9 +74,17 @@ class Complete(Change):
     reason: str = Field(min_length=1, max_length=1000)
 
 
+class SentenceTarget(Model):
+    """이전 주장과 현재 전체 파일의 유니코드 문자 범위만 받는다. 내용은 서버가 고정한다."""
+    old_claim_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+
+
 class StartExecution(Change):
     candidate_revision: str | None = Field(pattern=r"^[0-9a-f]{64}$")
     reason: str = Field(min_length=1, max_length=1000)
+    sentence_target: SentenceTarget | None = None
 
 
 class ResultReference(Model):

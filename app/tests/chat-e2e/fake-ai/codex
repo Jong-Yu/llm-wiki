@@ -194,6 +194,7 @@ def app_server(arguments):
         elif argument in {"--disable", "--enable"} and index + 1 < len(arguments):
             effective.setdefault("features", {})[arguments[index + 1]] = argument == "--enable"
     thread_id, turn_id = str(uuid.uuid4()), str(uuid.uuid4())
+    ephemeral = False
     for line in sys.stdin:
         request = json.loads(line)
         method, params = request.get("method"), request.get("params", {})
@@ -208,8 +209,9 @@ def app_server(arguments):
             emit({"id": request_id, "result": {"data": [
                 {"id": "fixture", "model": "fixture-model", "isDefault": True}], "nextCursor": None}})
         elif method == "thread/start":
+            ephemeral = params.get("ephemeral") is True
             emit({"id": request_id, "result": {
-                "thread": {"id": thread_id, "ephemeral": True}, "model": "fake-codex",
+                "thread": {"id": thread_id, "ephemeral": ephemeral}, "model": "fake-codex",
                 "modelProvider": "openai", "instructionSources": [],
                 "cwd": params["cwd"], "approvalPolicy": "never",
                 "sandbox": {"type": "readOnly", "networkAccess": False},
@@ -231,6 +233,7 @@ def app_server(arguments):
                 with open(schema, "w", encoding="utf-8") as stream:
                     json.dump(params["outputSchema"], stream)
                 with subprocess.Popen([sys.executable, __file__, "exec", "--output-schema", schema],
+                                      env={**os.environ, "WIKI_FAKE_THREAD_EPHEMERAL": "1" if ephemeral else "0"},
                                       stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as child:
                     child.stdin.write(prompt)
                     child.stdin.close()
@@ -310,6 +313,7 @@ def main():
     schema = json.load(open(schema_path, encoding="utf-8")) if schema_path else {}
     searching = "terms" in schema.get("properties", {})
     log({"scenario": scenario, "resumed": resumed, "searching": searching, "arguments": arguments,
+         "ephemeral": os.environ.get("WIKI_FAKE_THREAD_EPHEMERAL") == "1" or "--ephemeral" in arguments,
          "prompt_chars": len(prompt), "question": question[:200]})
 
     # 검색어 확장 호출은 모든 시나리오에서 무난히 성공시키되, 실패 시나리오는 이 단계부터 실패시킨다.

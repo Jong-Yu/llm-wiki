@@ -155,6 +155,8 @@ async def run_semantic_check(*, fixed_input, directory, target_document, submiss
     """
     captured = load_input(fixed_input, Path(directory))
     manifest, components = captured["manifest"], captured["components"]
+    from core.client.ai.assembly import check_sentence_scope
+    check_sentence_scope(components)
     if manifest["stage"] != "extract_ontology" or manifest["target_document"] != target_document:
         raise AnalysisClientError("bundle_scope_mismatch")
     try:

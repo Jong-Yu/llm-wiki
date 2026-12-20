@@ -1,10 +1,14 @@
+import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
-import { FileQuestionIcon, RefreshCwIcon, TriangleAlert } from 'lucide-react';
+import { Check, InfoIcon, RefreshCwIcon, TriangleAlert } from 'lucide-react';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
-import { formatTimestampWithZone } from '@renderer/shared/lib/formatTimestamp';
+import {
+  formatTimestamp,
+  formatTimestampWithZone,
+} from '@renderer/shared/lib/formatTimestamp';
 import type {
   AnalysisDetail,
   AnalysisExecutionInspection,
@@ -28,6 +32,8 @@ import {
 import {
   analysisStatus,
   assertSessionScope,
+  type AnalysisSource,
+  readAnalysisSource,
   readSessionScope,
   SessionScopeError,
   throwIfScopeError,
@@ -251,9 +257,64 @@ export function AnalysisJobWorkspace({
   const title = detail?.job.targets[0]
     ? `${documentDisplayName(detail.job.targets[0].document)} · 문서 분석`
     : '분석 작업';
+  const finished = status === '완료';
+  const [source, setSource] = useState<{
+    detail: AnalysisDetail;
+    meta: AnalysisSource;
+  } | null>(null);
+  const original = source && source.detail === detail ? source.meta : null;
+  const day = original && formatTimestamp(original.createdAt).split(' ')[0];
+  useEffect((): (() => void) | undefined => {
+    const session = scope.current;
+    if (
+      !active ||
+      !detail ||
+      !session ||
+      !finished ||
+      detail.job.job_id !== jobId
+    )
+      return;
+    let current = true;
+    void readAnalysisSource(session, detail.job.source_ref).then(
+      (meta: AnalysisSource | null): void => {
+        if (current && meta && scope.current === session)
+          setSource({ detail, meta });
+      },
+      (cause: unknown): void => {
+        if (!current || scope.current !== session) return;
+        if (cause instanceof SessionScopeError) {
+          scope.current = null;
+          setDetail(null);
+          setInspection(null);
+          setConfirmCancel(false);
+          setError(cause.message);
+        }
+      },
+    );
+    return (): void => {
+      current = false;
+    };
+  }, [active, detail, finished, jobId]);
+  const saved =
+    detail?.receipts.filter(
+      (entry: AnalysisDetail['receipts'][number]): boolean =>
+        entry.saved === true && entry.state === 'complete',
+    ) ?? [];
+  const activeOutput =
+    saved.length > 0 &&
+    saved.every(
+      (entry: AnalysisDetail['receipts'][number]): boolean =>
+        entry.current_output?.status === 'current',
+    );
+  useRouteTitle(
+    `job:${jobId}`,
+    !embedded && detail
+      ? `분석 작업 · ${detail.job.registration?.title ?? documentDisplayName(detail.job.targets[0]?.document ?? '')}`
+      : null,
+  );
   return (
     <div className="mx-auto box-border grid w-full max-w-page gap-4">
-      {valid && !embedded ? (
+      {valid && !embedded && !finished && (error || detail) ? (
         <HeaderActions>
           <Button
             variant="outline"
@@ -269,9 +330,9 @@ export function AnalysisJobWorkspace({
       ) : null}
       {!valid ? (
         <EmptyState
-          icon={FileQuestionIcon}
+          icon={InfoIcon}
           title="이 작업을 찾을 수 없습니다"
-          description="작업 주소를 확인할 수 없습니다. 등록 진행이나 문서 목록에서 다시 열어 주세요."
+          description="작업 주소에는 번호만 있어 무엇이었는지 알 수 없습니다. 등록 진행에서 다시 열어 주세요."
         >
           <Button variant="outline" asChild>
             <Link to="/documents">문서 목록</Link>
@@ -279,17 +340,23 @@ export function AnalysisJobWorkspace({
         </EmptyState>
       ) : (
         <>
-          {!embedded ? (
+          {!embedded && detail ? (
             <div className="grid gap-1">
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="m-0 text-xl font-semibold">{title}</h1>
-                {detail ? <Badge variant={tone}>{status}</Badge> : null}
+                <h1 className="m-0 text-2xl font-semibold">{title}</h1>
+                <Badge variant={tone}>
+                  {finished && <Check aria-hidden="true" />}
+                  {status}
+                </Badge>
               </div>
-              {detail ? (
-                <p className="m-0 text-sm text-muted-foreground">
-                  분석 시작 · {formatTimestampWithZone(detail.job.created_at)}
-                </p>
-              ) : null}
+              <p
+                className="m-0 text-sm text-muted-foreground"
+                title={`분석 시작 · ${formatTimestampWithZone(detail.job.created_at)}`}
+              >
+                {original
+                  ? `버전 ${original.version} 원본 · ${day}`
+                  : `분석 시작 · ${formatTimestampWithZone(detail.job.created_at)}`}
+              </p>
             </div>
           ) : null}
           {error ? (
@@ -314,14 +381,16 @@ export function AnalysisJobWorkspace({
                 >
                   {status}
                 </h3>
-                <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-3 rounded-lg border p-4 text-sm">
+                <dl className="m-0 grid grid-cols-[96px_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
                   <dt className="text-muted-foreground">결과</dt>
                   <dd className="m-0">
                     {detail.local.message} · 결과{' '}
                     {detail.job.result_summary.saved_count} /{' '}
                     {detail.job.result_summary.required_count} 저장
                   </dd>
-                  <dt className="text-muted-foreground">저장한 문서</dt>
+                  <dt className="text-muted-foreground">
+                    {finished ? '저장한 문서' : '대상 문서'}
+                  </dt>
                   <dd className="m-0 flex flex-wrap gap-x-3 gap-y-1">
                     {detail.job.targets.map(
                       (
@@ -340,63 +409,88 @@ export function AnalysisJobWorkspace({
                   </dd>
                   <dt className="text-muted-foreground">분석한 원본</dt>
                   <dd className="m-0">
+                    {original
+                      ? `버전 ${original.version} · ${day}`
+                      : (detail.job.registration?.title ?? '분석 당시 판본')}
+                  </dd>
+                  {finished && (
+                    <>
+                      <dt className="text-muted-foreground">반영</dt>
+                      <dd className="m-0">
+                        {activeOutput
+                          ? '지금 문서에 반영된 결과'
+                          : saved.some(
+                                (
+                                  entry: AnalysisDetail['receipts'][number],
+                                ): boolean =>
+                                  entry.current_output?.status === 'changed',
+                              )
+                            ? '저장 후 문서가 바뀌었습니다'
+                            : '현재 반영 여부 확인 필요'}
+                      </dd>
+                    </>
+                  )}
+                </dl>
+                <div>
+                  <Button variant="outline" size="sm" asChild>
                     <Link
-                      className="text-primary hover:underline"
                       to={`/source?sourceId=${detail.job.source_ref.source_id}&version=${detail.job.source_ref.source_version}`}
                       state={resultState}
                     >
-                      분석 당시 원본 버전 열기
+                      분석 당시 원본 열기
                     </Link>
-                  </dd>
-                </dl>
-                <div className="flex flex-wrap gap-2 [&>button]:inline-flex [&>button]:h-8 [&>button]:items-center [&>button]:rounded-md [&>button]:border [&>button]:px-3 [&>button]:text-sm disabled:[&>button]:opacity-50">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    type="button"
-                    disabled={
-                      busy ||
-                      !allowExecution ||
-                      detail.job.state === 'cancelled'
-                    }
-                    onClick={(): void => {
-                      void operate('prepare');
-                    }}
-                  >
-                    실행 가능 여부 확인
                   </Button>
-                  {allowExecution && detail.local.status === 'running' && (
+                </div>
+                {!finished && (
+                  <div className="flex flex-wrap gap-2 [&>button]:inline-flex [&>button]:h-8 [&>button]:items-center [&>button]:rounded-md [&>button]:border [&>button]:px-3 [&>button]:text-sm disabled:[&>button]:opacity-50">
                     <Button
                       variant="outline"
                       size="sm"
                       type="button"
-                      disabled={busy}
+                      disabled={
+                        busy ||
+                        !allowExecution ||
+                        detail.job.state === 'cancelled'
+                      }
                       onClick={(): void => {
-                        void operate('stop');
+                        void operate('prepare');
                       }}
                     >
-                      이 기기의 실행 중단
+                      실행 가능 여부 확인
                     </Button>
-                  )}
-                  {allowExecution &&
-                    detail.job.state !== 'cancelled' &&
-                    detail.job.result_summary.status !== 'complete' && (
+                    {allowExecution && detail.local.status === 'running' && (
                       <Button
                         variant="outline"
                         size="sm"
-                        ref={cancelTrigger}
                         type="button"
                         disabled={busy}
-                        aria-expanded={confirmCancel}
-                        aria-controls={
-                          confirmCancel ? cancelConfirmationId : undefined
-                        }
-                        onClick={(): void => setConfirmCancel(true)}
+                        onClick={(): void => {
+                          void operate('stop');
+                        }}
                       >
-                        작업 취소 검토
+                        이 기기의 실행 중단
                       </Button>
                     )}
-                </div>
+                    {allowExecution &&
+                      detail.job.state !== 'cancelled' &&
+                      detail.job.result_summary.status !== 'complete' && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          ref={cancelTrigger}
+                          type="button"
+                          disabled={busy}
+                          aria-expanded={confirmCancel}
+                          aria-controls={
+                            confirmCancel ? cancelConfirmationId : undefined
+                          }
+                          onClick={(): void => setConfirmCancel(true)}
+                        >
+                          작업 취소 검토
+                        </Button>
+                      )}
+                  </div>
+                )}
                 {detail.job.blockers.length > 0 &&
                   detail.job.result_summary.status !== 'complete' && (
                     <Alert variant="warning" aria-label="필요한 작업">
@@ -495,6 +589,8 @@ export function AnalysisJobWorkspace({
                     </div>
                   </section>
                 )}
+              </TabsContent>
+              <TabsContent value="log" className="grid gap-4">
                 <KnowledgeComparisons
                   key={jobId}
                   jobId={jobId}
@@ -504,8 +600,6 @@ export function AnalysisJobWorkspace({
                     detail.job.lease_status === 'active'
                   }
                 />
-              </TabsContent>
-              <TabsContent value="log" className="grid gap-4">
                 <section aria-label="저장 결과" className="grid gap-2">
                   <h2 className="text-sm font-semibold">저장 결과</h2>
                   {detail.receiptErrors.map(

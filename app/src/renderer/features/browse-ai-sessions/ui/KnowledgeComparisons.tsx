@@ -281,6 +281,7 @@ export function KnowledgeComparisons({
               )}
             <div className={styles.actions}>
               <KitButton
+                className="h-auto min-h-8 max-w-full py-1.5 break-keep whitespace-normal"
                 variant="outline"
                 size="sm"
                 type="button"

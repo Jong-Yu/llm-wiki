@@ -3,6 +3,7 @@ import {
   adminWorkspaceTitleKey,
   artifactTitleKey,
   documentTitleKey,
+  proposalTitleKey,
   ontologyViewTitleKey,
   chatTitleKey,
   sourceTitleKey,
@@ -20,7 +21,10 @@ export function workspacePageKey(pathname: string, search: string): string {
     case '/source':
       return `source:${query.get('sourceId') ?? ''}:${query.get('version') ?? ''}`;
     case '/analysis-proposals':
-      return `proposal:${query.get('document') ?? ''}:${query.get('proposalId') ?? ''}`;
+      return proposalTitleKey(
+        query.get('document') ?? '',
+        query.get('proposalId') ?? '',
+      );
     case '/jobs':
       return `job:${query.get('jobId') ?? ''}`;
     case '/documents':
@@ -92,8 +96,9 @@ export function workspaceParentLocation(
     (query.has('mode') || query.has('tab'))
   )
     return `/document?path=${encodeURIComponent(document)}`;
-  if (pathname === '/jobs' || pathname === '/sessions/history')
-    return '/sessions';
+  if (pathname === '/sessions/history') return '/sessions';
+  if (pathname === '/jobs' && /^[a-f0-9]{32}$/.test(query.get('jobId') ?? ''))
+    return `/documents?jobId=${query.get('jobId')}`;
   if (pathname === '/tasks') return '/documents';
   if (pathname === '/notifications') return '/notifications';
   if (pathname === '/artifact' || pathname === '/chat') return '/chat';
@@ -175,20 +180,36 @@ export function workspaceBreadcrumb(
             ? `/document?path=${encodeURIComponent(document)}`
             : undefined,
         },
-        { label: '관계 추출 결과' },
+        {
+          label:
+            titleOf(
+              proposalTitleKey(document ?? '', query.get('proposalId') ?? ''),
+            ) ?? '관계 추출 결과',
+        },
       ];
     }
-    case '/jobs':
-      return [{ label: 'AI 세션', to: '/sessions' }, { label: '분석 작업' }];
+    case '/jobs': {
+      const jobId = query.get('jobId') ?? '';
+      return /^[a-f0-9]{32}$/.test(jobId)
+        ? [
+            { label: '등록 진행', to: `/documents?jobId=${jobId}` },
+            { label: titleOf(`job:${jobId}`) ?? '분석 작업' },
+          ]
+        : [documents, { label: '분석 작업' }];
+    }
     case '/documents':
     case '/tasks':
       if (query.has('jobId')) return [documents, { label: '등록 진행' }];
       if (query.has('workflowId')) {
         // 시안 CR: 문서 이름 > 내용 확인
         const title = titleOf(`workflow:${query.get('workflowId') ?? ''}`);
+        const task = query.get('returnTask') ?? '';
+        const parent = /^[a-f0-9]{32}$/.test(task)
+          ? { label: '등록 진행', to: `/documents?taskId=${task}` }
+          : documents;
         return title
-          ? [documents, { label: title }, { label: '내용 확인' }]
-          : [documents, { label: '내용 확인' }];
+          ? [parent, { label: title }, { label: '내용 확인' }]
+          : [parent, { label: '내용 확인' }];
       }
       return query.get('taskId')
         ? [

@@ -135,7 +135,12 @@ export function DocumentTaskHistory({
             icon="files"
             label="원본 보기"
             onClick={(): void => {
-              void navigate(sourcePath, { state: returnState });
+              void navigate(
+                result?.current
+                  ? `/document?${new URLSearchParams({ path: result.document, view: 'source', sourceVersion: task.sourceVersion })}`
+                  : `${progressPath}&view=source`,
+                { state: returnState },
+              );
             }}
           />
           {result && (

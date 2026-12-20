@@ -185,6 +185,8 @@
 }
 .comparisonBody {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
   gap: var(--wiki-space-16);
   padding: var(--wiki-space-4) var(--wiki-space-16) var(--wiki-space-16);
 }

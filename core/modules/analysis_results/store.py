@@ -333,16 +333,17 @@ class ResultStore:
                 report.pop("active_rule", None)
                 # 초안에는 그래프 검사를 실행하지 않는다. 신고된 미독도 숨기지 않는다.
                 diagnostic = payload.get("diagnostics")
-                if diagnostic and (diagnostic["unread_ranges"] or stage == "prepare_wiki" and diagnostic["omissions"]):
+                if diagnostic and stage == "prepare_wiki" and (diagnostic["unread_ranges"] or diagnostic["omissions"]):
                     rule_checks.mark(report, "R-A04", "fail", "diagnostic_input_incomplete")
                 record.update(state="draft", saved=False)
                 self._write_receipt(directory / "receipt.json", record)
             return self._response(record, job, replayed=False)
         diagnostics = payload.get("diagnostics")
-        # 미독 입력은 자동 차단하며 의미상 의심만으로 전체 그래프를 거부하지 않는다.
+        # 위키 본문 준비의 미독·누락은 자동 차단한다. 관계 추출의 미독·누락은 저장하고 진단으로
+        # 검토 화면에 남긴다(D-191). 의미상 의심만으로 전체 그래프를 거부하지 않는다.
         rule_checks.start(report, "R-A04")
-        if diagnostics is not None and (diagnostics["unread_ranges"] or
-                stage == "prepare_wiki" and diagnostics["omissions"]):
+        if diagnostics is not None and stage == "prepare_wiki" and (diagnostics["unread_ranges"] or
+                diagnostics["omissions"]):
             raise ResultError("diagnostic_input_incomplete")
         if stage == "extract_ontology":
             if payload["expected_state_revision"] not in (None, target.get("state_revision")):

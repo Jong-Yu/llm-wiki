@@ -375,6 +375,14 @@ const bridge: NotificationsBridge = {
         },
       };
     }
+    if (request.expectedRevision !== state.detail.workflow.revision)
+      return {
+        ok: false,
+        error: {
+          code: 'conflict',
+          message: '다른 PC에서 확인 내역이 바뀌었습니다.',
+        },
+      };
     mutation(request);
     let page = state.detail.workflow.pages.find(
       (entry: NotificationWorkflow['pages'][number]): boolean =>
@@ -1043,7 +1051,7 @@ export function installNotifications(): void {
       });
       persist();
     },
-    legacyUnitDraft: (mixed: boolean): void => {
+    legacyUnitDraft: (mixed: boolean | 'recent'): void => {
       const request: RegistrationDraftGetRequest = {
         connectionId: 'fixture',
         expectedScope: {
@@ -1065,6 +1073,7 @@ export function installNotifications(): void {
               'unit:slide-one': '사용자가 보완한 첫 슬라이드',
               ...(mixed ? { whole_document: '이전에 작성한 전체 초안' } : {}),
             },
+            ...(mixed === 'recent' ? { lastEditedUnit: 'unit:slide-one' } : {}),
             blankUnits: [],
             targetDocument: state.detail.workflow.target_document ?? '',
             submission: null,

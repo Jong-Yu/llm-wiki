@@ -69,7 +69,7 @@ type NavigationItem = {
 };
 type ConnectionDisplay =
   | { status: 'loading' }
-  | { status: 'ready'; snapshot: ConnectionSnapshot }
+  | { status: 'ready'; snapshot: ConnectionSnapshot; checking?: boolean }
   | { status: 'error' };
 
 /**
@@ -194,6 +194,15 @@ function useConnectionDisplay(path: string): ConnectionDisplay {
     const refresh = (): void => {
       if (!active || pending || document.visibilityState === 'hidden') return;
       pending = true;
+      // 잠깐의 새로고침은 상태줄을 깜빡이지 않고, 응답이 늦으면 기존 선택을 유지한 채 확인 중을 표시합니다.
+      const delayed = window.setTimeout((): void => {
+        if (active && pending)
+          setDisplay((prior: ConnectionDisplay): ConnectionDisplay =>
+            prior.status === 'ready'
+              ? { ...prior, checking: true }
+              : { status: 'loading' },
+          );
+      }, 250);
       void connectionGateway
         .getState()
         .then(
@@ -210,6 +219,7 @@ function useConnectionDisplay(path: string): ConnectionDisplay {
           },
         )
         .finally((): void => {
+          window.clearTimeout(delayed);
           pending = false;
         });
     };
@@ -298,6 +308,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
   const menuClose = useRef<HTMLButtonElement>(null);
   const pageKey = workspacePageKey(location.pathname, location.search);
   const routeTitles = useRouteTitles();
+  const routeParams = new URLSearchParams(location.search);
   // 문서·원본 상세는 화면이 알려 준 제목을 탭 제목에도 씁니다.
   const detailTitle =
     location.pathname === '/document' || location.pathname === '/source'
@@ -412,16 +423,18 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
     !selection &&
     snapshot.workspaces.length > 0 &&
     workspaceDataRoutes.includes(location.pathname);
-  const connectionLabel =
-    connection.status === 'loading'
-      ? '서버 확인 중…'
-      : connection.status === 'error'
-        ? '서버 연결 실패'
-        : serverUnreachable
-          ? '서버 연결 끊김'
-          : connected
-            ? '서버 연결됨'
-            : '서버 연결 안 됨';
+  const checkingConnection =
+    connection.status === 'loading' ||
+    (connection.status === 'ready' && connection.checking);
+  const connectionLabel = checkingConnection
+    ? '서버 확인 중…'
+    : connection.status === 'error'
+      ? '서버 연결 실패'
+      : serverUnreachable
+        ? '서버 연결 끊김'
+        : connected
+          ? '서버 연결됨'
+          : '서버 연결 안 됨';
 
   /** 작은 창에서 목적지를 열면 본문을 가리고 있던 탐색기를 접습니다. */
   const openDestination = (): void => {
@@ -455,25 +468,34 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
       : null);
   // 다른 화면에서 건너왔으면 뒤로 단추에 출발 화면 이름을 붙입니다(예: ← AI 채팅).
   // 그 밖의 하위 화면은 시안처럼 위 단계 이름을 단추에 붙이고(← 문서 | 문서 등록) 위치 경로에서는 뺍니다.
-  const parentCrumb: WorkspaceCrumb | undefined =
-    breadcrumb[breadcrumb.length - 2];
-  const backLabel = returnTo
-    ? (pageTitles[returnTo.split(/[?#]/)[0] ?? ''] ?? null)
-    : canGoUp && parentCrumb
-      ? parentCrumb.label
-      : null;
+  const contentReview =
+    location.pathname === '/documents' && routeParams.has('workflowId');
+  const parentCrumb: WorkspaceCrumb | undefined = contentReview
+    ? breadcrumb[0]
+    : breadcrumb[breadcrumb.length - 2];
+  const registrationReturn =
+    returnTo?.startsWith('/documents?') && /[?&](taskId|jobId)=/.test(returnTo);
+  const backLabel = registrationReturn
+    ? '등록 진행'
+    : returnTo
+      ? (pageTitles[returnTo.split(/[?#]/)[0] ?? ''] ?? null)
+      : canGoUp && parentCrumb
+        ? parentCrumb.label
+        : null;
+  const backName = backLabel ? `${backLabel} · 뒤로가기` : '뒤로가기';
   const visibleCrumbs: readonly WorkspaceCrumb[] =
-    canGoUp && backLabel !== null ? breadcrumb.slice(-1) : breadcrumb;
+    canGoUp && backLabel !== null
+      ? breadcrumb.slice(contentReview ? 1 : -1)
+      : breadcrumb;
   /** 근거 문서는 검증된 탐색 위치로, 나머지는 주소 기록과 무관하게 위치 경로의 위 단계로 돌아갑니다. */
   const goBack = (): void => {
     if (returnTo) {
       void navigate(returnTo);
       return;
     }
-    const parent: WorkspaceCrumb | undefined =
-      breadcrumb[breadcrumb.length - 2];
     void navigate(
-      parent?.to ?? workspaceParentLocation(location.pathname, location.search),
+      parentCrumb?.to ??
+        workspaceParentLocation(location.pathname, location.search),
     );
   };
 
@@ -674,8 +696,8 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                   type="button"
                   className={styles.backButton}
                   data-labelled={backLabel !== null}
-                  aria-label="뒤로가기"
-                  title={backLabel ? `${backLabel}(으)로 돌아가기` : '뒤로가기'}
+                  aria-label={backName}
+                  title={backName}
                   onClick={goBack}
                 >
                   <Icon name="arrow-left" size={16} />
@@ -816,7 +838,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
             <Link to="/settings" className={styles.connection}>
               <span
                 className={
-                  connection.status === 'loading'
+                  checkingConnection
                     ? styles.checkingDot
                     : connected && !serverUnreachable
                       ? styles.connectedDot
@@ -847,6 +869,17 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 </button>
               )}
               <TaskTray
+                key={
+                  snapshot?.status === 'connected'
+                    ? JSON.stringify([
+                        snapshot.connectionId,
+                        snapshot.userId,
+                        snapshot.selection?.tenant,
+                        snapshot.selection?.profile,
+                        snapshot.accessRevision ?? snapshot.policyRevision,
+                      ])
+                    : 'disconnected'
+                }
                 connectionId={
                   snapshot?.status === 'connected'
                     ? snapshot.connectionId

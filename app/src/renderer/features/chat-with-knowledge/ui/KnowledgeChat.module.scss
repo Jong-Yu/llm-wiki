@@ -195,12 +195,6 @@
 .user.skeletonUser {
   width: min(320px, 74%);
 }
-.skeletonScope {
-  margin-bottom: var(--wiki-space-12);
-}
-.skeletonParagraph {
-  margin-top: var(--wiki-space-24);
-}
 .user {
   margin: 0 0 var(--wiki-space-32) auto;
   width: fit-content;
@@ -617,9 +611,27 @@ article.assistant > .answer {
   overflow: auto;
   padding: 2px;
 }
+.historyBackdrop {
+  position: absolute;
+  inset: 0;
+  z-index: var(--wiki-layer-overlay);
+  border: 0;
+  padding: 0;
+  background: color-mix(in srgb, black 30%, transparent);
+}
+.root[data-layout='narrow'] .historyPanel {
+  position: absolute;
+  z-index: var(--wiki-layer-overlay);
+  inset: 0 auto 0 0;
+  width: min(320px, calc(100% - 24px));
+  box-sizing: border-box;
+  box-shadow: var(--wiki-shadow-overlay);
+}
 .historyPanel {
-  // 배치(grid · gap-2 · p-3)는 시안 클래스가 맡습니다.
-  overflow: hidden;
+  // 긴 대화 목록의 마지막 항목도 키보드와 스크롤로 접근할 수 있게 합니다.
+  overflow-y: auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
   .panelHeader {
     flex-wrap: nowrap;
     flex: none;
@@ -740,7 +752,7 @@ article.assistant > .answer {
 .historyItem:hover:not(:disabled):not([aria-pressed='true']) {
   background-color: var(--wiki-color-surface-hover);
 }
-.root :is(button, a):focus-visible {
+.root :is(button, a):where(:not([data-slot])):focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
   outline-offset: 2px;
 }

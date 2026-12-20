@@ -99,6 +99,21 @@ export function OntologyCorrectionPage({
   const rangeLabel = (value: [number, number]): string =>
     value[0] === value[1] ? `${value[0]}행` : `${value[0]}–${value[1]}행`;
 
+  const extending =
+    original && range && range[0] === original[0] && range[1] > original[1];
+  const condition = correctionDefaults(basis).condition.trim();
+  const conditionLine =
+    condition && range
+      ? basis.body
+          .split(/\r?\n/)
+          .findIndex(
+            (line: string, index: number): boolean =>
+              index + 1 >= range[0] &&
+              index + 1 <= range[1] &&
+              line.includes(condition),
+          ) + 1
+      : 0;
+
   /** 명시 적용만 전송하며 중복 클릭과 응답 미확인 뒤 재전송을 막습니다. */
   async function submit(values: OntologyCorrectionValues): Promise<void> {
     if (saving.current || blocked) return;
@@ -265,7 +280,9 @@ export function OntologyCorrectionPage({
                 {rangeChanged && range && (
                   <span className="text-xs text-muted-foreground">
                     원래 {original ? rangeLabel(original) : '근거 없음'} →{' '}
-                    {rangeLabel(range)}로 바꿈
+                    {extending
+                      ? `${range[1]}행${conditionLine === range[1] ? '(조건)' : ''}까지 넓힘`
+                      : `${rangeLabel(range)}로 바꿈`}
                   </span>
                 )}
               </div>
@@ -286,8 +303,8 @@ export function OntologyCorrectionPage({
                   id={`${errorId}-condition-hint`}
                   className="text-xs font-normal text-muted-foreground"
                 >
-                  {original
-                    ? `${rangeLabel(original)} 근거에서 읽은 조건입니다. `
+                  {conditionLine
+                    ? `${conditionLine}행에 있는 조건입니다. `
                     : ''}
                   고칠 수 있습니다.
                 </span>

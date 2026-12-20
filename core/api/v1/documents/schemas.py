@@ -102,6 +102,7 @@ class DocumentItem(Model):
     graph_status: Literal["ready", "stale", "missing", "unknown"] | None = None
     # 목록 표시용 판본 수(현재 판 포함). 요청하지 않았거나 셀 수 없으면 생략한다.
     version_count: int | None = None
+    size_bytes: int | None = Field(None, ge=0)
     metadata: dict[str, JsonValue] = Field(default_factory=dict)
     document_id: str | None = None
     body_revision: str | None = None
@@ -115,6 +116,8 @@ class DocumentItem(Model):
             value.pop("graph_status", None)
         if value.get("version_count") is None:
             value.pop("version_count", None)
+        if value.get("size_bytes") is None:
+            value.pop("size_bytes", None)
         return value
 
 

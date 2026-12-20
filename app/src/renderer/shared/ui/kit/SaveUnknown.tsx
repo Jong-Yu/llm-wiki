@@ -32,7 +32,7 @@ export function SaveUnknown({
           : `${what} 결과를 확인하지 못했습니다`}
       </AlertTitle>
       {checking ? null : <AlertDescription>{description}</AlertDescription>}
-      {onCheck && (
+      {(onCheck || checking) && (
         <AlertActions>
           <Button
             size="sm"

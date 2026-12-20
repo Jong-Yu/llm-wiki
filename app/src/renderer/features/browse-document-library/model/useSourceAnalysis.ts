@@ -21,6 +21,7 @@ export type SourceAnalysisView = {
   kind: SourceAnalysisKind | 'unknown';
   jobId: string | null;
   label?: string;
+  pageCount?: number;
   progressPath: string | null;
 };
 type SourceAnalysisModel = {
@@ -183,7 +184,12 @@ export function useSourceAnalysis(
       localPath &&
       (!entry?.progressPath || entry.progressPath === localPath)
     )
-      return { ...local, jobId: entry?.jobId ?? null, progressPath: localPath };
+      return {
+        ...local,
+        pageCount: entry?.pageCount,
+        jobId: entry?.jobId ?? null,
+        progressPath: localPath,
+      };
     if (
       starting.has(key) ||
       (!!scope &&
@@ -195,6 +201,7 @@ export function useSourceAnalysis(
       return {
         kind: entry.kind,
         label: entry.label,
+        pageCount: entry.pageCount,
         jobId: entry.jobId || null,
         progressPath,
       };

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { buildChatTranscript } from '../../src/renderer/features/chat-with-knowledge/model/chatTranscript';
+import { buildChatTranscript, visibleChatMessages } from '../../src/renderer/features/chat-with-knowledge/model/chatTranscript';
 import type { ChatMessage } from '../../src/renderer/features/chat-with-knowledge/model/chatTranscript';
 import { composeQuestion } from '../../src/renderer/features/chat-with-knowledge/model/externalMaterial';
 import { templateById } from '../../src/renderer/features/chat-with-knowledge/model/answerTemplates';
@@ -76,6 +76,9 @@ test('같은 질문의 재시도 답변도 질문 본문·첨부·양식·근거
     ],
     [],
   );
+  expect(visibleChatMessages(transcript,{}).map((item:ChatMessage):string=>item.turn.id)).toEqual(['q1','a2']);
+  expect(visibleChatMessages(transcript,{a1:'a1'})[1]?.turn.id).toBe('a1');
+  expect(visibleChatMessages(transcript,{a1:'a1'},'a2')[1]?.turn.id).toBe('a2');
   for (const message of transcript) {
     expect(message.question).toMatchObject({
       question: '두 문서를 비교해 줘',

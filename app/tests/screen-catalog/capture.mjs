@@ -1,10 +1,11 @@
 // 실제 Electron 앱의 모든 화면·상태를 격리 자료로 띄워 캡처합니다.
 // 사용법: node tests/screen-catalog/capture.mjs <출력 폴더> [ID 접두어 필터...]
 // 먼저 `npx electron-vite build --config config/electron.vite.config.ts`로 out/을 최신화해야 합니다.
-import { cp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import {
   adminFixture,
+  appRoot,
   createRoot,
   launchApp,
   makeFixtures,
@@ -27,7 +28,12 @@ const root = await createRoot();
 const server = await startServer(root);
 const cli = await prepareFakeAi(root);
 const files = await makeFixtures(root);
-const { application, page } = await launchApp(root, cli);
+// 긴 촬영 도중 out/을 다시 빌드해도 이 실행에서 읽는 HTML과 자산은 같은 빌드로 유지합니다.
+const builds = join(appRoot,'test-results');
+await mkdir(builds,{recursive:true});
+const build = await mkdtemp(join(builds,'.screen-catalog-'));
+await cp(join(appRoot,'out'), build, {recursive:true});
+const { application, page } = await launchApp(root, cli, undefined, build);
 page.setDefaultTimeout(8000);
 const manifest = [];
 const failures = [];
@@ -52,6 +58,9 @@ async function zoom(factor) {
 /** 화면이 안정될 때까지 기다린 뒤 캡처하고 목록에 기록합니다. */
 async function capture(scenario) {
   const file = `${scenario.id}.png`;
+  if(!await page.evaluate(()=>document.body.innerText.trim().length>0 || !!document.querySelector('[role="status"],[aria-busy="true"]'))){
+    throw new Error('화면 내용이 비어 있습니다.');
+  }
   if (scenario.zoom) {
     // 확대 배율에서는 Playwright 화면 크기 계산이 어긋나므로 Electron 창을 직접 캡처합니다.
     const png = await application.evaluate(async ({ BrowserWindow }) => {
@@ -122,7 +131,8 @@ async function run(scenario, context) {
   if (!shoot && !scenario.required) return;
   const size = scenario.size ?? (shoot ? forcedSize : null);
   try {
-    await setRules(application, scenario.rules ?? {});
+    const rules = typeof scenario.rules === 'function' ? scenario.rules(context) : scenario.rules;
+    await setRules(application, rules ?? {});
     if (size) {
       await resize(application, size);
       await page.waitForTimeout(500);
@@ -165,7 +175,7 @@ const context = {
   seed: async () => {
     const state = await page.evaluate(() => window.wiki.connection.getState());
     if (!state.ok || state.data.status !== 'connected') throw new Error('가입 연결 확인 실패');
-    await seed(root, state.data.userId);
+    context.sensor = JSON.parse(await seed(root, state.data.userId));
   },
   open,
   /** 관리자 표시·배정 요청 같은 서버 쪽 준비를 합니다. */
@@ -180,6 +190,7 @@ try {
   await writeFile(join(output, 'manifest.json'), JSON.stringify({ manifest, failures }, null, 2));
   if (process.env.CATALOG_GUTTER) await writeFile(join(output, 'gutters.json'), JSON.stringify(gutters, null, 2));
   await application.close().catch(() => undefined);
+  await rm(build, {recursive:true,force:true});
   // 가짜 AI 호출 기록은 AI 관련 실패를 진단할 때만 남깁니다.
   if (failures.length) await cp(join(root, 'fake-ai'), join(output, 'fake-ai'), { recursive: true }).catch(() => undefined);
   server.child.kill('SIGTERM');

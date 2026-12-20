@@ -12,6 +12,18 @@ export const aiActivitySchema = z.object({
   status: z.enum(['starting', 'running', 'stopping']),
   startedAt: z.string(),
   document: z.string().optional(),
+  /** 현재 허용된 실행 한 줄에 쓰며 대화 원문·첨부·지침은 포함하지 않습니다. */
+  title: z.string().max(240).optional(),
+  activityPhase: z
+    .enum([
+      'preparing',
+      'answering',
+      'checking',
+      'read_source',
+      'prepare_wiki',
+      'extract_ontology',
+    ])
+    .optional(),
   conversationId: z.string().optional(),
   proposalId: z.string().optional(),
 });

@@ -1,4 +1,5 @@
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
+import { needsSentenceBinding } from './proposalSentences';
 import type {
   ProposalClaim,
   ProposalRecord,
@@ -41,12 +42,20 @@ export function proposalRelations(
   for (const decision of record.decisions)
     latestDecisions.set(decision.old_claim_id, decision);
   for (const claim of result.removed) {
-    if (!latestDecisions.has(claim.claim_id))
+    const decision = latestDecisions.get(claim.claim_id);
+    if (!decision || needsSentenceBinding(record, decision)) {
       result.undecidedIds.push(claim.claim_id);
-    const action = latestDecisions.get(claim.claim_id)?.action;
+      result.decisionLabels.set(claim.claim_id, null);
+      continue;
+    }
+    const action = decision.action;
     result.decisionLabels.set(
       claim.claim_id,
-      typeof action === 'string' ? (actionLabels[action] ?? action) : null,
+      decision.sentence_target
+        ? '다시 추출한 관계와 연결'
+        : typeof action === 'string'
+          ? (actionLabels[action] ?? action)
+          : null,
     );
   }
   return result;

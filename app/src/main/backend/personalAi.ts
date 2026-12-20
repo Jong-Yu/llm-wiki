@@ -33,6 +33,16 @@ export async function discoverAiExecutable(
   provider: AiProvider,
   options: AiDiscoveryOptions = {},
 ): Promise<string | null> {
+  return (await findAiExecutables(provider, options, 1))[0] ?? null;
+}
+
+/** 설정에서 다른 설치본도 고를 수 있게 동일한 검색 순서와 실행 권한 검사를 공유합니다. */
+export async function findAiExecutables(
+  provider: AiProvider,
+  options: AiDiscoveryOptions = {},
+  limit: number = 24,
+): Promise<string[]> {
+  const result: string[] = [];
   const platform = options.platform ?? process.platform;
   const environment = options.environment ?? process.env;
   const homeDirectory =
@@ -79,12 +89,13 @@ export async function discoverAiExecutable(
         candidate,
         platform === 'win32' ? constants.F_OK : constants.X_OK,
       );
-      return candidate;
+      result.push(candidate);
+      if (result.length >= limit) break;
     } catch {
       // 누락·깨진 링크·실행 권한 없는 후보는 건너뛰고 다음 설치 위치를 확인합니다.
     }
   }
-  return null;
+  return result;
 }
 
 /** 기본값일 때만 설치를 탐지하고 사용자가 직접 지정한 경로는 그대로 보존합니다. */

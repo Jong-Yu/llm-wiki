@@ -16,14 +16,15 @@ export const ASSIGNMENT_CHECK_INTERVAL_MS = 60_000;
 type AssignmentWaitingProps = {
   account: RememberedAccount | undefined;
   checking: boolean;
-  failed: boolean;
+  failure?: string;
   loggingOut: boolean;
   onCheck: () => void;
   onLogout: () => void;
   /** 관리자 표시가 있는 계정이면 관리자 영역으로 가는 단추를 보입니다. */
   admin?: boolean;
   /** 관리자에게 배정 요청 칸입니다. */
-  extra?: ReactNode;
+  request?: ReactNode;
+  actions?: ReactNode;
 };
 
 /**
@@ -33,12 +34,13 @@ type AssignmentWaitingProps = {
 export function AssignmentWaiting({
   account,
   checking,
-  failed,
+  failure,
   loggingOut,
   onCheck,
   onLogout,
   admin = false,
-  extra,
+  request,
+  actions,
 }: AssignmentWaitingProps): JSX.Element {
   const check = useEffectEvent((): void => {
     if (!checking && !loggingOut) onCheck();
@@ -69,18 +71,30 @@ export function AssignmentWaiting({
             </dd>
           </div>
         ) : null}
+        {request && (
+          <div className="flex min-w-0 items-start gap-2">
+            <dt className="w-16 shrink-0 text-muted-foreground">요청</dt>
+            <dd className="m-0 min-w-0 flex-1">{request}</dd>
+          </div>
+        )}
         <div className="flex min-w-0 items-center gap-2">
           <dt className="w-16 shrink-0 text-muted-foreground">확인</dt>
-          <dd className="m-0 min-w-0" role="status">
+          <dd
+            className="m-0 flex min-w-0 flex-1 flex-wrap items-center gap-1"
+            role="status"
+          >
             {checking ? (
               <span className="flex items-center gap-1 text-muted-foreground">
                 <RefreshCwIcon className="size-3.5 animate-spin" />
                 배정 확인 중…
               </span>
-            ) : failed ? (
+            ) : failure ? (
               <span className="flex items-center gap-1 text-destructive">
                 <CircleAlertIcon className="size-3.5" />
-                배정 여부를 확인하지 못했습니다
+                <span className="grid">
+                  <span>배정 여부를 확인하지 못했습니다</span>
+                  <span className="text-xs">{failure}</span>
+                </span>
               </span>
             ) : (
               <span className="flex items-center gap-1 text-muted-foreground">
@@ -88,6 +102,16 @@ export function AssignmentWaiting({
                 1분마다 자동으로 확인 중
               </span>
             )}
+            <Button
+              variant="link"
+              className="h-auto min-h-0 px-0 py-0 text-xs"
+              aria-label="지금 확인"
+              size="sm"
+              disabled={checking || loggingOut}
+              onClick={onCheck}
+            >
+              지금 확인
+            </Button>
           </dd>
         </div>
       </dl>
@@ -98,9 +122,7 @@ export function AssignmentWaiting({
             관리자 영역 열기
           </Link>
         </Button>
-      ) : (
-        extra
-      )}
+      ) : null}
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="link" size="sm" className="px-0" asChild>
           <Link to="/guide">사용자 가이드</Link>
@@ -115,15 +137,7 @@ export function AssignmentWaiting({
           <LogOutIcon />
           로그아웃
         </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={checking || loggingOut}
-          onClick={onCheck}
-        >
-          <RefreshCwIcon />
-          지금 확인
-        </Button>
+        {actions}
       </div>
     </section>
   );

@@ -1,10 +1,10 @@
+import { RegistrationDocument } from './RegistrationDocument';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import type { AnalysisExecutionInspection } from '@contracts/analysis.contract';
 import {
   buildAnalysisProgressView,
   documentTaskApi,
-  DocumentTaskDetail,
   DocumentTaskDetailLoading,
 } from '@renderer/features/browse-document-tasks';
 import type {
@@ -196,7 +196,7 @@ export function RemoteDocumentProgress({
         }
       : view;
   return (
-    <DocumentTaskDetail
+    <RegistrationDocument
       task={task}
       embedded={embedded}
       busy={busy}

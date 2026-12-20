@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, nativeTheme } from 'electron';
 import {
   auditAccessibility,
   captureWorkflowScreen,
@@ -262,9 +262,31 @@ async function verify(directory: string): Promise<void> {
       'PASS mismatched read, inspection, and execution results never replace the requested job',
     );
 
-    window.setContentSize(1440, 1000);
+    nativeTheme.themeSource = 'light';
+    window.setContentSize(1296, 820);
     await window.loadURL(
       pathToFileURL(join(directory, 'renderer/index.html')).href + '?visual=1',
+    );
+    await until("document.body.innerText.includes('지금 문서에 반영된 결과')");
+    assert.equal(
+      await js(
+        "document.body.innerText.includes('등록 진행') && document.body.innerText.includes('저장한 문서') && !document.body.innerText.includes('실행 가능 여부 확인')",
+      ),
+      true,
+    );
+    await until(
+      "document.querySelector('.wiki-theme')?.dataset.wikiTheme === 'light' && document.body.innerText.includes('버전 1 원본') && !!document.querySelector('a[href*=\"version=" +
+        'c'.repeat(32) +
+        '"]\')',
+    );
+    await captureWorkflowScreen(window, 'JB-01');
+    window.setContentSize(1440, 1000);
+    assert.equal(
+      await js("document.body.innerText.includes('관련 후보 2개')"),
+      false,
+    );
+    await js(
+      `[...document.querySelectorAll('[role=tab]')].find(e=>e.textContent.trim()==='처리 기록').dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))`,
     );
     await until(
       "document.querySelector('.wiki-theme') && document.body.innerText.includes('관련 후보 2개')",
@@ -284,7 +306,8 @@ async function verify(directory: string): Promise<void> {
       "[...document.querySelectorAll('blockquote')].find(x=>x.textContent.includes('온도가 설정 범위')).scrollIntoView({block:'center'})",
     );
     await captureWorkflowScreen(window, 'representative-job-comparison');
-    await js("document.documentElement.dataset.wikiTheme='dark'");
+    nativeTheme.themeSource = 'dark';
+    await until("document.querySelector('.wiki-theme')?.dataset.wikiTheme === 'dark'");
     await auditAccessibility(window, 'visual-job-dark');
     await captureWorkflowScreen(window, 'representative-job-dark');
     window.setContentSize(720, 900);

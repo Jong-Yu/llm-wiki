@@ -27,20 +27,29 @@ export function validUses(
   content: string,
   uses: readonly CitationUse[] | undefined,
   total: number,
+  body: string = content,
 ): CitationUse[] {
-  if (!uses) return [];
+  // 파일 지시문을 뺀 본문이 저장된 답변의 끝과 완전히 일치할 때만 번호 위치를 옮깁니다.
+  if (!uses || !content.endsWith(body)) return [];
+  const offset = content.length - body.length;
   let previous = -1;
   for (const use of uses) {
     const label = `[${use.citation}]`;
     if (
       use.citation > total ||
+      use.at < offset ||
       use.at <= previous ||
       content.slice(use.at, use.at + label.length) !== label
     )
       return [];
     previous = use.at;
   }
-  return [...uses];
+  return offset
+    ? uses.map((use: CitationUse): CitationUse => ({
+        ...use,
+        at: use.at - offset,
+      }))
+    : [...uses];
 }
 
 /** 인용 번호를 누를 수 있는 Markdown 링크로 바꿉니다. 뒤에서부터 바꿔 위치를 유지합니다. */

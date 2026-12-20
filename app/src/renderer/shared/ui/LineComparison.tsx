@@ -14,6 +14,7 @@ type LineComparisonProps = {
   rightOffset?: number;
   /** 바깥 머리줄이 바뀐 줄 수를 이미 보이면 이 칸의 요약 글은 화면 읽기용으로만 둡니다. */
   hideSummary?: boolean;
+  showFull?: boolean;
 };
 type LineCellProps = {
   line: ComparedLine | undefined;
@@ -103,6 +104,7 @@ export function LineComparison({
   leftOffset = 0,
   rightOffset = 0,
   hideSummary = false,
+  showFull = false,
 }: LineComparisonProps): JSX.Element {
   // 같은 비교 내 이동에서 큰 문서를 다시 계산하지 않습니다.
   const diff = useMemo(
@@ -113,7 +115,8 @@ export function LineComparison({
   const [page, setPage] = useState(0);
   // 시안 DH-07 ‘앞뒤 1줄 함께’: 바뀐 줄 앞뒤로 한 줄씩만 보입니다.
   const [context, setContext] = useState(1);
-  const [all, setAll] = useState(false);
+  const [expanded, setAll] = useState(false);
+  const all = showFull || expanded;
   const heading = useRef<HTMLHeadingElement>(null);
   const changedRows = diff.rows.filter(
     (row: ComparisonRow): boolean => row.kind === 'change',
@@ -153,7 +156,7 @@ export function LineComparison({
             {`, ${diff.added}줄 추가, ${diff.removed}줄 삭제`}
           </span>
         </h4>
-        {(diff.changes.length > 1 || all) && (
+        {!showFull && (diff.changes.length > 1 || all) && (
           <>
             <nav aria-label="변경 구간 이동" className={styles.stepper}>
               <button
@@ -212,7 +215,7 @@ export function LineComparison({
           <strong>− {leftTitle}</strong>
           <strong>+ {rightTitle}</strong>
         </div>
-        {!all && start > 0 && (
+        {!hideSummary && !all && start > 0 && (
           <button
             className={styles.context}
             onClick={(): void => {
@@ -270,7 +273,7 @@ export function LineComparison({
             </button>
           </nav>
         )}
-        {!all && end < diff.rows.length && (
+        {!hideSummary && !all && end < diff.rows.length && (
           <button
             className={styles.context}
             onClick={(): void => setContext(context + PAGE)}

@@ -12,6 +12,7 @@
 
 .main {
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 .section {
   padding: 0;
@@ -340,11 +341,11 @@
 .aiSettings {
   @include aiSurface.palette;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--wiki-space-14);
   box-sizing: border-box;
   min-width: 0;
-  padding: var(--wiki-space-16)
-    clamp(var(--wiki-space-12), 5%, var(--wiki-space-20));
+  // 설정 공통 칸과 카드의 여백만 사용해 위·아래 항목과 양 끝을 맞춥니다.
   font-size: 12.5px;
   line-height: 1.55;
   > h2 {
@@ -537,6 +538,15 @@
   .paths dd {
     align-items: flex-start;
     flex-wrap: wrap;
+  }
+}
+
+@container (width < 360px) {
+  .main [data-slot='button'] {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--wiki-component-control-height-small);
+    white-space: normal;
   }
 }
 

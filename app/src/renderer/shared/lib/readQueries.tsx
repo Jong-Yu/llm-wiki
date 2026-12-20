@@ -1,3 +1,4 @@
+import { clearDocumentTitles } from './routeTitle';
 import {
   createContext,
   useContext,
@@ -89,12 +90,14 @@ export class ReadQueryCache {
   deny = (failure: ReadFailure): void => {
     if (this.snapshot.failure) return;
     this.client.clear();
+    clearDocumentTitles();
     this.snapshot = { generation: this.snapshot.generation + 1, failure };
     this.listeners.forEach((listener: () => void): void => listener());
   };
   /** 연결 변경·명시 재조회는 이전 응답을 취소하고 새 세대에서 시작합니다. */
   clear = (): void => {
     this.client.clear();
+    clearDocumentTitles();
     this.snapshot = { generation: this.snapshot.generation + 1, failure: null };
     this.listeners.forEach((listener: () => void): void => listener());
   };
@@ -144,6 +147,7 @@ export function ReadQueriesProvider({
       window.removeEventListener('wiki-connection-changed', cache.clear);
       window.removeEventListener('wiki-data-changed', cache.invalidate);
       window.removeEventListener('focus', focus);
+      clearDocumentTitles();
       cache.endUse(lease);
     };
   }, [cache]);

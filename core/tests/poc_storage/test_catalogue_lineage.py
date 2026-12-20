@@ -159,7 +159,7 @@ class CatalogueLineageTests(unittest.TestCase):
     def test_search_enrichment_failure_keeps_matched_document_accessible(self):
         source = self.source()
         self.wiki("result.md", source)
-        with patch("core.modules.knowledge.catalogue._wiki_item", side_effect=OSError("temporary")):
+        with patch("core.modules.knowledge.catalogue.document_list_item", side_effect=OSError("temporary")):
             result = search_catalogue(self.store, "needle", 50, scope_key="scope")
         self.assertEqual(result["matches"][0]["document"], "result.md")
         self.assertEqual(result["sources"]["matches"][0]["documents"], [])
@@ -204,6 +204,40 @@ class CatalogueLineageHttpTests(ServerFixture):
                 headers=self.headers())
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.content, originals[format])
+
+    def test_wiki_size_is_opt_in_and_uses_the_same_revision_as_the_row(self):
+        scope = self.policy.authorize(self.token, self.tenant, "write")
+        path = f"/api/v1/tenants/{self.tenant}/documents"
+        headers = {**self.headers(), "Prefer": "include-document-size"}
+        original = "한글\r\n본문"
+        scope.store.save("empty.md", "", expected_revision=None)
+        self.assertEqual(self.client.get(path, headers=headers, params={"include_status": "true"})
+                         .json()["data"]["items"][0]["size_bytes"], 0)
+        sources = SourceStore(scope.store)
+        source = sources.commit(sources.stage(BytesIO(b"original"), kind="text", title="Original", format="txt"),
+                                tenant=self.tenant, user_id=self.user["user_id"], request_id=uuid4().hex,
+                                authorize=lambda: access_value(scope))
+        content = render_document(original, title="결과", source={
+            "id": source["source_id"], "version": source["source_version"]})
+        scope.store.save("result.md", content, expected_revision=None)
+        for grouped in (True, False):
+            params = {"group_sources": grouped, "include_status": True}
+            page = self.client.get(path, headers=headers, params=params).json()["data"]
+            legacy = self.client.get(path, headers=self.headers(), params=params).json()["data"]
+            for row in page["items"]:
+                if row.get("kind") == "source":
+                    self.assertEqual(row["size_bytes"], len(b"original"))
+                    wiki = row["documents"] if grouped else []
+                else:
+                    wiki = [row]
+                for item in wiki:
+                    snapshot = scope.store.read(item["document"])
+                    self.assertEqual(item["revision"], snapshot.revision)
+                    self.assertEqual(item.pop("size_bytes"), len(snapshot.content.encode("utf-8")))
+            self.assertEqual(page, legacy)
+        self.assertEqual(self.client.get(path, headers=headers).json()["data"],
+                         self.client.get(path, headers=self.headers()).json()["data"])
+        self.assertEqual(self.client.get(path, params=params, headers={"Prefer": "include-document-size"}).status_code, 401)
 
     def test_opt_in_http_and_existing_default_share_access_and_documents(self):
         scope = self.policy.authorize(self.token, self.tenant, "write")

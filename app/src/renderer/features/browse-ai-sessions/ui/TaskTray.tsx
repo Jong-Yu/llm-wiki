@@ -22,7 +22,7 @@ import {
 } from '@renderer/shared/ui/kit';
 import { useSessionActivity } from '../model/useSessionActivity';
 import { useFinishedActivities } from '../model/useFinishedActivities';
-import { readFinishedScope } from '../api/finishedRestore.api';
+import { readFinishedQuestionTitles } from '../api/finishedRestore.api';
 import { activityKey, recordFinished } from '../model/finishedActivities';
 import type { FinishedActivity } from '../model/finishedActivities';
 import {
@@ -46,9 +46,26 @@ function elapsedLabel(startedAt: string, now: number): string {
 function activityTitle(item: {
   kind: AiActivity['kind'];
   document?: string;
+  title?: string;
 }): string {
+  if (item.title?.trim()) return item.title;
   return item.document
     ? documentDisplayName(item.document)
+    : kindLabel(item.kind);
+}
+
+/** 실제로 보고한 진행 단계가 있는 항목만 단계 이름을 붙입니다. */
+function activitySubtitle(item: AiActivity): string {
+  const phases = {
+    preparing: '답변 준비 중',
+    answering: '답변 작성 중',
+    checking: '저장 확인 중',
+    read_source: '원본 읽는 중',
+    prepare_wiki: '본문 정리 중',
+    extract_ontology: '관계 찾는 중',
+  };
+  return item.activityPhase
+    ? kindLabel(item.kind) + ' · ' + phases[item.activityPhase]
     : kindLabel(item.kind);
 }
 
@@ -74,27 +91,47 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
   const running = activities ?? [];
   const runningKeys = new Set(running.map(activityKey));
   // 아직 돌고 있는 작업은 끝난 작업으로 세지 않습니다(AI 세션 화면과 같은 기준).
-  const ended = finished.items.filter(
+  const scopeKey = model.snapshot?.scopeKey;
+  const ended = (scopeKey === finished.scopeKey ? finished.items : []).filter(
     (item: FinishedActivity): boolean => !runningKeys.has(activityKey(item)),
   );
-  const previous = useRef<AiActivity[] | null>(null);
+  const previous = useRef<{ key: string; rows: AiActivity[] } | null>(null);
   useEffect((): void => {
-    if (!activities || !connectionId) {
+    if (!activities || !scopeKey) {
       previous.current = null;
       return;
     }
-    if (previous.current) {
-      const before = previous.current;
-      // 확인 기록은 연결 ID가 아니라 사용자·공간 단위로 보관합니다.
-      void readFinishedScope().then(
-        ({ key }: { key: string }): void =>
-          recordFinished(key, before, activities),
-        (): void => undefined,
-      );
-    }
-    previous.current = activities;
-  }, [activities, connectionId]);
+    const before = previous.current;
+    // 이전 공간에서 보던 실행을 새 공간에서 끝난 것으로 기록하지 않습니다.
+    if (before?.key === scopeKey)
+      recordFinished(scopeKey, before.rows, activities);
+    previous.current = { key: scopeKey, rows: activities };
+  }, [activities, scopeKey]);
   const [open, setOpen] = useState(false);
+  const [titles, setTitles] = useState<ReadonlyMap<string, string> | null>(
+    null,
+  );
+  useEffect((): (() => void) | undefined => {
+    if (!open || !scopeKey || scopeKey !== finished.scopeKey) return;
+    const questions = new Set(
+      finished.items
+        .filter((item: FinishedActivity): boolean => item.kind === 'question')
+        .map((item: FinishedActivity): string => item.id),
+    );
+    if (!questions.size) return;
+    let active = true;
+    readFinishedQuestionTitles(scopeKey, questions).then(
+      (values: ReadonlyMap<string, string>): void => {
+        if (active) setTitles(values);
+      },
+      (): void => {
+        if (active) setTitles(null);
+      },
+    );
+    return (): void => {
+      active = false;
+    };
+  }, [open, scopeKey, finished.scopeKey, finished.items]);
   // 열려 있는 동안에만 경과 시간을 1초마다 다시 그립니다.
   const [now, setNow] = useState((): number => Date.now());
   useEffect((): (() => void) | void => {
@@ -127,6 +164,7 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
       onOpenChange={(next: boolean): void => {
         // 열 때 경과 시간을 지금 기준으로 맞춘 뒤 1초마다 다시 그립니다.
         if (next) setNow(Date.now());
+        else setTitles(null);
         setOpen(next);
       }}
     >
@@ -151,7 +189,7 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
       <PopoverContent
         align="end"
         side="top"
-        className="w-[380px] overflow-hidden p-0"
+        className="w-[380px] max-w-[calc(100vw-1.5rem)] overflow-hidden p-0"
         aria-label="작업 트레이"
       >
         <div className="flex items-center gap-2 border-b px-3 py-2">
@@ -207,7 +245,7 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
                       </span>
                     )}
                     <span className="text-xs text-muted-foreground">
-                      {kindLabel(item.kind)} ·{' '}
+                      {activitySubtitle(item)} ·{' '}
                       {item.status === 'starting'
                         ? '시작 중'
                         : stopping
@@ -232,7 +270,9 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
             })}
             {ended.map((item: FinishedActivity): JSX.Element => {
               const href = finishedLocation(item);
-              const title = item.title ?? activityTitle(item);
+              const title =
+                (item.kind === 'question' ? titles?.get(item.id) : undefined) ??
+                activityTitle(item);
               return (
                 <li
                   key={activityKey(item)}
@@ -275,8 +315,15 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
             })}
           </ul>
         )}
-        <div className="flex items-center gap-2 border-t px-3 py-2 text-xs text-muted-foreground">
-          <span className="truncate">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-xs text-muted-foreground">
+          <Link
+            className="focus-ring rounded-sm hover:text-foreground hover:underline"
+            to="/notifications"
+            onClick={(): void => setOpen(false)}
+          >
+            지난 기록은 할 일 › 소식
+          </Link>
+          <span className="basis-full truncate">
             {usageWindow
               ? `${provider} · ${usageWindow.name} 한도 ${Math.round(100 - usageWindow.remainingPercent)}% 사용${usage?.stale ? ' · 이전 조회' : ''}`
               : `${provider} · 한도 정보 없음`}

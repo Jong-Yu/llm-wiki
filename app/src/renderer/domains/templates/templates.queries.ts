@@ -21,15 +21,21 @@ type TemplateCatalog = Extract<TemplateListResult, { ok: true }>['data'];
 export function useTemplateCatalogQuery(
   session: TemplateSession,
   gateway: TemplatesBridge,
+  search?: string,
 ): UseQueryResult<TemplateCatalog, Error> {
   const { cache, snapshot } = useReadQueries();
   return useQuery({
-    queryKey: cache.key('templates', session),
-    enabled: !snapshot.failure,
+    queryKey:
+      search === undefined
+        ? cache.key('templates', session)
+        : cache.key('templates', session, 'search', search),
+    enabled: !snapshot.failure && search !== '',
     queryFn: async ({
       signal,
     }: QueryFunctionContext): Promise<TemplateCatalog> => {
-      const result = await gateway.list(session);
+      const result = await gateway.list(
+        search ? { ...session, search } : session,
+      );
       signal.throwIfAborted();
       if (!result.ok) throw new ReadQueryError(result.error);
       return result.data;

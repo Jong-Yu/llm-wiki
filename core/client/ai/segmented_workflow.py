@@ -184,17 +184,20 @@ async def run(**arguments):
 
 
 async def _run(*, fixed, directory, job_directory, document, adapter, lease, current,
-              executions, execution_config_sha256, input_view, rules_view, semantic_check, timings, state):
+              executions, execution_config_sha256, input_view, rules_view, semantic_check, timings, state,
+              window_bytes=segmented_input.WINDOW_BYTES):
     """부분 결과는 서버 결과 원장에 보내지 않고 최종 전체 산출물만 호출자에게 반환한다."""
     if semantic_check:
         raise AnalysisClientError("segmented_semantic_check_unavailable")
     captured = load_input(fixed, directory)
     basis = fixed_basis(fixed, directory, document)
     basis["segmented_coordinates"] = segmented_input.source_coordinates(basis["source"])
-    segments = segmented_input.plan(basis["source"], coordinates=basis["segmented_coordinates"])
+    sizing = {} if window_bytes == segmented_input.WINDOW_BYTES else {"window_bytes": window_bytes}
+    segments = segmented_input.plan(basis["source"], coordinates=basis["segmented_coordinates"], **sizing)
     basis["segmented_body_start"] = segments[0]["start"]
     binding = segmented_input.cache_binding(captured["manifest"], source_revision=basis["expected_revision"],
-        execution_config_sha256=execution_config_sha256, input_view=input_view, rules_view=rules_view)
+        execution_config_sha256=execution_config_sha256, input_view=input_view, rules_view=rules_view,
+        window_bytes=window_bytes)
     parent = private_directory(job_directory / "segmented")
     await current()
     lease.check()

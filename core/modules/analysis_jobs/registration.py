@@ -4,6 +4,7 @@
 미독/경고를 보존하며 실제 저장 판본은 결과 영수증이 확인된 뒤 연결한다.
 """
 from hashlib import sha256
+import re
 
 from core.common.storage_layout import source_version_root
 from core.modules.sources import files
@@ -90,6 +91,46 @@ def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, au
         registration={"mode": "preserve", "title": title, "conversion_ref": conversion_ref})
 
 
+# 위키 정리본 v2: PPTX 변환의 원자료 줄(도형 번호·좌표·종류, 연결선 참조, 표시 여부를 모르는 공통 문자)을
+# 빼고 슬라이드 제목·글·표·발표자 노트와 변환 단계가 만든 '도식 관계'·'포함 관계' 문장만 남긴다.
+# 원래 변환 보고와 사용자 보정은 따로 보관되므로 지운 줄은 그쪽에서 다시 볼 수 있다(D-188).
+WIKI_CLEANUP_VERSION = 2
+_RAW_LINE = re.compile(
+    r"원본 좌표·변환 \(좌표는 EMU, rot·flip은 원본 속성값, 슬라이드 또는 상위 그룹 기준\): [^\n]*"
+    r"|도형 종류: (?:prst=\"[A-Za-z0-9]*\")?"
+    r"|### (?:도형|그림|그래픽): (?:id=\"[^\"\n]*\"(?:, name=\"[^\n]*\")?(?:, descr=\"[^\n]*\")?)?"
+    r"|### 그룹 (?:시작|끝)(?:: [^\n]*)?"
+    r"|연결선 (?:시작|끝) 도형 참조: [^\n]*"
+    r"|선 끝 장식 (?:headEnd|tailEnd): [^\n]*")
+_RAW_SECTION = re.compile(r"### 연결선(?:: [^\n]*)?|### [^\n]* 공통 문자 \(표시 여부 미검증\)")
+_RELATION_DETAIL = re.compile(r" · (?:선 모양 [A-Za-z]+|연결선 id=[^ ]+)")
+
+
+def wiki_body(body):
+    """변환 본문을 사람이 읽기 좋은 위키 본문으로 정리한다. 글과 관계 문장은 고치지 않는다."""
+    # 지운 줄 자리에 남는 빈 줄만 하나로 줄인다. 원문 자체의 연속 빈 줄(빈 셀 등)은 그대로 둔다.
+    lines, removed, skipping, gap = [], 0, False, False
+    for line in body.split("\n"):
+        if line.startswith("## ") or line.startswith("### "):
+            skipping = bool(_RAW_SECTION.fullmatch(line))
+        if skipping or _RAW_LINE.fullmatch(line):
+            removed += 1
+            gap = True
+            continue
+        if not line:
+            if gap and lines and not lines[-1]:
+                continue
+        else:
+            gap = False
+            if line.startswith("- ") and "[id=" in line:
+                line = _RELATION_DETAIL.sub("", line)
+        lines.append(line)
+    cleaned = "\n".join(lines)
+    return cleaned, {"version": WIKI_CLEANUP_VERSION, "removed_lines": removed,
+                     "original_characters": len(body), "characters": len(cleaned),
+                     "original_body_sha256": sha256(body.encode()).hexdigest()}
+
+
 def materialize(jobs, job, actor):
     """호출자가 조정 잠금을 보유한다. 고정 원본/변환을 읽되 사본을 저장하지 않는다."""
     from core.modules.documents.metadata import render_document
@@ -133,6 +174,7 @@ def materialize(jobs, job, actor):
             report['approval_ref'] = value['approval_ref']
             report['effective_units'] = units
             report['user_input_resolution'] = corrections.resolution(raw_report, corrected)
+        body, report['wiki_cleanup'] = wiki_body(body)
     content = render_document(body, title=value["title"], document_id=job["job_id"],
                               source={"id": source["source_id"], "version": source["source_version"]})
     return content, {"schema_version": 1, "mode": "preserve", "source_ref": reference,

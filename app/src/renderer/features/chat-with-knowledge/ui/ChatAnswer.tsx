@@ -117,7 +117,8 @@ function CitationLink(props: ComponentPropsWithoutRef<'a'>): JSX.Element {
         </blockquote>
         <button
           type="button"
-          className="focus-ring inline-flex w-fit items-center gap-1 rounded-sm text-xs text-primary hover:underline"
+          data-slot="citation-open"
+          className="focus-ring inline-flex w-fit cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-xs text-primary hover:underline"
           onClick={(): void => onCitation(index)}
         >
           {detail.place ? `${detail.place}에서 열기` : '근거에서 열기'}

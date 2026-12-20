@@ -27,7 +27,8 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 3px 9px;
+  padding: 6px 10px;
+  text-align: left;
   color: inherit;
   font: inherit;
   background: transparent;
@@ -43,6 +44,20 @@
     font-size: 11px;
   }
 }
+.label {
+  display: grid;
+  gap: 1px;
+  strong,
+  small {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  strong {
+    font-size: var(--wiki-font-size-14);
+    font-weight: 500;
+  }
+}
 button.body {
   min-height: 0;
   border-radius: inherit;
@@ -52,7 +67,7 @@ button.body {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 18px;
+  width: 28px;
   min-height: 0;
   padding: 0;
   align-self: stretch;

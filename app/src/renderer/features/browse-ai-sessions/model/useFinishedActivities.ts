@@ -11,6 +11,7 @@ import {
 import type { FinishedActivity } from './finishedActivities';
 
 type FinishedState = {
+  scopeKey: string | null;
   items: FinishedActivity[];
   dismiss: (item: FinishedActivity) => void;
 };
@@ -24,24 +25,25 @@ export function useFinishedActivities(): FinishedState {
   const [scopeKey, setScopeKey] = useState<string | null>(null);
   const [items, setItems] = useState<FinishedActivity[]>([]);
   useEffect((): (() => void) => {
-    let alive = true;
+    let generation = 0;
     const load = (restore: boolean): void => {
+      const current = ++generation;
       readFinishedScope().then(
         ({ key }: { key: string }): void => {
-          if (!alive) return;
+          if (current !== generation) return;
           setScopeKey(key);
           setItems(readFinished(key));
           if (!restore) return;
           // 복원은 서버 읽기이며 실패해도 이미 있는 기록은 그대로 둡니다.
           restoreFinishedFromServer().then(
             (): void => {
-              if (alive) setItems(readFinished(key));
+              if (current === generation) setItems(readFinished(key));
             },
             (): void => undefined,
           );
         },
         (): void => {
-          if (!alive) return;
+          if (current !== generation) return;
           setScopeKey(null);
           setItems([]);
         },
@@ -49,10 +51,14 @@ export function useFinishedActivities(): FinishedState {
     };
     load(true);
     const stop = subscribeFinished((): void => load(false));
-    const changed = (): void => load(true);
+    const changed = (): void => {
+      setScopeKey(null);
+      setItems([]);
+      load(true);
+    };
     window.addEventListener('wiki-connection-changed', changed);
     return (): void => {
-      alive = false;
+      generation += 1;
       stop();
       window.removeEventListener('wiki-connection-changed', changed);
     };
@@ -63,5 +69,5 @@ export function useFinishedActivities(): FinishedState {
     },
     [scopeKey],
   );
-  return { items, dismiss };
+  return { scopeKey, items, dismiss };
 }

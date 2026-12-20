@@ -73,6 +73,9 @@ export async function adminFixture(root, action, name, note = '') {
  * 채팅 E2E 가짜 AI는 이 규약 이전 형식으로만 답하므로 캡처용 복사본에만 덧붙입니다.
  */
 const TEMPLATE_PARTS = `    properties = schema.get("properties", {})
+    # 분석 단계가 화면의 다음 상태 조회보다 빨리 끝나지 않게 모의 응답을 잠시 늦춘다.
+    if not searching and not any(name in properties for name in ("action", "citations", "evidence_ids")):
+        time.sleep(5)
     if "replacements" in properties and "write_fields" in properties.get("action", {}).get("enum", []):
         ids = properties["replacements"]["items"]["properties"]["id"]["enum"]
         value = {"action": "write_fields", "clarification": None,
@@ -107,9 +110,9 @@ export async function prepareFakeAi(root) {
 }
 
 /** 실제 빌드 산출물(out/)로 앱을 띄우고 창 본문 크기를 맞춥니다. */
-export async function launchApp(root, cli, size = { width: 1280, height: 900 }) {
+export async function launchApp(root, cli, size = { width: 1280, height: 900 }, build=join(appRoot,'out')) {
   const application = await electron.launch({
-    args: [join(appRoot, 'out/main/index.js'), `--user-data-dir=${join(root, 'user')}`],
+    args: [join(build,'main/index.js'), `--user-data-dir=${join(root, 'user')}`],
     cwd: appRoot,
     env: {
       ...process.env,
@@ -162,14 +165,15 @@ async function installInterceptor(application) {
         // 규칙 안에서 응답을 멈출 때도 요청을 붙잡아 둡니다(hold).
         const hold = () => new Promise((resolve) => globalThis.__catalogPending.push({ event, resolve }));
         if (rule.mode === 'replace') return rule.fn(args, undefined, next, hold);
-        return rule.fn(args, await next(), next, hold);
+        // 전달 직전에 값을 복제해 화면별 가상 권한·선택값이 main의 연결 상태에 남지 않게 합니다.
+        return rule.fn(args, structuredClone(await next()), next, hold);
       });
     }
     // 파일 선택 창 대신 캡처가 지정한 파일을 돌려줍니다.
     const pick = () =>
       Promise.resolve(
         globalThis.__catalogFiles.length
-          ? { canceled: false, filePaths: [globalThis.__catalogFiles.shift()] }
+          ? { canceled: false, filePaths: [globalThis.__catalogFiles.shift()].flat() }
           : { canceled: true, filePaths: [] },
       );
     dialog.showOpenDialog = pick;

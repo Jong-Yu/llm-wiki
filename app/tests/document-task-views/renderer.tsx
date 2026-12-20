@@ -292,6 +292,7 @@ function Fixture(): JSX.Element {
           }
         />
       ) : parameters.has('workflowId') ||
+        parameters.get('view') === 'source' ||
         location.pathname === '/source' ||
         location.pathname === '/document' ||
         location.pathname === '/ontology' ||

@@ -28,6 +28,7 @@ import {
 import { LineComparison } from '@renderer/shared/ui/LineComparison';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import { ReadingProperties } from '@renderer/shared/ui/ReadingProperties';
+import { Children, useMemo } from 'react';
 import type { ChangeEvent, JSX, ReactNode } from 'react';
 import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
@@ -47,7 +48,8 @@ import type {
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import type { IconName } from '@renderer/shared/ui/Icon';
 import { useDocumentArtifact } from '../model/useDocumentArtifact';
-import { useEvidenceChanges } from '../model/useEvidenceChanges';
+import type { EvidenceChange } from '../model/useEvidenceChanges';
+import { measuredValue, useEvidenceChanges } from '../model/useEvidenceChanges';
 
 import styles from './DocumentArtifactWorkspace.module.scss';
 
@@ -96,8 +98,53 @@ export function DocumentArtifactWorkspace({
   const chatHref = conversationId
     ? `/chat?conversationId=${encodeURIComponent(conversationId)}`
     : '/chat';
-  const evidence = artifact ? artifactEvidence(artifact.record.data.basis) : [];
-  const evidenceChanges = useEvidenceChanges(evidence);
+  const evidence = useMemo(
+    (): ArtifactEvidence[] =>
+      artifact ? artifactEvidence(artifact.record.data.basis) : [],
+    [artifact],
+  );
+  const evidenceChanges = useEvidenceChanges(
+    model.evidenceSession,
+    evidence,
+    artifact?.record.data.content ?? '',
+  );
+  const changedValues = evidenceChanges.changed.flatMap(
+    (change: EvidenceChange): EvidenceChange['values'] => change.values,
+  );
+  const highlights = new Map(
+    changedValues.map(
+      (pair: EvidenceChange['values'][number]): [string, string] => [
+        pair.before,
+        pair.after,
+      ],
+    ),
+  );
+  const expression = highlights.size
+    ? new RegExp('(' + measuredValue.source + ')', 'gu')
+    : null;
+  /** 저장된 글자만 강조하며 원래 Markdown과 편집·내려받을 본문은 변경하지 않습니다. */
+  function markChanges(children: ReactNode): ReactNode {
+    if (!expression) return children;
+    return Children.map(children, (child: ReactNode): ReactNode =>
+      typeof child !== 'string'
+        ? child
+        : child
+            .split(expression)
+            .map((part: string, index: number): ReactNode =>
+              index % 2 === 1 && highlights.has(part) ? (
+                <mark
+                  key={index}
+                  className="rounded-sm bg-warning-soft px-0.5 text-foreground"
+                  title={'현재 근거 값 ' + highlights.get(part)}
+                >
+                  {part}
+                </mark>
+              ) : (
+                part
+              ),
+            ),
+    );
+  }
   const form = edit?.form ?? { title: '', content: '' };
   const baseline =
     edit?.draft?.draft ??
@@ -174,8 +221,12 @@ export function DocumentArtifactWorkspace({
         <ErrorState
           title="결과물을 읽지 못했습니다"
           description={
-            model.error?.message ??
-            '파일이 지워졌거나 서버에 연결할 수 없습니다.'
+            !model.error ||
+            model.error.code === 'network_unavailable' ||
+            model.error.code === 'unavailable' ||
+            model.error.code === 'not_found'
+              ? '파일이 지워졌거나 서버에 연결할 수 없습니다.'
+              : model.error.message
           }
           onRetry={model.refresh}
           retryLabel="다시 불러오기"
@@ -281,29 +332,65 @@ export function DocumentArtifactWorkspace({
                   수 없습니다.
                 </p>
               )}
-              {evidenceChanges.changed.length > 0 && (
-                <Alert variant="warning" data-evidence-changed="">
-                  <Icon name="circle-alert" />
-                  <AlertTitle>만든 뒤 근거 문서가 바뀌었습니다</AlertTitle>
-                  <AlertDescription>
-                    {evidenceChanges.changed
-                      .map((path: string): string => documentDisplayName(path))
-                      .join(', ')}
-                    의 본문이 이 결과물을 만든 때와 다릅니다. 바뀐 내용을
-                    반영하려면 원래 대화에서 다시 만들어 주세요.
-                  </AlertDescription>
-                  <AlertActions>
-                    <Link className={styles.button} to={chatHref}>
-                      원래 대화에서 다시 만들기
-                    </Link>
-                  </AlertActions>
-                </Alert>
-              )}
               <div className={styles.layout}>
                 <section
                   className={styles.paperArea}
                   aria-label="결과물 프리뷰"
                 >
+                  {evidenceChanges.changed.length > 0 && (
+                    <Alert variant="warning" data-evidence-changed="">
+                      <Icon name="circle-alert" />
+                      <AlertTitle>만든 뒤 근거 문서가 바뀌었습니다</AlertTitle>
+                      <AlertDescription>
+                        {evidenceChanges.changed.map(
+                          (change: EvidenceChange): JSX.Element => (
+                            <span className="block" key={change.document}>
+                              {documentDisplayName(change.document)}{' '}
+                              {change.versions ?? '· 작성 당시와 다른 버전'}
+                              {change.values.length > 0 &&
+                                ' · ' +
+                                  change.values
+                                    .map(
+                                      (
+                                        pair: EvidenceChange['values'][number],
+                                      ): string =>
+                                        pair.before + ' → ' + pair.after,
+                                    )
+                                    .join(', ')}
+                            </span>
+                          ),
+                        )}
+                      </AlertDescription>
+                      <AlertActions>
+                        <Link className={styles.button} to={chatHref}>
+                          {conversationId
+                            ? '원래 대화에서 다시 만들기'
+                            : 'AI 채팅에서 다시 만들기'}
+                        </Link>
+                        {evidenceChanges.changed.map(
+                          (item: EvidenceChange): JSX.Element => (
+                            <Link
+                              key={item.document}
+                              data-slot="artifact-change-link"
+                              className="text-sm text-foreground no-underline underline-offset-4 hover:underline"
+                              to={
+                                '/document?path=' +
+                                encodeURIComponent(item.document) +
+                                (item.historyId
+                                  ? '&version=' +
+                                    encodeURIComponent(item.historyId)
+                                  : '')
+                              }
+                            >
+                              {evidenceChanges.changed.length > 1 &&
+                                documentDisplayName(item.document) + ' · '}
+                              {item.historyId ? '바뀐 곳' : '현재 문서 보기'}
+                            </Link>
+                          ),
+                        )}
+                      </AlertActions>
+                    </Alert>
+                  )}
                   {editing ? (
                     <ArtifactEditor
                       key={`${edit.artifactId}:${edit.draft?.revision ?? 'original'}:${model.previousForm ? 'merge' : ''}`}
@@ -324,6 +411,34 @@ export function DocumentArtifactWorkspace({
                           remarkPlugins={[remarkGfm]}
                           skipHtml
                           components={{
+                            p: ({
+                              children,
+                            }: {
+                              children?: ReactNode;
+                            }): JSX.Element => <p>{markChanges(children)}</p>,
+                            li: ({
+                              children,
+                              className,
+                            }: {
+                              children?: ReactNode;
+                              className?: string;
+                            }): JSX.Element => (
+                              <li className={className}>
+                                {markChanges(children)}
+                              </li>
+                            ),
+                            strong: ({
+                              children,
+                            }: {
+                              children?: ReactNode;
+                            }): JSX.Element => (
+                              <strong>{markChanges(children)}</strong>
+                            ),
+                            td: ({
+                              children,
+                            }: {
+                              children?: ReactNode;
+                            }): JSX.Element => <td>{markChanges(children)}</td>,
                             img: ({ alt }: { alt?: string }): JSX.Element => (
                               <span className={styles.notice}>
                                 이미지:{' '}
@@ -392,20 +507,27 @@ export function DocumentArtifactWorkspace({
                               <strong>
                                 {documentDisplayName(item.document)}
                               </strong>
-                              {evidenceChanges.changed.includes(
-                                item.document,
-                              ) && (
-                                <span className={styles.changed}>
-                                  지금 본문과 다름
-                                </span>
-                              )}
+                              {evidenceChanges.changed
+                                .filter(
+                                  (change: EvidenceChange): boolean =>
+                                    change.document === item.document,
+                                )
+                                .map((change: EvidenceChange): JSX.Element => (
+                                  <span
+                                    key={change.document}
+                                    className={styles.changed}
+                                  >
+                                    {change.versions ?? '지금 본문과 다름'}
+                                  </span>
+                                ))}
                             </span>
                             <Icon name="arrow-right" />
                           </Link>
                         ))}
                         <p className={styles.hint}>
-                          작성 당시 버전을 근거로 보관했습니다. 문서 링크는 현재
-                          본문을 엽니다.
+                          문서 링크는 현재 본문을 엽니다.
+                          {evidenceChanges.incomplete &&
+                            ' 일부 근거의 현재 버전을 확인하지 못했습니다.'}
                         </p>
                       </>
                     )}
@@ -514,7 +636,7 @@ const generationNotices: Record<
   none: {
     title: '저장한 결과물이 없습니다',
     description: 'AI 채팅 답변에서 ‘저장’을 누르면 여기에 모입니다.',
-    icon: 'file-text',
+    icon: 'info',
     role: 'status',
     chatLabel: 'AI 채팅에서 작성',
   },
@@ -594,7 +716,11 @@ function ArtifactGenerationNotice({
       />
     );
   return (
-    <EmptyState icon={FileText} title={notice.title} description={description}>
+    <EmptyState
+      icon={notice.icon === 'info' ? undefined : FileText}
+      title={notice.title}
+      description={description}
+    >
       {actions}
     </EmptyState>
   );

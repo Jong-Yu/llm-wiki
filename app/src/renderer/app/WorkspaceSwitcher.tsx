@@ -106,7 +106,9 @@ export function WorkspaceSwitcher({
     toast.error(
       `‘${workspace.displayName || '이름 없는 작업 공간'}’로 바꾸지 못했습니다`,
       {
-        description: '지금 작업 공간을 그대로 씁니다.',
+        description:
+          result?.error.message ||
+          '사용할 수 있는 작업 공간을 다시 확인해 주세요.',
         action: {
           label: '다시 시도',
           onClick: (): void => void choose(workspace),

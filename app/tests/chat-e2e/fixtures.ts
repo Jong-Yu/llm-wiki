@@ -23,6 +23,7 @@ const python = join(projectRoot, '.venv/bin/python');
 export type FakeAiCall = {
   scenario: string;
   resumed: boolean;
+  ephemeral?: boolean;
   searching: boolean;
   arguments: string[];
   question: string;

@@ -21,6 +21,31 @@ const change = {
   expected_state_revision: revision,
 };
 const candidate = { ...change, candidate_revision: revision };
+/** 고정 문서에서 선택한 한 문장의 유니코드 문자 범위입니다. 원문은 서버에서 읽습니다. */
+export const sentenceTargetSchema = z
+  .strictObject({
+    old_claim_id: revision,
+    start: z.int().nonnegative(),
+    end: z.int().positive(),
+  })
+  .refine(
+    (value: { start: number; end: number }): boolean => value.end > value.start,
+  );
+export type ProposalSentenceTarget = z.infer<typeof sentenceTargetSchema>;
+/** 응답과 요청의 관계·문자 위치를 비교합니다. 문서 전체와 문장 범위는 섞지 않습니다. */
+export function sameSentenceTarget(
+  selected: ProposalSentenceTarget | undefined,
+  received: unknown,
+): boolean {
+  if (!selected) return received === undefined;
+  const parsed = sentenceTargetSchema.safeParse(received);
+  return (
+    parsed.success &&
+    selected.old_claim_id === parsed.data.old_claim_id &&
+    selected.start === parsed.data.start &&
+    selected.end === parsed.data.end
+  );
+}
 export const resolutionBindingSchema = z.strictObject({
   decision_id: id,
   new_claim_id: revision,
@@ -39,6 +64,7 @@ export const analysisProposalRequestSchema = z.discriminatedUnion('operation', [
       ...change,
       candidate_revision: revision.nullable(),
       reason,
+      sentence_target: sentenceTargetSchema.optional(),
     }),
   }),
   z.strictObject({

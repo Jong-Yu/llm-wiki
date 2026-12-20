@@ -36,7 +36,8 @@ def main():
     parser.add_argument("--profile", help="Keep this authorized view profile throughout every AI stage.")
     # action='store_true'는 옵션을 붙인 경우만 True다. 기존 인계 명령이 갑자기 AI를 호출하지 않게 한다.
     parser.add_argument("--run-ai", action="store_true", help="Explicitly run personal AI analysis and submit server results.")
-    add_ai_arguments(parser)
+    # 문서 전체의 관계 추출은 한 번에 15분을 넘길 수 있다(184슬라이드 정리본 실측 900초 초과).
+    add_ai_arguments(parser, default_timeout=3600)
     parser.add_argument("--compact-extraction", action="store_true",
                         help="Use compact Codex host instructions for graph extraction. Requires --run-ai and Codex.")
     parser.add_argument("--input-view", choices=("full", "current-review-v1"), default="full",

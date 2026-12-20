@@ -20,7 +20,10 @@ import {
 import type { NotificationDetail } from './notificationView';
 import type { RegistrationUnit } from './registrationUnits';
 import { useRegistrationDraft } from './useRegistrationDraft';
-import { RegistrationContentSubmission } from './RegistrationContentSubmission';
+import {
+  RegistrationContentSubmission,
+  RegistrationRevisionConflict,
+} from './RegistrationContentSubmission';
 import type {
   ContentDraft,
   SubmissionPhase,
@@ -46,6 +49,7 @@ type WorkflowModel = {
   readinessError: string | null;
   error: string | null;
   uncertain: boolean;
+  conflict: boolean;
   submitted: boolean;
   resuming: boolean;
   basis: DraftBasis | null;
@@ -99,6 +103,7 @@ export function useNotificationWorkflow(
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [readinessError, setReadinessError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [submissionState, setSubmissionState] = useState<
     'editing' | 'restored' | 'submitted'
@@ -110,6 +115,7 @@ export function useNotificationWorkflow(
   const currentDraft = useRef<RegistrationDraft | null>(null);
   const unsaved = useRef(false);
   const editSequence = useRef(0);
+  const lastEditedUnit = useRef<string | undefined>(undefined);
   const autoSaveTimer = useRef<number | null>(null);
   const [phase, setPhase] = useState<Phase>('loading');
   const [recoveryMessage, setRecoveryMessage] = useState<string | null>(null);
@@ -140,6 +146,7 @@ export function useNotificationWorkflow(
       contents: restored.basisContents,
     });
     currentDraft.current = restored;
+    lastEditedUnit.current = restored.lastEditedUnit;
     savedSubmission.current = restored.submission;
     setSubmissionState(restored.submission === null ? 'editing' : 'restored');
   }, []);
@@ -148,6 +155,7 @@ export function useNotificationWorkflow(
   function beginEdit(selected: RegistrationUnit | undefined): void {
     unsaved.current = true;
     editSequence.current += 1;
+    if (selected) lastEditedUnit.current = selected.key;
     if (!detail) return;
     if (basis && (!selected || Object.hasOwn(basis.contents, selected.key)))
       return;
@@ -172,6 +180,11 @@ export function useNotificationWorkflow(
         contents: values.contents,
         contentOrigins: values.contentOrigins,
         blankUnits: values.blanks,
+        ...(lastEditedUnit.current &&
+        (Object.hasOwn(values.contents, lastEditedUnit.current) ||
+          values.blanks.includes(lastEditedUnit.current))
+          ? { lastEditedUnit: lastEditedUnit.current }
+          : {}),
         targetDocument: values.target,
         submission: null,
       };
@@ -197,7 +210,9 @@ export function useNotificationWorkflow(
     await clearSavedDraft(reason);
     if (reason === 'discarded') {
       setBasis(null);
+      setConflict(false);
       currentDraft.current = null;
+      lastEditedUnit.current = undefined;
       unsaved.current = false;
     }
   }
@@ -463,6 +478,7 @@ export function useNotificationWorkflow(
       return null;
     pending.current = true;
     const access = accessGeneration.current;
+    let readAfterConflict = false;
     const basisRevision = basis?.revision ?? detail.workflow.revision;
     const saved = savedSubmission.current;
     /** 동일 제출의 요청 ID와 처리 위치를 서버 쓰기 전에 보호 저장합니다. */
@@ -518,6 +534,10 @@ export function useNotificationWorkflow(
       return jobId;
     } catch (cause: unknown) {
       if (live.current && access === accessGeneration.current) {
+        if (cause instanceof RegistrationRevisionConflict) {
+          setConflict(true);
+          readAfterConflict = true;
+        }
         if (submission.current?.canEditBeforeSending() && onUnsentFailure) {
           submission.current = null;
           savedSubmission.current = null;
@@ -548,11 +568,19 @@ export function useNotificationWorkflow(
     } finally {
       pending.current = false;
       if (live.current) setPhase(null);
+      // 비교에만 쓸 최신 내용을 읽습니다. 최초 제출과 초안은 새 판본으로 덮지 않습니다.
+      if (
+        readAfterConflict &&
+        live.current &&
+        access === accessGeneration.current
+      )
+        await load();
     }
   }
 
   return {
     detail,
+    conflict,
     inspection,
     readinessError,
     error,

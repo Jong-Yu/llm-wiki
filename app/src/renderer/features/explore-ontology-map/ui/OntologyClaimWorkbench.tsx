@@ -11,10 +11,12 @@ export type OntologyClaimWorkbenchProps = {
   document: string;
   claimId: string;
   onDecided: () => void;
+  onSavingChange?: (saving: boolean) => void;
   /** 판단하지 않고 다음 항목으로 넘깁니다. */
   onSkip?: () => void;
   /** 같은 목록에 남은 관계 판단 수 */
   remaining?: number;
+  displayNumber?: string;
 };
 type LineRange = { start: number; end: number };
 
@@ -88,8 +90,10 @@ export function OntologyClaimWorkbench({
   document,
   claimId,
   onDecided,
+  onSavingChange,
   onSkip,
   remaining,
+  displayNumber,
 }: OntologyClaimWorkbenchProps): JSX.Element {
   const state = useClaimBasis(document, claimId);
   const [scopeLost, setScopeLost] = useState(false);
@@ -130,8 +134,10 @@ export function OntologyClaimWorkbench({
   return (
     <OntologyClaimJudgment
       basis={basis}
+      displayNumber={displayNumber}
       remaining={remaining}
       onDecided={onDecided}
+      onSavingChange={onSavingChange}
       onSkip={onSkip}
       onInvalidate={(): void => setScopeLost(true)}
       source={

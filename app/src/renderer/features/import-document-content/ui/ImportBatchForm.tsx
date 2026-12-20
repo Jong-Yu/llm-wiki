@@ -77,6 +77,7 @@ function StepChain({
   return (
     <span
       className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground"
+      role="group"
       aria-label={`거칠 단계: ${steps.filter((step: string): boolean => step !== skip).join(', ')}`}
     >
       {steps.map((step: string, index: number): JSX.Element => (
@@ -316,10 +317,10 @@ function Finished({
   const active = useWorkspaceActivity();
   const single = state.completed.length === 1 ? state.completed[0] : null;
   useEffect((): void => {
-    if (!active || single) return;
+    if (!active || (single && batch.scope.canPrepare)) return;
     void navigate('/documents', { replace: true });
     onReset();
-  }, [active, navigate, onReset, single]);
+  }, [active, navigate, onReset, single, batch.scope.canPrepare]);
   if (single && batch.scope.canPrepare)
     return (
       <RegisteredTask
@@ -410,7 +411,6 @@ export function ImportBatchForm({
           type="button"
           data-slot="dropzone"
           disabled={busy}
-          aria-label="파일 고르기"
           title="파일당 최대 20 MiB"
           onClick={(): void => {
             void batch.choose();
@@ -427,7 +427,7 @@ export function ImportBatchForm({
               '파일을 고르는 중…'
             ) : (
               <>
-                끌어다 놓거나 <span className="text-primary">고르기</span>
+                끌어다 놓거나 <span className="text-primary">파일 고르기</span>
               </>
             )}
           </span>
@@ -484,9 +484,7 @@ export function ImportBatchForm({
               ? `올리는 중 · ${done.length} / ${rows.length}`
               : done.length > 0 && unresolved
                 ? `${done.length}개는 등록을 이어 갑니다 · 남은 파일을 처리해 주세요`
-                : rows.length > 0
-                  ? '원본은 그대로 보관됩니다'
-                  : ''}
+                : ''}
           </span>
           {done.length > 0 && !state.uploading ? (
             <Button variant="ghost" asChild>

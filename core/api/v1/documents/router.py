@@ -2,7 +2,7 @@
 # 이 입구는 파일을 직접 열거나 고치지 않고 기존 목록 서비스와 WikiStore를 재사용한다.
 
 from typing import Annotated
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import JsonValue
 from core.api.dependencies import authorized, access_value, envelope, scope_key, credential
 from core.api.operations import json_operation, body_schema, reauthorize
@@ -101,11 +101,15 @@ async def restore_many(request: Request, tenant: str, token: Annotated[str, Depe
 
 
 @router.get("/documents", response_model=Envelope[DocumentPage])
-def documents(query: Annotated[CatalogueQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
+def documents(query: Annotated[CatalogueQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)],
+              prefer: Annotated[str | None, Header()] = None):
     """허용된 위키 문서를 목록 기준에 묶인 페이지로 읽는다."""
+    # 옛 서버는 모르는 쿼리를 거부하고 옛 앱은 모르는 응답 필드를 거부한다. 지원하는 앱만 헤더로 요청한다.
+    include_size = query.include_status and any(
+        token.strip().lower() == "include-document-size" for token in (prefer or "").split(","))
     value = list_catalogue(scope.store, tenant=scope.tenant, scope_key=scope_key(scope),
                            limit=query.limit, cursor=query.cursor, group_sources=query.group_sources,
-                           include_status=query.include_status)
+                           include_status=query.include_status, include_size=include_size)
     return envelope({**value, "access": access_value(scope)})
 
 

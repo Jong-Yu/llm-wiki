@@ -1,10 +1,14 @@
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
-import { useState } from 'react';
-import type { JSX, ReactNode } from 'react';
+import { connectionGateway } from '@renderer/platform/connection';
+import { useEffect, useState } from 'react';
+import type { JSX, ReactNode, ComponentType } from 'react';
 import { Link } from 'react-router';
 import { BrandMark } from '@renderer/shared/ui/BrandMark';
 import { useWorkspaceTools } from '../model/useWorkspaceTools';
-import type { RememberedAccount } from '@contracts/connection.contract';
+import type {
+  AccountRequest,
+  RememberedAccount,
+} from '@contracts/connection.contract';
 import {
   ArrowLeftIcon,
   ArrowUpRight,
@@ -39,7 +43,9 @@ type WorkspaceLoginProps = {
   /** 소속 공간이 없는 관리자가 관리자 영역을 열 때 보일 화면입니다. */
   adminContent?: ReactNode;
   /** 배정 대기 화면에 덧붙일 칸(관리자에게 배정 요청)입니다. */
-  waitingExtra?: ReactNode;
+  waitingRequest?: ComponentType<{
+    children: (request: ReactNode, actions: ReactNode) => JSX.Element;
+  }>;
 };
 
 /** 인증이 없는 동안 자료 화면을 내리고 로그인 또는 공개 가이드를 표시합니다. */
@@ -47,10 +53,27 @@ export function WorkspaceLogin({
   children,
   publicContent,
   adminContent,
-  waitingExtra,
+  waitingRequest: RequestPanel,
 }: WorkspaceLoginProps): JSX.Element {
   const tools = useWorkspaceTools(false);
   // 최근 계정이 있으면 계정 고르기를 먼저 보이고, ‘다른 계정으로 로그인’을 누르면 입력 화면으로 갑니다.
+  const [loginName, setLoginName] = useState('');
+  const [hint, setHint] = useState<RememberedAccount | null>(null);
+  const checkingSaved = !tools.connection && tools.connectionPending !== null;
+  // 접속이 지연될 때에도 인증 정보가 없는 계정 힌트만 독립적으로 읽습니다.
+  useEffect((): (() => void) | undefined => {
+    if (!checkingSaved) return;
+    let live = true;
+    void connectionGateway
+      .accountHint?.()
+      .then((result: RememberedAccount | null): void => {
+        if (live) setHint(result);
+      })
+      .catch((): void => {});
+    return (): void => {
+      live = false;
+    };
+  }, [checkingSaved]);
   const [other, setOther] = useState(false);
   const [tried, setTried] = useState<RememberedAccount | null>(null);
   // 시안 LG-11: 저장한 로그인에 주의가 있으면 먼저 ‘다시 로그인 / 로그아웃’만 묻고, 고르면 입력 칸을 엽니다.
@@ -83,6 +106,7 @@ export function WorkspaceLogin({
   // 첫 관리자는 아직 어느 공간에도 없으므로 배정 대기 화면에서 관리자 영역을 바로 엽니다.
   if (admin && adminContent) return <>{adminContent}</>;
   const account = tools.connection?.rememberedAccount;
+  const checkingAccount = checkingSaved ? hint : account;
   const recent = tools.connection?.recentAccounts ?? [];
   const askRelogin = !waiting && !!tools.connection?.warning && !relogin;
   // 시안 LG-10: 로그인 상태를 읽지 못하면 상자 하나에 새로고침을 둡니다.
@@ -98,9 +122,35 @@ export function WorkspaceLogin({
     <Alert variant="destructive">
       <TriangleAlert />
       <AlertTitle>{tools.connectionError.title}</AlertTitle>
-      <AlertDescription>{tools.connectionError.detail}</AlertDescription>
+      <AlertDescription>
+        {formShown &&
+        loginName &&
+        tools.connectionError.title === '로그인하지 못했습니다'
+          ? `‘${loginName}’ 계정을 이 서버에서 찾을 수 없습니다. 이름을 확인하거나 회원가입하세요.`
+          : tools.connectionError.detail}
+      </AlertDescription>
     </Alert>
   ) : null;
+  /** 배정 요청 요약과 행동을 상태 표와 하단으로 분리합니다. */
+  function waitingCard(request: ReactNode, actions: ReactNode): JSX.Element {
+    return (
+      <AssignmentWaiting
+        account={account}
+        checking={tools.connectionPending === 'refresh'}
+        failure={tools.connectionError?.title}
+        loggingOut={tools.connectionPending === 'disconnect'}
+        onCheck={(): void => {
+          void tools.refresh();
+        }}
+        onLogout={(): void => {
+          void tools.disconnect();
+        }}
+        admin={admin}
+        request={request}
+        actions={actions}
+      />
+    );
+  }
   return (
     <main className={`wiki-theme ${styles.loginPage}`} data-wiki-theme="light">
       <section
@@ -130,6 +180,7 @@ export function WorkspaceLogin({
           LLM Wiki
         </h1>
         {tools.connectionError &&
+          !waiting &&
           !inlineError &&
           !formShown &&
           !loadFailed &&
@@ -159,20 +210,19 @@ export function WorkspaceLogin({
           </Alert>
         )}
         {askRelogin ? null : waiting ? (
-          <AssignmentWaiting
-            account={account}
-            checking={tools.connectionPending === 'refresh'}
-            failed={tools.connectionError !== null}
-            loggingOut={tools.connectionPending === 'disconnect'}
-            onCheck={(): void => {
-              void tools.refresh();
-            }}
-            onLogout={(): void => {
-              void tools.disconnect();
-            }}
-            admin={admin}
-            extra={waitingExtra}
-          />
+          RequestPanel && !admin ? (
+            <RequestPanel
+              key={
+                tools.connection?.status === 'connected'
+                  ? tools.connection.connectionId
+                  : undefined
+              }
+            >
+              {waitingCard}
+            </RequestPanel>
+          ) : (
+            waitingCard(null, null)
+          )
         ) : tools.connection && choosing ? (
           <RecentAccounts
             accounts={recent}
@@ -183,10 +233,17 @@ export function WorkspaceLogin({
             error={tools.connectionError}
             onLogin={(next: RememberedAccount): void => {
               setTried(next);
-              void tools.connect({ ...next, mode: 'login' });
+              void tools.connect({
+                name: next.name,
+                serverUrl: next.serverUrl,
+                mode: 'login',
+              });
             }}
             onForget={(next: RememberedAccount): void => {
-              void tools.forgetRecent(next);
+              void tools.forgetRecent({
+                name: next.name,
+                serverUrl: next.serverUrl,
+              });
             }}
             onOther={(): void => {
               tools.clearConnectionError();
@@ -201,7 +258,10 @@ export function WorkspaceLogin({
               serverUrl={account?.serverUrl ?? ''}
               busy={tools.connectionPending !== null}
               isConnecting={tools.connectionPending === 'connect'}
-              onConnect={tools.connect}
+              onConnect={(request: AccountRequest): Promise<void> => {
+                setLoginName(request.mode === 'login' ? request.name : '');
+                return tools.connect(request);
+              }}
               onModeChange={tools.clearConnectionError}
               notice={errorAlert}
               nameRejected={
@@ -261,9 +321,12 @@ export function WorkspaceLogin({
               // 시안 LG-09: 안내 아래에 확인 중인 계정 · 서버를 한 줄로 보입니다.
               <span className="grid min-w-0 gap-0.5">
                 <span>저장한 로그인 상태를 확인하고 있습니다</span>
-                {account && (
+                {checkingAccount && (
                   <span className="truncate text-xs text-muted-foreground">
-                    {[account.name, serverHost(account.serverUrl)]
+                    {[
+                      checkingAccount.name,
+                      serverHost(checkingAccount.serverUrl),
+                    ]
                       .filter(Boolean)
                       .join(' · ')}
                   </span>

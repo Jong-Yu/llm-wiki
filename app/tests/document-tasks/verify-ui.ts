@@ -159,7 +159,7 @@ async function layout(name: string): Promise<void> {
       );
       assert.ok(
         typeof canvas === 'string' &&
-          (theme === 'light' ? ['#fff', '#ffffff'] : ['#1f1f1f']).includes(
+          (theme === 'light' ? ['#fff', '#ffffff'] : ['#16181c']).includes(
             canvas,
           ),
         `${name}: actual ${theme} canvas ${String(canvas)}`,
@@ -240,20 +240,20 @@ async function verify(): Promise<void> {
       await js(
         `[...document.querySelectorAll('[data-active=true] [aria-label="문서 등록 단계"] [data-stage] h2')].map(e => e.textContent)`,
       ),
-      ['문자 변환', 'Wiki 생성', '온톨로지 구성'],
+      ['문자 변환', '내용 확인', 'Wiki 생성', '관계 추출'],
     );
     assert.equal(
       await js(
-        `document.querySelector('[data-active=true] a[href^="/source?"]')?.textContent.trim()`,
+        `document.querySelector('[data-active=true] [role="tab"][data-state="inactive"]:not([disabled])')?.textContent.trim()`,
       ),
-      '원본 보기',
+      '원본',
     );
     await layout('conversion-failure');
     await auditAccessibility(window, 'document-task-failure', {
       textSpacing: true,
     });
     console.log(
-      'PASS registered source creates task before conversion and exposes actionable worker_failed with original source and three processing stages',
+      'PASS registered source creates task before conversion and exposes actionable worker_failed with original source and a separate review stage',
     );
 
     await openLibrary(1);
@@ -503,7 +503,7 @@ async function verify(): Promise<void> {
     await js("window.__documentTaskChecks.scenario('linked')");
     await open('/tasks?taskId=000000000000000000000000000000c9');
     await until(
-      "document.querySelector('[data-active=true] [data-task-detail]')?.querySelector('[data-progress-focus] h2')?.textContent==='저장 완료'",
+      "document.querySelector('[data-active=true] [data-task-detail]')?.querySelector('[data-progress-focus] dd')?.textContent==='저장 완료 · 결과 1 / 1 저장'",
     );
     assert.deepEqual(await effects(), {
       registrations: 0,
@@ -530,7 +530,7 @@ async function verify(): Promise<void> {
     const linkedEffects = await effects();
     assert.equal(
       await js(
-        "document.querySelector('[data-active=true] [data-task-detail]').querySelector('[data-progress-focus] h2')?.textContent==='온톨로지 중단'",
+        "document.querySelector('[data-active=true] [data-task-detail]').querySelector('[data-progress-focus] h2')?.textContent==='관계 추출 중단'",
       ),
       true,
     );
@@ -560,7 +560,7 @@ async function verify(): Promise<void> {
     await until(
       "document.querySelector('[data-active=true] [data-fixture-destination]')?.textContent==='/document?path=fixture-1.md'",
     );
-    await js("document.querySelector('button[aria-label=뒤로가기]').click()");
+    await js("document.querySelector('button[aria-label$=뒤로가기]').click()");
     await until(
       "!!document.querySelector('[data-active=true] [data-task-detail]')",
     );

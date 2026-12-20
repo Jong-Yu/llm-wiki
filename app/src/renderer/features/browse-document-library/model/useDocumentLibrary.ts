@@ -13,6 +13,7 @@ type LibraryState = { status: 'loading' } | LibraryOutcome;
 type DocumentLibraryModel = {
   state: LibraryState;
   refreshing: boolean;
+  updatedAt: number;
   refreshError: string | null;
   request: LibraryRequest;
   search: (query: string) => void;
@@ -124,6 +125,7 @@ export function useDocumentLibrary(): DocumentLibraryModel {
   }
   return {
     state,
+    updatedAt: query.dataUpdatedAt,
     refreshing: query.isFetching && Boolean(query.data),
     refreshError:
       !snapshot.failure && query.data ? (failure?.message ?? null) : null,

@@ -55,6 +55,8 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { ChangeEvent, SubmitEvent, MouseEvent, JSX } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import { shortAgo } from '@renderer/shared/lib/shortAgo';
+import { documentRouteEntries } from '../model/useDocumentRouteTitles';
 import { rememberDocumentTitles } from '@renderer/shared/lib/routeTitle';
 import {
   LIBRARY_SEARCH_EVENT,
@@ -77,7 +79,11 @@ import { TrashPanel } from './TrashPanel';
 type DocumentLibraryProps = {
   onOpenDocument: (document: string) => void;
   onOpenOntology: (document: string) => void;
-  onOpenSource: (sourceId: string, sourceVersion: string) => void;
+  onOpenSource: (
+    sourceId: string,
+    sourceVersion: string,
+    document?: string,
+  ) => void;
   /** 이미 등록된 원본의 분석 시작입니다. 다른 feature의 후처리를 페이지가 연결합니다. */
   analysisStarter: SourceAnalysisStarter;
 };
@@ -179,21 +185,22 @@ export function DocumentLibrary({
   const tab = parameters.get('tab') === 'trash' ? 'trash' : 'docs';
   const [trashQuery, setTrashQuery] = useState('');
   const refreshError = library.refreshError;
+  const refreshList = useEffectEvent((): void => library.revalidate());
   useEffect((): void => {
     // 새로 불러오기에 실패해도 이전 목록은 그대로 두고 알림만 띄웁니다(시안 DL-08).
     if (refreshError)
       toast.error('목록을 새로 불러오지 못했습니다', {
-        description: '이전에 불러온 목록을 그대로 보여 줍니다.',
+        description: `${library.updatedAt ? shortAgo(new Date(library.updatedAt).toISOString()) : '이전'}에 불러온 목록을 그대로 보여 줍니다.`,
+        action: { label: '새로고침', onClick: (): void => refreshList() },
       });
-  }, [refreshError]);
+  }, [refreshError, library.updatedAt]);
   const rows = ready?.rows ?? [];
   // 시안 OD·RC: 온톨로지·관계 화면 머리는 파일 이름 대신 목록에서 본 문서 제목을 씁니다.
   useEffect((): void => {
     rememberDocumentTitles(
-      (ready?.rows ?? []).flatMap((row: LibraryRow): [string, string][] =>
-        row.item.kind === 'wiki' && typeof row.item.metadata?.title === 'string'
-          ? [[row.item.document, row.item.metadata.title]]
-          : [],
+      (ready?.rows ?? []).flatMap(
+        (row: LibraryRow): ReturnType<typeof documentRouteEntries> =>
+          documentRouteEntries(row.item),
       ),
     );
   }, [ready]);
@@ -285,6 +292,13 @@ export function DocumentLibrary({
   // 탭의 문서 수는 마지막으로 전체 목록을 읽었을 때의 수를 다시 읽거나 검색하는 동안에도 둡니다(시안 DL-02 · DL-04).
   const [docCount, setDocCount] = useState<number | null>(null);
   const fullCount = singlePage ? rows.length : null;
+  const partialCount =
+    ready &&
+    !library.request.query &&
+    !library.request.cursor &&
+    ready.incomplete
+      ? rows.length
+      : null;
   if (fullCount !== null && fullCount !== docCount) setDocCount(fullCount);
   const refreshing = tab === 'trash' ? trash.loading : library.refreshing;
 
@@ -324,7 +338,7 @@ export function DocumentLibrary({
 
   return (
     <section
-      className="mx-auto grid w-full min-w-0 max-w-page grid-cols-1 gap-4"
+      className="grid w-full min-w-0 grid-cols-1 gap-4"
       aria-label="문서 보관함"
     >
       <HeaderActions>
@@ -362,7 +376,14 @@ export function DocumentLibrary({
           <div className="flex flex-wrap items-center gap-2">
             <TabsList variant="pill">
               <TabsTrigger value="docs">
-                문서{docCount !== null ? ` ${docCount}` : ''}
+                문서
+                {docCount !== null
+                  ? ` ${docCount}`
+                  : partialCount !== null
+                    ? ` ${partialCount}+`
+                    : library.state.status === 'loading'
+                      ? ' …'
+                      : ''}
               </TabsTrigger>
               <TabsTrigger value="trash">
                 <Trash2Icon />
@@ -523,6 +544,11 @@ export function DocumentLibrary({
                           item.kind === 'source'
                             ? (item.linkedDocuments ?? [])
                             : [];
+                        const sourceView =
+                          item.kind === 'source' ? analysis.viewOf(item) : null;
+                        const showProgress =
+                          !!sourceView?.progressPath &&
+                          sourceView.kind !== 'complete';
                         const open = (): void => {
                           if (item.kind === 'wiki') openDocument(item.document);
                           else if (linked.length === 1)
@@ -569,7 +595,7 @@ export function DocumentLibrary({
                                   </button>
                                   <span className="truncate text-sm text-muted-foreground">
                                     {item.kind === 'source'
-                                      ? `${item.format.toUpperCase()} 원본`
+                                      ? `${item.format.toUpperCase()} 원본${sourceView?.pageCount ? ` · ${sourceView.pageCount}쪽` : ''}`
                                       : // 시안 DL-01: ‘Wiki 문서 · 버전 N’. 옛 서버는 파일 이름을 보입니다.
                                         item.versionCount
                                         ? `Wiki 문서 · 버전 ${item.versionCount}`
@@ -610,6 +636,19 @@ export function DocumentLibrary({
                                       AI 연결
                                     </Link>
                                   </Button>
+                                ) : showProgress ? (
+                                  <Button size="sm" variant="ghost" asChild>
+                                    <Link
+                                      to={badge.path}
+                                      state={{ workflowReturnTo: '/documents' }}
+                                      onClick={(
+                                        event: MouseEvent<HTMLAnchorElement>,
+                                      ): void => rememberControl(event, key)}
+                                      aria-label={`${title} 진행 보기`}
+                                    >
+                                      진행 보기
+                                    </Link>
+                                  </Button>
                                 ) : (
                                   <Button
                                     size="sm"
@@ -636,6 +675,22 @@ export function DocumentLibrary({
                                     </Button>
                                   </DropdownMenuTrigger>
                                   <DropdownMenuContent align="end">
+                                    {item.kind === 'source' && (
+                                      <DropdownMenuItem
+                                        onSelect={(): void =>
+                                          onOpenSource(
+                                            item.sourceId,
+                                            item.sourceVersion,
+                                            linked.length === 1
+                                              ? linked[0].document
+                                              : undefined,
+                                          )
+                                        }
+                                      >
+                                        <FileType2Icon />
+                                        원본 보기
+                                      </DropdownMenuItem>
+                                    )}
                                     <DropdownMenuItem
                                       disabled={trash.busy}
                                       onSelect={(): void => trash.choose(item)}
@@ -666,7 +721,7 @@ export function DocumentLibrary({
                   >
                     <TriangleAlertIcon className="size-4" />
                     {ready.skipped.length > 0
-                      ? `문서 ${ready.skipped.length}개를 읽지 못했습니다.`
+                      ? `문서 ${ready.skipped.length}개의 상태를 서버에서 읽지 못했습니다.`
                       : '조회 한도 때문에 일부 문서만 확인했습니다.'}
                     <Button
                       variant="link"

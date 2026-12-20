@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { RECENT_ACCOUNT_LIMIT } from '@contracts/connection.contract';
 
 const accountSchema = z.strictObject({
+  lastLoginAt: z.iso.datetime().optional(),
   name: z.string().min(1).max(160),
   serverUrl: z.string().min(1).max(2048),
 });
@@ -31,12 +32,16 @@ export function mergeRecentAccounts(
     const key = JSON.stringify([account.name, account.serverUrl]);
     if (seen.has(key)) continue;
     seen.add(key);
-    merged.push({ name: account.name, serverUrl: account.serverUrl });
+    merged.push({
+      name: account.name,
+      serverUrl: account.serverUrl,
+      ...(account.lastLoginAt ? { lastLoginAt: account.lastLoginAt } : {}),
+    });
   }
   return merged.slice(0, RECENT_ACCOUNT_LIMIT);
 }
 
-/** 이름·주소와 자동 복원 허용만 저장합니다. 토큰은 이 파일에 들어갈 수 없습니다. */
+/** 이름·주소·최근 로그인 시각과 자동 복원 허용만 저장합니다. 토큰은 이 파일에 들어갈 수 없습니다. */
 export class AccountPreferencesStore {
   #queue: Promise<unknown> = Promise.resolve();
   readonly directory: string;

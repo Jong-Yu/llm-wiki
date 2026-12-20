@@ -61,11 +61,15 @@ export function citationText(value: KnowledgeValue, key: string): string {
     : '';
 }
 /** 근거 칩에 쓰는 짧은 줄 범위입니다. 없는 위치는 만들지 않습니다. */
-function citationLines(value: KnowledgeValue): string {
+export function citationLines(
+  value: KnowledgeValue,
+  unit: '줄' | '행' = '줄',
+): string {
   const start = citationText(value, 'start_line');
   const end = citationText(value, 'end_line');
-  if (start && end) return start === end ? `${start}줄` : `${start}–${end}줄`;
-  return start ? `${start}줄부터` : end ? `${end}줄까지` : '';
+  if (start && end)
+    return start === end ? `${start}${unit}` : `${start}–${end}${unit}`;
+  return start ? `${start}${unit}부터` : end ? `${end}${unit}까지` : '';
 }
 /** 시안 CH-13: 문서 카드의 ‘3·4·8행 외’처럼 앞 세 곳의 시작 줄만 보입니다. 줄이 없으면 빈 글입니다. */
 export function citationLineSummary(values: readonly KnowledgeValue[]): string {
@@ -81,12 +85,19 @@ export function citationLineSummary(values: readonly KnowledgeValue[]): string {
   if (!lines.length) return '';
   return `${lines.slice(0, 3).join('·')}행${lines.length > 3 ? ' 외' : ''}`;
 }
-/** 근거 칩 이름: 문서 이름과 줄 범위. */
-export function citationChip(value: KnowledgeValue): string {
+/** 이름에 구분 기호가 들어 있어도 원래 이름을 온전히 표시합니다. */
+export function citationTitle(value: KnowledgeValue): string {
   if (citationText(value, 'kind') === 'web')
-    return `웹 · ${citationText(value, 'title') || '외부 웹 자료'}`;
+    return citationText(value, 'title') || '외부 웹 자료';
   const document = citationText(value, 'document');
-  const name = document ? documentDisplayName(document) : '근거 자료';
+  return document
+    ? documentDisplayName(document, citationText(value, 'title') || undefined)
+    : '근거 자료';
+}
+/** 근거 이름 옆에는 실제로 저장된 위치만 표시합니다. */
+export function citationChip(value: KnowledgeValue): string {
+  const name = citationTitle(value);
+  if (citationText(value, 'kind') === 'web') return `웹 · ${name}`;
   const lines = citationLines(value);
   return lines ? `${name} · ${lines}` : name;
 }

@@ -16,6 +16,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
   DropdownMenuTrigger,
 } from '@renderer/shared/ui/kit';
 
@@ -48,15 +51,35 @@ export function AnswerFileCard({
     [format, body],
   );
   const available = availableExportFormats();
-  const supported = available.includes(recommended)
-    ? [
-        recommended,
-        ...available.filter(
-          (item: ExportFormat): boolean => item !== recommended,
-        ),
-      ]
-    : available;
   const usable = available.includes(format);
+  const standard: ExportFormat[] = ['docx', 'pdf', 'xlsx', 'md'];
+  const preferred = usable ? format : recommended;
+  if (!standard.includes(preferred)) standard.unshift(preferred);
+  const supported = standard.filter((item: ExportFormat): boolean =>
+    available.includes(item),
+  );
+  const extra = available.filter(
+    (item: ExportFormat): boolean => !standard.includes(item),
+  );
+  const size = useMemo(
+    (): number =>
+      Math.max(1, Math.ceil(new TextEncoder().encode(body).byteLength / 1024)),
+    [body],
+  );
+  /** 각 형식은 내려받기 시점에 변환하므로 여기서는 원래 답변의 크기를 표시합니다. */
+  function option(item: ExportFormat): JSX.Element {
+    return (
+      <DropdownMenuItem key={item} asChild>
+        <button
+          type="button"
+          className="w-full"
+          onClick={(): void => onDownload(item)}
+        >
+          {EXPORT_FORMAT_NAMES[item]}
+        </button>
+      </DropdownMenuItem>
+    );
+  }
   const filename = markdownExportFilename(title, format);
   const Glyph = format === 'xlsx' ? FileSpreadsheet : FileText;
   return (
@@ -85,16 +108,19 @@ export function AnswerFileCard({
           ) : (
             <span className="truncate font-medium">{filename}</span>
           )}
-          <span className="truncate text-xs text-muted-foreground">
+          <span
+            className="truncate text-xs text-muted-foreground"
+            title={[composition, sources > 0 ? `근거 문서 ${sources}개` : '']
+              .filter(Boolean)
+              .join(' · ')}
+          >
             {usable
-              ? [composition, sources > 0 ? `근거 문서 ${sources}개` : '']
-                  .filter(Boolean)
-                  .join(' · ')
+              ? `저장된 AI 답변 · 본문 ${size.toLocaleString()} KB`
               : '이 환경에서는 이 형식으로 저장할 수 없어요. 다른 형식을 골라 주세요.'}
           </span>
         </span>
-        {/* 시안 CH-18: ‘내려받기 ▾’ 하나에서 형식을 고릅니다. 요청한 형식이 맨 위입니다. */}
-        {(usable || supported.length > 0) && (
+        {/* 시안 CH-18: ‘내려받기 ▾’ 하나에서 형식을 고릅니다. 네 가지 기본 형식은 항상 같은 순서를 유지합니다. */}
+        {(supported.length > 0 || extra.length > 0) && (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button size="sm" variant="outline" disabled={downloading}>
@@ -105,25 +131,15 @@ export function AnswerFileCard({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" aria-label="내려받을 형식">
               <DropdownMenuLabel>파일 형식</DropdownMenuLabel>
-              {(usable
-                ? [
-                    format,
-                    ...supported.filter(
-                      (item: ExportFormat): boolean => item !== format,
-                    ),
-                  ]
-                : supported
-              ).map((item: ExportFormat): JSX.Element => (
-                <DropdownMenuItem key={item} asChild>
-                  <button
-                    type="button"
-                    className="w-full"
-                    onClick={(): void => onDownload(item)}
-                  >
-                    {EXPORT_FORMAT_NAMES[item]}
-                  </button>
-                </DropdownMenuItem>
-              ))}
+              {supported.map(option)}
+              {extra.length > 0 && (
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>다른 형식</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    {extra.map(option)}
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         )}

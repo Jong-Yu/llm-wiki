@@ -74,6 +74,9 @@ export type OntologyGraphCanvasProps = {
   /** 검색 중심 탐색은 도구를 한 줄에 모으고 여러 시작점을 같은 지도에 유지합니다. */
   exploration?: {
     seeds: string[];
+    onExpand: () => void;
+    loading: boolean;
+    incomplete: boolean;
     /** 끝 ×: 중심을 풀고 처음 찾기 화면으로 돌아갑니다(시안 OE-02 ‘중심 풀기’). */
     onClear: () => void;
     toolbar?: ReactNode;
@@ -114,7 +117,12 @@ export function typeColor(type: string): string {
   const known = ontologyTypes.find(
     (item: { value: string }): boolean => item.value === type,
   );
-  if (known) return known.color;
+  // 카드 제목의 작은 글자도 세 테마에서 읽히도록 유형 색에 현재 테마의 본문색을 섞습니다.
+  const tint = known?.color ?? fallbackTypeHue(type);
+  return `color-mix(in srgb, ${tint} 52%, var(--wiki-color-ui-foreground))`;
+}
+/** 종류가 추가되어도 이름에 따라 일정한 색을 냅니다. */
+function fallbackTypeHue(type: string): string {
   let hash = 0;
   for (const char of type) hash = (hash * 31 + char.charCodeAt(0)) % 360;
   return `hsl(${hash} 55% 42%)`;
@@ -529,6 +537,8 @@ function OntologyGraphViewport({
     setHoverEdge(null);
   }
   function changeDepth(next: OntologyDepth): void {
+    if (next === 2) exploration?.onExpand();
+    if (next < depth) onClearSelection();
     setDepth(next);
     resetView();
   }
@@ -772,10 +782,16 @@ function OntologyGraphViewport({
           (node.topic || picked) &&
             'border-primary shadow-md ring-2 ring-primary/30',
           dim && 'opacity-30',
+          !dim &&
+            node.far &&
+            !picked &&
+            hoverNode !== node.key &&
+            'opacity-60 hover:opacity-100 focus-visible:opacity-100',
         )}
         style={rectangleStyle(node)}
         aria-pressed={picked}
         data-topic={node.topic || undefined}
+        data-distance={node.topic ? 0 : node.far ? 2 : 1}
         onClick={(): void => clickConcept(node.concept)}
         onDoubleClick={(): void => doubleClickConcept(node.concept)}
         onKeyDown={(event: KeyboardEvent<HTMLButtonElement>): void =>
@@ -1022,7 +1038,7 @@ function OntologyGraphViewport({
                 size="icon-sm"
                 className="size-6 rounded-sm"
                 aria-label="한 단계 넓히기"
-                disabled={depth >= 2}
+                disabled={depth >= 2 || !!exploration?.loading}
                 onClick={(): void => changeDepth(2)}
               >
                 <Plus />
@@ -1043,12 +1059,25 @@ function OntologyGraphViewport({
               <ToggleGroupItem value="out">진출</ToggleGroupItem>
               <ToggleGroupItem value="all">모두</ToggleGroupItem>
             </ToggleGroup>
-            {hiddenCount > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {depth === 1
-                  ? `나머지 ${hiddenCount}개 숨김`
-                  : '2단계는 흐리게'}
+            {depth === 2 && exploration?.loading ? (
+              <span className="text-xs text-muted-foreground" role="status">
+                연결 불러오는 중…
               </span>
+            ) : depth === 2 && exploration?.incomplete ? (
+              <span className="text-xs text-muted-foreground" role="status">
+                2단계 일부만 표시
+              </span>
+            ) : depth === 2 &&
+              layout.nodes.some((node: LayoutNode): boolean => !!node.far) ? (
+              <span className="text-xs text-muted-foreground">
+                2단계는 흐리게
+              </span>
+            ) : (
+              hiddenCount > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  나머지 {hiddenCount}개 숨김
+                </span>
+              )
             )}
             {exploration?.toolbar}
             {exploration && (
@@ -1090,10 +1119,8 @@ function OntologyGraphViewport({
           >
             <Minus />
           </Button>
-          <span
-            className="w-12 text-center text-sm tabular-nums"
-            aria-label={`그래프 배율 ${Math.round(zoom * 100)}%`}
-          >
+          <span className="w-12 text-center text-sm tabular-nums">
+            <span className="sr-only">그래프 배율 </span>
             {Math.round(zoom * 100)}%
           </span>
           <Button

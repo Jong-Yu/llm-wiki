@@ -109,6 +109,12 @@ try {
     `${pathToFileURL(file).href}#/documents?taskId=${'3'.repeat(32)}`,
   );
   const taskUrl = page.url();
+  await expect(
+    page.getByRole('row', { name: /Wiki 생성.*완료/ }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole('row', { name: /관계 추출.*실패/ }),
+  ).toBeVisible();
   await page
     .getByRole('link', { name: '저장된 문서 열기', exact: true })
     .last()
@@ -132,7 +138,10 @@ try {
     await expect(page.locator('[data-action-count]')).toHaveText(
       String(progressActionCount),
     );
-    await expect(page.locator('[data-stage]')).toHaveCount(3);
+    await expect(page.locator('[data-stage]')).toHaveCount(4);
+    await expect(page.locator('[data-stage="review"]')).toContainText(
+      '내용 확인',
+    );
     await expect(
       page.locator('details, code, a[href*="ontology"]'),
     ).toHaveCount(0);
@@ -206,7 +215,7 @@ try {
     'unavailable',
   );
   await expect(
-    page.getByRole('heading', { name: '온톨로지 구성 중' }),
+    page.getByRole('heading', { name: '관계 추출 중' }),
   ).toBeVisible();
   await page
     .getByRole('link', { name: '저장된 문서 열기', exact: true })
@@ -425,7 +434,7 @@ try {
     String(beforeHistoryActions + 2),
   );
   await page.getByRole('button', { name: '원본 보기', exact: true }).click();
-  await expect(page).toHaveURL(/#\/source\?/);
+  await expect(page).toHaveURL(/#\/documents\?taskId=a{32}&view=source/);
   await page
     .getByRole('link', { name: '작업으로 돌아가기', exact: true })
     .click();

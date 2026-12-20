@@ -80,6 +80,10 @@
 }
 .paperArea {
   min-width: 0;
+  [data-evidence-changed] {
+    margin-bottom: var(--wiki-space-24);
+    overflow-wrap: anywhere;
+  }
 }
 .paper {
   max-width: var(--wiki-layout-content-reading-width);

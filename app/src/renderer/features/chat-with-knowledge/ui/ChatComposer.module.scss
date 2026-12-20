@@ -62,18 +62,35 @@
 }
 .scope {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wiki-space-8);
-  color: var(--wiki-color-text-secondary);
-  font-size: var(--wiki-font-size-12);
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  gap: var(--wiki-space-4);
 }
-.link {
-  color: var(--wiki-color-action-primary);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
+.scopeChip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--wiki-space-4);
+  flex: none;
+  max-width: min(208px, 100%);
+  min-height: 28px;
+  padding: var(--wiki-space-4) var(--wiki-space-8);
+  border: 1px solid var(--wiki-color-border-default);
+  color: var(--wiki-color-text-primary);
+  background: var(--wiki-color-surface-canvas);
+  border-radius: 999px;
   font: inherit;
+  font-size: var(--wiki-font-size-12);
+  cursor: pointer;
+  span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  &:hover:not(:disabled) {
+    background: var(--wiki-color-action-surface);
+  }
 }
 .chipRow {
   display: flex;
@@ -91,9 +108,10 @@
   align-items: center;
   gap: 6px;
   align-self: center;
-  padding: 1px 6px 1px 9px;
+  max-width: 100%;
+  padding: 6px 8px 6px 12px;
   line-height: 18px;
-  border-radius: 99px;
+  border-radius: 8px;
   color: var(--wiki-color-action-primary);
   background-color: var(--wiki-color-action-surface);
   font-size: var(--wiki-font-size-12);
@@ -122,6 +140,7 @@
 }
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--wiki-space-4);
 }
@@ -181,8 +200,10 @@
   bottom: calc(100% + 4px);
   left: 12px;
   z-index: 5;
-  min-width: 240px;
-  max-width: min(420px, calc(100% - 24px));
+  width: min(340px, calc(100% - 24px));
+  box-sizing: border-box;
+  max-height: min(325px, 40vh);
+  overflow-y: auto;
   margin: 0;
   padding: 4px;
   list-style: none;
@@ -190,7 +211,7 @@
   border-radius: 8px;
   background-color: var(--wiki-color-surface-canvas);
   box-shadow: 0 6px 16px rgb(0 0 0 / 12%);
-  li {
+  li[role='option'] {
     display: flex;
     align-items: center;
     gap: 6px;
@@ -202,7 +223,27 @@
     cursor: pointer;
   }
   li[aria-selected='true'],
-  li:hover {
+  li[role='option']:hover {
     background-color: var(--wiki-color-action-surface);
   }
+}
+
+.mentionHeading,
+.mentionDetail {
+  color: var(--wiki-color-text-secondary);
+  font-size: var(--wiki-font-size-12);
+}
+.mentionHeading {
+  padding: var(--wiki-space-4) var(--wiki-space-8);
+  overflow-wrap: anywhere;
+}
+.mentionDetail {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.mentionName {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

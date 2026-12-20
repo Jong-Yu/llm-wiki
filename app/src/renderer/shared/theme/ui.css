@@ -176,6 +176,12 @@
   background-clip: text;
   color: transparent;
   animation: shimmer 2s linear infinite;
+  /* 배경 그림을 끄는 환경에서도 진행 문구가 투명해지지 않도록 합니다. */
+  @media (forced-colors: active), (prefers-reduced-motion: reduce) {
+    background: none;
+    color: var(--color-muted-foreground);
+    animation: none;
+  }
 }
 @keyframes shimmer {
   from {

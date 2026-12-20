@@ -7,6 +7,7 @@ type ChatLayout = 'wide' | 'medium' | 'narrow';
 
 type ChatPanes = {
   workspace: RefObject<HTMLElement | null>;
+  historyButton: RefObject<HTMLButtonElement | null>;
   historyPane: RefObject<HTMLElement | null>;
   conversationPane: RefObject<HTMLDivElement | null>;
   evidencePane: RefObject<HTMLElement | null>;
@@ -28,6 +29,8 @@ export function useChatPanes(
   onNavigate: (location: ChatLocation, replace?: boolean) => void,
 ): ChatPanes {
   const workspace = useRef<HTMLElement>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
+  const restoreHistoryFocus = useRef(false);
   const historyPane = useRef<HTMLElement>(null);
   const conversationPane = useRef<HTMLDivElement>(null);
   const evidencePane = useRef<HTMLElement>(null);
@@ -112,6 +115,12 @@ export function useChatPanes(
           : conversationPane.current;
     if (requested && pane && !pane.hidden) {
       pendingFocus.current = null;
+      const closeHistory =
+        requested === 'history'
+          ? historyPane.current?.querySelector<HTMLButtonElement>(
+              '[data-close-history]',
+            )
+          : null;
       const trigger =
         requested === 'conversation' &&
         restoreEvidenceTrigger.current &&
@@ -121,19 +130,28 @@ export function useChatPanes(
             )
           : null;
       const previous =
-        trigger instanceof HTMLElement
-          ? trigger
-          : requested === 'conversation'
-            ? lastConversationFocus.current
-            : null;
-      if (requested === 'conversation') restoreEvidenceTrigger.current = false;
-      if (previous?.isConnected && previous.getClientRects().length > 0)
+        requested === 'conversation' &&
+        restoreHistoryFocus.current &&
+        historyButton.current
+          ? historyButton.current
+          : trigger instanceof HTMLElement
+            ? trigger
+            : requested === 'conversation'
+              ? lastConversationFocus.current
+              : null;
+      if (requested === 'conversation') {
+        restoreEvidenceTrigger.current = false;
+        restoreHistoryFocus.current = false;
+      }
+      if (closeHistory) closeHistory.focus();
+      else if (previous?.isConnected && previous.getClientRects().length > 0)
         previous.focus({ preventScroll: true });
       else pane.focus({ preventScroll: true });
     }
   }, [activePane, historyVisible, conversationVisible, evidenceVisible]);
   /** 목록을 닫아도 질문 초안과 선택한 답변의 근거는 그대로 둡니다. */
   function setHistoryOpen(open: boolean): void {
+    restoreHistoryFocus.current = !open;
     setHistoryPreferred(open);
     setActivePane(open ? 'history' : 'conversation');
     pendingFocus.current = open ? 'history' : 'conversation';
@@ -161,6 +179,7 @@ export function useChatPanes(
   }
   return {
     workspace,
+    historyButton,
     historyPane,
     conversationPane,
     evidencePane,

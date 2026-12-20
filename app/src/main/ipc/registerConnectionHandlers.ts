@@ -109,7 +109,10 @@ import {
   parseRememberedAccount,
   parseSelectWorkspaceRequest,
 } from '@contracts/connection.contract';
-import type { ConnectionResult } from '@contracts/connection.contract';
+import type {
+  ConnectionResult,
+  RememberedAccount,
+} from '@contracts/connection.contract';
 import {
   DOCUMENT_CHANNELS,
   parseDocumentContentRequest,
@@ -377,6 +380,12 @@ export async function registerConnectionHandlers(
     (value: unknown): Promise<ConnectionResult> =>
       service.connect(parseConnectRequest(value)),
   );
+  // 확인 중 화면에는 이미 공개 가능한 기억된 이름·서버 외에는 전달하지 않습니다.
+  register(CONNECTION_CHANNELS.accountHint, 0, (): RememberedAccount | null => {
+    const state = service.getState();
+    const item = state.ok ? state.data.rememberedAccount : undefined;
+    return item ? { name: item.name, serverUrl: item.serverUrl } : null;
+  });
   register(CONNECTION_CHANNELS.getState, 0, (): ConnectionResult =>
     service.getState(),
   );

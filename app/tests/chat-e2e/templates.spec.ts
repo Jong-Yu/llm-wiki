@@ -33,6 +33,16 @@ async function saveTo(
   }, filePath);
 }
 
+/** 빈칸 옆의 짧은 설명과 구분해 전체 지침을 펼치고 실제 본문을 확인합니다. */
+async function checkInstructions(page: Page, expected: string): Promise<void> {
+  const summary = page.getByText('작성 지침 전체', { exact: true });
+  const content = page.locator('details').filter({ has: summary }).locator('p');
+  await expect(content).toContainText(expected);
+  if (!(await content.isVisible())) await summary.click();
+  await expect(content).toBeVisible();
+  await expect(content).toContainText(expected);
+}
+
 /** 메뉴 선택은 같은 이름의 위치 경로와 구별합니다. */
 async function templatesMenu(page: Page): Promise<void> {
   await page
@@ -56,9 +66,7 @@ async function register(
     .click();
   await selectFile(application, filePath);
   await page.getByRole('button', { name: /고르기/ }).click();
-  await page
-    .getByRole('textbox', { name: '이름', exact: true })
-    .fill(name);
+  await page.getByRole('textbox', { name: '이름', exact: true }).fill(name);
   await page
     .getByRole('textbox', { name: '지침', exact: true })
     .fill(instructions);
@@ -264,9 +272,7 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     }
     await screenSize(app(), 1440);
     await page.getByRole('button', { name: '저장', exact: true }).click();
-    await expect(page.getByRole('article', { name: '지침' })).toContainText(
-      '검토자는 잠긴 문서를 수정할 수 없습니다.',
-    );
+    await checkInstructions(page, '검토자는 잠긴 문서를 수정할 수 없습니다.');
     await templatesMenu(page);
     const list = page.getByRole('list', { name: '템플릿 목록' });
     // 시안 TP-01 카드는 파일명 대신 이름·형식·쓰임을 보입니다.
@@ -275,6 +281,13 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     ).toHaveCount(1);
     await expect(list).not.toContainText(/지침\s*\d+개|작성 룰/);
     await shot(page, '템플릿-목록');
+    const search = page.getByPlaceholder(/템플릿 이름/);
+    await search.fill('잠긴 문서를 수정');
+    await search.press('Enter');
+    await expect(
+      list.getByRole('button', { name: '회사 화면설계서', exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/지침을 검색하지 못했습니다/)).toHaveCount(0);
     await page
       .getByRole('button', { name: '회사 화면설계서', exact: true })
       .click();
@@ -320,9 +333,7 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
       .getByRole('textbox', { name: '지침', exact: true })
       .fill('최신 지침으로 변경했습니다.');
     await page.getByRole('button', { name: '저장', exact: true }).click();
-    await expect(page.getByRole('article', { name: '지침' })).toContainText(
-      '최신 지침으로 변경했습니다.',
-    );
+    await checkInstructions(page, '최신 지침으로 변경했습니다.');
     await page
       .getByRole('navigation', { name: '기본 메뉴' })
       .getByRole('link', { name: 'AI 채팅', exact: true })
@@ -495,11 +506,14 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
     await selectFile(app(), replacement);
     await page.getByRole('button', { name: '바꾸기', exact: true }).click();
     await page.getByRole('button', { name: '저장', exact: true }).click();
-    await expect(page.getByRole('article', { name: '지침' })).toContainText(
-      '다른 편집에서 갱신한 지침',
-    );
+    await checkInstructions(page, '다른 편집에서 갱신한 지침');
     // 시안 TP-06(D-186): 상세에는 정보·더보기 단추가 없고, 미리보기 아래 줄에 파일 이름이 나옵니다.
-    await expect(page.getByText(/교체양식\.txt · 첫 장/)).toBeVisible();
+    await expect(
+      page.locator('p').filter({ hasText: /교체양식\.txt · 빈칸 2/ }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole('region', { name: '양식 빈칸' }).getByRole('listitem'),
+    ).toHaveCount(2);
     await page.getByRole('button', { name: '편집', exact: true }).click();
     await page
       .getByRole('textbox', { name: '이름', exact: true })

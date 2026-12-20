@@ -8,6 +8,7 @@ import {
   Trash2Icon,
 } from 'lucide-react';
 import { documentDisplayName } from '@renderer/domains/documents';
+import { shortAgo } from '@renderer/shared/lib/shortAgo';
 import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import type { RecentDocument } from '@renderer/shared/lib/recentDocuments';
 import { Button } from '@renderer/shared/ui/kit';
@@ -124,7 +125,10 @@ export function MissingDocument({
                 <FileTextIcon className="size-5 shrink-0 text-muted-foreground" />
                 <span className="grid min-w-0 flex-1">
                   <span className="truncate font-medium">
-                    {documentDisplayName(candidate)}
+                    {documentDisplayName(
+                      candidate,
+                      model.hints?.titles.get(candidate),
+                    )}
                   </span>
                   <span className="truncate text-xs text-muted-foreground">
                     이름이 비슷함 · {candidate}
@@ -197,10 +201,18 @@ export function MissingDocument({
                   >
                     <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
                     <span className="min-w-0 flex-1 truncate">
-                      {documentDisplayName(entry.document)}
+                      {documentDisplayName(
+                        entry.document,
+                        model.hints?.titles.get(entry.document),
+                      )}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      {formatTimestamp(entry.openedAt)}
+                      <time
+                        dateTime={entry.openedAt}
+                        title={formatTimestamp(entry.openedAt)}
+                      >
+                        {shortAgo(entry.openedAt)}
+                      </time>
                     </span>
                   </Link>
                 </li>

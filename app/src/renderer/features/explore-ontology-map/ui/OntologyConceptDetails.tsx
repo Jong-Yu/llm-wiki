@@ -230,9 +230,6 @@ export function OntologyConceptDetails({
                       data-slot="map-control"
                       key={assertion.key}
                       type="button"
-                      aria-label={
-                        qualifier ? `${sentence} · ${qualifier}` : sentence
-                      }
                       title={
                         qualifier ? `${sentence} · ${qualifier}` : sentence
                       }

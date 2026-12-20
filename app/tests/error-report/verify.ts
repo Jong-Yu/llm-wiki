@@ -198,16 +198,19 @@ async function verify(): Promise<void> {
   assert.equal(await js('window.__vocChecks.calls.length'), 0);
   assertions += 3;
 
-  await submit();
+  assert.equal(await js("document.querySelector('button[type=submit]')?.disabled"),true);
+  // 단추 비활성과 별개로 폼이 직접 제출되어도 빈 글을 서버로 보내지 않습니다.
+  await js("document.querySelector('textarea')?.form.requestSubmit()");
   await until(
     "document.querySelector('textarea')?.getAttribute('aria-invalid')==='true'",
   );
   assert.equal(await js('window.__vocChecks.calls.length'), 0);
   assert.equal(await js('document.activeElement?.tagName'), 'TEXTAREA');
   await fill('  \n\t');
+  assert.equal(await js("document.querySelector('button[type=submit]')?.disabled"),true);
   await submit();
   assert.equal(await js('window.__vocChecks.calls.length'), 0);
-  assertions += 3;
+  assertions += 5;
 
   const draft =
     '문서 등록 후 오류가 발생했습니다.\n재현 내용과 한글 입력을 그대로 보존합니다.  ';

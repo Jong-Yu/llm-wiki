@@ -11,6 +11,7 @@ import styles from './ReviewAnalysisProposals.module.scss';
 type DiagnosticFindingsProps = {
   report: KnowledgeValue;
   record: ProposalRecord;
+  sentenceOnly?: boolean;
   onEditCandidate?: () => void;
   editingDisabled: boolean;
 };
@@ -55,6 +56,7 @@ function ReportedItems({ title, items }: ReportedItemsProps): JSX.Element {
 export function DiagnosticFindings({
   report,
   record,
+  sentenceOnly = false,
   onEditCandidate,
   editingDisabled,
 }: DiagnosticFindingsProps): JSX.Element {
@@ -103,7 +105,8 @@ export function DiagnosticFindings({
                   {finding.target && target ? (
                     <section aria-label={`진단 ${index + 1}의 후보 대상`}>
                       <p>
-                        현재 후보의 {targetLabels[finding.target.collection]} ·{' '}
+                        {sentenceOnly ? '한 문장 추출안의' : '현재 후보의'}{' '}
+                        {targetLabels[finding.target.collection]} ·{' '}
                         {finding.target.index + 1}번째
                       </p>
                       {finding.target.collection === 'entities' ? (

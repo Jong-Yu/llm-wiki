@@ -24,6 +24,8 @@ import {
 } from 'node:path';
 import { z } from 'zod';
 import { discoverAiExecutable } from '../backend/personalAi';
+import { RuntimePathPicker } from './runtimePaths';
+import type { ChoosePath } from './runtimePaths';
 import type { BundledRuntimePaths } from './bundledRuntime';
 import {
   diagnoseOcr,
@@ -40,12 +42,15 @@ import {
   aiProviderSchema,
   isAiRuntimePreparationFailure,
   storedRuntimeSettingsSchema,
+  runtimePathKindSchema,
   aiEffortSchema,
   DEFAULT_AI_EFFORT,
 } from '@contracts/runtime.contract';
 import type {
   RuntimeSettings,
   RuntimeSnapshot,
+  ChangedRuntimePath,
+  RuntimePathCandidate,
   RuntimeCheck,
   CliConnection,
   DiagnosticReport,
@@ -80,7 +85,6 @@ const fileSchema = z.union([
       }),
     ),
 ]);
-type ChoosePath = (kind: RuntimePathKind) => Promise<string | null>;
 type FindCli = (provider: AiProvider) => Promise<string | null>;
 /** 저장한 보고서를 운영체제 기본 앱으로 엽니다. 실패하면 오류 문구, 성공하면 빈 문자열을 돌려줍니다. */
 type OpenReport = (path: string) => Promise<string>;
@@ -160,6 +164,9 @@ function digest(bytes: Buffer | null): string | null {
 export class RuntimeSettingsService {
   readonly #directory: string;
   readonly #choose: ChoosePath;
+  readonly #paths = new RuntimePathPicker();
+  readonly #checkedPaths = new Map<RuntimePathKind, RuntimePathCandidate>();
+  readonly #initialVersions = new Map<RuntimePathKind, string>();
   readonly #findCli: FindCli;
   #settings: RuntimeSettings;
   #initial: RuntimeSettings;
@@ -344,6 +351,7 @@ export class RuntimeSettingsService {
         JSON.stringify(this.#settings) === JSON.stringify(this.#savedSettings),
       issue: this.#issue,
       checks: [...this.#checks],
+      changedPaths: this.#pendingPaths(),
       ...(this.#connection
         ? {
             cliConnection: {
@@ -361,6 +369,89 @@ export class RuntimeSettingsService {
       platform: process.platform,
     };
   }
+  /** 재시작 전까지 실제 실행 중인 위치와 다르게 저장된 항목을 따로 알립니다. */
+  #pendingPaths(): ChangedRuntimePath[] {
+    const result: ChangedRuntimePath[] = [];
+    if (!this.#savedSettings) return result;
+    for (const kind of runtimePathKindSchema.options) {
+      const previous = this.#initial[kind];
+      const saved = this.#savedSettings[kind];
+      if (previous === saved) continue;
+      const item = this.#checkedPaths.get(kind);
+      const checked = item?.path === saved;
+      result.push({
+        kind,
+        previous,
+        saved,
+        checked,
+        previousVersion: this.#initialVersions.get(kind),
+        version: checked ? item.version : undefined,
+      });
+    }
+    return result;
+  }
+
+  /** 위치 목록과 선택 창은 경로 초안·저장 파일·진단을 바꾸지 않습니다. */
+  async pathOptions(
+    kind: RuntimePathKind,
+    browse: boolean = false,
+    hint?: string,
+  ): Promise<RuntimeSnapshot> {
+    if (this.#busy) throw new Error('busy');
+    this.#busy = true;
+    try {
+      const pathOptions = browse
+        ? await this.#paths.browse(kind, this.#settings, this.#choose, hint)
+        : await this.#paths.list(kind, this.#settings, this.#bundled);
+      const current = pathOptions.candidates.find(
+        (item: RuntimePathCandidate): boolean =>
+          item.path === this.#initial[kind],
+      );
+      if (current?.version) this.#initialVersions.set(kind, current.version);
+      return { ...this.snapshot(), pathOptions };
+    } finally {
+      this.#busy = false;
+    }
+  }
+
+  /** 한 줄만 원자 저장합니다. 되돌릴 때도 다른 줄·모델·표시 중인 초안과 외부 변경을 보존합니다. */
+  async savePath(
+    kind: RuntimePathKind,
+    candidateId: string | null,
+  ): Promise<RuntimeSnapshot> {
+    if (this.#busy || this.#issue) throw new Error('settings_unavailable');
+    this.#busy = true;
+    try {
+      const base = this.#savedSettings ?? this.#initial;
+      const checked = candidateId
+        ? await this.#paths.resolve(kind, candidateId, this.#settings)
+        : null;
+      if (!checked && base[kind] === this.#initial[kind])
+        throw new Error('unchanged_path');
+      const path = checked?.path ?? this.#initial[kind];
+      const saved = { ...base, [kind]: path };
+      await this.#writeSettings(saved);
+      this.#paths.close();
+      this.#savedSettings = saved;
+      this.#settings = { ...this.#settings, [kind]: path };
+      this.#checks = [];
+      if (checked) this.#checkedPaths.set(kind, checked);
+      else this.#checkedPaths.delete(kind);
+      if (
+        kind === this.#settings.provider ||
+        kind === 'root' ||
+        kind === 'python'
+      ) {
+        this.#connection = null;
+        this.#autoCheck = null;
+        this.#verifiedSettingsKey = null;
+      }
+      return this.snapshot();
+    } finally {
+      this.#busy = false;
+    }
+  }
+
   /** 네이티브 선택 창에서 고른 경로만 사용합니다. */
   async choose(kind: RuntimePathKind): Promise<RuntimeSnapshot> {
     if (this.#busy) throw new Error('busy');
@@ -794,11 +885,11 @@ export class RuntimeSettingsService {
   }
   /** 경로 검사 뒤 설정 파일을 원자적으로 바꿉니다. 저장 성공 뒤 판본만 갱신하고 메모리 상태는 호출자가 바꿉니다. */
   async #writeSettings(settings: RuntimeSettings): Promise<void> {
-    for (const [key, value] of Object.entries(settings)) {
+    // 경로만 검사합니다. 생각 깊이와 모델 이름은 경로가 아닙니다.
+    for (const key of runtimePathKindSchema.options) {
+      const value = settings[key];
       if (
-        typeof value === 'string' &&
         value &&
-        key !== 'provider' &&
         !isAbsolute(value) &&
         !((key === 'codex' || key === 'claude') && value === key)
       )

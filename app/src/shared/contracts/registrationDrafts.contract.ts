@@ -31,6 +31,8 @@ export const registrationDraftSchema = z.strictObject({
   contents: z.record(z.string(), z.string()),
   contentOrigins: registrationContentOriginsSchema.optional(),
   blankUnits: z.array(z.string()),
+  /** 편집 순서를 아는 새 초안에만 둡니다. 제출 내용과 별개인 화면 복원 정보입니다. */
+  lastEditedUnit: z.string().min(1).optional(),
   targetDocument: z.string(),
   submission: z.json().nullable(),
 });

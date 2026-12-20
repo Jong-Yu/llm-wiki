@@ -6,6 +6,10 @@ import {
   SessionScopeError,
   unwrapSessionResult,
 } from '../../src/renderer/features/browse-ai-sessions/api/aiSessions.api';
+import {
+  readFinishedScope,
+  readFinishedQuestionTitles,
+} from '../../src/renderer/features/browse-ai-sessions/api/finishedRestore.api';
 import { mergeSessionPages } from '../../src/renderer/features/browse-ai-sessions/model/useSessionCatalog';
 import {
   readSourceAnalysisIndex,
@@ -429,7 +433,49 @@ try {
   drift = false;
   changed = false;
   console.log('PASS late data is rejected after an authenticated scope change');
+  // 작업 공간만 바꾸면 같은 연결 번호여도 확인 전 목록의 저장 키가 달라집니다.
+  const current = await readFinishedScope();
+  const titles = await readFinishedQuestionTitles(
+    current.key,
+    new Set([question]),
+  );
+  assert.equal(titles.get(question), '검증 질문');
+  assert.equal(
+    [...storage.values()].some((value: string): boolean =>
+      value.includes('검증 질문'),
+    ),
+    false,
+  );
+  scope.tenant = 'other-workspace';
+  const other = await readFinishedScope();
+  assert.equal(current.connectionId, other.connectionId);
+  assert.notEqual(current.key, other.key);
+  const requests = questionCalls;
+  assert.equal(
+    (await readFinishedQuestionTitles(current.key, new Set([question]))).size,
+    0,
+  );
+  assert.equal(questionCalls, requests);
+  scope.tenant = 'fixture';
+  const questionList = mock.wiki.questionRuns.list;
+  mock.wiki.questionRuns.list = async (): Promise<unknown> => {
+    scope.tenant = 'another';
+    return questionList();
+  };
+  await assert.rejects(
+    readFinishedQuestionTitles(current.key, new Set([question])),
+    SessionScopeError,
+  );
+  mock.wiki.questionRuns.list = questionList;
+  scope.tenant = 'fixture';
+  console.log(
+    'PASS task tray isolates workspaces, drops late responses and keeps titles out of storage',
+  );
   allowed = false;
+  await assert.rejects(
+    readFinishedQuestionTitles(current.key, new Set([question])),
+    SessionScopeError,
+  );
   await assert.rejects(readSessionScope(), /조회 권한/);
   console.log('PASS missing read permission blocks session discovery');
 

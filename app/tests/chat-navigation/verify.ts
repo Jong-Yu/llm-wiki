@@ -93,7 +93,7 @@ async function downloadMarkdown(): Promise<void> {
 async function expectProgress(phase: string, message: string): Promise<void> {
   await js(`window.__chatChecks.run.phase=${JSON.stringify(phase)}`);
   await until(
-    `document.querySelector('[data-chat-progress] li:last-child')?.innerText===${JSON.stringify(message)}`,
+    `document.querySelector('[data-chat-progress]')?.innerText===${JSON.stringify(message)}`,
   );
   assert.equal(
     await js("document.querySelectorAll('[data-chat-progress]').length"),
@@ -482,6 +482,15 @@ async function verify(): Promise<void> {
     console.log(
       'PASS 취소 전 서버·로컬 조회가 늦게 도착해도 취소 상태와 설명 숨김 유지',
     );
+    // 서버 첫 조회가 아직 대기 상태일 때 로컬 종료만으로 저장 미확인 화면에 멈추지 않습니다.
+    await js("location.hash='/chat?conversationId='+'b'.repeat(32)");
+    await until("document.querySelector('textarea')?.value==='B의 초안'");
+    await js("Object.assign(window.__chatChecks.run,{status:'queued',localStatus:'running',errorCode:null,savedAnswer:false,preview:'빠른 실행 확인 중'});location.hash='/chat?conversationId='+'a'.repeat(32)");
+    await until("document.body.innerText.includes('빠른 실행 확인 중')");
+    await js('window.__chatChecks.delayLocal=false;window.__chatChecks.fastEnd=true');
+    await until("document.body.innerText.includes('완성된 최종 답변입니다.')");
+    assert.equal(await js("!!document.querySelector('[data-chat-save-status]')"),false);
+    console.log('PASS 로컬 종료가 첫 서버 폴링보다 빠르면 같은 실행과 저장한 대화를 다시 읽음');
     // 아래 기존 이동·내려받기 사례는 처음의 정상 fixture로 다시 시작합니다.
     await window.loadURL(
       pathToFileURL(join(root, 'renderer/index.html')).href +
@@ -521,20 +530,20 @@ async function verify(): Promise<void> {
     console.log(
       'PASS 진행 중 대화에서 다른 대화·새 대화 이동과 초안 보존, 자동 중단 없음',
     );
-    await click('example · 1줄');
+    await click('근거 1 확인 · example 1행 근거 1');
     await until(
       "location.hash.includes('evidence=0') && document.querySelector('aside[aria-label=\"답변 근거\"]')?.innerText.includes('원문 인용')",
     );
     assert.equal(await js("document.querySelectorAll('dialog').length"), 0);
-    // 승인된 채팅의 일반 단추36px·새 대화 아이콘32px·인용 칩24px 크기를 구분합니다.
+    // 승인된 채팅의 문서 단추32px·새 대화 아이콘32px·근거 카드 크기를 구분합니다.
     const metrics = (await js(
-      "['새 대화','example · 1줄','현재 문서 열기'].map(label=>{const element=[...document.querySelectorAll('button,a')].find(x=>(x.textContent.trim()===label || x.getAttribute('aria-label')===label) && x.getBoundingClientRect().width>0);const style=getComputedStyle(element);return [element.getBoundingClientRect().height,style.fontSize,style.lineHeight]})",
+      "['새 대화','근거 1 확인 · example 1행 근거 1','현재 문서 열기'].map(label=>{const element=[...document.querySelectorAll('button,a')].find(x=>(x.textContent.trim()===label || x.getAttribute('aria-label')===label) && x.getBoundingClientRect().width>0);const style=getComputedStyle(element);return [element.getBoundingClientRect().height,style.fontSize,style.lineHeight]})",
     )) as [number, string, string][];
     assert.deepEqual(metrics[0], [32, '13px', '20px']);
-    assert.deepEqual(metrics[2], [36, '13px', '20px']);
-    // 시안 CH-13 근거 칩은 24px 높이의 작은 글자(12px/16px)입니다.
-    assert.equal(metrics[1]?.[0], 24);
-    assert.equal(metrics[1]?.[2], '16px');
+    assert.deepEqual(metrics[2], [32, '13px', '20px']);
+    // 시안 CH-13에서 문서 제목과 줄 위치를 함께 보여 주는 근거 카드입니다.
+    assert.ok(metrics[1][0] >= 56);
+    assert.equal(await js("document.querySelector('[data-slot=citation-card]')?.innerText.includes('1행')"),true);
     if (process.env.WIKI_CHAT_IA_CAPTURE)
       await writeFile(
         join(process.env.WIKI_CHAT_IA_CAPTURE, 'chat-wide.png'),
@@ -575,7 +584,7 @@ async function verify(): Promise<void> {
       "document.querySelector('textarea').getBoundingClientRect().width>0",
     );
     assert.equal(
-      await js("document.activeElement?.textContent.trim()==='example · 1줄'"),
+      await js("document.activeElement?.textContent.trim()==='근거 1 확인 · example 1행 근거 1'"),
       true,
       String(await js('document.activeElement.outerHTML')),
     );
@@ -583,7 +592,7 @@ async function verify(): Promise<void> {
     await until(
       "document.querySelector('section[aria-label=\"AI 채팅\"]').dataset.layout==='wide'",
     );
-    await click('example · 1줄');
+    await click('근거 1 확인 · example 1행 근거 1');
     await js(
       "document.querySelector('textarea').focus(); document.querySelector('textarea').setSelectionRange(2,4)",
     );
@@ -681,7 +690,7 @@ async function verify(): Promise<void> {
       await js("location.hash.includes('questionRunId='+'6'.repeat(32))"),
       true,
     );
-    await click('second · 2–3줄');
+    await click('근거 2 확인 · second 2–3행 근거 1');
     await until(
       "location.hash.includes('evidence=1') && document.querySelector('aside[aria-label=\"답변 근거\"]')?.innerText.includes('두 번째 원문의 인용')",
     );
@@ -712,7 +721,7 @@ async function verify(): Promise<void> {
       "window.__chatChecks.answerMode='file'; location.hash='/chat?conversationId='+'a'.repeat(32)",
     );
     await until(
-      "document.querySelector('textarea')?.value==='A의 초안' && [...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='다른 형식으로')",
+      "document.querySelector('textarea')?.value==='A의 초안' && [...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='내려받기')",
     );
     await js("location.hash='/chat?conversationId='+'b'.repeat(32)");
     await until(
@@ -1189,14 +1198,14 @@ async function verify(): Promise<void> {
     );
     await js("document.querySelector('[role=log]').scrollTop=0");
     await captureVisual('representative-chat-conversation');
-    await click('운전-모드-전환 · 2–3줄');
+    await click('근거 2 확인 · 운전-모드-전환 2–3행 근거 1');
     await until(
       "document.querySelector('aside[aria-label=\"답변 근거\"]')?.innerText.includes('운전-모드-전환')",
     );
     await captureVisual('representative-chat-sources');
     await openSources();
     await js(
-      "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='온도-센서-인터페이스 · 1줄').click()",
+      "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='근거 1 확인 · 온도-센서-인터페이스 1행 근거 1').click()",
     );
     await until(
       "document.querySelector('aside[aria-label=\"답변 근거\"]')?.innerText.includes('온도가 설정 범위를')",

@@ -12,6 +12,7 @@ import type {
 } from 'react';
 import { Icon } from '@renderer/shared/ui/Icon';
 import type { AiEffort, AiProvider } from '@contracts/runtime.contract';
+import { templateFileType } from '@renderer/domains/templates';
 import { templateById } from '../model/answerTemplates';
 import type { TemplateSummary } from '@contracts/templates.contract';
 import {
@@ -26,7 +27,8 @@ import { AttachmentChips } from './AttachmentChips';
 import { ComposerMenu } from './ComposerMenu';
 import { ComposerWebSearch } from './ComposerWebSearch';
 import styles from './ChatComposer.module.scss';
-import { ChevronDown } from 'lucide-react';
+import type { MentionSearch, ScopeCatalogue } from '../api/knowledgeChat.api';
+import { BookOpen, ChevronDown, X } from 'lucide-react';
 import {
   Button,
   DropdownMenu,
@@ -104,7 +106,7 @@ function ComposerModel({
               <DropdownMenuRadioItem key={option.value} value={option.value}>
                 {option.label}
                 <DropdownMenuShortcut>
-                  {option.value === provider ? status : '바꾸면 연결 확인'}
+                  {option.value === provider ? status : '미확인'}
                 </DropdownMenuShortcut>
               </DropdownMenuRadioItem>
             ),
@@ -169,12 +171,18 @@ type ChatComposerProps = {
   /** 질문 범위가 고정된 경우의 문서 이름과 해제 동작입니다. */
   scope: {
     names: string[];
+    selected: boolean;
+    candidates: number;
+    info?: ScopeCatalogue;
+    onOpen: () => void;
+    onRemove: (index: number) => void;
+    onSelect: () => void;
     onClear: () => void;
     clearDisabled: boolean;
   } | null;
   /** 입력창의 ‘@문서이름’으로 질문 범위에 문서를 더합니다(시안 CH-03). 없으면 @를 글자로만 씁니다. */
   mention?: {
-    find: (query: string) => Promise<string[]>;
+    find: (query: string) => Promise<MentionSearch>;
     onPick: (document: string) => void;
     disabled: boolean;
   };
@@ -242,24 +250,27 @@ export function ChatComposer({
   mention,
 }: ChatComposerProps): JSX.Element {
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-  const [mentionOptions, setMentionOptions] = useState<string[]>([]);
+  const [results, setResults] = useState<MentionSearch | null>(null);
+  const mentionOptions = results?.paths ?? [];
   const [mentionIndex, setMentionIndex] = useState(0);
   // 고를 문서는 글자가 멈춘 뒤(0.2초) 한 번 찾고, 늦게 온 이전 응답은 버립니다.
-  const findMention = useEffectEvent((query: string): Promise<string[]> =>
-    mention ? mention.find(query) : Promise.resolve([]),
+  const findMention = useEffectEvent((query: string): Promise<MentionSearch> =>
+    mention
+      ? mention.find(query)
+      : Promise.resolve({ paths: [], partial: false }),
   );
   useEffect((): (() => void) | undefined => {
     if (mentionQuery === null || mentionQuery === '') return;
     let live = true;
     const timer = window.setTimeout((): void => {
       findMention(mentionQuery).then(
-        (found: string[]): void => {
+        (found: MentionSearch): void => {
           if (!live) return;
-          setMentionOptions(found);
+          setResults(found);
           setMentionIndex(0);
         },
         (): void => {
-          if (live) setMentionOptions([]);
+          if (live) setResults(null);
         },
       );
     }, 200);
@@ -281,7 +292,7 @@ export function ChatComposer({
     const match = /(?:^|\s)@([^\s@]{0,40})$/.exec(value.slice(0, caret));
     const next = match ? match[1] : null;
     setMentionQuery(next);
-    if (!next) setMentionOptions([]);
+    if (next !== mentionQuery) setResults(null);
   }
   /** 고른 문서를 범위에 더하고 입력한 ‘@이름’은 지웁니다. */
   function pickMention(document: string): void {
@@ -291,7 +302,7 @@ export function ChatComposer({
     onDraft(before + draft.slice(caret));
     mention?.onPick(document);
     setMentionQuery(null);
-    setMentionOptions([]);
+    setResults(null);
     requestAnimationFrame((): void => {
       element?.focus();
       element?.setSelectionRange(before.length, before.length);
@@ -320,7 +331,7 @@ export function ChatComposer({
       if (event.key === 'Escape') {
         event.preventDefault();
         setMentionQuery(null);
-        setMentionOptions([]);
+        setResults(null);
         return;
       }
     }
@@ -409,24 +420,19 @@ export function ChatComposer({
           if (canSend && !readInFlight.current) onSend();
         }}
       >
-        {scope && (
-          <div className={styles.scope}>
-            <span>질문 범위: {scope.names.join(', ')}</span>
-            <button
-              className={styles.link}
-              type="button"
-              disabled={scope.clearDisabled}
-              onClick={scope.onClear}
-            >
-              전체 문서에서 찾기
-            </button>
-          </div>
-        )}
         {(attachments.length > 0 || selectedTemplate) && (
           <div className={styles.chipRow}>
             {selectedTemplate && (
               <span className={styles.option}>
-                양식: {selectedTemplate.name}
+                <span className="grid min-w-0 text-left">
+                  <strong className="truncate">{selectedTemplate.name}</strong>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {'filename' in selectedTemplate
+                      ? templateFileType(selectedTemplate.filename)
+                      : selectedTemplate.suggestedFormat.toUpperCase()}{' '}
+                    · 답변 양식
+                  </span>
+                </span>
                 <button
                   type="button"
                   aria-label="답변 양식 지우기"
@@ -500,24 +506,48 @@ export function ChatComposer({
             className={styles.mentions}
             hidden={!mentionOpen}
           >
+            {mentionOpen && (
+              <li role="presentation" className={styles.mentionHeading}>
+                ‘{mentionQuery}’ · 문서 이름과 본문에서 찾음
+                {results?.partial ? ' (일부 결과)' : ''}
+              </li>
+            )}
             {mentionOptions.map(
-              (document: string, index: number): JSX.Element => (
-                <li
-                  key={document}
-                  id={`knowledge-chat-mention-${index}`}
-                  role="option"
-                  aria-selected={index === mentionIndex}
-                  onMouseDown={(event: {
-                    preventDefault: () => void;
-                  }): void => {
-                    event.preventDefault();
-                    pickMention(document);
-                  }}
-                >
-                  <Icon name="file-text" size={14} />
-                  {documentDisplayName(document)}
-                </li>
-              ),
+              (document: string, index: number): JSX.Element => {
+                const item = scope?.info?.items.find(
+                  (entry: ScopeCatalogue['items'][number]): boolean =>
+                    entry.path === document &&
+                    entry.revision === results?.revisions?.get(document),
+                );
+                const detail = [
+                  item?.version ? '버전 ' + item.version : '',
+                  item?.modified,
+                ]
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <li
+                    key={document}
+                    id={`knowledge-chat-mention-${index}`}
+                    role="option"
+                    aria-selected={index === mentionIndex}
+                    onMouseDown={(event: {
+                      preventDefault: () => void;
+                    }): void => {
+                      event.preventDefault();
+                      pickMention(document);
+                    }}
+                  >
+                    <Icon name="file-text" size={14} />
+                    <span className={styles.mentionName} title={document}>
+                      {item?.title ?? documentDisplayName(document)}
+                    </span>
+                    {detail && (
+                      <span className={styles.mentionDetail}>{detail}</span>
+                    )}
+                  </li>
+                );
+              },
             )}
           </ul>
         )}
@@ -547,6 +577,99 @@ export function ChatComposer({
               })
             }
           />
+          {scope && scope.names.length > 0 && (
+            <div className={styles.scope}>
+              <span className={styles.srOnly}>
+                {scope.selected ? '이 문서에서만 찾기' : '질문 범위'}:{' '}
+                {scope.names.join(', ')}
+              </span>
+              {scope.names.map((name: string, index: number): JSX.Element => (
+                <button
+                  type="button"
+                  key={index}
+                  className={styles.scopeChip}
+                  title={name}
+                  aria-label={name + ' 범위에서 빼기'}
+                  disabled={scope.clearDisabled}
+                  onClick={(): void => scope.onRemove(index)}
+                >
+                  <Icon name="file-text" size={13} />
+                  <span>{name}</span>
+                  <X aria-hidden size={12} />
+                </button>
+              ))}
+            </div>
+          )}
+          {scope && !locked && (
+            <DropdownMenu
+              onOpenChange={(open: boolean): void => {
+                if (open) scope.onOpen();
+              }}
+            >
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  disabled={scope.clearDisabled}
+                  aria-label={`찾을 범위 · ${scope.selected ? '이 대화의 문서' : '위키 전체'}`}
+                  className="h-8 gap-1 px-2 text-muted-foreground"
+                >
+                  <BookOpen className="!size-3.5" />
+                  <span className="hidden @md:inline">
+                    {scope.selected
+                      ? `문서 ${scope.names.length}개`
+                      : '위키 전체'}
+                  </span>
+                  <ChevronDown className="!size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent
+                side="top"
+                sideOffset={12}
+                align="start"
+                className="w-64"
+              >
+                <DropdownMenuLabel>찾을 범위</DropdownMenuLabel>
+                <DropdownMenuRadioGroup
+                  value={scope.selected ? 'selected' : 'workspace'}
+                  onValueChange={(value: string): void => {
+                    if (value === 'selected') scope.onSelect();
+                    if (value === 'workspace') scope.onClear();
+                  }}
+                >
+                  <DropdownMenuRadioItem value="workspace">
+                    위키 전체
+                    {scope.info?.count !== undefined && (
+                      <DropdownMenuShortcut>
+                        문서 {scope.info.count}
+                      </DropdownMenuShortcut>
+                    )}
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem
+                    value="selected"
+                    disabled={scope.candidates === 0 || scope.candidates > 8}
+                  >
+                    이 대화의 문서
+                    <DropdownMenuShortcut>
+                      {scope.candidates}개
+                    </DropdownMenuShortcut>
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                {(scope.candidates === 0 ||
+                  scope.candidates > 8 ||
+                  scope.names.length > 0) && (
+                  <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                    {scope.candidates > 8
+                      ? '대화의 문서가 8개를 넘습니다. @로 검색할 문서를 골라 주세요.'
+                      : scope.candidates === 0
+                        ? '@로 문서를 고르거나 답변에 문서가 인용되면 선택할 수 있습니다.'
+                        : '이 대화의 문서로 좁히면 @로 고른 문서에서만 찾습니다.'}
+                  </p>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {!locked && (
             <ComposerWebSearch
               enabled={webEnabled}
@@ -565,7 +688,13 @@ export function ChatComposer({
             locked={locked}
           />
           {attachments.length > 0 && (
-            <span className={styles.counter}>
+            <span
+              className={
+                total >= ATTACHMENT_TOTAL_LIMIT * 0.8
+                  ? styles.counter
+                  : styles.srOnly
+              }
+            >
               합계 {total.toLocaleString()} /{' '}
               {ATTACHMENT_TOTAL_LIMIT.toLocaleString()}자
             </span>

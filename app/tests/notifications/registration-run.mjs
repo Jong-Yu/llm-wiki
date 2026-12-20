@@ -124,6 +124,18 @@ async function settle() {
     ),
   );
 }
+/** 시안 대조를 요청한 경우에만 실 앱 프레임에 합성 등록 상태를 남깁니다. */
+async function captureReview(id) {
+  const output = process.env.WIKI_UI_TEST_CAPTURE_DIR;
+  if (!output) return;
+  const previous = page.viewportSize();
+  await mkdir(output, { recursive: true });
+  await page.setViewportSize({ width: 1296, height: 820 });
+  await page.mouse.move(0, 0);
+  await settle();
+  await page.screenshot({ path: resolve(output, id + '.png') });
+  await page.setViewportSize(previous);
+}
 async function layout(name) {
   for (const width of [1280, 720, 320]) {
     await page.setViewportSize({ width, height: 900 });
@@ -319,7 +331,11 @@ try {
     work().getByRole('img', { name: '등록한 PDF의 2페이지 원본' }),
   ).toBeVisible();
   await expect(editor()).toBeVisible();
-  await action('2페이지').click();
+  const reviewPosition = page.getByRole('button', {
+    name: /^확인 필요\s*1\s*\/\s*30\s*·\s*2페이지$/,
+  });
+  await expect(reviewPosition).toBeVisible();
+  await reviewPosition.click();
   await expect(page.getByText('30개 확인 대상')).toBeVisible();
   await page.getByRole('combobox', { name: '탐색 범위' }).selectOption('all');
   await expect(page.getByText('170개 내용 구간')).toBeVisible();
@@ -337,7 +353,7 @@ try {
         width: document.documentElement.scrollWidth,
         height: document.documentElement.scrollHeight,
       }));
-      await action('2페이지').click();
+      await reviewPosition.click();
       const picker = page.getByRole('group', {
         name: '페이지 선택',
         exact: true,
@@ -375,7 +391,7 @@ try {
       }
       await page.keyboard.press('Escape');
       await expect(picker).toHaveCount(0);
-      await expect(action('2페이지')).toBeFocused();
+      await expect(reviewPosition).toBeFocused();
     }
   }
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -462,7 +478,27 @@ try {
     await action('이 내용으로 등록 계속').click();
     await expect(action('저장 결과 확인')).toBeVisible();
     state = await snapshot();
-    if (step === 'decide') assert.equal(state.calls.approve ?? 0, 0);
+    if (step === 'decide') {
+      assert.equal(state.calls.approve ?? 0, 0);
+      await page.evaluate(() => {
+        const bridge = window.wiki.notifications;
+        const read = bridge.read;
+        bridge.read = async (request) => {
+          await new Promise((resume) => {
+            window.resumeRead = resume;
+          });
+          return read(request);
+        };
+      });
+      await action('저장 결과 확인').click();
+      await expect(
+        work().getByText(/저장 결과를 서버에서 확인하고 있습니다/),
+      ).toBeVisible();
+      await captureReview('CR-06');
+      await page.waitForFunction(() => typeof window.resumeRead === 'function');
+      await page.evaluate(() => window.resumeRead());
+      await available();
+    }
     if (step !== 'continue') assert.equal(state.calls.continue ?? 0, 0);
     if (step === 'continue') {
       await action('저장 결과 확인').click();
@@ -470,7 +506,7 @@ try {
       await expect(action('이 내용으로 등록 계속')).toHaveCount(0);
       assert.equal((await snapshot()).calls.continue, 1);
     } else {
-      await recover();
+      if (step !== 'decide') await recover();
       await action('이 내용으로 등록 계속').click();
       await continued();
     }
@@ -483,12 +519,19 @@ try {
   await editor().fill('충돌해도 지우지 않을 입력');
   await control('otherEdit');
   await action('이 내용으로 등록 계속').click();
-  await expect(action('저장 결과 확인')).toBeVisible();
+  await expect(action('최신 내용과 비교')).toBeVisible();
   await expect(editor()).toHaveValue('충돌해도 지우지 않을 입력');
   state = await snapshot();
   assert.equal(state.calls.decide ?? 0, 0);
   assert.equal(state.calls.approve ?? 0, 0);
   assert.equal(state.calls.continue ?? 0, 0);
+  await expect(
+    work().getByText(/다른 변경이 먼저 등록할 내용을 수정했습니다/),
+  ).toBeVisible();
+  await captureReview('CR-07');
+  await action('최신 내용과 비교').click();
+  await expect(action('비교 닫기')).toBeVisible();
+  assert.equal((await snapshot()).calls.correct, 1);
   pass('다른 변경과 충돌하면 입력 보존하고 등록 중단');
 
   await reset();
@@ -613,7 +656,8 @@ try {
   await expect(partialEditor).toHaveValue(
     '첫 슬라이드에 보관한 본문\n\n둘째 슬라이드에 보관한 본문',
   );
-  await action('문서 전체').click();
+  const documentPosition = action(/^(?:확인 필요\s*\d+\s*\/\s*\d+\s*·\s*)?문서 전체$/);
+  await documentPosition.click();
   await page.getByRole('combobox', { name: '탐색 범위' }).selectOption('all');
   await page.getByRole('spinbutton', { name: '이동할 위치' }).fill('1');
   await action('이동').click();
@@ -665,6 +709,32 @@ try {
 
   await reset(detail, async () => {
     await control('partialWholeDocument');
+    await control('legacyUnitDraft', 'recent');
+  });
+  await expect(work().getByText(/가장 최근에 고친 구간 초안/)).toBeVisible();
+  await expect(page.locator('#registration-content')).toHaveValue(
+    '사용자가 보완한 첫 슬라이드',
+  );
+  await captureReview('CR-02');
+  await action('전체 초안 보기').click();
+  await expect(partialEditor).toHaveValue('이전에 작성한 전체 초안');
+  await partialEditor.fill('가장 최근에 보완한 전체 초안');
+  await expect(
+    work().getByText('이 기기에 초안 저장됨', { exact: true }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(work().getByText(/가장 최근에 고친 전체 초안/)).toBeVisible();
+  await expect(partialEditor).toHaveValue('가장 최근에 보완한 전체 초안');
+  await action('구간 초안 보기').click();
+  await expect(page.locator('#registration-content')).toHaveValue(
+    '사용자가 보완한 첫 슬라이드',
+  );
+  pass(
+    '두 초안이 공존하면 마지막 편집 구간 복원 / 전환·재시작 뒤 두 입력 유지',
+  );
+
+  await reset(detail, async () => {
+    await control('partialWholeDocument');
     await control('legacyUnitDraft', true);
   });
   await expect(partialEditor).toHaveValue('이전에 작성한 전체 초안');
@@ -675,7 +745,7 @@ try {
   await partialEditor.fill(
     '이전에 작성한 전체 초안\n사용자가 보완한 첫 슬라이드',
   );
-  await action('문서 전체').click();
+  await documentPosition.click();
   await page.getByRole('spinbutton', { name: '이동할 위치' }).fill('1');
   await action('이동').click();
   await expect(
@@ -699,7 +769,7 @@ try {
   await expect(
     work().getByText(/이전에 제출한 문서 전체 내용으로/),
   ).toBeVisible();
-  await action('문서 전체').click();
+  await documentPosition.click();
   await page.getByRole('spinbutton', { name: '이동할 위치' }).fill('1');
   await action('이동').click();
   await expect(action('이 구간의 초안 취소')).toBeDisabled();
@@ -916,11 +986,12 @@ try {
 
   const slideEditor = () =>
     work().getByRole('textbox', { name: '3슬라이드 등록할 내용', exact: true });
-  const imageRecovery = () => action('AI로 그림 문자 복구');
+  const imageRecovery = () => action('그림 글자 AI로 읽기');
   await reset(detail, () => control('pptxLowConfidence'));
   await expect(imageRecovery()).toBeEnabled();
   const beforeRecovery = await snapshot();
   assert.equal(beforeRecovery.calls.recoverImages ?? 0, 0);
+  await captureReview('CR-01');
   await layout('image-recovery-before');
   await imageRecovery().click();
   await expect(slideEditor()).toHaveValue(
@@ -1028,7 +1099,10 @@ try {
     if (['cancel', 'changed', 'leave', 'denied'].includes(outcome)) {
       await expect(action('그림 문자 복구 취소')).toBeVisible();
       await expect(slideEditor()).toHaveAttribute('readonly', '');
-      if (outcome === 'cancel') await action('그림 문자 복구 취소').click();
+      if (outcome === 'cancel') {
+        await captureReview('CR-04');
+        await action('그림 문자 복구 취소').click();
+      }
       if (outcome === 'changed') await control('otherEdit');
       if (outcome === 'denied') await control('deny');
       if (outcome === 'leave') {
@@ -1062,8 +1136,35 @@ try {
     );
   }
 
+  await page.evaluate(() =>
+    window.__documentTaskChecks.scenario('text-review-read-only'),
+  );
+  await reset(detail, () => control('pptxLowConfidence'));
+  await expect(
+    work().getByText('등록할 내용 수정 권한이 없습니다'),
+  ).toBeVisible();
+  await expect(slideEditor()).toHaveAttribute('readonly', '');
+  await captureReview('CR-08');
+  assert.equal((await snapshot()).calls.correct ?? 0, 0);
+  await page.evaluate(() => window.__documentTaskChecks.scenario('empty'));
+  await reset(detail, () => control('fail', 'read'));
+  await expect(
+    work().getByText('내용 확인 정보를 불러오지 못했습니다'),
+  ).toBeVisible();
+  await captureReview('CR-09');
+  await work()
+    .getByRole('button', { name: /다시/ })
+    .first()
+    .click();
+  await available();
+  pass('쓰기 권한 없음은 원문 읽기만 허용 / 최초 조회 실패 후 재조회');
+
   await reset(detail, () => control('otherPc'));
-  await expect(action('이 내용으로 등록 계속')).toHaveCount(0);
+  await expect(
+    work().getByText(/다른 PC에서 등록을 실행 중이라/),
+  ).toBeVisible();
+  await captureReview('CR-05');
+  await expect(action('이 내용으로 등록 계속')).toBeDisabled();
   assert.equal((await snapshot()).calls.continue ?? 0, 0);
   pass('진행 중 문서 열람은 새 실행을 만들지 않음');
 

@@ -126,6 +126,26 @@ class FailedAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt["token_usage"]["reports"][0]["tokens"],
                          {"input_tokens": 7, "output_tokens": 1})
 
+    async def test_input_over_codex_character_limit_stops_before_calling_the_cli(self):
+        from core.client.ai.codex import MAX_INPUT_CHARS
+        async def execute(arguments, **kwargs):
+            raise TimeoutError()
+        adapter = CodexAdapter()
+        adapter._capabilities = (["codex"], "isolated-fixture")
+        with TemporaryDirectory() as root, patch("core.client.ai.codex._execute", execute), \
+                patch("core.client.ai.codex.is_windows", return_value=False):
+            # 한글 한 글자는 3바이트라 바이트 한도(32 MiB) 안에서도 Codex 문자 한도를 넘을 수 있다.
+            with self.assertRaises(AIAdapterError) as at_limit:
+                await adapter.run(prompt="가" * MAX_INPUT_CHARS, schema=SCHEMA,
+                                  directory=Path(root).resolve() / "fits")
+            with self.assertRaises(AIAdapterError) as over:
+                await adapter.run(prompt="가" * (MAX_INPUT_CHARS + 1), schema=SCHEMA,
+                                  directory=Path(root).resolve() / "over")
+            self.assertFalse((Path(root) / "over").exists())
+        # 한도와 같은 길이는 크기 검사를 통과해 다음 단계(실행 준비 확인)로 간다.
+        self.assertNotEqual(at_limit.exception.code, "ai_input_limit")
+        self.assertEqual(over.exception.code, "ai_input_limit")
+
     async def test_timeout_without_returned_stream_preserves_timeout_and_unknown_usage(self):
         async def execute(arguments, **kwargs):
             raise TimeoutError(SECRET)
@@ -141,6 +161,16 @@ class FailedAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("failure_observation", receipt)
         self.assertNotIn("token_usage", receipt)
         self.assertNotIn(SECRET, json.dumps(receipt))
+
+
+class StrictSchemaTests(unittest.TestCase):
+    def test_unique_items_is_left_to_the_original_schema(self):
+        from core.client.ai.codex import _strict_schema
+        original = {"type": "object", "properties": {"ids": {"type": "array", "uniqueItems": True,
+                    "items": {"type": "string"}}}, "required": ["ids"], "additionalProperties": False}
+        strict = _strict_schema(original)
+        self.assertNotIn("uniqueItems", strict["properties"]["ids"])
+        self.assertTrue(original["properties"]["ids"]["uniqueItems"])
 
 
 if __name__ == "__main__":

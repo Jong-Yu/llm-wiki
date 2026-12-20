@@ -42,9 +42,8 @@ export function evidenceRange(basis: CorrectionBasis): [number, number] | null {
   const evidence = basis.assertion.value.evidence;
   if (!evidence || typeof evidence !== 'object' || Array.isArray(evidence))
     return null;
-  const record = evidence as Record<string, unknown>;
-  const start = record.start_line;
-  const end = record.end_line ?? start;
+  const start = evidence.start_line;
+  const end = evidence.end_line ?? start;
   return typeof start === 'number' && typeof end === 'number'
     ? [start, end]
     : null;
@@ -59,6 +58,7 @@ export function OntologyReferencePane({
   sourceTitle,
 }: OntologyReferencePaneProps): JSX.Element {
   const range = chosen === undefined ? evidenceRange(basis) : chosen;
+  const lines = sourceLines(basis.body);
   const listRef = useRef<HTMLOListElement>(null);
   // 근거 줄이 보이도록 원문 칸 안에서만 스크롤합니다.
   useEffect((): void => {
@@ -78,7 +78,13 @@ export function OntologyReferencePane({
           <h2>{sourceTitle ?? '정정 기준 원문'}</h2>
           {onPickLine && (
             <p className="-mt-2 mb-2 text-sm text-muted-foreground">
-              근거가 되는 줄을 누르세요. Shift를 누른 채 누르면 범위로 고릅니다.
+              줄을 누르면 한 줄을, Shift를 누른 채 누르면 범위를 고릅니다.
+              {lines[0] && lines[0].number > 1 && (
+                <span className="block text-xs">
+                  원문 전체 기준 줄 번호입니다. 머리 정보 {lines[0].number - 1}
+                  줄은 접었습니다.
+                </span>
+              )}
             </p>
           )}
           {/* 시안 OD-03: 줄 번호가 붙은 원문에서 근거 줄을 강조합니다. */}
@@ -88,11 +94,10 @@ export function OntologyReferencePane({
               'relative m-0 max-h-[60vh] list-none overflow-auto rounded-lg border bg-card p-2',
               onPickLine ? 'text-md leading-8' : 'text-sm leading-7',
             )}
-            role="region"
             tabIndex={0}
             aria-label="정정 기준 원문 본문"
           >
-            {sourceLines(basis.body).map((line: SourceLine): JSX.Element => {
+            {lines.map((line: SourceLine): JSX.Element => {
               const marked =
                 range !== null &&
                 line.number >= range[0] &&

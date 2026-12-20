@@ -2,7 +2,7 @@ import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { Loader2 } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { JSX, ReactNode } from 'react';
-import { useForm, useWatch } from 'react-hook-form';
+import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import type { AccountRequest } from '@contracts/connection.contract';
 import { TextField } from '@renderer/shared/ui/TextField';
@@ -44,15 +44,10 @@ export function ServerAccessForm({
     register,
     handleSubmit,
     clearErrors,
-    control,
     formState: { errors },
   } = useForm<ToolsConnectionValues>({
     resolver: zodResolver(toolsConnectionSchema),
     defaultValues: { serverUrl, name },
-  });
-  const [nameValue, serverValue] = useWatch({
-    control,
-    name: ['name', 'serverUrl'],
   });
   // 실패했으면 이름·주소를 바로 고칠 수 있게 입력칸을 보입니다(시안 LG-07).
   const showRemembered =
@@ -62,7 +57,6 @@ export function ServerAccessForm({
     mode === 'login' &&
     !!name &&
     !!serverUrl;
-  const filled = !!nameValue?.trim() && !!serverValue?.trim();
   /** 명시한 가입 또는 로그인만 수행하며 실패를 다른 작업으로 바꾸지 않습니다. */
   function submit(values: ToolsConnectionValues): void {
     void onConnect({ ...values, mode });
@@ -156,7 +150,8 @@ export function ServerAccessForm({
           </>
         )}
         {/* 시안 LG-08: 처리 중에는 단추 안에 돌아가는 표시와 ‘…하는 중’을 보입니다. */}
-        <KitButton className="w-full" type="submit" disabled={!filled}>
+        {/* 빈칸은 제출할 때 해당 입력에서 설명합니다. 유효한 값만 연결 요청으로 전달합니다. */}
+        <KitButton className="w-full" type="submit" disabled={busy}>
           {isConnecting ? (
             <>
               <Loader2 className="animate-spin" />

@@ -32,25 +32,67 @@ type ProgressView = Pick<
   | 'operation'
 > & { state: DocumentTaskState; status: string };
 
-/** 대상의 현재 저장 영수증만 완료 근거로 사용하며 이전 본문 링크와 구별합니다. */
-function stageSaved(
+/** 모든 대상에 현재 저장 결과가 있어야 완료입니다. 시각은 마지막 대상까지 확인한 경우만 사용합니다. */
+function stageReceipt(
   detail: AnalysisDetail | null,
   targets: readonly string[],
   stage: 'prepare_wiki' | 'extract_ontology',
-): boolean {
-  return (
-    targets.length > 0 &&
-    targets.every((document: string): boolean =>
-      (detail?.receipts ?? []).some(
-        (item: AnalysisDetail['receipts'][number]): boolean =>
-          item.state === 'complete' &&
-          item.saved === true &&
-          item.receipt?.document === document &&
-          item.receipt.stage === stage &&
-          item.current_output?.status === 'current',
-      ),
-    )
-  );
+): { recordedAt?: string } | null {
+  if (!targets.length || !detail) return null;
+  let last: string | undefined;
+  let allTimed = true;
+  for (const document of targets) {
+    const current = detail.receipts.filter(
+      (item: AnalysisDetail['receipts'][number]): boolean =>
+        item.state === 'complete' &&
+        item.saved === true &&
+        item.receipt?.document === document &&
+        item.receipt.stage === stage &&
+        item.current_output?.status === 'current',
+    );
+    if (!current.length) return null;
+    for (const item of current) {
+      const time = item.receipt?.recorded_at;
+      if (typeof time !== 'string' || Number.isNaN(Date.parse(time)))
+        allTimed = false;
+      else if (!last || Date.parse(time) > Date.parse(last)) last = time;
+    }
+  }
+  return allTimed && last ? { recordedAt: last } : {};
+}
+
+/** 다른 실행의 중단 이력이나 작업 생성 시각을 이번 단계의 종료로 쓰지 않습니다. */
+function endReport(
+  job: AnalysisJob | null,
+  state: DocumentTaskStepState,
+): string | undefined {
+  if (!job || (state !== 'failed' && state !== 'stopped')) return undefined;
+  const event = job.events.at(-1);
+  if (
+    !event ||
+    typeof event.timestamp !== 'string' ||
+    Number.isNaN(Date.parse(event.timestamp))
+  )
+    return undefined;
+  if (
+    state === 'stopped' &&
+    job.state === 'cancelled' &&
+    event.kind === 'cancelled'
+  )
+    return event.timestamp;
+  const details = event.details;
+  if (
+    event.kind !== 'reported' ||
+    !details ||
+    typeof details !== 'object' ||
+    Array.isArray(details) ||
+    !job.run_id ||
+    details.run_id !== job.run_id
+  )
+    return undefined;
+  return details.reported_status === state && job.reported_status === state
+    ? event.timestamp
+    : undefined;
 }
 
 /** 바이트 다운로드·제출 횟수는 변환 수량으로 표시하지 않습니다. */
@@ -93,8 +135,8 @@ function activeState(state: DocumentTaskState): DocumentTaskStepState {
 export function buildDocumentProgress(input: ProgressInput): ProgressView {
   const { detail, job, targets, inputReady, conversionKnown, conversion } =
     input;
-  const wikiSaved = stageSaved(detail, targets, 'prepare_wiki');
-  const ontologySaved = stageSaved(detail, targets, 'extract_ontology');
+  const wikiSaved = stageReceipt(detail, targets, 'prepare_wiki');
+  const ontologySaved = stageReceipt(detail, targets, 'extract_ontology');
   const wikiRequested = job?.outputs.includes('wiki') ?? true;
   const ontologyRequested = job?.outputs.includes('ontology') ?? true;
   const requestedSaved =
@@ -115,10 +157,16 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
     state === 'partial' &&
     input.conversionContentGap;
   const current = contentGap ? 'review' : activeState(state);
+  const conversionTitle =
+    input.format === 'xlsx'
+      ? '표 읽기'
+      : input.format === 'docx'
+        ? '구조 읽기'
+        : '문자 변환';
   const steps: DocumentTaskStep[] = [
     {
       id: 'convert',
-      title: '문자 변환',
+      title: conversionTitle,
       state: !conversionKnown
         ? 'unavailable'
         : inputReady
@@ -150,7 +198,7 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
     },
     {
       id: 'ontology',
-      title: '온톨로지 구성',
+      title: '관계 추출',
       state: ontologySaved
         ? 'complete'
         : !ontologyRequested
@@ -165,26 +213,36 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
           : '관계 저장 확인 전',
     },
   ];
+  for (const step of steps) {
+    const saved =
+      step.id === 'wiki'
+        ? wikiSaved
+        : step.id === 'ontology'
+          ? ontologySaved
+          : null;
+    const recordedAt =
+      saved?.recordedAt ??
+      (step.id === activeStep ? endReport(job, step.state) : undefined);
+    if (recordedAt) step.recordedAt = recordedAt;
+  }
   const completedStepCount = steps.filter(
     (step: DocumentTaskStep): boolean => step.state === 'complete',
   ).length;
   const phase =
     activeStep === 'convert'
-      ? '문자 변환'
+      ? conversionTitle
       : activeStep === 'wiki'
         ? 'Wiki 생성'
-        : '온톨로지 구성';
+        : '관계 추출';
   const statuses: Record<DocumentTaskState, string> = {
     ready: `${phase} 대기`,
     running: `${phase} 중`,
-    failed: `${activeStep === 'ontology' ? '온톨로지' : phase} 중단`,
-    partial: contentGap
-      ? '변환 내용 확인 필요'
-      : `${activeStep === 'ontology' ? '온톨로지' : phase} 중단`,
-    review: '문자 확인 필요',
+    failed: `${phase} 중단`,
+    partial: contentGap ? '변환 내용 확인 필요' : `${phase} 중단`,
+    review: '내용 확인 필요',
     unconfirmed: '저장 결과 확인 필요',
     complete: wikiRequested && ontologyRequested ? '등록 완료' : '저장 완료',
-    stopped: `${activeStep === 'ontology' ? '온톨로지' : phase} 중단`,
+    stopped: `${phase} 중단`,
   };
   const operation =
     state === 'complete'

@@ -2,7 +2,7 @@ import { ipcMain } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
 import {
   TEMPLATES_CHANNELS,
-  templateSessionSchema,
+  templateListRequestSchema,
   templateChooseFileSchema,
   templateDropFileSchema,
   templateReadRequestSchema,
@@ -26,7 +26,7 @@ export function registerTemplateHandlers(
     [
       TEMPLATES_CHANNELS.list,
       (value: unknown): Promise<unknown> =>
-        service.list(templateSessionSchema.parse(value)),
+        service.list(templateListRequestSchema.parse(value)),
     ],
     [
       TEMPLATES_CHANNELS.read,

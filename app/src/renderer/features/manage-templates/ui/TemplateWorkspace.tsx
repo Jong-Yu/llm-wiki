@@ -16,7 +16,10 @@ import {
   templateTitleKey,
   useRouteTitle,
 } from '@renderer/shared/lib/routeTitle';
-import { useReadQueries } from '@renderer/shared/lib/readQueries';
+import {
+  notifyReadChange,
+  useReadQueries,
+} from '@renderer/shared/lib/readQueries';
 import { Button } from '@renderer/shared/ui/Button';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
@@ -76,7 +79,20 @@ export function TemplateWorkspace({
   const list = (): void => onNavigate({ templateId: null, mode: 'list' });
   const open = (templateId: string): void =>
     onNavigate({ templateId, mode: 'detail' });
-  const saved = (value: TemplateDetail): void => open(value.template.id);
+  /** 저장한 지침을 바로 표시하고 이전 읽기가 그 판본을 덮지 않도록 합니다. */
+  const saved = (value: TemplateDetail): void => {
+    if (cache.getSnapshot() !== snapshot || snapshot.failure) return;
+    const queryKey = cache.key(
+      'template',
+      session,
+      value.template.id,
+      undefined,
+    );
+    void cache.client.cancelQueries({ queryKey, exact: true });
+    cache.client.setQueryData(queryKey, value);
+    notifyReadChange();
+    open(value.template.id);
+  };
   if (snapshot.failure)
     return (
       <section className={styles.root}>
@@ -208,7 +224,7 @@ export function TemplateWorkspace({
         {canWrite && !template.archived ? (
           <TemplateEditor
             session={session}
-            initial={template}
+            initial={detail.data}
             onSaved={saved}
             onCancel={(): void => open(template.id)}
           />
@@ -333,31 +349,50 @@ function TemplateReader({
       )}
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <div className="grid content-start gap-2 rounded-xl bg-muted/50 p-6">
-          <TemplateThumb session={session} template={template} large />
+          <TemplateThumb
+            session={session}
+            template={template}
+            fields={generation.fields}
+            highlightBlanks={blanks.length > 0}
+            large
+          />
           <p className="text-center text-xs text-muted-foreground">
-            {template.filename} · 첫 장 ·{' '}
-            {(template.sizeBytes / 1024).toLocaleString('ko-KR', {
-              maximumFractionDigits: 1,
-            })}{' '}
-            KB
+            {template.filename} ·{' '}
+            {blanks.length
+              ? `빈칸 ${blanks.length}`
+              : template.thumbnail
+                ? '첫 장'
+                : generation.fields.length
+                  ? `작성 칸 ${generation.fields.length}개`
+                  : templateFileType(template.filename)}{' '}
+            ·{' '}
+            {template.sizeBytes < 1024
+              ? template.sizeBytes.toLocaleString() + ' B'
+              : (template.sizeBytes / 1024).toLocaleString('ko-KR', {
+                  maximumFractionDigits: 1,
+                }) + ' KB'}
           </p>
         </div>
         <aside className="grid content-start gap-4">
-          <article className="grid gap-1" aria-label="지침">
-            <h2 className="m-0 text-xs font-medium text-muted-foreground">
-              {template.instructions.trim() ? '지침' : '지침이 없습니다'}
-            </h2>
-            <p className="m-0 whitespace-pre-wrap rounded-md border bg-background p-3 text-sm">
-              {template.instructions.trim()
-                ? template.instructions
-                : '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
-            </p>
-          </article>
+          {blanks.length === 0 && (
+            <article className="grid gap-1" aria-label="지침">
+              <h2 className="m-0 text-xs font-medium text-muted-foreground">
+                {template.instructions.trim() ? '지침' : '지침이 없습니다'}
+              </h2>
+              <p className="m-0 whitespace-pre-wrap rounded-md border bg-background p-3 text-sm">
+                {template.instructions.trim()
+                  ? template.instructions
+                  : '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
+              </p>
+            </article>
+          )}
           {blanks.length > 0 && (
             <section className={styles.blanks} aria-label="양식 빈칸">
               <h2>
                 빈칸 {blanks.length}
-                <small>Word 양식의 [ ] 자리</small>
+                <small>
+                  {templateFileType(template.filename)} 양식에서 찾은 자리
+                </small>
               </h2>
               <ul>
                 {blanks.map((blank: TemplateBlank): JSX.Element => (
@@ -365,11 +400,12 @@ function TemplateReader({
                     key={blank.name}
                     data-explained={blank.explained ? 'true' : 'false'}
                   >
-                    <code>[{blank.name}]</code>
-                    <span>
-                      {blank.explained
-                        ? '지침에 채우는 법이 있습니다'
-                        : '채우는 법이 지침에 없습니다'}
+                    <code>{blank.placeholder}</code>
+                    <span
+                      title={blank.instruction ?? undefined}
+                      className="line-clamp-2"
+                    >
+                      {blank.instruction ?? '채우는 법이 지침에 없습니다'}
                     </span>
                   </li>
                 ))}
@@ -392,12 +428,25 @@ function TemplateReader({
                         (blank: TemplateBlank): boolean => !blank.explained,
                       );
                       return missing.length === 1
-                        ? `지침에 ‘[${missing[0]?.name}]’ 채우는 법 넣기`
+                        ? `지침에 ‘${missing[0]?.placeholder}’ 채우는 법 넣기`
                         : `지침에 빈칸 ${missing.length}개 채우는 법 넣기`;
                     })()}
                   </KitButton>
                 )}
             </section>
+          )}
+          {blanks.length > 0 && (
+            <details className="text-sm">
+              <summary className="cursor-pointer font-medium">
+                {template.instructions.trim()
+                  ? '작성 지침 전체'
+                  : '지침이 없습니다'}
+              </summary>
+              <p className="mt-2 rounded-md border bg-background p-3 whitespace-pre-wrap">
+                {template.instructions.trim() ||
+                  '편집에서 이 양식에 함께 적용할 지침을 작성할 수 있습니다.'}
+              </p>
+            </details>
           )}
           {template.exampleQuestions.length > 0 && (
             <section className="grid gap-1" aria-label="이렇게 물어보세요">

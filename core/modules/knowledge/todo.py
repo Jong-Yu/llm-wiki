@@ -64,13 +64,30 @@ def _content_checks(notifications, skipped):
             break
     return [{"key": f"content:{workflow_id}", "kind": "content_check", "status": "unreviewed",
              "workflow_id": workflow_id, "title": item.get("title") or "", "created_at": item.get("created_at"),
-             "notification_id": item.get("notification_id")}
+             "warning_count": item.get("warning_count"), "notification_id": item.get("notification_id")}
             for workflow_id, item in latest.items()]
+
+
+def _endpoint_labels(resources):
+    """이번 읽기에 포함된 같은 문서·판본의 개체 이름만 목록에 쓴다."""
+    return {resource["reference"]: {entity["id"]: entity["label"]
+            for entity in (resource["value"].get("machine_graph") or {}).get("entities", [])}
+            for resource in resources if resource["kind"] == "document"}
+
+
+def _number_items(items):
+    """현재 목록에서 오래된 순으로 부여한 표시 순번. 필터·페이지를 바꿔도 같은 기준을 쓴다."""
+    counters = {"R": 0, "T": 0}
+    for item in sorted(items, key=lambda entry: (_instant(entry["time"]), entry["key"])):
+        prefix = "T" if item["todo_kind"] == "content" else "R"
+        counters[prefix] += 1
+        item["display_number"] = f"{prefix}-{counters[prefix]:03d}"
 
 
 def _searchable(item):
     """검색 대상 글자: 문서 주소·제목과 주장·판단의 값(대소문자 무시)."""
-    parts = [item.get("document") or "", item.get("title") or ""]
+    parts = [item.get(name) or "" for name in
+             ("document", "title", "subject_label", "object_label", "display_number")]
     for name in ("claim", "judgment"):
         if name in item:
             parts.append(canonical_json_bytes(item[name]).decode("utf-8", "replace"))
@@ -95,15 +112,24 @@ def todo_query(store, actor, notifications, *, kind="all", document=None, text="
         raise ValueError("Search text is too long")
     queue, resources, skipped, scope = tenant_collect(store, actor, kind="review_queue", states=states)
     times = _resource_times(resources)
+    labels = _endpoint_labels(resources)
     items = []
     for item in queue:
         ref = item["ref"]
         value = {**item, "todo_kind": todo_kind(item), "time": times.get((ref["kind"], ref["reference"])),
                  "document": ref["reference"] if ref["kind"] == "document" else None}
+        if item["kind"] == "document_claim":
+            names = labels.get(value["document"], {})
+            claim = item["claim"]["reviewed_value"] or {}
+            for endpoint in ("subject", "object"):
+                entity = claim.get(endpoint)
+                if isinstance(entity, str) and entity in names:
+                    value[f"{endpoint}_label"] = names[entity]
         items.append(value)
     # 내용 확인은 아직 판단하지 않은 일이라 ‘검토 대기’가 들어간 조회에만 넣는다.
     for item in (_content_checks(notifications, skipped) if "unreviewed" in states else []):
         items.append({**item, "todo_kind": "content", "time": item["created_at"], "document": None})
+    _number_items(items)
     searched = [item for item in items if not needle or needle in _searchable(item)]
     chips = {}
     for item in searched:

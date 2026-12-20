@@ -61,6 +61,32 @@ export const storedRuntimeSettingsSchema = z
   })
   .strict();
 export type RuntimeSettings = z.infer<typeof runtimeSettingsSchema>;
+/** 직접 입력은 확인 창의 시작 위치입니다. 저장은 main이 점검한 이번 후보 식별자만 받습니다. */
+const candidateId = z.uuid();
+const runtimePathCandidateSchema = z.strictObject({
+  id: candidateId,
+  path: z.string().min(1).max(4096),
+  version: z.string().max(60).optional(),
+  languages: z.array(z.enum(['한국어', '영어'])).optional(),
+  recommended: z.boolean(),
+});
+export type RuntimePathCandidate = z.infer<typeof runtimePathCandidateSchema>;
+const pathOptionsSchema = z.strictObject({
+  kind: runtimePathKindSchema,
+  candidates: z.array(runtimePathCandidateSchema).max(32),
+  selected: candidateId.optional(),
+  message: z.string().optional(),
+});
+export type RuntimePathOptions = z.infer<typeof pathOptionsSchema>;
+const changedPathSchema = z.strictObject({
+  kind: runtimePathKindSchema,
+  previous: z.string().max(4096),
+  saved: z.string().max(4096),
+  previousVersion: z.string().max(60).optional(),
+  version: z.string().max(60).optional(),
+  checked: z.boolean(),
+});
+export type ChangedRuntimePath = z.infer<typeof changedPathSchema>;
 export const runtimeRequestSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.literal('read') }).strict(),
   z
@@ -82,6 +108,29 @@ export const runtimeRequestSchema = z.discriminatedUnion('operation', [
   z
     .object({ operation: z.literal('choose'), kind: runtimePathKindSchema })
     .strict(),
+  z.strictObject({
+    operation: z.literal('path-options'),
+    kind: runtimePathKindSchema,
+  }),
+  z.strictObject({
+    operation: z.literal('browse-path'),
+    kind: runtimePathKindSchema,
+    hint: z
+      .string()
+      .min(1)
+      .max(4096)
+      .regex(/^\P{Cc}+$/u)
+      .optional(),
+  }),
+  z.strictObject({
+    operation: z.literal('save-path'),
+    kind: runtimePathKindSchema,
+    candidateId,
+  }),
+  z.strictObject({
+    operation: z.literal('restore-path'),
+    kind: runtimePathKindSchema,
+  }),
   z.object({ operation: z.literal('save') }).strict(),
   z.object({ operation: z.literal('diagnose') }).strict(),
   z.object({ operation: z.literal('discover-cli') }).strict(),
@@ -149,6 +198,8 @@ const runtimeSnapshotSchema = z
     checks: z.array(runtimeCheckSchema),
     cliConnection: cliConnectionSchema.optional(),
     diagnosticReport: diagnosticReportSchema.optional(),
+    pathOptions: pathOptionsSchema.optional(),
+    changedPaths: z.array(changedPathSchema).optional(),
     platform: z.string(),
   })
   .strict();

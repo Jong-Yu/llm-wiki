@@ -19,7 +19,7 @@ export function AccountUsagePanel(): JSX.Element {
     <section
       id="account-usage"
       aria-label="AI 계정 사용량"
-      className="grid gap-3 text-xs"
+      className="grid gap-2 text-xs"
     >
       {model.error && (
         <p role="alert" className="m-0 text-destructive">
@@ -51,7 +51,7 @@ export function AccountUsagePanel(): JSX.Element {
           {usage.status === 'available' &&
             usage.windows.map((item: AccountUsageWindow): JSX.Element => (
               <div className="grid gap-1" key={item.name}>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-x-2 gap-y-0.5">
                   <span>{item.name} 한도</span>
                   <span className="ml-auto tabular-nums text-muted-foreground">
                     잔여 {Math.round(item.remainingPercent)}%
@@ -91,7 +91,7 @@ export function AccountUsagePanel(): JSX.Element {
             variant="ghost"
             size="sm"
             type="button"
-            className="ml-auto h-7"
+            className="ml-auto h-6"
             disabled={model.busy}
             onClick={model.refresh}
           >

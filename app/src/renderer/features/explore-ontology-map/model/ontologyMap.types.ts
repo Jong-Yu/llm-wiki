@@ -8,6 +8,7 @@ import type { WorkspaceScope } from '@contracts/workspace.contract';
 import type { OntologyMapSourceAnchor } from '@contracts/ontologyExploration.contract';
 
 export type OntologyScope = WorkspaceScope & {
+  displayName?: string;
   connectionId: string;
   permissions: string[];
 };

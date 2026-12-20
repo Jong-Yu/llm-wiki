@@ -18,7 +18,7 @@ export type MetadataPopoverProps = {
   control?: boolean;
   /** 이전·다음 단추 사이에 끼우는 칸처럼 테두리 없이 그립니다. */
   segment?: boolean;
-  /** 이름 앞에 덧붙이는 표시(예: 확인 필요 1 / 3). 단추의 접근 이름은 label만 씁니다. */
+  /** 확인 필요 항목 수처럼 보이는 앞말도 단추의 접근 가능한 이름에 포함합니다. */
   prefix?: ReactNode;
   children: (close: () => void) => ReactNode;
 };
@@ -93,7 +93,6 @@ export function MetadataPopover({
         disabled={disabled}
         aria-expanded={shown}
         aria-controls={shown ? id : undefined}
-        aria-label={prefix ? label : undefined}
         onClick={(): void => setOpen(!open)}
       >
         {icon && <Icon name={icon} size={16} />}

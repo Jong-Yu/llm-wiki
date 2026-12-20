@@ -15,7 +15,7 @@ from core.api.operations import body_schema, commit_guard, json_operation, reaut
 from core.api.v1.sources.download import OriginalResponse
 from core.modules.templates.store import MAX_FILE_BYTES, MAX_THUMBNAIL_BYTES, TemplateError, TemplateStore
 from .ingress import template_input
-from .schemas import Identifier, Revision, TemplateArchive, TemplateProfile, TemplateRender, TemplateStar
+from .schemas import Identifier, Revision, TemplateArchive, TemplateList, TemplateProfile, TemplateRender, TemplateStar
 
 router = APIRouter(tags=["templates"])
 
@@ -49,9 +49,9 @@ def _binary(metadata, content, *, generated=False):
 
 
 @router.get("/templates")
-def list_templates(query: Annotated[TemplateProfile, Query()], scope=Depends(authorized)):
+def list_templates(query: Annotated[TemplateList, Query()], scope=Depends(authorized)):
     """현재 작업 공간의 보관하지 않은 템플릿을 조회한다."""
-    return envelope({**TemplateStore(scope).list(), "access": access_value(scope)})
+    return envelope({**TemplateStore(scope).list(search=query.search), "access": access_value(scope)})
 
 
 @router.get("/templates/{template_id}")

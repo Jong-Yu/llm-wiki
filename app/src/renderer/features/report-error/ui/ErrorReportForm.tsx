@@ -65,11 +65,12 @@ export function ErrorReportForm({
           </p>
         ) : null}
         <div className="flex flex-wrap justify-center gap-2">
-          {from ? (
-            <Button variant="outline" onClick={(): void => onReturn(from.path)}>
-              원래 화면으로
-            </Button>
-          ) : null}
+          <Button
+            variant="outline"
+            onClick={(): void => onReturn(from?.path ?? '/documents')}
+          >
+            {from ? '원래 화면으로' : '문서 목록으로'}
+          </Button>
           <Button variant="ghost" onClick={model.reset}>
             다른 보고 쓰기
           </Button>
@@ -191,7 +192,11 @@ export function ErrorReportForm({
         )}
       </fieldset>
       <div className="flex justify-end">
-        <Button type="submit" disabled={sending} aria-busy={sending}>
+        <Button
+          type="submit"
+          disabled={sending || !model.content.trim()}
+          aria-busy={sending}
+        >
           {/* 세 이름을 한 칸에 겹쳐 두어 보내는 동안 단추 폭이 바뀌지 않습니다. */}
           <span className="inline-grid">
             {(['send', 'retry', 'sending'] as const).map(

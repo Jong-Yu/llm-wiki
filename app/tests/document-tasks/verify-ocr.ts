@@ -99,7 +99,12 @@ export async function verifyOcr({
   await until(
     `document.querySelector('${workflow} img[alt="등록한 PDF의 1페이지 원본"]')?.naturalWidth>0`,
   );
-  await click('1페이지');
+  const picker = `document.querySelector('${workflow} button[data-segment][aria-expanded]')`;
+  assert.equal(
+    await js(`${picker}.textContent.replaceAll(' ', '')`),
+    '확인필요1/30·1페이지',
+  );
+  await js(`${picker}.click()`);
   await until("document.body.innerText.includes('30개 확인 대상')");
   await click('페이지 선택 닫기');
   for (let index = 0; index < 30; index++) {

@@ -6,32 +6,37 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('../../../../..', import.meta.url));
-const result = await build({
-  configFile: false,
-  logLevel: 'silent',
-  root,
-  plugins: [react()],
-  resolve: {
-    alias: {
-      '@contracts': resolve(root, 'src/shared/contracts'),
-      '@renderer': resolve(root, 'src/renderer'),
+/** 문서 목록과 휴지통의 실제 조회 모듈을 같은 조건에서 검사한다. */
+async function loadReader(file) {
+  const result = await build({
+    configFile: false,
+    logLevel: 'silent',
+    root,
+    plugins: [react()],
+    resolve: {
+      alias: {
+        '@contracts': resolve(root, 'src/shared/contracts'),
+        '@renderer': resolve(root, 'src/renderer'),
+      },
     },
-  },
-  ssr: { noExternal: true },
-  build: {
-    write: false,
-    ssr: fileURLToPath(
-      new URL('./documentLibrary.queries.ts', import.meta.url),
-    ),
-    rolldownOptions: { output: { format: 'es' } },
-  },
-});
-const output = Array.isArray(result) ? result[0].output : result.output;
-const chunk = output.find((entry) => entry.type === 'chunk' && entry.isEntry);
-assert.ok(chunk);
-const { queryDocumentLibrary } = await import(
-  `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
+    ssr: { noExternal: true },
+    build: {
+      write: false,
+      ssr: fileURLToPath(new URL(file, import.meta.url)),
+      rolldownOptions: { output: { format: 'es' } },
+    },
+  });
+  const output = Array.isArray(result) ? result[0].output : result.output;
+  const chunk = output.find((entry) => entry.type === 'chunk' && entry.isEntry);
+  assert.ok(chunk);
+  return import(
+    `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
+  );
+}
+const { queryDocumentLibrary } = await loadReader(
+  './documentLibrary.queries.ts',
 );
+const { readDocumentTrash } = await loadReader('./documentTrash.api.ts');
 const access = {
   userId: 'reader',
   tenant: 'workspace',
@@ -247,4 +252,69 @@ await test('목록은 Wiki 판본이 바뀌면 지식 상태를 미확인으로 
   assert.equal(denied.status, 'error');
   assert.equal(denied.failure.code, 'scope_changed');
   assert.equal(denied.result, undefined);
+});
+
+await test('다른 사용자의 정책 변경은 휴지통을 보존하고 본인 권한이나 범위 변경은 차단한다', async (t) => {
+  const original = globalThis.window;
+  t.after(() => {
+    if (original === undefined) delete globalThis.window;
+    else globalThis.window = original;
+  });
+  let actual = { ...access, policyRevision: 'p2' };
+  const calls = [];
+  globalThis.window = {
+    wiki: {
+      workspace: {
+        execute: async ({ operation, connectionId, expectedScope }) => {
+          calls.push({ operation, expectedScope });
+          return {
+            ok: true,
+            data: {
+              operation,
+              connectionId,
+              access: actual,
+              data: {
+                items: [],
+                complete: true,
+                truncated: false,
+                skipped: [],
+              },
+            },
+          };
+        },
+      },
+    },
+  };
+  assert.deepEqual(await readDocumentTrash(scope), {
+    items: [],
+    incomplete: false,
+  });
+  assert.deepEqual(
+    calls
+      .map((item) => item.operation)
+      .sort((left, right) => left.localeCompare(right)),
+    ['documentTrash', 'sourceTrash'],
+  );
+  for (const call of calls) {
+    assert.equal(call.expectedScope.accessRevision, scope.accessRevision);
+    assert.equal(call.expectedScope.policyRevision, scope.policyRevision);
+  }
+  for (const changed of [
+    { accessRevision: 'a2' },
+    { userId: 'other' },
+    { tenant: 'other' },
+    { profileId: 'other' },
+    { accessRevision: undefined, policyRevision: 'p2' },
+  ]) {
+    actual = { ...access, ...changed };
+    await assert.rejects(
+      readDocumentTrash(scope),
+      (error) => error.failure.code === 'scope_changed',
+    );
+  }
+  actual = { ...access, accessRevision: undefined };
+  assert.deepEqual(await readDocumentTrash(scope), {
+    items: [],
+    incomplete: false,
+  });
 });

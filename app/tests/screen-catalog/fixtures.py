@@ -74,6 +74,21 @@ def low_confidence_memo(directory):
     return path
 
 
+def weekly_report(directory):
+    """주간 보고서의 첫 장과 편집용 빈칸을 별개로 확인한다."""
+    document = Document()
+    document.add_heading("주간 보고", 0)
+    document.add_paragraph("작성자                    작성일")
+    for title, text in [
+        ("1. 이번 주 한 일", "요약 항목 — 근거 문서 이름을 괄호로"),
+        ("2. 문제와 조치", "문제와 처리 결과"),
+        ("3. 다음 주 계획", "다음 주에 할 일"),
+    ]:
+        document.add_heading(title, 1)
+        document.add_paragraph(text)
+    document.save(directory / "주간보고.docx")
+
+
 def workbook(directory):
     book = Workbook()
     sheet = book.active
@@ -89,6 +104,7 @@ if __name__ == "__main__":
     target = Path(sys.argv[1])
     target.mkdir(parents=True, exist_ok=True)
     text_pdf(target)
+    weekly_report(target)
     image(target, "계기판-경고.png", ["계기판 경고 표시", "냉각수 온도 경고: 빨간색", "배터리 경고: 주황색"])
     scan_pdf(target)
     workbook(target)

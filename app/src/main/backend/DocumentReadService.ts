@@ -121,7 +121,9 @@ export class DocumentReadService {
     if (request.groupSources) url.searchParams.set('group_sources', 'true');
     if (request.includeStatus) url.searchParams.set('include_status', 'true');
     if (request.cursor !== null) url.searchParams.set('cursor', request.cursor);
-    const result = await readApiJson(url.href, token, controller);
+    const result = await readApiJson(url.href, token, controller, {
+      prefer: request.includeStatus ? 'include-document-size' : undefined,
+    });
     if (
       listGeneration !== this.#listGeneration ||
       !this.#access.isCurrent(context)

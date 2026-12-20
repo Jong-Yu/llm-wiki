@@ -293,15 +293,9 @@ async function verify(): Promise<void> {
   );
   // 문서 지도는 시안(OD-01)처럼 ‘− N% +’만 있고 처음부터 문서 개념이 펼쳐져 있어 맞춤을 누르지 않습니다.
   if (process.env.WIKI_A11Y === '1') {
-    const selectedDepth =
-      '[data-workspace-route][data-active=true] [aria-label="보이는 범위"] button[aria-pressed=true]';
-    for (const theme of ['dark', 'light'] as const) {
-      await selectTheme(theme);
-      await inspectContrast(
-        `flow-ontology-selected-range-${theme}`,
-        selectedDepth,
-      );
-    }
+    await selectTheme('dark');
+    await auditAccessibility(window, 'flow-ontology-map-dark');
+    await selectTheme('light');
   }
   await auditAccessibility(window, 'flow-ontology-map-light', {
     textSpacing: true,
@@ -316,6 +310,17 @@ async function verify(): Promise<void> {
   await until(
     "[...document.querySelectorAll('[role=tab]')].some((tab) => tab.textContent === '근거')",
   );
+  if (process.env.WIKI_A11Y === '1') {
+    const selectedConcept =
+      '[data-workspace-route][data-active=true] button[data-distance][aria-pressed=true]';
+    for (const theme of ['dark', 'light'] as const) {
+      await selectTheme(theme);
+      await inspectContrast(
+        `flow-ontology-selected-concept-${theme}`,
+        selectedConcept,
+      );
+    }
+  }
   await js(
     "[...document.querySelectorAll('[role=tab]')].find((tab) => tab.textContent === '근거').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }))",
   );

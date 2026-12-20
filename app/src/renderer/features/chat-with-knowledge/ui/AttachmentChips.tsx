@@ -30,7 +30,7 @@ function chipDetail(item: ChatAttachment): string {
   if (item.kind === 'text')
     return item.truncated
       ? `앞 ${item.text.length.toLocaleString()}자만`
-      : `+${Math.max(0, lineCount(item.text) - 1)}줄`;
+      : `붙여 넣은 자료 · ${lineCount(item.text)}줄 · ${item.text.length.toLocaleString()}자`;
   const size = item.text.length.toLocaleString();
   return item.truncated ? `앞 ${size}자만 읽음` : `${size}자 읽음`;
 }
@@ -63,8 +63,10 @@ export function AttachmentChips({
           const label = (
             <>
               <b className={badgeClass(item)}>{chipBadge(item)}</b>
-              <span title={item.name}>{item.name}</span>
-              <small>{chipDetail(item)}</small>
+              <span className={styles.label}>
+                <strong title={item.name}>{item.name}</strong>
+                <small>{chipDetail(item)}</small>
+              </span>
             </>
           );
           return (

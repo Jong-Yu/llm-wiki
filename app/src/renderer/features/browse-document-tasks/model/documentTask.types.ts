@@ -30,6 +30,8 @@ export type DocumentTaskStep = {
   title: string;
   state: DocumentTaskStepState;
   note: string;
+  /** 현재 결과 저장 또는 해당 단계의 실패·중단 보고 시각입니다. */
+  recordedAt?: string;
 };
 /** 수량은 변환기의 convert 기록이며 내용 정확도나 전체 등록 완료율이 아닙니다. */
 export type DocumentTaskMeasurement = {
@@ -61,6 +63,8 @@ export type DocumentTaskView = {
   detailPath: string;
   title: string;
   fileName: string;
+  /** 원본 형식을 확인한 경우에만 문서별 단계를 구분합니다. */
+  format?: string;
   sourceId: string;
   sourceVersion: string;
   updatedAt: string;

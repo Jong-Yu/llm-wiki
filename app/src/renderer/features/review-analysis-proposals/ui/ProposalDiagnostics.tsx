@@ -31,20 +31,43 @@ type ProposalDiagnosticsProps = {
   editingDisabled?: boolean;
 };
 type RuleReportProps = { title: string; report: KnowledgeValue };
+const statuses: Record<string, string> = {
+  ...labels,
+  passed: '통과',
+  failed: '실패',
+  client_reported: '제출된 보고',
+};
+const automaticRules: Record<string, string> = {
+  'R-A01': '발행 규약',
+  'R-A02': '실행 권한과 입력 범위',
+  'R-A03': '원문과 초안 판본',
+  'R-A04': '필수 입력',
+  'R-A05': '제출 형식과 저장 한도',
+  'R-A06': '개체와 관계 참조',
+  'R-A07': '원문 인용 위치',
+  'R-A08': '조건과 범위',
+  'R-A09': '속성과 출처',
+  'R-A10': '미확정 관계',
+};
+const reasons: Record<string, string> = {
+  specified_check_completed: '지정된 검사를 마쳤습니다.',
+  authorized_live_job_and_bundle_scope:
+    '현재 실행 권한과 입력 범위를 확인했습니다.',
+  current_fixed_basis_checked_draft_only:
+    '초안을 접수한 시점의 원문과 판본을 확인했습니다.',
+  fixed_required_components_available_not_model_comprehension:
+    '필요한 자료가 모두 있습니다. AI가 내용을 이해했는지는 별도로 확인해 주세요.',
+  checker_not_reached: '이 단계에서는 검사하지 않았습니다.',
+  no_applicable_graph_items: '해당 항목이 없습니다.',
+  no_per_rule_assessment_reported: '이 규칙에 대한 판단이 보고되지 않았습니다.',
+};
 /** 서버 판정만 번역하고 알 수 없는 상태는 확인이 필요함을 표시합니다. */
 function checkLabel(value: unknown): string {
-  if (typeof value !== 'string') return '개별 보고 확인';
-  return (
-    (
-      {
-        pass: '통과',
-        passed: '통과',
-        fail: '실패',
-        not_run: '미실행',
-        client_reported: '제출된 보고',
-      } as Record<string, string>
-    )[value] ?? '상태 확인 필요'
-  );
+  const status =
+    typeof value === 'string' ? value : reportObject(value)?.status;
+  return typeof status === 'string'
+    ? (statuses[status] ?? '상태 확인 필요')
+    : '개별 보고 확인';
 }
 type LinkedReportProps = {
   report: KnowledgeValue;
@@ -82,9 +105,14 @@ function RuleReport({ title, report }: RuleReportProps): JSX.Element {
             (row: z.infer<typeof rowSchema>, index: number): JSX.Element => (
               <li key={row.rule_id}>
                 <strong>
-                  검사 {index + 1} · {labels[row.status]}
+                  {automaticRules[row.rule_id] ?? `검사 ${index + 1}`} ·{' '}
+                  {labels[row.status]}
                 </strong>
-                <p>{row.reason || '검사 이유가 제공되지 않았습니다.'}</p>
+                <p>
+                  {row.reason
+                    ? (reasons[row.reason] ?? row.reason)
+                    : '검사 이유가 제공되지 않았습니다.'}
+                </p>
               </li>
             ),
           )}
@@ -104,6 +132,7 @@ function LinkedReport({
   onEditCandidate,
   editingDisabled,
 }: LinkedReportProps): JSX.Element {
+  const fragment = reportObject(report.sentence_submission);
   const automatic = reportObject(report?.validation_report) ?? report;
   const diagnostics = reportObject(report?.diagnostics);
   const original = reportObject(diagnostics?.report);
@@ -120,11 +149,17 @@ function LinkedReport({
           : '제출된 의미 보고 · 검사자 확인 필요';
   return (
     <section className={styles.diagnostics}>
+      {fragment && (
+        <p>
+          <strong>선택한 한 문장 검사</strong> · 아래 의견과 번호는 다시 추출한
+          문장에만 해당합니다.
+        </p>
+      )}
       {automatic ? (
         <>
           <p>
-            자동 검사: {checkLabel(automatic.automatic)} · 의미 검사:{' '}
-            {checkLabel(automatic.semantic)}
+            초안 제출 당시 · 전체 자동 검사 {checkLabel(automatic.automatic)} ·
+            규칙별 의미 검사 {checkLabel(automatic.semantic)}
           </p>
         </>
       ) : (
@@ -133,15 +168,16 @@ function LinkedReport({
       {original ? (
         <DiagnosticFindings
           report={original}
-          record={record}
-          onEditCandidate={onEditCandidate}
+          record={fragment ? { ...record, submission: fragment } : record}
+          sentenceOnly={!!fragment}
+          onEditCandidate={fragment ? undefined : onEditCandidate}
           editingDisabled={editingDisabled}
         />
       ) : (
         <p>원본 진단 보고가 없어 근거·후보 대상을 연결하지 않습니다.</p>
       )}
       {automatic && (
-        <RuleReport title="자동 구조·인용 검사" report={automatic} />
+        <RuleReport title="초안 제출 당시의 자동 검사" report={automatic} />
       )}
       {semantic && <RuleReport title={kindLabel} report={semantic} />}
     </section>

@@ -1,5 +1,5 @@
 import {
-  templateSessionSchema,
+  templateListRequestSchema,
   templateChooseFileSchema,
   templateDropFileSchema,
   templateReadRequestSchema,
@@ -19,7 +19,7 @@ import {
 } from '@contracts/templates.contract';
 import type {
   TemplatesBridge,
-  TemplateSession,
+  TemplateListRequest,
   TemplateChooseFileRequest,
   TemplateDropFileRequest,
   TemplateReadRequest,
@@ -47,9 +47,9 @@ function bridge(): TemplatesBridge {
 
 /** 범위와 응답 형식을 검사하며 등록 파일을 일반 첨부로 변환하지 않습니다. */
 export const templatesGateway: TemplatesBridge = {
-  list: async (request: TemplateSession): Promise<TemplateListResult> =>
+  list: async (request: TemplateListRequest): Promise<TemplateListResult> =>
     templateListResultSchema.parse(
-      await bridge().list(templateSessionSchema.parse(request)),
+      await bridge().list(templateListRequestSchema.parse(request)),
     ),
   read: async (request: TemplateReadRequest): Promise<TemplateDetailResult> =>
     templateDetailResultSchema.parse(

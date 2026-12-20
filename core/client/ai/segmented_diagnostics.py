@@ -50,8 +50,10 @@ def concerns(report):
     return result
 
 
-def merge(reports, *, initial_warnings=(), submission=None):
-    """기존 배열 접두부를 보존한 보고만 합치며 한도를 넘으면 진단을 잘라내지 않는다."""
+def merge(reports, *, initial_warnings=(), submission=None, check=None):
+    """기존 배열 접두부를 보존한 보고만 합치며 한도를 넘으면 진단을 잘라내지 않는다.
+
+    check는 묶음 보고마다 적용할 완료 검사다. 기본은 누락까지 막는 누적 구간 기준이다."""
     result = {"schema_version": 1, "reviewer_kind": "ai_self_check", "warnings": [],
               "omissions": [], "unread_ranges": [], "reviewed_ranges": [], "findings": []}
     result["warnings"] = list(dict.fromkeys(initial_warnings))
@@ -59,7 +61,7 @@ def merge(reports, *, initial_warnings=(), submission=None):
     has_v2 = False
     ranges = []
     for report in reports:
-        require_complete(report, submission=submission)
+        (check or require_complete)(report, submission=submission)
         if report["reviewer_kind"] != "ai_self_check" or not report["reviewed_ranges"]:
             raise AnalysisClientError("segmented_review_incomplete")
         finding_map = {}

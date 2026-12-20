@@ -18,6 +18,7 @@ export const chatQuestionSchema = z.object({
 export const chatTurnSchema = z.object({
   id,
   role: z.enum(['user', 'assistant']),
+  recorded_at: z.string().optional(),
   content: z.string(),
   status: z.enum(['complete', 'failed']).optional(),
   citations: z.array(knowledgeValueSchema).optional(),
@@ -86,6 +87,8 @@ const chatThreadBase = z.object({
   startUnconfirmed: z.boolean().default(false),
   noEvidenceQuestion: z.string().nullable(),
   searchNotice: z.string(),
+  /** 선택 문서만 검색하는 설정은 이 대화에만 보관합니다. 예전 대화는 전체 검색을 유지합니다. */
+  retrievalScope: z.enum(['workspace', 'selected']).default('workspace'),
   documents: z.array(z.string().refine(isDocumentPath)).max(8).default([]),
 });
 type ChatThreadInput = z.output<typeof chatThreadBase>;
@@ -148,6 +151,7 @@ export function emptyChat(): ChatThread {
     startUnconfirmed: false,
     noEvidenceQuestion: null,
     searchNotice: '',
+    retrievalScope: 'workspace',
     documents: [],
   };
 }

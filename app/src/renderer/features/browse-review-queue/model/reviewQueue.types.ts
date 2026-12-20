@@ -4,13 +4,16 @@ export type ReviewQueueKind =
   | 'pending_document_event'
   | 'document_graph'
   | 'correspondence_judgment'
-  /** 등록 알림에서 온 내용 확인입니다. 서버 검토함이 아니라 화면에서 합칩니다. */
+  /** 할 일 조회에 포함된 본인의 내용 확인 알림입니다. */
   | 'content_check';
 /** 할 일 화면의 종류 거르기입니다(시안 TodoInbox). */
 export type TodoKind = 'relation' | 'content' | 'extract';
 
 export type ReviewQueueItem = {
   key: string;
+  /** 현재 조회에서 필터를 적용하기 전의 순번입니다. 저장 키로 쓰지 않습니다. */
+  displayNumber?: string;
+  sourceTitle?: string;
   kind: ReviewQueueKind;
   status: ReviewQueueState;
   statusLabel: string;

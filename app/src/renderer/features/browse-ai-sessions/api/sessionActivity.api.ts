@@ -2,6 +2,7 @@ import type {
   AiActivity,
   AiSessionsSnapshot,
 } from '@contracts/aiSessions.contract';
+import { finishedScopeKey } from '../model/finishedActivities';
 import { aiSessionsGateway } from '@renderer/platform/aiSessions';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { questionRunsGateway } from '@renderer/platform/questionRuns';
@@ -18,11 +19,13 @@ import {
   unwrapSessionResult,
 } from './aiSessions.api';
 
+export type SessionActivitySnapshot = AiSessionsSnapshot & { scopeKey: string };
+
 /** 전역 상태에도 현재 연결 범위를 고정하고 늦은 다른 계정 응답은 버립니다. */
 export async function readSessionActivity(
   connectionId: string | undefined,
   refreshUsage: boolean,
-): Promise<AiSessionsSnapshot> {
+): Promise<SessionActivitySnapshot> {
   const scope = await readSessionScope();
   if (connectionId !== undefined && connectionId !== scope.connectionId)
     throw new SessionScopeError('현재 연결의 세션 상태를 다시 확인해 주세요.');
@@ -68,7 +71,14 @@ export async function readSessionActivity(
     }),
   );
   await assertSessionScope(scope);
-  return { ...data, activities };
+  return {
+    ...data,
+    activities,
+    scopeKey: finishedScopeKey(
+      scope.expectedScope.userId,
+      scope.expectedScope.tenant,
+    ),
+  };
 }
 
 /** 목록의 선택한 실행만 현재 판본으로 중단하고 다른 세션은 그대로 유지합니다. */

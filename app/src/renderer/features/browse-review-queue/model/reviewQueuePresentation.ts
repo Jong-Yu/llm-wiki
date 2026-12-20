@@ -1,5 +1,5 @@
 import { documentDisplayName } from '@renderer/domains/documents';
-import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
+import { claimTitle } from '@renderer/domains/ontology';
 import type { KnowledgeJson } from '@contracts/knowledge.contract';
 import { reviewQueueItemSchema } from './reviewQueue.schema';
 import type {
@@ -15,15 +15,6 @@ import type {
   ReviewQueueState,
   TodoKind,
 } from './reviewQueue.types';
-
-/** 응답에 명시된 이름만 사용하고 개체 참조 문자열을 이름으로 추정하지 않습니다. */
-function explicitLabel(value: KnowledgeJson | undefined): string {
-  if (typeof value === 'string')
-    return /[\s\u0080-\uffff]/.test(value) ? value : '';
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
-  const label = value.label ?? value.name;
-  return typeof label === 'string' ? label : '';
-}
 
 /** 추출 상태를 사용자가 다음 행동을 판단할 수 있는 안내로 바꿉니다. */
 /** 목록 한 줄에 보이는 짧은 추출 상태입니다. */
@@ -133,36 +124,15 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
       actionLabel: '과거 검토 기록',
     };
   const value = item.claim.reviewed_value;
-  const collectionLabel =
-    item.claim.collection === 'relation_candidates'
-      ? '연결 후보'
-      : item.claim.collection === 'attributes'
-        ? '속성'
-        : '원문 주장';
-  const predicate = value.predicate ?? value.property;
-  const subject =
-    typeof value.subject_label === 'string'
-      ? value.subject_label
-      : explicitLabel(value.subject);
-  const object =
-    typeof value.object_label === 'string'
-      ? value.object_label
-      : explicitLabel(value.object);
-  const namedTitle = [
-    subject || collectionLabel,
-    typeof predicate === 'string' ? relationPredicateLabel(predicate) : '',
-    object,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const { title, named } = claimTitle(item.claim, item);
   const evidenceValue = value.evidence ?? item.claim.value.evidence;
   const evidence = displayEvidence(evidenceValue);
   return {
     ...base,
     document,
     claimId: item.claim.claim_id,
-    title: namedTitle,
-    excerpt: !subject && !object ? evidence?.quote : undefined,
+    title,
+    excerpt: !named ? evidence?.quote : undefined,
     evidence,
     detail: [
       ...(item.status === 'defer'
@@ -225,7 +195,11 @@ export function presentTodo(
         kind: 'content_check',
         status: 'unreviewed',
         statusLabel: '확인 필요',
-        title: item.title,
+        displayNumber: item.display_number,
+        title: item.warning_count
+          ? `확인이 필요한 구간 ${item.warning_count}개`
+          : '변환 내용 확인',
+        sourceTitle: item.title || '등록 중인 원본',
         detail:
           '변환한 내용이 원본과 맞는지 확인해야 등록을 이어 갈 수 있습니다.',
         reference: item.workflow_id,
@@ -237,6 +211,7 @@ export function presentTodo(
     // 할 일 전용 칸을 떼어 내고(zod가 모르는 칸은 버림) 기존 검토함 항목과 같은 모양으로 보입니다.
     return {
       ...presentItem(reviewQueueItemSchema.parse(item)),
+      displayNumber: item.display_number,
       ...(item.time ? { time: item.time } : {}),
     };
   });

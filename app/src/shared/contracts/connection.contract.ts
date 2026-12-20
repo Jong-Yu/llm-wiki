@@ -2,6 +2,7 @@ export const CONNECTION_CHANNELS = {
   connect: 'connection:connect',
   authenticate: 'connection:authenticate',
   getState: 'connection:get-state',
+  accountHint: 'connection:account-hint',
   refreshAccess: 'connection:refresh-access',
   selectWorkspace: 'connection:select-workspace',
   disconnect: 'connection:disconnect',
@@ -14,7 +15,7 @@ export const CONNECTION_CHANNELS = {
 /** 작업 공간 고르기에 보일 공간별 위키 문서 수(D-186). 세지 못한 공간은 빠집니다. */
 export type WorkspaceCounts = Record<string, number>;
 
-/** 이 PC가 기억하는 최근 계정 수입니다. 이름·주소만 남기고 토큰은 넣지 않습니다. */
+/** 이 PC가 기억하는 최근 계정 수입니다. 이름·주소·로그인 시각만 남기고 토큰은 넣지 않습니다. */
 export const RECENT_ACCOUNT_LIMIT = 5;
 
 export type AccountRequest = {
@@ -22,7 +23,11 @@ export type AccountRequest = {
   name: string;
   mode: 'signup' | 'login';
 };
-export type RememberedAccount = { name: string; serverUrl: string };
+export type RememberedAccount = {
+  name: string;
+  serverUrl: string;
+  lastLoginAt?: string;
+};
 export type AccessRevision = {
   policyRevision: string;
   accessRevision?: string;
@@ -118,10 +123,12 @@ export type ConnectionResult =
         traceId?: string;
       };
     };
+export type AccountHint = RememberedAccount | null;
 export type ConnectionBridge = {
   authenticate: (request: AccountRequest) => Promise<ConnectionResult>;
   connect: (request: ConnectRequest) => Promise<ConnectionResult>;
   getState: () => Promise<ConnectionResult>;
+  accountHint?: () => Promise<AccountHint>;
   refreshAccess: () => Promise<ConnectionResult>;
   selectWorkspace: (
     request: SelectWorkspaceRequest,
@@ -380,7 +387,15 @@ export function parseConnectionResult(value: unknown): ConnectionResult {
             : []
           )
             .slice(0, RECENT_ACCOUNT_LIMIT)
-            .map(parseRememberedAccount),
+            .map((value: unknown): RememberedAccount => {
+              const { lastLoginAt, ...identity } = record(value);
+              const account = parseRememberedAccount(identity);
+              return typeof lastLoginAt === 'string' &&
+                lastLoginAt.length <= 35 &&
+                Number.isFinite(Date.parse(lastLoginAt))
+                ? { ...account, lastLoginAt }
+                : account;
+            }),
         }),
     ...(data.warning === undefined ? {} : { warning: string(data.warning) }),
     ...(data.serverUnreachable === true

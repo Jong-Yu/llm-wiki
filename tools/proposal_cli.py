@@ -20,6 +20,7 @@ async def execute(args, token):
             work_dir=args.work_dir, proposal_id=args.proposal_id, execution_id=args.execution_id,
             request_id=args.request_id, expected_proposal_revision=args.expected_proposal_revision,
             reason=args.reason, adapter=adapter, semantic_check=args.semantic_check, resume_dir=args.resume_dir,
+            sentence_sha256=args.sentence_sha256,
             cancel=args.cancel, receipt_request_id=args.receipt_request_id, on_event=emit, cancel_event=event)
 
 
@@ -30,6 +31,7 @@ def main(argv=None):
     for name in ("profile", "execution-id", "request-id", "expected-proposal-revision"):
         parser.add_argument("--" + name)
     parser.add_argument("--reason", default="Explicit personal AI re-extraction")
+    parser.add_argument("--sentence-sha256", help="Require this exact single-sentence execution. Never use the full document.")
     for name in ("token-file", "work-dir"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--resume-dir", type=Path, help="Exact prior work_dir. Reconcile reads only unless --run-ai is explicit.")

@@ -239,20 +239,24 @@ export function useWorkspaceTools(
         request.operation === 'read'
           ? await useAiConnection.readSnapshot()
           : await requestToolsRuntime(request);
-      if (request.operation !== 'read') useAiConnection.update(result);
+      if (request.operation !== 'read' && !result.pathOptions)
+        useAiConnection.update(result);
       if (current()) setRuntime(result);
     } catch (failure: unknown) {
       if (current())
         setRuntimeError({
           title:
-            request.operation === 'save'
-              ? '설정을 저장하지 못했습니다'
-              : request.operation === 'connect-cli' ||
-                  request.operation === 'check-cli-login'
-                ? 'AI 연결을 완료하지 못했습니다'
-                : request.operation === 'diagnose'
-                  ? 'CLI 준비 상태를 확인하지 못했습니다'
-                  : '실행 환경 요청을 완료하지 못했습니다',
+            request.operation === 'restore-path'
+              ? '이전 위치로 되돌리지 못했습니다'
+              : request.operation === 'save-path' ||
+                  request.operation === 'save'
+                ? '설정을 저장하지 못했습니다'
+                : request.operation === 'connect-cli' ||
+                    request.operation === 'check-cli-login'
+                  ? 'AI 연결을 완료하지 못했습니다'
+                  : request.operation === 'diagnose'
+                    ? 'CLI 준비 상태를 확인하지 못했습니다'
+                    : '실행 환경 요청을 완료하지 못했습니다',
           detail:
             failure instanceof Error
               ? failure.message

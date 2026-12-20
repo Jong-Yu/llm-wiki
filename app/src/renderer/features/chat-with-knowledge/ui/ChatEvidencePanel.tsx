@@ -1,4 +1,5 @@
 import type { JSX, Ref } from 'react';
+import { documentEvidenceLink } from '@renderer/shared/lib/documentEvidence';
 import { documentDisplayName } from '@renderer/domains/documents';
 import {
   citationText,
@@ -19,6 +20,8 @@ import { Button as KitButton } from '@renderer/shared/ui/kit';
 
 type ChatEvidencePanelProps = {
   panelRef: Ref<HTMLElement>;
+  returnTo: string;
+  citationNumber?: number;
   visible: boolean;
   narrow: boolean;
   title: string;
@@ -94,6 +97,8 @@ function ExcerptNotice({ use }: { use: CitationUse }): JSX.Element | null {
 /** 주소에서 선택한 답변의 근거만 읽고 원문으로 이동합니다. */
 export function ChatEvidencePanel({
   panelRef,
+  returnTo,
+  citationNumber,
   visible,
   narrow,
   title,
@@ -224,7 +229,13 @@ export function ChatEvidencePanel({
               {citationText(citation, 'document') && (
                 <KitButton asChild variant="outline" size="sm">
                   <Link
-                    to={`/document?path=${encodeURIComponent(citationText(citation, 'document'))}`}
+                    {...documentEvidenceLink(
+                      citationText(citation, 'document'),
+                      citationText(citation, 'source_revision'),
+                      citation,
+                      returnTo,
+                      citationNumber,
+                    )}
                   >
                     현재 문서 열기 <Icon name="external-link" />
                   </Link>

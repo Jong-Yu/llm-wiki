@@ -19,6 +19,7 @@ export type SourceAnalysis = {
   jobId: string;
   label?: string;
   progressPath?: string;
+  pageCount?: number;
 };
 export type SourceAnalysisIndex = {
   /** `sourceId:sourceVersion` 키별 대표 작업입니다. */
@@ -66,13 +67,13 @@ function jobLabel(job: AnalysisJob): string {
   const stage = job.active_input_ref?.stage;
   const name =
     stage === 'extract_ontology'
-      ? '온톨로지'
+      ? '관계 추출'
       : stage === 'read_source'
         ? '내용'
         : 'Wiki';
   if (kind === 'running')
-    return name === '온톨로지'
-      ? '온톨로지 구성 중'
+    return name === '관계 추출'
+      ? '관계 추출 중'
       : name === '내용'
         ? '내용 확인 중'
         : 'Wiki 생성 중';
@@ -190,6 +191,11 @@ export async function readSourceAnalysisIndex(
                               : 'Wiki 생성 대기',
               jobId: task.registration.jobId ?? '',
               progressPath: documentTaskPath(task.taskId),
+              pageCount:
+                task.item.format === 'pdf' &&
+                conversion?.progress?.stage === 'convert'
+                  ? (conversion.progress.total ?? undefined)
+                  : undefined,
             },
           });
         }

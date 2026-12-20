@@ -41,6 +41,10 @@ const scope = {
   expectedScope: workspaceScopeSchema,
 };
 export const templateSessionSchema = z.strictObject(scope);
+export const templateListRequestSchema = templateSessionSchema.extend({
+  search: z.string().trim().max(200).optional(),
+});
+export type TemplateListRequest = z.infer<typeof templateListRequestSchema>;
 export const templateChooseFileSchema = z.strictObject({
   ...scope,
   previousFileId: id.optional(),
@@ -275,7 +279,7 @@ export type TemplateDownloadResult = z.infer<
   typeof templateDownloadResultSchema
 >;
 export type TemplatesBridge = {
-  list: (request: TemplateSession) => Promise<TemplateListResult>;
+  list: (request: TemplateListRequest) => Promise<TemplateListResult>;
   read: (request: TemplateReadRequest) => Promise<TemplateDetailResult>;
   chooseFile: (
     request: TemplateChooseFileRequest,

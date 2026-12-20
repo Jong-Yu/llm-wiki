@@ -10,6 +10,7 @@ import unittest
 import tracemalloc
 from unittest.mock import patch
 
+from core.modules.ontology.constants import MAX_ENTITIES
 from core.client.ai import segmented_input as inputs, segmented_workflow as flow, segmented_diagnostics
 from core.client.ai.timings import StageTimings
 from core.client.inputs import input_budget, MAX_INPUT_BYTES, MAX_REFERENCE_INPUT_BYTES
@@ -442,7 +443,7 @@ class SegmentedWorkflowTests(unittest.IsolatedAsyncioTestCase):
             async def run(inner, **kwargs):
                 result = await super(TooManyAdapter, inner).run(**kwargs)
                 result["value"]["submission"]["entities"] = [{"id": f"p{index}", "type": "physical_object",
-                    "label": "Pump", "evidence": "Pump."} for index in range(101)]
+                    "label": "Pump", "evidence": "Pump."} for index in range(MAX_ENTITIES + 1)]
                 return result
         adapter = TooManyAdapter()
         with self.assertRaises(AnalysisClientError) as stopped:

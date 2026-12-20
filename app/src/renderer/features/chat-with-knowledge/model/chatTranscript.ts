@@ -16,6 +16,8 @@ export type ChatMessage =
       turn: ChatTurn;
       question: QuestionContent | null;
       questionTurnId: string | null;
+      elapsedMs?: number;
+      siblings?: string[];
       citations: KnowledgeValue[];
     };
 
@@ -107,12 +109,67 @@ export function buildChatTranscript(
     }
     // 명시된 reply_to가 없어진 경우 다른 질문으로 추정 연결하지 않습니다.
     const question = turn.reply_to ? questions.get(turn.reply_to) : previous;
+    const elapsed =
+      Date.parse(turn.recorded_at ?? '') -
+      Date.parse(question?.recorded_at ?? '');
     return {
       kind: 'answer',
+      ...(elapsed >= 0 ? { elapsedMs: elapsed } : {}),
       turn,
       question: question ? questionContent(originalQuestion(question)) : null,
       questionTurnId: question?.id ?? null,
       citations: citations.get(turn.id) ?? turn.citations ?? [],
     };
   });
+}
+
+/** 같은 질문에 연속해서 저장한 답변만 넘깁니다. 추가 질문, 새 질문, 연결이 끊긴 답변은 각각 남깁니다. */
+export function visibleChatMessages(
+  transcript: readonly ChatMessage[],
+  picked: Readonly<Record<string, string>>,
+  linkedAnswer?: string,
+): ChatMessage[] {
+  const result: ChatMessage[] = [];
+  for (let index = 0; index < transcript.length; index += 1) {
+    const message = transcript[index];
+    if (
+      message.kind !== 'answer' ||
+      message.turn.clarification ||
+      !message.questionTurnId ||
+      !message.turn.reply_to
+    ) {
+      result.push(message);
+      continue;
+    }
+    const variants = [message];
+    while (index + 1 < transcript.length) {
+      const next = transcript[index + 1];
+      if (
+        next.kind !== 'answer' ||
+        next.turn.clarification ||
+        next.turn.reply_to !== message.questionTurnId
+      )
+        break;
+      variants.push(next);
+      index += 1;
+    }
+    if (variants.length === 1) {
+      result.push(message);
+      continue;
+    }
+    const active =
+      variants.find(
+        (item: ChatMessage): boolean => item.turn.id === linkedAnswer,
+      ) ??
+      variants.find(
+        (item: ChatMessage): boolean =>
+          item.turn.id === picked[message.turn.id],
+      ) ??
+      variants[variants.length - 1];
+    result.push({
+      ...active,
+      siblings: variants.map((item: ChatMessage): string => item.turn.id),
+    });
+  }
+  return result;
 }

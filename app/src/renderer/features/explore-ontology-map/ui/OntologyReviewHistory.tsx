@@ -1,3 +1,4 @@
+import { workspaceScopeForOntology } from '../api/ontologyMap.api';
 import { useState } from 'react';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
@@ -142,11 +143,8 @@ export function OntologyReviewHistory({
       reason: values.reason,
     };
     if (addition) {
-      const {
-        permissions: _permissions,
-        connectionId,
-        ...expectedScope
-      } = basis.scope;
+      const { connectionId } = basis.scope;
+      const expectedScope = workspaceScopeForOntology(basis.scope);
       await onSubmit({
         connectionId,
         expectedScope,

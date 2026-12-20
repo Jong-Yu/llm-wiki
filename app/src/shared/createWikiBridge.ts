@@ -115,7 +115,7 @@ import {
 } from '@contracts/update.contract';
 import {
   TEMPLATES_CHANNELS,
-  templateSessionSchema,
+  templateListRequestSchema,
   templateChooseFileSchema,
   templateDropFileSchema,
   templateReadRequestSchema,
@@ -134,7 +134,7 @@ import {
   templateThumbnailResultSchema,
 } from '@contracts/templates.contract';
 import type {
-  TemplateSession,
+  TemplateListRequest,
   TemplateChooseFileRequest,
   TemplateDropFileRequest,
   TemplateReadRequest,
@@ -350,12 +350,14 @@ import type {
   AccountRequest,
   ConnectionResult,
   RememberedAccount,
+  AccountHint,
   WorkspaceCounts,
   SelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 import {
   CONNECTION_CHANNELS,
   parseConnectionResult,
+  parseRememberedAccount,
 } from '@contracts/connection.contract';
 import {
   DOCUMENT_CHANNELS,
@@ -395,11 +397,11 @@ export function createWikiBridge(
         ),
     },
     templates: {
-      list: async (request: TemplateSession): Promise<TemplateListResult> =>
+      list: async (request: TemplateListRequest): Promise<TemplateListResult> =>
         templateListResultSchema.parse(
           await invoke(
             TEMPLATES_CHANNELS.list,
-            templateSessionSchema.parse(request),
+            templateListRequestSchema.parse(request),
           ),
         ),
       read: async (
@@ -1053,6 +1055,11 @@ export function createWikiBridge(
         parseConnectionResult(
           await invoke(CONNECTION_CHANNELS.forgetRecent, account),
         ),
+      /** 확인 중 표시에는 토큰 없는 계정 이름과 주소만 허용합니다. */
+      accountHint: async (): Promise<AccountHint> => {
+        const value: unknown = await invoke(CONNECTION_CHANNELS.accountHint);
+        return value === null ? null : parseRememberedAccount(value);
+      },
       /** 공간별 문서 수만 받습니다. 형식이 맞지 않는 값은 버립니다. */
       workspaceCounts: async (): Promise<WorkspaceCounts> => {
         const value: unknown = await invoke(

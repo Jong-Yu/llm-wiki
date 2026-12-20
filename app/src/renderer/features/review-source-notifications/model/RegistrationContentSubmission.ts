@@ -117,6 +117,9 @@ function submissionMetadata(detail: NotificationDetail): NotificationDetail {
   });
 }
 
+/** 서버가 판본 충돌을 명시적으로 거절한 경우만 별도 표시합니다. 응답 유실은 포함하지 않습니다. */
+export class RegistrationRevisionConflict extends Error {}
+
 /** 한 번 선택한 내용과 요청을 고정하고 저장 확인을 받은 단계 다음부터만 이어갑니다. */
 export class RegistrationContentSubmission {
   readonly #options: SubmissionOptions;
@@ -341,6 +344,8 @@ export class RegistrationContentSubmission {
     this.#checkCurrent();
     if (!result.ok) {
       if (notificationAccessLost(result.error)) this.#options.onAccessLost();
+      if (result.error.code === 'conflict')
+        throw new RegistrationRevisionConflict(result.error.message);
       throw new Error(result.error.message);
     }
     return result.data;

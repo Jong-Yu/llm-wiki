@@ -1,5 +1,6 @@
 import { app, ipcMain } from 'electron';
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron';
+import { version as applicationVersion } from '../../../package.json';
 import { IPC_CHANNELS } from '@contracts/app.contract';
 import type {
   GetAppInfoResult,
@@ -34,7 +35,8 @@ export function registerAppHandlers(
         ok: true,
         data: {
           name: 'LLM Wiki',
-          version: app.getVersion(),
+          // 빌드 파일을 직접 실행하면 getVersion()은 Electron 버전입니다.
+          version: app.isPackaged ? app.getVersion() : applicationVersion,
           electronVersion: process.versions.electron,
           platform: process.platform,
         },

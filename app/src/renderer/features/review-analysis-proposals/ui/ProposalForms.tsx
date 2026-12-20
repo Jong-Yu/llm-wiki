@@ -9,6 +9,7 @@ import type {
   KnowledgeJson,
 } from '@contracts/knowledge.contract';
 import { Button } from '@renderer/shared/ui/Button';
+import { Button as KitButton } from '@renderer/shared/ui/kit';
 import {
   parseObject,
   decisionFieldsSchema,
@@ -23,6 +24,11 @@ import styles from './ReviewAnalysisProposals.module.scss';
 import { ProposalClaimSummary } from './ProposalClaimSummary';
 import { ProposalClaimDetails } from './ProposalGraphDetails';
 import type { ProposalFormDrafts } from '../model/ProposalFormDrafts';
+import { evidenceLine, evidenceText } from '../model/proposalSentences';
+import type {
+  ProposalSentence,
+  SentenceSelection,
+} from '../model/proposalSentences';
 
 type DecisionFormProps = {
   drafts: ProposalFormDrafts;
@@ -33,6 +39,8 @@ type DecisionFormProps = {
   disabled: boolean;
   /** 이 관계 말고 아직 판단하지 않은 사라진 관계 수입니다. */
   restCount: number;
+  sentences?: SentenceSelection;
+  sentenceBlocked?: string | null;
   onDecide: (values: DecisionFields) => void;
 };
 type CompleteFormProps = {
@@ -69,7 +77,7 @@ function FormErrors({ errors, id }: FormErrorsProps): JSX.Element | null {
   );
 }
 
-/** 미발견 관찰을 이번 비교의 제외·근거 있는 복구 초안·재추출 요청으로 기록합니다. */
+/** 문장 실행과 여러 항목의 요청 기록을 구분하고 고정된 원문의 실제 위치만 선택합니다. */
 export function MissingClaimDecisionForm({
   drafts,
   canRestore,
@@ -78,6 +86,8 @@ export function MissingClaimDecisionForm({
   graph,
   disabled,
   restCount,
+  sentences,
+  sentenceBlocked,
   onDecide,
 }: DecisionFormProps): JSX.Element {
   const errorId = useId();
@@ -91,7 +101,11 @@ export function MissingClaimDecisionForm({
   } = useForm<DecisionFields>({
     resolver: zodResolver(decisionFieldsSchema),
     defaultValues: drafts.decision.get(draftKey) ?? {
-      action: 'reextract',
+      action: sentences ? 'sentence' : 'reextract',
+      sentenceStart:
+        sentences?.match === 'unique'
+          ? String(sentences.options[0]?.start)
+          : '',
       reason: '',
       evidence: '',
       replacement: JSON.stringify(claim.value),
@@ -99,6 +113,11 @@ export function MissingClaimDecisionForm({
     },
   });
   const action = useWatch({ control, name: 'action' });
+  const sentenceStart = useWatch({ control, name: 'sentenceStart' });
+  const chosen = sentences?.options.find(
+    (item: ProposalSentence): boolean => String(item.start) === sentenceStart,
+  );
+  const onlySentence = action === 'sentence';
   const evidence = useWatch({ control, name: 'evidence' });
   const replacementText = useWatch({ control, name: 'replacement' });
   const replacement = parseObject(replacementText) ?? claim.value;
@@ -155,40 +174,108 @@ export function MissingClaimDecisionForm({
       }}
       onSubmit={handleSubmit(onDecide)}
     >
-      <h3>미발견 관계 처리</h3>
-
+      <fieldset className={styles.choices} disabled={disabled}>
+        <legend className="sr-only">이번 비교의 판단</legend>
+        <label>
+          <input
+            type="radio"
+            value="keep"
+            disabled={!canRestore || disabled}
+            {...register('action')}
+          />
+          복구
+        </label>
+        <label>
+          <input
+            type="radio"
+            value={sentences ? 'sentence' : 'reextract'}
+            {...register('action')}
+          />
+          {sentences ? '이 문장만 다시 추출' : '재추출 요청 기록'}
+        </label>
+        <label>
+          <input type="radio" value="exclude" {...register('action')} />
+          제외
+        </label>
+      </fieldset>
+      {onlySentence && sentences && (
+        <>
+          {sentences.match === 'unique' ? (
+            <input type="hidden" {...register('sentenceStart')} />
+          ) : (
+            sentences.options.length > 0 && (
+              <label>
+                {sentences.match === 'multiple'
+                  ? '인용에 해당하는 문장이 여러 개입니다. 한 문장을 선택해 주세요.'
+                  : '이전 인용을 찾지 못했습니다. 현재 본문에서 한 문장을 선택해 주세요.'}
+                <select
+                  {...register('sentenceStart')}
+                  disabled={disabled || !!sentenceBlocked}
+                  aria-invalid={!!errors.sentenceStart}
+                  aria-describedby={
+                    errors.sentenceStart ? `${errorId}-sentence` : undefined
+                  }
+                >
+                  <option value="">현재 문장 선택</option>
+                  {sentences.options.map(
+                    (item: ProposalSentence, index: number): JSX.Element => (
+                      <option key={item.start} value={String(item.start)}>
+                        {index + 1}. {item.line}행 · {item.text}
+                      </option>
+                    ),
+                  )}
+                </select>
+                <FormErrors
+                  id={`${errorId}-sentence`}
+                  errors={errors.sentenceStart}
+                />
+              </label>
+            )
+          )}
+          {chosen &&
+            (sentences.match !== 'unique' ||
+              chosen.text !== evidenceText(claim) ||
+              chosen.line !== evidenceLine(claim)) && (
+              <blockquote className={styles.claimQuote}>
+                현재 {chosen.line}행 · {chosen.text}
+              </blockquote>
+            )}
+        </>
+      )}
       <label>
-        이번 비교의 판단
-        <select {...register('action')} disabled={disabled}>
-          <option value="reextract">전체 재추출 요청 기록</option>
-          <option value="keep" disabled={!canRestore}>
-            현재 근거로 복구 초안
-          </option>
-          <option value="exclude">이번 비교에서 제외</option>
-        </select>
-      </label>
-      <label>
-        판단 이유
+        <span className="sr-only">판단 이유</span>
         <textarea
+          placeholder={onlySentence ? '판단 이유 (선택)' : '판단 이유 (필수)'}
           {...register('reason')}
-          rows={3}
+          rows={1}
           disabled={disabled}
           aria-invalid={!!errors.reason}
           aria-describedby={errors.reason ? `${errorId}-reason` : undefined}
         />
         <FormErrors id={`${errorId}-reason`} errors={errors.reason} />
       </label>
-      <label>
-        현재 전체 원문의 정확한 인용
-        <textarea
-          {...register('evidence')}
-          rows={3}
-          disabled={disabled}
-          aria-invalid={!!errors.evidence}
-          aria-describedby={errors.evidence ? `${errorId}-evidence` : undefined}
-        />
-        <FormErrors id={`${errorId}-evidence`} errors={errors.evidence} />
-      </label>
+      {!onlySentence && (
+        <details
+          className={styles.evidence}
+          open={action === 'keep' || !!errors.evidence || !!evidence}
+        >
+          <summary>원문 인용 {action === 'keep' ? '(필수)' : '(선택)'}</summary>
+          <label>
+            현재 전체 원문의 정확한 인용{' '}
+            {action === 'keep' ? '(필수)' : '(선택)'}
+            <textarea
+              {...register('evidence')}
+              rows={3}
+              disabled={disabled}
+              aria-invalid={!!errors.evidence}
+              aria-describedby={
+                errors.evidence ? `${errorId}-evidence` : undefined
+              }
+            />
+            <FormErrors id={`${errorId}-evidence`} errors={errors.evidence} />
+          </label>
+        </details>
+      )}
       {action === 'exclude' && (
         <label className={styles.check}>
           <input
@@ -277,15 +364,14 @@ export function MissingClaimDecisionForm({
         </section>
       )}
       {action === 'reextract' && (
-        <p>
-          재추출이 필요하다는 판단을 기록합니다. AI 재추출은 위의 실행 버튼에서
-          시작할 수 있습니다.
+        <p className="text-xs text-muted-foreground">
+          이번에는 재추출 요청만 기록합니다. AI를 실행하지 않습니다.
         </p>
       )}
       {action === 'keep' && (
         <p>복구 초안을 전체 적용한 뒤 새 버전의 실제 검토가 필요합니다.</p>
       )}
-      {action !== 'keep' && restCount > 0 && (
+      {!onlySentence && action !== 'keep' && restCount > 0 && (
         <label className={styles.check}>
           <input
             type="checkbox"
@@ -298,9 +384,40 @@ export function MissingClaimDecisionForm({
           </span>
         </label>
       )}
-      <Button type="submit" disabled={disabled}>
-        미발견 판단 기록
-      </Button>
+      <div className={styles.decisionActions}>
+        <KitButton
+          type="submit"
+          size="sm"
+          variant="outline"
+          className="self-start"
+          disabled={
+            disabled || (onlySentence && (!!sentenceBlocked || !chosen))
+          }
+        >
+          {onlySentence ? '다시 추출' : '미발견 판단 기록'}
+        </KitButton>
+        {onlySentence && (
+          <span className="text-xs text-muted-foreground" role="status">
+            {sentenceBlocked ||
+              '개인 AI가 이 문장만 읽습니다. 결과는 검토 후 반영할 수 있습니다.'}
+          </span>
+        )}
+      </div>
+      {sentences && restCount > 0 && onlySentence && (
+        <KitButton
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="self-start"
+          disabled={disabled}
+          onClick={(): void => {
+            setValue('action', 'reextract');
+            setValue('applyToRest', false);
+          }}
+        >
+          여러 관계에 재추출 요청만 남기기
+        </KitButton>
+      )}
     </form>
   );
 }

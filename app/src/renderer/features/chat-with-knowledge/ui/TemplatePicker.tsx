@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, JSX, KeyboardEvent } from 'react';
-import { ChevronRight, FileText, Search, X } from 'lucide-react';
+import { ChevronRight, Search, X } from 'lucide-react';
 import type {
   TemplateSession,
   TemplateSummary,
 } from '@renderer/domains/templates';
 import {
   templateFileType,
+  TemplateFormatGraphic,
   useTemplateThumbnailQuery,
 } from '@renderer/domains/templates';
 import { templatesGateway } from '@renderer/platform/templates';
@@ -42,17 +43,12 @@ type TemplatePickerProps = {
 
 const FRAME =
   'aspect-[4/3] w-20 shrink-0 overflow-hidden rounded-md border bg-card';
-/** 그림이 없을 때 파일 형식만 보이는 자리입니다. */
-function TypeThumb({ type }: { type: string }): JSX.Element {
+type TypeThumbProps = { type: string };
+/** 목록과 같은 형식별 아이콘을 표시합니다. */
+function TypeThumb({ type }: TypeThumbProps): JSX.Element {
   return (
-    <span
-      className={cn(
-        FRAME,
-        'grid place-content-center justify-items-center gap-0.5 text-muted-foreground',
-      )}
-    >
-      <FileText aria-hidden="true" className="size-4" />
-      <span className="text-[10px] font-medium">{type}</span>
+    <span className={FRAME}>
+      <TemplateFormatGraphic format={type} />
     </span>
   );
 }
@@ -102,12 +98,6 @@ export function TemplatePicker({
   const search = useRef<HTMLInputElement>(null);
   useEffect((): void => search.current?.focus(), []);
   const choices: Choice[] = [
-    {
-      id: '',
-      name: '기본 답변',
-      detail: 'AI가 알아서 씁니다',
-      category: BUILTIN,
-    },
     ...templates.map((item: TemplateSummary): Choice => ({
       id: `tpl-${item.id}`,
       name: item.name,
@@ -139,9 +129,8 @@ export function TemplatePicker({
         item.name.toLocaleLowerCase().includes(keyword) ||
         item.detail.toLocaleLowerCase().includes(keyword)),
   );
-  const pickedChoice = choices.find(
-    (item: Choice): boolean => item.id === picked,
-  );
+  const pickedChoice =
+    shown.find((item: Choice): boolean => item.id === picked) ?? shown[0];
   function escape(event: KeyboardEvent<HTMLElement>): void {
     if (event.key !== 'Escape' || event.nativeEvent.isComposing) return;
     event.preventDefault();
@@ -204,7 +193,6 @@ export function TemplatePicker({
                 {item}
               </ToggleGroupItem>
             ))}
-            <ToggleGroupItem value={BUILTIN}>기본 형식</ToggleGroupItem>
           </ToggleGroup>
         )}
         {notice && (
@@ -214,10 +202,10 @@ export function TemplatePicker({
         )}
         <div role="radiogroup" aria-label="템플릿" className="grid gap-2">
           {shown.map((item: Choice): JSX.Element => {
-            const selected = item.id === picked;
+            const selected = item === pickedChoice;
             return (
               <button
-                key={item.id || 'default'}
+                key={item.id}
                 type="button"
                 role="radio"
                 aria-checked={selected}
@@ -231,7 +219,14 @@ export function TemplatePicker({
                 {item.template ? (
                   <RegisteredThumb session={session} template={item.template} />
                 ) : (
-                  <TypeThumb type="기본" />
+                  <TypeThumb
+                    type={
+                      ANSWER_TEMPLATES.find(
+                        (builtIn: (typeof ANSWER_TEMPLATES)[number]): boolean =>
+                          builtIn.id === item.id,
+                      )?.suggestedFormat.toUpperCase() ?? '기본'
+                    }
+                  />
                 )}
                 <span className="grid min-w-0 content-center gap-0.5">
                   <span className="truncate text-sm font-medium">
@@ -259,13 +254,15 @@ export function TemplatePicker({
       </div>
       <div className="flex justify-end gap-2 border-t p-4">
         <Button
-          className="w-full"
+          className="w-full min-w-0 truncate"
           disabled={!pickedChoice}
-          onClick={(): void => onChoose(picked)}
+          onClick={(): void => {
+            if (pickedChoice) onChoose(pickedChoice.id);
+          }}
         >
           {pickedChoice && pickedChoice.id
             ? `${withRo(pickedChoice.name)} 질문하기`
-            : '기본 답변으로 질문하기'}
+            : '템플릿 고르기'}
         </Button>
       </div>
     </aside>

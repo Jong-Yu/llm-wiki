@@ -1,3 +1,4 @@
+import { RegistrationDocument } from './RegistrationDocument';
 import {
   useCallback,
   useEffect,
@@ -11,7 +12,6 @@ import type { AnalysisDetail } from '@contracts/analysis.contract';
 import { conversionNeedsContentReview } from '@contracts/sourceConversion.contract';
 import type { DocumentTaskDetailResult } from '@contracts/documentTasks.contract';
 import {
-  DocumentTaskDetail,
   DocumentTaskDetailLoading,
   DocumentTaskHistory,
   buildDocumentTaskView,
@@ -296,7 +296,7 @@ export function TaskDetail({
       />
     );
   return (
-    <DocumentTaskDetail
+    <RegistrationDocument
       task={view}
       embedded={embedded}
       busy={busy || snapshot?.busy}

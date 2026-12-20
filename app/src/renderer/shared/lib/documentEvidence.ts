@@ -5,6 +5,7 @@ export type DocumentEvidenceLocation = {
   endLine: number | null;
   quote: string | null;
   occurrence: number | null;
+  answerCitation?: number;
 };
 export type DocumentEvidenceMatch =
   | { status: 'matched'; startLine: number; endLine: number }
@@ -21,6 +22,7 @@ type DocumentEvidenceLink = {
   state?: {
     documentEvidence?: DocumentEvidenceLocation;
     ontologyReturnTo?: string;
+    chatReturnTo?: string;
   };
 };
 
@@ -50,9 +52,41 @@ function ontologyReturnLocation(value: unknown): string | null {
   return value;
 }
 
+/** 채팅으로 돌아갈 때 대화·답변·인용 선택만 복원합니다. 질문·첨부 원문과 다른 경로는 받지 않습니다. */
+function chatReturnLocation(value: unknown): string | null {
+  if (
+    typeof value !== 'string' ||
+    !value.startsWith('/chat?') ||
+    value.length > 8192 ||
+    /[#\\\p{Cc}]/u.test(value)
+  )
+    return null;
+  const params = new URLSearchParams(value.slice(6));
+  if (!params.get('answer') || !params.get('evidence')) return null;
+  for (const [name, entry] of params) {
+    if (
+      ![
+        'conversationId',
+        'questionRunId',
+        'threadId',
+        'answer',
+        'evidence',
+        'use',
+      ].includes(name) ||
+      !entry ||
+      entry.length > 512 ||
+      /\p{Cc}/u.test(entry)
+    )
+      return null;
+  }
+  return '/chat?' + params.toString();
+}
 /** 문서의 뒤로가기는 검증된 근거 탐색 위치가 있으면 그곳으로 복귀합니다. */
 export function documentEvidenceReturnTo(state: unknown): string | null {
-  return ontologyReturnLocation(record(state)?.ontologyReturnTo);
+  return (
+    ontologyReturnLocation(record(state)?.ontologyReturnTo) ??
+    chatReturnLocation(record(state)?.chatReturnTo)
+  );
 }
 
 /** 긴 인용은 주소에 복사하지 않고 같은 앱의 탐색 상태에 보존합니다. */
@@ -61,10 +95,16 @@ export function documentEvidenceLink(
   revision: string,
   evidence: unknown,
   returnTo?: string,
+  answerCitation?: number,
 ): DocumentEvidenceLink {
   const parameters = new URLSearchParams({ path: document });
   const ontologyReturnTo = ontologyReturnLocation(returnTo);
-  const returnState = ontologyReturnTo ? { ontologyReturnTo } : {};
+  const chatReturnTo = chatReturnLocation(returnTo);
+  const returnState = ontologyReturnTo
+    ? { ontologyReturnTo }
+    : chatReturnTo
+      ? { chatReturnTo }
+      : {};
   const value = record(evidence);
   const quote =
     typeof evidence === 'string'
@@ -77,7 +117,7 @@ export function documentEvidenceLink(
   if (!/^[a-f0-9]{64}$/.test(revision) || (!startLine && !quote))
     return {
       to: `/document?${parameters}`,
-      ...(ontologyReturnTo ? { state: returnState } : {}),
+      ...(ontologyReturnTo || chatReturnTo ? { state: returnState } : {}),
     };
   const occurrence =
     typeof value?.occurrence === 'number' &&
@@ -100,6 +140,7 @@ export function documentEvidenceLink(
         endLine,
         quote,
         occurrence,
+        ...(chatReturnTo && line(answerCitation) ? { answerCitation } : {}),
       },
     },
   };
@@ -127,6 +168,11 @@ export function readDocumentEvidence(
     revision,
     startLine,
     endLine,
+    ...(matches &&
+    chatReturnLocation(record(state)?.chatReturnTo) &&
+    line(stored.answerCitation)
+      ? { answerCitation: line(stored.answerCitation) ?? undefined }
+      : {}),
     quote: matches && typeof stored.quote === 'string' ? stored.quote : null,
     occurrence:
       matches &&

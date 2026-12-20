@@ -76,6 +76,7 @@ export function OriginalPage({
       <div
         className="h-full overflow-auto rounded-md border border-border bg-background p-4 shadow-sm [&_img]:block [&_img]:h-auto [&_img]:w-full [&_img[data-zoom=true]]:w-[900px] [&_img[data-zoom=true]]:max-w-none"
         tabIndex={0}
+        role="region"
         aria-label={`원본 ${page}페이지 보기`}
       >
         {error ? (
@@ -133,6 +134,7 @@ export function OriginalPage({
       <div
         className={styles.paperViewport}
         tabIndex={0}
+        role="region"
         aria-label={`원본 ${page}페이지 보기`}
       >
         {error ? (

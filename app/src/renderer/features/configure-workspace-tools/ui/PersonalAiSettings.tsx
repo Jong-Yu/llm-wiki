@@ -130,7 +130,11 @@ export function PersonalAiSettings({
         </div>
       )}
       {/* 시안 ST-01: AI마다 카드 한 장. 쓰는 AI는 상태·행동까지, 다른 AI는 누르면 바꿉니다. */}
-      <div className="grid gap-2" role="group" aria-label="연결할 AI 선택">
+      <div
+        className="grid min-w-0 grid-cols-1 gap-2"
+        role="group"
+        aria-label="연결할 AI 선택"
+      >
         {(selected === 'codex'
           ? (['codex', 'claude'] as const)
           : (['claude', 'codex'] as const)
@@ -174,7 +178,7 @@ export function PersonalAiSettings({
           return (
             <div
               key={provider}
-              className="relative flex items-center gap-3 rounded-lg border p-4 hover:bg-accent/40"
+              className="relative flex items-center gap-3 rounded-lg border px-4 py-3 hover:bg-accent/40"
             >
               <span
                 aria-hidden="true"
@@ -196,7 +200,7 @@ export function PersonalAiSettings({
             ? createPortal(
                 <div
                   id={advancedId}
-                  className="grid gap-3"
+                  className="grid min-w-0 grid-cols-1 gap-3"
                   data-runtime-diagnostics
                 >
                   <RuntimeDiagnostics

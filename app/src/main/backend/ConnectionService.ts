@@ -377,7 +377,10 @@ export class ConnectionService {
 
   /** 서버가 로그인을 받아 준 계정만 최근 목록 맨 앞에 둡니다. 실패한 이름은 남기지 않습니다. */
   #markRecent(account: RememberedAccount): void {
-    this.#recent = mergeRecentAccounts(account, this.#recent);
+    this.#recent = mergeRecentAccounts(
+      { ...account, lastLoginAt: new Date().toISOString() },
+      this.#recent,
+    );
   }
 
   #recentAccounts(): RememberedAccount[] {

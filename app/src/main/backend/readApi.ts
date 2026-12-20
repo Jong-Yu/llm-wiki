@@ -25,6 +25,8 @@ type ReadApiOptions = {
   maxResponseBytes?: number;
   timeoutMs?: number;
   loginDiagnostics?: boolean;
+  /** 구버전 서버가 무시할 수 있는 선택적 응답 형식입니다. */
+  prefer?: 'include-document-size';
   method?: 'GET' | 'POST';
   body?: unknown;
 };
@@ -302,6 +304,7 @@ async function readApi(
       headers: {
         ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
         Accept: accept,
+        ...(options.prefer ? { Prefer: options.prefer } : {}),
         ...(options.method === 'POST'
           ? { 'Content-Type': 'application/json' }
           : {}),

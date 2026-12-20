@@ -1019,6 +1019,8 @@ export class AnalysisService {
         status: 'running',
         startedAt: new Date().toISOString(),
         document: job.targets[0]?.document,
+        title: job.registration?.title.slice(0, 200),
+        activityPhase: job.active_input_ref?.stage,
       },
       closed: Promise.resolve(),
     };

@@ -20,7 +20,9 @@ import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import {
   documentTitleKey,
+  useRouteTitles,
   rememberDocumentTitles,
+  seenDocumentHeading,
   useRouteTitle,
 } from '@renderer/shared/lib/routeTitle';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
@@ -79,6 +81,12 @@ import {
 } from './DocumentExtraction';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
+
+function formatWikiSize(bytes: number): string {
+  return (
+    (bytes / 1024).toLocaleString('ko-KR', { maximumFractionDigits: 1 }) + ' KB'
+  );
+}
 
 type ManageDocumentContentProps = {
   path: string;
@@ -170,6 +178,8 @@ function LoadedDocument({
   const handledReceipt = useRef(model.receipt);
   const [parameters, setParameters] = useSearchParams();
   const editing = parameters.get('mode') === 'edit';
+  const conflictPreview =
+    editing && model.draft.phase === 'conflict' && !model.draft.latest;
   const versionId = editing ? null : parameters.get('version');
   const against =
     parameters.get('against') === 'current' ? 'current' : 'previous';
@@ -463,7 +473,15 @@ function LoadedDocument({
           />
         )}
         <HeaderActions>
-          {editing ? (
+          {conflictPreview ? (
+            <KitButton
+              variant="outline"
+              disabled={model.busy}
+              onClick={(): void => setEditing(false)}
+            >
+              읽기로
+            </KitButton>
+          ) : editing ? (
             <DocumentEditorActions
               model={model}
               onClose={(): void => setEditing(false)}
@@ -526,11 +544,7 @@ function LoadedDocument({
             </KitBadge>
           </div>
           <p className="text-sm text-muted-foreground">
-            Markdown ·{' '}
-            {(bytes / 1024).toLocaleString('ko-KR', {
-              maximumFractionDigits: 1,
-            })}{' '}
-            KB
+            Markdown · {formatWikiSize(bytes)}
             {versionCount ? ` · 버전 ${versionCount}` : ''}
             {/* 시안 DH-01: ‘2026.11.26 19:52 수정 · 원본 센서-점검-기준.pdf’ */}
             {updatedAt ? ` · ${formatTimestamp(updatedAt)} 수정` : ''}
@@ -691,7 +705,7 @@ function LoadedDocument({
                 tone={evidenceMatch.status === 'matched' ? 'info' : 'warning'}
                 title={
                   evidenceMatch.status === 'matched'
-                    ? `근거 위치 · ${evidenceMatch.startLine}${evidenceMatch.endLine !== evidenceMatch.startLine ? `–${evidenceMatch.endLine}` : ''}행`
+                    ? `${evidenceLocation?.answerCitation ? `답변 근거 [${evidenceLocation.answerCitation}]` : '근거 위치'} · ${evidenceMatch.startLine}${evidenceMatch.endLine !== evidenceMatch.startLine ? `–${evidenceMatch.endLine}` : ''}행`
                     : evidenceMatch.status === 'changed'
                       ? '근거가 기록된 뒤 문서가 변경되었습니다'
                       : '기록된 근거 위치를 찾지 못했습니다'
@@ -700,12 +714,30 @@ function LoadedDocument({
                 {evidenceMatch.status === 'matched'
                   ? '선택한 근거의 원문 위치를 표시합니다.'
                   : evidenceMatch.status === 'changed'
-                    ? '현재 본문은 관계에 연결된 판본과 다릅니다. 관계 상세에서 근거를 다시 확인해 주세요.'
+                    ? evidenceLocation?.answerCitation
+                      ? '현재 본문은 답변에 사용한 판본과 다릅니다. 채팅에서 원래 인용문을 확인해 주세요.'
+                      : '현재 본문은 관계에 연결된 판본과 다릅니다. 관계 상세에서 근거를 다시 확인해 주세요.'
                     : '현재 본문에서 행과 인용이 일치하지 않아 위치를 강조하지 않았습니다.'}
               </StatusNotice>
             )}
             {editing ? (
-              <DocumentEditor model={model} />
+              <>
+                <DocumentEditor model={model} />
+                {conflictPreview && (
+                  <section
+                    className={styles.documentBody}
+                    aria-label="수정 전 문서 본문"
+                  >
+                    <DocumentMarkdown
+                      content={current.body ?? current.content}
+                      bodyStartLine={documentBodyStartLine(current)}
+                      evidence={null}
+                      evidenceKey={location.key}
+                      active={active}
+                    />
+                  </section>
+                )}
+              </>
             ) : versionId ? (
               <DocumentVersionView
                 current={current}
@@ -934,6 +966,7 @@ export function ManageDocumentContent({
   renderMissing,
 }: ManageDocumentContentProps): JSX.Element {
   const [parameters] = useSearchParams();
+  const title = useRouteTitles().get(documentTitleKey(path));
   const model = useDocumentContent(path, parameters.get('mode') === 'edit');
   if (!path)
     return (
@@ -948,7 +981,13 @@ export function ManageDocumentContent({
       </div>
     );
   // 불러오는 동안에도 문서 이름 · 탭을 먼저 보이고 본문 자리만 뼈대로 둡니다(시안 DH-10).
-  if (model.state.status === 'loading')
+  if (model.state.status === 'loading') {
+    const heading = seenDocumentHeading(path);
+    const state = heading?.graphStatus;
+    const badge = relationBadge(
+      !!state && state !== 'unknown',
+      state ?? 'unknown',
+    );
     return (
       <div
         className="grid gap-4"
@@ -957,14 +996,62 @@ export function ManageDocumentContent({
         aria-label="본문을 불러오고 있습니다"
       >
         <header className="grid gap-1">
-          <h1 className="text-2xl font-semibold" data-slot="title">
-            {documentDisplayName(path)}
-          </h1>
-          <p className="text-sm text-muted-foreground">Markdown</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-semibold" data-slot="title">
+              {documentDisplayName(path, title)}
+            </h1>
+            <KitBadge variant={badge.variant} title="마지막 문서 목록 기준">
+              {badge.variant === 'success' && <CheckIcon />}
+              {badge.label}
+            </KitBadge>
+          </div>
+          <p
+            className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground"
+            title="마지막 문서 목록 기준"
+          >
+            Markdown
+            {heading?.sizeBytes !== undefined && (
+              <span>· {formatWikiSize(heading.sizeBytes)}</span>
+            )}
+            {heading?.versionCount && (
+              <span>· 버전 {heading.versionCount}</span>
+            )}
+            {heading?.updatedAt && (
+              <span>· {formatTimestamp(heading.updatedAt)} 수정</span>
+            )}
+            {heading?.linked && (
+              <span>· 원본 {heading.sourceTitle ?? '연결됨'}</span>
+            )}
+            {!heading && (
+              <span
+                aria-hidden="true"
+                className="inline-block h-3 w-48 max-w-full rounded bg-muted"
+              />
+            )}
+          </p>
+          <HeaderActions>
+            <KitButton
+              variant="outline"
+              size="icon"
+              aria-label="문서 정보"
+              disabled
+            >
+              <InfoIcon />
+            </KitButton>
+            <KitButton disabled>
+              <Icon name="pencil" />
+              본문 편집
+            </KitButton>
+          </HeaderActions>
         </header>
         <Tabs value="body">
           <TabsList aria-hidden="true">
             <TabsTrigger value="body">본문</TabsTrigger>
+            {heading?.linked && (
+              <TabsTrigger value="source" disabled>
+                원본
+              </TabsTrigger>
+            )}
             <TabsTrigger value="progress" disabled>
               등록 진행
             </TabsTrigger>
@@ -976,6 +1063,7 @@ export function ManageDocumentContent({
         <LoadingProse />
       </div>
     );
+  }
   if (
     model.state.status === 'error' &&
     model.state.error.status === 404 &&

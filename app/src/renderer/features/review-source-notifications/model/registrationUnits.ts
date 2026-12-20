@@ -96,3 +96,23 @@ export function registrationUnits(
     }),
   );
 }
+
+/** 문단·표·셀의 순서는 인쇄 쪽과 다릅니다. 확인된 단일 슬라이드와 다중 쪽 이미지에서만 번호를 고정합니다. */
+export function originalPreviewPage(
+  detail: NotificationDetail,
+  unit: RegistrationUnit,
+): number | undefined {
+  const format = detail.source_format;
+  if (format === 'xlsx' || format === 'docx') return undefined;
+  if (format === 'ppt' || format === 'pptx') {
+    const location = detail.conversion?.manifest.units.find(
+      (item: Unit): boolean => item.unit_id === unit.unit_id,
+    )?.location;
+    return location?.kind === 'slides' && location.start === location.end
+      ? (location.start ?? undefined)
+      : undefined;
+  }
+  if (format === 'tif' || format === 'tiff' || format === 'pdf')
+    return unit.page;
+  return 1;
+}

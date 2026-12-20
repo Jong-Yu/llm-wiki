@@ -353,6 +353,8 @@ async function verify(): Promise<void> {
         ? (listed.data.recentAccounts ?? [])
         : [];
       assert.ok(first && second);
+      assert.ok(first.lastLoginAt&&Number.isFinite(Date.parse(first.lastLoginAt)));
+      assert.ok(second.lastLoginAt&&Number.isFinite(Date.parse(second.lastLoginAt)));
       // 지금 기억한 계정은 목록에서 뺄 수 없습니다.
       assert.equal((await recent.forgetRecent(first)).ok, false);
       assert.deepEqual(

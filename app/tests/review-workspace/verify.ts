@@ -136,7 +136,7 @@ async function review(): Promise<void> {
     await js(`!!document.querySelector('[data-review-coverage]')`),
     false,
   );
-  assert.equal(await js(`${body}.includes('제어기 · 사용 · 센서')`), true);
+  assert.equal(await js(`${body}.includes('제어기 → 사용 → 센서')`), true);
   assert.equal(await js(`${body}.includes('${'a'.repeat(64)}')`), false);
   assert.equal(await js(`${body}.includes('${'c'.repeat(32)}')`), false);
   assert.equal(
@@ -433,7 +433,10 @@ async function review(): Promise<void> {
     const reviewAction = `${active}.querySelector('[data-review-action]')`;
     await until(`${workspace}.dataset.layout==='wide'`);
     window.webContents.focus();
-    await js(`${active}.querySelector('[data-review-detail] dl a').focus()`);
+    // 상세의 문서 링크가 있는 항목은 그 다음, 미리보기만 있는 항목은 제목 다음이 검토 행동입니다.
+    await js(
+      `(${active}.querySelector('[data-review-detail] a[href]:not([data-review-action])') ?? ${active}.querySelector('[data-review-detail] h2')).focus()`,
+    );
     window.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
     window.webContents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
     await until(`document.activeElement===${reviewAction}`);

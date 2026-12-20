@@ -12,12 +12,25 @@ import { auditAccessibility } from '../accessibility/audit';
 import { parseWorkspaceResult } from '@contracts/workspace.contract';
 import { parseDocumentContentResult } from '@contracts/documents.contract';
 import type { DocumentContent } from '@contracts/documents.contract';
+import { changedValues } from '@renderer/features/create-document-artifact/model/useEvidenceChanges';
 import { documentMetadataPreview } from '@renderer/features/manage-document-content/model/documentMetadata';
 import { registerConnectionHandlers } from '@main/ipc/registerConnectionHandlers';
 const root = process.env.WIKI_UI_TEST_ROOT!;
 const appRoot = process.env.WIKI_UI_APP_ROOT!;
 const url = process.env.WIKI_UI_TEST_URL!;
 // 서버가 허용한 flow/들여쓰기/여러 줄 YAML도 같은 업무 정보로 읽고 내부 참조는 제외합니다.
+assert.deepEqual(changedValues('냉각수 110℃','냉각수 105℃','경고 110℃가 기준'),[{before:'110℃',after:'105℃'}]);
+assert.deepEqual(changedValues('주기 100 ms','주기 1100 ms','100 ms'),[{before:'100 ms',after:'1100 ms'}]);
+for(const [before,after,answer] of [
+  ['주기 100 ms','주기 90 ms','1100 ms'],
+  ['주기 100 ms','주기 90 ms','100 ms, 100 ms'],
+  ['주기 100 ms','주기 90초','100 ms'],
+  ['주기 100 ms','지연 90 ms','100 ms'],
+  ['주기 100 ms','주기 90 ms\n평균 100 ms','100 ms'],
+  ['A 100 ms, B 300 ms','A 90 ms, B 400 ms','100 ms'],
+  ['---\ntitle: 110℃\n---\n','---\ntitle: 95℃\n---\n','110℃'],
+  ['문서 10','문서 12','10'],
+])assert.deepEqual(changedValues(before,after,answer),[]);
 const metadataId = '0123456789abcdef0123456789abcdef';
 const metadataExamples = [
   `---\n{schema_version: 1, document_id: "${metadataId}", title: "업무 제목", tags: ["한글", "검증"], description: "여러 줄\\n설명"}\n---\n`,
@@ -1377,7 +1390,7 @@ async function verify(): Promise<void> {
   await js(`location.hash='#/artifact?artifactId=${artifact.record.id}'`);
   await until("document.body.innerText.includes('개인 초안 ·')");
   await until(
-    "!!document.querySelector('[data-evidence-changed]') && document.body.innerText.includes('지금 본문과 다름')",
+    "document.querySelector('[data-evidence-changed]')?.innerText.includes('만든 뒤 근거 문서가 바뀌었습니다') && document.querySelector('[data-evidence-changed]')?.innerText.includes('버전 1 → 2') && document.querySelector('[data-evidence-changed]')?.innerText.includes('바뀐 곳')",
   );
   console.log(
     'PASS artifact shows that a basis document changed after it was made',
@@ -1498,28 +1511,28 @@ async function verify(): Promise<void> {
   await click('문서 등록');
   // 가입한 계정의 원본을 보관한 뒤 같은 등록 작업의 처리 단계와 원본 열기를 확인합니다.
   await until(
-    `(() => {const t=document.querySelector('[data-task-detail]'); return t && new URLSearchParams(location.hash.split('?')[1]).get('taskId')===t.dataset.taskDetail && t.innerText.includes('운영 안내 원본') && t.querySelectorAll('[data-stage]').length===3 && [...t.querySelectorAll('a,button')].some(e=>e.textContent.trim()==='원본 보기');})()`,
+    `(() => {const t=document.querySelector('[data-task-detail]'); return t && new URLSearchParams(location.hash.split('?')[1]).get('taskId')===t.dataset.taskDetail && document.body.innerText.includes('운영 안내 원본') && t.querySelectorAll('[data-stage]').length===3 && [...document.querySelectorAll('[role=tab]')].some(e=>e.textContent.trim()==='원본' && !e.disabled);})()`,
   );
   await capture('register-prepared');
   window.setContentSize(480, 820);
   await capture('register-prepared-480');
   assert.ok(await js('document.documentElement.scrollWidth <= innerWidth'));
   window.setContentSize(1440, 960);
-  await click('원본 보기');
+  // Radix 탭은 마우스 누름이나 키보드로 선택합니다.
+  await js(`[...document.querySelectorAll('[role=tab]')].find(e=>e.textContent.trim()==='원본' && e.getBoundingClientRect().width && !e.disabled).dispatchEvent(new MouseEvent('mousedown',{button:0,bubbles:true}))`);
+  await until("new URLSearchParams(location.hash.split('?')[1]).get('view')==='source'");
   await until(
     "document.body.innerText.includes('편집 가능한 위키 문서와 원본 자료의 판본을 구분해 확인합니다.')",
   );
-  await click('문서 정보');
-  await until("!!document.querySelector('#source-facts')");
+  await until('!!document.querySelector(\'aside[aria-label="원본 정보"]\')');
   const sourceFacts = await js(
-    "document.querySelector('#source-facts').textContent",
+    'document.querySelector(\'aside[aria-label="원본 정보"]\').textContent',
   );
-  assert.ok(String(sourceFacts).includes('등록 시각'));
+  assert.ok(String(sourceFacts).includes('버전 1'));
   assert.equal(String(sourceFacts).includes('원본 ID'), false);
   assert.equal(String(sourceFacts).includes('버전 ID'), false);
   assert.equal(/[a-f0-9]{32}/.test(String(sourceFacts)), false);
-  await click('문서 정보');
-  // 원본 보기의 ‘문서’ 경로는 들어온 등록 작업으로 돌아가므로 목록 주소로 바로 갑니다.
+  // 원본은 같은 작업의 탭에 남고 다음 등록은 목록에서 시작합니다.
   await js("location.hash='#/documents'");
   await click('문서 등록');
   await until(

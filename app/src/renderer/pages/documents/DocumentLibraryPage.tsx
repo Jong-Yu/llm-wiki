@@ -27,8 +27,16 @@ export function DocumentLibraryPage(): JSX.Element {
           `/ontology?${new URLSearchParams({ path: document }).toString()}`,
         );
       }}
-      onOpenSource={(sourceId: string, version: string): void => {
-        void navigate(`/source?${new URLSearchParams({ sourceId, version })}`);
+      onOpenSource={(
+        sourceId: string,
+        version: string,
+        document?: string,
+      ): void => {
+        void navigate(
+          document
+            ? `/document?${new URLSearchParams({ path: document, view: 'source', sourceVersion: version })}`
+            : `/source?${new URLSearchParams({ sourceId, version })}`,
+        );
       }}
     />
   );

@@ -12,6 +12,8 @@ export type FixtureMode =
   | 'wrong_quote'
   | 'wrong_target'
   | 'changed_candidate'
+  | 'sentence'
+  | 'tampered_sentence'
   | 'normalized_only';
 export const sourceContent =
   '# 검토 합성 원문\n센서는 조건 A에서 경고를 보낸다.\n조건 B의 동작은 정해지지 않았다.\n추가 범위는 별도 확인한다.\n';
@@ -101,6 +103,21 @@ export async function fixture(mode: FixtureMode): Promise<ProposalRecord> {
     diagnostic.findings = [
       { rule_id: 'R-S01', verdict: 'invented', reason: '유효하지 않은 보고' },
     ];
+  const focused = mode === 'sentence' || mode === 'tampered_sentence';
+  const merged = focused
+    ? {
+        ...submission,
+        relations: [
+          { ...relation, predicate: 'uses', evidence: '다른 문장입니다.' },
+          relation,
+        ],
+      }
+    : submission;
+  if (focused) {
+    diagnostic.reviewed_ranges = [{ start_line: 2, end_line: 2 }];
+    diagnostic.omissions = ['문장 안의 한정 조건을 옮기지 못했습니다.'];
+    diagnostic.unread_ranges = ['일부 기호의 뜻이 불명확합니다.'];
+  }
   const diagnosticHash = await proposalJsonHash(diagnostic);
   const ref = {
     proposal_id: 'a'.repeat(32),
@@ -115,6 +132,19 @@ export async function fixture(mode: FixtureMode): Promise<ProposalRecord> {
     request_id: '1'.repeat(32),
     payload_hash: '5'.repeat(64),
     submission_sha256: await proposalJsonHash(submission),
+    ...(focused
+      ? {
+          sentence_target: {
+            old_claim_id: 'a'.repeat(64),
+            start: sourceContent.indexOf(relation.evidence),
+            end:
+              sourceContent.indexOf(relation.evidence) +
+              relation.evidence.length,
+          },
+          sentence_sha256: '7'.repeat(64),
+          merged_submission_sha256: await proposalJsonHash(merged),
+        }
+      : {}),
     source_revision: '6'.repeat(64),
     ruleset_ref: rules,
     result_receipt_revision: '7'.repeat(64),
@@ -176,7 +206,7 @@ export async function fixture(mode: FixtureMode): Promise<ProposalRecord> {
       mode === 'changed_candidate'
         ? { ...candidate, candidate_revision: 'c'.repeat(64) }
         : candidate,
-    submission,
+    submission: merged,
     preview_claims: [
       {
         claim_id: '9'.repeat(64),
@@ -207,7 +237,8 @@ export async function fixture(mode: FixtureMode): Promise<ProposalRecord> {
         job_cancelled: false,
       },
     ],
-    current_reports: [
+    ...(focused ? { current_reports: [] } : {}),
+    [focused ? 'current_sentence_reports' : 'current_reports']: [
       {
         proposal_id: ref.proposal_id,
         request_id: ref.request_id,
@@ -221,6 +252,12 @@ export async function fixture(mode: FixtureMode): Promise<ProposalRecord> {
         canonical_changed: false,
         report_revision: '8'.repeat(64),
         report,
+        ...(focused
+          ? {
+              sentence_submission:
+                mode === 'tampered_sentence' ? merged : submission,
+            }
+          : {}),
       },
     ],
   });

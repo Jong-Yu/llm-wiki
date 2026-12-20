@@ -45,6 +45,9 @@ def _write_new(path, raw):
 # 제공자 한 그림 한도(5 MB)보다 작게 둔다. 그림 수 한도는 호출하는 쪽(page_images)이 정한다.
 MAX_IMAGE_FILE_BYTES = 4 * 1024 * 1024
 MAX_IMAGE_FILES = 100
+# Codex CLI는 한 번의 입력 문자 수(유니코드 문자)를 이 값까지만 받는다. 넘으면 호출 직후
+# input_too_large로 끝나 로그인 문제처럼 보였으므로, 실행 전에 크기 한도로 구분한다.
+MAX_INPUT_CHARS = 1_048_576
 
 
 def read_images(paths):
@@ -95,6 +98,10 @@ def _strict_schema(schema):
     def visit(item):
         if isinstance(item, dict):
             item.pop("default", None)
+            if item.get("type") == "array":
+                # 엄격 구조화 출력은 uniqueItems를 거부한다(구간 분석의 unresolved_concerns).
+                # 중복 금지는 원본 규약 검증에서 그대로 확인한다.
+                item.pop("uniqueItems", None)
             # Published v1/v2 diagnostics is type=object + anyOf object refs.
             # The provider requires properties on every explicit object node.
             # Drop only this redundant type; adding empty properties would forbid
@@ -317,6 +324,8 @@ def _object(pairs):
 
 class CodexAdapter:
     """로그인된 개인 Codex CLI를 단계마다 새 세션으로 호출한다."""
+    # 한 번에 넘길 수 있는 입력 문자 수. 넘는 추출은 분석 흐름이 구간 분할로 보낸다.
+    max_input_chars = MAX_INPUT_CHARS
 
     def __init__(self, cli="codex", model=None, timeout_seconds=900, on_event=None, *, compact_extraction=False):
         # self는 이번 어댑터 객체다. 모델 이름은 사용자가 지정할 때만 전달한다.
@@ -440,7 +449,8 @@ class CodexAdapter:
         # 실제 결과는 양쪽을 모두 만족해야 하므로 원본을 CLI 형식으로 덮어쓰지 않는다.
         effective_schema = _strict_schema(schema if output_schema is None else output_schema)
         schema_bytes = canonical_json_bytes(effective_schema)
-        if len(prompt_bytes) > MAX_PROMPT_BYTES or max(len(schema_bytes), len(original_schema)) > MAX_SCHEMA_BYTES:
+        if (len(prompt_bytes) > MAX_PROMPT_BYTES or len(prompt) + is_windows() > MAX_INPUT_CHARS
+                or max(len(schema_bytes), len(original_schema)) > MAX_SCHEMA_BYTES):
             raise AIAdapterError("ai_input_limit")
         environment = {name: os.environ[name] for name in _ENVIRONMENT if name in os.environ}
         await self.preflight()

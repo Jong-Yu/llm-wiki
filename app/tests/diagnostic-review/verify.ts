@@ -42,6 +42,26 @@ async function capture(name: string): Promise<void> {
     (await window.webContents.capturePage()).toPNG(),
   );
 }
+/** 네이티브 선택 화살표 때문에 axe가 보류한 본문 글자와 배경색을 계산합니다. */
+async function checkSentenceContrast(): Promise<void> {
+  const contrast = await js(`(() => {
+    const style = getComputedStyle(document.querySelector('select[name=sentenceStart]'));
+    const ctx = document.createElement('canvas').getContext('2d');
+    function luminance(color) {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = color;
+      ctx.fillRect(0, 0, 1, 1);
+      const channels = Array.from(ctx.getImageData(0,0,1,1).data);
+      if (channels[3] !== 255) throw new Error('Check translucent background manually');
+      const [r,g,b] = channels.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+      return .2126*r + .7152*g + .0722*b;
+    }
+    const a = luminance(style.color), b = luminance(style.backgroundColor);
+    return (Math.max(a,b)+.05)/(Math.min(a,b)+.05);
+  })()`);
+  assert.ok(typeof contrast === 'number' && contrast >= 4.5);
+  console.log('PASS sentence picker text contrast', contrast.toFixed(2));
+}
 /** 알려진 fixture로 바꾼 즉시 이전 판본의 진단과 편집 행동이 사라져야 합니다. */
 async function change(mode: string): Promise<void> {
   const instant = await js(
@@ -241,7 +261,25 @@ async function run(directory: string): Promise<void> {
   );
   checks++;
 
+  await change('sentence');
+  await until("document.body.innerText.includes('선택한 한 문장 검사')");
+  assert.equal(await editEnabled(), false);
+  const isolated = String(await js('document.body.innerText'));
+  for (const text of [
+    '문장 안의 한정 조건을 옮기지 못했습니다.',
+    '일부 기호의 뜻이 불명확합니다.',
+    '한 문장 추출안의 관계',
+  ])
+    assert(isolated.includes(text), text);
+  assert(!isolated.includes('다른 문장입니다.'));
+  assert(!isolated.includes('현재 후보의 관계'));
+  checks++;
+  console.log(
+    'PASS sentence-only findings preserve omissions and bind indices to the original fragment',
+  );
+
   for (const [mode, message] of [
+    ['tampered_sentence', '제출 내용 불일치'],
     ['stale', '현재성을 확인하지 못했습니다.'],
     ['tampered', '의미 검사 보고가 기록된 내용과 다릅니다.'],
     ['changed_candidate', '후보·입력·실행 참조가 다르거나'],
@@ -331,8 +369,7 @@ async function run(directory: string): Promise<void> {
   );
 
   await js(`(() => {
-    const action=document.querySelector('select[name="action"]');
-    action.value='keep'; action.dispatchEvent(new Event('change',{bubbles:true}));
+    document.querySelector('input[name="action"][value="keep"]').click();
     const evidence=document.querySelector('textarea[name="evidence"]');
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(evidence,'센서는 조건 A에서 경고를 보낸다.');
     evidence.dispatchEvent(new Event('input',{bubbles:true}));
@@ -372,8 +409,7 @@ async function run(directory: string): Promise<void> {
     true,
   );
   await js(`(() => {
-    const action=document.querySelector('select[name="action"]');
-    action.value='reextract'; action.dispatchEvent(new Event('change',{bubbles:true}));
+    document.querySelector('input[name="action"][value="reextract"]').click();
   })()`);
   await until(`!!document.querySelector('input[name="applyToRest"]')`);
   assert.equal(
@@ -410,15 +446,13 @@ async function run(directory: string): Promise<void> {
   assert.deepEqual(await js('window.__diagnosticChecks.calls'), []);
   window.setContentSize(1440, 960);
   await js(
-    "document.body.dataset.wikiTheme='light'; window.__diagnosticChecks.showWorkspace(false)",
+    "document.body.dataset.wikiTheme='light';localStorage.setItem('llm-wiki.theme-preference','light');window.__diagnosticChecks.showWorkspace(false)",
   );
-  await until(
-    "document.body.innerText.includes('비교할 결과가 없습니다')",
-  );
+  await until("document.body.innerText.includes('비교할 결과가 없습니다')");
   await capture('proposal-prepare-wide');
   await auditAccessibility(window, 'wf-proposal-prepare-light');
   await js('window.__diagnosticChecks.showWorkspace(true)');
-  await until("document.body.innerText.includes('사라진 관계 1')");
+  await until("document.body.innerText.includes('판단할 것 1')");
   assert.equal(
     await js(
       "document.body.innerText.includes('추가 1') && document.body.innerText.includes('사라짐 1') && document.body.innerText.includes('그대로 0')",
@@ -427,6 +461,13 @@ async function run(directory: string): Promise<void> {
   );
   await until("document.body.innerText.includes('자동 검사 통과')");
   await capture('proposal-workspace-wide');
+  if (process.env.WIKI_DIAGNOSTIC_CAPTURE_DIR) {
+    window.setContentSize(1296, 820);
+    await until('innerWidth===1296 && innerHeight===820');
+    await capture('RC-01');
+    window.setContentSize(1440, 960);
+    await until('innerWidth===1440 && innerHeight===960');
+  }
   await js(
     "[...document.querySelectorAll('summary')].find(x=>x.textContent.trim()==='진단 결과')?.scrollIntoView({block:'start'})",
   );
@@ -437,18 +478,31 @@ async function run(directory: string): Promise<void> {
   await auditAccessibility(window, 'wf-proposal-workspace-light', {
     textSpacing: true,
   });
+  assert.equal(
+    await js(
+      "document.querySelectorAll('input[type=radio][name=action]').length",
+    ),
+    3,
+  );
+  await js(
+    "[...document.querySelectorAll('button')].find(x=>x.textContent.includes('판단 닫기')).click()",
+  );
+  await until("!document.querySelector('input[type=radio][name=action]')");
   await js(
     "[...document.querySelectorAll('button')].find(x=>x.textContent.includes('판단 입력')).click()",
   );
   await until(
-    "[...document.querySelectorAll('button')].some(x=>x.textContent.includes('미발견 판단 기록'))",
+    "[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='다시 추출')",
   );
+  await until("document.body.innerText.includes('관계 다시 추출 결과')");
   await capture('proposal-selected-wide');
   window.setContentSize(320, 900);
   await auditAccessibility(window, 'wf-proposal-selected-narrow', {
     textSpacing: true,
   });
-  await js("document.body.dataset.wikiTheme='dark'");
+  await js(
+    "document.body.dataset.wikiTheme='dark'; localStorage.setItem('llm-wiki.theme-preference','dark');window.dispatchEvent(new StorageEvent('storage',{key:'llm-wiki.theme-preference'}))",
+  );
   await auditAccessibility(window, 'wf-proposal-selected-dark');
   await capture('proposal-selected-dark-narrow');
   assert.deepEqual(
@@ -457,17 +511,172 @@ async function run(directory: string): Promise<void> {
     ),
     ['proposal:read', 'proposal:validate'],
   );
-  checks++;
-  await js('window.__diagnosticChecks.showWorkspace(false)');
-  await until(
-    "document.body.innerText.includes('비교할 결과가 없습니다')",
+  assert.equal(await js('window.__diagnosticChecks.sentenceRuns.length'), 0);
+  assert.equal(
+    await js('!!document.querySelector(\'input[value="sentence"]:checked\')'),
+    true,
   );
-  await js('window.__diagnosticChecks.showWorkspace(true,101)');
-  await until(
-    "document.body.innerText.includes('사라진 관계 101') && document.body.innerText.includes('자동 검사 통과')",
+  assert.equal(
+    await js("!!document.querySelector('input[name=applyToRest]')"),
+    false,
   );
   await js(
-    "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='판단 입력').click()",
+    "document.body.dataset.wikiTheme='light';localStorage.setItem('llm-wiki.theme-preference','light');window.dispatchEvent(new StorageEvent('storage',{key:'llm-wiki.theme-preference'}))",
+  );
+  window.setContentSize(1296, 820);
+  await until('innerWidth===1296 && innerHeight===820');
+  await js(
+    "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='다시 추출').click()",
+  );
+  await until(
+    "document.body.innerText.includes('이 문장에서 사라진 관계를 다시 찾았습니다.') && document.body.innerText.includes('자동 검사 통과')",
+  );
+  assert.equal(await js('window.__diagnosticChecks.sentenceRuns.length'), 1);
+  const start = '# 검토 합성 원문\n'.length;
+  assert.deepEqual(
+    await js('window.__diagnosticChecks.sentenceRuns[0].sentence'),
+    {
+      target: {
+        old_claim_id: '7'.repeat(64),
+        start,
+        end: start + '센서는 조건 A에서 경고를 보낸다.'.length,
+      },
+      reason: '',
+    },
+  );
+  assert.equal(
+    await js('window.__diagnosticChecks.sentenceRuns[0].semanticCheck'),
+    false,
+  );
+  assert.equal(
+    await js(
+      "document.body.innerText.includes('사라짐 0') && document.body.innerText.includes('그대로 1')",
+    ),
+    true,
+  );
+  assert.equal(
+    await js("window.__diagnosticChecks.calls.includes('proposal:apply')"),
+    false,
+  );
+  await capture('RC-01-result');
+  await auditAccessibility(window, 'wf-proposal-sentence-result', {
+    textSpacing: true,
+  });
+  console.log(
+    'PASS RC-01 sends one current sentence only on click, reloads the exact candidate and leaves apply to the user',
+  );
+  checks++;
+  const executeButton =
+    "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='다시 추출')";
+  const applyButton =
+    "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='반영')";
+  for (const scenario of ['changed', 'repeated', 'unsupported']) {
+    await js('window.__diagnosticChecks.showWorkspace(false)');
+    await until("document.body.innerText.includes('비교할 결과가 없습니다')");
+    await js(`window.__diagnosticChecks.showWorkspace(true,1,'${scenario}')`);
+    await until(
+      "document.body.innerText.includes('판단할 것 1') && document.body.innerText.includes('자동 검사 통과')",
+    );
+    assert.equal(await js(executeButton + '.disabled'), true);
+    if (scenario === 'unsupported') {
+      assert.equal(
+        await js(
+          "document.body.innerText.includes('서버에서 문장 범위를 받지 못했습니다')",
+        ),
+        true,
+      );
+      assert.equal(
+        await js('window.__diagnosticChecks.sentenceRuns.length'),
+        3,
+      );
+      checks++;
+      continue;
+    }
+    await until("!!document.querySelector('select[name=sentenceStart]')");
+    assert.equal(
+      await js("document.querySelector('select[name=sentenceStart]').value"),
+      '',
+    );
+    if (scenario === 'repeated') {
+      assert.equal(
+        await js(
+          "document.querySelector('select[name=sentenceStart]').options.length",
+        ),
+        3,
+      );
+      window.setContentSize(320, 900);
+      await until('innerWidth===320');
+    }
+    await js(`(() => {
+      const select=document.querySelector('select[name=sentenceStart]');
+      select.selectedIndex=2;
+      select.dispatchEvent(new Event('change',{bubbles:true}));
+    })()`);
+    await until('!' + executeButton + '.disabled');
+    await capture(scenario === 'changed' ? 'RC-01-pick' : 'RC-01-narrow');
+    await auditAccessibility(window, 'wf-proposal-sentence-' + scenario, {
+      textSpacing: true,
+    });
+    await checkSentenceContrast();
+    await js(executeButton + '.click()');
+    if (scenario === 'changed') {
+      await until(
+        "document.body.innerText.includes('이 관계로 연결') && document.body.innerText.includes('자동 검사 통과')",
+      );
+      assert.equal(await js(applyButton + '.disabled'), true);
+      assert.equal(
+        await js(
+          'window.__diagnosticChecks.sentenceRuns.at(-1).sentence.target.start',
+        ),
+        start,
+      );
+      await capture('RC-01-bind');
+      await auditAccessibility(window, 'wf-proposal-sentence-bind');
+      await checkSentenceContrast();
+      await js(
+        "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='이 관계로 연결').click()",
+      );
+      await until(
+        "document.body.innerText.includes('판단함 · 다시 추출한 관계와 연결')",
+      );
+      await until('!' + applyButton + '.disabled');
+    } else {
+      await until(
+        "document.body.innerText.includes('기존 추출안을 유지했습니다.')",
+      );
+      assert.equal(
+        await js(
+          'window.__diagnosticChecks.sentenceRuns.at(-1).sentence.target.start',
+        ),
+        Array.from('🟠 앞 문장. 센서는 조건 A에서 경고를 보낸다. 다른 곳. ')
+          .length,
+      );
+      assert.equal(await js(applyButton + '.disabled'), true);
+      window.setContentSize(1296, 820);
+    }
+    assert.equal(
+      await js("window.__diagnosticChecks.calls.includes('proposal:apply')"),
+      false,
+    );
+    checks++;
+  }
+  console.log(
+    'PASS changed and repeated quotations require a choice, new IDs need explicit binding, and unsupported servers cannot fall back to full extraction',
+  );
+  await js('window.__diagnosticChecks.showWorkspace(false)');
+  await until("document.body.innerText.includes('비교할 결과가 없습니다')");
+  await js('window.__diagnosticChecks.showWorkspace(true,101)');
+  await until(
+    "document.body.innerText.includes('판단할 것 101') && document.body.innerText.includes('자동 검사 통과')",
+  );
+  assert.equal(
+    await js(
+      "document.querySelectorAll('input[type=radio][name=action]').length",
+    ),
+    3,
+  );
+  await js(
+    "[...document.querySelectorAll('button')].find(x=>x.textContent.includes('여러 관계에 재추출 요청만')).click()",
   );
   await until("!!document.querySelector('input[name=applyToRest]')");
   await js(`(() => {

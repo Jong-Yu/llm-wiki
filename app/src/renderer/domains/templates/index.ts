@@ -1,3 +1,4 @@
+export { TemplateFormatGraphic } from './ui/TemplateFormatGraphic';
 export {
   useTemplateCatalogQuery,
   useTemplateQuery,

@@ -1,6 +1,6 @@
 import { Children, useEffect, useRef } from 'react';
 import type { ComponentPropsWithoutRef, JSX, ReactNode } from 'react';
-import type { Root, RootContent } from 'hast';
+import type { ElementContent, Root, RootContent } from 'hast';
 import Markdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -86,6 +86,7 @@ const positionTags = new Set([
 function sourcePositions(options: {
   bodyStartLine: number;
   content: string;
+  evidence: Extract<DocumentEvidenceMatch, { status: 'matched' }>;
 }): (tree: Root) => void {
   return (tree: Root): void => {
     const source = options.content.split(/\r\n|\r|\n/);
@@ -117,6 +118,50 @@ function sourcePositions(options: {
         }
       }
       if ('children' in node) node.children.forEach(visit);
+      if (
+        node.type !== 'element' ||
+        node.tagName === 'pre' ||
+        node.tagName === 'code'
+      )
+        return;
+      // 한 문단에 여러 원문 행이 있을 수 있습니다. 서식을 유지하며 일치하는 텍스트만 행별로 나눕니다.
+      node.children = node.children.flatMap(
+        (child: ElementContent): ElementContent[] => {
+          if (child.type !== 'text' || !child.position) return [child];
+          const start = child.position.start.line + options.bodyStartLine - 1;
+          const end = child.position.end.line + options.bodyStartLine - 1;
+          if (
+            start > options.evidence.endLine ||
+            end < options.evidence.startLine
+          )
+            return [child];
+          const lines = child.value.split(/\r\n?|\n/u);
+          if (lines.length !== end - start + 1) return [child];
+          const pieces: ElementContent[] = [];
+          for (const [offset, value] of lines.entries()) {
+            const number = start + offset;
+            if (offset) pieces.push({ type: 'text', value: '\n' });
+            if (!value) continue;
+            if (
+              number < options.evidence.startLine ||
+              number > options.evidence.endLine
+            ) {
+              pieces.push({ type: 'text', value });
+              continue;
+            }
+            pieces.push({
+              type: 'element',
+              tagName: 'span',
+              properties: {
+                dataSourceStartLine: number,
+                dataSourceEndLine: number,
+              },
+              children: [{ type: 'text', value }],
+            });
+          }
+          return pieces;
+        },
+      );
     }
     visit(tree);
   };
@@ -139,6 +184,14 @@ export function DocumentMarkdown({
         '[data-source-start-line]',
       ),
     ];
+    const lines = blocks.filter((element: HTMLElement): boolean => {
+      const line = Number(element.dataset.sourceStartLine);
+      return (
+        element.tagName === 'SPAN' &&
+        line >= evidence.startLine &&
+        line <= evidence.endLine
+      );
+    });
     const matching = blocks.filter((element: HTMLElement): boolean => {
       const start = Number(element.dataset.sourceStartLine);
       const end = Number(element.dataset.sourceEndLine);
@@ -150,9 +203,10 @@ export function DocumentMarkdown({
         Number(a.dataset.sourceStartLine) -
         (Number(b.dataset.sourceEndLine) - Number(b.dataset.sourceStartLine)),
     );
-    const target = matching[0];
+    const target = lines[0] ?? matching[0];
     if (!target) return;
-    target.dataset.evidenceTarget = 'true';
+    const highlights = lines.length ? lines : [target];
+    for (const line of highlights) line.dataset.evidenceTarget = 'true';
     target.tabIndex = -1;
     if (revealed.current !== evidenceKey) {
       target.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -160,7 +214,7 @@ export function DocumentMarkdown({
       revealed.current = evidenceKey;
     }
     return (): void => {
-      delete target.dataset.evidenceTarget;
+      for (const line of highlights) delete line.dataset.evidenceTarget;
       target.removeAttribute('tabindex');
     };
   }, [content, bodyStartLine, evidence, evidenceKey, active]);
@@ -183,7 +237,7 @@ export function DocumentMarkdown({
           remarkPlugins={plugins}
           rehypePlugins={
             evidence?.status === 'matched'
-              ? [[sourcePositions, { bodyStartLine, content }]]
+              ? [[sourcePositions, { bodyStartLine, content, evidence }]]
               : undefined
           }
           components={components}

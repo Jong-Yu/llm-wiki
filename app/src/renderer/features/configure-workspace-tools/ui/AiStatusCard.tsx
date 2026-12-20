@@ -81,7 +81,11 @@ export function AiStatusCard({
       <time dateTime={verifiedAt} title={formatTimestampWithZone(verifiedAt)}>
         {verifiedTimeLabel(verifiedAt)} 확인
       </time>
-    ) : level === 'error' && connection?.message ? (
+    ) : level === 'error' &&
+      connection?.message &&
+      !/^(?:Codex|Claude(?: Code)?) 호출에 실패했습니다\.?$/u.test(
+        connection.message,
+      ) ? (
       connection.message
     ) : null;
 
@@ -95,6 +99,7 @@ export function AiStatusCard({
     return (
       <KitButton
         variant={variant}
+        className="h-auto min-h-8 max-w-full py-1 whitespace-normal"
         size="sm"
         disabled={busy || blocked}
         onClick={(): void => {
@@ -125,17 +130,17 @@ export function AiStatusCard({
     <div
       data-level={level}
       role={level === 'error' ? 'alert' : 'status'}
-      className="grid gap-3 rounded-lg border border-primary/50 bg-primary-soft/20 p-4"
+      className="grid min-w-0 grid-cols-1 gap-2 rounded-lg border border-primary/50 bg-primary-soft/20 p-3 sm:px-4"
     >
-      <div className="flex items-center gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
         <span
           aria-hidden="true"
           className="flex size-4 shrink-0 items-center justify-center rounded-full border border-primary bg-primary text-primary-foreground"
         >
           <Check className="size-3" />
         </span>
-        <div className="grid min-w-0 flex-1">
-          <p className="m-0 flex items-center gap-2 font-medium">
+        <div className="grid min-w-0 flex-1 basis-24 grid-cols-1">
+          <p className="m-0 flex flex-wrap items-center gap-2 font-medium">
             {name ?? providerName}
             <Badge variant="soft">쓰는 중</Badge>
           </p>
@@ -147,7 +152,7 @@ export function AiStatusCard({
               aria-hidden="true"
               className={cn('size-2 shrink-0 rounded-full', DOT[level])}
             />
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 wrap-anywhere sm:truncate">
               {title}
               {detail && <> · {detail}</>}
             </span>
@@ -155,7 +160,11 @@ export function AiStatusCard({
         </div>
         {action}
       </div>
-      {usage && <div className="ml-7 grid gap-3 border-t pt-3">{usage}</div>}
+      {usage && (
+        <div className="grid min-w-0 grid-cols-1 gap-2 border-t pt-2 sm:ml-7">
+          {usage}
+        </div>
+      )}
       {level === 'verified' && code === 'ai_verification_not_saved' && (
         <p role="status" className="m-0 ml-7 text-sm">
           {connection?.message}

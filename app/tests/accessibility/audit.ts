@@ -60,10 +60,21 @@ async function layout(
   );
 }
 
-/** ResizeObserver와 React의 배치 반영 뒤 실제 화면을 검사합니다. */
+/** 배치와 짧은 테마 전환이 끝난 뒤 검사합니다. 반복 중인 진행 표시는 기다리지 않습니다. */
 async function settle(window: BrowserWindow): Promise<void> {
   await window.webContents.executeJavaScript(
-    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))))',
+    `(async () => {
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const transitions = document.getAnimations().filter(animation =>
+        animation instanceof CSSTransition && animation.playState === 'running' &&
+        animation.effect?.getComputedTiming().endTime <= 500
+      );
+      if (transitions.length)
+        await Promise.race([
+          Promise.allSettled(transitions.map(animation => animation.finished)),
+          new Promise(resolve => setTimeout(resolve, 600)),
+        ]);
+    })()`,
   );
 }
 

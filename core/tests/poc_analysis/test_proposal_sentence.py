@@ -1,0 +1,389 @@
+"""RC-01의 문장 선택부터 개인 실행, 전체 후보 대조와 명시 반영까지 격리해 검사한다."""
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+import httpx2
+
+from core.client.ai.assembly import assemble_input
+from core.client.proposal import run_proposal, tool_call
+from core.client.semantic_check import run_semantic_check
+from core.client.transport import AnalysisClientError
+from core.common.json_codec import canonical_json_bytes
+from core.modules.access.auth import initialize_auth
+from core.modules.access.policy import AccessPolicy
+from core.modules.analysis_proposals.sentences import (check_fragment, check_target, merge_fragment,
+                                                        sentence_ranges, sentence_window)
+from core.modules.analysis_results.diagnostics import empty_report
+from core.modules.extraction_rules.publish import publish
+from core.modules.extraction_rules.store import RulesetRegistry
+from core.modules.ontology.store import OntologyStore
+from core.modules.ontology.submission import build_submission_schema
+from core.modules.ontology.validation import _graph
+from core.modules.reviews.store import ReviewStore
+from core.runtime.application import create_application
+from core.tests.poc_access.fixtures import grant_test_membership
+
+
+TEXT = "센서는 조건 A에서 경고를 보낸다."
+OTHER = "제어기는 별개표시기를 사용한다."
+BODY = "🎛 앞문장314. " + TEXT + " 뒷문장728.\r\n" + OTHER + "\n"
+Q = dict(polarity="positive", modality="asserted", condition=None, scope=None, time=None)
+
+
+def pair(subject, obj, text, predicate="uses"):
+    """서로 다른 그래프에서 같은 로컬 ID를 일부러 사용한다."""
+    return {"schema_version": 3,
+        "entities": [{"id": key, "type": "system", "label": label, "evidence": text}
+                     for key, label in (("a", subject), ("b", obj))],
+        "relations": [dict(subject="a", object="b", evidence=text, predicate=predicate, qualifiers=Q)],
+        "relation_candidates": [], "attributes": []}
+
+
+class SentenceAdapter:
+    """외부 AI만 대체한다. 실제 어댑터에 전달되는 입력 범위와 응답 지문을 관찰한다."""
+    def __init__(self, submission):
+        self.submission = submission
+        self.prompts = []
+        self.report = empty_report()
+
+    async def preflight(self):
+        pass
+
+    async def run(self, *, prompt, schema, output_schema, directory, on_event):
+        self.prompts.append(prompt)
+        value = {"submission": self.submission, "diagnostics": self.report}
+        return {"value": value, "execution": dict(status="completed", provider="codex", cli_version="isolated",
+            prompt_sha256=sha256(prompt.encode()).hexdigest(), schema_sha256=sha256(canonical_json_bytes(schema)).hexdigest(),
+            output_sha256=sha256(canonical_json_bytes(value)).hexdigest())}
+
+
+class SentenceChoiceTest(unittest.TestCase):
+    def test_body_coordinates_and_multiple_sentences(self):
+        front = "---\r\nschema_version: 1\r\ndocument_id: '" + "e" * 32 + "'\r\ntitle: '메타.'\r\ntags: []\r\n---\r\n"
+        text = front + "1. 장비 v3.5는 동작한다. “중단할까요?” 계속한다.\r\nA uses B. A depends on C.\n"
+        ranges = list(sentence_ranges(text))
+        self.assertEqual([(text[a:b], n) for a, b, n in ranges],
+            [("1. 장비 v3.5는 동작한다.", 7), ("“중단할까요?”", 7), ("계속한다.", 7), ("A uses B.", 8), ("A depends on C.", 8)])
+        old = [{"claim_id": "x", "value": {"evidence": {"quote": "장비 v3.5"}}}]
+        target = {"old_claim_id": "x", "start": ranges[0][0], "end": ranges[0][1]}
+        self.assertEqual(check_target(text, target, old, set())["number"], 7)
+        for start, end in [(0, len(front)), (ranges[0][0], ranges[1][1]), ranges[2][:2], (0, len(text))]:
+            with self.assertRaises(ValueError):
+                check_target(text, {**target, "start": start, "end": end}, old, set())
+        with self.assertRaises(ValueError):
+            check_target(text, target, old, {"x"})
+        old[0]["value"]["evidence"] = "바뀐 문장"
+        self.assertEqual(check_target(text, target, old, set())["source_anchor_line"], 7)
+
+    def test_same_text_is_still_a_specific_location_and_diagnostics_must_match(self):
+        source = "문장입니다.\r\n다른 문장.\r\n문장입니다."
+        start = source.rindex("문장입니다.")
+        window = sentence_window(source, {"start": start, "end": len(source)})
+        self.assertEqual(window["number"], 3)
+        self.assertEqual(window["source_anchor_line"], 3)
+        fragment = dict(schema_version=3, entities=[], relations=[], attributes=[], relation_candidates=[])
+        check_fragment(window, fragment, {"reviewed_ranges": [{"start_line": 3, "end_line": 3}]})
+        with self.assertRaises(ValueError):
+            check_fragment(window, fragment, {"reviewed_ranges": [{"start_line": 1, "end_line": 3}]})
+        with self.assertRaises(ValueError):
+            check_fragment(window, fragment, {"findings": [{"source":
+                {"start_line": 3, "end_line": 3, "quote": "다른 문장."}}]})
+
+    def test_remap_preserves_aliases_mappings_attributes_candidates_and_existing_ids(self):
+        text = "Sensor maps Alarm within Box. Sensor level 2."
+        base = pair("Sensor", "Alarm", text)
+        base["attributes"].append(dict(id="level", subject="a", property="level", value="2",
+            unit=None, datatype="number", qualifiers=Q, evidence=text))
+        fragment = deepcopy(base)
+        fragment["schema_version"] = 5
+        fragment["entities"][0].update(id="sensor", evidence="Sensor")
+        fragment["entities"].append(dict(id="a", type="system", label="Box", evidence=text))
+        fragment["attributes"][0].update(subject="a", provenance={"attributed_to": "a"})
+        fragment["relations"][0].update(subject="sensor")
+        fragment["relations"].append(dict(subject="sensor", predicate="maps_to", object="b", evidence=text,
+            qualifiers=Q, mapping=dict(within="a", subject_cardinality="many", object_cardinality="many")))
+        fragment["relation_candidates"].append(dict(id="cand", subject="a", predicate="depends_on",
+            object="sensor", evidence=text, qualifiers=Q, reason="추가 확인", question="방향은?"))
+        def normalized(value):
+            return _graph("source.md", sha256(text.encode()).hexdigest(), source=text, **value)
+        before = deepcopy(base)
+        result = merge_fragment(base, normalized(base), fragment, normalized(fragment))
+        normalized(result)
+        self.assertEqual(before, base)
+        self.assertEqual(result["schema_version"], 5)
+        self.assertEqual(len(result["relations"]), 2)
+        self.assertEqual(result["entities"][:2], base["entities"])
+        self.assertEqual(result["relations"][0], base["relations"][0])
+        self.assertEqual(result["relations"][1]["subject"], "a")
+        self.assertEqual(result["relations"][1]["mapping"]["within"], "a-1")
+        self.assertEqual(result["relation_candidates"][0]["subject"], "a-1")
+        self.assertEqual(result["relation_candidates"][0]["object"], "a")
+        self.assertEqual(result["attributes"][1]["id"], "level-1")
+        self.assertEqual(result["attributes"][1]["provenance"]["attributed_to"], "a-1")
+        self.assertEqual(merge_fragment(result, normalized(result), fragment, normalized(fragment)), result)
+
+
+class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = root = Path(temp.name).resolve()
+        (root / "data").mkdir()
+        (root / "tenancy").mkdir()
+        config = root / "tenancy/policy.json"
+        config.write_text(json.dumps(dict(version=1, tenants={}, users={})))
+        policy = AccessPolicy(config, root / "data")
+        auth = initialize_auth(policy)
+        user = grant_test_membership(policy, auth.signup("문장 시험"))
+        self.tenant, self.token = user["default_tenant"], user["token"]
+        self.store = policy.authorize(self.token, self.tenant, "read").store
+        schema = build_submission_schema()
+        publish(root / "rules", tenant_root=root / "data", ruleset_id="common", ruleset_version="v1",
+                reason="isolated sentence contract", schema=schema, expected_schema=schema)
+        ref = dict(ruleset_id="common", ruleset_version="v1")
+        (root / "rules-policy.json").write_text(json.dumps(dict(version=1, tenants={
+            self.tenant: dict(default=ref, allowed=[ref], revoked=[])})))
+        rules = RulesetRegistry(root / "rules", root / "rules-policy.json", root / "data", expected_schema=schema)
+        app = create_application(policy, auth=auth, rulesets=rules)
+        self.app = app
+        transport = httpx2.ASGITransport(app=app)
+        client = httpx2.AsyncClient
+        self.base = "http://127.0.0.1:8766"
+        self.http = await self.enterAsyncContext(client(transport=transport, base_url=self.base,
+            headers={"Authorization": "Bearer " + self.token}))
+        self.enterContext(patch("core.client.proposal.httpx2.AsyncClient",
+            side_effect=lambda *args, **kwargs: client(*args, transport=transport, **kwargs)))
+        self.store.save("context.md", "맥락비공개591", expected_revision=None)
+        self.store.save("sensor.md", BODY, expected_revision=None)
+        self.source = self.store.read("sensor.md")
+        self.previous = pair("센서", "경고", TEXT, "causes")
+        OntologyStore(self.store).generate("sensor.md", self.source.revision, **self.previous)
+        self.initial = ReviewStore(self.store).query("sensor.md")
+        self.candidate = pair("제어기", "별개표시기", OTHER)
+        self.path = f"/api/v1/tenants/{self.tenant}/analysis-proposals"
+        response = await self.http.post(self.path, json=dict(request_id=uuid4().hex, document="sensor.md",
+            expected_source_revision=self.source.revision, expected_state_revision=self.initial["state_revision"],
+            context_documents=[dict(document="context.md", reason="맥락요청346")], submission=self.candidate))
+        self.assertEqual(response.status_code, 201, response.text[:300])
+        self.p = response.json()["data"]
+        self.path += "/" + self.p["proposal_id"]
+        self.old = self.p["missing_claims"][0]["claim_id"]
+        start, end, self.line = next(row for row in self.p["sentence_ranges"] if self.source.content[row[0]:row[1]] == TEXT)
+        self.target = dict(old_claim_id=self.old, start=start, end=end)
+        self.body = dict(request_id=uuid4().hex, expected_state_revision=self.p["state_revision"],
+            candidate_revision=self.p["candidate_ref"]["candidate_revision"], reason="판단사유862", sentence_target=self.target)
+
+    async def start(self):
+        response = await self.http.post(self.path + "/executions", json=self.body)
+        self.assertEqual(response.status_code, 200, response.text[:300])
+        return response.json()["data"]
+
+    async def run_personal(self, execution, adapter, **options):
+        return await run_proposal(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+            work_dir=self.root / "private", proposal_id=self.p["proposal_id"], execution_id=execution["execution_id"],
+            adapter=adapter, sentence_sha256=execution["sentence_sha256"], **options)
+
+    async def current(self):
+        return (await self.http.get(self.path)).json()["data"]
+
+    async def test_one_sentence_preserves_other_claims_and_requires_explicit_apply(self):
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            self.assertEqual(execution["sentence_target"], self.target)
+            self.assertEqual(execution["sentence_sha256"], sha256(TEXT.encode()).hexdigest())
+            self.assertTrue((await self.start())["replayed"])
+            adapter = SentenceAdapter(deepcopy(self.previous))
+            result = await self.run_personal(execution, adapter)
+            self.assertEqual(result["status"], "candidate_ready", result.get("error"))
+            self.assertEqual(len(adapter.prompts), 1)
+            prompt = adapter.prompts[0]
+            data = json.loads(prompt.split("\nFIXED_INPUT_DATA\n")[-1])
+            self.assertEqual(data["sentence"]["text"], TEXT)
+            self.assertEqual(data["sentence"]["number"], self.line)
+            for secret in ("앞문장314", "뒷문장728", "별개표시기", "맥락비공개591", "맥락요청346", "판단사유862"):
+                self.assertNotIn(secret, prompt)
+            # 이 job을 일반 경로로 재개하더라도 전체 원문 추출과 추가 AI 검사를 시작할 수 없다.
+            directory = Path(result["work_dir"])
+            fixed = json.loads((directory / "fixed.json").read_text())
+            with self.assertRaisesRegex(AnalysisClientError, "proposal_sentence_scope_invalid"):
+                assemble_input(fixed, directory, stage="extract_ontology", target_document="sensor.md")
+            with self.assertRaisesRegex(AnalysisClientError, "proposal_sentence_scope_invalid"):
+                await run_semantic_check(fixed_input=fixed, directory=directory, target_document="sensor.md",
+                    submission=self.previous, adapter=adapter, output_directory=directory / "never")
+            self.assertEqual(len(adapter.prompts), 1)
+            self.assertFalse(result["canonical_saved"])
+            self.assertEqual(ReviewStore(self.store).query("sensor.md")["state_revision"], self.initial["state_revision"])
+            updated = await self.current()
+            self.assertEqual(updated["missing_claims"], [])
+            self.assertEqual(updated["submission"]["relations"][0], self.candidate["relations"][0])
+            self.assertEqual(updated["submission"]["entities"][:2], self.candidate["entities"])
+            added = updated["submission"]["relations"][1]
+            self.assertNotEqual(added["subject"], "a")
+            self.assertEqual(added["evidence"], TEXT)
+            self.assertEqual(updated["resolution_bindings"][0]["new_claim_id"], self.old)
+            self.assertEqual(updated["current_reports"], [])
+            [report] = updated["current_sentence_reports"]
+            self.assertEqual(report["sentence_submission"], self.previous)
+            self.assertEqual(report["result_ref"]["sentence_target"], self.target)
+            self.assertEqual(report["result_ref"]["sentence_line"], self.line)
+            self.assertEqual(updated["decisions"][-1]["sentence_line"], self.line)
+            self.assertNotEqual(report["sentence_submission"], updated["submission"])
+            self.assertEqual(updated["result_links"][0]["result_ref"]["added_claim_ids"], [self.old])
+            self.assertEqual(self.store.read("sensor.md"), self.source)
+            response = await self.http.post(self.path + "/apply", json=dict(request_id=uuid4().hex,
+                expected_state_revision=updated["state_revision"], candidate_revision=updated["candidate_ref"]["candidate_revision"]))
+            self.assertEqual(response.status_code, 200, response.text[:300])
+            self.assertTrue(response.json()["data"]["saved"])
+            review = ReviewStore(self.store).query("sensor.md")
+            self.assertEqual(len(review["claims"]), 2)
+            self.assertTrue(all(item["decision"] == "unreviewed" for item in review["claims"]))
+
+    async def test_wrong_scope_or_changed_source_does_not_replace_candidate(self):
+        async with self.app.router.lifespan_context(self.app):
+            for changed in (dict(end=len(self.source.content)), dict(old_claim_id="0" * 64), dict(start=0)):
+                response = await self.http.post(self.path + "/executions", json={**self.body,
+                    "sentence_target": {**self.target, **changed}})
+                self.assertIn(response.status_code, (400, 422), response.text[:200])
+            execution = await self.start()
+            adapter = SentenceAdapter(self.candidate)
+            result = await self.run_personal(execution, adapter)
+            self.assertEqual(result["error"]["code"], "proposal_sentence_evidence_invalid")
+            stopped = (await self.http.get(self.path + "/executions/" + execution["execution_id"])).json()["data"]
+            self.assertEqual(stopped["job"]["reported_status"], "stopped")
+            self.assertEqual(stopped["job"]["state"], "claimed")
+            self.assertEqual((await self.current())["candidate_ref"], self.p["candidate_ref"])
+            self.store.save("sensor.md", BODY + "변경", expected_revision=self.source.revision)
+            result = await self.run_personal(execution, adapter)
+            self.assertFalse(result["ok"])
+            self.assertEqual(len(adapter.prompts), 1)
+            self.assertEqual((await self.current())["submission"], self.candidate)
+
+    async def test_empty_keeps_revision_and_replay_cannot_change_sentence(self):
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            changed = {**self.body, "sentence_target": {**self.target, "start": 0}}
+            conflict = await self.http.post(self.path + "/executions", json=changed)
+            self.assertEqual(conflict.status_code, 409)
+            adapter = SentenceAdapter({**self.previous, "relations": []})
+            adapter.report.update(reviewer_kind="ai_self_check", warnings=["확인 필요"],
+                omissions=["경고 조건을 관계로 표현하지 못했습니다."], unread_ranges=["조건의 단위가 불명확합니다."])
+            result = await self.run_personal(execution, adapter)
+            self.assertTrue(result["ok"], result["error"])
+            current = await self.current()
+            self.assertEqual(current["candidate_ref"], self.p["candidate_ref"])
+            self.assertEqual(current["submission"], self.candidate)
+            self.assertEqual(current["current_reports"], [])
+            [report] = current["current_sentence_reports"]
+            self.assertEqual(report["report"]["diagnostics"]["report"], adapter.report)
+            self.assertEqual(len(current["missing_claims"]), 1)
+            self.assertFalse(current["resolution_bindings"])
+            self.assertEqual(current["result_links"][0]["result_ref"]["added_claim_ids"], [])
+            refused = await self.http.post(self.path + "/apply", json=dict(request_id=uuid4().hex,
+                expected_state_revision=current["state_revision"], candidate_revision=current["candidate_ref"]["candidate_revision"]))
+            self.assertEqual(refused.status_code, 409, refused.text[:220])
+            self.assertEqual((await self.current())["state_revision"], current["state_revision"])
+            replay = await self.run_personal(execution, adapter, resume_dir=result["work_dir"])
+            self.assertTrue(replay["ok"], replay.get("error"))
+            self.assertEqual(len(adapter.prompts), 1)
+            self.assertEqual(len((await self.current())["result_links"]), 1)
+
+    async def test_changed_claim_must_be_explicitly_bound_to_a_result_from_this_sentence(self):
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            adapter = SentenceAdapter(pair("센서", "경고", TEXT, "enables"))
+            result = await self.run_personal(execution, adapter)
+            self.assertTrue(result["ok"], result["error"])
+            current = await self.current()
+            self.assertEqual([claim["claim_id"] for claim in current["missing_claims"]], [self.old])
+            self.assertFalse(current["resolution_bindings"])
+            added = current["result_links"][0]["result_ref"]["added_claim_ids"]
+            self.assertEqual(len(added), 1)
+            async def bind(identifier):
+                return await self.http.post(self.path + "/submissions", json=dict(request_id=uuid4().hex,
+                    expected_state_revision=current["state_revision"], submission=current["submission"],
+                    resolution_bindings=[dict(decision_id=execution["execution_id"], new_claim_id=identifier,
+                                              reason="이전에 빠진 관계와 연결")]))
+            refused = await bind(self.p["preview_claims"][0]["claim_id"])
+            self.assertIn(refused.status_code, (400, 422))
+            self.assertEqual((await self.current())["state_revision"], current["state_revision"])
+            response = await bind(added[0])
+            self.assertEqual(response.status_code, 200, response.text[:240])
+            bound = response.json()["data"]
+            self.assertEqual(bound["resolution_bindings"][0]["new_claim_id"], added[0])
+            self.assertEqual(bound["submission"], current["submission"])
+            self.assertEqual(self.store.read("sensor.md"), self.source)
+
+    async def test_another_decision_while_ai_runs_supersedes_the_sentence(self):
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            adapter = SentenceAdapter(self.previous)
+            generate = adapter.run
+
+            async def change_before_return(**kwargs):
+                current = await self.current()
+                response = await self.http.post(self.path + "/missing-decisions", json=dict(
+                    request_id=uuid4().hex, expected_state_revision=current["state_revision"], old_claim_id=self.old,
+                    candidate_revision=current["candidate_ref"]["candidate_revision"], reason="전체 본문 대조 후 제외",
+                    checked_whole=True, action="exclude"))
+                self.assertEqual(response.status_code, 200, response.text[:200])
+                return await generate(**kwargs)
+
+            adapter.run = change_before_return
+            result = await self.run_personal(execution, adapter)
+            self.assertFalse(result["ok"])
+            self.assertEqual(len(adapter.prompts), 1)
+            self.assertEqual(result["error"]["code"], "proposal_execution_superseded")
+            current = await self.current()
+            self.assertEqual(current["decisions"][-1]["action"], "exclude")
+            self.assertEqual(current["candidate_ref"], self.p["candidate_ref"])
+            self.assertEqual(current["result_links"], [])
+
+    async def test_server_rechecks_the_sentence_even_when_client_validation_is_bypassed(self):
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            calls = []
+
+            async def submit_different_sentence(client, name, arguments):
+                if name == "analysis_job_ontology_generate":
+                    calls.append(name)
+                    # 현재 문서에 실제로 있지만 선택 범위 밖인 관계를 서버에 직접 제출한다.
+                    arguments = {**arguments, "submission": self.candidate}
+                return await tool_call(client, name, arguments)
+
+            with patch("core.client.proposal.tool_call", side_effect=submit_different_sentence):
+                result = await self.run_personal(execution, SentenceAdapter(self.previous))
+            self.assertFalse(result["ok"])
+            self.assertEqual(calls, ["analysis_job_ontology_generate"])
+            self.assertFalse(result["canonical_saved"])
+            current = await self.current()
+            self.assertEqual(current["candidate_ref"], self.p["candidate_ref"])
+            self.assertEqual(current["result_links"], [])
+            self.assertEqual(ReviewStore(self.store).query("sensor.md")["state_revision"], self.initial["state_revision"])
+
+    async def test_ordinary_execution_keeps_full_input_and_semantic_check_is_never_appended_to_sentence(self):
+        async with self.app.router.lifespan_context(self.app):
+            focused = await self.start()
+            adapter = SentenceAdapter(self.previous)
+            with self.assertRaisesRegex(AnalysisClientError, "proposal_sentence_scope_invalid"):
+                await self.run_personal(focused, adapter, semantic_check=True)
+            self.assertEqual(adapter.prompts, [])
+            current = await self.current()
+            self.body.pop("sentence_target")
+            self.body.update(request_id=uuid4().hex, expected_state_revision=current["state_revision"])
+            execution = await self.start()
+            self.assertNotIn("sentence_target", execution)
+            result = await run_proposal(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=self.p["proposal_id"], execution_id=execution["execution_id"],
+                adapter=adapter)
+            self.assertTrue(result["ok"], result["error"])
+            self.assertEqual(len(adapter.prompts), 1)
+            self.assertIn("맥락비공개591", adapter.prompts[0])
+            self.assertIn("앞문장314", adapter.prompts[0])
+            self.assertEqual((await self.current())["submission"], self.previous)

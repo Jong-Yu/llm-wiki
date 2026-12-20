@@ -1,3 +1,4 @@
+import { historySchema, historicalSchema } from '@renderer/domains/documents';
 import { editReason } from '../model/versionChange';
 import { knowledgeGateway } from '@renderer/platform/knowledge';
 import { notifyReadChange } from '@renderer/shared/lib/readQueries';
@@ -32,37 +33,6 @@ const savedSchema = z.object({
   audit_status: z.enum(['recorded', 'pending_reconcile']).optional(),
   audit_error: z.string().nullable().optional(),
   restored_from: z.string().optional(),
-});
-const versionSchema = z.object({
-  history_id: z.string(),
-  revision,
-  size_bytes: z.number().int().nonnegative(),
-  archived_at: z.string().nullable(),
-  author: z
-    .union([
-      z.string(),
-      z
-        .object({ user_id: z.string(), display_name: z.string().optional() })
-        .catchall(z.json()),
-    ])
-    .nullable(),
-  origin: z.object({ kind: z.string() }).catchall(z.json()).optional(),
-  reason: z.string().nullable(),
-});
-const historySchema = z.object({
-  document: z.string(),
-  current: z.object({ revision }),
-  items: z.array(versionSchema),
-  catalog_revision: revision,
-  next_cursor: z.string().nullable(),
-  complete: z.boolean(),
-  truncated: z.boolean(),
-  skipped: z.array(z.object({ history_id: z.string(), code: z.string() })),
-  requires_refresh: z.boolean(),
-});
-const historicalSchema = versionSchema.extend({
-  document: z.string(),
-  content: z.string(),
 });
 export type SaveReceipt = z.infer<typeof savedSchema>;
 export type HistoryPage = z.infer<typeof historySchema>;

@@ -43,6 +43,8 @@ export type DocumentTaskDetailProps = {
   textReviewPath?: string;
   /** 문서 상세의 ‘등록 진행’ 탭 안: 제목·탭 없이 파일 한 줄부터 보입니다(시안 DH-13). */
   embedded?: boolean;
+  sourceName?: ReactNode;
+  showSavedResult?: boolean;
 };
 const stepLabels: Record<DocumentTaskStepState, string> = {
   complete: '완료',
@@ -61,7 +63,17 @@ function documentPath(document: string): string {
   return `/document?${new URLSearchParams({ path: document })}`;
 }
 
-/** 현재 문서의 세 단계와 필요한 행동을 표시하며 읽기·복귀는 실행과 분리합니다. */
+/** 현재 판본이 확인된 문서는 그 문서의 원본 탭에서 분석한 버전을 엽니다. */
+function resultDocumentSourcePath(task: DocumentTaskView): string | null {
+  const saved = task.results.find(
+    (item: DocumentTaskView['results'][number]): boolean => item.current,
+  );
+  return saved
+    ? `/document?${new URLSearchParams({ path: saved.document, view: 'source', sourceVersion: task.sourceVersion })}`
+    : null;
+}
+
+/** 현재 문서의 등록 단계와 필요한 행동을 표시하며 읽기·복귀는 실행과 분리합니다. */
 export function DocumentTaskDetail({
   task,
   busy = false,
@@ -73,12 +85,16 @@ export function DocumentTaskDetail({
   executionContent,
   textReviewPath,
   embedded = false,
+  sourceName,
+  showSavedResult,
 }: DocumentTaskDetailProps): JSX.Element {
   const navigate = useNavigate();
   const resultReturnState = {
     workflowReturnTo: currentViewPath ?? task.detailPath,
   };
-  const sourcePath = `/source?${new URLSearchParams({ sourceId: task.sourceId, version: task.sourceVersion })}`;
+  const sourcePath =
+    resultDocumentSourcePath(task) ??
+    `/source?${new URLSearchParams({ sourceId: task.sourceId, version: task.sourceVersion })}`;
   const recordPath =
     historyPath ??
     (task.jobId
@@ -104,12 +120,17 @@ export function DocumentTaskDetail({
     >
       {embedded ? (
         <div className="flex flex-wrap items-center gap-2">
-          <span className="font-medium">{task.fileName}</span>
-          <span className="text-sm text-muted-foreground">
-            <time dateTime={task.updatedAt}>
-              {formatTimestamp(task.updatedAt)}
-            </time>
+          <span className="font-medium">
+            {sourceName ?? task.fileName}
+            {task.format === 'pdf' && task.measurement?.total
+              ? ` · ${task.measurement.total}쪽`
+              : ''}
           </span>
+          {task.format === 'docx' && !review && (
+            <span className="text-sm text-muted-foreground">
+              Word는 내용 확인 없음
+            </span>
+          )}
           <Link
             className="ml-auto text-sm text-primary hover:underline"
             to={recordPath}
@@ -225,7 +246,7 @@ export function DocumentTaskDetail({
         <footer className={styles.progressFooter}>
           <div className={styles.savedLink}>
             {/* 문서 상세 탭 안에서는 지금 문서·원본 탭이 이미 있어 이동 링크를 두지 않습니다. */}
-            {!embedded && (
+            {(!embedded || (showSavedResult && result)) && (
               <Link
                 className={styles.textLink}
                 to={result ? documentPath(result.document) : sourcePath}
@@ -309,13 +330,64 @@ const attemptLabels: Readonly<
   partial: { label: '일부 변환', variant: 'warning' },
   failed: { label: '실패', variant: 'destructive' },
   cancelled: { label: '중단', variant: 'neutral' },
+  stopped: { label: '중단', variant: 'destructive' },
   report_unconfirmed: { label: '저장 확인 필요', variant: 'warning' },
   '문자 확인 필요': { label: '내용 확인 필요', variant: 'warning' },
 };
 
+type RegistrationStep = Omit<DocumentTaskStep, 'id'> & {
+  id: DocumentTaskStep['id'] | 'review';
+};
+
+/** PDF·프레젠테이션·이미지의 내용 확인은 사람이 할 일이 있는지와 실제 입력 준비 여부로만 표시합니다. */
+function registrationSteps(
+  task: DocumentTaskView,
+  review: boolean,
+): readonly RegistrationStep[] {
+  const [conversion, ...other] = task.steps;
+  if (
+    !conversion ||
+    (!review &&
+      ![
+        'pdf',
+        'ppt',
+        'pptx',
+        'png',
+        'jpg',
+        'jpeg',
+        'tiff',
+        'tif',
+        'webp',
+        'bmp',
+        'gif',
+      ].includes(task.format ?? ''))
+  )
+    return task.steps;
+  const needsReview =
+    review && (task.state === 'review' || conversion.state === 'review');
+  return [
+    needsReview ? { ...conversion, state: 'complete' } : conversion,
+    {
+      id: 'review',
+      title: '내용 확인',
+      state: needsReview
+        ? 'review'
+        : conversion.state === 'complete'
+          ? 'complete'
+          : 'waiting',
+      note: '',
+    },
+    ...other.map((step: DocumentTaskStep): DocumentTaskStep =>
+      needsReview && step.state === 'review'
+        ? { ...step, state: 'waiting' }
+        : step,
+    ),
+  ];
+}
+
 /** 단계 아래 한 줄. 문자 변환은 처리한 쪽수를 그대로 보입니다. */
 function stepDetail(
-  step: DocumentTaskStep,
+  step: RegistrationStep,
   measure: DocumentTaskView['measurement'],
 ): string {
   if (step.state === 'unavailable')
@@ -331,6 +403,35 @@ function stepDetail(
       return `${count}에서 멈춤`;
   }
   return stepLabels[step.state];
+}
+
+type ExecutionRow = Pick<
+  DocumentTaskView['attempts'][number],
+  'id' | 'title' | 'state' | 'startedAt'
+>;
+
+/** 변환 횟수와 저장 단계별 결과를 구분합니다. 아직 실행하지 않은 단계와 추정 상태는 넣지 않습니다. */
+function executionRows(
+  task: DocumentTaskView,
+  steps: readonly RegistrationStep[],
+): ExecutionRow[] {
+  const rows: ExecutionRow[] = [...task.attempts];
+  for (const step of steps) {
+    if (
+      (step.id === 'wiki' || step.id === 'ontology') &&
+      (step.state === 'complete' ||
+        step.state === 'failed' ||
+        step.state === 'stopped')
+    ) {
+      rows.push({
+        id: step.id,
+        title: step.title,
+        state: step.state,
+        startedAt: step.recordedAt ?? null,
+      });
+    }
+  }
+  return rows;
 }
 
 type RegistrationStepsProps = {
@@ -358,8 +459,13 @@ function RegistrationSteps({
   returnState,
 }: RegistrationStepsProps): JSX.Element {
   const measure = task.measurement;
+  const steps = registrationSteps(task, review);
+  const rows = executionRows(task, steps);
   const tone: 'destructive' | 'warning' | 'info' =
-    error || task.state === 'failed' || task.state === 'stopped'
+    error ||
+    steps.some((step: RegistrationStep): boolean => step.state === 'failed') ||
+    task.state === 'failed' ||
+    task.state === 'stopped'
       ? 'destructive'
       : ['partial', 'review', 'unconfirmed'].includes(task.state) || review
         ? 'warning'
@@ -367,80 +473,82 @@ function RegistrationSteps({
   return (
     <section aria-label="현재 작업" className="grid gap-4">
       <ol
-        className="m-0 grid list-none gap-4 p-0"
-        style={{
-          gridTemplateColumns: `repeat(${task.steps.length}, minmax(0, 1fr))`,
-        }}
+        className="m-0 grid list-none grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-4 p-0"
         aria-label="문서 등록 단계"
       >
-        {task.steps.map(
-          (step: DocumentTaskStep, index: number): JSX.Element => {
-            const state = stepTones[step.state];
-            return (
-              <li
-                key={step.id}
-                className="grid gap-3"
-                data-stage={step.id}
-                data-state={step.state}
-                aria-current={
-                  step.id === task.activeStep && task.state !== 'complete'
-                    ? 'step'
-                    : undefined
-                }
-              >
-                <div
+        {steps.map((step: RegistrationStep, index: number): JSX.Element => {
+          const state = stepTones[step.state];
+          return (
+            <li
+              key={step.id}
+              className="grid gap-3"
+              data-stage={step.id}
+              data-state={step.state}
+              aria-current={
+                (step.id === 'review'
+                  ? state === 'review'
+                  : step.id === task.activeStep &&
+                    state !== 'done' &&
+                    !steps.some(
+                      (entry: RegistrationStep): boolean =>
+                        entry.id === 'review' && entry.state === 'review',
+                    )) && task.state !== 'complete'
+                  ? 'step'
+                  : undefined
+              }
+            >
+              <div
+                className={cn(
+                  'h-1 rounded-full bg-border',
+                  state === 'done' && 'bg-success',
+                  state === 'active' && 'bg-primary',
+                  state === 'failed' && 'bg-destructive',
+                  state === 'review' && 'bg-warning',
+                )}
+              />
+              <div className="flex items-start gap-3">
+                <span
+                  aria-hidden="true"
                   className={cn(
-                    'h-1 rounded-full bg-border',
-                    state === 'done' && 'bg-success',
-                    state === 'active' && 'bg-primary',
-                    state === 'failed' && 'bg-destructive',
-                    state === 'review' && 'bg-warning',
+                    'flex size-7 shrink-0 items-center justify-center rounded-full border text-sm font-medium',
+                    state === 'done' &&
+                      'border-transparent bg-success-soft text-success',
+                    state === 'active' && 'border-primary text-primary',
+                    state === 'failed' &&
+                      'border-transparent bg-destructive-soft text-destructive',
+                    state === 'review' &&
+                      'border-transparent bg-warning-soft text-warning',
+                    state === 'wait' && 'text-muted-foreground',
                   )}
-                />
-                <div className="flex items-start gap-3">
+                >
+                  {state === 'done' ? (
+                    <Check className="size-4" />
+                  ) : state === 'active' ? (
+                    <Loader2 className="size-4 animate-spin" />
+                  ) : state === 'failed' ? (
+                    <X className="size-4" />
+                  ) : state === 'review' ? (
+                    <AlertTriangle className="size-4" />
+                  ) : (
+                    index + 1
+                  )}
+                </span>
+                <div className="grid min-w-0">
+                  <h2 className="m-0 text-base font-medium">{step.title}</h2>
                   <span
-                    aria-hidden="true"
                     className={cn(
-                      'flex size-7 shrink-0 items-center justify-center rounded-full border text-sm font-medium',
-                      state === 'done' &&
-                        'border-transparent bg-success-soft text-success',
-                      state === 'active' && 'border-primary text-primary',
-                      state === 'failed' &&
-                        'border-transparent bg-destructive-soft text-destructive',
-                      state === 'review' &&
-                        'border-transparent bg-warning-soft text-warning',
-                      state === 'wait' && 'text-muted-foreground',
+                      'text-sm text-muted-foreground',
+                      state === 'failed' && 'text-destructive',
+                      state === 'review' && 'text-warning',
                     )}
                   >
-                    {state === 'done' ? (
-                      <Check className="size-4" />
-                    ) : state === 'active' ? (
-                      <Loader2 className="size-4 animate-spin" />
-                    ) : state === 'failed' ? (
-                      <X className="size-4" />
-                    ) : state === 'review' ? (
-                      <AlertTriangle className="size-4" />
-                    ) : (
-                      index + 1
-                    )}
+                    {stepDetail(step, measure)}
                   </span>
-                  <div className="grid min-w-0">
-                    <h2 className="m-0 text-base font-medium">{step.title}</h2>
-                    <span
-                      className={cn(
-                        'text-sm text-muted-foreground',
-                        state === 'failed' && 'text-destructive',
-                        state === 'review' && 'text-warning',
-                      )}
-                    >
-                      {stepDetail(step, measure)}
-                    </span>
-                  </div>
                 </div>
-              </li>
-            );
-          },
-        )}
+              </div>
+            </li>
+          );
+        })}
       </ol>
       <div
         data-progress-focus
@@ -520,7 +628,7 @@ function RegistrationSteps({
           ) : null}
         </span>
       </div>
-      {task.attempts.length > 0 && (
+      {rows.length > 0 && (
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -530,33 +638,29 @@ function RegistrationSteps({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {task.attempts.map(
-              (attempt: DocumentTaskView['attempts'][number]): JSX.Element => {
-                const result = attemptLabels[attempt.state] ?? {
-                  label: '상태 확인 필요',
-                  variant: 'warning' as const,
-                };
-                return (
-                  <TableRow key={attempt.id}>
-                    <TableCell className="font-medium">
-                      {attempt.title}
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={result.variant}>{result.label}</Badge>
-                    </TableCell>
-                    <TableCell className="tabular-nums text-muted-foreground">
-                      {attempt.startedAt ? (
-                        <time dateTime={attempt.startedAt}>
-                          {formatTimestamp(attempt.startedAt)}
-                        </time>
-                      ) : (
-                        '기록 없음'
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              },
-            )}
+            {rows.map((attempt: ExecutionRow): JSX.Element => {
+              const result = attemptLabels[attempt.state] ?? {
+                label: '상태 확인 필요',
+                variant: 'warning' as const,
+              };
+              return (
+                <TableRow key={attempt.id}>
+                  <TableCell className="font-medium">{attempt.title}</TableCell>
+                  <TableCell>
+                    <Badge variant={result.variant}>{result.label}</Badge>
+                  </TableCell>
+                  <TableCell className="tabular-nums text-muted-foreground">
+                    {attempt.startedAt ? (
+                      <time dateTime={attempt.startedAt}>
+                        {formatTimestamp(attempt.startedAt)}
+                      </time>
+                    ) : (
+                      '기록 없음'
+                    )}
+                  </TableCell>
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       )}
@@ -611,7 +715,7 @@ export function DocumentTaskDetailLoading({
           aria-label="문서 등록 단계"
           aria-hidden="true"
         >
-          {['문자 변환', 'Wiki 생성', '온톨로지 구성'].map(
+          {['문자 변환', 'Wiki 생성', '관계 추출'].map(
             (title: string, index: number): JSX.Element => (
               <li key={title} className="grid gap-3">
                 <div className="h-1 rounded-full bg-border" />

@@ -45,8 +45,7 @@ const APPLY_REASON = '관계 정리';
 const UNDO_REASON = '반영 직후 되돌림';
 /** 서버가 한 번에 받는 정리 항목 수입니다. */
 const APPLY_LIMIT = 50;
-/** 정리 알림은 하나만 둡니다. 새 반영 알림이 앞 알림을 바꿔 ‘되돌리기’는 늘 마지막 반영을 가리킵니다. */
-const CLEANUP_TOAST = 'ontology-cleanup';
+const CLEANUP_NOTICE = 'ontology-cleanup:';
 
 /** 시안 OD-08: 정리할 항목을 보이고 ‘반영’ 한 번으로 모두 정리합니다. 반영 뒤 알림에서 되돌릴 수 있습니다. */
 export function OntologyCleanupPage({
@@ -94,19 +93,29 @@ export function OntologyCleanupPage({
     const receipt = model.receipt;
     if (!receipt || announced.current === receipt) return;
     announced.current = receipt;
+    // 되돌리기로 닫히는 알림이 다음 문서의 반영 알림까지 지우지 않게 매번 새 ID를 받습니다.
+    const id = CLEANUP_NOTICE + receipt.event_id;
+    for (const notice of toast.getToasts()) {
+      if (
+        typeof notice.id === 'string' &&
+        notice.id.startsWith(CLEANUP_NOTICE) &&
+        notice.id !== id
+      )
+        toast.dismiss(notice.id);
+    }
     const warning =
       receipt.cleanup_failures.length > 0
         ? `저장은 완료됐지만 임시 파일 정리 ${receipt.cleanup_failures.length}건을 확인해야 합니다. 다시 반영하지 마세요.`
         : undefined;
     if (receipt.event.action === 'cleanup_undo') {
       toast.success('정리를 되돌렸습니다', {
-        id: CLEANUP_TOAST,
+        id,
         description: warning,
       });
       return;
     }
     toast.success(`관계 ${receipt.event.items.length}개를 정리했습니다`, {
-      id: CLEANUP_TOAST,
+      id,
       description:
         warning ??
         `${documentDisplayName(receipt.document)} · 원문과 판단 기록은 그대로 남습니다.`,

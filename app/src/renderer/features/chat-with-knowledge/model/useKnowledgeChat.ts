@@ -105,6 +105,7 @@ export type KnowledgeChatModel = {
   send: () => Promise<void>;
   /** 근거가 부족했던 질문을 사용자가 허락한 경우에만 웹을 켜고 한 번 다시 묻습니다(D-186). */
   askWithWebOnce: (question: string) => Promise<void>;
+  askWithoutTemplate: () => Promise<void>;
   retry: () => Promise<void>;
   refresh: () => Promise<void>;
   confirm: () => Promise<void>;
@@ -115,7 +116,8 @@ export type KnowledgeChatModel = {
     id: string,
     questionRunId?: string,
   ) => Promise<ChatThread | null>;
-  clearDocumentScope: () => void;
+  clearDocumentScope: (document?: string) => void;
+  setDocumentScope: (documents: readonly string[]) => void;
   /** 입력창 ‘@문서’로 고른 문서를 질문 범위에 더합니다(최대 8개). */
   addDocumentScope: (document: string) => void;
   diagnose: () => Promise<void>;
@@ -448,10 +450,14 @@ export function useKnowledgeChat(
   }
 
   /** 검색과 고정 근거 준비가 성공한 질문만 저장 후 명시 실행합니다. */
-  async function send(once?: { question: string }): Promise<void> {
+  async function send(once?: {
+    question: string;
+    web: boolean;
+    attachments: ChatAttachment[];
+  }): Promise<void> {
     await perform(async (): Promise<void> => {
       // ‘이번만 허락’: 첨부·템플릿 없이 원래 질문 문장만, 이 한 번만 웹을 켭니다. 토글 값은 바꾸지 않습니다.
-      const webEnabled = once ? true : thread.webEnabled;
+      const webEnabled = once ? once.web : thread.webEnabled;
       if (
         stateRef.current.pending ||
         thread.startUnconfirmed ||
@@ -469,7 +475,7 @@ export function useKnowledgeChat(
         await replyToClarification(clarification);
         return;
       }
-      const attachments = once ? [] : thread.attachments;
+      const attachments = once ? once.attachments : thread.attachments;
       // 저장·전송하는 질문은 붙여넣은 자료를 구분 표지와 함께 포함하고, 제목과 검색에는 질문 문장을 씁니다.
       const template = once ? null : templateById(thread.template);
       const registeredId = once ? null : registeredTemplateId(thread.template);
@@ -501,11 +507,16 @@ export function useKnowledgeChat(
       const web = webEnabled
         ? (await chatRunsApi.webSearch({ ...session, question })).web
         : null;
-      setPhase('질문을 문서에 쓰인 말로 바꾸고 있어요');
+      const restricted = thread.retrievalScope === 'selected';
+      if (restricted && thread.documents.length === 0)
+        throw new Error(
+          '선택한 문서가 없습니다. 찾을 범위를 다시 골라 주세요.',
+        );
+      if (!restricted) setPhase('질문을 문서에 쓰인 말로 바꾸고 있어요');
       // 일상어 질문도 정답 문서를 찾도록 질문 문장만 AI에 보내 검색어로 풀어 옵니다(D-182).
       // 실패·시간 초과는 빈 목록이며, 그때는 원래 질문으로 서버 색인이 문서를 고릅니다.
       const terms =
-        question.trim().length <= 2000
+        !restricted && question.trim().length <= 2000
           ? (
               await chatRunsApi
                 .searchTerms({ ...session, question })
@@ -523,12 +534,12 @@ export function useKnowledgeChat(
         { operation: 'questionContext' }
       >['input'] = {
         mode: 'on_demand',
-        retrieval_scope: 'workspace',
+        retrieval_scope: thread.retrievalScope,
         lookup_question: question,
         ...(searchTerms ? { search_terms: searchTerms } : {}),
         documents: thread.documents,
         required_documents: thread.documents,
-        allow_empty: true,
+        allow_empty: !restricted,
         ...(web ? { web } : {}),
       };
       const basis = await requestChat({
@@ -557,7 +568,7 @@ export function useKnowledgeChat(
         retrieval.complete !== true;
       setFoundCount(preparedCount);
       patchThread({
-        searchNotice: `${partialRetrieval ? '검색 범위 일부만 확인했습니다. ' : ''}허용된 공간에서 관련 문서 ${preparedCount}개와 검토 근거를 준비했습니다.${web ? ` ${webBasisSummary({ web }) ?? ''}` : ''}`,
+        searchNotice: `${partialRetrieval ? '검색 범위 일부만 확인했습니다. ' : ''}${restricted ? '선택한 문서에서' : '허용된 공간에서'} 관련 문서 ${preparedCount}개와 검토 근거를 준비했습니다.${web ? ` ${webBasisSummary({ web }) ?? ''}` : ''}`,
       });
       let current: ChatEnvelope;
       if (thread.conversationId)
@@ -1003,6 +1014,41 @@ export function useKnowledgeChat(
   }, [state.activeId, ready]);
   const activeRunId = run?.id;
   const activeRun = chatRunActive(run);
+  // 서버가 아직 대기 중인 것으로 보일 때 로컬 제출이 먼저 끝나면 주기 조회가 끊어집니다.
+  // 같은 제출의 영수증과 대화만 한 번 더 읽고, 실제 저장 미확인은 수동 확인으로 남깁니다.
+  const finishedRequest =
+    run &&
+    run.id === thread.runId &&
+    !activeRun &&
+    (run.status === 'queued' || run.status === 'running') &&
+    run.local.status === 'exited' &&
+    run.local.requestId &&
+    chatRunUncertain(run)
+      ? run.local.requestId
+      : null;
+  const checkedReceipt = useRef<string | null>(null);
+  useEffect((): void => {
+    if (
+      !finishedRequest ||
+      checkedReceipt.current === finishedRequest ||
+      !ready ||
+      busy ||
+      invalidScope ||
+      state.pending ||
+      thread.startUnconfirmed
+    )
+      return;
+    checkedReceipt.current = finishedRequest;
+    void refreshFromEffect();
+  }, [
+    finishedRequest,
+    ready,
+    busy,
+    invalidScope,
+    state.pending,
+    thread.startUnconfirmed,
+  ]);
+
   useEffect((): (() => void) | undefined => {
     if (!activeRunId || busy || invalidScope || !activeRun) return;
     let reading = false;
@@ -1194,7 +1240,36 @@ export function useKnowledgeChat(
       if (!ready) setRecoveryAttempt(recoveryAttempt + 1);
     },
     send: (): Promise<void> => send(),
-    askWithWebOnce: (question: string): Promise<void> => send({ question }),
+    askWithWebOnce: (question: string): Promise<void> =>
+      send({ question, web: true, attachments: [] }),
+    // 원래 질문과 첨부만 재사용합니다. 템플릿이나 외부 검색 허락을 이어 쓰지 않습니다.
+    askWithoutTemplate: async (): Promise<void> => {
+      if (
+        !run ||
+        run.id !== thread.runId ||
+        run.questionTurnId !== thread.questionTurnId ||
+        (run.status !== 'failed' && run.local.status !== 'failed') ||
+        run.answers.length ||
+        run.receipts.some(
+          (receipt: QuestionDetail['receipts'][number]): boolean =>
+            receipt.saved !== false,
+        ) ||
+        chatAwaitingClarification(conversationRef.current)
+      )
+        return;
+      const original = chatTurns(conversationRef.current).find(
+        (turn: ChatTurn): boolean =>
+          turn.id === run.questionTurnId && turn.role === 'user',
+      );
+      if (!original) return;
+      const question = splitQuestion(original.content);
+      if (!question.registeredTemplate) return;
+      await send({
+        question: question.question,
+        web: false,
+        attachments: question.attachments,
+      });
+    },
     retry,
     refresh,
     confirm,
@@ -1202,7 +1277,32 @@ export function useKnowledgeChat(
     newChat,
     selectChat,
     openConversation,
-    clearDocumentScope: (): void => {
+    setDocumentScope: (documents: readonly string[]): void => {
+      if (
+        locked.current ||
+        stateRef.current.pending ||
+        chatRunActive(run) ||
+        chatAwaitingClarification(conversationRef.current) ||
+        !documents.length ||
+        documents.length > 8 ||
+        !documents.every(isDocumentPath)
+      )
+        return;
+      patchThread({
+        documents: [...new Set(documents)],
+        retrievalScope: 'selected',
+        noEvidenceQuestion: null,
+        searchNotice: '',
+      });
+    },
+    clearDocumentScope: (document?: string): void => {
+      const current = stateRef.current.threads.find(
+        (item: ChatThread): boolean => item.id === stateRef.current.activeId,
+      );
+      if (!current) return;
+      const remaining = document
+        ? current.documents.filter((path: string): boolean => path !== document)
+        : [];
       if (
         !locked.current &&
         !stateRef.current.pending &&
@@ -1210,7 +1310,10 @@ export function useKnowledgeChat(
         !chatAwaitingClarification(conversationRef.current)
       )
         patchThread({
-          documents: [],
+          documents: remaining,
+          retrievalScope: remaining.length
+            ? current.retrievalScope
+            : 'workspace',
           noEvidenceQuestion: null,
           searchNotice: '',
         });

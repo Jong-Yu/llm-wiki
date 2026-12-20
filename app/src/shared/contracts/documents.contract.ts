@@ -68,6 +68,8 @@ const wikiItemSchema = z.object({
   graphStatus: graphStatusSchema.optional(),
   /** 목록 표시용 판본 수(현재 판 포함)입니다. 서버가 주지 않으면 없습니다. */
   versionCount: z.number().int().min(1).optional(),
+  /** 원본 파일과 구분한 현재 Wiki 전체 파일의 UTF-8 바이트 수입니다. */
+  sizeBytes: countSchema.optional(),
 });
 export const sourceFormatSchema = z.enum([
   'md',
@@ -229,6 +231,7 @@ const rawWikiSchema = z.strictObject({
   source_status: z.enum(['unlinked', 'linked', 'unknown']),
   graph_status: graphStatusSchema.optional(),
   version_count: z.number().int().min(1).optional(),
+  size_bytes: countSchema.optional(),
 });
 const rawSourceSchema = z.strictObject({
   kind: z.literal('source'),
@@ -334,6 +337,9 @@ export function parseLinkedDocuments(
           sourceStatus: item.source_status,
           ...(item.graph_status ? { graphStatus: item.graph_status } : {}),
           ...(item.version_count ? { versionCount: item.version_count } : {}),
+          ...(item.size_bytes !== undefined
+            ? { sizeBytes: item.size_bytes }
+            : {}),
         },
       ];
     },
@@ -384,6 +390,9 @@ export function parseDocumentListResponse(
             sourceStatus: item.source_status,
             ...(item.graph_status ? { graphStatus: item.graph_status } : {}),
             ...(item.version_count ? { versionCount: item.version_count } : {}),
+            ...(item.size_bytes !== undefined
+              ? { sizeBytes: item.size_bytes }
+              : {}),
           },
     ),
     scope: data.scope,

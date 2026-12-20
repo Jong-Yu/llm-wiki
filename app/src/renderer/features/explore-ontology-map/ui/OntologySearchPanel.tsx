@@ -454,34 +454,35 @@ export function OntologySearchPanel(
               scope="검색 대상 전체 문서"
             />
           )}
-          {page && !startPage && page.items.length > 0 && (
-            <footer className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="flex-1">
-                {recent
-                  ? `전체 문서 ${page.total.toLocaleString()}개 중 최근 ${page.items.length}개`
-                  : page.next_cursor
-                    ? `불러온 ${page.items.length} / ${page.total.toLocaleString()}건`
-                    : documentFilter
-                      ? `개념 ${page.total.toLocaleString()}개`
-                      : `검색 결과 ${page.total.toLocaleString()}건`}
-              </span>
-              {page.next_cursor && (
-                <KitButton
-                  variant="ghost"
-                  size="sm"
-                  disabled={searching}
-                  onClick={onMore}
-                >
-                  {searching
-                    ? '불러오는 중'
-                    : recent
-                      ? '문서 더 보기'
-                      : '더 보기'}
-                  <ChevronDown />
-                </KitButton>
-              )}
-            </footer>
-          )}
+          {page &&
+            !startPage &&
+            page.items.length > 0 &&
+            (recent || page.next_cursor || documentFilter) && (
+              <footer className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="flex-1">
+                  {recent
+                    ? `전체 문서 ${page.total.toLocaleString()}개 중 최근 ${page.items.length}개`
+                    : page.next_cursor
+                      ? `불러온 ${page.items.length} / ${page.total.toLocaleString()}건`
+                      : `개념 ${page.total.toLocaleString()}개`}
+                </span>
+                {page.next_cursor && (
+                  <KitButton
+                    variant="ghost"
+                    size="sm"
+                    disabled={searching}
+                    onClick={onMore}
+                  >
+                    {searching
+                      ? '불러오는 중'
+                      : recent
+                        ? '문서 더 보기'
+                        : '더 보기'}
+                    <ChevronDown />
+                  </KitButton>
+                )}
+              </footer>
+            )}
         </div>
       </div>
     </section>

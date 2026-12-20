@@ -1,5 +1,20 @@
-import type { QuestionCommentary } from '@contracts/questionRuns.contract';
+import type {
+  QuestionCommentary,
+  QuestionSession,
+} from '@contracts/questionRuns.contract';
+import { useQuery } from '@tanstack/react-query';
+import type { QueryFunctionContext } from '@tanstack/react-query';
+import { useReadQueries } from '@renderer/shared/lib/readQueries';
+import { questionReviews } from '../api/knowledgeChat.api';
+import type { QuestionReview } from '../api/knowledgeChat.api';
+import { useState } from 'react';
 import type { JSX } from 'react';
+import { documentDisplayName } from '@renderer/domains/documents';
+import { isDocumentPath } from '@contracts/documents.contract';
+import type { QuestionEvidence } from '@contracts/questionRuns.contract';
+import { chatTurns } from '../model/chatState';
+import type { ChatTurn } from '../model/chatState';
+import { splitQuestion } from '../model/externalMaterial';
 import { Link } from 'react-router';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import type { KnowledgeChatModel } from '../model/useKnowledgeChat';
@@ -12,7 +27,21 @@ import {
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
 import styles from './KnowledgeChat.module.scss';
-import { Bot, CircleCheck, History, RotateCcw } from 'lucide-react';
+import {
+  Bot,
+  CircleCheck,
+  History,
+  RotateCcw,
+  ArrowRight,
+  FileText,
+  Settings,
+  KeyRound,
+  Circle,
+  Search,
+  ChevronDown,
+  LoaderCircle,
+  Clock,
+} from 'lucide-react';
 import {
   Alert,
   AlertActions,
@@ -61,6 +90,7 @@ export function chatProblem(
   return model.error ? 'other' : null;
 }
 type FeedbackProps = {
+  session: QuestionSession;
   model: KnowledgeChatModel;
   working: boolean;
   running: boolean;
@@ -91,11 +121,278 @@ const failureActions = {
   retryAnswer: { label: '답변 다시 시도', command: 'retry' },
 } satisfies Record<string, FailureAction>;
 type FailureActionId = keyof typeof failureActions;
-type FailureProps = Pick<FeedbackProps, 'model' | 'disabled' | 'showRetry'> & {
+type FailureProps = Pick<
+  FeedbackProps,
+  'session' | 'model' | 'disabled' | 'showRetry'
+> & {
   problem: Problem;
 };
+type SaveStatusProps = Pick<FeedbackProps, 'model' | 'disabled'> & {
+  problem: 'pending' | 'uncertain';
+};
+
+/** 응답이 끊긴 접수는 같은 요청의 수신 기록만 읽습니다. 작업이나 답변을 다시 보내지 않습니다. */
+export function ChatSaveStatus({
+  model,
+  disabled,
+  problem,
+}: SaveStatusProps): JSX.Element | null {
+  const [checking, setChecking] = useState(false);
+  const pending = problem === 'pending';
+  if (model.busy && !checking) return null;
+  /** 버튼으로 조회한 시간에만 확인 중 표시를 켭니다. */
+  async function check(): Promise<void> {
+    if (checking || disabled) return;
+    setChecking(true);
+    try {
+      if (pending) await model.confirm();
+      else await model.refresh();
+    } finally {
+      setChecking(false);
+    }
+  }
+  return (
+    <Alert
+      variant="warning"
+      role="status"
+      className="mt-3 !max-w-none"
+      data-chat-save-status
+    >
+      <Clock />
+      <AlertTitle>
+        {checking
+          ? '대화 저장 결과를 서버에서 확인하고 있습니다'
+          : model.pending?.step === 'artifact'
+            ? '파일 저장 결과를 확인해야 해요'
+            : '대화 저장 결과를 확인해야 해요'}
+      </AlertTitle>
+      {!checking && (
+        <AlertDescription>
+          {model.error ||
+            '같은 요청의 저장 기록을 확인한 뒤 계속할 수 있습니다.'}
+        </AlertDescription>
+      )}
+      <AlertActions>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled || checking}
+          onClick={(): void => {
+            void check();
+          }}
+        >
+          {checking ? (
+            <>
+              <LoaderCircle className="animate-spin" />
+              확인하는 중
+            </>
+          ) : pending ? (
+            '같은 요청 확인'
+          ) : (
+            '저장 상태 다시 확인'
+          )}
+        </Button>
+      </AlertActions>
+    </Alert>
+  );
+}
+
+const reviewLabels = new Map([
+  ['unreviewed', '미검토'],
+  ['accept', '승인'],
+  ['edit', '수정'],
+  ['reject', '반려'],
+  ['defer', '보류'],
+  ['policy', '정책'],
+]);
+
+/** 검토 읽기 제한은 미판단 수와 다릅니다. 실제 질문에 쓰인 문서에서 검토할 수 있게 합니다. */
+function TemplateReviewNotice({
+  session,
+  model,
+  disabled,
+}: Pick<FeedbackProps, 'session' | 'model' | 'disabled'>): JSX.Element {
+  const run = model.run;
+  const question = chatTurns(model.conversation).find(
+    (item: ChatTurn): boolean =>
+      item.id === run?.questionTurnId && item.role === 'user',
+  );
+  const template = question
+    ? splitQuestion(question.content).registeredTemplate
+    : null;
+  const documents =
+    run?.evidence.filter(
+      (entry: QuestionEvidence): boolean =>
+        entry.kind === 'document' && isDocumentPath(entry.label),
+    ) ?? [];
+  const { cache, snapshot } = useReadQueries();
+  const reviews = useQuery({
+    queryKey: cache.key('chat-question-reviews', session, run?.id, documents),
+    enabled: documents.length > 0 && !snapshot.failure,
+    retry: false,
+    queryFn: ({
+      signal,
+    }: QueryFunctionContext): ReturnType<typeof questionReviews> =>
+      questionReviews(session, documents, signal),
+  });
+  const summary =
+    reviews.isError || snapshot.failure ? undefined : reviews.data;
+  const canRepeat =
+    !!template &&
+    !!run &&
+    run.id === model.thread.runId &&
+    run.questionTurnId === model.thread.questionTurnId &&
+    run.answers.length === 0 &&
+    !run.receipts.some(
+      (receipt: NonNullable<typeof run>['receipts'][number]): boolean =>
+        receipt.saved !== false,
+    );
+  return (
+    <AssistantMessage>
+      <div className="grid gap-3" data-chat-run-failure>
+        <p role="alert">
+          {template
+            ? `‘${template.template.name}’ 양식에 적용할`
+            : '자료에 적용된'}{' '}
+          검토 판단을 모두 확인하지 못해 작성을 멈췄습니다. 질문과 첨부는 남아
+          있습니다.
+        </p>
+        <section
+          className="grid gap-2 rounded-lg border p-4"
+          aria-label="답변 전 검토"
+        >
+          <div className="flex items-center justify-between gap-2 text-sm">
+            <h3 className="m-0 font-semibold">답변 전에 확인할 관계</h3>
+            {summary && summary.total > 0 && (
+              <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs">
+                {summary.incomplete ? '조회한 관계 중 ' : ''}미검토{' '}
+                {summary.unreviewed}
+              </span>
+            )}
+          </div>
+          {reviews.isFetching && !summary && (
+            <span role="status" className="text-xs text-muted-foreground">
+              질문에 쓰인 자료를 확인하고 있습니다.
+            </span>
+          )}
+          {!!summary?.rows.length && (
+            <ul className="m-0 grid max-h-32 list-none gap-0.5 overflow-auto p-0">
+              {summary.rows.map((item: QuestionReview): JSX.Element => {
+                const decision = reviewLabels.get(item.decision) ?? '검토 기록';
+                return (
+                  <li key={JSON.stringify([item.document, item.id])}>
+                    <Link
+                      className="focus-ring flex items-center gap-2 rounded-md px-1 py-0.5 text-sm text-foreground! no-underline! hover:underline!"
+                      title={documentDisplayName(item.document)}
+                      to={
+                        '/ontology?' +
+                        new URLSearchParams({
+                          path: item.document,
+                          document: item.document,
+                          view: 'detail',
+                          claim: item.id,
+                        })
+                      }
+                    >
+                      {item.decision === 'unreviewed' ? (
+                        <Circle
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-warning"
+                        />
+                      ) : (
+                        <CircleCheck
+                          aria-hidden
+                          className="size-3.5 shrink-0 text-muted-foreground"
+                        />
+                      )}
+                      <span className="min-w-0 flex-1 break-words">
+                        {item.title}
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {decision}
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {summary && summary.total > summary.rows.length && (
+            <p className="text-xs text-muted-foreground">
+              확인한 {summary.total}건 중 {summary.rows.length}건을 표시합니다.
+            </p>
+          )}
+          {documents.length > 0 && (
+            <details open={!summary?.rows.length && !reviews.isFetching}>
+              <summary className="cursor-pointer text-sm text-muted-foreground">
+                질문에 쓰인 문서 {documents.length}개
+              </summary>
+              <ul className="m-0 grid max-h-36 list-none gap-1 overflow-auto p-0">
+                {documents.map((item: QuestionEvidence): JSX.Element => (
+                  <li key={item.label}>
+                    <Link
+                      data-slot="question-evidence-link"
+                      className="focus-ring flex items-center gap-2 rounded-md py-1 text-sm text-foreground no-underline underline-offset-4 hover:underline"
+                      to={`/ontology?${new URLSearchParams({ path: item.label, document: item.label, view: 'reviews' })}`}
+                    >
+                      <FileText className="size-4 shrink-0 text-muted-foreground" />
+                      {documentDisplayName(item.label)}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+          {(summary?.incomplete || reviews.isError) && (
+            <p className="text-xs text-muted-foreground">
+              일부 문서는 질문 당시의 판단을 확인할 수 없습니다.
+            </p>
+          )}
+          <div className="flex flex-wrap gap-2">
+            <Button asChild size="sm">
+              <Link
+                to={
+                  documents.length === 1
+                    ? `/review?document=${encodeURIComponent(documents[0].label)}`
+                    : '/review'
+                }
+              >
+                할 일에서 판단 <ArrowRight />
+              </Link>
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={disabled}
+              onClick={(): void => {
+                void model.retry();
+              }}
+            >
+              다시 묻기
+            </Button>
+          </div>
+        </section>
+        {canRepeat && (
+          <Button
+            className="w-fit"
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={(): void => {
+              void model.askWithoutTemplate();
+            }}
+          >
+            템플릿 없이 답하기
+          </Button>
+        )}
+      </div>
+    </AssistantMessage>
+  );
+}
+
 /** 오류 설명과 복구 동작을 제공하며 불확실한 저장을 자동 재시도하지 않는다. */
 function FailureNotice({
+  session,
   model,
   problem,
   disabled,
@@ -103,6 +400,50 @@ function FailureNotice({
 }: FailureProps): JSX.Element {
   const errorCode = currentRunErrorCode(model);
   const failure = chatRunFailure(errorCode);
+  const loginRequired =
+    errorCode === 'ai_login_required' ||
+    errorCode === 'ai_authentication_failed' ||
+    errorCode === 'ai_session_credentials_unavailable';
+  if (problem === 'failed' && errorCode === 'question_source_judgments_unread')
+    return (
+      <TemplateReviewNotice
+        session={session}
+        model={model}
+        disabled={disabled}
+      />
+    );
+  if (problem === 'connection' && loginRequired)
+    return (
+      <div
+        data-chat-run-failure
+        role="alert"
+        className="mx-auto grid justify-items-center gap-2 py-5 text-center"
+      >
+        <div className="grid size-12 place-items-center rounded-xl bg-muted text-muted-foreground">
+          <KeyRound aria-hidden className="size-6" />
+        </div>
+        <h2 className="text-lg font-semibold">AI 로그인이 풀렸습니다</h2>
+        <p className="text-sm text-muted-foreground">
+          다시 로그인하면 이 질문을 이어서 보낼 수 있습니다.
+        </p>
+        <Button size="sm" asChild>
+          <Link to="/settings?section=ai">
+            <Settings />
+            다시 로그인
+          </Link>
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={disabled}
+          onClick={(): void => {
+            void model.diagnose();
+          }}
+        >
+          연결 다시 확인
+        </Button>
+      </div>
+    );
   const reasons = {
     pending:
       '이전 요청의 응답을 확인하지 못했어요. 같은 요청의 저장 상태를 먼저 확인해 주세요.',
@@ -130,6 +471,48 @@ function FailureNotice({
   // 시안 CH-25: 답 자리 안에 오류 상자(아이콘 · 제목 · 이유)와 행동 단추를 함께 둡니다.
   return (
     <AssistantMessage>
+      {problem === 'failed' && model.run && (
+        <div className="mb-3 grid gap-2 text-sm text-muted-foreground">
+          {model.run.evidence.some(
+            (item: QuestionEvidence): boolean => item.kind === 'document',
+          ) && (
+            <p className="flex items-center gap-2">
+              <Search className="size-4" />
+              위키 검색 · 문서{' '}
+              {
+                new Set(
+                  model.run.evidence
+                    .filter(
+                      (item: QuestionEvidence): boolean =>
+                        item.kind === 'document',
+                    )
+                    .map((item: QuestionEvidence): string => item.label),
+                ).size
+              }
+              개
+            </p>
+          )}
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-2 text-destructive">
+              <Bot className="size-4" />
+              AI 실행 실패{' '}
+              <ChevronDown className="size-3.5 group-open:rotate-180" />
+            </summary>
+            <div className="mt-2 rounded-md border bg-muted/40 p-3 text-xs">
+              {errorCode === 'ai_incomplete_turn' ? (
+                <p>
+                  AI 프로그램이 답변 완료 신호를 보내기 전에 종료되었습니다.
+                </p>
+              ) : (
+                <p>{failure.title}</p>
+              )}
+              {errorCode && /^ai_[a-z_]{1,64}$/u.test(errorCode) && (
+                <code>{errorCode}</code>
+              )}
+            </div>
+          </details>
+        </div>
+      )}
       <Alert variant="destructive" role="alert" data-chat-run-failure>
         <Bot />
         <AlertTitle>
@@ -232,13 +615,11 @@ function AnswerProgress({
   const steps = commentaries.length;
   if (steps === 0)
     return (
-      <ul role="status" data-chat-progress className="m-0 mb-3 list-none p-0">
-        <li>
-          <TraceLine status="running">
-            <TraceTitle>{message}</TraceTitle>
-          </TraceLine>
-        </li>
-      </ul>
+      <div role="status" data-chat-progress className="mb-3">
+        <TraceLine status="running">
+          <TraceTitle>{message}</TraceTitle>
+        </TraceLine>
+      </div>
     );
   return (
     <div role="status" data-chat-commentaries className="mb-3 grid gap-1">
@@ -283,6 +664,7 @@ function AnswerProgress({
 }
 /** 생성 중 미리보기와 클라이언트의 오류·저장 상태를 구분해 표시합니다. */
 export function ChatRunFeedback({
+  session,
   model,
   working,
   running,
@@ -340,14 +722,18 @@ export function ChatRunFeedback({
           )}
         </AssistantMessage>
       )}
-      {!working && problem && (
-        <FailureNotice
-          model={model}
-          problem={problem}
-          disabled={disabled}
-          showRetry={showRetry}
-        />
-      )}
+      {!working &&
+        problem &&
+        problem !== 'pending' &&
+        problem !== 'uncertain' && (
+          <FailureNotice
+            session={session}
+            model={model}
+            problem={problem}
+            disabled={disabled}
+            showRetry={showRetry}
+          />
+        )}
       {run?.answerReadError && (
         <StatusNotice variant="box" tone="warning">
           {run.answerReadError}

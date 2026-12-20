@@ -27,10 +27,11 @@ export async function registerRuntimeHandlers(
   const service = new RuntimeSettingsService(
     join(app.getPath('userData'), 'runtime-settings'),
     app.isPackaged ? '' : resolve(app.getAppPath(), '..'),
-    async (kind: RuntimePathKind): Promise<string | null> => {
+    async (kind: RuntimePathKind, hint?: string): Promise<string | null> => {
       const parent = getWindow();
       if (!parent) return null;
       const result = await dialog.showOpenDialog(parent, {
+        ...(hint ? { defaultPath: hint } : {}),
         title:
           kind === 'root'
             ? '문서 처리 프로그램 폴더 선택'
@@ -66,6 +67,26 @@ export async function registerRuntimeHandlers(
       try {
         if (args.length !== 1) throw new Error('invalid_request');
         const request = runtimeRequestSchema.parse(args[0]);
+        if (
+          request.operation === 'path-options' ||
+          request.operation === 'browse-path'
+        ) {
+          const data =
+            request.operation === 'browse-path'
+              ? await service.pathOptions(request.kind, true, request.hint)
+              : await service.pathOptions(request.kind);
+          return { ok: true, data };
+        }
+        if (
+          request.operation === 'save-path' ||
+          request.operation === 'restore-path'
+        ) {
+          const data = await service.savePath(
+            request.kind,
+            request.operation === 'save-path' ? request.candidateId : null,
+          );
+          return { ok: true, data };
+        }
         const data =
           request.operation === 'select-provider'
             ? (service.selectProvider(request.provider),

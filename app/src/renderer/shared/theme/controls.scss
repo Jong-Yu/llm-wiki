@@ -57,7 +57,9 @@
     :where(textarea:not([data-slot])) {
       padding-block: 8px;
     }
-    :where(input[type='checkbox'], input[type='radio']):where(:not([data-slot])) {
+    :where(input[type='checkbox'], input[type='radio']):where(
+      :not([data-slot])
+    ) {
       width: var(--wiki-component-control-icon-size);
       height: var(--wiki-component-control-icon-size);
       min-height: 0;
@@ -91,7 +93,8 @@
 }
 
 // 선택 화살표 영역은 고정하고 오류·비활성·크기 표시는 각 컨트롤에 맡깁니다.
-:where(.wiki-theme) :where(select:not([multiple]):not([size]):not([data-slot])) {
+:where(.wiki-theme)
+  :where(select:not([multiple]):not([size]):not([data-slot])) {
   box-sizing: border-box;
   min-width: 0;
   min-height: var(--wiki-component-control-height);

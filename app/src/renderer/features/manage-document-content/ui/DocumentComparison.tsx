@@ -11,6 +11,7 @@ type DocumentComparisonProps = {
   right: string;
   metadata?: boolean;
   hideSummary?: boolean;
+  showFull?: boolean;
 };
 /** 서버가 메타정보 문서로 확인한 경우에만 원문 헤더를 본문과 분리합니다. */
 function parts(
@@ -30,6 +31,7 @@ export function DocumentComparison({
   right,
   metadata = false,
   hideSummary = false,
+  showFull = false,
 }: DocumentComparisonProps): JSX.Element {
   const before = parts(left, metadata),
     after = parts(right, metadata);
@@ -71,6 +73,7 @@ export function DocumentComparison({
           leftTitle={leftTitle}
           rightTitle={rightTitle}
           hideSummary={hideSummary}
+          showFull={showFull}
         />
       </section>
     </div>

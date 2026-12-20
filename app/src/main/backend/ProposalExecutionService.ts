@@ -8,6 +8,10 @@ import { join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { z } from 'zod';
 import {
+  sameSentenceTarget,
+  sentenceTargetSchema,
+} from '@contracts/analysisProposals.contract';
+import {
   proposalExecutionStartSchema,
   proposalExecutionReadSchema,
 } from '@contracts/proposalExecution.contract';
@@ -57,6 +61,8 @@ const executionSchema = z.object({
   job_revision: revision.nullable().optional(),
   canonical_changed: z.literal(false),
   state: z.string(),
+  sentence_target: sentenceTargetSchema.optional(),
+  sentence_sha256: revision.optional(),
 });
 
 /** 실행 경로는 renderer 입력 대신 설치된 개인 실행기 설정에서만 선택합니다. */
@@ -309,14 +315,25 @@ export class ProposalExecutionService {
           request_id: request.requestId,
           expected_state_revision: request.expectedStateRevision,
           candidate_revision: request.candidateRevision,
-          reason:
-            '사용자가 현재 고정 원문·규약으로 새 AI 후보 생성을 명시 요청함',
+          ...(request.sentence
+            ? {
+                sentence_target: request.sentence.target,
+                reason: request.sentence.reason || '선택한 문장만 다시 추출',
+              }
+            : {
+                reason:
+                  '사용자가 현재 고정 원문·규약으로 새 AI 후보 생성을 명시 요청함',
+              }),
         },
       });
       if (!result.ok)
         return {
           ok: false,
-          error: { ...result.error, executionId: request.requestId },
+          error:
+            request.sentence &&
+            [400, 403, 422].includes(result.error.status ?? 0)
+              ? result.error
+              : { ...result.error, executionId: request.requestId },
         };
       const receipt = executionSchema.safeParse(result.data);
       if (
@@ -330,13 +347,31 @@ export class ProposalExecutionService {
           '실행 접수 상태를 확인해 주세요. AI를 시작하지 않았습니다.',
           request.requestId,
         );
+      // 범위를 확인할 수 없는 구버전 서버나 다른 문장의 응답으로 전체 추출을 시작하지 않는다.
+      const selected = request.sentence?.target;
+      const accepted = receipt.data.sentence_target;
+      if (
+        !sameSentenceTarget(selected, accepted) ||
+        !!selected !== !!receipt.data.sentence_sha256
+      )
+        return failure(
+          'outcome_unknown',
+          '선택한 문장과 서버의 실행 범위가 달라 AI를 시작하지 않았습니다.',
+          request.requestId,
+        );
       if (!this.#connection.isAnalysisCurrent(context))
         return failure(
           'scope_changed',
           '연결 범위가 바뀌어 AI를 시작하지 않았습니다.',
           request.requestId,
         );
-      await this.#spawn(context, request, runtime, epoch);
+      await this.#spawn(
+        context,
+        request,
+        runtime,
+        epoch,
+        receipt.data.sentence_sha256,
+      );
       return this.read({
         connectionId: request.connectionId,
         expectedScope: request.expectedScope,
@@ -437,6 +472,7 @@ export class ProposalExecutionService {
     request: ProposalExecutionStart,
     runtime: ProposalRuntime,
     epoch: number,
+    sentenceHash?: string,
   ): Promise<void> {
     const execution = await createPrivateExecution(
       runtime,
@@ -466,6 +502,7 @@ export class ProposalExecutionService {
         '--work-dir',
         execution.workDirectory,
         '--run-ai',
+        ...(sentenceHash ? ['--sentence-sha256', sentenceHash] : []),
         ...aiArguments(runtime.ai),
         ...(request.semanticCheck ? ['--semantic-check'] : []),
       ]);

@@ -147,6 +147,7 @@ const checks = {
   cancelEnabled: false,
   localReads: 0,
   runReads: 0,
+  fastEnd: false,
   delayLocal: false,
   localDelayed: false,
   releaseLocal: (): void => {},
@@ -375,6 +376,14 @@ Object.defineProperty(window, 'wiki', {
             local: localFor(request.questionRunId),
           },
         };
+        if (checks.fastEnd && request.questionRunId === '7'.repeat(32)) {
+          // 로컬 종료가 첫 서버 폴링보다 앞서 도착해도 대화에는 이미 확정 답변이 있습니다.
+          checks.fastEnd = false;
+          checks.run.localStatus = 'exited';
+          checks.run.status = 'complete';
+          checks.run.savedAnswer = true;
+          result.data.local = { ...localFor(request.questionRunId),requestId:'8'.repeat(32) };
+        }
         if (checks.delayLocal) {
           checks.localDelayed = true;
           await new Promise<void>((resolve: () => void): void => {

@@ -77,7 +77,18 @@ await test('요청 당시 파일 판본·지침·작성 영역은 현재 템플�
   const parsed = splitQuestion(content);
   assert.equal(parsed.question, '설계해 주세요');
   assert.deepEqual(parsed.attachments, attachments);
-  assert.deepEqual(parsed.registeredTemplate, { ...original, version: 1 });
+  // 옛 양식에 없던 표시용 필드는 읽기 계약의 기본값으로 복원합니다.
+  assert.deepEqual(parsed.registeredTemplate, {
+    ...original,
+    version: 1,
+    template: {
+      ...original.template,
+      category: '',
+      exampleQuestions: [],
+      thumbnail: null,
+      author: null,
+    },
+  });
   assert.equal(parsed.template.name, '화면 설계서');
   assert.equal(
     parsed.registeredTemplate.generation.fields[0].location,

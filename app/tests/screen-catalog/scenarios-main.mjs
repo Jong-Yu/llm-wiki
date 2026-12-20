@@ -1,5 +1,6 @@
 // 연결된 뒤의 화면·상태 목록. 실행 순서가 곧 자료 변화 순서이므로 묶음 순서를 바꾸지 않습니다.
 import { join } from 'node:path';
+import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
 
 const doc = (path, extra = '') => `/document?path=${encodeURIComponent(path)}${extra}`;
 const map = (path, extra = '') => `/ontology?path=${encodeURIComponent(path)}${extra}`;
@@ -9,8 +10,20 @@ const MODE = '설계/운전-모드-전환.md';
 const GLOSSARY = '참고/용어집.md';
 const MEMO = '회의록/주간-회의-메모.md';
 
+/** 실제 도움말 진입으로 출발 화면과 선택 가능한 사진을 확인합니다. */
+async function openReport(page){
+  await page.getByRole('button',{name:'도움말',exact:true}).click();
+  await page.getByRole('menuitem',{name:'오류 보고…'}).click();
+  await page.locator('[data-report-info=screen]').waitFor();
+}
+
 /** 응답하지 않아 로딩 화면을 유지합니다. */
 const hang = { mode: 'hang' };
+const RECENT_ACCOUNTS = { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; const server = (value.data.rememberedAccount && value.data.rememberedAccount.serverUrl) || 'http://127.0.0.1:8787'; return { ok: true, data: { status: 'disconnected', recentAccounts: [{ name: '디자인 검토', serverUrl: server, lastLoginAt: new Date(Date.now() - 7200000).toISOString() }, { name: '품질 검토', serverUrl: server, lastLoginAt: new Date(Date.now() - 86400000).toISOString() }] } };" } };
+const loginRecent = async (page) => {
+  await page.locator('[data-recent-account="디자인 검토"] button').first().click();
+  await page.mouse.move(0, 0);
+};
 /** 공통 오류 응답(코드·메시지)으로 바꿉니다. */
 const fail = (message, code = 'network_unavailable') => ({
   mode: 'replace',
@@ -36,6 +49,11 @@ const aiState = (status, message, extra = '') => ({
   },
 });
 const AI_REQUIRED = aiState('login_required', 'Codex 로그인이 필요합니다.');
+// 로그인 만료를 명확하게 확인한 경우와 로그인/실행 실패를 구분할 수 없는 경우를 각각 검증합니다.
+const LOGIN_EXPIRED = {
+  mode: 'transform',
+  fn: "if (value?.ok && value.data?.local?.errorCode === 'ai_login_or_execution_failed') value.data.local.errorCode = 'ai_login_required'; return value;",
+};
 const AI_VERIFIED = {
   'runtime:execute': {
     mode: 'transform',
@@ -56,13 +74,43 @@ const NO_SELECTION = {
   },
 };
 
-/** 답변 본문 앞에 파일 표시를 붙여 파일 답변 카드와 내려받기 메뉴를 띄웁니다. */
-const FILE_ANSWER = {
-  'workspace:execute': {
-    mode: 'transform',
-    fn: "if (value && value.ok && args[0].operation === 'conversation') { for (const event of value.data.data.record.events) { if (event.role === 'assistant' && !String(event.content).startsWith('[[파일')) event.content = '[[파일: md]]\\n# 센서 경고 정리\\n\\n' + event.content; } } return value;",
-  },
-};
+/** 저장된 인용문으로 문장별 위치가 있는 응답을 구성해 인용 칩과 파일 답변을 검사합니다. */
+function citedAnswer(value, args, file, alternatives) {
+  if (!value?.ok || args[0].operation !== 'conversation') return value;
+  const events = value.data.data.record.events;
+  for (const event of events) {
+    if (event.role !== 'assistant' || !event.citations?.length) continue;
+    const points = [];
+    const uses = [];
+    for (const [index, item] of event.citations.entries()) {
+      const excerpt = item.quote?.split('\n').map((line) => line.trim()).find((line) => line && !/^[#|]/u.test(line));
+      if (!excerpt || excerpt.length > 160 || points.some((point) => point.excerpt === excerpt)) continue;
+      points.push({ citation: index + 1, excerpt });
+      if (points.length === 3) break;
+    }
+    if (!points.length) continue;
+    let content = file ? '[[파일: md]]\n# 센서 경고 정리\n\n' : '';
+    content += '## 확인한 내용\n\n센서 경고에 관해 문서에서 확인한 내용입니다.\n';
+    for (const point of points) {
+      content += '\n- ' + point.excerpt + ' ';
+      uses.push({ ...point, at: content.length, match: 'verified' });
+      content += '[' + point.citation + ']';
+    }
+    event.content = content;
+    event.citation_uses = uses;
+  }
+  const latest = events.at(-1);
+  if (alternatives && latest?.role === 'assistant' && latest.reply_to) {
+    events.splice(-1, 0, {
+      ...latest, id: 'd'.repeat(32), content: '먼저 확인한 센서 경고 조건입니다.', citation_uses: [],
+    });
+  }
+  return value;
+}
+const cite = (file, alternatives = false) => ({
+  'workspace:execute': { mode: 'transform', fn: 'return (' + citedAnswer.toString() + ')(value, args, ' + file + ', ' + alternatives + ');' },
+});
+const FILE_ANSWER = cite(true);
 /** 다른 업무 응답의 허용 범위를 기억해 두고 저장 결과(산출물) 하나를 임시 데이터로 돌려줍니다. */
 const SAVED_RESULT = {
   'workspace:execute': {
@@ -70,6 +118,15 @@ const SAVED_RESULT = {
     fn: "const op = args[0] && args[0].operation; if (op !== 'savedResult') { return next().then((value) => { if (value && value.ok) globalThis.__catalogAccess = { connectionId: value.data.connectionId, access: value.data.access }; return value; }); } const a = globalThis.__catalogAccess; return { ok: true, data: { connectionId: a.connectionId, operation: 'savedResult', access: a.access, traceId: 'c'.repeat(32), data: { revision: 'a'.repeat(64), record: { id: args[0].input.record_id, tenant: a.access.tenant, user_id: a.access.userId, created_at: '2026-11-26T10:00:00Z', requests: {}, kind: 'saved-results', data: { title: '센서 점검 요약', content: '# 센서 점검 요약\\n\\n- 냉각수 온도 경고 기준: 110℃\\n- 측정 주기: 100 ms\\n- 경고 해제 임계값: 문서에서 확인되지 않음\\n', basis: { documents: [{ document: '설계/온도-센서-인터페이스.md', source_revision: 'b'.repeat(64) }] }, conversation_id: null, answer_provenance: null } } } } };",
   },
 };
+
+/** 실제 격리 저장소의 현재/이전 판본을 근거로 써서 변경 표시까지 검증합니다. */
+function savedWithBasis(key) {
+  return ({ sensor }) => {
+    if (!/^[0-9a-f]{64}$/.test(sensor[key])) throw new Error('근거 판본 없음');
+    const source = SAVED_RESULT['workspace:execute'].fn.replace("'b'.repeat(64)", JSON.stringify(sensor[key]));
+    return { 'workspace:execute': {mode: 'replace', fn: key === 'current' ? source.replace('110℃', '105℃') : source} };
+  };
+}
 
 /** 산출물 개인 초안 저장을 임시 데이터로 받습니다. editBody는 두 번째 단계(edit) 응답을 정합니다. */
 const ARTIFACT_DRAFTS = (editBody) => ({
@@ -92,13 +149,51 @@ const USAGE = {
   mode: 'transform',
   fn: "const usage = { provider: 'codex', status: 'available', accountLabel: 'Codex 개인 계정', checkedAt: new Date().toISOString(), stale: false, windows: [{ name: '5시간', usedPercent: 38, remainingPercent: 62, windowMinutes: 300, resetsAt: new Date(Date.now() + 2 * 3600e3).toISOString() }, { name: '주간', usedPercent: 71, remainingPercent: 29, windowMinutes: 10080, resetsAt: new Date(Date.now() + 3 * 86400e3).toISOString() }], message: null }; if (value && value.ok) { value.data.usage = usage; return value; } return { ok: true, data: { activities: [], usage } };",
 };
+const AI_LIMITS={ ...AI_VERIFIED, 'ai-sessions:read': USAGE };
+
+/** 실행하지 않는 설치본 두 개를 임시 폴더에 만들고 실제 main의 위치·권한·언어 검사를 통과시킵니다. */
+async function pickOcr(page,context){
+  await page.locator('#runtime-path-tesseract').click();
+  const field=page.getByRole('textbox',{name:'문자 인식 직접 경로 입력'});
+  await field.waitFor();
+  await page.waitForFunction(()=>document.activeElement?.matches('[role=radio],input'));
+  await field.fill('relative-path');
+  await field.press('Enter');
+  await page.getByText('이 PC의 전체 경로를 입력해 주세요.').waitFor();
+  if(await field.inputValue()!=='relative-path')throw new Error('입력한 경로가 사라졌습니다.');
+  await field.press('Escape');
+  await page.waitForFunction(()=>document.activeElement?.id==='runtime-path-tesseract');
+  await page.keyboard.press('Enter');
+  await field.waitFor();
+  if(await field.inputValue())throw new Error('취소한 위치가 남았습니다.');
+  for(const version of ['4.1.1','5.5.3']){
+    const prefix=join(context.root,'versions',version);
+    const data=join(prefix,'share/tessdata');
+    const file=join(prefix,'bin/tesseract');
+    await mkdir(join(prefix,'bin'),{recursive:true});
+    await mkdir(data,{recursive:true});
+    await writeFile(file,'fixture');
+    await chmod(file,0o700);
+    await writeFile(join(data,'eng.traineddata'),'fixture');
+    if(version==='5.5.3')await writeFile(join(data,'kor.traineddata'),'fixture');
+    await context.queue([file]);
+    if(version==='4.1.1')await page.getByRole('button',{name:'찾아보기',exact:true}).click();
+    else{
+      await page.getByRole('textbox',{name:'문자 인식 직접 경로 입력'}).fill(file);
+      await page.getByRole('button',{name:'점검',exact:true}).click();
+    }
+    await page.getByRole('radio',{name:file,checked:true,exact:true}).waitFor();
+  }
+  await page.getByRole('button',{name:'이 프로그램 쓰기'}).scrollIntoViewIfNeeded();
+  await page.mouse.move(0,0);
+}
 /** 관계 판단 저장(review·policy)만 바꿉니다. */
 const reviewSave = (body) => ({
   'workspace:execute': { mode: 'replace', fn: `const op = args[0] && args[0].operation; if (op === 'review' || op === 'policy') { ${body} } return next();` },
 });
 
 /** 등록 진행·실행 기록의 ‘원본 보기’(링크 또는 단추)입니다. */
-const sourceLink = (page) => page.getByRole('link', { name: '원본 보기' }).or(page.getByRole('button', { name: '원본 보기' })).first();
+const sourceLink = (page) => page.getByRole('tab', {name: '원본', exact: true}).or(page.getByRole('link', { name: '원본 보기' })).or(page.getByRole('button', { name: '원본 보기' })).first();
 const text = (page, value) => page.getByText(value, { exact: true }).first();
 const button = (page, name) => page.getByRole('button', { name, exact: true }).first();
 const wait = (page, ms) => page.waitForTimeout(ms);
@@ -130,8 +225,32 @@ async function registerFile(page, context, name) {
   return page.url();
 }
 
+/** 검색 순위와 무관하게 여러 이웃과 연결된 같은 개념을 열어 확장·상세를 비교합니다. */
+async function addWarningManager(page) {
+  const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기');
+  await box.fill('경고 관리자');
+  await box.press('Enter');
+  await page.getByRole('button', {name:'경고 관리자 지도에 추가', exact:true}).first().click();
+  await page.locator('[aria-label="온톨로지 연결 지도"] strong').filter({hasText:/^경고 관리자$/u}).first().waitFor();
+}
+
+/** 세 파일을 한꺼번에 선택합니다. 이름 충돌·실제 여러 건 등록·마지막 파일의 오류를 구분합니다. */
+async function pickBatch(page,context,prefix){
+  const paths=[];
+  for(const [file,name] of [['센서-점검-기준.pdf','냉각-기준.pdf'],['센서-점검-기준.docx','경고-조건.docx'],['시험-결과.xlsx','부품-단가표.xlsx']]){
+    const source=join(context.files,file);
+    const target=prefix===''&&file.endsWith('pdf')?source:join(context.files,prefix+name);
+    if(target!==source)await copyFile(source,target);
+    paths.push(target);
+  }
+  await context.queue([paths]);
+  await chooseFiles(page).click();
+  await page.getByRole('button',{name:'3개 등록',exact:true}).waitFor();
+  await page.mouse.move(0,0);
+}
+
 /** 등록 화면의 파일 고르기 칸(여러 파일)입니다. */
-const chooseFiles = (page) => page.getByRole('button', { name: /^파일 고르기/ });
+const chooseFiles = (page) => page.getByRole('button', { name: /파일 고르기/ });
 /** 등록 화면에서 ‘글 붙여넣기’로 넘어갑니다. */
 const openPaste = (page) => page.getByRole('link', { name: '글 붙여넣기' }).click();
 
@@ -182,7 +301,8 @@ export const scenarios = [
   { id: 'D-01', group: '문서', screen: '문서 목록', state: '기본 · 자료 있음', route: '/documents', settle: 2500 },
   { id: 'D-20', group: '문서', screen: '문서 등록', state: '파일 업로드 탭', route: '/register' },
   { id: 'D-40', group: '문서', screen: '문서 상세', state: '읽기 · 관계 일부 검토', route: doc(SENSOR), settle: 2000 },
-  { id: 'T-01', group: '템플릿', screen: '템플릿 목록', state: '첫 템플릿 등록 안내', route: '/templates', settle: 1500 },
+  { id: 'T-01', group: '템플릿', screen: '템플릿 목록', state: '첫 템플릿 등록 안내', data: 'altered', route: '/templates', settle: 1500,
+    rules: { 'templates:list': { mode: 'transform', fn: "if (value?.ok) value.data.items = []; return value;" } } },
   { id: 'O-01', group: '온톨로지', screen: '개념 탐색', state: '첫 화면 · 최근 변경 문서', route: '/ontology', settle: 2500 },
   { id: 'R-01', group: '검토함', screen: '검토함', state: '기본 · 항목 미선택', route: '/review', settle: 2500 },
   { id: 'C-01', group: 'AI 채팅', screen: 'AI 채팅', state: '첫 화면', route: '/chat', settle: 2000 },
@@ -256,18 +376,21 @@ export const scenarios = [
     act: async (page, context) => { context.tasks.pdf = await registerFile(page, context, '센서-점검-기준.pdf'); await text(page, '문자 변환 중').waitFor({ timeout: 15000 }).catch(() => undefined); } },
   { id: 'D-31', group: '문서', screen: '등록 진행 상세', state: 'Wiki 생성 중', settle: 0,
     act: async (page) => { await text(page, 'Wiki 생성 중').waitFor({ timeout: 30000 }); } },
-  { id: 'D-32', group: '문서', screen: '등록 진행 상세', state: '온톨로지 구성 중', settle: 0,
-    act: async (page) => { await text(page, '온톨로지 구성 중').waitFor({ timeout: 30000 }); } },
-  { id: 'D-33', group: '문서', screen: '등록 진행 상세', state: '온톨로지 구성 중 (시작 약 1분 뒤)', settle: 0,
+  { id: 'D-32', group: '문서', screen: '등록 진행 상세', state: '관계 추출 중', settle: 0,
+    act: async (page) => { await text(page, '관계 추출 중').waitFor({ timeout: 30000 }); } },
+  { id: 'D-33', group: '문서', screen: '등록 진행 상세', state: '관계 추출 중 (시작 약 1분 뒤)', settle: 0,
     act: async (page) => { await wait(page, 60000); }, },
   { id: 'D-3A', group: '문서', screen: '등록 진행 상세', state: '다시 열어도 같은 단계', settle: 1500,
     act: async (page, context) => { await context.open(context.tasks.pdf.split('#')[1]); } },
   { id: 'D-34', group: '문서', screen: '등록 진행 상세', state: '실행 기록', settle: 1200,
-    act: async (page) => { await page.getByRole('tab', { name: '처리 기록', exact: true }).click(); } },
+    act: async (page) => { await page.getByRole('link', { name: '처리 기록', exact: true }).click(); } },
   { id: 'D-3P', group: '문서', screen: '문서 상세', state: '등록 진행 탭(시안 DH-13)', settle: 2000,
-    act: async (page, context) => { await context.open(context.tasks.pdf.split('#')[1]); await page.getByRole('link', { name: '저장된 문서 열기', exact: true }).click(); await page.getByRole('tab', { name: /^등록 진행/ }).click(); } },
+    act: async (page, context) => { await context.open(context.tasks.pdf.split('#')[1]); await page.getByRole('tab', { name: '본문', exact: true }).click(); await page.waitForURL(/#\/document\?/); await page.getByRole('tab',{name:'본문', exact:true,selected:true}).waitFor(); await page.getByRole('tab', { name: /^등록 진행/,selected:false }).click(); await page.getByRole('tab',{name:/^등록 진행/,selected:true}).waitFor(); } },
   { id: 'D-35', group: '문서', screen: '등록 진행 상세', state: '스캔 PDF 등록 직후', required: true, settle: 1500,
     act: async (page, context) => { context.tasks.scan = await registerFile(page, context, '주행-시험-스캔.pdf'); } },
+  // 스캔 파일의 문자 변환을 시작하면 파일 교체 대상에서 빠지므로 등록 직후 확인합니다.
+  { id: 'D-16', group: '문서', screen: '문서 등록', state: '파일 교체 모드', settle: 1500,
+    act: async (page, context) => { await context.open(context.tasks.scan.split('#')[1]); await wait(page, 1500); await page.getByRole('button', { name: '파일 교체' }).click(); } },
   { id: 'D-36', group: '문서', screen: '등록 진행 상세', state: '그림 파일 등록 직후', required: true, settle: 1500,
     act: async (page, context) => { context.tasks.image = await registerFile(page, context, '계기판-경고.png'); } },
   { id: 'D-37', group: '문서', screen: '등록 진행 상세', state: '엑셀 등록 직후', required: true, settle: 1500,
@@ -279,13 +402,19 @@ export const scenarios = [
       context.tasks.memo = await registerFile(page, context, '현장-점검-메모.png');
       const review = page.getByRole('button', { name: /등록할 내용 확인|내용 직접 입력/ }).or(page.getByRole('link', { name: /등록할 내용 확인|내용 직접 입력/ })).first();
       for (let round = 0; round < 8 && !(await review.isVisible()); round += 1) {
+        if (await page.getByRole('button',{name:'문자 변환 시작'}).isVisible()) break;
         await wait(page, 15000);
         await context.open(context.tasks.memo.split('#')[1]);
         await wait(page, 1500);
       }
     } },
   { id: 'D-80', group: '문서', screen: '내용 확인', state: '원본과 등록할 내용 나란히', settle: 2500,
-    act: async (page) => { await page.getByRole('button', { name: /등록할 내용 확인|내용 직접 입력/ }).or(page.getByRole('link', { name: /등록할 내용 확인|내용 직접 입력/ })).first().click(); await page.locator('#registration-content').waitFor({ timeout: 20000 }); } },
+    act: async (page, context) => { await context.open(context.tasks.scan.split('#')[1]);
+      const start=button(page,'문자 변환 시작');
+      const review=page.getByRole('button',{name:/등록할 내용 확인|내용 직접 입력/}).or(page.getByRole('link',{name:/등록할 내용 확인|내용 직접 입력/})).first();
+      await start.or(review).first().waitFor({timeout:30000});
+      if(await start.isVisible())await start.click();
+      await review.click({timeout:60000}); await page.locator('#registration-content').waitFor({ timeout: 20000 }); } },
   { id: 'D-81', group: '문서', screen: '내용 확인', state: '등록할 내용 수정 중', settle: 1500,
     act: async (page) => { const area = page.locator('#registration-content'); await area.click(); await area.press('ControlOrMeta+End'); await area.pressSequentially('\n(확인) 냉각수 온도 경고 3회 발생'); } },
   { id: 'D-82', group: '문서', screen: '내용 확인', state: '위치 선택 팝오버', kind: 'overlay', settle: 800,
@@ -295,7 +424,7 @@ export const scenarios = [
     act: async (page) => { await page.keyboard.press('Escape'); await page.locator('#registration-blank').click(); },
     after: async (page) => { await page.locator('#registration-blank').click(); } },
   { id: 'D-83', group: '문서', screen: '내용 확인', state: '이 내용으로 등록 계속 누른 뒤', settle: 4000,
-    act: async (page) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: /등록 계속/ }).first().click(); } },
+    act: async (page) => { await page.keyboard.press('Escape'); await page.getByRole('button',{name:'상태 다시 확인',exact:true}).click();await page.getByRole('button', { name: /등록 계속/ }).first().click({timeout:30000}); } },
   { id: 'D-24', group: '문서', screen: '문서 등록', state: '이름이 겹칩니다 확인', route: '/register', settle: 1500,
     act: async (page) => { await fillPaste(page, '센서 점검 기준', '# 센서 점검 기준\n\n새 판입니다.\n'); await page.getByRole('button', { name: '문서 등록', exact: true }).last().click(); } },
   { id: 'D-39', group: '문서', screen: '등록 진행 상세', state: '진행 정보 불러오는 중', data: 'altered', settle: 600,
@@ -322,13 +451,19 @@ export const scenarios = [
   { id: 'D-46', group: '문서', screen: '문서 상세', state: '저장 완료', route: doc(MEMO), settle: 1500,
     act: async (page) => { await wait(page, 1500); await button(page, '본문 편집').click(); const area = page.getByLabel('Markdown 본문'); await area.fill('# 주간 회의 메모\n\n- 센서 경고 기준 검토\n'); await button(page, '변경 확인').click(); await button(page, '저장').click(); } },
   { id: 'D-48', group: '문서', screen: '문서 상세', state: '표·코드가 있는 긴 문서', route: doc(GLOSSARY), settle: 1500 },
-  { id: 'D-49', group: '문서', screen: '문서 상세', state: '문서를 찾을 수 없음', route: doc('없는/문서.md'), settle: 1500 },
-  { id: 'D-50', group: '문서', screen: '문서 상세', state: '본문 불러오는 중', data: 'altered', route: doc(SENSOR), rules: { 'documents:content': hang }, settle: 600 },
+  { id: 'D-49', group: '문서', screen: '문서 상세', state: '문서를 찾을 수 없음', route: doc('설계/온도-센서-인터페이스-이전.md'), settle: 1500 },
+  { id: 'D-50', group: '문서', screen: '문서 상세', state: '본문 불러오는 중', data: 'altered', route: doc(SENSOR), rules: { 'documents:content': hang }, settle: 600,
+    act: async (page) => {
+      const loading = page.getByRole('status', { name: '본문을 불러오고 있습니다' });
+      await loading.getByRole('heading', { name: '온도 센서 인터페이스' }).waitFor();
+      await loading.getByText(/· [\d,.]+ KB/).waitFor();
+      await loading.getByText(/· 버전 \d+/).waitFor();
+    } },
   { id: 'D-51', group: '문서', screen: '문서 상세', state: '읽을 문서 미선택', route: '/document' },
   { id: 'D-52', group: '문서', screen: '문서 상세', state: '관계 재추출 필요 문서', route: doc(MODE), settle: 1500 },
   { id: 'D-53', group: '문서', screen: '문서 상세', state: '원본에서 만든 문서', route: doc('센서-점검-기준.md'), settle: 2000 },
   { id: 'D-54', group: '문서', screen: '문서 상세', state: '관계 재추출 실행 후', route: doc(GLOSSARY), settle: 8000,
-    act: async (page) => { await wait(page, 1500); await button(page, '관계 다시 추출').click(); } },
+    act: async (page) => { await wait(page, 1500); await page.getByRole('button',{name:/^관계 (다시 )?추출$/}).click(); } },
   { id: 'D-55', group: '문서', screen: '문서 상세', state: '버전 복원 완료(확인 창 없이 바로 복원)', route: doc(BATTERY), settle: 1200,
     act: async (page) => { await wait(page, 1500); await page.getByRole('button', { name: '문서 정보' }).first().click(); await page.getByRole('list', { name: '버전' }).getByRole('button', { name: /비교$/ }).first().click(); await wait(page, 800); await page.locator('button[data-version-restore]').click(); } },
 
@@ -348,11 +483,25 @@ export const scenarios = [
   // ── 템플릿 ─────────────────────────────────────────────────────────
   { id: 'T-02', group: '템플릿', screen: '템플릿 등록', state: '빈 입력', route: '/templates?mode=register', settle: 1200 },
   { id: 'T-03', group: '템플릿', screen: '템플릿 등록', state: '파일·지침 입력됨', route: '/templates?mode=register', settle: 1200,
-    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); } },
+    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); } },
   { id: 'T-04', group: '템플릿', screen: '템플릿 상세', state: '등록 직후', required: true, route: '/templates?mode=register', settle: 2000,
-    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; } },
+    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; } },
+  { id:'T-05',group:'템플릿',screen:'템플릿 상세',state:'빈칸이 있는 양식',route:'/templates',settle:1000,
+    act: async (page) => {
+      await page.getByRole('region', { name: '별표 · 자주 씀' }).getByRole('button', { name: '주간 보고 양식', exact: true }).click();
+      const blanks = page.getByRole('region', { name: '양식 빈칸' });
+      await blanks.getByRole('heading', { name: /빈칸 7/ }).waitFor();
+      await page.getByRole('region', { name: '양식에서 읽은 내용' }).locator('mark').filter({ hasText: '결재자' }).waitFor();
+      await blanks.getByRole('button', { name: /결재자/ }).waitFor();
+    } },
   { id: 'T-08', group: '템플릿', screen: '템플릿 편집', state: '편집 중',
-    act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await button(page, '편집').click(); await page.getByRole('textbox', { name: '지침' }).fill('각 항목은 두 문장 이내로 요약하세요.'); } },
+    route: '/templates',
+    act: async (page) => {
+      await page.getByRole('region', { name: '별표 · 자주 씀' }).getByRole('button', { name: '주간 보고 양식', exact: true }).click();
+      await button(page, '편집').click();
+      await page.getByText(/주간보고.docx · 빈칸 7/).waitFor();
+      await page.getByRole('textbox', { name: '지침' }).fill('각 항목은 두 문장 이내로 요약하세요.\n근거 문서 이름을 괄호에 씁니다.\n결재자는 담당자가 직접 입력합니다.');
+    } },
   { id: 'T-09', group: '템플릿', screen: '템플릿 목록', state: '항목 있음', route: '/templates', settle: 1500 },
   { id: 'T-10', group: '템플릿', screen: '템플릿 목록', state: '검색 결과 없음', route: '/templates', settle: 1200,
     act: async (page) => { const box = page.getByPlaceholder(/템플릿 이름/); await box.fill('없는양식'); await box.press('Enter'); } },
@@ -372,11 +521,23 @@ export const scenarios = [
   { id: 'O-03', group: '온톨로지', screen: '개념 탐색', state: '검색 결과 없음', route: '/ontology', settle: 1800,
     act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('브레이크'); await box.press('Enter'); } },
   { id: 'O-04', group: '온톨로지', screen: '개념 지도', state: '개념 하나 추가', route: '/ontology', settle: 2500,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); } },
+    act: async (page) => { await addWarningManager(page); } },
   { id: 'O-05', group: '온톨로지', screen: '개념 지도', state: '한 단계 더 넓힘', route: '/ontology', settle: 2500,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 1500); await page.getByRole('button', { name: '한 단계 넓히기' }).click(); } },
+    act: async (page) => {
+      await addWarningManager(page);
+      await page.getByRole('button', { name: '한 단계 넓히기' }).click();
+      await page.locator('button[data-distance="2"]').filter({hasText:'CAN 버스'}).waitFor();
+    },
+    after: async (page) => {
+      const second = page.locator('button[data-distance="2"]').filter({hasText:'CAN 버스'});
+      await second.press('Enter');
+      await page.getByRole('complementary',{name:'개념 정보'}).filter({hasText:'CAN 버스'}).waitFor();
+      await page.getByRole('button', {name:'한 단계 줄이기'}).click();
+      await second.waitFor({state:'hidden'});
+      await page.getByRole('complementary',{name:'개념 정보'}).filter({hasText:'CAN 버스'}).waitFor({state:'hidden'});
+    } },
   { id: 'O-06', group: '온톨로지', screen: '개념 지도', state: '문서의 개념 목록(버전 복원 뒤)', route: '/ontology', settle: 2000,
-    act: async (page) => { await wait(page, 1500); await text(page, '배터리 관리 시스템').click(); } },
+    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('배터리'); await box.press('Enter'); await page.getByText(/배터리 관리 시스템/u).first().click(); } },
   { id: 'O-07', group: '온톨로지', screen: '개념 탐색', state: '검색 응답이 오지 않을 때', data: 'altered', route: '/ontology', rules: { 'workspace:execute': opHang('ontologySearch') }, settle: 600 },
   { id: 'O-08', group: '온톨로지', screen: '개념 탐색', state: '불러오기 실패', data: 'altered', route: '/ontology', rules: { 'workspace:execute': opFail('ontologySearch', '서버에 연결할 수 없습니다.') }, settle: 1500 },
 
@@ -410,11 +571,16 @@ export const scenarios = [
 
   // ── 검토함 ─────────────────────────────────────────────────────────
   { id: 'R-02', group: '검토함', screen: '검토함', state: '항목 선택 · 판단 입력', route: '/review', settle: 2000,
-    act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); } },
+    act: async (page) => { await wait(page, 1500); await page.locator('[data-review-title]').filter({ hasText: '→ 사용 →' }).first().click(); } },
+  { id: 'R-0B', group: '검토함', screen: '검토함', state: '내용 확인 구간 미리보기', route: '/review', settle: 1800,
+    act: async (page) => { await page.getByRole('radio', { name: /^내용 확인/ }).click(); await page.locator('[data-review-kind="content_check"] button').first().click(); await page.getByRole('link', {name:'내용 확인 열기'}).waitFor(); } },
+  { id: 'R-0C', group: '검토함', screen: '검토함', state: '판단 저장 결과 확인 중', data:'altered', route:'/review', settle: 900,
+    rules: { 'workspace:execute': opHang('review') },
+    act: async (page) => { await page.locator('[data-review-title]').filter({hasText:'→ 사용 →'}).first().click(); await page.getByRole('radio',{name:'승인',exact:true}).click(); await page.getByLabel('이유',{exact:true}).fill('원문 근거와 일치'); await page.getByRole('button',{name:'판단 저장 · 다음'}).click(); await page.getByText('판단 저장 결과를 서버에서 확인하고 있습니다').waitFor({timeout:6000}); } },
   { id: 'R-07', group: '검토함', screen: '검토함', state: '관계 추출 상태 확인 항목 선택', route: '/review', settle: 1500,
-    act: async (page) => { await wait(page, 1500); await page.getByText(/^(관계 추출 전|원문이 바뀌어 관계를 다시 추출해야 함|추출 결과 확인 (가능|필요))$/).first().click(); } },
+    act: async (page) => { await page.getByRole('radio', { name: /^추출 상태/ }).click(); await page.getByText(/^(관계 추출 전|원문이 바뀌어 관계를 다시 추출해야 함|추출 결과 확인 (가능|필요))$/).first().click(); } },
   { id: 'R-03', group: '검토함', screen: '검토함', state: '판단 · 수정 선택', route: '/review', settle: 1500,
-    act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); await wait(page, 1200); await page.getByRole('radio', { name: '수정' }).click(); } },
+    act: async (page) => { await wait(page, 1500); await page.locator('[data-review-title]').filter({ hasText: '→ 사용 →' }).first().click(); await wait(page, 1200); await page.getByRole('radio', { name: '수정' }).click(); } },
   { id: 'R-04', group: '검토함', screen: '검토함', state: '추출 상태로 거름', route: '/review', settle: 1500,
     act: async (page) => { await wait(page, 1200); await page.getByRole('radio', { name: /^추출 상태/ }).click(); } },
   { id: 'R-0A', group: '검토함', screen: '검토함', state: '문서로 거름', route: '/review?document=' + encodeURIComponent('설계/온도-센서-인터페이스.md'), settle: 2000 },
@@ -424,31 +590,62 @@ export const scenarios = [
   // ── AI 채팅 ────────────────────────────────────────────────────────
   { id: 'C-02', group: 'AI 채팅', screen: 'AI 채팅', state: '질문 입력 중', route: '/chat', settle: 600,
     act: async (page) => { await page.getByLabel('질문', { exact: true }).fill('센서 경고가 발생하는 조건을 정리해줘'); } },
+  { id: 'C-02A', group: 'AI 채팅', screen: 'AI 채팅', state: '@문서 고르기', route: '/chat', kind: 'overlay', settle: 500,
+    act: async (page) => { await freshChat(page); const input=page.getByLabel('질문',{exact:true}); await input.fill('@배터리'); await page.getByRole('option',{name:/배터리[- ]관리[- ]시스템/u}).first().click(); await input.fill('경고 조건을 알려줘 @온도'); await page.getByRole('option',{name:/온도[- ]센서.*버전/u}).first().waitFor(); } },
+  { id: 'C-02B', group: 'AI 채팅', screen: 'AI 채팅', state: '찾을 범위 고르기', route: '/chat', kind: 'overlay', settle: 500,
+    act: async (page) => { await freshChat(page); const input=page.getByLabel('질문', {exact:true}); await input.fill('경고 조건 @센서'); await page.getByRole('option').first().click(); await page.getByRole('button',{name:/찾을 범위/}).click(); },
+    after:async(page)=>{await page.keyboard.press('Escape'); const chosen=page.getByRole('button',{name:/범위에서 빼기/}); for(let left=await chosen.count();left>0;left--)await chosen.first().click(); await page.getByLabel('질문',{exact:true}).fill('');} },
   { id: 'C-03', group: 'AI 채팅', screen: 'AI 채팅', state: '+ 옵션 메뉴', route: '/chat', kind: 'overlay', settle: 600,
     act: async (page) => { await button(page, '옵션 열기').click(); } },
   { id: 'C-04', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 선택 메뉴', route: '/chat', kind: 'overlay', settle: 800,
     act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); } },
   { id: 'C-05', group: 'AI 채팅', screen: 'AI 채팅', state: '자료 붙여넣기 창', route: '/chat', kind: 'overlay', settle: 600,
     act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); } },
-  { id: 'C-07', group: 'AI 채팅', screen: 'AI 채팅', state: '붙여넣은 자료 칩 · 웹 검색 켬', route: '/chat', settle: 800,
-    act: async (page) => { await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click(); await page.getByLabel('내용', { exact: true }).fill('보도자료: 새 SDV 플랫폼은 무선 업데이트를 지원한다.\n'.repeat(8)); await button(page, '질문에 붙이기').click(); await button(page, '웹 검색').click(); await page.getByLabel('질문', { exact: true }).fill('첨부한 자료와 위키를 비교해 줘'); } },
+  { id: 'C-07', group: 'AI 채팅', screen: 'AI 채팅', state: '붙여넣은 자료와 템플릿 · 웹 검색 켬', route: '/chat', settle: 800,
+    act: async (page) => {
+      await freshChat(page);
+      await button(page,'옵션 열기').click();await page.getByRole('menuitem',{name:/템플릿/}).click();
+      await page.getByRole('radio',{name:/주간 보고 양식/}).first().click();
+      await page.getByRole('button',{name:/질문하기$/}).click();
+      await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /자료 붙여넣기/ }).click();
+      await page.getByLabel('자료 이름',{exact:true}).fill('협력사 회의록');
+      await page.getByLabel('내용', { exact: true }).fill('회의록: 새 SDV 플랫폼은 무선 업데이트를 지원한다.\n'.repeat(8));
+      await button(page, '질문에 붙이기').click(); await button(page, '웹 검색').click();
+      await page.getByLabel('질문', { exact: true }).fill('센서 경고가 발생하는 조건을 정리해줘');
+    } },
   { id: 'C-08', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 작성 중', route: '/chat', settle: 2500,
     act: async (page) => { await freshChat(page); await ask(page, '센서 경고 조건을 정리해줘 #느림'); } },
   { id: 'C-09', group: 'AI 채팅', screen: 'AI 채팅', state: '응답 중단 후', settle: 1500,
     act: async (page) => { await button(page, '응답 중단').click(); } },
   { id: 'C-10', group: 'AI 채팅', screen: 'AI 채팅', state: '근거 있는 답변', route: '/chat', settle: 1000,
     act: async (page) => { await freshChat(page); await ask(page, '온도 센서 경고 조건을 알려줘'); await page.getByRole('log', { name: '질문과 답변' }).getByRole('article').filter({ hasText: '답변' }).last().waitFor({ timeout: 60000 }); } },
-  { id: 'C-11', group: 'AI 채팅', screen: 'AI 채팅', state: '근거 패널', kind: 'overlay', settle: 1000,
-    act: async (page) => { /* 시안 CH-13: 답변 안 근거 목록을 펼친 뒤 근거 하나를 엽니다. */ await page.locator('[data-chat-sources]').first().click(); await page.getByRole('button', { name: /근거 1 확인/ }).first().click(); } },
+  { id: 'C-10B', group: 'AI 채팅', screen: 'AI 채팅', state: '문장에 연결된 인용 구절 미리보기', data: 'altered', kind: 'overlay', route: '/chat', settle: 300, rules: cite(false),
+    act: async (page) => {
+      await page.getByRole('button', { name: /이 문장의 구절 보기/ }).first().hover();
+      await page.locator('[data-chat-citation-preview]').waitFor();
+    },
+    after: async (page) => { await page.mouse.move(1, 1); await wait(page, 600); } },
+  { id: 'C-11', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 아래 문서별 근거 카드', settle: 700,
+    act: async (page) => { await page.locator('[data-chat-sources][aria-expanded=false]').first().click(); } },
+  { id: 'C-11A', group: 'AI 채팅', screen: 'AI 채팅', state: '선택한 근거의 인용 원문', kind:'overlay', settle: 700,
+    act: async (page) => { const closed=page.locator('[data-chat-sources][aria-expanded=false]').first(); if(await closed.isVisible())await closed.click(); await page.getByRole('button', { name: /근거 1 확인/ }).first().click(); } },
   { id: 'C-23', group: 'AI 채팅', screen: '문서 상세', state: '답변 근거에서 연 문서(근거 위치 표시)', settle: 2000,
-    act: async (page) => { await page.getByRole('link', { name: /현재 문서 열기/ }).first().click(); await wait(page, 1500); },
-    after: async (page) => { await button(page, '뒤로가기').click().catch(() => undefined); await wait(page, 1200); } },
+    act: async (page) => { await page.getByRole('link', { name: /현재 문서 열기/ }).first().click(); await page.locator('[data-evidence-target=true]').first().waitFor(); },
+    after: async (page) => { await page.getByRole('button', { name: /AI 채팅 · 뒤로가기$/ }).click(); await wait(page, 1200); } },
+  { id: 'C-10C', group: 'AI 채팅', screen: 'AI 채팅', state: '같은 질문에 저장한 답변 2개 넘기기', route: '/chat', data:'altered', settle:500, rules: cite(false, true),
+    act: async (page) => {
+      const versions = page.getByRole('group', {name:'같은 질문의 답변'});
+      await versions.getByRole('button',{name:'이전 답변'}).click();
+      await page.getByText('먼저 확인한 센서 경고 조건입니다.').waitFor();
+      await versions.getByRole('button',{name:'다음 답변'}).click();
+      await versions.getByText('2 / 2').waitFor();
+    } },
   { id: 'C-13', group: 'AI 채팅', screen: 'AI 채팅', state: '대화 목록 패널', route: '/chat', kind: 'overlay', settle: 1000,
     act: async (page) => { await wait(page, 1500); await button(page, '대화 목록 열기').click(); } },
   { id: 'C-14', group: 'AI 채팅', screen: 'AI 채팅', state: '추가 질문 대기', route: '/chat', settle: 1000,
     act: async (page) => { await freshChat(page); await ask(page, '보고서 형식을 골라줘 #추가질문'); await text(page, '답변을 기다리고 있어요').waitFor({ timeout: 60000 }); } },
   { id: 'C-15', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 실패(실행 비정상 종료)', route: '/chat', settle: 1000,
-    act: async (page) => { await freshChat(page); await ask(page, '센서 상태 #비정상종료'); await page.locator('[data-chat-run-failure]').waitFor({ timeout: 60000 }); } },
+    act: async (page) => { await freshChat(page); await ask(page, '센서 상태 #비정상종료'); await page.locator('[data-chat-run-failure]').waitFor({ timeout: 60000 }); await page.getByText('AI 실행 실패', {exact:true}).click(); } },
   { id: 'C-40', group: 'AI 채팅', screen: 'AI 채팅', state: '대화 목록 상태 점(실패 · 새 답)', route: '/chat', kind: 'overlay', settle: 1500,
     act: async (page) => { await freshChat(page); await wait(page, 1500); await button(page, '대화 목록 열기').click(); } },
   { id: 'C-16', group: 'AI 채팅', screen: 'AI 채팅', state: '도구 실행 차단', route: '/chat', settle: 1000,
@@ -457,7 +654,12 @@ export const scenarios = [
     act: async (page) => { await freshChat(page); await ask(page, '센서 상태 #로그인실패'); await page.locator('[data-chat-run-failure]').waitFor({ timeout: 60000 }); } },
   { id: 'C-18', group: 'AI 채팅', screen: 'AI 채팅', state: '근거 없는 답변', route: '/chat', settle: 1000,
     act: async (page) => { await freshChat(page); await ask(page, '자동차 보험료 정책이 뭐야?'); await page.getByRole('log', { name: '질문과 답변' }).getByRole('article').filter({ hasText: '답변' }).last().waitFor({ timeout: 60000 }); } },
+  { id: 'C-17B', group: 'AI 채팅', screen: 'AI 채팅', state: '인증 만료가 확인된 질문', data:'altered', route:'/chat', settle:500,
+    rules: {'question-runs:read':LOGIN_EXPIRED, 'question-runs:read-local':LOGIN_EXPIRED, 'question-runs:start':LOGIN_EXPIRED},
+    act:async(page)=> { await freshChat(page); await ask(page, '센서 상태 #로그인실패'); await page.getByText('AI 로그인이 풀렸습니다',{exact:true}).waitFor({timeout:30000}); }},
   { id: 'C-19', group: 'AI 채팅', screen: 'AI 채팅', state: 'AI 연결 전', data: 'altered', route: '/chat', rules: AI_REQUIRED, settle: 1800 },
+  { id: 'C-19B', group: 'AI 채팅', screen: 'AI 채팅', state: '연결 전 빈 대화', data:'altered', route:'/chat', rules:AI_REQUIRED,settle:400,
+    act:async(page)=>{ await freshChat(page); await page.getByText('AI를 연결하면 질문할 수 있습니다',{exact:true}).waitFor({timeout:12000}); await page.getByText('AI를 연결하면 질문할 수 있습니다',{exact:true}).click(); }},
   { id: 'C-20', group: 'AI 채팅', screen: 'AI 채팅', state: '열 수 없는 대화 주소', route: '/chat?conversationId=' + 'b'.repeat(32), settle: 2000 },
   { id: 'C-21', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 질문이 검토 판단 확인 필요로 멈춤', route: '/chat', settle: 1500,
     act: async (page) => { await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).first().click(); await page.getByRole('button', { name: /질문하기$/ }).click(); await ask(page, '이번 주 센서 점검 결과를 정리해줘 #템플릿'); await wait(page, 15000); } },
@@ -482,13 +684,47 @@ export const scenarios = [
   { id: 'N-05', group: '알림', screen: '알림', state: '불러오기 실패', data: 'altered', route: '/notifications', rules: { 'notifications:list': fail('서버에 연결할 수 없습니다.') }, settle: 1500 },
 
   // ── 설정 ───────────────────────────────────────────────────────────
-  { id: 'G-12', group: '설정', screen: '설정', state: 'AI 실행 · 호출 확인됨', data: 'altered', route: '/settings?section=ai', rules: AI_VERIFIED, settle: 1800 },
+  { id: 'G-12', group: '설정', screen: '설정', state: 'AI 실행 · 호출 확인됨', data: 'altered', route: '/settings', rules: AI_LIMITS, settle: 1800 },
   { id: 'G-13', group: '설정', screen: '설정', state: 'AI 실행 · 로그인만 확인', route: '/settings?section=ai', settle: 1800 },
   { id: 'G-14', group: '설정', screen: '설정', state: 'AI 실행 · 로그인 필요', data: 'altered', route: '/settings?section=ai', rules: AI_REQUIRED, settle: 1800 },
   { id: 'G-15', group: '설정', screen: '설정', state: 'AI 실행 · 로그인 대기', data: 'altered', route: '/settings?section=ai', rules: aiState('waiting_login', '브라우저에서 로그인을 마쳐 주세요.'), settle: 1800 },
   { id: 'G-16', group: '설정', screen: '설정', state: 'AI 실행 · 연결 오류와 문제 상세', data: 'altered', route: '/settings?section=ai', rules: { 'runtime:execute': { mode: 'transform', fn: "if (value && value.ok) { value.data.cliConnection = { provider: value.data.activeProvider, status: 'error', message: 'Codex 호출에 실패했습니다.', code: 'cli_exit_nonzero', verifiedAt: null }; } return value;" } }, settle: 1800,
     act: async (page) => { await wait(page, 1500); await text(page, '문제 상세').click().catch(() => undefined); } },
-  { id: 'G-17', group: '설정', screen: '설정', state: 'AI 실행 · 프로그램 위치·문서 처리 진단 펼침', route: '/settings?section=diagnostics', settle: 1500 },
+  { id: 'G-17', group: '설정', screen: '설정', state: 'AI 실행 · 프로그램 위치·문서 처리 진단 펼침', route: '/settings?section=diagnostics', settle: 500,
+    act: async (page) => {
+      await page.getByRole('button', { name: 'PDF 변환 구성 보기' }).click();
+      await page.getByText(/본문은 pypdf로 읽고/).waitFor();
+      await page.getByRole('button', { name: 'PDF 변환 구성 접기' }).click();
+      await page.getByRole('button', { name: '오피스 변환 구성 보기' }).click();
+      await page.getByText(/Word와 Excel은 Python으로/).waitFor();
+      if (!await page.locator('#runtime-path-python').isVisible()) {
+        await page.locator('[data-runtime-diagnostics] summary').filter({ hasText: '추가 경로' }).click();
+      }
+      for (const id of ['root', 'python', 'tessdata']) await page.locator('#runtime-path-' + id).waitFor();
+    } },
+  { id:'G-17B',group:'설정',screen:'설정',state:'진단 정보 복사 완료',route:'/settings?section=diagnostics',data:'altered',rules:AI_LIMITS,settle:300,
+    act:async(page)=>{
+      // 테스트가 사용자 클립보드를 덮지 않도록 브라우저 복사 요청만 받습니다.
+      await page.evaluate(()=>Object.defineProperty(navigator.clipboard,'writeText',{value:async (text)=>{if(!text)throw new Error('빈 진단');},configurable:true}));
+      await page.getByRole('button',{name:'진단 정보 복사'}).click();
+      await page.getByText('진단 정보를 복사했습니다.').waitFor();
+    } },
+  { id:'G-27B',group:'설정',screen:'설정',state:'문자 인식 프로그램 후보 선택',route:'/settings?section=diagnostics',data:'fixture',rules:AI_LIMITS,settle:600,
+    act: pickOcr,
+    after:async(page)=>{await page.getByRole('button',{name:'취소',exact:true}).click();await page.locator('#runtime-path-tesseract').waitFor();} },
+  { id:'G-25B',group:'설정',screen:'설정',state:'위치 저장 후 적용 대기',route:'/settings?section=diagnostics',data:'fixture',rules:AI_LIMITS,settle:700,
+    act:async(page,context)=>{
+      await pickOcr(page,context);
+      await page.getByRole('button',{name:'이 프로그램 쓰기'}).click();
+      await page.getByRole('button',{name:'되돌리기',exact:true}).waitFor();
+      await page.getByText(/위치 점검 통과 · 앱을 다시 시작/).waitFor();
+    },
+    after:async(page)=>{
+      await page.getByRole('button',{name:'되돌리기',exact:true}).click();
+      await page.locator('#runtime-path-tesseract').waitFor();
+      const result=await page.evaluate(()=>window.wiki.runtime.execute({operation:'read'}));
+      if(!result.ok||result.data.changedPaths.length)throw new Error('변경한 위치 되돌리기 실패');
+    } },
   { id: 'G-18', group: '설정', screen: '설정', state: '화면 테마', route: '/settings?section=appearance', settle: 1200 },
   { id: 'G-19', group: '설정', screen: '설정', state: '연결 정보 읽는 중', data: 'altered', route: '/settings?section=ai', rules: { 'runtime:execute': hang }, settle: 800 },
   { id: 'G-20', group: '설정', screen: '테마', state: '다크 테마 · 문서 목록', route: '/settings', settle: 1500,
@@ -500,13 +736,13 @@ export const scenarios = [
     after: async (page, context) => { await context.open('/settings'); await text(page, '화이트').click().catch(() => text(page, '라이트').click()); } },
 
   // ── 오류 보고 ──────────────────────────────────────────────────────
-  { id: 'G-41', group: '공통', screen: '오류 보고', state: '입력됨', route: '/report', act: async (page) => { await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록에서 검색 후 필터를 바꾸면 결과가 비어 보입니다.'); } },
-  { id: 'G-42', group: '공통', screen: '오류 보고', state: '보고 중', data: 'altered', route: '/report', rules: { 'voc:submit': hang },
-    act: async (page) => { await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
-  { id: 'G-43', group: '공통', screen: '오류 보고', state: '보고 실패', data: 'altered', route: '/report', rules: { 'voc:submit': fail('서버에 연결할 수 없습니다.') }, settle: 1200,
-    act: async (page) => { await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
-  { id: 'G-44', group: '공통', screen: '오류 보고', state: '보고 완료', route: '/report', settle: 1500,
-    act: async (page) => { await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
+  { id: 'G-41', group: '공통', screen: '오류 보고', state: '입력됨', route: '/documents', act: async (page) => { await openReport(page); await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록에서 검색 후 필터를 바꾸면 결과가 비어 보입니다.'); } },
+  { id: 'G-42', group: '공통', screen: '오류 보고', state: '보고 중', data: 'altered', route: '/documents', rules: { 'voc:submit': hang },
+    act: async (page) => { await openReport(page); await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
+  { id: 'G-43', group: '공통', screen: '오류 보고', state: '보고 실패', data: 'altered', route: '/documents', rules: { 'voc:submit': fail('서버에 연결할 수 없습니다.') }, settle: 1200,
+    act: async (page) => { await openReport(page); await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
+  { id: 'G-44', group: '공통', screen: '오류 보고', state: '보고 완료', route: '/documents', settle: 1500,
+    act: async (page) => { await openReport(page); await page.getByLabel('무엇이 잘못됐나요?').fill('문서 목록 오류'); await button(page, '보고하기').click(); } },
   { id: 'G-51', group: '공통', screen: '오류 보고', state: '화면 사진 찍어 둠(기본 꺼짐)', route: '/documents', settle: 1500,
     act: async (page) => { await wait(page, 1200); await page.getByRole('button', { name: '도움말' }).click(); await page.getByRole('menuitem', { name: '오류 보고…' }).click(); await wait(page, 1500); } },
   { id: 'G-52', group: '공통', screen: '오류 보고', state: '화면 사진과 함께 보고 완료', route: '/documents', settle: 1500,
@@ -582,9 +818,23 @@ export const scenarios = [
   { id: 'P-04', group: '권한', screen: '관계 정리(Clean Up)', state: '조회만 가능', data: 'altered', route: map(SENSOR, '&view=cleanup'), rules: READ_ONLY, settle: 2500 },
   { id: 'P-08', group: '권한', screen: '문서별 지도', state: '조회만 가능', data: 'altered', route: map(SENSOR), rules: READ_ONLY, settle: 2500 },
   { id: 'P-05', group: '권한', screen: '검토함', state: '항목 선택 · 검토 권한 없음', data: 'altered', route: '/review', rules: READ_ONLY, settle: 2000,
-    act: async (page) => { await wait(page, 1500); await page.getByText('원문 주장 · 사용', { exact: true }).first().click(); } },
+    act: async (page) => { await wait(page, 1500); await page.locator('[data-review-title]').filter({ hasText: '→ 사용 →' }).first().click(); } },
   { id: 'P-06', group: '권한', screen: '문서 목록', state: '작업 공간 미선택', data: 'altered', route: '/documents', rules: NO_SELECTION, settle: 2000 },
-  { id: 'P-07', group: '권한', screen: 'AI 채팅', state: '작업 공간 미선택', data: 'altered', route: '/chat', rules: NO_SELECTION, settle: 2000 },
+  { id: 'P-07', group: '권한', screen: 'AI 채팅', state: '작업 공간 미선택', data: 'altered', route: '/chat', rules: NO_SELECTION, settle: 1400,
+    act: async (page) => {
+      // 격리한 시험 계정에 마지막으로 사용한 작업 공간 한 곳을 기록합니다.
+      await page.evaluate(async () => {
+        const state = await window.wiki.connection.getState();
+        if (!state.ok || state.data.status !== 'connected') throw new Error('작업 공간 목록을 읽지 못했습니다.');
+        const last = state.data.workspaces.find((item) => item.id === 'sdv-platform')?.id;
+        if (!last) throw new Error('시험용 작업 공간이 없습니다.');
+        localStorage.setItem('wiki.workspaceUsage.' + state.data.userId, JSON.stringify({
+          last, at: { [last]: new Date(Date.now() - 90 * 60_000).toISOString() }, auto: false,
+        }));
+      });
+      await page.reload();
+      await page.getByText('이어서', { exact: true }).waitFor();
+    } },
 
   // ── 응답을 바꾸거나 조작을 더해 만드는 나머지 상태 ───────────────────────
   { id: 'A-10', group: '로그인', screen: '로그인', state: '로그인 상태를 불러오지 못함', data: 'altered', route: '/documents',
@@ -595,8 +845,7 @@ export const scenarios = [
   { id: 'G-46', group: '앱 틀', screen: '작업 공간 전환', state: '전환 실패', data: 'altered', route: '/documents',
     rules: { 'connection:select-workspace': fail('작업 공간을 바꾸지 못했습니다.') },
     act: async (page) => { await page.getByRole('button', { name: /SDV 플랫폼/ }).first().click(); await page.getByRole('option', { name: /제품 연구/ }).click(); await wait(page, 800); },
-    // 실패한 전환 뒤에는 목록이 계속 ‘작업 공간이 변경되었습니다’로 막히므로 다른 공간을 거쳐 SDV 플랫폼으로 돌아옵니다.
-    after: async (page, context) => { await context.rules({}); for (const name of [/제품 연구/, /SDV 플랫폼/]) { await page.keyboard.press('Escape'); await page.locator('[aria-haspopup="listbox"], button').filter({ hasText: /SDV 플랫폼|제품 연구/ }).first().click(); await page.getByRole('option', { name }).click(); await wait(page, 1500); } } },
+    after: async (page) => { await page.getByText(/온도 센서 인터페이스/).first().waitFor(); } },
   { id: 'G-47', group: '앱 틀', screen: '사이드바', state: '업데이트 설치 중', data: 'altered', route: '/documents', settle: 1500,
     rules: { 'update:status': { mode: 'replace', fn: "return { ok: true, data: { state: 'ready', version: '0.6.7' } };" }, 'update:install': hang },
     act: async (page) => { await wait(page, 1200); await page.getByRole('button', { name: /다시 시작$/ }).click(); } },
@@ -612,8 +861,6 @@ export const scenarios = [
   { id: 'D-15', group: '문서', screen: '문서 등록', state: '등록 결과 확인 필요(응답 끊김)', data: 'altered', route: '/register', settle: 1500,
     rules: { 'sources:register': { mode: 'replace', fn: "throw new Error('response lost');" } },
     act: async (page) => { await fillPaste(page, '정비 체크리스트', '# 정비 체크리스트\n\n내용\n'); await page.getByRole('button', { name: '문서 등록', exact: true }).last().click(); } },
-  { id: 'D-16', group: '문서', screen: '문서 등록', state: '파일 교체 모드', settle: 1500,
-    act: async (page, context) => { await context.open(context.tasks.scan.split('#')[1]); await wait(page, 1500); await page.getByRole('button', { name: '파일 교체' }).click(); } },
   { id: 'D-63', group: '문서', screen: '등록 원본 상세', state: '생성된 문서 없음(Wiki 생성 전 원본)', settle: 2000,
     act: async (page, context) => { await context.open(context.tasks.scan.split('#')[1]); await wait(page, 1500); await sourceLink(page).click(); } },
   { id: 'D-57', group: '문서', screen: '문서 상세', state: '빈 본문 저장 경고', route: doc(GLOSSARY), settle: 1200,
@@ -628,19 +875,27 @@ export const scenarios = [
   { id: 'T-15', group: '템플릿', screen: '템플릿 편집', state: '다른 변경과 충돌', data: 'altered', settle: 1500,
     rules: { 'templates:save': fail('다른 변경이 먼저 저장되었습니다.', 'conflict') },
     act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await button(page, '편집').click(); await page.getByRole('textbox', { name: '지침' }).fill('각 항목은 표로 정리하세요.'); await button(page, '저장').click(); } },
-  { id: 'T-14', group: '템플릿', screen: '템플릿 목록', state: '보관 직후(보관한 템플릿은 목록에서 빠짐)', settle: 1500,
-    act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1200); await page.getByRole('button', { name: '더보기' }).click(); await text(page, '템플릿 보관').click(); await button(page, '보관').click(); await wait(page, 1500); } },
+  // D-186에서 보관 메뉴를 뺐습니다. 다른 기기에서 보관한 뒤 도착한 목록으로 확인합니다.
+  { id: 'T-14', group: '템플릿', screen: '템플릿 목록', state: '다른 기기에서 보관한 템플릿이 목록에서 빠짐', data:'altered', route:'/templates',settle:1000,
+    rules: { 'templates:list':{mode:'transform', fn:"if(value?.ok)value.data.items=value.data.items.filter(item=>item.name!=='주간 보고 양식');return value;"} },
+    act:async(page)=>{await page.getByRole('searchbox').or(page.getByPlaceholder(/찾기|검색/)).first().waitFor();await page.getByText('주간 보고 양식',{exact:true}).waitFor({state:'detached'});} },
   { id: 'O-09', group: '온톨로지', screen: '개념 지도', state: '개념 선택 · 상세 패널', route: '/ontology', settle: 1800,
     act: async (page) => {
-      const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 2000);
+      await addWarningManager(page); await wait(page, 2000);
       // 개념 상자는 한 번 누름을 더블클릭과 구분하려고 늦게 처리하므로 키보드(Enter)로 상세를 엽니다.
-      const node = page.locator('[aria-label="온톨로지 연결 지도"] button[aria-pressed]').filter({ has: page.locator('strong', { hasText: /^온도 센서$/ }) }).first();
+      const node = page.locator('[aria-label="온톨로지 연결 지도"] button[aria-pressed]').filter({ has: page.locator('strong', { hasText: /^경고 관리자$/ }) }).first();
       await node.focus(); await page.keyboard.press('Enter'); await wait(page, 1500);
     } },
   { id: 'O-0A', group: '온톨로지', screen: '개념 지도', state: '한 단계 넓힘', route: '/ontology', kind: 'overlay', settle: 1000,
-    act: async (page) => { const box = page.getByPlaceholder('개념이나 문서 이름으로 찾기'); await box.fill('온도 센서'); await box.press('Enter'); await wait(page, 1500); await page.getByRole('button', { name: /추가/ }).first().click(); await wait(page, 1800); /* 시안 OE-03: 보기 메뉴 대신 떠 있는 ‘중심’ 칸에서 한 단계 넓힙니다. */ await page.getByRole('button', { name: '한 단계 넓히기' }).click(); } },
+    act: async (page) => { await addWarningManager(page); await wait(page, 1800); /* 시안 OE-03: 보기 메뉴 대신 떠 있는 ‘중심’ 칸에서 한 단계 넓힙니다. */ await page.getByRole('button', { name: '한 단계 넓히기' }).click(); } },
   { id: 'O-1A', group: '온톨로지', screen: '원문 근거 정정', state: '정정 입력', settle: 2000,
-    act: async (page, context) => { await context.open(map(SENSOR, '&view=reviews')); await wait(page, 2000); await page.getByText('차량 제어기 → 사용 → 경고 관리자').first().click(); await wait(page, 1500); const url = page.url().split('#')[1].replace('mode=review', 'mode=edit'); await context.open(url); await wait(page, 1500); } },
+    act: async (page, context) => { await context.open(map(SENSOR, '&view=reviews')); await wait(page, 2000); await page.getByText('차량 제어기 → 사용 → 경고 관리자').first().click(); await wait(page, 1500); const url = page.url().split('#')[1].replace('mode=review', 'mode=edit'); await context.open(url);
+      const lines = page.locator('[aria-label="정정 기준 원문 본문"]');
+      const first = lines.getByRole('button', {pressed: true}).first();
+      const line = Number.parseInt(await first.getAttribute('aria-label'),10);
+      await lines.getByRole('button',{name:new RegExp('^'+(line+1)+'행 ')}).click({modifiers:['Shift']});
+      await page.getByText(/원래 .*까지 넓힘/u).waitFor();
+    } },
   { id: 'O-1B', group: '온톨로지', screen: '문서별 지도', state: '새 관계 저장 완료', route: map(SENSOR, '&view=relation-new'), settle: 2000,
     act: async (page) => {
       await wait(page, 2500);
@@ -664,11 +919,12 @@ export const scenarios = [
     act: async (page) => { await wait(page, 1500); await button(page, '도움말').click(); } },
   { id: 'S-0B', group: 'AI 세션', screen: '분석 작업 상세', state: '불러오는 중', data: 'altered', route: '/jobs?jobId=' + 'a'.repeat(32), rules: { 'analysis:read': hang }, settle: 800 },
   { id: 'C-24', group: 'AI 채팅', screen: 'AI 채팅', state: '모델 선택 메뉴(Claude)', data: 'altered', route: '/chat', kind: 'overlay', settle: 800,
-    rules: { 'runtime:execute': { mode: 'transform', fn: "if (value && value.ok) { value.data.activeProvider = 'claude'; } return value;" } },
-    act: async (page) => { /* 시안 CH-09: 입력칸 도구 줄의 AI 단추에서 답할 AI와 생각 깊이를 고릅니다. */ await page.getByRole('button', { name: /답할 AI 고르기/ }).click(); } },
+    rules: { 'runtime:execute': { mode: 'transform', fn: "if (value && value.ok) { value.data.activeProvider = 'claude'; value.data.cliConnection = {provider:'claude',status:'connected',message:'연결됨',code:null,verifiedAt:new Date().toISOString()}; } return value;" } },
+    act: async (page) => { await freshChat(page); await page.getByRole('button', { name: /답할 AI 고르기/ }).click(); } },
 
-  { id: 'T-16', group: '템플릿', screen: '템플릿 상세', state: '보관된 템플릿', settle: 1500,
-    act: async (page, context) => { await context.open(context.templateUrl); await wait(page, 1500); } },
+  { id: 'T-16', group: '템플릿', screen: '템플릿 상세', state: '보관된 템플릿', data:'altered', settle: 1500,
+    rules:{'templates:read':{mode:'transform',fn:"if(value?.ok)value.data.template.archived=true;return value;"}},
+    act: async (page, context) => { await context.open(context.templateUrl); await page.getByText(/보관된 템플릿입니다/).waitFor(); } },
   { id: 'C-25', group: 'AI 채팅', screen: 'AI 채팅', state: '파일로 만든 답변 카드', data: 'altered', route: '/chat', settle: 2500, rules: FILE_ANSWER,
     act: async (page, context) => { await freshChat(page); await ask(page, '센서 경고 조건을 정리해줘'); await waitAnswer(page); await wait(page, 1500); await context.open('/chat'); } },
   { id: 'C-26', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 내려받기 형식 메뉴', data: 'altered', route: '/chat', kind: 'overlay', settle: 1000, rules: FILE_ANSWER,
@@ -677,8 +933,14 @@ export const scenarios = [
     rules: { 'connection:get-state': { mode: 'transform', fn: 'if (value && value.ok && value.data.status === "connected") value.data.serverUnreachable = true; return value;' } } },
   { id: 'C-28', group: 'AI 채팅', screen: 'AI 채팅', state: '긴 질문 접힘·더 보기', route: '/chat', settle: 1500,
     act: async (page) => { await freshChat(page); await ask(page, Array.from({ length: 12 }, (_, index) => `${index + 1}. 센서 경고 조건 ${index + 1}번 항목을 확인해 주세요.`).join('\n')); await page.getByRole('log', { name: '질문과 답변' }).getByRole('article').filter({ hasText: '답변' }).last().waitFor({ timeout: 60000 }); } },
-  { id: 'C-31', group: 'AI 채팅', screen: '산출물', state: '저장된 결과물 보기', data: 'fixture', settle: 2500, rules: SAVED_RESULT,
+  { id: 'C-31', group: 'AI 채팅', screen: '산출물', state: '저장된 결과물 보기', data: 'fixture', settle: 2500, rules: savedWithBasis('current'),
     act: async (page, context) => { await context.open('/review'); await wait(page, 2000); await context.open('/artifact?artifactId=' + 'c'.repeat(32)); } },
+  { id: 'C-31B', group: 'AI 채팅', screen: '산출물', state: '저장 뒤 근거가 바뀜', data: 'fixture', settle: 500, rules: savedWithBasis('previous'),
+    act: async (page, context) => {
+      await context.open('/review'); await wait(page, 2000); await context.open('/artifact?artifactId=' + 'c'.repeat(32));
+      await page.getByText(/버전 2 → 3/).first().waitFor();
+      await page.locator('mark').filter({ hasText: '110℃' }).first().waitFor();
+    } },
   { id: 'C-32', group: 'AI 채팅', screen: '산출물', state: '본문 편집', data: 'fixture', settle: 2000, rules: SAVED_RESULT,
     act: async (page, context) => { await context.open('/review'); await wait(page, 2000); await context.open('/artifact?artifactId=' + 'c'.repeat(32) + '&mode=edit'); } },
   { id: 'C-33', group: 'AI 채팅', screen: '산출물', state: '결과물을 읽지 못함', data: 'altered', route: '/artifact?artifactId=' + 'd'.repeat(32), settle: 2000,
@@ -693,10 +955,24 @@ export const scenarios = [
     rules: { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; return { ok: true, data: { status: 'disconnected', ...(value.data.rememberedAccount ? { rememberedAccount: value.data.rememberedAccount } : {}), warning: '계정 기억 파일을 읽지 못해 자동 로그인을 차단했습니다.' } };" } } },
   // 시안 LG-01: 이 PC에 로그인한 기록이 있으면 최근 계정을 먼저 보입니다.
   { id: 'A-13', group: '로그인', screen: '로그인', state: '최근 계정 고르기(기록 있음)', data: 'altered', route: '/documents', settle: 1500,
-    rules: { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; const server = (value.data.rememberedAccount && value.data.rememberedAccount.serverUrl) || 'http://127.0.0.1:8787'; return { ok: true, data: { status: 'disconnected', recentAccounts: [{ name: '디자인 검토', serverUrl: server }, { name: '품질 검토', serverUrl: server }] } };" } } },
+    rules: RECENT_ACCOUNTS },
+  { id: 'A-13B', group: '로그인', screen: '로그인', state: '최근 계정 로그인 중', data: 'altered', route: '/documents',
+    rules: { ...RECENT_ACCOUNTS, 'connection:authenticate': hang }, act: loginRecent },
+  { id: 'A-13C', group: '로그인', screen: '로그인', state: '최근 계정 로그인 실패', data: 'altered', route: '/documents',
+    rules: { ...RECENT_ACCOUNTS, 'connection:authenticate': fail('계정 정보를 확인하고 다시 로그인해 주세요.', 'unauthorized') }, act: loginRecent },
   { id: 'A-15', group: '로그인', screen: '로그인', state: '최근 계정에서 다른 계정으로 로그인', data: 'altered', route: '/documents', settle: 1000,
     rules: { 'connection:get-state': { mode: 'transform', fn: "if (!value || !value.ok) return value; const server = (value.data.rememberedAccount && value.data.rememberedAccount.serverUrl) || 'http://127.0.0.1:8787'; return { ok: true, data: { status: 'disconnected', recentAccounts: [{ name: '디자인 검토', serverUrl: server }] } };" } },
     act: async (page) => { await wait(page, 1200); await button(page, '다른 계정으로 로그인').click(); } },
+  { id: 'A-15B', group: '로그인', screen: '로그인', state: '최근 계정이 있을 때 직접 로그인 실패', data: 'altered', route: '/documents', settle: 700,
+    rules: { ...RECENT_ACCOUNTS, 'connection:authenticate': fail('계정 정보를 확인하고 다시 로그인해 주세요.', 'unauthorized') },
+    act: async (page, context) => {
+      await button(page, '다른 계정으로 로그인').click();
+      await page.getByRole('textbox', { name: '계정 이름' }).fill('다른 사용자');
+      await page.getByRole('textbox', { name: '서버 주소' }).fill(context.serverUrl);
+      await button(page, '로그인').click();
+      await page.getByRole('textbox', { name: '계정 이름' }).and(page.locator('[aria-invalid="true"]')).waitFor();
+      await button(page, '최근 계정').waitFor();
+    } },
   { id: 'G-63', group: '공통', screen: '사용자 가이드', state: '따라 하기', route: '/guide?mode=do', settle: 1500 },
   { id: 'G-48', group: '앱 틀', screen: '상태줄', state: '연결 확인 중', data: 'altered', route: '/documents', settle: 1200,
     // 시안 FR-10: 목록을 연 뒤 다시 확인하는 동안의 모습입니다. 그 뒤의 상태 조회만 멈춥니다.
@@ -761,10 +1037,43 @@ export const scenarios = [
     } },
   { id: 'G-27', group: '설정', screen: '설정', state: 'AI 실행 · 문서 처리 프로그램 선택 필요', data: 'altered', route: '/settings?section=diagnostics', settle: 1800,
     rules: { 'runtime:execute': { mode: 'transform', fn: "if (value && value.ok) { value.data.cliConnection = { provider: value.data.activeProvider, status: 'connected', message: '연결됨', code: null, verifiedAt: new Date().toISOString() }; value.data.settings.root = ''; } return value;" } } },
+  { id:'C-38B', group:'AI 채팅', screen:'AI 채팅', state:'이전 답변을 남기고 후속 질문의 저장 결과 확인 중', data:'altered',route:'/chat',settle:250,
+    act:async(page,context)=>{
+      await freshChat(page);
+      await ask(page,'온도 센서 경고 조건을 알려줘');
+      await page.locator('[data-chat-sources]').first().waitFor({timeout:60000});
+      await context.rules({'workspace:execute':onOperation('appendTurn',"return next().then(()=>{throw new Error('response lost')});")});
+      // 첫 답을 그린 뒤 완료 처리가 끝나야 후속 질문을 보낼 수 있습니다.
+      await page.getByLabel('질문',{exact:true}).first().fill('그 조건 중 정비 모드에 적용되는 부분도 정리해줘');
+      await button(page,'질문 보내기').click();
+      await button(page,'같은 요청 확인').waitFor({timeout:15000});
+      await context.rules({'workspace:execute':onOperation('personalReceipt','return new Promise(resolve=>setTimeout(resolve,5000)).then(()=>next());')});
+      await button(page,'같은 요청 확인').click();
+      await page.getByText('대화 저장 결과를 서버에서 확인하고 있습니다').waitFor({timeout:5000});
+    },
+    after:async(page,context)=>{await context.rules({});await page.locator('[data-chat-save-status]').waitFor({state:'hidden',timeout:12000});}},
   // 저장 미확인은 같은 작업 공간의 다음 질문을 막으므로 채팅 장면 맨 뒤에 두고 끝나면 같은 요청 확인으로 풉니다.
   { id: 'C-38', group: 'AI 채팅', screen: 'AI 채팅', state: '저장 결과 확인 필요(응답 끊김)', data: 'altered', route: '/chat', settle: 2000,
     act: async (page, context) => { await freshChat(page); await context.rules({ 'workspace:execute': onOperation('createConversation', "throw new Error('response lost');") }); await ask(page, '정비 주기 기준을 정리해줘'); await wait(page, 2500); },
     after: async (page, context) => { await context.rules({}); await button(page, '같은 요청 확인').click().catch(() => undefined); await wait(page, 2500); } },
+
+  { id:'D-10B',group:'문서',screen:'문서 목록',state:'원본 행에서 AI 연결 필요',route:'/documents',data:'altered',rules:AI_REQUIRED,
+    act:async(page)=>{await page.getByText('AI 연결 필요',{exact:true}).first().waitFor();} },
+  { id:'D-3W',group:'문서',screen:'등록 진행',state:'Word 구조 읽기와 관계 추출',settle:700,
+    act:async(page,context)=>{
+      await copyFile(join(context.files,'센서-점검-기준.docx'),join(context.files,'경고-검사-기준.docx'));
+      await registerFile(page,context,'경고-검사-기준.docx');
+      await page.locator('[data-stage="convert"][data-state="complete"]').waitFor({timeout:40000});
+      await page.locator('[data-stage="ontology"]:is([data-state="failed"],[data-state="stopped"],[data-state="complete"])').waitFor({timeout:75000});
+    } },
+  { id:'D-23B',group:'문서',screen:'문서 등록',state:'파일 3개와 판본 선택',route:'/register',settle:500,
+    act:async(page,context)=>{await pickBatch(page,context,'');await page.getByRole('button',{name:/버전 .* 올리기/}).first().waitFor();} },
+  { id:'D-25B',group:'문서',screen:'문서 등록',state:'여러 파일 등록 중',route:'/register',data:'altered',settle:0,
+    rules:{'sources:register':{mode:'replace',fn:"const count=globalThis.__catalogState.count=(globalThis.__catalogState.count??0)+1; if(count<3) return next(); return hold();"}},
+    act:async(page,context)=>{await pickBatch(page,context,'검사-');await button(page,'3개 등록').click();await page.getByText(/올리는 중 · 2 \/ 3/).first().waitFor({timeout:30000});} },
+  { id:'D-26B',group:'문서',screen:'문서 등록',state:'마지막 파일만 저장 실패',route:'/register',data:'altered',settle:300,
+    rules:{'sources:register':{mode:'replace',fn:"const count=globalThis.__catalogState.count=(globalThis.__catalogState.count??0)+1; if(count<3) return next(); return {ok:false,error:{code:'storage_failed',message:'서버에 저장하지 못했습니다.'}};"}},
+    act:async(page,context)=>{await pickBatch(page,context,'시험-');await button(page,'3개 등록').click();await page.getByRole('button',{name:'이 파일만 다시'}).first().waitFor({timeout:30000});} },
 
   // ── 빈 작업 공간: 모든 목록의 빈 상태 ────────────────────────────────
   { id: 'E-00', group: '빈 상태', screen: '작업 공간 전환', state: '전환 중', data: 'altered', required: true, route: '/documents', settle: 300,
@@ -782,13 +1091,15 @@ export const scenarios = [
   { id: 'E-03', group: '빈 상태', screen: '검토함', state: '검토할 항목 없음', route: '/review', settle: 2500 },
   { id: 'E-04', group: '빈 상태', screen: '휴지통', state: '비어 있음', route: '/documents/trash', settle: 2000 },
   { id: 'E-05', group: '빈 상태', screen: '템플릿 목록', state: '비어 있음', route: '/templates', settle: 2000 },
-  { id: 'E-06', group: '빈 상태', screen: 'AI 채팅', state: '대화 목록 비어 있음', route: '/chat?panel=history', settle: 2000 },
+  { id: 'E-06', group: '빈 상태', screen: 'AI 채팅', state: '대화 목록 비어 있음', route: '/chat?panel=history', size: { width:1060, height:760 }, settle: 1200,
+    act: async(page)=>{ await page.locator('[data-slot="history-backdrop"]').waitFor(); await page.getByText('아직 대화가 없습니다').waitFor(); },
+    after: async(page)=>{ await page.keyboard.press('Escape'); await page.locator('[data-slot="history-backdrop"]').waitFor({state:'hidden'}); } },
   // E-07(읽지 않은 알림 없음)은 할 일·소식을 한 목록으로 합친 TD-05에서 ‘읽지 않음’ 거르기가 없어져 뺐습니다.
   { id: 'E-08', group: '빈 상태', screen: '문서별 지도', state: '검토할 문서 없음', route: map('없는.md', '&view=reviews'), settle: 2500 },
   // 템플릿 파일 답변은 검토 판단이 없는 자료에서만 만들어지므로(서버 규칙) 판단이 없는 '제품 연구'에서 실제로 만듭니다.
   { id: 'C-34', group: 'AI 채팅', screen: 'AI 채팅', state: '템플릿 양식으로 만든 파일 답변', route: '/templates?mode=register', settle: 2500,
     act: async (page, context) => {
-      await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '센서-점검-기준.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000);
+      await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000);
       await context.open('/chat'); await freshChat(page); await button(page, '옵션 열기').click(); await page.getByRole('menuitem', { name: /템플릿/ }).click(); await page.getByRole('radio', { name: /주간 보고 양식/ }).first().click(); await page.getByRole('button', { name: /질문하기$/ }).click();
       await ask(page, '이번 주 점검 결과를 양식으로 정리해줘 #템플릿');
       await page.getByText(/주간 보고 양식 템플릿 · .*KB/).first().waitFor({ timeout: 60000 });

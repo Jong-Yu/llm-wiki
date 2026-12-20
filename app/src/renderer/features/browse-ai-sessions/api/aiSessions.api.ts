@@ -4,6 +4,7 @@ import type {
   QuestionDetail,
 } from '@contracts/questionRuns.contract';
 import { sameAccessRevision } from '@contracts/connection.contract';
+import { sourcesGateway } from '@renderer/platform/sources';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { questionRunsGateway } from '@renderer/platform/questionRuns';
 import { knowledgeComparisonsGateway } from '@renderer/platform/knowledgeComparisons';
@@ -133,6 +134,43 @@ export async function assertSessionScope(
     throw new SessionScopeError(
       '연결 또는 작업 공간이 변경되었습니다. 현재 범위에서 다시 조회해 주세요.',
     );
+}
+
+export type AnalysisSource = { version: number; createdAt: string };
+
+/** 분석 당시 판본과 원본 해시가 모두 같은 경우만 판본 번호와 등록 시각을 돌려줍니다. */
+export async function readAnalysisSource(
+  session: QuestionSession,
+  ref: AnalysisJob['source_ref'],
+): Promise<AnalysisSource | null> {
+  const result = await sourcesGateway.versions({
+    connectionId: session.connectionId,
+    sourceId: ref.source_id,
+  });
+  await assertSessionScope(session);
+  const page = unwrapSessionResult(result);
+  const expected = session.expectedScope;
+  if (
+    page.connectionId !== session.connectionId ||
+    page.access.userId !== expected.userId ||
+    page.access.tenant !== expected.tenant ||
+    page.access.profileId !== expected.profileId ||
+    !sameAccessRevision(expected, page.access)
+  )
+    throw new SessionScopeError(
+      '원본의 접근 범위가 변경되었습니다. 다시 확인해 주세요.',
+    );
+  if (page.sourceId !== ref.source_id) return null;
+  const index = page.versions.findIndex(
+    (version: (typeof page.versions)[number]): boolean =>
+      version.sourceVersion === ref.source_version &&
+      version.sourceSha256 === ref.source_sha256 &&
+      version.sizeBytes === ref.size_bytes,
+  );
+  const item = page.versions[index];
+  return item && Number.isFinite(Date.parse(item.createdAt))
+    ? { version: index + 1, createdAt: item.createdAt }
+    : null;
 }
 
 /** 작업 영수증·서버 보고·대기 상태를 구분하고 조회만으로 실행을 시작하지 않습니다. */

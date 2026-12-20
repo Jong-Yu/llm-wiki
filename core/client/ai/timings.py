@@ -12,7 +12,7 @@ def outcome(error):
 class StageTimings:
     """구간의 exclusive 시간만 합산해 중첩된 관측을 중복 집계하지 않는다.
 
-    현재 실행기는 순차 실행이다. adapter 호출 시간은 별도 관측이므로 이 합계에
+    현재 실행기는 순차 실행이다. 나눠 추출의 동시 AI 호출만 parallel()로 따로 남긴다. adapter 호출 시간은 별도 관측이므로 이 합계에
     다시 더하지 않는다. 전체 경과에는 구간 밖의 로컬 처리/대기도 포함된다.
     """
     def __init__(self, *, clock=None):
@@ -51,6 +51,23 @@ class StageTimings:
     async def wait(self, phase, awaitable, **details):
         with self.measure(phase, **details):
             return await awaitable
+
+    async def parallel(self, phase, awaitable, **details):
+        """동시에 도는 호출은 순차 구간 쌓기에 넣지 않고 경과만 남긴다. 겹친 시간을 합계에 더하지 않는다."""
+        started = self.clock()
+        event = {"phase": phase, **details, "status": "running", "parallel": True,
+                 "elapsed_seconds": 0.0, "exclusive_seconds": 0.0}
+        self.events.append(event)
+        try:
+            value = await awaitable
+        except BaseException as error:
+            event.update(status=outcome(error), error_type=type(error).__name__)
+            raise
+        else:
+            event["status"] = "completed"
+            return value
+        finally:
+            event["elapsed_seconds"] = self.clock() - started
 
     def finish(self, status):
         self.ended = self.clock()

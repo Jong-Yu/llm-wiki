@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
+import { sameSentenceTarget } from '@contracts/analysisProposals.contract';
 import type { AnalysisProposalRequest } from '@contracts/analysisProposals.contract';
 import type {
   DocumentKnowledge,
@@ -25,6 +32,12 @@ import type {
 } from './analysisProposal.schema';
 import { automaticCheckPassed, proposalRelations } from './proposalRelations';
 import type { ProposalRelations } from './proposalRelations';
+import {
+  sentenceSelection,
+  sentenceLink,
+  needsSentenceBinding,
+} from './proposalSentences';
+import type { ProposalSentence, SentenceSelection } from './proposalSentences';
 
 type ProposalWorkspaceModel = {
   state: ProposalSessionState;
@@ -32,6 +45,9 @@ type ProposalWorkspaceModel = {
   selectedId: string | null;
   setSelectedId: (id: string | null) => void;
   selected: ProposalClaim | null;
+  sentences?: SentenceSelection;
+  sentenceBlocked: string | null;
+  connectSentence: (decisionId: string, claimId: string) => void;
   relations: ProposalRelations;
   automaticPassed: boolean;
   isConfirmed: boolean;
@@ -79,16 +95,35 @@ export function useProposalWorkspace(
   session: ProposalSession,
 ): ProposalWorkspaceModel {
   const state = useSyncExternalStore(session.subscribe, session.snapshot);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{
+    proposal: string;
+    id: string | null;
+  } | null>(null);
   const [isConfirmed, setConfirmed] = useState(false);
   const record = state.record;
   const relations = proposalRelations(record);
   const automaticPassed =
     !!record && automaticCheckPassed(record, state.validation);
+  // 처음 비교할 때만 가장 먼저 판단할 항목을 엽니다. 사용자가 접은 항목은 그대로 둡니다.
+  const selectedId =
+    record && picked?.proposal === record.proposal_id
+      ? picked.id
+      : (relations.undecidedIds[0] ?? null);
+  /** 후보별 판단 초안은 기존 폼에 남겨 두고 화면에서 펼친 관계만 바꿉니다. */
+  function setSelectedId(id: string | null): void {
+    if (record) setPicked({ proposal: record.proposal_id, id });
+  }
   const selected =
     record?.missing_claims.find(
       (claim: ProposalClaim): boolean => claim.claim_id === selectedId,
     ) ?? null;
+  const sentences = useMemo(
+    (): SentenceSelection | undefined =>
+      record && selected && session.execution
+        ? sentenceSelection(record, selected)
+        : undefined,
+    [record, selected, session.execution],
+  );
   const savedApplications = record
     ? Object.values(record.applications).filter(
         (entry: KnowledgeValue): boolean => confirmedApplication(entry),
@@ -111,17 +146,39 @@ export function useProposalWorkspace(
     executionState?.detail?.local.status === 'stopping';
   const executionUnresolved =
     !!executionState?.request && !executionState.detail;
+  const sentenceRequest = executionState?.request?.sentence
+    ? executionState.request
+    : null;
+  const awaitingSentence =
+    !!sentenceRequest &&
+    sentenceRequest.proposalId === record?.proposal_id &&
+    sentenceRequest.expectedStateRevision === record.state_revision;
   const locked =
     state.busy ||
     !!state.pending ||
     state.blocked ||
     hasUncertainApplication ||
     !!executing ||
-    executionUnresolved;
+    executionUnresolved ||
+    awaitingSentence;
   const canWrite = session.scope.permissions.includes('ontology_write');
   const canReview = session.scope.permissions.includes('ontology_review');
   const editLocked =
     locked || !canWrite || record?.basis_status !== 'current' || saved;
+  const sentenceBlocked =
+    !canWrite ||
+    !canReview ||
+    !session.scope.permissions.includes('source_write')
+      ? '이 문장을 추출하려면 원본 쓰기와 관계 쓰기·검토 권한이 필요합니다.'
+      : !record?.sentence_ranges
+        ? '서버에서 문장 범위를 받지 못했습니다. 현재 추출 결과를 다시 열어 주세요.'
+        : !sentences?.options.length
+          ? '현재 본문에서 추출할 수 있는 문장을 찾지 못했습니다.'
+          : executionState?.request &&
+              (!session.execution?.canPrepareNext() ||
+                record.active_execution_id !== executionState.executionId)
+            ? '현재 실행 기록을 먼저 확인해 주세요.'
+            : null;
   const draftKey = `${record?.proposal_id ?? 'prepare'}:${record?.state_revision ?? ''}`;
   const currentSource = record ? currentProposalSource(record) : null;
   const review = state.review;
@@ -146,6 +203,84 @@ export function useProposalWorkspace(
 
   /** 후보가 열리면 상태를 바꾸지 않는 서버 검사를 한 번 읽어 "자동 검사 통과" 표시의 근거로 씁니다. */
   const checkedKey = useRef<string>('');
+  const refreshed = useRef<string>('');
+  // 실행이 끝난 뒤 이 요청이 만든 정확한 상태만 편집 기준으로 연다. 다른 편집은 비교 화면에 남긴다.
+  useEffect((): void => {
+    const server = executionState?.detail?.server;
+    if (
+      !sentenceRequest ||
+      !awaitingSentence ||
+      !session.execution?.canPrepareNext() ||
+      !server ||
+      executing ||
+      state.busy ||
+      state.pending ||
+      state.blocked ||
+      refreshed.current === sentenceRequest.requestId
+    )
+      return;
+    refreshed.current = sentenceRequest.requestId;
+    void session
+      .run({
+        ...session.requestFields(),
+        operation: 'read',
+        input: { proposal_id: sentenceRequest.proposalId },
+      })
+      .then((): void => {
+        const next = session.snapshot().observed;
+        const latest = next?.events.at(-1);
+        const chosen = sentenceRequest.sentence?.target;
+        if (
+          next &&
+          next.proposal_id === sentenceRequest.proposalId &&
+          next.state_revision === server.state_revision &&
+          next.active_execution_id === sentenceRequest.requestId &&
+          next.basis_status === 'current' &&
+          chosen &&
+          latest?.execution_id === sentenceRequest.requestId &&
+          (server.state === 'candidate_ready'
+            ? latest.kind === 'result_linked' &&
+              sameSentenceTarget(
+                chosen,
+                sentenceLink(next, sentenceRequest.requestId)?.result_ref
+                  .sentence_target,
+              )
+            : latest.kind === 'execution_requested' &&
+              next.candidate_ref?.candidate_revision ===
+                sentenceRequest.candidateRevision)
+        ) {
+          // 실패·빈 결과에서는 같은 원문의 같은 후보만 사용하므로 사용자가 고른 위치와 이유를 남깁니다.
+          if (
+            next.candidate_ref?.candidate_revision ===
+            sentenceRequest.candidateRevision
+          ) {
+            const key = `${next.proposal_id}:${next.state_revision}:${chosen.old_claim_id}`;
+            const previous = session.forms.decision.get(
+              `${next.proposal_id}:${sentenceRequest.expectedStateRevision}:${chosen.old_claim_id}`,
+            );
+            if (
+              previous?.action === 'sentence' &&
+              previous.sentenceStart === String(chosen.start)
+            )
+              session.forms.decision.set(key, {
+                ...previous,
+                checkedWhole: false,
+                applyToRest: false,
+              });
+          }
+          session.adoptObserved();
+        }
+      });
+  }, [
+    awaitingSentence,
+    executing,
+    executionState,
+    sentenceRequest,
+    session,
+    state.blocked,
+    state.busy,
+    state.pending,
+  ]);
   useEffect((): void => {
     if (
       !record?.candidate_ref ||
@@ -154,6 +289,7 @@ export function useProposalWorkspace(
       state.busy ||
       state.pending ||
       state.blocked ||
+      awaitingSentence ||
       automaticPassed
     )
       return;
@@ -174,6 +310,7 @@ export function useProposalWorkspace(
     state.blocked,
     state.validation,
     automaticPassed,
+    awaitingSentence,
     session,
   ]);
 
@@ -227,6 +364,23 @@ export function useProposalWorkspace(
   /** 복구·제외·재추출은 현재 선택한 실제 미발견 claim에만 적용합니다. */
   function decide(values: DecisionFields): void {
     if (!record?.candidate_ref || !selected) return;
+    if (values.action === 'sentence') {
+      const chosen = sentences?.options.find(
+        (item: ProposalSentence): boolean =>
+          String(item.start) === values.sentenceStart,
+      );
+      if (!chosen || !session.execution || sentenceBlocked || editLocked)
+        return;
+      void session.execution.start(record, false, {
+        target: {
+          old_claim_id: selected.claim_id,
+          start: chosen.start,
+          end: chosen.end,
+        },
+        reason: values.reason,
+      });
+      return;
+    }
     const rest = relations.undecidedIds.filter(
       (id: string): boolean => id !== selected.claim_id,
     );
@@ -275,6 +429,45 @@ export function useProposalWorkspace(
         checked_whole: values.checkedWhole,
         replacement:
           values.action === 'keep' ? parseObject(values.replacement) : null,
+      },
+    });
+  }
+  /** 사용자가 고른 새 관계만 이전 요청과 연결하며 다른 대응과 전체 제출값은 유지합니다. */
+  function connectSentence(decisionId: string, claimId: string): void {
+    if (!record?.submission || !selected || editLocked || !canReview) return;
+    const decision = record.decisions.findLast(
+      (item: KnowledgeValue): boolean =>
+        item.old_claim_id === selected.claim_id,
+    );
+    const link = sentenceLink(record, decisionId);
+    if (
+      !decision ||
+      decision.decision_id !== decisionId ||
+      !needsSentenceBinding(record, decision) ||
+      link?.result_ref.sentence_target.old_claim_id !== selected.claim_id ||
+      !link.result_ref.added_claim_ids.includes(claimId) ||
+      !record.preview_claims.some(
+        (item: ProposalClaim): boolean => item.claim_id === claimId,
+      )
+    )
+      return;
+    void session.run({
+      ...session.requestFields(),
+      operation: 'submit',
+      input: {
+        proposal_id: record.proposal_id,
+        request_id: requestId(),
+        expected_state_revision: record.state_revision,
+        submission: record.submission,
+        resolves_decision_ids: [],
+        resolution_bindings: [
+          ...(record.resolution_bindings ?? []),
+          {
+            decision_id: decisionId,
+            new_claim_id: claimId,
+            reason: '이 문장에서 다시 추출한 관계로 직접 연결',
+          },
+        ],
       },
     });
   }
@@ -383,6 +576,9 @@ export function useProposalWorkspace(
     selectedId,
     setSelectedId,
     selected,
+    sentences,
+    sentenceBlocked,
+    connectSentence,
     relations,
     automaticPassed,
     isConfirmed,

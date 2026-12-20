@@ -84,7 +84,14 @@ export function ProposalActivity({
               )}
             {typeof item.reason === 'string' && <p>이유: {item.reason}</p>}
             {typeof item.evidence === 'string' && item.evidence && (
-              <blockquote>{item.evidence}</blockquote>
+              <blockquote>
+                {typeof item.sentence_line === 'number' && (
+                  <>
+                    재추출한 문장 · {item.sentence_line}행<br />
+                  </>
+                )}
+                {item.evidence}
+              </blockquote>
             )}
             {typeof item.checked_whole === 'boolean' && (
               <p>

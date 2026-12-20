@@ -307,7 +307,7 @@
   h2 {
     font-size: 16px;
   }
-  h3 {
+  h3:where(:not([class])) {
     font-size: 14px;
     line-height: 20px;
     font-weight: 600;

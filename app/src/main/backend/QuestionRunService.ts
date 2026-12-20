@@ -337,7 +337,17 @@ export class QuestionRunService {
       ? {
           ok: true,
           data: {
-            items: page.data.items,
+            items: page.data.items.map(
+              (
+                item: (typeof page.data.items)[number],
+              ): (typeof page.data.items)[number] => ({
+                ...item,
+                title: item.title.replaceAll(
+                  context.token,
+                  '[인증정보 비공개]',
+                ),
+              }),
+            ),
             nextCursor: page.data.next_cursor,
             incomplete:
               !page.data.complete ||
@@ -553,6 +563,7 @@ export class QuestionRunService {
         runtime,
         epoch,
         detail.data.conversationId,
+        detail.data.question,
       );
       return this.#detail(context, request, request.questionRunId);
     } catch {
@@ -756,6 +767,7 @@ export class QuestionRunService {
     runtime: QuestionRuntime,
     epoch: number,
     conversationId: string,
+    question: string,
   ): Promise<void> {
     const execution = await createPrivateExecution(
       runtime,
@@ -820,6 +832,15 @@ export class QuestionRunService {
       stopping: false,
       activity: {
         kind: 'question',
+        // 템플릿·첨부 규약은 사용자의 첫 줄 뒤에 옵니다. 트레이의 짧은 제목만 현 실행 동안 공개합니다.
+        title: Array.from(
+          (question.split(/[\r\n]/u, 1)[0] ?? '')
+            .replaceAll(context.token, '[인증정보 비공개]')
+            .trim(),
+        )
+          .slice(0, 90)
+          .join(''),
+        activityPhase: 'preparing',
         conversationId,
         id: request.questionRunId,
         connectionId: request.connectionId,
@@ -833,6 +854,12 @@ export class QuestionRunService {
         if (!local || !this.#connection.isAnalysisCurrent(context)) return;
         const next = applyQuestionCliEvent(local, value, request.questionRunId);
         if (next === local) return;
+        running.activity.activityPhase =
+          next.phase === 'receipt-check' || next.phase === 'saving'
+            ? 'checking'
+            : next.preview
+              ? 'answering'
+              : 'preparing';
         if (next.requestId && next.requestId !== local.requestId) {
           journalWrites = journalWrites
             .then(async (): Promise<void> => {

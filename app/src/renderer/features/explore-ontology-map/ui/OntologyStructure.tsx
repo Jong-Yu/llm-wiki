@@ -367,7 +367,7 @@ export function OntologyStructure({
           </>
         )}
       </section>
-      {/* 시안 OE-05 오른쪽 상세: 유형 · 이름 · 정보 · 관계 미리보기. 하위 유형 · 다른 이름 · 정의 · 의견은 자료가 없어 로드맵에 둡니다. */}
+      {/* 시안 OE-05 오른쪽 상세: 유형 · 이름 · 정보 · 관계 미리보기. 정의와 의견에는 원문 구절과 판단 사유를 씁니다(D-186). */}
       <aside
         aria-label="개념 상세"
         className="flex min-h-0 flex-col gap-4 overflow-auto p-4 text-sm"
@@ -456,7 +456,13 @@ export function OntologyStructure({
                       {item.user_id ? (
                         <span className="text-muted-foreground">
                           {' '}
-                          — {item.user_id}
+                          —{' '}
+                          {scope?.userId === item.user_id
+                            ? scope.displayName &&
+                              scope.displayName !== scope.userId
+                              ? scope.displayName
+                              : '나'
+                            : '검토자'}
                         </span>
                       ) : null}
                     </div>

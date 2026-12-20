@@ -48,6 +48,8 @@ export type ExplorationSeed = {
   anchors: OntologyMapSourceAnchor[];
   edges: OntologyMapEdge[];
   cursor: string | null;
+  /** 확장 자료와 직접 관계의 이어 읽기 진도를 분리합니다. */
+  expansion?: { incomplete: boolean; directRead: number };
   total: number;
   incomplete: boolean;
   coverage?: OntologyNeighborPage['coverage'];
@@ -69,6 +71,7 @@ export type OntologyExplorationModel = {
   add: (concept: OntologyMapConcept) => Promise<boolean>;
   move: (concept: OntologyMapConcept, fromKey: string) => Promise<boolean>;
   more: (seed: ExplorationSeed) => void;
+  expand: () => void;
   refresh: (seed: ExplorationSeed) => void;
   remove: (key: string) => void;
 };
@@ -233,7 +236,18 @@ export function explorationSeedFromPage(
     (row: OntologyMapConcept): boolean =>
       row.entity_id === concept.entity_id && row.document === concept.document,
   );
-  if (!current) return null;
+  const widening = page.depth === 2;
+  if (
+    !current ||
+    current.ref.state_revision !== concept.ref.state_revision ||
+    (widening &&
+      (!previous ||
+        page.next_cursor !== null ||
+        previous.concept.document !== concept.document ||
+        previous.concept.entity_id !== concept.entity_id ||
+        previous.concept.ref.state_revision !== concept.ref.state_revision))
+  )
+    return null;
   const conceptRows = new Map<string, OntologyMapConcept>();
   const edgeRows = new Map<string, OntologyMapEdge>();
   const anchorRows = new Map<string, OntologyMapSourceAnchor>();
@@ -248,10 +262,26 @@ export function explorationSeedFromPage(
     concepts: [...conceptRows.values()],
     anchors: [...anchorRows.values()],
     edges: [...edgeRows.values()],
-    cursor: page.next_cursor,
-    total: page.total,
-    incomplete: !page.coverage.complete || page.coverage.truncated,
-    coverage: page.coverage,
+    cursor: widening && previous ? previous.cursor : page.next_cursor,
+    total: widening && previous ? previous.total : page.total,
+    incomplete:
+      widening && previous
+        ? previous.incomplete
+        : !page.coverage.complete || page.coverage.truncated,
+    coverage: widening && previous ? previous.coverage : page.coverage,
+    expansion:
+      widening && previous
+        ? {
+            incomplete:
+              page.total > page.edges.length ||
+              page.coverage.truncated ||
+              !page.coverage.complete,
+            directRead: previous.expansion?.directRead ?? previous.edges.length,
+          }
+        : previous?.expansion && {
+            ...previous.expansion,
+            directRead: previous.expansion.directRead + page.edges.length,
+          },
     stale: false,
     indexRevision: searchIndex,
   };
@@ -471,6 +501,7 @@ export function useOntologyExploration(
     previous: ExplorationSeed | null,
     movement: { fromKey: string; request: number } | null = null,
     searchIndex: string | null = currentIndex,
+    widen: boolean = false,
   ): Promise<boolean> {
     if (!scope || !concept.ref.state_revision) return false;
     const key = conceptKey(concept.document, concept.entity_id);
@@ -487,8 +518,9 @@ export function useOntologyExploration(
       document: concept.document,
       entity_id: concept.entity_id,
       expected_state_revision: concept.ref.state_revision,
-      cursor: previous?.cursor ?? null,
-      limit: 20,
+      ...(widen
+        ? { depth: 2, limit: 50 }
+        : { cursor: previous?.cursor ?? null, limit: 20 }),
     });
     if (
       !alive.current ||
@@ -515,6 +547,24 @@ export function useOntologyExploration(
         );
       return false;
     }
+    const page = result.data;
+    if (
+      page.document.document !== concept.document ||
+      page.document.state_revision !== revision ||
+      page.entity_id !== concept.entity_id ||
+      (page.depth ?? 1) !== (widen ? 2 : 1) ||
+      page.concepts.some(
+        (row: OntologyMapConcept): boolean =>
+          row.document !== concept.document ||
+          row.ref.state_revision !== revision,
+      )
+    ) {
+      setError({
+        code: 'response_invalid',
+        message: '개념과 같은 판본의 연결을 확인하지 못했습니다.',
+      });
+      return false;
+    }
     const next = explorationSeedFromPage(
       concept,
       result.data,
@@ -529,7 +579,11 @@ export function useOntologyExploration(
       return false;
     }
     setSeeds((items: ExplorationSeed[]): ExplorationSeed[] =>
-      applyExplorationSeed(items, next, movement?.fromKey ?? null),
+      applyExplorationSeed(
+        items,
+        next,
+        movement?.fromKey ?? (previous ? key : null),
+      ),
     );
     return true;
   }
@@ -568,6 +622,13 @@ export function useOntologyExploration(
     )
       return false;
     return readSeed(concept, null, { fromKey, request });
+  }
+  /** 사용자가 범위를 넓힐 때만 같은 판본의 두 단계 연결을 읽습니다. */
+  function expand(): void {
+    for (const seed of visibleSeeds) {
+      if (seed.stale || seed.expansion || !active) continue;
+      void readSeed(seed.concept, seed, null, seed.indexRevision, true);
+    }
   }
   function more(seed: ExplorationSeed): void {
     if (seed.cursor && !seed.stale) void readSeed(seed.concept, seed);
@@ -649,6 +710,7 @@ export function useOntologyExploration(
     reload,
     add,
     move,
+    expand,
     more,
     refresh,
     remove,

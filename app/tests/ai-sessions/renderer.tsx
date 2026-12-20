@@ -288,7 +288,11 @@ function Fixture(): JSX.Element {
     );
   return (
     <MemoryRouter>
-      <button type="button" onClick={(): void => setActive(!active)}>
+      <button
+        type="button"
+        style={{ minHeight: 32 }}
+        onClick={(): void => setActive(!active)}
+      >
         화면 전환
       </button>
       <WorkspaceActivity active={active}>

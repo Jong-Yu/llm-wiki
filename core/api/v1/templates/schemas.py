@@ -12,6 +12,10 @@ class TemplateProfile(Model):
     profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
 
 
+class TemplateList(TemplateProfile):
+    search: str = Field("", max_length=200)
+
+
 class TemplateCreate(TemplateProfile):
     request_id: Identifier
     name: str = Field(min_length=1, max_length=200)

@@ -169,10 +169,14 @@
   color: var(--wiki-color-text-secondary);
 }
 .markdown [data-evidence-target='true'] {
-  outline: 2px solid var(--wiki-color-action-primary);
-  outline-offset: 6px;
+  background-color: var(--wiki-color-status-warning-surface);
+  color: var(--wiki-color-text-primary);
+  outline: 1px solid
+    color-mix(in srgb, var(--wiki-color-status-warning) 45%, transparent);
+  outline-offset: 2px;
   border-radius: var(--wiki-radius-4);
   scroll-margin-block: 24px;
+  box-decoration-break: clone;
 }
 .editor {
   min-width: 0;

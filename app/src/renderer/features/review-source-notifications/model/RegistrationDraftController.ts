@@ -15,6 +15,12 @@ export class RegistrationDraftController {
   #pending: RegistrationDraftSaveRequest | null = null;
   #pendingClear: RegistrationDraftClearRequest | null = null;
   #closed = false;
+  #restoredAt: string | null = null;
+
+  /** 한 파일로 보관한 전체·구간 초안에 공통으로 기록된 시각입니다. */
+  get restoredAt(): string | null {
+    return this.#restoredAt;
+  }
   readonly identity: RegistrationDraftGetRequest;
   readonly api: RegistrationDraftsBridge;
   constructor(
@@ -29,6 +35,7 @@ export class RegistrationDraftController {
   async read(): Promise<RegistrationDraft | null> {
     const data = this.#data(await this.api.get(this.identity));
     this.#revision = data.revision;
+    this.#restoredAt = data.savedAt;
     this.#closed = data.cleared === 'registered';
     return data.draft;
   }

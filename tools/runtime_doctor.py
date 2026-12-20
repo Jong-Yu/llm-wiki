@@ -100,6 +100,12 @@ async def diagnose(args):
         result["conversion"] = diagnostics(language=getattr(args, "ocr_language", "eng"))
     except Exception:
         result["conversion"] = {"status": "unavailable", "code": "conversion_diagnostic_unavailable"}
+    # Office 미리보기는 설치 파일의 위치만 확인한다. 문서 변환이나 프로그램 실행은 하지 않는다.
+    try:
+        from core.client.office_runtime import find_libreoffice
+        result["conversion"]["libreoffice_available"] = find_libreoffice() is not None
+    except (ImportError, OSError, RuntimeError):
+        result["conversion"]["libreoffice_available"] = None
     if not args.skip_ai:
         try:
             from core.client.ai import create_adapter

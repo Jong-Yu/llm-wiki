@@ -111,7 +111,23 @@ def _envelope(value_schema, diagnostics_schema, stage):
             "required": ["content" if stage == "prepare_wiki" else "submission", "diagnostics"]}
 
 
-def _stage_schema(manifest, components, stage, target_document):
+def check_sentence_scope(components, sentence_target=None, sentence_sha256=None):
+    """문장 전용 작업을 일반 전체 추출·분할 추출·전체 의미 검사로 재개하지 못하게 한다."""
+    from core.modules.analysis_proposals.sentences import PROPOSAL_PREFIX, execution_purpose
+
+    plan = json.loads(components.get("data/analysis-plan.json", "{}"))
+    purpose = plan.get("output", {}).get("purpose", "")
+    if purpose.startswith(PROPOSAL_PREFIX):
+        parts = purpose.split(":")
+        if len(parts) in (3, 4) and purpose == execution_purpose(parts[1], parts[2], sentence_target, sentence_sha256):
+            return
+        raise AnalysisClientError("proposal_sentence_scope_invalid")
+    if sentence_target is not None or sentence_sha256 is not None:
+        raise AnalysisClientError("proposal_sentence_scope_invalid")
+
+
+def _stage_schema(manifest, components, stage, target_document, *, sentence_target=None, sentence_sha256=None):
+    check_sentence_scope(components, sentence_target, sentence_sha256)
     if manifest.get("target_document") != target_document:
         raise AnalysisClientError("bundle_scope_mismatch")
     if stage == "prepare_wiki":
@@ -151,7 +167,46 @@ def _cli_schema(schema, stage):
     return deepcopy(schema)
 
 
-def assemble_input(fixed_input, directory, *, stage, target_document, input_view="full", rules_view="full"):
+def _sentence_input(fixed, manifest, components, trusted, schema, document, revision, target, expected_hash):
+    """전체 파일은 로컬에서 검증하고 모델 자료는 선택한 문장과 그 좌표로 새로 만든다."""
+    from core.modules.analysis_proposals.sentences import sentence_window
+
+    context = json.loads(components["data/context.json"])
+    source = next(row["source"] for row in context["documents"] if row["document"] == document)
+    try:
+        window = sentence_window(source["content"], target)
+    except (ValueError, TypeError, KeyError):
+        raise AnalysisClientError("proposal_sentence_changed") from None
+    if window["sha256"] != expected_hash:
+        raise AnalysisClientError("proposal_sentence_changed")
+    # 전체 입력·이전 그래프·검토·요청 사유·맥락 문서는 이 경로에서 직렬화하지 않는다.
+    data = {"document": document, "source_revision": revision, "sentence": window}
+    common = (COMMON_INSTRUCTIONS + "작업 단계: extract_ontology\n"
+        "FIXED_INPUT_DATA의 sentence.text 한 문장만 독립적으로 추출한다. 다른 원문을 추론하지 않는다. "
+        "이 문장에서 확인되는 관계·속성·미확정 후보와 그에 필요한 개체만 submission에 담는다. "
+        "모든 개체·식별자·주장에 이 문장 안의 연속 인용을 evidence로 명시한다. "
+        "확인한 주장이 없으면 해당 배열을 비운다. 제출 형식은 발행 규약을 따른다. "
+        "diagnostics도 이 문장만 보고한다. 전체 파일 기준 진단 행은 sentence.number, "
+        "source_anchor 행은 sentence.source_anchor_line, 판본은 source_revision이다.\n"
+        + DIAGNOSTIC_GUIDANCE + "\nPUBLISHED_RULES\n" + canonical_json_bytes(trusted).decode())
+    prompt = common + "\nFIXED_INPUT_DATA\n" + canonical_json_bytes(data).decode()
+    if len(prompt.encode()) > MAX_INPUT_BYTES:
+        raise AnalysisClientError("analysis_prompt_limit")
+    assembly = {"version": 1, "stage": "extract_ontology", "target_document": document,
+        "bundle_id": fixed["bundle_id"], "bundle_revision": fixed["bundle_revision"],
+        "ruleset_ref": fixed["ruleset_ref"], "source_revision": revision,
+        "input_view": "proposal_sentence", "sentence_target": target, "sentence_sha256": expected_hash,
+        "prompt_sha256": sha256(prompt.encode()).hexdigest(), "schema_origin": "published_ruleset",
+        "schema_sha256": sha256(canonical_json_bytes(schema)).hexdigest(),
+        "published_schema_sha256": sha256(components["rules/submission.schema.json"].encode()).hexdigest(),
+        "observation": "client_assembled_input", "model_execution_certified": False,
+        "cache_prefix_characters": len(common)}
+    return {"prompt": prompt, "schema": schema, "cli_schema": _cli_schema(schema, "extract_ontology"),
+            "manifest": manifest, "assembly": assembly, "cache_prefix_characters": len(common)}
+
+
+def assemble_input(fixed_input, directory, *, stage, target_document, input_view="full", rules_view="full",
+                   sentence_target=None, sentence_sha256=None):
     """지문을 재검사한 prompt/schema/manifest와 조립 기록을 반환한다.
 
     directory는 서버에서 받은 사본을 둔 작업 폴더다. 경로를 프롬프트에 넣지 않고,
@@ -163,7 +218,8 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
     if manifest["stage"] != stage:
         raise AnalysisClientError("bundle_scope_mismatch")
     try:
-        value_schema, origin, source_revision = _stage_schema(manifest, components, stage, target_document)
+        value_schema, origin, source_revision = _stage_schema(manifest, components, stage, target_document,
+            sentence_target=sentence_target, sentence_sha256=sentence_sha256)
         report_schema = json.loads(components["rules/diagnostics.schema.json"])
         schema = _envelope(value_schema, report_schema, stage)
     except (KeyError, TypeError, ValueError, StopIteration, UnicodeError, RecursionError):
@@ -172,6 +228,11 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
     # 포함된 파일만 지침으로 분류하고 그 밖의 구성은 모두 자료로 남긴다.
     trusted = {"rules/manifest.json": release["manifest_text"],
                **{"rules/" + name: value["content"] for name, value in release["components"].items()}}
+    if sentence_target is not None or sentence_sha256 is not None:
+        if stage != "extract_ontology" or input_view != "full" or rules_view != "full":
+            raise AnalysisClientError("proposal_sentence_scope_invalid")
+        return _sentence_input(fixed_input, manifest, components, trusted, schema, target_document,
+                               source_revision, sentence_target, sentence_sha256)
     # 전체 규약을 자료에서 먼저 분리한다. 선택에서 제외한 규약을 DATA로 다시 보내지 않는다.
     data = {name: value for name, value in components.items() if name not in trusted}
     cli_schema = _cli_schema(schema, stage)

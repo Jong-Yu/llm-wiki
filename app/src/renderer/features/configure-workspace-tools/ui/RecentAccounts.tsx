@@ -9,6 +9,7 @@ import type { RememberedAccount } from '@contracts/connection.contract';
 import { cn } from '@renderer/shared/lib/cn';
 import {
   Alert,
+  AlertActions,
   AlertDescription,
   AlertTitle,
   Button,
@@ -40,6 +41,21 @@ function sameAccount(
   return left?.name === right.name && left.serverUrl === right.serverUrl;
 }
 
+/** 계정 목록의 최근 접속 시각은 로컬 시간으로 표시합니다. */
+function loginTime(value: string): string {
+  const date = new Date(value);
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  const time = date.toLocaleTimeString('ko-KR', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  if (date.toDateString() === today.toDateString()) return '오늘 ' + time;
+  if (date.toDateString() === yesterday.toDateString()) return '어제 ' + time;
+  return date.toLocaleDateString('ko-KR', { month: 'numeric', day: 'numeric' });
+}
 function serverLabel(serverUrl: string): string {
   return serverUrl.replace(/\/api\/v1\/?$/, '').replace(/^https?:\/\//, '');
 }
@@ -100,6 +116,17 @@ export function RecentAccounts({
                     <span className="truncate font-medium">{account.name}</span>
                     <span className="truncate text-sm text-muted-foreground">
                       {serverLabel(account.serverUrl)}
+                      {account.lastLoginAt && (
+                        <time
+                          dateTime={account.lastLoginAt}
+                          title={new Date(account.lastLoginAt).toLocaleString(
+                            'ko-KR',
+                          )}
+                        >
+                          {' '}
+                          · {loginTime(account.lastLoginAt)}
+                        </time>
+                      )}
                     </span>
                   </span>
                 </button>
@@ -145,6 +172,15 @@ export function RecentAccounts({
                     {error.detail} 서버 주소가 바뀌었다면 ‘다른 계정으로
                     로그인’에서 새 주소를 넣으세요.
                   </AlertDescription>
+                  <AlertActions>
+                    <Button
+                      size="sm"
+                      disabled={busy}
+                      onClick={(): void => onLogin(account)}
+                    >
+                      다시 시도
+                    </Button>
+                  </AlertActions>
                 </Alert>
               ) : null}
             </li>

@@ -16,7 +16,12 @@ import type {
 import { z } from 'zod';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import styles from '../../src/renderer/features/review-analysis-proposals/ui/ReviewAnalysisProposals.module.scss';
-import { fixture } from './fixtures';
+import { fixture, sourceContent } from './fixtures';
+import type {
+  ProposalExecutionBridge,
+  ProposalExecutionStart,
+  ProposalExecutionResult,
+} from '@contracts/proposalExecution.contract';
 import { ReviewAnalysisProposals } from '../../src/renderer/features/review-analysis-proposals/ui/ReviewAnalysisProposals';
 import type {
   AnalysisProposalsBridge,
@@ -30,20 +35,27 @@ import type {
 import type { FixtureMode } from './fixtures';
 import '../../src/renderer/shared/theme/tokens.css';
 import '../../src/renderer/shared/theme/controls.scss';
+import '../../src/renderer/shared/theme/ui.css';
 import { AppShell } from '../../src/renderer/app/AppShell';
 import { visualActivity } from '../ai-sessions/visualFixtures';
 
+type SentenceCase = 'same' | 'changed' | 'repeated' | 'unsupported';
 type Checks = {
   ready: boolean;
   edits: number;
   calls: string[];
   lastDecision: DecisionFields | null;
+  sentenceRuns: ProposalExecutionStart[];
   switch: (mode: FixtureMode) => string;
   lock: (value: boolean) => void;
   model: (mode: FixtureMode) => DiagnosticFindingsResult | null;
   lineChecks: () => Record<string, boolean>;
   showForms: () => void;
-  showWorkspace: (loaded: boolean, missingCount?: number) => void;
+  showWorkspace: (
+    loaded: boolean,
+    missingCount?: number,
+    mode?: SentenceCase,
+  ) => void;
   batchSizes: number[];
 };
 const checks: Checks = {
@@ -52,6 +64,7 @@ const checks: Checks = {
   calls: [],
   batchSizes: [],
   lastDecision: null,
+  sentenceRuns: [],
   switch: (): string => '',
   lock: (): void => {},
   model: (): null => null,
@@ -90,6 +103,119 @@ function Fixture({ records }: FixtureProps): JSX.Element {
   const [locked, setLocked] = useState(false);
   const [showForms, setShowForms] = useState(false);
   const [workspace, setWorkspace] = useState<boolean | null>(null);
+  const [baseline] = useState((): ProposalRecord | undefined =>
+    records.get('v2'),
+  );
+  const [executionGateway] = useState((): ProposalExecutionBridge => ({
+    start: async (
+      request: ProposalExecutionStart,
+    ): Promise<ProposalExecutionResult> => {
+      const record = records.get('v2');
+      const claim = record?.missing_claims[0];
+      if (!request.sentence || !record || !claim || request.semanticCheck)
+        throw new Error('Unexpected whole-document execution');
+      checks.sentenceRuns.push(request);
+      const revision = request.requestId.repeat(2);
+      const target = request.sentence.target;
+      const candidate = {
+        candidate_id: request.requestId,
+        candidate_revision: revision,
+      };
+      const changed = record.proposal_id === '5'.repeat(32);
+      const repeated = record.proposal_id === '6'.repeat(32);
+      const added = repeated
+        ? []
+        : [
+            changed
+              ? {
+                  ...claim,
+                  claim_id: '8'.repeat(64),
+                  value: {
+                    ...claim.value,
+                    predicate: 'causes',
+                    evidence: '센서는 조건 A에서 경고를 보낸다.',
+                  },
+                }
+              : claim,
+          ];
+      records.set('v2', {
+        ...record,
+        state_revision: revision,
+        candidate_ref: repeated ? record.candidate_ref : candidate,
+        active_execution_id: request.requestId,
+        events: [
+          ...record.events,
+          { kind: 'result_linked', execution_id: request.requestId },
+        ],
+        preview_claims: [...record.preview_claims, ...added],
+        missing_claims:
+          changed || repeated
+            ? record.missing_claims
+            : record.missing_claims.slice(1),
+        decisions: [
+          {
+            action: 'reextract',
+            old_claim_id: claim.claim_id,
+            sentence_target: { ...target },
+            sentence_line: repeated ? 1 : 2,
+            decision_id: request.requestId,
+          },
+        ],
+        resolution_bindings:
+          changed || repeated
+            ? []
+            : [
+                {
+                  decision_id: request.requestId,
+                  new_claim_id: claim.claim_id,
+                  reason: 'explicit_same_id_resolution',
+                },
+              ],
+        result_links: [
+          {
+            mode: 'candidate',
+            execution_id: request.requestId,
+            candidate_ref: candidate,
+            result_ref: {
+              sentence_target: { ...target },
+              sentence_line: repeated ? 1 : 2,
+              added_claim_ids: added.map(
+                (item: { claim_id: string }): string => item.claim_id,
+              ),
+            },
+          },
+        ],
+        current_reports: [],
+      });
+      return {
+        ok: true,
+        data: {
+          proposalId: request.proposalId,
+          executionId: request.requestId,
+          local: {
+            status: 'exited',
+            phase: 'candidate_ready',
+            errorCode: null,
+            requestId: request.requestId,
+            preview: '',
+            previewTruncated: false,
+            cleanupWarning: false,
+          },
+          server: {
+            state: 'candidate_ready',
+            state_revision: revision,
+            sentence_target: { ...target },
+          },
+        },
+      };
+    },
+    read: async (): Promise<never> => {
+      throw new Error('Unexpected execution read');
+    },
+    cancel: async (): Promise<never> => {
+      throw new Error('Unexpected cancellation');
+    },
+  }));
   const [gateway] = useState((): AnalysisProposalsBridge => ({
     execute: async (
       request: AnalysisProposalRequest,
@@ -97,6 +223,28 @@ function Fixture({ records }: FixtureProps): JSX.Element {
       checks.calls.push(`proposal:${request.operation}`);
       const value = records.get('v2');
       if (!value) throw new Error('Workspace fixture missing');
+      if (
+        request.operation === 'submit' &&
+        value.proposal_id === '5'.repeat(32)
+      ) {
+        if (
+          request.input.resolution_bindings[0]?.new_claim_id !==
+            '8'.repeat(64) ||
+          request.input.resolution_bindings[0].decision_id !==
+            value.active_execution_id ||
+          request.input.expected_state_revision !== value.state_revision ||
+          JSON.stringify(request.input.submission) !==
+            JSON.stringify(value.submission)
+        )
+          throw new Error('Unrelated binding or edited candidate');
+        const next = {
+          ...value,
+          state_revision: request.input.request_id.repeat(2),
+          resolution_bindings: request.input.resolution_bindings,
+        };
+        records.set('v2', next);
+        return { ok: true, data: next, traceId: 'explicit-binding' };
+      }
       if (
         request.operation === 'decide-many' &&
         value.missing_claims.length === 101
@@ -153,6 +301,7 @@ function Fixture({ records }: FixtureProps): JSX.Element {
     checks.showWorkspace = (
       loaded: boolean,
       missingCount: number = 1,
+      scenario: SentenceCase = 'same',
     ): void => {
       Reflect.set(window, 'wiki', {
         aiSessions: {
@@ -179,7 +328,12 @@ function Fixture({ records }: FixtureProps): JSX.Element {
                 {
                   id: 'fixture',
                   displayName: '합성 작업 공간',
-                  permissions: ['read', 'ontology_write', 'ontology_review'],
+                  permissions: [
+                    'read',
+                    'ontology_write',
+                    'ontology_review',
+                    'source_write',
+                  ],
                   defaultProfile: 'fixture',
                   profiles: [{ id: 'fixture', domain: null, viewpoint: null }],
                 },
@@ -210,8 +364,18 @@ function Fixture({ records }: FixtureProps): JSX.Element {
           }),
         },
       });
-      const current = records.get('v2');
-      if (current && loaded && current.missing_claims.length !== missingCount) {
+      const current = baseline;
+      if (current && loaded) {
+        const old =
+          scenario === 'changed'
+            ? '센서는 예전 조건에서 경고를 보냈다.'
+            : '센서는 조건 A에서 경고를 보낸다.';
+        const repeated = scenario === 'repeated';
+        const lines = repeated
+          ? ['🟠 앞 문장.', old, '다른 곳.', old]
+          : sourceContent.trimEnd().split('\n');
+        const content = repeated ? lines.join(' ') : sourceContent;
+        let position = 0;
         const claim = {
           claim_id: '7'.repeat(64),
           collection: 'relations' as const,
@@ -219,7 +383,7 @@ function Fixture({ records }: FixtureProps): JSX.Element {
             subject: 'sensor',
             predicate: 'produces',
             object: 'warning',
-            evidence: '센서는 조건 A에서 경고를 보낸다.',
+            evidence: { quote: old, start_line: 2, end_line: 2 },
             condition: '조건 A',
           },
           decision: 'defer',
@@ -233,10 +397,42 @@ function Fixture({ records }: FixtureProps): JSX.Element {
               }));
         records.set('v2', {
           ...current,
+          ...(scenario === 'unsupported'
+            ? {}
+            : {
+                sentence_ranges: lines.map(
+                  (text: string, index: number): [number, number, number] => {
+                    const start = position;
+                    position += Array.from(text).length + 1;
+                    return [start, position - 1, repeated ? 1 : index + 1];
+                  },
+                ),
+              }),
+          decisions: [],
+          resolution_bindings: [],
           proposal_id:
-            missingCount === 1 ? current.proposal_id : 'd'.repeat(32),
+            scenario === 'changed'
+              ? '5'.repeat(32)
+              : repeated
+                ? '6'.repeat(32)
+                : scenario === 'unsupported'
+                  ? '4'.repeat(32)
+                  : missingCount === 1
+                    ? current.proposal_id
+                    : 'd'.repeat(32),
           basis: {
             ...current.basis,
+            documents: [
+              {
+                document: 'diagnostic.md',
+                source: {
+                  ...knowledgeValueSchema.parse(
+                    current.basis.documents[0]?.source,
+                  ),
+                  content,
+                },
+              },
+            ],
             previous: {
               ...current.basis.previous,
               graph: current.submission,
@@ -250,12 +446,14 @@ function Fixture({ records }: FixtureProps): JSX.Element {
           missing_claims: claims,
         });
       }
-      location.hash = '/analysis-proposals?document=diagnostic.md';
+      location.hash =
+        '/analysis-proposals?document=diagnostic.md' +
+        (loaded ? `&proposalId=${records.get('v2')?.proposal_id ?? ''}` : '');
       setWorkspace(loaded);
     };
     select = setMode;
     lock = setLocked;
-  }, [records]);
+  }, [records, baseline]);
   const record = records.get(mode);
   if (!record) throw new Error('Fixture not found');
   if (workspace !== null)
@@ -264,6 +462,7 @@ function Fixture({ records }: FixtureProps): JSX.Element {
         <AppShell>
           <ReviewAnalysisProposals
             gateway={gateway}
+            executionGateway={executionGateway}
             initialDocument="diagnostic.md"
             initialProposalId={workspace ? records.get('v2')?.proposal_id : ''}
           />
@@ -340,6 +539,8 @@ async function start(): Promise<void> {
     'wrong_quote',
     'wrong_target',
     'changed_candidate',
+    'sentence',
+    'tampered_sentence',
     'normalized_only',
   ] satisfies FixtureMode[])
     records.set(mode, await fixture(mode));

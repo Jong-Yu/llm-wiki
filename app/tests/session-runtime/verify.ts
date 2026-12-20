@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir, writeFile, readdir, stat } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
@@ -174,6 +174,18 @@ const script =
   'import sys\nfor line in sys.stdin:\n if "cancel" in line: break\n';
 for (const name of ['question_cli', 'analysis_cli', 'proposal_cli'])
   await writeFile(join(project, 'tools', `${name}.py`), script);
+// 문장 실행에는 지문만 전달한다. 다른 모듈의 인자와 인증 파일 내용은 보지 않는다.
+const scopeProof = join(project, 'sentence-scope.json');
+await writeFile(
+  join(project, 'tools', 'proposal_cli.py'),
+  `import sys, json
+from pathlib import Path
+if '--sentence-sha256' in sys.argv:
+    proof = [sys.argv[sys.argv.index('--sentence-sha256')+1], '--semantic-check' in sys.argv,
+             '한 문장 시험' in sys.argv]
+    Path(__file__).parent.parent.joinpath('sentence-scope.json').write_text(json.dumps(proof))
+${script}`,
+);
 process.env.WIKI_CLIENT_ROOT = project;
 process.env.WIKI_CLIENT_PYTHON = python;
 process.env.WIKI_AI_PROVIDER = 'codex';
@@ -190,11 +202,21 @@ const analysis = new AnalysisService(
   undefined,
   join(temp, 'analysis'),
 );
+const sentence = {
+  target: { old_claim_id: revision, start: 4, end: 23 },
+  reason: '한 문장 시험',
+};
+const sentenceRequests: AnalysisProposalRequest[] = [];
 const proposalApi = {
   execute: async (
     request: AnalysisProposalRequest,
   ): Promise<AnalysisProposalResult> => {
     const input = request.input;
+    if (
+      request.operation === 'execution-create' &&
+      request.input.sentence_target
+    )
+      sentenceRequests.push(request);
     return {
       ok: true,
       data: {
@@ -209,6 +231,9 @@ const proposalApi = {
         state: 'ready',
         job_id: one,
         job_revision: revision,
+        ...('proposal_id' in input && input.proposal_id === three
+          ? { sentence_target: sentence.target, sentence_sha256: revision }
+          : {}),
       },
       traceId: one,
     };
@@ -349,6 +374,58 @@ try {
   assert.deepEqual(
     proposals.activities().map((item) => item.id),
     [two],
+  );
+  const focused = {
+    ...session,
+    proposalId: three,
+    requestId: three,
+    expectedStateRevision: revision,
+    candidateRevision: revision,
+    semanticCheck: false,
+    sentence,
+  };
+  assert.equal(
+    (await proposals.start({ ...focused, semanticCheck: true })).ok,
+    false,
+  );
+  assert.equal(
+    (await proposals.start({ ...focused, candidateRevision: null })).ok,
+    false,
+  );
+  assert.equal(sentenceRequests.length, 0);
+  // 구버전 서버가 문장 범위를 돌려주지 않으면 전체 실행으로 바뀌지 않는다.
+  assert.equal(
+    (await proposals.start({ ...focused, proposalId: one })).ok,
+    false,
+  );
+  assert.equal(proposals.activities().length, 1);
+  const scoped = await proposals.start(focused);
+  assert.equal(scoped.ok, true, JSON.stringify(scoped));
+  assert.deepEqual(sentenceRequests.at(-1)?.input, {
+    proposal_id: three,
+    request_id: three,
+    expected_state_revision: revision,
+    candidate_revision: revision,
+    reason: sentence.reason,
+    sentence_target: sentence.target,
+  });
+  for (
+    let index = 0;
+    index < 120 && !(await stat(scopeProof).catch((): null => null));
+    index++
+  )
+    await new Promise<void>(
+      (resolve: () => void): ReturnType<typeof setTimeout> =>
+        setTimeout(resolve, 25),
+    );
+  assert.deepEqual(JSON.parse(await readFile(scopeProof, 'utf8')), [
+    revision,
+    false,
+    false,
+  ]);
+  await proposals.cancel({ ...session, proposalId: three, executionId: three });
+  console.log(
+    'PASS sentence scope survives IPC and CLI without the reason, full check, or a fallback on mismatched receipts',
   );
   current = false;
   listeners.forEach((listener) => listener());

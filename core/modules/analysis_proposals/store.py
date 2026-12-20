@@ -22,9 +22,10 @@ from core.modules.ontology.snapshots import _stored_graph
 from core.modules.ontology.validation import _graph
 from core.modules.ontology.errors import OntologyValidationError, OntologyCorruptError
 from core.modules.reviews.store import ReviewStore
-from core.modules.reviews.values import _claim_id
+from core.modules.reviews.values import _claim_id_from_identities, _entity_identities
 from core.modules.sources import files as source_files
 from core.modules.ontology.submission import build_submission_schema
+from .sentences import sentence_ranges
 
 MAX_PROPOSALS = 200
 MAX_EVENTS = 100
@@ -40,7 +41,8 @@ def now():
 
 def claims(graph):
     """기존 검토와 같은 안정된 주장 ID를 계산하되 이전 승인을 복사하지 않는다."""
-    return [{"claim_id": _claim_id(collection, value, graph["entities"]), "collection": collection,
+    identities = _entity_identities(graph["entities"])
+    return [{"claim_id": _claim_id_from_identities(collection, value, identities), "collection": collection,
              "value": deepcopy(value), "decision": "unreviewed"}
             for collection in ("relations", "attributes", "relation_candidates") for value in graph.get(collection, [])]
 
@@ -198,11 +200,25 @@ class ProposalStore:
         source = target["source"]
         return _graph(source["document"], source["revision"], submission["entities"], submission["relations"],
             source["content"], submission["relation_candidates"], attributes=submission["attributes"],
-            schema_version=submission["schema_version"])
+            schema_version=submission["schema_version"], body_only=True)
 
     def _candidate(self, path, basis, request_id, submission, resolves, state, request_hash, operation, resolution_bindings=None, *, execution_ref=None):
         """새 전체 초안을 불변 묶음으로 공개한다. 이 단계는 canonical 그래프를 바꾸지 않는다."""
         normalized = self._normalize(basis, submission)
+        if resolution_bindings:
+            # 수동 연결, 복구, 전체 재추출도 각 문장 실행에서 나온 주장만 해당 요청에 대응시킨다.
+            focused = {item["decision_id"]: item["sentence_target"] for item in state["decisions"]
+                       if "sentence_target" in item}
+            linked = {item["execution_id"]: item["result_ref"] for item in state.get("result_links", [])
+                      if item["mode"] == "candidate"}
+            if execution_ref and "sentence_target" in execution_ref:
+                linked[execution_ref["execution_id"]] = execution_ref
+            for binding in resolution_bindings:
+                key = binding["decision_id"]
+                ref = linked.get(key, {})
+                if key in focused and (ref.get("sentence_target") != focused[key] or
+                        binding["new_claim_id"] not in ref.get("added_claim_ids", [])):
+                    raise ValueError("Select a claim returned by this sentence execution")
         components = {"submission.json": canonical_json_bytes(submission).decode(),
                       "normalized.json": canonical_json_bytes(normalized).decode()}
         candidate_id = request_id
@@ -341,21 +357,22 @@ class ProposalStore:
             basis_status = "current"
         except (ValueError, OSError, AccessDenied, limits.InputConflictError):
             basis_status = "changed_or_unavailable"
-        from .executions import report_receipt, report_links
-        links = report_links(self, state, basis_status)
-        current_reports = [report_receipt(self, path, state, item["request_id"]) for item in links
-                           if item["currentness"] == "current"]
+        from .executions import report_links
+        links, current_reports, sentence_reports = report_links(self, path, state, basis_status)
+        ranges = sentence_ranges(self._target(basis)["source"]["content"]) if graph and missing else ()
         return {"proposal_id": proposal_id, "input_revision": state["input_revision"],
             "state_revision": canonical_json_hash(state), "basis": basis, "basis_status": basis_status,
             "submission_schema": json.loads(frozen_parts["submission-schema.json"]),
             "rules_components": {name[6:]: value for name, value in frozen_parts.items() if name.startswith("rules/")},
             "candidate_ref": state["candidate"], "submission": submission, "preview_claims": preview,
+            "sentence_ranges": [list(span) for span in ranges],
+            "resolution_bindings": (candidate_manifest or {}).get("resolution_bindings", []),
             "missing_claims": missing, "missing_observation": "not_in_current_proposal_only",
             "previous_restoration": basis["previous"]["source_restoration"],
             "decisions": state["decisions"], "events": state["events"], "applications": state["applications"],
             "executions": list(state.get("executions", {}).values()),
             "active_execution_id": state.get("active_execution_id"),
-            "result_links": links, "current_reports": current_reports,
+            "result_links": links, "current_reports": current_reports, "current_sentence_reports": sentence_reports,
             "origin": "client_reported", "canonical_changed_by_read": False, "human_approval": False,
             "semantic_validation": "not_run", "replayed": replayed,
             "required_action": "submit_whole_graph" if graph is None else
@@ -442,7 +459,15 @@ class ProposalStore:
             path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
-            _, submission, _ = self._read_candidate(path, state["candidate"])
+            manifest, submission, graph = self._read_candidate(path, state["candidate"])
+            # 문장 실행 접수만으로는 사라진 관계를 제외하거나 새 관계와 연결한 것이 아니다.
+            latest = {item["old_claim_id"]: item for item in state["decisions"]}
+            pending = [item for item in latest.values() if "sentence_target" in item
+                       and item["decision_id"] not in manifest.get("resolves_decision_ids", [])]
+            if pending:
+                present = {item["claim_id"] for item in claims(graph)}
+                if any(item["old_claim_id"] not in present for item in pending):
+                    raise limits.InputConflictError("proposal_sentence_decision_required")
             target = self._target(basis)
             entry = {"request_id": request_id, "payload_hash": payload_hash, "state": "pending_reconcile",
                 "saved": None, "receipt": None, "candidate_ref": state["candidate"], "started_at": now()}
@@ -547,7 +572,7 @@ class ProposalStore:
             path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
-            _, submission, normalized = self._read_candidate(path, state["candidate"])
+            manifest, submission, normalized = self._read_candidate(path, state["candidate"])
             old = next((claim for claim in basis["previous"]["claims"] if claim["claim_id"] == old_claim_id), None)
             if old is None or old_claim_id in {item["claim_id"] for item in claims(normalized)}:
                 raise ValueError("Select an actually missing prior claim")
@@ -570,7 +595,9 @@ class ProposalStore:
                 recovered = [item for item in claims(graph) if item["claim_id"] not in {c["claim_id"] for c in claims(normalized)}]
                 if len(recovered) != 1:
                     raise ValueError("Recovery must identify one new full claim")
-                state["candidate"] = self._candidate(path, basis, request_id, whole, [], state, fingerprint, "recovery_draft")
+                # 한 항목을 복구해도 앞서 다른 문장에서 명시한 대응은 그대로 유지한다.
+                state["candidate"] = self._candidate(path, basis, request_id, whole, manifest["resolves_decision_ids"],
+                    state, fingerprint, "recovery_draft", manifest.get("resolution_bindings"))
                 decision.update(candidate_ref=deepcopy(state["candidate"]), new_claim_id=recovered[0]["claim_id"],
                                 recovery_status="draft_only_requires_whole_apply_then_new_review")
             elif action not in {"exclude", "reextract"} or replacement is not None:

@@ -28,14 +28,17 @@ def execution_service(request, scope):
              openapi_extra=body_schema(schemas.StartExecution))
 async def start_execution(request: Request, tenant: str, proposal_id: Identifier,
                           token: Annotated[str, Depends(credential)]):
-    """고정 전체 원문을 계획/job으로 인계한다. 모델 실행과 canonical 적용은 하지 않는다."""
+    """원문 판본과 선택한 재추출 범위를 고정한다. 모델 실행과 canonical 적용은 하지 않는다."""
     def operation(scope, body):
         def authorize():
+            if body.sentence_target is not None:
+                reauthorize(request, tenant, token, "ontology_review", scope.profile_id, expected=scope)
             reauthorize(request, tenant, token, "ontology_write", scope.profile_id, expected=scope)
             return access_value(reauthorize(request, tenant, token, "source_write", scope.profile_id, expected=scope))
         authorize()
         return execution_service(request, scope).start(proposal_id, body.request_id, body.expected_state_revision,
-            body.candidate_revision, body.reason, authorize=authorize)
+            body.candidate_revision, body.reason, authorize=authorize,
+            sentence_target=body.sentence_target.model_dump() if body.sentence_target else None)
     return await json_operation(request, tenant, token, schemas.StartExecution, "ontology_write", operation)
 
 

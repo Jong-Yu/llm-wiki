@@ -6,6 +6,7 @@ from hashlib import sha256
 import os
 import re
 import stat
+from unicodedata import normalize
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
@@ -212,8 +213,9 @@ class TemplateStore:
             raise _corrupt()
         return names
 
-    def list(self):
-        """목록에는 전체 지침을 반복하지 않고 모든 활성 템플릿의 요약을 반환한다."""
+    def list(self, *, search=""):
+        """활성 판본의 지침도 검색하되 요약 목록에는 지침이나 원문을 포함하지 않는다."""
+        keyword = normalize("NFC", search.strip()).casefold()
         with self._lock():
             items, stars = [], set(self._read_stars())
             for template_id in self._names():
@@ -223,6 +225,9 @@ class TemplateStore:
                 catalog = self._catalog(template_id)
                 value = self._metadata(template_id, catalog["current_revision"])
                 if not value["archived"]:
+                    if keyword and not any(keyword in normalize("NFC", value[field]).casefold()
+                                           for field in ("name", "filename", "category", "instructions")):
+                        continue
                     usage = self._read_usage(template_id)
                     items.append({**{k: v for k, v in value.items() if k != "instructions"},
                                   "usage_count": usage["count"], "last_used_at": usage["last_used_at"],

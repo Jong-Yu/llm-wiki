@@ -16,6 +16,8 @@ export type LayoutNode = MapRectangle & {
   /** 선택 개념은 0, 들어오는 쪽은 음수, 나가는 쪽은 양수 열입니다. */
   column: number;
   topic: boolean;
+  /** 직접 이어진 개념보다 한 단계 더 먼 이웃입니다. */
+  far?: boolean;
 };
 export type LayoutEdge = {
   key: string;

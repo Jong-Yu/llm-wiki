@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import { notificationsApi } from '../api/notifications.api';
+import { notificationSession } from './notificationView';
 import {
   NewsError,
   dismissNews,
@@ -37,6 +39,50 @@ export function newsText(item: NewsItem): { title: string; meta: string } {
       .filter(Boolean)
       .join(' · '),
   };
+}
+
+/** 현재 공간에서 등록 알림이나 문서 소식이 실제로 안 읽힌 경우에만 점을 켭니다. */
+export function useUnreadNews(scope: SourceConversionScope | null): boolean {
+  const active = useWorkspaceActivity();
+  const [unreadScope, setUnreadScope] = useState<SourceConversionScope | null>(
+    null,
+  );
+  useEffect((): (() => void) | undefined => {
+    if (!scope || !active) return;
+    let disposed = false;
+    let pending = false;
+    async function refresh(current: SourceConversionScope): Promise<void> {
+      if (pending) return;
+      pending = true;
+      const [notifications, news] = await Promise.allSettled([
+        Promise.resolve().then((): ReturnType<typeof notificationsApi.list> =>
+          notificationsApi.list({
+            ...notificationSession(current),
+            filter: 'unread',
+            limit: 1,
+          }),
+        ),
+        readNews(current),
+      ]);
+      pending = false;
+      if (disposed) return;
+      const unread =
+        (notifications.status === 'fulfilled' &&
+          notifications.value.ok &&
+          notifications.value.data.unread_count > 0) ||
+        (news.status === 'fulfilled' && news.value.unread_count > 0);
+      setUnreadScope(unread ? current : null);
+    }
+    void refresh(scope);
+    const timer = window.setInterval((): void => {
+      void refresh(scope);
+    }, 60000);
+    return (): void => {
+      disposed = true;
+      window.clearInterval(timer);
+    };
+  }, [scope, active]);
+  return scope !== null && unreadScope === scope;
 }
 
 export type NewsModel = {

@@ -29,7 +29,9 @@ export function NotificationsPage(): JSX.Element {
     <NotificationList
       key={importScopeKey(model.state.scope)}
       scope={model.state.scope}
-      tabs={<TodoTabs tab="news" count={todoCount} />}
+      tabs={(unread: boolean): JSX.Element => (
+        <TodoTabs tab="news" count={todoCount} unread={unread} />
+      )}
     />
   );
 }

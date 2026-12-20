@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import type { JSX } from 'react';
 import { compareLines } from '@renderer/shared/lib/lineComparison';
 import { ArrowLeftIcon, RotateCcwIcon } from 'lucide-react';
@@ -108,6 +108,7 @@ export function DocumentVersionView({
       : (selected?.content ?? '');
   const rightText =
     mode === 'previous' ? (selected?.content ?? '') : current.content;
+  const [showFull, setShowFull] = useState(false);
   const changedLines = useMemo((): number => {
     if (!selected) return 0;
     const diff = compareLines(leftText, rightText);
@@ -193,6 +194,7 @@ export function DocumentVersionView({
             }
             right={rightText}
             hideSummary
+            showFull={showFull}
           />
           {/* 시안 DH-05: 비교 대상 바꾸기·저장 시각·되돌리기 안내는 펼쳐서 봅니다(D-186). */}
           <details className="mt-3 text-sm">
@@ -200,6 +202,14 @@ export function DocumentVersionView({
               자세히
             </summary>
             <div className="mt-2 flex flex-wrap items-center gap-2">
+              <KitButton
+                variant="outline"
+                size="sm"
+                aria-pressed={showFull}
+                onClick={(): void => setShowFull(!showFull)}
+              >
+                {showFull ? '변경 주변만 보기' : '전체 줄 보기'}
+              </KitButton>
               {selected && (
                 <span className="text-muted-foreground">
                   {historyTime(selected.archived_at)}에 저장됨

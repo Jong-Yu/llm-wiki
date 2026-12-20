@@ -9,6 +9,8 @@ import { notificationLocation } from '@contracts/notifications.contract';
 import { registrationContentOriginsSchema } from '@contracts/registrationDrafts.contract';
 import type { RegistrationContentOrigins } from '@contracts/registrationDrafts.contract';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
+import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
+import { LineComparison } from '@renderer/shared/ui/LineComparison';
 import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { conversionFailureExplanation } from '@renderer/shared/lib/sourceConversionFailure';
 import {
@@ -29,6 +31,11 @@ import {
 import { cn } from '@renderer/shared/lib/cn';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
+  Alert,
+  AlertTitle,
+  AlertDescription,
+  AlertActions,
+  ErrorState,
   Button,
   Hint,
   Input,
@@ -49,7 +56,10 @@ import {
   notificationSession,
 } from '../model/notificationView';
 import type { NotificationDetail } from '../model/notificationView';
-import { registrationUnits } from '../model/registrationUnits';
+import {
+  registrationUnits,
+  originalPreviewPage,
+} from '../model/registrationUnits';
 import type { RegistrationUnit } from '../model/registrationUnits';
 import { imageRecoveryUnits } from '../model/imageRecovery';
 import { useNotificationWorkflow } from '../model/useNotificationWorkflow';
@@ -73,9 +83,6 @@ const contentSchema = z.object({
   contentOrigins: registrationContentOriginsSchema,
 });
 type ContentValues = z.infer<typeof contentSchema>;
-type ConversionUnit = NonNullable<
-  NotificationDetail['conversion']
->['manifest']['units'][number];
 
 /** 계정·원본이 바뀌는 즉시 이전 폼과 비동기 수명을 분리합니다. */
 export function NotificationWorkflow(
@@ -113,6 +120,7 @@ function NotificationWorkflowContent({
     restoreDraft,
     scheduleDraft,
   } = model;
+  const [compareConflict, setCompareConflict] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
   const [range, setRange] = useState<'review' | 'all'>('review');
   const [position, setPosition] = useState('');
@@ -124,6 +132,8 @@ function NotificationWorkflowContent({
   const frame = useRef<HTMLElement>(null);
   const restoredOnce = useRef(false);
   const formId = useId();
+  const helpText =
+    '수정한 내용을 포함해 문서 전체를 등록합니다. 그림·도표가 있다면 필요한 내용을 글로 입력해 주세요.';
   const verifiedTarget =
     initialTargetDocument && isDocumentPath(initialTargetDocument)
       ? initialTargetDocument
@@ -166,6 +176,8 @@ function NotificationWorkflowContent({
     !!wholeUnit &&
     (Object.hasOwn(contents, wholeUnit.key) || !!wholeCorrection) &&
     pendingUnitKeys.length > 0;
+  // 전체와 구간 초안이 공존할 때, 실제 마지막 수정 정보가 있는 초안만 최근 구간으로 복원합니다.
+  const latestDraftKey = draft.restored?.lastEditedUnit;
   const fixedMixedDrafts = mixedDrafts && (submitted || resuming);
   const dirty = !!basis;
   useRouteTitle(`workflow:${workflowId}`, detail?.workflow.title ?? null);
@@ -184,6 +196,19 @@ function NotificationWorkflowContent({
         target: restored.targetDocument,
         contentOrigins: restored.contentOrigins ?? {},
       });
+      const last = restored.lastEditedUnit;
+      if (
+        last &&
+        Object.hasOwn(restored.contents, 'whole_document') &&
+        (Object.keys(restored.contents).length > 1 ||
+          restored.blankUnits.length > 0) &&
+        !restored.submission &&
+        (Object.hasOwn(restored.contents, last) ||
+          restored.blankUnits.includes(last))
+      ) {
+        setSelection(last);
+        setRange('all');
+      }
       restoreDraft(restored);
     });
     return (): void => {
@@ -288,15 +313,8 @@ function NotificationWorkflowContent({
   const visualFormat = detail?.source_format;
   const visualPreview =
     !!visualFormat && !['pdf', 'md', 'txt'].includes(visualFormat);
-  const selectedLocation = detail?.conversion?.manifest.units.find(
-    (unit: ConversionUnit): boolean => unit.unit_id === selected?.unit_id,
-  )?.location;
   const visualPage =
-    selected?.page ??
-    (selectedLocation?.kind === 'slides' &&
-    selectedLocation.start === selectedLocation.end
-      ? (selectedLocation.start ?? undefined)
-      : undefined);
+    detail && selected ? originalPreviewPage(detail, selected) : undefined;
   const index = visible.findIndex(
     (unit: RegistrationUnit): boolean => unit.key === selected?.key,
   );
@@ -308,7 +326,9 @@ function NotificationWorkflowContent({
       (workflow.state === 'claimed' &&
         workflow.execution?.device_id === inspection?.deviceId));
   const changed =
-    !!basis && basis.revision !== workflow?.revision && !submitted && !resuming;
+    !!basis &&
+    basis.revision !== workflow?.revision &&
+    (model.conflict || (!submitted && !resuming));
   const supported = !!detail && canUseRegistrationContent(detail);
   const writable =
     !!reviewing &&
@@ -410,7 +430,11 @@ function NotificationWorkflowContent({
         ? '문서 등록이 완료되었습니다. 이전에 제출하지 않은 개별 구간 초안은 이 기기에 보존되어 있습니다.'
         : '이전에 제출한 문서 전체 내용으로 등록을 이어갑니다. 개별 구간 초안은 제출 내용을 바꾸지 않으며 완료 뒤에도 이 기기에 보존합니다.'
       : mixedDrafts
-        ? '문서 전체와 개별 구간의 초안이 함께 남아 있습니다. 전체 초안에 구간 수정을 반영한 뒤 각 구간의 초안을 취소해 주세요. 입력은 모두 보존했습니다.'
+        ? latestDraftKey &&
+          (latestDraftKey === wholeUnit?.key ||
+            pendingUnitKeys.includes(latestDraftKey))
+          ? `가장 최근에 고친 ${latestDraftKey === wholeUnit?.key ? '전체' : '구간'} 초안${draft.restoredAt ? ' (' + formatTimestamp(draft.restoredAt) + ')' : ''}을 열었습니다. 두 초안을 확인해 주세요.`
+          : '문서 전체와 개별 구간의 초안이 함께 저장됐습니다. 구간 수정을 전체에 반영한 뒤 구간 초안을 취소해 주세요.'
         : workflow?.blocked_reason
           ? '원본 또는 변환 내용이 바뀌었습니다. 입력은 보존되어 있습니다.'
           : changed
@@ -547,14 +571,22 @@ function NotificationWorkflowContent({
     );
   }
 
-  const tone =
-    !!inputError || !!error || changed || !!workflow?.blocked_reason
-      ? 'bg-destructive-soft'
-      : phase
-        ? 'bg-muted'
-        : reviewing && contentIssue
-          ? 'bg-info-soft'
-          : 'bg-muted/60';
+  const confirming =
+    phase === 'confirming' || (uncertain && phase === 'loading');
+  const showConflict = changed && !!detail && !!selected;
+  // 저장 상태는 위쪽 배너에서 알립니다. 아래쪽에는 대조 안내와 입력 오류만 남깁니다.
+  const showGuide =
+    (confirming || showConflict) && !inputError && !workflow?.blocked_reason;
+  const statusError =
+    !showGuide &&
+    (!!inputError || !!error || changed || !!workflow?.blocked_reason);
+  const tone = statusError
+    ? 'bg-destructive-soft'
+    : phase && !showGuide
+      ? 'bg-muted'
+      : reviewing && contentIssue
+        ? 'bg-info-soft'
+        : 'bg-muted/60';
   const blankChecked = !!selected && blanks.includes(selected.key);
   const showBlank = !!selected?.canBeBlank && !referenceUnit;
   const reviewCount = units.filter(
@@ -593,13 +625,18 @@ function NotificationWorkflowContent({
                 }}
               >
                 <SparklesIcon />
-                AI로 그림 문자 복구
+                그림 글자 AI로 읽기
               </Button>
             </span>
           </Hint>
         )}
       </div>
     ) : null;
+  const remoteRun =
+    (workflow?.state === 'claimed' || workflow?.state === 'running') &&
+    !!workflow.execution?.device_id &&
+    !!inspection?.deviceId &&
+    workflow.execution.device_id !== inspection.deviceId;
   const originalHref = workflow
     ? `/source?${new URLSearchParams({ sourceId: workflow.source_ref.source_id, version: workflow.source_ref.source_version })}`
     : undefined;
@@ -789,6 +826,24 @@ function NotificationWorkflowContent({
       )}
     </section>
   );
+  if (!detail && error)
+    return (
+      <div
+        className="p-6"
+        data-workflow-detail={workflowId}
+        aria-label="문서 내용 확인"
+        role="region"
+      >
+        <ErrorState
+          title="내용 확인 정보를 불러오지 못했습니다"
+          description={error}
+          onRetry={(): void => {
+            void model.load();
+            void model.inspect();
+          }}
+        />
+      </div>
+    );
   return (
     <section
       ref={frame}
@@ -810,10 +865,7 @@ function NotificationWorkflowContent({
               원본 일부만 글자로 바뀌었습니다. 원본과 비교해 빠진 부분을 채우면
               문서 전체를 등록합니다.
             </p>
-            <p id="registration-content-help" className="text-muted-foreground">
-              수정한 내용을 포함해 문서 전체를 등록합니다. 그림·도표가 있다면
-              필요한 내용을 글로 입력해 주세요.
-            </p>
+            <p className="text-muted-foreground">{helpText}</p>
             {visualFormat &&
             ['docx', 'xlsx', 'pptx', 'ppt'].includes(visualFormat) ? (
               <p className="text-muted-foreground">
@@ -822,12 +874,12 @@ function NotificationWorkflowContent({
             ) : null}
           </PopoverContent>
         </Popover>
-        {(reviewing || resumable) && !missingContent ? (
+        {(reviewing || resumable || remoteRun) && !missingContent ? (
           <Button
             type="submit"
             form={formId}
             disabled={!canContinue}
-            aria-describedby="registration-content-help"
+            aria-description={helpText}
           >
             {fixedMixedDrafts
               ? '제출한 전체 내용으로 등록 계속'
@@ -846,7 +898,94 @@ function NotificationWorkflowContent({
           void form.handleSubmit(submit)(event);
         }}
       >
-        <div className="flex h-12 shrink-0 items-center gap-2 border-b px-4">
+        {detail &&
+          (showConflict || confirming || uncertain || !scope.canPrepare) && (
+            <div className="max-h-[40%] shrink-0 overflow-auto px-4 py-3">
+              {showConflict ? (
+                <Alert variant="destructive">
+                  <TriangleAlertIcon />
+                  <AlertTitle>
+                    다른 변경이 먼저 등록할 내용을 수정했습니다
+                  </AlertTitle>
+                  <AlertDescription>
+                    {error ?? '편집 중 다른 변경이 저장되었습니다.'} 내 입력은
+                    그대로 남아 있습니다.
+                  </AlertDescription>
+                  <AlertActions>
+                    <Button
+                      size="sm"
+                      aria-expanded={compareConflict}
+                      onClick={(): void => setCompareConflict(!compareConflict)}
+                    >
+                      {compareConflict ? '비교 닫기' : '최신 내용과 비교'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={(): void => {
+                        void navigator.clipboard
+                          .writeText(displayedContent(selected))
+                          .catch((): void =>
+                            setInputError(
+                              '입력을 복사하지 못했습니다. 등록할 내용을 직접 복사해 주세요.',
+                            ),
+                          );
+                      }}
+                    >
+                      내 입력 복사
+                    </Button>
+                  </AlertActions>
+                </Alert>
+              ) : !scope.canPrepare ? (
+                <Alert>
+                  <InfoIcon />
+                  <AlertTitle>등록할 내용 수정 권한이 없습니다</AlertTitle>
+                  <AlertDescription>
+                    읽기만 할 수 있습니다. 설정에서 권한을 확인해 주세요.
+                  </AlertDescription>
+                  <AlertActions>
+                    <Button variant="outline" size="sm" asChild>
+                      <Link to="/settings">설정 열기</Link>
+                    </Button>
+                  </AlertActions>
+                </Alert>
+              ) : (
+                <Alert variant="warning">
+                  <InfoIcon />
+                  <AlertTitle>
+                    {confirming
+                      ? '등록할 내용 저장 결과를 서버에서 확인하고 있습니다'
+                      : '등록할 내용의 저장 결과를 확인해야 합니다'}
+                  </AlertTitle>
+                  <AlertActions>
+                    <Button
+                      size="sm"
+                      disabled={!!phase}
+                      variant="outline"
+                      onClick={(): void => {
+                        void model.load();
+                      }}
+                    >
+                      <RefreshCwIcon
+                        className={confirming ? 'animate-spin' : undefined}
+                      />
+                      {confirming ? '확인하는 중' : '결과 다시 확인'}
+                    </Button>
+                  </AlertActions>
+                </Alert>
+              )}
+              {compareConflict && showConflict && (
+                <LineComparison
+                  key={selected.key}
+                  left={contentText(detail, selected) ?? ''}
+                  right={displayedContent(selected)}
+                  leftTitle="최신 내용"
+                  rightTitle="내 입력"
+                />
+              )}
+            </div>
+          )}
+        <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1">
           <nav
             className="flex items-center rounded-md border border-border shadow-sm"
             aria-label="문서 내용 탐색"
@@ -1070,25 +1209,70 @@ function NotificationWorkflowContent({
             </Hint>
           </span>
         </div>
-        <div
-          className={cn(
-            'flex min-h-10 shrink-0 items-center gap-2 border-b px-4 py-2 text-sm',
-            tone,
-          )}
-          role="status"
-          aria-live="polite"
-          data-error={
-            !!inputError || !!error || changed || !!workflow?.blocked_reason
-          }
-        >
-          <InfoIcon className="size-4 shrink-0" />
-          <span className="min-w-0">
-            {detail
-              ? status
-              : (error ?? '원본과 보관한 내용을 불러오고 있습니다.')}
-          </span>
-        </div>
-        {continueBlocker && (
+        {(!blankChecked ||
+          inputError ||
+          error ||
+          mixedDrafts ||
+          remoteRun ||
+          phase ||
+          changed ||
+          workflow?.blocked_reason) && (
+          <div
+            className={cn(
+              'flex min-h-10 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 text-sm',
+              remoteRun && 'bg-info-soft',
+              tone,
+            )}
+            role="status"
+            aria-live="polite"
+            data-error={statusError}
+          >
+            <InfoIcon className="size-4 shrink-0" />
+            <span className="min-w-0">
+              {remoteRun && !inputError && !error
+                ? '다른 PC에서 등록을 실행 중이라 읽기만 할 수 있습니다.'
+                : showGuide
+                  ? (contentIssue ?? '원본과 등록할 내용을 대조해 주세요.')
+                  : detail
+                    ? status
+                    : (error ?? '원본과 보관한 내용을 불러오고 있습니다.')}
+            </span>
+            {mixedDrafts && wholeUnit && (
+              <Button
+                size="sm"
+                className="ml-auto"
+                variant="outline"
+                onClick={(): void => {
+                  const unit = referenceUnit
+                    ? wholeUnit
+                    : units.find((candidate: RegistrationUnit): boolean =>
+                        pendingUnitKeys.includes(candidate.key),
+                      );
+                  setRange('all');
+                  select(unit);
+                }}
+              >
+                {referenceUnit ? '전체 초안 보기' : '구간 초안 보기'}
+              </Button>
+            )}
+            {recoveryUnits.length > 0 &&
+              phase !== 'recovering' &&
+              !mixedDrafts && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="ml-auto"
+                  disabled={!canRecoverImages}
+                  onClick={(): void => {
+                    void recoverImages();
+                  }}
+                >
+                  AI로 나머지 읽기
+                </Button>
+              )}
+          </div>
+        )}
+        {continueBlocker && scope.canPrepare && (
           <p
             role="alert"
             className="flex min-h-10 shrink-0 items-center gap-2 border-b bg-destructive-soft px-4 py-2 text-sm"
@@ -1128,7 +1312,7 @@ function NotificationWorkflowContent({
                   disabled={!writable}
                   placeholder="문서 이름.md"
                   onChange={(event: ChangeEvent<HTMLInputElement>): void => {
-                    model.beginEdit(selected);
+                    model.beginEdit(undefined);
                     form.setValue('target', event.target.value, {
                       shouldDirty: true,
                     });

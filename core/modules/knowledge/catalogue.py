@@ -16,24 +16,11 @@ from core.common.read_index import CanonicalIndexUnavailable, read_index
 from core.common.read_metrics import cache_event
 from core.modules.documents.listing import (
     CatalogChangedError, InvalidCursorError, MAX_CURSOR_CHARACTERS, MAX_PAGE_SIZE, MAX_LIST_SKIPPED,
-    _decode_cursor, _error_code, _scan, _indexed_keys, list_documents,
+    _decode_cursor, _error_code, _scan, _indexed_keys, document_list_item, list_documents,
 )
 from core.modules.sources.store import SourceStore
-from core.modules.documents.changes import document_fields
-from core.modules.documents.history import version_count
 from core.modules.documents.metadata import parse_document
 from core.modules.documents.search import fold, search_documents
-from core.modules.ontology.status import graph_status
-
-
-def _wiki_item(store, document, include_status=False):
-    snapshot = store.read(document)
-    fields = document_fields(store, document, snapshot)
-    # 목록 화면(include_status)에만 판본 수를 함께 준다. MCP 기본 목록은 그대로 둔다(D-186).
-    status = ({"graph_status": graph_status(store, document, snapshot.revision),
-               "version_count": version_count(store, document)} if include_status else {})
-    return {"document": document, "revision": snapshot.revision,
-            "source_status": "linked" if fields["metadata"].get("source") else "unlinked", **status, **fields}
 
 
 def _lineages(store, records, scope_hash, skipped):
@@ -83,12 +70,12 @@ def _source_documents(store, catalogs, records, scope_hash, skipped):
     return linked, grouped
 
 
-def _with_documents(store, item, documents, skipped, matches=None, include_status=False):
+def _with_documents(store, item, documents, skipped, matches=None, include_status=False, include_size=False):
     """여러 Wiki 결과를 모두 열 수 있도록 문서 경로·현재 판본과 출처를 보존한다."""
     results = []
     for document in documents:
         try:
-            wiki = _wiki_item(store, document, include_status)
+            wiki = document_list_item(store, document, include_status=include_status, include_size=include_size)
             if matches and document in matches:
                 match = matches[document]
                 if match["revision"] != wiki["revision"]:
@@ -127,7 +114,8 @@ def _position(cursor, *, tenant, scope_hash, basis):
         raise InvalidCursorError() from None
 
 
-def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sources=False, include_status=False):
+def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sources=False,
+                   include_status=False, include_size=False):
     """원본만 있는 등록 항목과 계보 없는 기존 문서를 모두 보존한다."""
     # tenant/scope와 페이지 기준에서 등록 원본 및 위키를 모은다. 원본 계보가 확인되지 않은 위키는 unlinked로 남긴다.
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
@@ -143,7 +131,7 @@ def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sou
                 raise CatalogChangedError()
             # 기존 저장소는 응답·cursor·조회 부작용도 기존 목록 계약을 유지한다.
             return list_documents(store, tenant=tenant, scope_key=scope_key, limit=limit, cursor=cursor,
-                                  include_status=include_status)
+                                  include_status=include_status, include_size=include_size)
         with store._write_lock():
             records, skipped, scanned, truncated = _scan(store)
             skipped = list(skipped)
@@ -183,12 +171,12 @@ def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sou
             for key, source in page:
                 if source is not None:
                     items.append(_with_documents(store, source, linked[source["source_id"]], skipped,
-                                                 include_status=include_status)
+                                                 include_status=include_status, include_size=include_size)
                                  if group_sources else source)
                     continue
                 document = key[len("wiki:"):]
                 try:
-                    items.append(_wiki_item(store, document, include_status))
+                    items.append(document_list_item(store, document, include_status=include_status, include_size=include_size))
                 except (OSError, ValueError) as error:
                     failure = {"document": document, "code": _error_code(error)}
                     if failure not in skipped:

@@ -128,7 +128,7 @@
 .form > :is(h2, h3, p, details) {
   margin-block: 0;
 }
-.form > button:where(:not([data-slot])) {
+.form > button {
   align-self: flex-start;
 }
 .form label {
@@ -350,16 +350,28 @@
   }
 }
 
+.decisionActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wiki-space-8) var(--wiki-space-12);
+}
+.decisionActions > span {
+  flex: 1 1 18rem;
+}
 .claimQuote {
-  margin: var(--wiki-space-12) 0;
+  margin: var(--wiki-space-8) 0;
   padding-left: var(--wiki-space-12);
   border-left: var(--wiki-border-width-selected) solid
     var(--wiki-color-border-control);
 }
+.diff > details {
+  margin: 0;
+}
 .diff {
   display: flex;
   flex-direction: column;
-  gap: var(--wiki-space-16);
+  gap: var(--wiki-space-8);
   min-width: 0;
 }
 .diff > section > :is(h2, p) {
@@ -381,14 +393,23 @@
   margin: var(--wiki-space-8) 0;
 }
 .removedList > li {
-  padding: var(--wiki-space-12);
+  padding: var(--wiki-space-16) var(--wiki-space-24);
   margin-bottom: var(--wiki-space-8);
-  border: 1px solid var(--wiki-color-status-danger);
-  border-radius: var(--wiki-component-control-radius);
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: var(--wiki-radius-8);
   overflow-wrap: anywhere;
 }
-.removedList > li[data-decided='true'] {
-  border-color: var(--wiki-color-border-default);
+.removedList > li[data-pending='true'] {
+  border-color: color-mix(
+    in srgb,
+    var(--wiki-color-status-danger) 18%,
+    var(--wiki-color-border-default)
+  );
+}
+@container (width < 480px) {
+  .removedList > li {
+    padding: var(--wiki-space-12);
+  }
 }
 .removedRow {
   display: flex;
@@ -399,8 +420,6 @@
 .removedRow > button:where(:not([data-slot])) {
   margin-left: auto;
 }
-
-// 결과가 있을 때 위쪽 띠에 화면의 목적과 다음 행동을 한 줄로 안내합니다.
 
 // 결과가 있을 때는 오른쪽 패널 없이 한 열에서 확인 → 판단 → 반영 순서로 내려갑니다.
 .flow {
@@ -449,45 +468,68 @@
   gap: var(--wiki-space-8);
 }
 // 진단·기록은 접을 수 있는 구역으로 두고 본문처럼 길게 늘어놓지 않습니다.
-.diagSection {
-  margin-block: var(--wiki-space-12);
+.content > .form:has(> .executionPrepare:only-child:not([open])) {
+  margin-bottom: var(--wiki-space-8);
+}
+.content > .diagSection {
+  margin-block: var(--wiki-space-8);
   border: 1px solid var(--wiki-color-border-default);
   border-radius: var(--wiki-radius-8);
 }
 .diagSection > summary {
-  padding: var(--wiki-space-12) var(--wiki-space-16);
+  padding: var(--wiki-space-8) var(--wiki-space-16);
 }
 .diagBody {
   padding: 0 var(--wiki-space-16) var(--wiki-space-16);
 }
 
-// 화면 맨 위에서 무엇을 비교했고 지금 무엇을 해야 하는지 말로 알려 줍니다.
-.intro {
-  margin-bottom: var(--wiki-space-16);
-  padding: var(--wiki-space-16);
-  border-radius: var(--wiki-radius-8);
-  background-color: var(--wiki-color-surface-subtle);
-}
-.flow .intro h2 {
-  margin: 0 0 var(--wiki-space-8);
-  font-size: var(--wiki-font-size-16);
-}
-.flow .intro p {
-  margin: 0 0 var(--wiki-space-8);
-}
-.flow .intro p.todo {
+.diff .form {
+  gap: var(--wiki-space-8);
   margin: var(--wiki-space-12) 0 0;
-  padding: var(--wiki-space-8) var(--wiki-space-12);
-  border-radius: var(--wiki-component-control-radius);
-  background-color: var(--wiki-color-surface-canvas);
-  font-weight: 600;
-  &[data-state='todo'] {
-    border-left: 3px solid var(--wiki-color-status-danger);
-  }
-  &[data-state='ready'] {
-    border-left: 3px solid var(--wiki-color-action-primary);
-  }
-  &[data-state='done'] {
-    border-left: 3px solid var(--wiki-color-status-success);
-  }
+}
+.sentenceResult {
+  display: flex;
+  flex-direction: column;
+  gap: var(--wiki-space-8);
+  padding: var(--wiki-space-12);
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: var(--wiki-radius-8);
+  overflow-wrap: anywhere;
+}
+.form .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--wiki-space-12);
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  border: 0;
+}
+.form .choices label {
+  flex-direction: row;
+  align-items: center;
+}
+.form .choices input[type='radio'] {
+  padding: 0;
+  width: auto;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--wiki-color-action-primary);
+}
+.removedLabel {
+  border-radius: var(--wiki-radius-8);
+  padding: var(--wiki-space-2) var(--wiki-space-8);
+  color: var(--wiki-color-status-danger);
+  background: var(--wiki-color-status-danger-surface);
+}
+.diff .evidence > summary {
+  cursor: pointer;
+  padding-block: var(--wiki-space-2);
+  font-size: var(--wiki-font-size-12);
+  color: var(--wiki-color-text-secondary);
+}
+.diff > details > summary {
+  cursor: pointer;
+  padding-block: var(--wiki-space-8);
+  font-weight: 500;
 }

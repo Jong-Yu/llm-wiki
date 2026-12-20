@@ -237,6 +237,54 @@ await test('원문 끝점은 페이지별로 누적하고 처음부터 새로 �
   assert.equal(graphFromSeeds([]).concepts.length, 0);
 });
 
+await test('두 단계 확장은 직접 연결 수와 이어 읽기 위치를 유지하고 다른 판본을 거부한다', () => {
+  const selected = concept('a.md', 'a');
+  const b = concept('a.md', 'b');
+  const c = concept('a.md', 'c');
+  const ab = edge('a.md', 'ab', 'a', 'b');
+  const bc = edge('a.md', 'bc', 'b', 'c');
+  const first = {
+    ...neighborPage(selected, 'doc'),
+    concepts: [selected, b],
+    edges: [ab],
+    total: 2,
+    next_cursor: 'cursor',
+  };
+  const seed = explorationSeedFromPage(selected, first, null, 'global');
+  const wider = {
+    ...first,
+    depth: 2,
+    concepts: [selected, b, c],
+    edges: [ab, bc],
+    total: 3,
+    next_cursor: null,
+  };
+  const result = explorationSeedFromPage(selected, wider, seed, 'global');
+  assert.equal(result.total, 2);
+  assert.equal(result.edges.length, 2);
+  assert.equal(result.expansion.directRead, 1);
+  assert.equal(result.expansion.incomplete, true);
+  assert.equal(result.cursor, 'cursor');
+  assert.equal(
+    explorationSeedFromPage(
+      selected,
+      { ...wider, concepts: [concept('a.md', 'a', 'other')] },
+      seed,
+      'global',
+    ),
+    null,
+  );
+  const more = explorationSeedFromPage(
+    selected,
+    { ...first, edges: [edge('a.md', 'ca', 'c', 'a')], next_cursor: null },
+    result,
+    'global',
+  );
+  assert.equal(more.expansion.directRead, 2);
+  assert.equal(more.edges.length, 3);
+  assert.equal(more.cursor, null);
+});
+
 function fullAnchorGraph(selected, summary) {
   const full = {
     key: 'full-canonical-anchor-key',

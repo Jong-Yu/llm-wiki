@@ -76,7 +76,7 @@ async function execute(
     access.userId !== scope.userId ||
     access.tenant !== scope.tenant ||
     access.profileId !== scope.profileId ||
-    access.policyRevision !== scope.policyRevision ||
+    // D-071. 다른 계정이 바뀌어도 본인 접근 판본은 유효합니다. 옛 서버는 전체 정책을 대조합니다.
     !sameAccessRevision(access, scope)
   )
     throw new ReadQueryError({

@@ -274,21 +274,11 @@ test.describe('선택한 외부 웹 근거', () => {
     await expect(answer).toContainText('외부 웹 검색 · 조회하지 못함');
     // 한 문서의 여러 구절을 인용해도 내부 문서 세 개의 출처는 모두 유지해야 합니다.
     await answer.locator('[data-chat-sources]').click();
-    await expect
-      .poll(async (): Promise<string[]> =>
-        [
-          ...new Set(
-            (
-              await answer
-                .getByRole('button', { name: /근거 \d 확인/ })
-                .allTextContents()
-            ).map((text: string): string =>
-              text.replace(/\s*(?:· )?근거 \d+$/, ''),
-            ),
-          ),
-        ].sort(),
-      )
-      .toEqual(['경고-온도', '센서-경고', '운전-모드']);
+    const sources = answer.locator('[data-slot="citation-card"]');
+    await expect(sources).toHaveCount(3);
+    for (const title of [/경고[- ]온도/, /센서[- ]경고/, /운전[- ]모드/]) {
+      await expect(sources.getByText(title).first()).toBeVisible();
+    }
     await expect(
       answer.getByRole('button', { name: /근거 \d 확인 · 웹/ }),
     ).toHaveCount(0);
@@ -323,7 +313,7 @@ test.describe('선택한 외부 웹 근거', () => {
     ).toHaveAttribute('title', longTitle);
     await history.getByRole('button', { name: longTitle }).click();
     await expect(conversation(page)).toContainText(longTitle);
-    await history.getByRole('button', { name: /새 대화.*작성 중/u }).click();
+    await history.getByRole('button', { name: draft }).click();
     await expect(composer(page)).toHaveValue(draft);
     await shot(page, '간결한-대화-목록');
   });

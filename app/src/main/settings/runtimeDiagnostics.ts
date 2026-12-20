@@ -117,6 +117,71 @@ function runReport(
     );
   });
 }
+const moduleCheck = z.object({
+  available: z.boolean(),
+  version: z
+    .string()
+    .regex(/^[A-Za-z0-9.+_-]{1,40}$/u)
+    .nullish()
+    .catch(null),
+});
+
+/** 이전 진단 도구의 응답도 허용하고 선택 변환기 상태로 AI 기능을 막지 않습니다. */
+function conversionChecks(value: unknown): RuntimeCheck[] {
+  const result = z
+    .object({
+      packages: z.record(z.string(), moduleCheck),
+      libreoffice_available: z.boolean().nullish(),
+    })
+    .safeParse(value);
+  if (!result.success) return [];
+  const modules = result.data.packages;
+  function label(key: string, name: string): string {
+    const item = modules[key];
+    if (!item) return name + ' 미확인';
+    if (!item.available) return name + ' 없음';
+    return name + (item.version ? ' ' + item.version : ' 확인');
+  }
+  function status(keys: string[]): RuntimeCheck['status'] {
+    if (keys.some((key: string): boolean => modules[key]?.available === false))
+      return 'missing';
+    return keys.every(
+      (key: string): boolean => modules[key]?.available === true,
+    )
+      ? 'ok'
+      : 'not_run';
+  }
+  const office = status(['python-docx', 'openpyxl']);
+  const preview = result.data.libreoffice_available;
+  return [
+    {
+      name: 'PDF 변환',
+      status: status(['pypdf', 'pypdfium2']),
+      optional: true,
+      detail: label('pypdf', 'pypdf') + ' · ' + label('pypdfium2', 'pypdfium2'),
+    },
+    {
+      name: '오피스 변환',
+      status:
+        preview === false
+          ? 'missing'
+          : office === 'ok' && preview == null
+            ? 'not_run'
+            : office,
+      optional: true,
+      detail: [
+        label('python-docx', 'Word'),
+        label('openpyxl', 'Excel'),
+        preview == null
+          ? '미리보기 미확인'
+          : preview
+            ? 'LibreOffice 확인'
+            : '미리보기용 LibreOffice 없음',
+      ].join(' · '),
+    },
+  ];
+}
+
 /** 설정·확인 기록을 저장하지 않고 Python·의존성·CLI 진단 결과를 돌려줍니다. */
 export async function diagnoseRuntime(
   settings: RuntimeSettings,
@@ -137,6 +202,7 @@ export async function diagnoseRuntime(
   const doctor = z
     .object({
       python_supported: z.boolean(),
+      conversion: z.unknown().optional(),
       dependencies: z.array(z.object({ status: z.string() })),
       ai: z.object({ status: z.string(), login: z.string().optional() }),
     })
@@ -166,6 +232,7 @@ export async function diagnoseRuntime(
           ? '로컬 로그인 정보 존재. 실제 모델 사용 가능성은 미검증입니다.'
           : `선택한 ${settings.provider === 'claude' ? 'Claude Code' : 'Codex'} CLI의 설치와 개인 로그인을 확인해 주세요.`,
     },
+    ...conversionChecks(doctor.conversion),
   ];
 }
 

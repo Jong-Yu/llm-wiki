@@ -60,6 +60,7 @@ function readScope(result: ConnectionResult): OntologyScope | null {
   return {
     connectionId: current.connectionId,
     userId: current.userId,
+    displayName: current.displayName,
     tenant: selection.tenant,
     profileId: selection.profile,
     policyRevision: current.policyRevision,

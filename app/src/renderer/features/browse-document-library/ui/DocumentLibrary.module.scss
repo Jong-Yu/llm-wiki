@@ -325,30 +325,67 @@
   gap: var(--wiki-space-8);
   margin-bottom: var(--wiki-space-16);
 }
-.sourceVersionChoice {
+.sourceLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 26%);
+  grid-template-areas: 'preview details';
+  border-top: 1px solid var(--wiki-color-ui-border);
+  margin-top: var(--wiki-space-16);
+}
+.sourceDetails {
+  grid-area: details;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wiki-space-8);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--wiki-space-16);
   min-width: 0;
-  color: var(--wiki-color-text-secondary);
-  // 버전 선택은 칩 모양(알약)으로 보이되 실제로는 선택 목록입니다.
+  padding: var(--wiki-space-16);
+  border-left: 1px solid var(--wiki-color-ui-border);
+  > * {
+    max-width: 100%;
+  }
+}
+.sourceVersionChoice {
+  display: grid;
+  width: 100%;
+  gap: var(--wiki-space-4);
+  min-width: 0;
   select:where(:not([data-slot])) {
     box-sizing: border-box;
-    max-width: 100%;
+    width: 100%;
     min-width: 0;
-    min-height: 28px;
-    padding: 3px 30px 3px 12px;
-    color: var(--wiki-color-action-primary);
-    background-color: var(--wiki-color-action-surface);
-    border: 1px solid
-      color-mix(in srgb, var(--wiki-color-action-primary) 35%, transparent);
-    border-radius: 14px;
-    font: var(--wiki-font-size-13) / 18px var(--wiki-font-family-ui);
+    min-height: 36px;
+    padding: var(--wiki-space-8);
+    border: 1px solid var(--wiki-color-ui-input);
+    background-color: var(--wiki-color-ui-background);
+    color: inherit;
+    border-radius: var(--radius-md);
+    font: inherit;
+  }
+}
+@container workspace (width < 760px) {
+  .sourceLayout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'preview' 'details';
+  }
+  .sourceDetails {
+    border-left: 0;
+    border-top: 1px solid var(--wiki-color-ui-border);
   }
 }
 .sourcePreview {
+  grid-area: preview;
   min-width: 0;
+  min-height: min(52vh, 520px);
+  padding: var(--wiki-space-24);
+  background: color-mix(in srgb, var(--wiki-color-ui-muted) 55%, transparent);
+  > pre,
+  .previewUnavailable {
+    padding: var(--wiki-space-24);
+    background: var(--wiki-color-ui-background);
+    border: 1px solid var(--wiki-color-ui-border);
+    border-radius: var(--radius-md);
+  }
   font-size: var(--wiki-font-size-16);
   line-height: var(--wiki-font-line-height-reading);
   pre {

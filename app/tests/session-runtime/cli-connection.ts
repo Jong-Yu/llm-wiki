@@ -21,7 +21,11 @@ import type {
   RuntimeCheck,
   RuntimeSettings,
 } from '@contracts/runtime.contract';
-import { storedRuntimeSettingsSchema } from '@contracts/runtime.contract';
+import {
+  runtimeRequestSchema,
+  parseRuntimeResult,
+  storedRuntimeSettingsSchema,
+} from '@contracts/runtime.contract';
 import { z } from 'zod';
 
 /** 실행기 폴더 구조만 갖춘 가짜 번들입니다. python은 받은 셸 스크립트를 실행합니다. */
@@ -72,6 +76,10 @@ async function verifyRuntimeDiagnostics(
 mode="$(cat "$0.mode" 2>/dev/null)"
 if [ "$3" = "tools.runtime_doctor" ]; then
   if [ "$mode" = "invalid-doctor" ]; then echo 'not-json'; exit 0; fi
+  if [ "$mode" = "converters" ]; then
+    echo '{"python_supported":true,"dependencies":[],"ai":{"status":"ok"},"conversion":{"packages":{"pypdf":{"available":true,"version":"6.1.0"},"pypdfium2":{"available":true,"version":"4.0"},"openpyxl":{"available":true},"python-docx":{"available":true}},"libreoffice_available":false}}'
+    exit 0
+  fi
   if [ "$mode" = "failed-doctor" ]; then echo 'private diagnostic stderr' >&2; exit 23; fi
   echo '{"python_supported":true,"dependencies":[{"status":"ok"}],"ai":{"status":"ok","login":"credentials_present"}}'
   exit 7
@@ -120,6 +128,24 @@ echo '{"diagnostics":{"tesseract":{"available":true,"ready":true}}}'
   const preserved = await readFile(join(settingsDirectory, 'runtime.json'));
   process.stdout.write(
     'PASS diagnostic JSON is accepted despite nonzero exit\n',
+  );
+
+  await writeFile(`${bundle.python}.mode`, 'converters');
+  const converters = (await service.diagnose()).checks;
+  const pdf = converters.find(
+    (item: RuntimeCheck): boolean => item.name === 'PDF 변환',
+  );
+  const office = converters.find(
+    (item: RuntimeCheck): boolean => item.name === '오피스 변환',
+  );
+  assert.equal(pdf?.status, 'ok');
+  assert.match(pdf?.detail ?? '', /pypdf 6.1.0 · pypdfium2 4.0/u);
+  assert.equal(office?.status, 'missing');
+  assert.equal(office?.optional, true);
+  assert.match(office?.detail ?? '', /미리보기용 LibreOffice 없음/u);
+  assert.equal(converters.at(-1)?.status, 'ok');
+  process.stdout.write(
+    'PASS converter versions and optional Office preview separate from OCR and AI\n',
   );
 
   await writeFile(`${bundle.python}.mode`, 'failed-ocr');
@@ -436,6 +462,121 @@ fi
   );
 }
 
+/** 실제 프로그램 실행 없이 후보·취소·점검·개별 저장·되돌리기와 파일 경쟁을 검사합니다. */
+async function pathSelection(base: string, project: string): Promise<void> {
+  const directory = join(base, 'settings-paths');
+  const path = join(directory, 'runtime.json');
+  const bin = join(base, 'versions/5.5.3/bin');
+  const data = join(base, 'versions/5.5.3/share/tessdata');
+  const ocr = join(bin, 'tesseract');
+  await mkdir(bin, { recursive: true });
+  await mkdir(data, { recursive: true });
+  await writeFile(ocr, 'not a program');
+  await chmod(ocr, 0o700);
+  await writeFile(join(data, 'kor.traineddata'), 'fixture');
+  await writeFile(join(data, 'eng.traineddata'), 'fixture');
+  let picked: string | null = null;
+  let opens = 0;
+  const service = new RuntimeSettingsService(
+    directory,
+    project,
+    async (): Promise<string | null> => {
+      opens++;
+      return picked;
+    },
+    null,
+    async (): Promise<null> => null,
+  );
+  await service.initialize();
+  const initial = await service.save();
+  const original = await readFile(path);
+  const previous = initial.settings.tesseract;
+  assert.equal(
+    runtimeRequestSchema.safeParse({
+      operation: 'save-path',
+      kind: 'tesseract',
+      path: ocr,
+    }).success,
+    false,
+  );
+  assert.equal(
+    runtimeRequestSchema.safeParse({
+      operation: 'browse-path',
+      kind: 'tesseract',
+      hint: 'bad\u0000path',
+    }).success,
+    false,
+  );
+  await service.pathOptions('tesseract');
+  const relative = await service.pathOptions('tesseract', true, '../relative');
+  assert.match(relative.pathOptions?.message ?? '', /전체 경로/u);
+  assert.equal(opens, 0);
+  const cancelled = await service.pathOptions('tesseract', true, ocr);
+  assert.equal(cancelled.pathOptions?.selected, undefined);
+  assert.equal(opens, 1);
+  assert.deepEqual(await readFile(path), original);
+  picked = ocr;
+  const inspected = await service.pathOptions('tesseract', true, ocr);
+  parseRuntimeResult({ ok: true, data: inspected });
+  const candidate = inspected.pathOptions?.candidates[0];
+  assert.ok(candidate);
+  assert.equal(candidate.path, ocr);
+  assert.equal(candidate.version, '5.5.3');
+  assert.deepEqual(candidate.languages, ['한국어', '영어']);
+  assert.equal(inspected.settings.tesseract, previous);
+  await assert.rejects(service.savePath('root', candidate.id));
+  await writeFile(ocr, 'changed file');
+  await assert.rejects(service.savePath('tesseract', candidate.id));
+  assert.deepEqual(await readFile(path), original);
+  const fresh = await service.pathOptions('tesseract', true, ocr);
+  assert.ok(fresh.pathOptions?.selected);
+  assert.equal(opens, 2);
+  const saved = await service.savePath('tesseract', fresh.pathOptions.selected);
+  assert.equal(saved.restartRequired, true);
+  assert.equal(saved.changedPaths?.[0]?.previous, previous);
+  assert.equal(saved.changedPaths?.[0]?.checked, true);
+  assert.equal(saved.settings.tesseract, ocr);
+  await assert.rejects(
+    service.savePath('tesseract', fresh.pathOptions.selected),
+  );
+  await service.selectEffort('medium');
+  await service.pathOptions('tessdata');
+  picked = data;
+  const other = await service.pathOptions('tessdata', true);
+  assert.ok(other.pathOptions?.selected);
+  const both = await service.savePath('tessdata', other.pathOptions.selected);
+  assert.equal(both.changedPaths?.length, 2);
+  const restored = await service.savePath('tesseract', null);
+  assert.equal(restored.settings.tesseract, previous);
+  assert.equal(restored.settings.effort, 'medium');
+  assert.equal(restored.settings.tessdata, data);
+  assert.equal(restored.restartRequired, true);
+  assert.equal(restored.changedPaths?.length, 1);
+  assert.equal(
+    (await service.savePath('tessdata', null)).restartRequired,
+    false,
+  );
+  await assert.rejects(
+    service.savePath('tesseract', fresh.pathOptions.selected),
+  );
+  await assert.rejects(
+    service.savePath('tessdata', other.pathOptions.selected),
+  );
+  await service.pathOptions('tessdata');
+  const reopened = await service.pathOptions('tessdata', true);
+  assert.ok(reopened.pathOptions?.selected);
+  const external = (await readFile(path, 'utf8')) + '\n';
+  await writeFile(path, external);
+  await assert.rejects(
+    service.savePath('tessdata', reopened.pathOptions.selected),
+  );
+  assert.equal(await readFile(path, 'utf8'), external);
+  assert.equal(service.snapshot().settings.tessdata, initial.settings.tessdata);
+  process.stdout.write(
+    'PASS runtime path picker, cancellation, file change, isolated save, undo and conflict\n',
+  );
+}
+
 /** 시작 때 이미 로그인된 CLI는 연결 버튼 없이 연결됨으로 확인하고 로그아웃은 연결 전으로 둡니다. */
 async function main(): Promise<void> {
   const root = process.env.WIKI_RUNTIME_TEST_ROOT;
@@ -481,6 +622,7 @@ async function main(): Promise<void> {
   await mkdir(join(project, '.venv/bin'), { recursive: true });
   await writeFile(join(project, 'tools/runtime_doctor.py'), '');
   await writeFile(join(project, '.venv/bin/python'), '');
+  await pathSelection(base, project);
   const before = process.env.WIKI_AI_PROVIDER;
   try {
     const service = new RuntimeSettingsService(

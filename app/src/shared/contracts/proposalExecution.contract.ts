@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { workspaceScopeSchema } from './workspace.contract';
 import { knowledgeValueSchema } from './knowledge.contract';
+import { sentenceTargetSchema } from './analysisProposals.contract';
 
 export const PROPOSAL_EXECUTION_CHANNELS = {
   start: 'proposal-execution:start',
@@ -14,13 +15,23 @@ const scope = {
   expectedScope: workspaceScopeSchema,
   proposalId: id,
 };
-export const proposalExecutionStartSchema = z.strictObject({
+const executionStart = z.strictObject({
   ...scope,
   requestId: id,
   expectedStateRevision: revision,
   candidateRevision: revision.nullable(),
   semanticCheck: z.boolean(),
+  sentence: z
+    .strictObject({
+      target: sentenceTargetSchema,
+      reason: z.string().trim().max(1000),
+    })
+    .optional(),
 });
+export const proposalExecutionStartSchema = executionStart.refine(
+  (value: z.infer<typeof executionStart>): boolean =>
+    !value.sentence || (!!value.candidateRevision && !value.semanticCheck),
+);
 export const proposalExecutionReadSchema = z.strictObject({
   ...scope,
   executionId: id,

@@ -21,10 +21,8 @@ export function ChatSkeleton(): JSX.Element {
       </div>
       <div aria-hidden="true">
         <AssistantMessage>
-          <SkeletonBar shape="badge" className={styles.skeletonScope} />
-          <SkeletonText lines={4} />
-          <div className={styles.skeletonParagraph}>
-            <SkeletonText lines={3} />
+          <div className="w-full max-w-md">
+            <SkeletonText lines={2} />
           </div>
         </AssistantMessage>
       </div>

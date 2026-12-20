@@ -113,7 +113,7 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
       aria-label="Markdown 편집"
       aria-busy={busy}
     >
-      {resolving && (
+      {resolving && draft.latest && (
         <h2 className="m-0 text-md font-semibold">최신 본문에 수정안 반영</h2>
       )}
       {model.error && !(resolving && model.error.code === 'conflict') && (

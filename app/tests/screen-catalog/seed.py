@@ -4,6 +4,7 @@
 기존 저장소 API(온톨로지·검토·휴지통)를 거친다. 사용자 계정의 소속은 이 임시 정책에만 부여한다.
 """
 
+import json
 import sys
 from pathlib import Path
 
@@ -65,6 +66,7 @@ SENSOR_LINES = [
     "차량 제어기는 경고 관리자를 사용한다.",
     "정비 모드에서는 차량 제어기가 경고 관리자를 사용하지 않는다.",
     "온도 센서의 측정 주기는 100 ms이다.",
+    "냉각수 온도 경고 기준: 105℃",
     "경고 해제 임계값은 추가 확인이 필요하다.",
 ]
 
@@ -142,7 +144,7 @@ def seed(root, user_id):
     # 1) 온도 센서: 관계·속성·후보가 있고 일부만 검토한 현재 그래프. 시안(DH)처럼 버전 3까지 쌓는다.
     body = "# 온도 센서 인터페이스\n\n" + "\n".join(SENSOR_LINES) + "\n"
     for draft, reason in ((SENSOR_LINES[:6], None), (SENSOR_LINES[:7], "본문 1줄 수정")):
-        save("설계/온도-센서-인터페이스.md", "# 온도 센서 인터페이스\n\n" + "\n".join(draft) + "\n",
+        prior = save("설계/온도-센서-인터페이스.md", "# 온도 센서 인터페이스\n\n" + "\n".join(draft) + "\n냉각수 온도 경고 기준: 110℃\n",
              "온도 센서 인터페이스", reason=reason, tags=["센서", "인터페이스"],
              description="냉각수 온도 센서와 경고 관리자의 연결 규칙")
     sensor = save("설계/온도-센서-인터페이스.md", body, "온도 센서 인터페이스",
@@ -215,7 +217,7 @@ def seed(root, user_id):
                    "데이터 보관 정책", tags=["정책"])
     trash.move_to_trash(wiki, "정책/데이터-보관-정책.md", removed.revision, actor=actor)
     seed_templates(policy, user_id)
-    print("seeded", TENANT, flush=True)
+    print(json.dumps({"current": sensor.revision, "previous": prior.revision}), flush=True)
 
 
 def _docx(title, lines):
@@ -287,11 +289,22 @@ def seed_templates(policy, user_id):
         content = (_xlsx(name, ["부품", "점검 결과", "점검자"]) if filename.endswith(".xlsx")
                    else _pptx(name) if filename.endswith(".pptx")
                    else _docx(name, ["{{요약}}", "{{세부 내용}}"]))
-        saved = store.save(request_id=f"{index:032x}", name=name, instructions="각 항목은 한 문장으로 요약하세요.",
+        instructions = "각 항목은 한 문장으로 요약하세요."
+        if name == "주간 보고 양식":
+            content = _docx("주간 보고 · [주차]", [
+                "작성자 [작성자]   작성일 [날짜]",
+                "1. 이번 주 한 일", "[요약 항목] — 근거 문서 이름을 괄호로",
+                "2. 문제와 조치", "[문제]", "3. 다음 주 계획", "[다음 주 계획]", "결재 [결재자]",
+            ])
+            instructions = "\n".join([
+                "주차는 질문한 날짜 기준", "날짜는 보고서 작성일", "작성자는 보고 담당자 이름",
+                "요약 항목별로 근거 문서 이름 표시", "문제가 없으면 ‘없음’", "다음 주 계획은 질문에 적은 내용",
+            ])
+        saved = store.save(request_id=f"{index:032x}", name=name, instructions=instructions,
                            filename=filename, content=content, category=category, example_questions=[])
         template_id = saved["id"] if isinstance(saved, dict) and "id" in saved else saved["template"]["id"]
         for _ in range(used):
-            store.record_use(template_id)
+            store.record_use(template_id, title="센서 점검 주간 보고" if name == "주간 보고 양식" else None)
         if starred:
             store.set_star(template_id, True)
 

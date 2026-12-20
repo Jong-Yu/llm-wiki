@@ -1,3 +1,4 @@
+import { sameAccessRevision } from '@contracts/connection.contract';
 import type {
   ConnectRequest,
   AccountRequest,
@@ -26,6 +27,39 @@ async function changed(
   }
 }
 
+/** 전환 요청이 적용되지 않고 같은 승인이 그대로 살아 있는 경우에만 열린 목록과 입력을 유지합니다. */
+async function selectWorkspace(
+  request: SelectWorkspaceRequest,
+): Promise<ConnectionResult> {
+  const bridge = getConnectionBridge();
+  const before = await bridge.getState().catch((): null => null);
+  let unchanged = false;
+  try {
+    const result = await bridge.selectWorkspace(request);
+    if (
+      !result.ok &&
+      result.error.code === 'network_unavailable' &&
+      before?.ok &&
+      before.data.status === 'connected' &&
+      before.data.selection &&
+      before.data.connectionId === request.connectionId
+    ) {
+      const after = await bridge.getState().catch((): null => null);
+      unchanged =
+        !!after?.ok &&
+        after.data.status === 'connected' &&
+        after.data.connectionId === request.connectionId &&
+        after.data.userId === before.data.userId &&
+        sameAccessRevision(before.data, after.data) &&
+        after.data.selection?.tenant === before.data.selection.tenant &&
+        after.data.selection.profile === before.data.selection.profile;
+    }
+    return result;
+  } finally {
+    if (!unchanged) window.dispatchEvent(new Event('wiki-connection-changed'));
+  }
+}
+
 /** renderer에 공개된 연결 명령만 타입 계약에 맞춰 전달합니다. */
 export const connectionGateway: ConnectionBridge = {
   authenticate: async (request: AccountRequest): Promise<ConnectionResult> =>
@@ -36,6 +70,8 @@ export const connectionGateway: ConnectionBridge = {
     getConnectionBridge().forgetSaved(),
   forgetRecent: async (account: RememberedAccount): Promise<ConnectionResult> =>
     getConnectionBridge().forgetRecent(account),
+  accountHint: async (): Promise<RememberedAccount | null> =>
+    getConnectionBridge().accountHint?.() ?? null,
   workspaceCounts: async (): Promise<WorkspaceCounts> =>
     getConnectionBridge().workspaceCounts(),
   connect: async (request: ConnectRequest): Promise<ConnectionResult> =>
@@ -44,10 +80,7 @@ export const connectionGateway: ConnectionBridge = {
     getConnectionBridge().getState(),
   refreshAccess: async (): Promise<ConnectionResult> =>
     changed(getConnectionBridge().refreshAccess()),
-  selectWorkspace: async (
-    request: SelectWorkspaceRequest,
-  ): Promise<ConnectionResult> =>
-    changed(getConnectionBridge().selectWorkspace(request)),
+  selectWorkspace,
   disconnect: async (): Promise<ConnectionResult> =>
     changed(getConnectionBridge().disconnect()),
 };

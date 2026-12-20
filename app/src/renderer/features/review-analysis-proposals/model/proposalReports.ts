@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { sentenceTargetSchema } from '@contracts/analysisProposals.contract';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import {
@@ -27,6 +28,9 @@ const refSchema = z.object({
   request_id: id,
   payload_hash: hash,
   submission_sha256: hash,
+  sentence_target: sentenceTargetSchema.optional(),
+  sentence_sha256: hash.optional(),
+  merged_submission_sha256: hash.optional(),
   source_revision: hash,
   ruleset_ref: rules,
   result_receipt_revision: hash,
@@ -59,6 +63,7 @@ const reportSchema = z.object({
   canonical_changed: z.literal(false),
   report_revision: hash,
   report: knowledgeValueSchema,
+  sentence_submission: knowledgeValueSchema.optional(),
 });
 export type VerifiedReports = {
   reports: KnowledgeValue[];
@@ -98,9 +103,13 @@ export async function verifiedProposalReports(
   const result: VerifiedReports = { reports: [], unavailable: [], stale: 0 };
   const links = z.array(linkSchema).safeParse(record.result_links);
   const reports = z.array(reportSchema).safeParse(record.current_reports);
+  const sentences = z
+    .array(reportSchema)
+    .safeParse(record.current_sentence_reports ?? []);
   if (
     !links.success ||
     !reports.success ||
+    !sentences.success ||
     !record.submission ||
     !record.candidate_ref
   )
@@ -115,8 +124,25 @@ export async function verifiedProposalReports(
     (link: z.infer<typeof linkSchema>): boolean =>
       link.currentness !== 'current',
   ).length;
-  for (const [index, report] of reports.data.entries()) {
+  for (const [index, report] of [
+    ...reports.data,
+    ...sentences.data,
+  ].entries()) {
     const ref = report.result_ref;
+    // 문장 보고는 그때의 부분 제출과 병합된 전체 후보를 각각 대조한 뒤에만 표시합니다.
+    const fragment = report.sentence_submission;
+    const sameSubmission =
+      index < reports.data.length
+        ? !ref.sentence_target &&
+          !fragment &&
+          !ref.merged_submission_sha256 &&
+          !ref.sentence_sha256 &&
+          ref.submission_sha256 === submissionHash
+        : !!ref.sentence_target &&
+          !!ref.sentence_sha256 &&
+          !!fragment &&
+          ref.merged_submission_sha256 === submissionHash &&
+          ref.submission_sha256 === (await proposalJsonHash(fragment));
     const link = links.data.find(
       (item: z.infer<typeof linkSchema>): boolean =>
         item.request_id === report.request_id,
@@ -160,7 +186,7 @@ export async function verifiedProposalReports(
         record.candidate_ref.candidate_revision ||
       canonical(link.result_ref) !== canonical(ref) ||
       canonical(link.candidate_ref) !== canonical(report.candidate_ref) ||
-      ref.submission_sha256 !== submissionHash ||
+      !sameSubmission ||
       ref.source_revision !== source?.revision ||
       !expectedRules.success ||
       canonical(expectedRules.data) !== canonical(ref.ruleset_ref) ||
@@ -169,7 +195,7 @@ export async function verifiedProposalReports(
       result.unavailable.push(
         `보고 ${index + 1}: 후보·입력·실행 참조가 다르거나 현재성을 확인하지 못했습니다. ${[
           !sameBasis ? '검사 입력 불일치' : '',
-          ref.submission_sha256 !== submissionHash ? '제출 내용 불일치' : '',
+          !sameSubmission ? '제출 내용 불일치' : '',
           ref.source_revision !== source?.revision ? '원문 버전 불일치' : '',
           !expectedRules.success ||
           canonical(expectedRules.data) !== canonical(ref.ruleset_ref)
@@ -204,6 +230,7 @@ export async function verifiedProposalReports(
     }
     result.reports.push({
       ...report.report,
+      sentence_submission: fragment ?? null,
       reference: {
         ...ref,
         candidate_ref: report.candidate_ref,

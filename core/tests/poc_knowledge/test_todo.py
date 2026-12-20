@@ -78,6 +78,19 @@ class TodoQueryTests(ServerFixture):
             self.assertEqual(response.status_code, 422, response.text)
             self.assertEqual(response.json()["error"]["code"], "invalid_cursor")
 
+    def test_display_labels_and_numbers_follow_scope_before_paging_and_filtering(self):
+        items = self.query()["items"]
+        self.assertEqual(len({item["display_number"] for item in items}), len(items))
+        first = self.query(limit=1)["items"][0]
+        self.assertEqual(first["display_number"], items[0]["display_number"])
+        for item in items:
+            if item["kind"] != "document_claim":
+                continue
+            self.assertEqual((item["subject_label"], item["object_label"]), ("A", "B"))
+            self.assertEqual(item["claim"]["reviewed_value"]["subject"], "a")
+            self.assertEqual(self.query(text=item["display_number"])["items"], [item])
+            self.assertIn(item, self.query(document=item["document"])["items"])
+
     def test_rejects_unknown_kind_and_long_text(self):
         for body in ({"kind": "other"}, {"text": "가" * 201}, {"limit": 0}):
             with self.subTest(body=body):
@@ -93,6 +106,7 @@ class TodoQueryTests(ServerFixture):
         result = todo_query(self.store, self.actor, fake, limit=100)
         content = [item for item in result["items"] if item["todo_kind"] == "content"]
         self.assertEqual([item["workflow_id"] for item in content], ["w1", "w2"])
+        self.assertEqual([item["display_number"] for item in content], ["T-002", "T-001"])
         self.assertEqual(content[0]["time"], "2026-12-07T09:00:00+09:00")
         self.assertEqual(result["kind_counts"]["content"], 2)
         self.assertEqual(fake.calls, [("approval", None), ("approval", "1")])

@@ -135,14 +135,14 @@ export function WorkspaceTools({
           {connected ? (
             // 시안 ST-01: 머리글자 · 이름 · 주소와 연결 상태 한 줄, 오른쪽에 연결 확인 · 로그아웃입니다.
             <div className="grid gap-3">
-              <div className="flex items-center gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <span
                   className="grid size-9 shrink-0 place-items-center rounded-full bg-primary-soft text-sm font-medium text-primary"
                   aria-hidden="true"
                 >
                   {Array.from(connected.displayName ?? '사')[0]}
                 </span>
-                <div className="grid min-w-0 flex-1 gap-0.5">
+                <div className="grid min-w-0 flex-1 basis-28 grid-cols-1 gap-0.5">
                   <strong className="truncate font-medium">
                     {connected.displayName ?? '로그인한 사용자'}
                     {roleLabel(
@@ -152,7 +152,7 @@ export function WorkspaceTools({
                       )?.permissions,
                     )}
                   </strong>
-                  <span className="truncate text-sm text-muted-foreground">
+                  <span className="text-sm wrap-anywhere text-muted-foreground sm:truncate">
                     {connected.serverUrl.replace(/api\/v1\/$/, '')} ·{' '}
                     <span className="text-success">
                       {busy ? '확인 중' : '연결됨'}

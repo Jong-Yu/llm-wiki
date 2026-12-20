@@ -29,6 +29,7 @@ import {
   InputGroup,
   LoadingRows,
   PermissionNotice,
+  SaveUnknown,
   ToggleGroup,
   ToggleGroupItem,
 } from '@renderer/shared/ui/kit';
@@ -63,6 +64,7 @@ type ReviewQueueDetailProps = {
   item: ReviewQueueItem;
   narrow: boolean;
   notices?: ReactNode;
+  preview?: ReactNode;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onClose: () => void;
 };
@@ -84,6 +86,7 @@ type ReviewQueueResultsProps = {
   fallbackFocus: RefObject<HTMLElement | null>;
   initialSelectedKey: string | null;
   renderWorkbench?: RenderReviewWorkbench;
+  renderContentPreview?: (workflowId: string) => ReactNode;
   /** 판단을 저장한 뒤 다음에 열 항목의 key와 함께 목록을 다시 읽게 합니다. */
   onDecided: (
     nextKey: string | null,
@@ -108,7 +111,10 @@ export type RenderReviewWorkbench = (
   onSkip: () => void,
 ) => ReactNode | null;
 export type ReviewQueueProps = {
+  unreadNews?: boolean;
+  saving?: boolean;
   renderWorkbench?: RenderReviewWorkbench;
+  renderContentPreview?: (workflowId: string) => ReactNode;
 };
 type SkippedItem = ReviewQueueResult['skipped'][number];
 
@@ -207,12 +213,22 @@ function ReviewQueueEntry({
         </span>
         <span className="grid min-w-0 flex-1 gap-0.5">
           <span className="flex items-center gap-2 text-xs text-muted-foreground">
+            {item.displayNumber && (
+              <span title="현재 목록 순번" className="tabular-nums">
+                {item.displayNumber}
+              </span>
+            )}
             {reviewQueueKindLabel(item.kind)}
             {showReviewState(item) && <ReviewState item={item} />}
           </span>
           <span className="truncate font-medium" data-review-title="">
             {item.title}
           </span>
+          {item.sourceTitle && (
+            <span className="truncate text-sm text-muted-foreground">
+              {item.sourceTitle}
+            </span>
+          )}
           {item.document && (
             <span className="truncate text-sm text-muted-foreground">
               <span data-review-document="">
@@ -237,6 +253,7 @@ function ReviewQueueDetail({
   item,
   narrow,
   notices,
+  preview,
   headingRef,
   onClose,
 }: ReviewQueueDetailProps): JSX.Element {
@@ -245,6 +262,11 @@ function ReviewQueueDetail({
   return (
     <>
       <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        {item.displayNumber && (
+          <span title="현재 목록 순번" className="tabular-nums">
+            {item.displayNumber}
+          </span>
+        )}
         <Badge
           variant={
             kind === 'content'
@@ -257,41 +279,52 @@ function ReviewQueueDetail({
           {reviewQueueKindLabel(item.kind)}
         </Badge>
         {showReviewState(item) && <ReviewState item={item} />}
-        {item.time && <span>{shortAgo(item.time)}</span>}
-        <Button
-          variant="ghost"
-          size={narrow ? 'sm' : 'icon-sm'}
-          className="ml-auto"
-          aria-label={narrow ? '목록으로' : '상세 닫기'}
-          title={narrow ? '목록으로' : '상세 닫기'}
-          onClick={onClose}
-        >
-          {narrow ? <ArrowLeftIcon /> : <XIcon />}
-          {narrow && '목록으로'}
-        </Button>
+        {item.time && <span className="ml-auto">{shortAgo(item.time)}</span>}
+        {narrow ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="ml-auto"
+            onClick={onClose}
+          >
+            <ArrowLeftIcon />
+            목록으로
+          </Button>
+        ) : (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="sr-only focus:not-sr-only"
+            aria-label="상세 닫기"
+            onClick={onClose}
+          >
+            상세 닫기
+          </Button>
+        )}
       </div>
       <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold">
         {graph && item.document
           ? documentDisplayName(item.document)
-          : item.title}
+          : (item.sourceTitle ?? item.title)}
       </h2>
       {graph && <p className="text-sm text-muted-foreground">{item.title}</p>}
       {notices}
-      {graph ? null : item.document ? (
-        <Link
-          to={`/document?path=${encodeURIComponent(item.document)}`}
-          className="focus-ring inline-flex w-fit items-center gap-1 text-sm text-primary hover:underline"
-        >
-          <FileTextIcon className="size-4" aria-hidden="true" />
-          {documentDisplayName(item.document)}
-        </Link>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {item.kind === 'content_check' ? '등록 중인 원본' : '문서 간 대응'}
-        </p>
-      )}
+      {preview ??
+        (graph ? null : item.document ? (
+          <Link
+            to={`/document?path=${encodeURIComponent(item.document)}`}
+            className="focus-ring inline-flex w-fit items-center gap-1 text-sm text-primary hover:underline"
+          >
+            <FileTextIcon className="size-4" aria-hidden="true" />
+            {documentDisplayName(item.document)}
+          </Link>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            {item.kind === 'content_check' ? item.title : '문서 간 대응'}
+          </p>
+        ))}
       {/* 추출 상태는 위 한 줄(관계 추출 전 등)이 곧 설명이라 긴 문단을 두지 않습니다(시안 TD-04). */}
-      {item.detail && !graph && (
+      {item.detail && !graph && !preview && (
         <p className="text-sm text-muted-foreground">{item.detail}</p>
       )}
       {item.evidence && (
@@ -313,7 +346,11 @@ function ReviewQueueDetail({
         item.actionLabel && (
           <div className="flex flex-wrap gap-2">
             {/* 시안 TD-04: ‘관계 추출’은 문서 화면을 열며 바로 추출을 시작하고, ‘문서 열기’는 문서만 엽니다. */}
-            <Button asChild size="sm" className="w-fit">
+            <Button
+              asChild
+              size="sm"
+              className={kind === 'content' ? 'w-full' : 'w-fit'}
+            >
               <Link
                 to={graph ? `${item.href}&extract=1` : item.href}
                 data-review-action=""
@@ -349,6 +386,7 @@ function ReviewQueueResults({
   fallbackFocus,
   initialSelectedKey,
   renderWorkbench,
+  renderContentPreview,
   onDecided,
   initialFinished,
 }: ReviewQueueResultsProps): JSX.Element {
@@ -709,6 +747,11 @@ function ReviewQueueResults({
             key={item.key}
             item={item}
             narrow={!wide}
+            preview={
+              item.kind === 'content_check'
+                ? renderContentPreview?.(item.reference)
+                : null
+            }
             notices={!showList ? notices : undefined}
             headingRef={detailHeading}
             onClose={close}
@@ -746,6 +789,9 @@ function ReviewQueueResults({
 /** 현재 작업 공간의 할 일을 조회하고 목록과 오른쪽 판단 칸으로 보여 줍니다(시안 TodoInbox). */
 export function ReviewQueue({
   renderWorkbench,
+  renderContentPreview,
+  unreadNews,
+  saving,
 }: ReviewQueueProps): JSX.Element {
   const [params, setParams] = useSearchParams();
   // 문서 상세 · 지도의 ‘할 일에서 판단’은 ?document= 로 그 문서만 거른 채 들어옵니다(TD-02).
@@ -865,7 +911,11 @@ export function ReviewQueue({
   );
   const toolbar = (
     <>
-      <TodoTabs tab="todo" count={page ? kindCounts.all : null} />
+      <TodoTabs
+        tab="todo"
+        unread={unreadNews}
+        count={page ? kindCounts.all : null}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <ToggleGroup
           type="single"
@@ -958,15 +1008,17 @@ export function ReviewQueue({
     <div
       ref={queuePanel}
       data-review-page=""
+      role="region"
       aria-label="검토할 항목"
       tabIndex={-1}
       className="flex h-full min-h-0 flex-col gap-4 outline-none"
     >
+      {saving && <SaveUnknown what="판단 저장" checking />}
       {page?.canJudge === false && <PermissionNotice what="관계 판단" />}
       {!page && error && (
         <>
           {headerRefresh}
-          <TodoTabs tab="todo" />
+          <TodoTabs tab="todo" unread={unreadNews} />
           <ErrorState
             title="할 일을 불러오지 못했습니다"
             description={error}
@@ -978,16 +1030,15 @@ export function ReviewQueue({
       {!page && !error && (
         <>
           {headerRefresh}
-          <TodoTabs tab="todo" />
+          <TodoTabs tab="todo" unread={unreadNews} />
           <LoadingRows rows={6} />
         </>
       )}
       {empty && (
         <>
           {headerRefresh}
-          <TodoTabs tab="todo" count={0} />
+          <TodoTabs tab="todo" unread={unreadNews} count={0} />
           <EmptyState
-            icon={ClipboardCheckIcon}
             title="처리할 일이 없습니다"
             description="새 판단 · 확인 항목이 생기면 여기에 올라옵니다."
           />
@@ -1009,6 +1060,7 @@ export function ReviewQueue({
           fallbackFocus={queuePanel}
           initialSelectedKey={advance?.key ?? null}
           renderWorkbench={renderWorkbench}
+          renderContentPreview={renderContentPreview}
           initialFinished={advance?.finished ?? null}
           onDecided={(
             nextKey: string | null,

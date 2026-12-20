@@ -18,7 +18,9 @@ export const proposalFormsSchema = z.object({
   decision: z.record(
     z.string(),
     z.object({
-      action: z.enum(['exclude', 'keep', 'reextract']),
+      action: z.enum(['exclude', 'keep', 'reextract', 'sentence']),
+      sentenceStart: z.string().optional(),
+      applyToRest: z.boolean().optional(),
       reason: z.string(),
       evidence: z.string(),
       replacement: z.string(),

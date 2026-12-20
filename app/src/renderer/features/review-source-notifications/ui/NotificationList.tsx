@@ -50,7 +50,7 @@ import { newsText, useNews } from '../model/useNews';
 type NotificationListProps = {
   scope: SourceConversionScope;
   /** 할 일 머리(처리할 일 | 소식) — 도구줄 왼쪽에 둡니다(시안 TD-05). */
-  tabs?: ReactNode;
+  tabs?: (unread: boolean) => ReactNode;
 };
 type ListData = Extract<NotificationListResult, { ok: true }>['data'];
 
@@ -335,7 +335,7 @@ export function NotificationList({
   return (
     <section aria-label="알림" className="grid content-start gap-4">
       <div className="flex flex-wrap items-center gap-2">
-        {tabs}
+        {tabs?.(!!data?.unread_count || !!news.page?.unread_count)}
         <div className="ml-auto flex items-center gap-2">
           <InputGroup
             icon={SearchIcon}

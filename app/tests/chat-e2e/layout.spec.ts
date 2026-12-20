@@ -44,6 +44,49 @@ test.describe('화면 크기·테마·키보드', () => {
     });
   }
 
+  test('좁은 창에서 대화 목록을 닫으면 초점과 질문 초안이 돌아온다', async ({
+    launch,
+    openChat,
+    app,
+  }) => {
+    const page = await launch();
+    await resize(app(), 1000, 740);
+    await openChat(page);
+    const draft = '이번 주 품질 점검 기록을 찾아줘';
+    await composer(page).fill(draft);
+    const open = page.getByRole('button', { name: '대화 목록 열기' });
+    const history = page.getByRole('complementary', { name: '대화 목록' });
+    const backdrop = page.locator('[data-slot="history-backdrop"]');
+    await open.click();
+    await expect(backdrop).toBeVisible();
+    await expect(
+      history.getByRole('button', { name: '대화로 돌아가기' }),
+    ).toBeFocused();
+    await expect(history.getByRole('button', { name: draft })).toBeVisible();
+    await expect(page.locator('[inert] textarea')).toHaveCount(1);
+    await resize(app(), 1480, 900);
+    await expect(backdrop).toBeHidden();
+    await expect(
+      history.getByRole('button', { name: '대화 목록 닫기' }),
+    ).toBeFocused();
+    await resize(app(), 1000, 740);
+    await expect(backdrop).toBeVisible();
+    await expect(
+      history.getByRole('button', { name: '대화로 돌아가기' }),
+    ).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(history).toBeHidden();
+    await expect(open).toBeFocused();
+    await expect(composer(page)).toHaveValue(draft);
+    await open.click();
+    const bounds = await backdrop.boundingBox();
+    expect(bounds).not.toBeNull();
+    await backdrop.click({ position: { x: (bounds?.width ?? 0) - 12, y: 32 } });
+    await expect(backdrop).toBeHidden();
+    await expect(open).toBeFocused();
+    await expect(composer(page)).toHaveValue(draft);
+  });
+
   test('어두운 테마에서도 채팅이 읽힌다', async ({
     launch,
     openChat,

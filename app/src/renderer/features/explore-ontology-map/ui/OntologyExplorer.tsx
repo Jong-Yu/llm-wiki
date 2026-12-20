@@ -64,7 +64,12 @@ type OntologyExplorerProps = { active: boolean };
 type Selection =
   | { kind: 'concept'; concept: OntologyMapConcept }
   | { kind: 'anchor'; anchor: OntologyMapSourceAnchor }
-  | { kind: 'attribute'; owner: OntologyMapConcept; assertionKey: string }
+  | {
+      kind: 'assertion';
+      owner: OntologyMapConcept;
+      assertionKey: string;
+      attribute: boolean;
+    }
   | { kind: 'edge'; edge: OntologyMapEdge };
 type DetailState = {
   key: string;
@@ -182,7 +187,7 @@ export function OntologyExplorer({
       ? selection.concept
       : selection?.kind === 'anchor'
         ? selection.anchor
-        : selection?.kind === 'attribute'
+        : selection?.kind === 'assertion'
           ? selection.owner
           : selection?.edge;
   const selectionDocument = selectionReference?.document;
@@ -192,7 +197,7 @@ export function OntologyExplorer({
       ? conceptKey(selection.concept.document, selection.concept.entity_id)
       : selection?.kind === 'anchor'
         ? explorationEndpointKey(selection.anchor)
-        : selection?.kind === 'attribute'
+        : selection?.kind === 'assertion'
           ? selection.assertionKey
           : (selection?.edge.key ?? '');
   const selectionTitle =
@@ -200,7 +205,7 @@ export function OntologyExplorer({
       ? '원문 근거'
       : selection?.kind === 'concept'
         ? '개념 정보'
-        : selection?.kind === 'attribute'
+        : selection?.kind === 'assertion' && selection.attribute
           ? '속성 상세'
           : '관계 상세';
   const selectedSeed =
@@ -436,12 +441,12 @@ export function OntologyExplorer({
     model.remove(key);
     if (
       selection &&
-      (selection.kind === 'concept' || selection.kind === 'attribute'
+      (selection.kind === 'concept' || selection.kind === 'assertion'
         ? !remaining.some((item: ExplorationSeed): boolean =>
             item.concepts.some(
               (row: OntologyMapConcept): boolean =>
                 conceptKey(row.document, row.entity_id) ===
-                (selection.kind === 'attribute'
+                (selection.kind === 'assertion'
                   ? conceptKey(
                       selection.owner.document,
                       selection.owner.entity_id,
@@ -503,26 +508,20 @@ export function OntologyExplorer({
       : selection?.kind === 'anchor' && full
         ? resolveExplorationAnchor(selection.anchor, loadedEdges, full)
         : undefined;
-  const loadedAssertions =
-    full?.assertions.filter(
-      (assertion: MapAssertion): boolean =>
-        assertion.collection === 'attributes' ||
-        loadedEdges.some((edge: OntologyMapEdge): boolean =>
-          matchesProjection(edge, assertion),
-        ),
-    ) ?? [];
+  // 현재 선택의 판본이 일치한 상세에는 지도 첫 페이지 밖의 후보도 포함됩니다.
+  const loadedAssertions = full?.assertions ?? [];
   const fullAssertion =
     selection?.kind === 'edge'
       ? full?.assertions.find((assertion: MapAssertion): boolean =>
           matchesProjection(selection.edge, assertion),
         )
-      : selection?.kind === 'attribute'
+      : selection?.kind === 'assertion'
         ? full?.assertions.find(
             (assertion: MapAssertion): boolean =>
-              assertion.collection === 'attributes' &&
               assertion.key === selection.assertionKey &&
-              assertion.subject ===
+              [assertion.subject, assertion.object].includes(
                 conceptKey(selection.owner.document, selection.owner.entity_id),
+              ),
           )
         : undefined;
   const evidenceLink =
@@ -667,7 +666,7 @@ export function OntologyExplorer({
                 >
                   {model.busy.includes(selectionKey)
                     ? '불러오는 중'
-                    : `연결 ${Math.min(20, selectedSeed.total - selectedSeed.edges.length)}개 더 보기`}
+                    : `연결 ${Math.min(20, selectedSeed.total - (selectedSeed.expansion?.directRead ?? selectedSeed.edges.length))}개 더 보기`}
                 </Button>
               )
             )}
@@ -678,19 +677,7 @@ export function OntologyExplorer({
               />
             )}
           </>
-        ) : (
-          <>
-            <Button
-              variant="outline"
-              size="sm"
-              className="justify-self-start"
-              disabled={model.busy.includes(selectionKey)}
-              onClick={(): void => add(selection.concept)}
-            >
-              이 개념의 연결 불러오기
-            </Button>
-          </>
-        )}
+        ) : null}
       </div>
     ) : null;
   const documentLinks = selectionDocument ? (
@@ -716,7 +703,7 @@ export function OntologyExplorer({
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <HeaderActions>
-        {!bare && (
+        {!bare && (view === 'structure' || focus || !query) && (
           <ToggleGroup
             type="single"
             variant="segmented"
@@ -819,7 +806,7 @@ export function OntologyExplorer({
                 selection?.kind === 'edge' ? selection.edge.key : null
               }
               selectedConceptKey={
-                selection?.kind === 'attribute'
+                selection?.kind === 'assertion'
                   ? conceptKey(
                       selection.owner.document,
                       selection.owner.entity_id,
@@ -836,6 +823,12 @@ export function OntologyExplorer({
               memory={memory}
               exploration={{
                 seeds: seedKeys,
+                onExpand: model.expand,
+                loading: model.busy.length > 0,
+                incomplete: model.seeds.some(
+                  (seed: ExplorationSeed): boolean =>
+                    !!seed.expansion?.incomplete || seed.stale,
+                ),
                 onClear: clearFocus,
               }}
             />
@@ -869,7 +862,7 @@ export function OntologyExplorer({
                   <h2 className="m-0 min-w-0 flex-1 truncate text-lg font-semibold">
                     {selection.kind === 'concept'
                       ? selection.concept.name
-                      : selection.kind === 'attribute'
+                      : selection.kind === 'assertion'
                         ? selection.owner.name
                         : selectionTitle}
                   </h2>
@@ -889,7 +882,7 @@ export function OntologyExplorer({
                 )}
               </header>
               <div className="grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4 text-sm">
-                {selection.kind === 'attribute' && (
+                {selection.kind === 'assertion' && (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -929,26 +922,19 @@ export function OntologyExplorer({
                       model.reload();
                     }}
                     onSelectAssertion={(assertion: MapAssertion): void => {
-                      if (
-                        assertion.collection === 'attributes' &&
-                        selection.kind === 'concept'
-                      ) {
-                        setSelection({
-                          kind: 'attribute',
-                          owner: selection.concept,
-                          assertionKey: assertion.key,
-                        });
-                        setSearchOpen(false);
-                        return;
-                      }
                       const edge = loadedEdges.find(
                         (item: OntologyMapEdge): boolean =>
                           matchesProjection(item, assertion),
                       );
-                      if (edge) {
-                        setSelection({ kind: 'edge', edge });
-                        setSearchOpen(false);
-                      }
+                      if (edge) setSelection({ kind: 'edge', edge });
+                      else if (selection.kind === 'concept')
+                        setSelection({
+                          kind: 'assertion',
+                          owner: selection.concept,
+                          assertionKey: assertion.key,
+                          attribute: assertion.collection === 'attributes',
+                        });
+                      setSearchOpen(false);
                     }}
                     onMove={
                       selection.kind === 'anchor' ||
@@ -1004,12 +990,15 @@ export function OntologyExplorer({
                 {!shownDetail?.loading &&
                   !shownDetail?.error &&
                   (selection.kind === 'edge' ||
-                    selection.kind === 'attribute') &&
+                    selection.kind === 'assertion') &&
                   !fullAssertion && (
                     <p>
-                      이 {selection.kind === 'attribute' ? '속성' : '관계'}의
-                      현재 상세 대상을 확인하지 못했습니다. 문서에서 전체 근거를
-                      확인해 주세요.
+                      이{' '}
+                      {selection.kind === 'assertion' && selection.attribute
+                        ? '속성'
+                        : '관계'}
+                      의 현재 상세 대상을 확인하지 못했습니다. 문서에서 전체
+                      근거를 확인해 주세요.
                     </p>
                   )}
                 {!fullConcept && documentLinks}

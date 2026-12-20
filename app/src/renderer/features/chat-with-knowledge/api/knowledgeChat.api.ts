@@ -1,11 +1,23 @@
 import { documentDisplayName } from '@renderer/domains/documents';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
-import type { KnowledgeValue } from '@contracts/knowledge.contract';
+import type {
+  KnowledgeValue,
+  KnowledgeEntity,
+  KnowledgeClaim,
+} from '@contracts/knowledge.contract';
+import { knowledgeGateway } from '@renderer/platform/knowledge';
+import {
+  invalidatesReadScope,
+  ReadQueryError,
+} from '@renderer/shared/lib/readQueries';
+import { claimTitle } from '@renderer/domains/ontology';
+import { documentsGateway } from '@renderer/platform/documents';
 import { isDocumentPath } from '@contracts/documents.contract';
 import type {
   QuestionDetail,
   QuestionDetailResult,
+  QuestionEvidence,
   QuestionSession,
 } from '@contracts/questionRuns.contract';
 import { markdownExportRequestSchema } from '@contracts/fileExports.contract';
@@ -323,19 +335,94 @@ async function expandedTerms(
   }
 }
 
+type ScopeDocument = {
+  path: string;
+  revision: string;
+  title: string;
+  version?: number;
+  modified?: string;
+};
+export type ScopeCatalogue = { items: ScopeDocument[]; count?: number };
+export type MentionSearch = {
+  paths: string[];
+  partial: boolean;
+  revisions?: Map<string, string>;
+};
+
+/** 범위 메뉴나 문서 선택을 연 경우에만 목록의 첫 페이지를 읽습니다. 전체 수는 모든 문서가 확인될 때만 씁니다. */
+export async function readScopeCatalogue(
+  session: QuestionSession,
+): Promise<ScopeCatalogue> {
+  const result = await documentsGateway.list({
+    connectionId: session.connectionId,
+    limit: 50,
+    cursor: null,
+    // 원본이 있는 공간에서도 Wiki를 각자 한 행으로 받아 원본 파일은 문서 수에서 제외합니다.
+    groupSources: false,
+    includeStatus: true,
+  });
+  if (!result.ok) throw new ReadQueryError(result.error);
+  const page = result.data;
+  if (
+    page.connectionId !== session.connectionId ||
+    !matchesScope(session.expectedScope, page.access) ||
+    page.scope.tenant !== session.expectedScope.tenant
+  )
+    throw new ReadQueryError({
+      code: 'scope_changed',
+      message: '작업 공간이 변경되었습니다.',
+    });
+  if (page.requiresRefresh) return { items: [] };
+  const items: ScopeDocument[] = [];
+  for (const item of page.items) {
+    if (item.kind !== 'wiki' || !isDocumentPath(item.document)) continue;
+    const author = item.authorship;
+    const time =
+      author?.status === 'recorded' ? author.updated?.recorded_at : undefined;
+    const updated = typeof time === 'string' ? new Date(time) : undefined;
+    const title =
+      typeof item.metadata?.title === 'string'
+        ? item.metadata.title.trim()
+        : '';
+    items.push({
+      path: item.document,
+      revision: item.revision,
+      title: title || documentDisplayName(item.document),
+      version: item.versionCount,
+      modified:
+        updated && !Number.isNaN(updated.valueOf())
+          ? updated.toLocaleDateString('ko-KR', {
+              month: 'long',
+              day: 'numeric',
+            })
+          : undefined,
+    });
+  }
+  const complete =
+    page.complete &&
+    !page.nextCursor &&
+    !page.truncated &&
+    !page.skipped.length &&
+    items.length ===
+      page.items.filter(
+        (item: (typeof page.items)[number]): boolean => item.kind === 'wiki',
+      ).length;
+  return { items, count: complete ? items.length : undefined };
+}
+
 /** 입력창의 ‘@문서이름’ 후보입니다. 이름에 글자가 들어간 문서를 앞에 두고 최대 6개를 돌려줍니다. */
 export async function findMentionDocuments(
   session: QuestionSession,
   query: string,
-): Promise<string[]> {
+): Promise<MentionSearch> {
   const value = await requestChat({
     ...session,
     operation: 'search',
     input: { query, limit: 20 },
   });
   const parsed = searchSchema.safeParse(value);
-  if (!parsed.success) return [];
-  const needle = query.toLocaleLowerCase();
+  if (!parsed.success) return { paths: [], partial: true };
+  const needle = query.normalize('NFC').toLocaleLowerCase();
   const documents = [
     ...new Set(
       parsed.data.matches.map(
@@ -344,11 +431,25 @@ export async function findMentionDocuments(
     ),
   ];
   const named = (path: string): boolean =>
-    documentDisplayName(path).toLocaleLowerCase().includes(needle);
-  return [
-    ...documents.filter(named),
-    ...documents.filter((path: string): boolean => !named(path)),
-  ].slice(0, 6);
+    documentDisplayName(path)
+      .normalize('NFC')
+      .toLocaleLowerCase()
+      .includes(needle);
+  return {
+    partial: parsed.data.truncated || parsed.data.skipped.length > 0,
+    revisions: new Map(
+      parsed.data.matches.map(
+        (match: (typeof parsed.data.matches)[number]): [string, string] => [
+          match.document,
+          match.revision,
+        ],
+      ),
+    ),
+    paths: [
+      ...documents.filter(named),
+      ...documents.filter((path: string): boolean => !named(path)),
+    ].slice(0, 6),
+  };
 }
 
 /** 조사를 뗀 검색어별로 조회하고, 구체적인 검색어가 걸린 문서를 앞에 두어 상위 8개를 고릅니다. */
@@ -618,4 +719,184 @@ export async function downloadAnswerMarkdown(
       },
     };
   }
+}
+
+type CitationPlace = { title?: string; start_line?: number; end_line?: number };
+/** 근거를 펼칠 때에만 원문을 대조하고, 같은 판본에 한 번만 등장하는 인용의 줄 위치를 돌려줍니다. */
+export async function citationPlaces(
+  session: QuestionSession,
+  items: readonly KnowledgeValue[],
+  signal: AbortSignal,
+): Promise<Record<number, CitationPlace>> {
+  const places: Record<number, CitationPlace> = {};
+  const paths = new Set<string>();
+  for (const item of items) {
+    if (
+      item.kind === 'document' &&
+      typeof item.document === 'string' &&
+      isDocumentPath(item.document) &&
+      typeof item.quote === 'string' &&
+      item.quote &&
+      !item.start_line &&
+      item.source_revision
+    )
+      paths.add(item.document);
+  }
+  if (!paths.size) return places;
+  const connection = await loadChatAccess();
+  if (
+    !matchesScope(session.expectedScope, connection.session.expectedScope) ||
+    session.connectionId !== connection.session.connectionId
+  )
+    return places;
+  for (const path of paths) {
+    signal.throwIfAborted();
+    const current = await documentsGateway.content({
+      document: path,
+      connectionId: session.connectionId,
+    });
+    if (!current.ok) continue;
+    const doc = current.data;
+    if (
+      !matchesScope(session.expectedScope, doc.access) ||
+      doc.connectionId !== session.connectionId ||
+      doc.document !== path
+    )
+      return {};
+    const title =
+      (typeof doc.metadata?.title === 'string'
+        ? doc.metadata.title.trim()
+        : '') || doc.content.match(/^#\s+([^\r\n]+)$/mu)?.[1]?.trim();
+    items.forEach((item: KnowledgeValue, index: number): void => {
+      if (
+        item.kind !== 'document' ||
+        item.document !== path ||
+        item.start_line ||
+        item.source_revision !== doc.revision ||
+        typeof item.quote !== 'string' ||
+        !item.quote
+      )
+        return;
+      const at = doc.content.indexOf(item.quote);
+      if (at < 0 || at !== doc.content.lastIndexOf(item.quote)) return;
+      const start =
+        1 + (doc.content.slice(0, at).match(/\r\n?|\n/gu)?.length ?? 0);
+      const end = start + (item.quote.match(/\r\n?|\n/gu)?.length ?? 0);
+      places[index] = {
+        ...(title ? { title } : {}),
+        start_line: start,
+        end_line: end,
+      };
+    });
+  }
+  const after = await loadChatAccess();
+  return matchesScope(session.expectedScope, after.session.expectedScope) &&
+    session.connectionId === after.session.connectionId
+    ? places
+    : {};
+}
+
+export type QuestionReview = {
+  document: string;
+  id: string;
+  title: string;
+  decision: string;
+};
+type QuestionReviewSummary = {
+  rows: QuestionReview[];
+  incomplete: boolean;
+  unreviewed: number;
+  total: number;
+};
+
+/** 질문에서 고정한 원문·그래프·판단과 같은 판본의 공개 주장만 읽습니다. 미검토 수는 중단 사유와 구분합니다. */
+export async function questionReviews(
+  session: QuestionSession,
+  documents: QuestionEvidence[],
+  signal: AbortSignal,
+): Promise<QuestionReviewSummary> {
+  const outcome: QuestionReviewSummary = {
+    rows: [],
+    incomplete: false,
+    unreviewed: 0,
+    total: 0,
+  };
+  /** 업무 도중 연결이 바뀌면 먼저 읽은 다른 문서의 결과도 사용하지 않습니다. */
+  async function checkAccess(): Promise<void> {
+    signal.throwIfAborted();
+    const access = await loadChatAccess();
+    if (
+      session.connectionId !== access.session.connectionId ||
+      !matchesScope(session.expectedScope, access.session.expectedScope)
+    )
+      throw new ReadQueryError({
+        code: 'scope_changed',
+        message: '작업 공간이 변경되었습니다.',
+      });
+  }
+  await checkAccess();
+  for (const item of documents) {
+    signal.throwIfAborted();
+    if (!item.stateRevision || !item.graphRevision) {
+      outcome.incomplete = true;
+      continue;
+    }
+    const result = await knowledgeGateway.read({
+      connectionId: session.connectionId,
+      document: item.label,
+    });
+    if (!result.ok) {
+      if (invalidatesReadScope(result.error))
+        throw new ReadQueryError(result.error);
+      outcome.incomplete = true;
+      continue;
+    }
+    const value = result.data;
+    if (
+      value.connectionId !== session.connectionId ||
+      value.document !== item.label ||
+      !matchesScope(session.expectedScope, value.access)
+    )
+      throw new ReadQueryError({
+        code: 'scope_changed',
+        message: '작업 공간이 변경되었습니다.',
+      });
+    if (
+      value.sourceRevision !== item.sourceRevision ||
+      value.graphRevision !== item.graphRevision ||
+      value.stateRevision !== item.stateRevision
+    ) {
+      outcome.incomplete = true;
+      continue;
+    }
+    const labels = new Map(
+      value.machineGraph.entities.map(
+        (entity: KnowledgeEntity): [string, string] => [
+          entity.id,
+          entity.label,
+        ],
+      ),
+    );
+    const claims: KnowledgeClaim[] = value.currentClaims ?? value.claims;
+    for (const claim of claims) {
+      if (claim.decision === 'unreviewed') outcome.unreviewed++;
+      outcome.total++;
+      if (outcome.rows.length >= 50) continue;
+      const { subject, object } = claim.reviewed_value;
+      const { title } = claimTitle(claim, {
+        subject_label:
+          typeof subject === 'string' ? labels.get(subject) : undefined,
+        object_label:
+          typeof object === 'string' ? labels.get(object) : undefined,
+      });
+      outcome.rows.push({
+        id: claim.claim_id,
+        document: item.label,
+        title,
+        decision: claim.decision,
+      });
+    }
+  }
+  await checkAccess();
+  return outcome;
 }

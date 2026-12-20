@@ -47,6 +47,16 @@ export const proposalSchema = z
     submission: knowledgeValueSchema.nullable(),
     preview_claims: z.array(proposalClaimSchema),
     missing_claims: z.array(proposalClaimSchema),
+    sentence_ranges: z
+      .array(
+        z.tuple([
+          z.int().nonnegative(),
+          z.int().positive(),
+          z.int().positive(),
+        ]),
+      )
+      .optional(),
+    resolution_bindings: z.array(resolutionBindingSchema).optional(),
     decisions: z.array(knowledgeValueSchema),
     events: z.array(knowledgeValueSchema),
     applications: z.record(z.string(), knowledgeValueSchema),
@@ -148,8 +158,9 @@ export const submitFieldsSchema = z.object({
 export type SubmitFields = z.infer<typeof submitFieldsSchema>;
 export const decisionFieldsSchema = z
   .object({
-    action: z.enum(['exclude', 'keep', 'reextract']),
-    reason: z.string().trim().min(1).max(1000),
+    action: z.enum(['exclude', 'keep', 'reextract', 'sentence']),
+    reason: z.string().trim().max(1000),
+    sentenceStart: z.string().optional(),
     evidence: z.string().max(65536),
     replacement: z.string(),
     checkedWhole: z.boolean(),
@@ -162,11 +173,24 @@ export const decisionFieldsSchema = z
         action: string;
         reason: string;
         evidence: string;
+        sentenceStart?: string;
         replacement: string;
         checkedWhole: boolean;
       },
       context: z.RefinementCtx,
     ): void => {
+      if (value.action === 'sentence' && !value.sentenceStart)
+        context.addIssue({
+          code: 'custom',
+          path: ['sentenceStart'],
+          message: '현재 본문에서 한 문장을 선택해 주세요.',
+        });
+      if (value.action !== 'sentence' && !value.reason)
+        context.addIssue({
+          code: 'custom',
+          path: ['reason'],
+          message: '판단 이유를 입력해 주세요.',
+        });
       if (value.action === 'exclude' && !value.checkedWhole)
         context.addIssue({
           code: 'custom',

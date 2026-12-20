@@ -1,7 +1,12 @@
 import type { JSX } from 'react';
 import { Link } from 'react-router';
-import { EmptyState } from '@renderer/shared/ui/kit';
+import { RefreshCw } from 'lucide-react';
+import { EmptyState, Button as KitButton } from '@renderer/shared/ui/kit';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
+import {
+  proposalTitleKey,
+  useRouteTitle,
+} from '@renderer/shared/lib/routeTitle';
 import type { AnalysisProposalsBridge } from '@contracts/analysisProposals.contract';
 import type {
   KnowledgeJson,
@@ -62,6 +67,9 @@ function ProposalWorkspace({
     selectedId,
     setSelectedId,
     selected,
+    sentences,
+    sentenceBlocked,
+    connectSentence,
     relations,
     automaticPassed,
     setConfirmed,
@@ -83,6 +91,13 @@ function ProposalWorkspace({
     applyWithCheck,
     applyReady,
   } = useProposalWorkspace(session);
+  useRouteTitle(
+    proposalTitleKey(
+      record?.basis.target_document ?? '',
+      record?.proposal_id ?? '',
+    ),
+    record?.basis.previous.graph ? '관계 다시 추출 결과' : null,
+  );
   const batch = state.decisionBatch;
   const batchRecord = state.observed ?? record;
   const recordedIds = new Set(
@@ -96,16 +111,20 @@ function ProposalWorkspace({
     <>
       <HeaderActions>
         {record && (
-          <Button
-            variant="secondary"
+          <KitButton
+            size="icon-sm"
+            variant="ghost"
             onClick={onRefreshScope}
             disabled={state.busy}
+            title="새로고침"
+            aria-label="새로고침"
           >
-            새로고침
-          </Button>
+            <RefreshCw />
+          </KitButton>
         )}
         {record?.candidate_ref && !saved && (
-          <Button
+          <KitButton
+            size="sm"
             disabled={state.busy || !applyReady}
             title={
               applyReady
@@ -117,7 +136,7 @@ function ProposalWorkspace({
             }}
           >
             반영
-          </Button>
+          </KitButton>
         )}
       </HeaderActions>
     </>
@@ -202,6 +221,22 @@ function ProposalWorkspace({
       )}
     </>
   );
+  const executionPart = record && session.execution && (
+    <ProposalExecutionPanel
+      execution={session.execution}
+      record={record}
+      disabled={controls.executionDisabled}
+      onCompare={(): void => read(record.proposal_id)}
+    />
+  );
+  const executionState = session.execution?.snapshot();
+  const showExecutionFirst =
+    !record?.submission ||
+    !!executionState?.error ||
+    !!executionState?.detail?.local.errorCode ||
+    (!!executionState?.request &&
+      (!executionState.request.sentence ||
+        record.active_execution_id !== executionState.request.requestId));
   const diagnosticsPart = (
     <>
       <ProposalDiagnostics
@@ -321,72 +356,54 @@ function ProposalWorkspace({
           {notices}
           {record ? (
             <>
-              <section className={styles.intro} aria-label="이 화면에서 할 일">
-                <h2>AI가 다시 뽑은 관계를 저장된 관계와 비교했습니다</h2>
-                <p>
-                  추가 {relations.added.length} · 사라짐{' '}
-                  {relations.removed.length} · 그대로 {relations.same.length} —
-                  사라질 관계만 판단하면 머리줄의 ‘반영’으로 반영할 수 있습니다.
-                  검사는 반영할 때 자동으로 합니다.
-                </p>
-                <p
-                  className={styles.todo}
-                  data-state={
-                    saved
-                      ? 'done'
-                      : relations.undecidedIds.length > 0
-                        ? 'todo'
-                        : 'ready'
-                  }
-                >
-                  {saved
-                    ? '새 버전으로 반영되었습니다.'
-                    : relations.undecidedIds.length > 0
-                      ? `지금 할 일: 사라진 관계 ${relations.undecidedIds.length}건을 판단해 주세요.`
-                      : '지금 할 일: 머리줄의 ‘반영’을 눌러 주세요. 검사를 통과하면 바로 반영됩니다.'}
-                </p>
-              </section>
+              {saved && <p role="status">새 버전으로 반영되었습니다.</p>}
               {record.basis_status !== 'current' && (
                 <StatusNotice tone="warning" title="입력의 현재성 변경">
                   원문·검토·규약이 바뀌었거나 현재성을 확인할 수 없습니다. 기존
                   초안은 보존되며 적용을 중지합니다.
                 </StatusNotice>
               )}
-              {session.execution && (
-                <ProposalExecutionPanel
-                  execution={session.execution}
+              {showExecutionFirst && executionPart}
+              {record.candidate_ref && (
+                <ProposalRelationDiff
                   record={record}
-                  disabled={controls.executionDisabled}
-                  onCompare={(): void => read(record.proposal_id)}
+                  automaticPassed={automaticPassed}
+                  relations={relations}
+                  selectedId={selectedId}
+                  onSelect={setSelectedId}
+                  canConnect={!controls.decisionDisabled && canWrite}
+                  onConnect={connectSentence}
+                  renderDecision={(claim: ProposalClaim): JSX.Element => (
+                    <MissingClaimDecisionForm
+                      drafts={session.forms}
+                      key={`${draftKey}:${claim.claim_id}`}
+                      draftKey={`${draftKey}:${claim.claim_id}`}
+                      claim={claim}
+                      sentences={sentences}
+                      sentenceBlocked={sentenceBlocked}
+                      graph={record.submission}
+                      canRestore={canWrite}
+                      disabled={controls.decisionDisabled}
+                      restCount={
+                        relations.undecidedIds.filter(
+                          (id: string): boolean => id !== claim.claim_id,
+                        ).length
+                      }
+                      onDecide={decide}
+                    />
+                  )}
                 />
               )}
-              <ProposalRelationDiff
-                record={record}
-                automaticPassed={automaticPassed}
-                relations={relations}
-                selectedId={selectedId}
-                onSelect={setSelectedId}
-                renderDecision={(claim: ProposalClaim): JSX.Element => (
-                  <MissingClaimDecisionForm
-                    drafts={session.forms}
-                    key={`${draftKey}:${claim.claim_id}`}
-                    draftKey={`${draftKey}:${claim.claim_id}`}
-                    claim={claim}
-                    graph={record.submission}
-                    canRestore={canWrite}
-                    disabled={controls.decisionDisabled}
-                    restCount={
-                      relations.undecidedIds.filter(
-                        (id: string): boolean => id !== claim.claim_id,
-                      ).length
-                    }
-                    onDecide={decide}
-                  />
-                )}
-              />
+              {!showExecutionFirst && executionPart}
               {savedPart}
-              <details className={styles.diagSection} open>
-                <summary>진단 결과</summary>
+              <details className={styles.diagSection} open={!automaticPassed}>
+                <summary>
+                  진단 결과
+                  {Array.isArray(record.current_sentence_reports) &&
+                  record.current_sentence_reports.length > 0
+                    ? ' · 한 문장 재추출 포함'
+                    : ''}
+                </summary>
                 <div className={styles.diagBody}>{diagnosticsPart}</div>
               </details>
               <details className={styles.diagSection}>

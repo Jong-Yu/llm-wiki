@@ -40,7 +40,7 @@ export const sourceAnalysisStarter: SourceAnalysisStarter = {
     if (value.phase === 'running')
       return {
         kind: 'running',
-        label: ontology ? '온톨로지 구성 중' : 'Wiki 생성 중',
+        label: ontology ? '관계 추출 중' : 'Wiki 생성 중',
       };
     if (
       value.phase === 'planning' ||
@@ -50,7 +50,7 @@ export const sourceAnalysisStarter: SourceAnalysisStarter = {
       return { kind: 'pending', label: 'Wiki 생성 대기' };
     return {
       kind: 'attention',
-      label: ontology ? '온톨로지 중단' : 'Wiki 생성 중단',
+      label: ontology ? '관계 추출 중단' : 'Wiki 생성 중단',
     };
   },
   start: startSourceAnalysis,

@@ -1,61 +1,172 @@
-import { useEffect, useState } from 'react';
-import { connectionGateway } from '@renderer/platform/connection';
-import { documentsGateway } from '@renderer/platform/documents';
-import type { ArtifactEvidence } from './documentArtifact';
+import { useState, useEffect } from 'react';
+import { compareLines } from '@renderer/shared/lib/lineComparison';
+import { readEvidenceVersions } from '../api/documentArtifact.api';
+import type { ArtifactEvidence, ArtifactSession } from './documentArtifact';
 
-/** 작성 당시 근거 문서 중 지금 본문이 달라진 문서입니다. 확인하지 못한 문서는 바뀐 것으로 치지 않습니다. */
-export type EvidenceChanges = {
-  changed: readonly string[];
-  checked: boolean;
+export const measuredValue =
+  /(?<![\da-zA-Z_+.-])[+-]?\d+(?:[.,]\d+)*(?:[ \t]?(?:℃|℉|°[CF]|%|㎜|mm|cm|km|ms|초|분|시간|일|회|개|원|[kM]?Hz|[kM]?W|m?[AV]|GB|MB|KB))(?![\da-zA-Z_])/gu;
+type Difference = { before: string; after: string };
+export type EvidenceChange = {
+  document: string;
+  versions?: string;
+  historyId?: string;
+  values: Difference[];
+};
+type EvidenceCheck = {
+  answer: string;
+  evidence: readonly ArtifactEvidence[];
+  session: ArtifactSession;
+  changed: EvidenceChange[];
+  incomplete: boolean;
 };
 
-/**
- * 근거 문서의 현재 판본을 작성 당시 판본과 비교합니다(시안 AR-02).
- * 읽기만 하며, 판본을 보관하지 않은 근거는 비교하지 않습니다.
- */
-export function useEvidenceChanges(
-  evidence: readonly ArtifactEvidence[],
-): EvidenceChanges {
-  const key = evidence
-    .map(
-      (item: ArtifactEvidence): string =>
-        `${item.document}@${item.revision ?? ''}`,
+/** 문서 속성에 기록된 수치는 결과물의 본문 변경으로 해석하지 않습니다. */
+function body(content: string): string {
+  return content.replace(
+    /^\uFEFF?---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/u,
+    '',
+  );
+}
+
+/** 값이 반복되면 어느 위치의 근거인지 특정할 수 없으므로 강조하지 않습니다. */
+function occurrences(content: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const [token] of content.matchAll(measuredValue))
+    counts.set(token, (counts.get(token) ?? 0) + 1);
+  return counts;
+}
+
+/** 같은 문장과 단위에서 수치 한 곳만 달라진 경우, 답변에 남아 있는 원래 값만 강조합니다. */
+export function changedValues(
+  before: string,
+  after: string,
+  answer: string,
+): Difference[] {
+  const original = body(before);
+  const current = body(after);
+  const diff = compareLines(original, current);
+  if (diff.coarse) return [];
+  const previous = occurrences(original);
+  const remaining = occurrences(current);
+  const cited = occurrences(body(answer));
+  const matches: Difference[] = [];
+  for (const row of diff.rows) {
+    if (!row.before || !row.after || row.kind !== 'change') continue;
+    const left = row.before.text,
+      right = row.after.text;
+    const a = left.match(measuredValue) ?? [],
+      b = right.match(measuredValue) ?? [];
+    if (
+      !a.length ||
+      a.length !== b.length ||
+      left.replace(measuredValue, '#') !== right.replace(measuredValue, '#')
     )
-    .join('\n');
-  const [result, setResult] = useState<{ key: string; changed: string[] }>({
-    key: '',
-    changed: [],
-  });
-  useEffect((): (() => void) => {
+      continue;
+    const index = a.findIndex(
+      (token: string, i: number): boolean => token !== b[i],
+    );
+    if (
+      index < 0 ||
+      a.some(
+        (token: string, i: number): boolean => i !== index && token !== b[i],
+      )
+    )
+      continue;
+    const from = a[index],
+      to = b[index];
+    const number = /^[+-]?\d+(?:[.,]\d+)*[ \t]?/u;
+    if (
+      from.replace(number, '') !== to.replace(number, '') ||
+      previous.get(from) !== 1 ||
+      remaining.has(from) ||
+      cited.get(from) !== 1
+    )
+      continue;
+    matches.push({ before: from, after: to });
+  }
+  return matches;
+}
+
+/** 여러 근거가 서로 다른 현재 값을 가리키면 바뀐 문서만 표시합니다. */
+function unambiguous(changes: EvidenceChange[]): EvidenceChange[] {
+  const replacements = new Map<string, string | null>();
+  for (const change of changes)
+    for (const pair of change.values)
+      replacements.set(
+        pair.before,
+        replacements.has(pair.before) &&
+          replacements.get(pair.before) !== pair.after
+          ? null
+          : pair.after,
+      );
+  return changes.map((change: EvidenceChange): EvidenceChange => ({
+    ...change,
+    values: change.values.filter(
+      (pair: Difference): boolean => !!replacements.get(pair.before),
+    ),
+  }));
+}
+
+/** 판본 전체를 화면 상태에 남기지 않습니다. 범위가 바뀌거나 읽지 못한 경우 비교의 한계를 알립니다. */
+export function useEvidenceChanges(
+  session: ArtifactSession | null,
+  evidence: readonly ArtifactEvidence[],
+  answer: string,
+): { changed: EvidenceChange[]; incomplete: boolean } {
+  const [checked, setChecked] = useState<EvidenceCheck | null>(null);
+  useEffect((): (() => void) | undefined => {
+    if (!session || !evidence.length) return;
     let live = true;
-    const items = key
-      .split('\n')
-      .filter(Boolean)
-      .map((line: string): { document: string; revision: string } => {
-        const at = line.lastIndexOf('@');
-        return { document: line.slice(0, at), revision: line.slice(at + 1) };
-      })
-      .filter((item: { revision: string }): boolean => item.revision !== '');
-    void (async (): Promise<void> => {
-      const changed: string[] = [];
-      const connection = await connectionGateway.getState();
-      if (connection.ok && connection.data.status === 'connected')
-        for (const item of items.slice(0, 8)) {
-          const current = await documentsGateway.content({
-            connectionId: connection.data.connectionId,
-            document: item.document,
-          });
-          if (current.ok && current.data.revision !== item.revision)
-            changed.push(item.document);
+    /** 응답이 늦게 도착하면 다른 결과물의 강조에 섞지 않습니다. */
+    async function inspect(active: ArtifactSession): Promise<void> {
+      const changed: EvidenceChange[] = [];
+      let incomplete = false;
+      for (const item of evidence) {
+        if (!live) return;
+        if (!item.revision) {
+          incomplete = true;
+          continue;
         }
-      if (live) setResult({ key, changed });
-    })();
+        try {
+          const versions = await readEvidenceVersions(
+            active,
+            item.document,
+            item.revision,
+          );
+          if (!live) return;
+          if (versions === undefined) {
+            incomplete = true;
+            continue;
+          }
+          if (!versions) continue;
+          const { before, after, ...details } = versions;
+          const values =
+            before !== undefined && after !== undefined
+              ? changedValues(before, after, answer)
+              : [];
+          changed.push({ ...details, values });
+        } catch {
+          incomplete = true;
+        }
+      }
+      if (live)
+        setChecked({
+          session: active,
+          evidence,
+          answer,
+          changed: unambiguous(changed),
+          incomplete,
+        });
+    }
+    void inspect(session);
     return (): void => {
       live = false;
     };
-  }, [key]);
-  return {
-    changed: result.key === key ? result.changed : [],
-    checked: result.key === key,
-  };
+  }, [session, evidence, answer]);
+  return checked &&
+    checked.session === session &&
+    checked.evidence === evidence &&
+    checked.answer === answer
+    ? checked
+    : { changed: [], incomplete: false };
 }

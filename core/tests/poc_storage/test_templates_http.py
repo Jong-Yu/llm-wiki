@@ -78,6 +78,25 @@ class TemplateHTTP(unittest.TestCase):
         self.assertEqual(self.client.get(self.prefix, headers=self.headers).json()["data"]["items"], [])
         self.assertEqual(self.client.get(previous_path + "/file", headers=self.headers).content, file.content)
 
+    def test_search_only_active_metadata_without_copying_private_instructions(self):
+        first = self.create(instructions="근거 기준은 Device-A 항목을 참고").json()["data"]["template"]
+        self.create(filename="다른양식.txt", instructions="설명")
+        def found(term):
+            result = self.client.get(self.prefix, headers=self.headers, params={"search": term})
+            self.assertEqual(result.status_code, 200, result.text)
+            values = result.json()["data"]["items"]
+            self.assertTrue(all("instructions" not in row for row in values))
+            return [row["id"] for row in values]
+        self.assertEqual(found(" device-a "), [first["id"]])
+        self.assertEqual(len(found("회사")), 2)
+        self.assertEqual(len(found("다른양식")), 1)
+        self.assertEqual(len(found("")), 2)
+        self.assertEqual(self.update(first).status_code, 200)
+        self.assertEqual(found("근거 기준"), [])
+        self.assertEqual(found("새 지침"), [first["id"]])
+        self.assertEqual(self.client.get(self.prefix, headers=self.headers, params={"search": "가" * 201}).status_code, 422)
+        self.assertNotEqual(self.client.get(self.prefix, params={"search": "회사"}).status_code, 200)
+
     def test_unknown_format_can_be_registered_but_does_not_fake_generation(self):
         result = self.create(filename="양식.hwpx", content=b"opaque preserved file")
         self.assertEqual(result.status_code, 201, result.text)

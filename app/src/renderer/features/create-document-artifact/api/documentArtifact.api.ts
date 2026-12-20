@@ -1,3 +1,6 @@
+import { documentsGateway } from '@renderer/platform/documents';
+import { historySchema, historicalSchema } from '@renderer/domains/documents';
+import { isDocumentPath } from '@contracts/documents.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { workspaceGateway } from '@renderer/platform/workspace';
 import { resultDraftsGateway } from '@renderer/platform/resultDrafts';
@@ -292,4 +295,105 @@ export async function downloadArtifactMarkdown(
       '파일 내려받기를 시작하지 못했습니다. 편집 내용은 그대로 유지됩니다.',
     );
   }
+}
+
+export type EvidenceVersions = {
+  document: string;
+  versions?: string;
+  historyId?: string;
+  before?: string;
+  after?: string;
+};
+/** 저장 당시와 같은 범위의 문서만 읽습니다. 같은 내용으로 되돌린 기록이 여러 개면 순번을 추측하지 않습니다. */
+export async function readEvidenceVersions(
+  session: ArtifactSession,
+  document: string,
+  revision: string,
+): Promise<EvidenceVersions | null | undefined> {
+  if (!isDocumentPath(document) || !(await currentScope(session)))
+    return undefined;
+  const request = {
+    connectionId: session.connectionId,
+    expectedScope: scopeOf(session),
+  };
+  /** 모든 판본 응답의 사용자·관점·권한 기준을 저장된 결과와 대조합니다. */
+  function allowed(result: {
+    connectionId: string;
+    access: ReturnType<typeof scopeOf>;
+  }): boolean {
+    return sameArtifactScope(session, {
+      ...result.access,
+      connectionId: result.connectionId,
+      permissions: [],
+    });
+  }
+  const current = await documentsGateway.content({
+    connectionId: session.connectionId,
+    document,
+  });
+  if (
+    !current.ok ||
+    !allowed(current.data) ||
+    current.data.document !== document ||
+    !(await currentScope(session))
+  )
+    return undefined;
+  if (current.data.revision === revision) return null;
+  const change: EvidenceVersions = { document };
+  const page = await workspaceGateway.execute({
+    ...request,
+    operation: 'documentVersions',
+    input: { document, cursor: null, limit: 50 },
+  });
+  if (!(await currentScope(session))) return undefined;
+  if (!page.ok) return change;
+  if (page.data.operation !== 'documentVersions' || !allowed(page.data))
+    return undefined;
+  const result = historySchema.safeParse(page.data.data);
+  if (
+    !result.success ||
+    result.data.document !== document ||
+    result.data.requires_refresh ||
+    result.data.current.revision !== current.data.revision
+  )
+    return change;
+  const history = result.data;
+  const matches = history.items.filter(
+    (item: (typeof history.items)[number]): boolean =>
+      item.revision === revision,
+  );
+  if (!matches.length) return change;
+  const version = matches[0];
+  if (
+    history.complete &&
+    !history.truncated &&
+    !history.next_cursor &&
+    !history.skipped.length &&
+    matches.length === 1
+  ) {
+    change.versions = `버전 ${history.items.length - history.items.indexOf(version)} → ${history.items.length + 1}`;
+    change.historyId = version.history_id;
+  }
+  const earlier = await workspaceGateway.execute({
+    ...request,
+    operation: 'documentVersion',
+    input: { document, history_id: version.history_id },
+  });
+  if (!(await currentScope(session))) return undefined;
+  if (!earlier.ok) return change;
+  if (earlier.data.operation !== 'documentVersion' || !allowed(earlier.data))
+    return undefined;
+  const parsed = historicalSchema.safeParse(earlier.data.data);
+  if (
+    !parsed.success ||
+    parsed.data.document !== document ||
+    parsed.data.history_id !== version.history_id ||
+    parsed.data.revision !== revision
+  )
+    return change;
+  return {
+    ...change,
+    before: parsed.data.content,
+    after: current.data.content,
+  };
 }

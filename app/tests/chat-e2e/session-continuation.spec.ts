@@ -133,7 +133,8 @@ test('후속 선택 근거 질문은 새 AI 문맥으로 한 번 실행하고 �
   for (const call of calls) {
     expect(call.resumed).toBe(false);
     expect(call.arguments).not.toContain('resume');
-    expect(call.arguments).toContain('--ephemeral');
+    // App Server의 thread/start 인자와 명령행 모드의 --ephemeral을 각각 실제 입력에서 검사합니다.
+    expect(call.ephemeral).toBe(true);
   }
   await expect(access(pointer)).rejects.toMatchObject({ code: 'ENOENT' });
 });

@@ -44,6 +44,21 @@ await test('인용 번호 위치가 본문과 맞을 때만 누를 수 있게 �
   assert.deepEqual(validUses(content, undefined, 1), []);
 });
 
+await test('파일 지시문을 뺀 본문에서 저장된 위치만큼만 인용을 옮긴다', () => {
+  const header = '[[파일: md]]\n';
+  const stored = uses.map((use) => ({ ...use, at: use.at + header.length }));
+  assert.deepEqual(validUses(header + content, stored, 1, content), uses);
+  assert.deepEqual(validUses(header + content, uses, 1, content), []);
+  assert.deepEqual(
+    validUses(header + content, stored, 1, '다른 문장 [1].'),
+    [],
+  );
+  assert.deepEqual(
+    validUses(header + content, stored, 1, '삭제합니다 [1].'),
+    [],
+  );
+});
+
 await test('같은 [1]도 자리마다 다른 링크가 된다', () => {
   const linked = linkCitationUses(content, uses);
   assert.equal(

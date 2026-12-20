@@ -10,6 +10,7 @@ import { sameScope, selectedScope } from './documentLibrary.queries';
 export type MissingDocumentHints = {
   scope: LibraryScope;
   similar: string[];
+  titles: Map<string, string>;
   incomplete: boolean;
 };
 
@@ -80,6 +81,7 @@ export async function findMissingDocumentHints(
   const scope = selectedScope(await connectionGateway.getState());
   if (!scope) return null;
   const documents: string[] = [];
+  const titles = new Map<string, string>();
   let cursor: string | null = null;
   let incomplete = false;
   for (let page = 0; page < maxPages; page += 1) {
@@ -99,13 +101,18 @@ export async function findMissingDocumentHints(
         message: '작업 공간이 변경되었습니다. 다시 확인해 주세요.',
       });
     for (const item of data.items as DocumentListItem[])
-      if (item.kind === 'wiki') documents.push(item.document);
+      if (item.kind === 'wiki') {
+        documents.push(item.document);
+        if (typeof item.metadata?.title === 'string')
+          titles.set(item.document, item.metadata.title);
+      }
     incomplete ||= data.truncated || data.skipped.length > 0;
     cursor = data.nextCursor;
     if (!cursor) break;
   }
   return {
     scope,
+    titles,
     similar: similarNames(path, documents),
     incomplete: incomplete || cursor !== null,
   };

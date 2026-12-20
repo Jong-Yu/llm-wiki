@@ -1,3 +1,7 @@
+import { useQuery } from '@tanstack/react-query';
+import type { QueryFunctionContext } from '@tanstack/react-query';
+import { citationPlaces } from '../api/knowledgeChat.api';
+import { useReadQueries } from '@renderer/shared/lib/readQueries';
 import { useMemo, useState } from 'react';
 import { Check, ShieldQuestion, X } from 'lucide-react';
 import { Button } from '@renderer/shared/ui/kit';
@@ -15,7 +19,9 @@ import {
   countTables,
 } from '../model/fileSummary';
 import {
-  citationChip,
+  citationLines,
+  citationTitle,
+  citationKind,
   citationLineSummary,
   citationText,
   webBasisSummary,
@@ -36,7 +42,6 @@ import {
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
-  Button as KitButton,
 } from '@renderer/shared/ui/kit';
 import { AssistantMessage } from './AssistantMessage';
 import { ChatAnswer } from './ChatAnswer';
@@ -124,6 +129,9 @@ function WebPermission({ disabled, onAllow }: WebPermissionProps): JSX.Element {
 }
 type ChatReplyProps = {
   turn: ChatTurn;
+  elapsedMs?: number;
+  versions?: string[];
+  onVersion: (id: string) => void;
   citations: KnowledgeValue[];
   noWiki: boolean;
   partialSearch: boolean;
@@ -145,6 +153,9 @@ type ChatReplyProps = {
 /** 저장된 답변 하나에 본문, 실제 근거, 요청한 파일, 가능한 동작만 붙입니다. */
 export function ChatReply({
   turn,
+  elapsedMs,
+  versions,
+  onVersion,
   citations,
   noWiki,
   partialSearch,
@@ -161,6 +172,25 @@ export function ChatReply({
   templateSession,
   onAllowWeb,
 }: ChatReplyProps): JSX.Element {
+  const [expandedSources, setExpandedSources] = useState(false);
+  const { cache, snapshot } = useReadQueries();
+  const positions = useQuery({
+    queryKey: cache.key('chat-citation-lines', templateSession, turn.id),
+    enabled: expandedSources && !!templateSession && !snapshot.failure,
+    retry: false,
+    queryFn: ({
+      signal,
+    }: QueryFunctionContext): ReturnType<typeof citationPlaces> =>
+      templateSession
+        ? citationPlaces(templateSession, citations, signal)
+        : Promise.resolve({}),
+  });
+  const linked = citations.map(
+    (item: KnowledgeValue, index: number): KnowledgeValue => ({
+      ...item,
+      ...positions.data?.[index],
+    }),
+  );
   const ordinary = splitOutputDirective(turn.content);
   const plan = templateSnapshot ? splitTemplateResult(turn.content) : null;
   const format = templateSnapshot ? null : ordinary.format;
@@ -169,11 +199,14 @@ export function ChatReply({
     (): ExportFormat => suggested ?? (countTables(body) > 0 ? 'xlsx' : 'docx'),
     [body, suggested],
   );
-  const summary = format ? leadSentence(body) : '';
-  // 저장 위치는 저장된 본문 기준이므로 본문을 그대로 보여 줄 때만 인용 번호를 누를 수 있게 합니다.
+  // 짧은 파일 답변은 문단·목록까지 읽을 수 있게 두고 긴 본문만 카드에서 펼칩니다.
+  const summary =
+    format && (body.length > 650 || body.split('\n', 14).length > 12)
+      ? leadSentence(body)
+      : '';
   const uses =
-    !summary && body === turn.content
-      ? validUses(turn.content, turn.citation_uses, citations.length)
+    !summary && (body === turn.content || format)
+      ? validUses(turn.content, turn.citation_uses, citations.length, body)
       : [];
   const webSummary = webBasisSummary(turn.basis);
   const webIncluded = webSummary !== null;
@@ -200,14 +233,16 @@ export function ChatReply({
   const groups = new Map<string, { web: boolean; items: number[] }>();
   citations.forEach((item: KnowledgeValue, index: number): void => {
     const web = citationText(item, 'kind') === 'web';
-    const name = citationChip(item).split(' · ')[web ? 1 : 0] || '근거 자료';
-    const key = (web ? 'web:' : '') + name;
+    const path = citationText(item, web ? 'url' : 'document');
+    const key = path
+      ? (web ? 'web:' : 'document:') + path
+      : 'item:' + String(index);
     const group = groups.get(key) ?? { web, items: [] };
     group.items.push(index);
     groups.set(key, group);
   });
   const evidence = citations.length ? (
-    <Collapsible className="grid gap-2">
+    <Collapsible className="grid gap-2" onOpenChange={setExpandedSources}>
       <CollapsibleTrigger
         data-chat-sources
         className="group flex w-fit items-center gap-2 rounded-sm text-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -230,11 +265,19 @@ export function ChatReply({
           ]): JSX.Element => {
             const Glyph = group.web ? Globe : FileText;
             const first = group.items[0] ?? 0;
-            const lines = citationLineSummary(
-              group.items.map(
-                (index: number): KnowledgeValue => citations[index],
-              ),
-            );
+            const name = citationTitle(linked[first]);
+            const lines =
+              group.items.length === 1
+                ? citationLines(linked[first], '행')
+                : citationLineSummary(
+                    group.items.map(
+                      (index: number): KnowledgeValue => linked[index],
+                    ),
+                  );
+            const description =
+              lines ||
+              citationText(citations[first], 'quote') ||
+              citationKind(citations[first]);
             // 시안 CH-13: 문서마다 카드 하나(이름 · ‘3·4·8행 외’ · 근거 수). 누르면 첫 근거부터 오른쪽에 엽니다.
             return (
               <button
@@ -242,11 +285,11 @@ export function ChatReply({
                 type="button"
                 data-slot="citation-card"
                 data-chat-evidence-trigger={turn.id + ':' + first}
-                aria-label={`근거 ${first + 1} 확인 · ${citationChip(citations[first])} · 근거 ${group.items.length}개`}
                 title="인용문과 출처 보기"
                 className="flex min-w-0 items-center gap-3 rounded-lg border bg-muted/40 p-3 text-left text-sm hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={(): void => onEvidence(first)}
               >
+                <span className="sr-only">{`근거 ${first + 1} 확인 · ${group.web ? '웹 · ' : ''}`}</span>
                 <span
                   className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-muted-foreground"
                   aria-hidden="true"
@@ -254,15 +297,11 @@ export function ChatReply({
                   <Glyph className="size-4" />
                 </span>
                 <span className="grid min-w-0 flex-1">
-                  <span className="truncate font-medium">
-                    {key.replace(/^web:/, '')}
+                  <span className="truncate font-medium">{name}</span>{' '}
+                  <span className="truncate text-xs text-muted-foreground">
+                    {description}
                   </span>
-                  {lines && (
-                    <span className="truncate text-xs text-muted-foreground">
-                      {lines}
-                    </span>
-                  )}
-                </span>
+                </span>{' '}
                 <Badge variant="outline">근거 {group.items.length}</Badge>
               </button>
             );
@@ -283,6 +322,20 @@ export function ChatReply({
   const file = !!format && !!body.trim() && turn.status !== 'failed';
   return (
     <AssistantMessage saved>
+      {elapsedMs !== undefined && (
+        <details className="text-xs text-muted-foreground">
+          <summary className="w-fit cursor-pointer rounded-sm hover:text-foreground">
+            {citations.length > 0 && `근거 ${citations.length}개 · `}답변까지{' '}
+            {elapsedMs < 1000
+              ? '1초 미만'
+              : Math.round(elapsedMs / 1000).toLocaleString() + '초'}
+          </summary>
+          <p className="mt-1 mb-0">
+            질문이 저장된 후 이 답변이 저장되기까지 걸린 시간입니다.
+            {versions ? ' 이전 답변과 재시도 사이의 시간도 포함합니다.' : ''}
+          </p>
+        </details>
+      )}
       {webSummary && (
         <p className={styles.scopeNote}>
           <Icon name="globe" />
@@ -307,9 +360,7 @@ export function ChatReply({
         selectedUse={selectedUse}
         citationLabel={(citation: number): string =>
           citations[citation - 1]
-            ? (citationChip(citations[citation - 1]).split(' · ')[
-                citationText(citations[citation - 1], 'kind') === 'web' ? 1 : 0
-              ] ?? `근거 ${citation}`)
+            ? citationTitle(citations[citation - 1])
             : `근거 ${citation}`
         }
         citationPreview={(
@@ -319,15 +370,13 @@ export function ChatReply({
           place: string;
         } => {
           const item = citations[citation - 1];
-          const chip = item ? citationChip(item) : '';
+
           return {
             quote: item ? citationText(item, 'quote') : '',
             // 웹 자료는 줄 위치가 없으므로 ‘근거에서 열기’로 둡니다.
             place:
-              item &&
-              citationText(item, 'kind') !== 'web' &&
-              chip.includes(' · ')
-                ? chip.split(' · ').slice(1).join(' · ')
+              item && citationText(item, 'kind') !== 'web'
+                ? citationLines(item)
                 : '',
           };
         }}
@@ -384,9 +433,12 @@ export function ChatReply({
             conversation={title}
           />
         )}
-      {(showEvidence || file) && !templateSnapshot && (
+      {(showEvidence || file || !!versions || !!templateSnapshot) && (
         <AnswerActions
-          body={body}
+          body={body || plan?.preview || ''}
+          versions={versions}
+          currentId={turn.id}
+          onVersion={onVersion}
           canAsk={!disabled}
           onAsk={onAsk}
           onCopyError={onCopyError}
@@ -404,16 +456,6 @@ export function ChatReply({
             {templateSnapshot.template.instructions ||
               '등록한 지침이 없습니다.'}
           </p>
-          <KitButton
-            variant="outline"
-            size="sm"
-            type="button"
-
-            disabled={disabled}
-            onClick={onAsk}
-          >
-            다시 묻기
-          </KitButton>
         </details>
       )}
     </AssistantMessage>

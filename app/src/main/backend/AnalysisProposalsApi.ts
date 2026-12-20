@@ -204,7 +204,9 @@ export class AnalysisProposalsApi {
       !profile ||
       (route.permission && !workspace.permissions.includes(route.permission)) ||
       (request.operation === 'execution-create' &&
-        !workspace.permissions.includes('source_write')) ||
+        (!workspace.permissions.includes('source_write') ||
+          (!!request.input.sentence_target &&
+            !workspace.permissions.includes('ontology_review')))) ||
       (request.operation === 'decide' &&
         request.input.action === 'keep' &&
         !workspace.permissions.includes('ontology_write'))

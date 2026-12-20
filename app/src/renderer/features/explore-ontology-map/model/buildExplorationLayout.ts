@@ -116,6 +116,8 @@ export function buildExplorationLayout(
       concepts.has(edge.object),
   );
   const visible = visibleColumns(roots, edges, depth, relations);
+  const directNodes =
+    depth === 2 ? visibleColumns(roots, edges, 1, relations) : visible;
   const wide = visibleColumns(roots, edges, depth, new Set());
   const counts = new Map<string, number>();
   for (const edge of edges)
@@ -166,6 +168,7 @@ export function buildExplorationLayout(
           concept,
           column,
           topic: roots.includes(key),
+          far: !directNodes.has(key),
           x: 50 + (column - low) * columnSpan,
           y: 90 + rowOffset + (row + (rows - keys.length) / 2) * rowSpan,
           width: cardWidth,

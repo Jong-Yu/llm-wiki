@@ -12,7 +12,6 @@ import type {
 } from '@contracts/templates.contract';
 import { templatesGateway } from '@renderer/platform/templates';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
-import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import { Button } from '@renderer/shared/ui/Button';
 import { TextField } from '@renderer/shared/ui/TextField';
 import { TextareaField } from '@renderer/shared/ui/TextareaField';
@@ -23,6 +22,7 @@ import {
   templateFormSchema,
   templateFormValues,
 } from '../model/templateForm';
+import { templateBlanks } from '../model/templateBlanks';
 import type { TemplateFormValues } from '../model/templateForm';
 import styles from './TemplateWorkspace.module.scss';
 
@@ -37,7 +37,7 @@ function allowFileDrag(event: DragEvent<HTMLElement>): void {
 
 type TemplateEditorProps = {
   session: TemplateSession;
-  initial?: TemplateMetadata;
+  initial?: TemplateDetail;
   onSaved: (detail: TemplateDetail) => void;
   onCancel: () => void;
 };
@@ -48,7 +48,7 @@ export function TemplateEditor({
   initial,
   onSaved,
 }: TemplateEditorProps): JSX.Element {
-  const [basis, setBasis] = useState(initial);
+  const [basis, setBasis] = useState(initial?.template);
   const [file, setFile] = useState<TemplateFile | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -59,7 +59,7 @@ export function TemplateEditor({
   const attempt = useRef<{ signature: string; id: string } | null>(null);
   const form = useForm<TemplateFormValues>({
     resolver: zodResolver(templateFormSchema),
-    defaultValues: templateFormValues(initial),
+    defaultValues: templateFormValues(initial?.template),
   });
   const examples = useFieldArray({ control: form.control, name: 'examples' });
   const filename = useWatch({ control: form.control, name: 'filename' });
@@ -157,7 +157,6 @@ export function TemplateEditor({
       setLatest(null);
       attempt.current = null;
       form.reset(templateFormValues(result.data.template));
-      notifyReadChange();
       onSaved(result.data);
     } catch (reason: unknown) {
       if (alive.current)
@@ -201,6 +200,11 @@ export function TemplateEditor({
       error={form.formState.errors.name?.message}
     />
   );
+  // 새 파일을 고르거나 충돌로 기준 판본을 바꾸면 이전 양식의 빈칸 수를 쓰지 않습니다.
+  const blankCount =
+    !file && initial && initial.template.revision === basis?.revision
+      ? templateBlanks(initial.generation, initial.template.instructions).length
+      : 0;
   const fields = (
     <>
       {nameField}
@@ -212,10 +216,11 @@ export function TemplateEditor({
             <FileText aria-hidden="true" className="size-4 text-info" />
             <span className="min-w-0 flex-1 truncate">
               {filename} ·{' '}
-              {(
-                (file?.sizeBytes ?? basis?.sizeBytes ?? 0) / 1024
-              ).toLocaleString('ko-KR', { maximumFractionDigits: 1 })}{' '}
-              KB
+              {blankCount
+                ? `빈칸 ${blankCount}`
+                : `${(
+                    (file?.sizeBytes ?? basis?.sizeBytes ?? 0) / 1024
+                  ).toLocaleString('ko-KR', { maximumFractionDigits: 1 })} KB`}
             </span>
             <KitButton
               variant="ghost"

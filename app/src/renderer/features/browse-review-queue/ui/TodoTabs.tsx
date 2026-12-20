@@ -6,6 +6,7 @@ export type TodoTabsProps = {
   tab: 'todo' | 'news';
   /** 처리할 일 개수(모르면 숨김) */
   count?: number | null;
+  unread?: boolean;
 };
 
 const tabClass =
@@ -13,7 +14,7 @@ const tabClass =
 const activeClass = 'bg-background font-medium text-foreground shadow-sm';
 
 /** 할 일 머리 — 처리할 일 | 소식(시안 TodoTabs). 본문 맨 위에 둡니다. */
-export function TodoTabs({ tab, count }: TodoTabsProps): JSX.Element {
+export function TodoTabs({ tab, count, unread }: TodoTabsProps): JSX.Element {
   return (
     <nav
       aria-label="할 일 구간"
@@ -37,6 +38,13 @@ export function TodoTabs({ tab, count }: TodoTabsProps): JSX.Element {
         className={cn(tabClass, tab === 'news' && activeClass)}
       >
         소식
+        {unread && (
+          <span
+            className="size-2 rounded-full bg-primary"
+            role="img"
+            aria-label="읽지 않은 소식"
+          />
+        )}
       </Link>
     </nav>
   );

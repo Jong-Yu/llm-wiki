@@ -30,6 +30,7 @@ import type {
 } from './documentArtifact';
 
 type ArtifactState = {
+  evidenceSession: ArtifactSession | null;
   canWrite: boolean;
   status: 'loading' | 'ready' | 'error';
   artifact: SavedArtifact | null;
@@ -73,6 +74,7 @@ function cacheKey(session: ArtifactSession, artifactId: string): string {
 /** 읽지 않은 결과를 빈 본문과 구별합니다. */
 function initialState(): ArtifactState {
   return {
+    evidenceSession: null,
     canWrite: false,
     status: 'loading',
     artifact: null,
@@ -281,6 +283,7 @@ export function useDocumentArtifact(
         return;
       }
       update({
+        evidenceSession: active,
         status: warning && isArtifactAccessError(warning) ? 'error' : 'ready',
         artifact,
         generation,

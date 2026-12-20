@@ -15,9 +15,10 @@ from core.modules.analysis_plans.store import PlanStore, stable_id
 from core.modules.analysis_results import repository
 from core.modules.analysis_results.store import ResultStore
 from core.modules.sources import files as source_files
+from .sentences import (PROPOSAL_PREFIX, check_fragment, check_target, execution_purpose,
+                        merge_fragment, sentence_window)
 from .store import ProposalStore, MAX_CAPTURE_BYTES, MAX_EVENTS, claims, now
 
-PREFIX = "proposal_execution:"
 MAX_REPORT_TOTAL_BYTES = 8 * 1024 * 1024
 
 
@@ -54,6 +55,10 @@ class ProposalExecutionStore:
     def _active(self, path, state, intent):
         if state.get("active_execution_id") != intent["execution_id"]:
             raise limits.InputConflictError("proposal_execution_superseded")
+        if "sentence_target" in intent and not any(
+                link["execution_id"] == intent["execution_id"] for link in state.get("result_links", [])):
+            if not state["events"] or state["events"][-1].get("request_id") != intent["execution_id"]:
+                raise limits.InputConflictError("proposal_execution_superseded")
         if state["candidate"] != intent["candidate_ref"]:
             if state["candidate"] is None:
                 raise limits.InputConflictError("proposal_candidate_changed")
@@ -61,12 +66,15 @@ class ProposalExecutionStore:
             if candidate.get("execution_ref", {}).get("execution_id") != intent["execution_id"]:
                 raise limits.InputConflictError("proposal_candidate_changed")
 
-    def start(self, proposal_id, request_id, expected_state_revision, candidate_revision, reason, *, authorize):
+    def start(self, proposal_id, request_id, expected_state_revision, candidate_revision, reason, *, authorize,
+              sentence_target=None):
         """명시 실행 의도를 먼저 보존하고 정확한 같은 계획/job 요청으로 인계한다."""
         limits.identifier(request_id)
         if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
             raise ValueError("A re-extraction reason is required")
         payload = dict(expected_state_revision=expected_state_revision, candidate_revision=candidate_revision, reason=reason)
+        if sentence_target is not None:
+            payload["sentence_target"] = sentence_target
         digest = canonical_json_hash(payload)
         with source_files.coordination(self.store, create=True):
             path, _, basis, state = self._owned(proposal_id)
@@ -92,12 +100,22 @@ class ProposalExecutionStore:
                 if (path / "candidates" / request_id).exists() or (path / "result-links" / request_id).exists():
                     raise limits.InputConflictError("proposal_request_conflict")
                 target = self.proposals._target(basis)
+                purpose = execution_purpose(proposal_id, request_id)
+                if sentence_target is not None:
+                    if state["candidate"] is None or any(d["decision_id"] == request_id for d in state["decisions"]):
+                        raise limits.InputConflictError("proposal_candidate_changed")
+                    _, _, current = self.proposals._read_candidate(path, state["candidate"])
+                    previous_claims = basis["previous"]["claims"]
+                    window = check_target(target["source"]["content"], sentence_target, previous_claims,
+                                          {item["claim_id"] for item in claims(current)})
+                    old = next(item for item in previous_claims if item["claim_id"] == sentence_target["old_claim_id"])
+                    purpose = execution_purpose(proposal_id, request_id, sentence_target, window["sha256"])
                 plan_request = stable_id("proposal-plan", proposal_id, request_id)
                 body = {"request_id": plan_request, "source_ref": None, "conversion_ref": None,
                     "wiki_ref": {"document": basis["target_document"], **{key: target["review"][key]
                         for key in ("source_revision", "graph_revision", "state_revision")}},
                     "locations": [], "outputs": [{"document": basis["target_document"],
-                        "title": basis["target_document"][:200], "purpose": PREFIX + proposal_id + ":" + request_id,
+                        "title": basis["target_document"][:200], "purpose": purpose,
                         "locations": [], "outputs": ["ontology"]}],
                     "context_documents": [{key: item[key] for key in ("document", "required", "reason")}
                         for item in basis["documents"] if item["document"] != basis["target_document"]]}
@@ -108,6 +126,8 @@ class ProposalExecutionStore:
                     "review_state_revision": target["review"]["state_revision"], "ruleset_ref": basis["ruleset_ref"],
                     "reason": reason, "created_at": now(),
                     "plan_id": stable_id("plans", self.actor["tenant"], self.actor["user_id"], plan_request)}
+                if sentence_target is not None:
+                    intent.update(sentence_target=deepcopy(sentence_target), sentence_sha256=window["sha256"])
                 components = {"plan.json": canonical_json_bytes(body).decode()}
                 intent["components"] = files.descriptors(components)
                 destination = path / "executions" / request_id
@@ -124,6 +144,13 @@ class ProposalExecutionStore:
                     self.proposals._current(basis, locked=True)
                     state.setdefault("executions", {})[request_id] = {"execution_id": request_id,
                         "candidate_ref": intent["candidate_ref"], "plan_id": intent["plan_id"], "input_revision": state["input_revision"]}
+                    if sentence_target is not None:
+                        # 요청을 기록해도 대응 확인이나 승인이 되지는 않는다. 명시한 그 주장에만 붙인다.
+                        state["decisions"].append({"decision_id": request_id, "old_claim_id": old["claim_id"],
+                            "old_claim": old, "action": "reextract", "reason": reason, "checked_whole": False,
+                            "evidence": window["text"], "sentence_line": window["number"], "sentence_target": deepcopy(sentence_target),
+                            "source_revision": intent["source_revision"], "actor": self.actor, "recorded_at": now(),
+                            "candidate_ref": deepcopy(state["candidate"]), "new_claim_id": None, "scope": "this_proposal_only"})
                     state["active_execution_id"] = request_id
                     state["requests"][request_id] = digest
                     self.proposals._event(state, "execution_requested", execution_id=request_id, request_id=request_id)
@@ -182,6 +209,7 @@ class ProposalExecutionStore:
             status = "candidate_ready"
         return {"proposal_id": proposal_id, "execution_id": execution_id, "execution_revision": revision,
             "request_id": execution_id, "payload_hash": intent["payload_hash"],
+            **{key: intent[key] for key in ("sentence_target", "sentence_sha256") if key in intent},
             "proposal_state_revision": intent["proposal_state_revision"], "reason": intent["reason"],
             "input_revision": intent["input_revision"], "state_revision": canonical_json_hash(state),
             "candidate_ref": intent["candidate_ref"], "plan_ref": plan_ref, "handoff": handoff, "job": job,
@@ -229,8 +257,37 @@ class ProposalExecutionStore:
                 raise limits.InputConflictError("proposal_result_basis_mismatch")
         bundles.validate_current(self.results.inputs, job, manifest, self.actor)
         self._active(path, state, intent)
-        self.proposals._normalize(basis, payload["submission"])
-        return record, payload, manifest
+        graph = self.proposals._normalize(basis, payload["submission"])
+        return record, payload, manifest, graph
+
+    def _sentence_candidate(self, path, basis, state, intent, request_id, digest, raw, graph, reference, authorize):
+        """부분 결과의 초안·진단 지문은 보존하고 서버에서만 기존 전체 후보에 새 주장을 더한다."""
+        if state["candidate"] != intent["candidate_ref"] or any(
+                link["execution_id"] == intent["execution_id"] for link in state.get("result_links", [])):
+            raise limits.InputConflictError("proposal_candidate_changed")
+        target = intent["sentence_target"]
+        window = sentence_window(self.proposals._target(basis)["source"]["content"], target)
+        if window["sha256"] != intent["sentence_sha256"]:
+            raise limits.InputConflictError("proposal_result_scope_mismatch")
+        check_fragment(window, raw["submission"], raw.get("diagnostics"))
+        manifest, base, current = self.proposals._read_candidate(path, state["candidate"])
+        whole = merge_fragment(base, current, raw["submission"], graph)
+        merged = self.proposals._normalize(basis, whole)
+        original = {item["claim_id"] for item in claims(current)}
+        added = [item["claim_id"] for item in claims(merged) if item["claim_id"] not in original]
+        reference.update(sentence_target=target, sentence_sha256=window["sha256"], sentence_line=window["number"],
+                         added_claim_ids=added, merged_submission_sha256=canonical_json_hash(whole))
+        if not added:
+            # 미발견·모두 중복인 시도도 영수증은 남기지만 기존 후보 판본은 바꾸지 않는다.
+            return
+        bindings = list(manifest.get("resolution_bindings", []))
+        if target["old_claim_id"] in added:
+            bindings.append({"decision_id": intent["execution_id"], "new_claim_id": target["old_claim_id"],
+                             "reason": "explicit_same_id_resolution"})
+        authorize()
+        state["candidate"] = self.proposals._candidate(path, basis, request_id, whole,
+            sorted(item["decision_id"] for item in bindings), state, digest,
+            "sentence_extraction", bindings, execution_ref=reference)
 
     def link(self, proposal_id, request_id, expected_state_revision, candidate_revision, execution_id,
              mode, result_ref, resolves_decision_ids, resolution_bindings, *, authorize):
@@ -256,7 +313,7 @@ class ProposalExecutionStore:
             if self._candidate_revision(state) != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
             intent, execution_revision, _ = self._intent(path, execution_id)
-            record, raw, manifest = self._result(path, basis, state, intent, result_ref)
+            record, raw, manifest, graph = self._result(path, basis, state, intent, result_ref)
             reference = {**result_ref, "proposal_id": proposal_id, "input_revision": state["input_revision"],
                 "proposal_state_revision": expected_state_revision, "execution_id": execution_id,
                 "execution_revision": execution_revision, "source_revision": intent["source_revision"],
@@ -265,7 +322,11 @@ class ProposalExecutionStore:
                 "diagnostic_report_hash": (record.get("diagnostics") or {}).get("report_hash"),
                 "result_job_revision": raw["expected_job_revision"],
                 "result_receipt_revision": canonical_json_hash(record), "origin": "client_reported", "human_approval": False}
-            if mode == "diagnostics":
+            if "sentence_target" in intent:
+                if mode != "candidate" or resolves_decision_ids or resolution_bindings:
+                    raise ValueError("A sentence extraction can only add the selected sentence's claims")
+                self._sentence_candidate(path, basis, state, intent, request_id, digest, raw, graph, reference, authorize)
+            elif mode == "diagnostics":
                 if state["candidate"] is None or resolves_decision_ids or resolution_bindings:
                     raise ValueError("Diagnostics require an existing candidate and no resolution edits")
                 _, submission, _ = self.proposals._read_candidate(path, state["candidate"])
@@ -285,7 +346,6 @@ class ProposalExecutionStore:
                     raise ValueError("Only re-extraction decisions can be resolved")
                 for key in resolves_decision_ids:
                     bindings.setdefault(key, dict(decision_id=key, new_claim_id=decisions[key]["old_claim_id"], reason="explicit_same_id_resolution"))
-                graph = self.proposals._normalize(basis, raw["submission"])
                 claim_ids = {item["claim_id"] for item in claims(graph)}
                 if any(item["new_claim_id"] not in claim_ids for item in bindings.values()):
                     raise ValueError("Resolution must refer to a claim in this candidate")
@@ -323,9 +383,10 @@ class ProposalExecutionStore:
             return self.proposals._view(proposal_id)
 
 
-def report_links(proposals, state, basis_status):
+def report_links(proposals, path, state, basis_status):
     """예전 보고는 보존하면서 현재 후보·실행·근거와 일치하는지를 별도로 표시한다."""
     jobs, values = JobStore(proposals.store, rulesets=proposals.rulesets), []
+    reports, sentence_reports = [], []
     for item in state.get("result_links", []):
         candidate_current = item["candidate_ref"] == state["candidate"]
         execution_current = item["execution_id"] == state.get("active_execution_id")
@@ -340,10 +401,26 @@ def report_links(proposals, state, basis_status):
                 status = "job_cancelled" if cancelled else "current" if run_current else "run_changed"
         except (OSError, ValueError):
             status = "job_unavailable"
+        if status == "current":
+            receipt = report_receipt(proposals, path, state, item["request_id"])
+            ref = item["result_ref"]
+            if "sentence_target" not in ref:
+                reports.append(receipt)
+            else:
+                # 진단의 배열 번호는 병합 전 문장 초안 기준이다. 원래 영수증과 짝이 맞을 때만 함께 공개한다.
+                try:
+                    results = ResultStore(proposals.store, proposals.rulesets, jobs=jobs)
+                    record, payload = repository.load(results, job, ref["request_id"])
+                    if (canonical_json_hash(record) != ref["result_receipt_revision"] or
+                            canonical_json_hash(payload.get("submission")) != ref["submission_sha256"]):
+                        raise limits.InputCorruptError("Sentence report submission differs")
+                    sentence_reports.append({**receipt, "sentence_submission": payload["submission"]})
+                except (OSError, ValueError):
+                    status = "sentence_report_unavailable"
         values.append({**item, "candidate_current": candidate_current, "basis_current": basis_status == "current",
             "execution_current": execution_current, "run_current": run_current, "job_cancelled": cancelled,
             "currentness": status})
-    return values
+    return values, reports, sentence_reports
 
 
 def report_receipt(proposals, path, state, request_id):
@@ -369,18 +446,28 @@ def ensure_proposal_job_draft(store, job, actor, payload, *, rulesets=None):
         return
     plan, _, _ = PlanStore(store, actor, rulesets=rulesets)._load_locked("plans", plan_ref["plan_id"], plan_ref["plan_revision"])
     output = next(item for item in plan["plan"]["outputs"] if item["document"] == plan_ref["document"])
-    if not output["purpose"].startswith(PREFIX):
+    if not output["purpose"].startswith(PROPOSAL_PREFIX):
         return
     if payload.get("save") is not False:
         raise limits.InputConflictError("proposal_explicit_apply_required")
     parts = output["purpose"].split(":")
-    if len(parts) != 3:
+    if len(parts) not in (3, 4):
         raise limits.InputConflictError("proposal_execution_invalid")
     service = ProposalExecutionStore(store, actor, rulesets=rulesets)
     path, _, basis, state = service._owned(parts[1])
     intent, _, _ = service._intent(path, parts[2])
+    if output["purpose"] != execution_purpose(parts[1], parts[2], intent.get("sentence_target"), intent.get("sentence_sha256")):
+        raise limits.InputConflictError("proposal_result_scope_mismatch")
     expected_request = stable_id("plan-job", intent["plan_id"], intent["execution_id"], basis["target_document"])
     if intent["plan_id"] != plan_ref["plan_id"] or job["request_id"] != expected_request:
         raise limits.InputConflictError("proposal_result_scope_mismatch")
     service._active(path, state, intent)
     service.proposals._current(basis)
+    if "sentence_target" in intent:
+        if payload["stage"] != "extract_ontology" or state["candidate"] != intent["candidate_ref"]:
+            raise limits.InputConflictError("proposal_result_scope_mismatch")
+        window = sentence_window(service.proposals._target(basis)["source"]["content"], intent["sentence_target"])
+        try:
+            check_fragment(window, payload["submission"], payload.get("diagnostics"))
+        except (KeyError, TypeError, AttributeError, ValueError):
+            raise limits.InputConflictError("proposal_result_scope_mismatch") from None
