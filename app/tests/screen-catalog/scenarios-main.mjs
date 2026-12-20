@@ -264,6 +264,8 @@ export const scenarios = [
     act: async (page, context) => { await context.open(context.tasks.pdf.split('#')[1]); } },
   { id: 'D-34', group: '문서', screen: '등록 진행 상세', state: '실행 기록', settle: 1200,
     act: async (page) => { await page.getByRole('tab', { name: '처리 기록', exact: true }).click(); } },
+  { id: 'D-3P', group: '문서', screen: '문서 상세', state: '등록 진행 탭(시안 DH-13)', settle: 2000,
+    act: async (page, context) => { await context.open(context.tasks.pdf.split('#')[1]); await page.getByRole('link', { name: '저장된 문서 열기', exact: true }).click(); await page.getByRole('tab', { name: /^등록 진행/ }).click(); } },
   { id: 'D-35', group: '문서', screen: '등록 진행 상세', state: '스캔 PDF 등록 직후', required: true, settle: 1500,
     act: async (page, context) => { context.tasks.scan = await registerFile(page, context, '주행-시험-스캔.pdf'); } },
   { id: 'D-36', group: '문서', screen: '등록 진행 상세', state: '그림 파일 등록 직후', required: true, settle: 1500,

@@ -43,7 +43,13 @@ import {
   notificationWorkflowPath,
 } from '@renderer/features/review-source-notifications';
 
-type TaskDetailProps = { scope: ImportScope; taskId: string; history: boolean };
+type TaskDetailProps = {
+  scope: ImportScope;
+  taskId: string;
+  history: boolean;
+  /** 문서 상세 ‘등록 진행’ 탭 안에서 제목·탭 없이 그립니다. */
+  embedded?: boolean;
+};
 type TaskData = Extract<DocumentTaskDetailResult, { ok: true }>['data'];
 type ContentReviewProps = {
   scope: ImportScope;
@@ -112,6 +118,7 @@ export function TaskDetail({
   scope,
   taskId,
   history,
+  embedded = false,
 }: TaskDetailProps): JSX.Element {
   const active = useWorkspaceActivity();
   const [data, setData] = useState<TaskData | null>(null);
@@ -247,13 +254,20 @@ export function TaskDetail({
     return (
       <DocumentTaskDetailLoading
         error={error}
+        embedded={embedded}
         onRetry={(): void => {
           void load();
         }}
       />
     );
   if (reviewedJob && !history)
-    return <RemoteDocumentProgress scope={scope} jobId={reviewedJob} />;
+    return (
+      <RemoteDocumentProgress
+        scope={scope}
+        jobId={reviewedJob}
+        embedded={embedded}
+      />
+    );
   const view = buildDocumentTaskView(data.task, {
     processing: snapshot,
     analysis: analysis ?? snapshot?.detail,
@@ -284,6 +298,7 @@ export function TaskDetail({
   return (
     <DocumentTaskDetail
       task={view}
+      embedded={embedded}
       busy={busy || snapshot?.busy}
       error={error}
       onAction={act}

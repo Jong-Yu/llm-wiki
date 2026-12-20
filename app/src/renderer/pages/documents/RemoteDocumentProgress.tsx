@@ -16,12 +16,17 @@ import type { ImportScope } from '@renderer/features/import-document-content';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { invalidatesReadScope } from '@renderer/shared/lib/readQueries';
 
-type RemoteDocumentProgressProps = { scope: ImportScope; jobId: string };
+type RemoteDocumentProgressProps = {
+  scope: ImportScope;
+  jobId: string;
+  embedded?: boolean;
+};
 
 /** 다른 기기의 등록도 서버 영수증으로 읽고 명시 재개 직전에 실행 가능 상태를 다시 확인합니다. */
 export function RemoteDocumentProgress({
   scope,
   jobId,
+  embedded = false,
 }: RemoteDocumentProgressProps): JSX.Element {
   const active = useWorkspaceActivity();
   const [inspection, setInspection] =
@@ -167,6 +172,7 @@ export function RemoteDocumentProgress({
     return (
       <DocumentTaskDetailLoading
         error={error}
+        embedded={embedded}
         onRetry={(): void => {
           void load();
         }}
@@ -192,6 +198,7 @@ export function RemoteDocumentProgress({
   return (
     <DocumentTaskDetail
       task={task}
+      embedded={embedded}
       busy={busy}
       error={error}
       onAction={(action: DocumentTaskAction): void => {

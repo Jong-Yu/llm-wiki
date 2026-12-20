@@ -122,9 +122,18 @@ function Registration({
     );
   if (!found) return <LoadingRows rows={3} />;
   if (found.kind === 'task')
-    return <TaskDetail scope={scope} taskId={found.taskId} history={false} />;
+    return (
+      <TaskDetail
+        scope={scope}
+        taskId={found.taskId}
+        history={false}
+        embedded
+      />
+    );
   if (found.kind === 'job')
-    return <RemoteDocumentProgress scope={scope} jobId={found.jobId} />;
+    return (
+      <RemoteDocumentProgress scope={scope} jobId={found.jobId} embedded />
+    );
   return (
     <EmptyState
       icon={FileClockIcon}
