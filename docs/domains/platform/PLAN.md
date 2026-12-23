@@ -1,8 +1,8 @@
 # API·MCP·실행 환경 계획
 
-## 현재 배포 — Windows 포터블 0.7.1과 Mac 서버 0.7.0 (2026-12-11)
+## 현재 배포 — Windows 포터블 0.8.0과 Mac 서버 (2026-12-23)
 
-Windows 포터블 0.7.1은 시스템 프록시 설정을 사용해 로그인하고 같은 경로로 인증된 Wiki API를 호출합니다. Mac API·MCP 서버는 0.7.0입니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.1-portable) · [로그인 전송 검증](HISTORY.md#2026-12-11--windows-포터블-071-로그인-전송)
+Windows 포터블 0.8.0은 새 화면과 큰 문서의 나눠 추출·묶음 사이 연결을 포함합니다. Mac API·MCP 서버는 2026-12-23에 0.8.0의 서버 코드로 재시작했습니다. 새 글꼴 패키지 전체가 들어가 0.7.1보다 약 74MB 큽니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.0-portable) · [공개 기록과 검증](HISTORY.md#2026-12-23--windows-포터블-080-공개)
 
 ## 현재 상태
 
