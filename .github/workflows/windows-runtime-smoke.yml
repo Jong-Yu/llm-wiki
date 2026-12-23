@@ -76,6 +76,8 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
+      # 고정 의존성의 hash는 저장소에 있는 줄바꿈으로 계산한다.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
