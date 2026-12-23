@@ -435,11 +435,11 @@ class RegistrationFlowTest(unittest.IsolatedAsyncioTestCase):
         await self.registration_flow('xlsx', manual_content_appendix='사용자 직접 보완: 계산 표 J14의 =1+2 계산 결과는 3.')
 
     async def test_complex_xlsx_structure_and_cells_reach_exact_markdown_revision(self):
-        from .test_source_conversion_xlsx_complex import complex_xlsx_bytes
+        from core.tests.poc_analysis.test_source_conversion_xlsx_complex import complex_xlsx_bytes
         await self.registration_flow('xlsx', original=complex_xlsx_bytes(), expected_state='complete')
 
     async def test_eight_sheets_and_styles_reach_same_markdown_revision(self):
-        from .test_source_conversion_xlsx_sheets import multisheet_bytes
+        from core.tests.poc_analysis.test_source_conversion_xlsx_sheets import multisheet_bytes
         await self.registration_flow('xlsx', original=multisheet_bytes(), expected_state='complete')
 
     async def registration_flow(self, format, *, original=None, expected_state='partial', manual_content_appendix=None):
