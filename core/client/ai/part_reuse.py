@@ -1,0 +1,211 @@
+"""문서를 고친 뒤 다시 추출할 때 글이 그대로인 묶음의 결과를 다시 쓴다(D-193).
+
+묶음은 자기 범위만 읽고 따로 추출한다(D-190). 그래서 글·규약·사용자 관점·AI 설정이 같은 묶음은 문서의 다른 곳이
+바뀌어도 입력이 같다. 여기서는 묶음 결과를 작업이 아닌 문서별로 보관하고, 밀린 줄 번호만 현재 판본으로 옮긴다.
+옮긴 결과도 현재 원문으로 전체 검사를 다시 통과해야 쓰며, 하나라도 맞지 않으면 그 묶음은 AI가 다시 추출한다.
+"""
+
+from copy import deepcopy
+from hashlib import sha256
+import json
+import re
+
+from core.client.inputs import _local_bytes
+from core.client.transport import AnalysisClientError
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.runtime.client_platform import private_directory, write_new
+from . import segmented_input
+
+MAX_ENTRY_BYTES = 8 * 1024 * 1024
+_FAILURES = (OSError, KeyError, TypeError, ValueError, AnalysisClientError)
+_LINES = re.compile(r"(?<![\d.,])(\d{1,7})(?:(\s*[~\-–—]\s*)(\d{1,7}))?(?=\s*행)")
+
+
+def scope(manifest, *, document, adapter, part_characters, input_view, rules_view):
+    """결과를 바꿀 수 있는 조건. 하나라도 다르면 다른 보관함을 쓴다."""
+    actor = manifest["actor"]
+    return {"policy": segmented_input.PART_POLICY, "part_characters": part_characters, "document": document,
+            "tenant": manifest["tenant"], "ruleset_ref": manifest["ruleset_ref"],
+            "actor": {key: actor.get(key) for key in ("user_id", "profile_id", "domain", "viewpoint")},
+            "adapter": type(adapter).__qualname__, "requested_model": getattr(adapter, "model", None),
+            "input_view": input_view, "rules_view": rules_view}
+
+
+def _first_lines(source, part, coordinates):
+    lines = segmented_input._line_view(source, part, coordinates)
+    return {"number": lines[0]["number"], "last": lines[-1]["number"], "anchor": lines[0]["source_anchor_line"]}
+
+
+def rebase(entry, *, identity, lines):
+    """줄 번호와 판본 지문만 옮긴다. 주장·근거·판정은 바꾸지 않는다."""
+    payload, before = deepcopy(entry["payload"]), entry["lines"]
+    moved, anchored = lines["number"] - before["number"], lines["anchor"] - before["anchor"]
+
+    def text(value):
+        def shift(match):
+            numbers = [int(match[1])] + ([int(match[3])] if match[3] else [])
+            # 이 묶음의 줄을 가리키는 번호만 옮긴다. 표의 '3000행' 같은 다른 수는 그대로 둔다.
+            if not all(before["number"] <= number <= before["last"] for number in numbers):
+                return match[0]
+            return (match[2] or "").join(str(number + moved) for number in numbers)
+        return _LINES.sub(shift, value) if moved else value
+
+    pending = [payload["submission"]]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, dict):
+            if value.get("kind") == "source_anchor":
+                value.update(source_revision=identity["source_revision"], start_line=value["start_line"] + anchored,
+                             end_line=value["end_line"] + anchored)
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    report = payload["diagnostics"]
+    for item in report["reviewed_ranges"] + [row["source"] for row in report["findings"] if row["source"] is not None]:
+        item["start_line"] += moved
+        item["end_line"] += moved
+    for key in ("warnings", "omissions", "unread_ranges"):
+        report[key] = [text(value) for value in report[key]]
+    for row in report["findings"]:
+        for key in ("reason", "recommendation", "question"):
+            if isinstance(row.get(key), str):
+                row[key] = text(row[key])
+    payload["segment"] = dict(identity)
+    return payload
+
+
+def _read(directory, name):
+    """쓰다가 끊긴 파일 하나 때문에 다른 묶음까지 버리지 않는다."""
+    try:
+        value = json.loads(_local_bytes(directory, name, MAX_ENTRY_BYTES))
+        return value if type(value) is dict else None
+    except _FAILURES:
+        return None
+
+
+class PartStore:
+    """문서별 회차 보관함. 한 회차는 한 원문 판본의 추출이며, 저장까지 끝나면 완료로 표시한다.
+
+    - 같은 판본의 미완료 회차: 이어서 쓴다(실패 뒤 다시 시도).
+    - 판본이 바뀜: 새 회차를 열고 이전 회차의 묶음을 재사용 후보로 쓴다.
+    - 같은 판본이 이미 완료됨: 사용자가 결과를 새로 원한 것이므로 재사용하지 않는다.
+    보관함의 문제는 추출을 막지 않고 재사용만 끈다.
+    """
+
+    def __init__(self, root, key):
+        self.root, self.key = root, key
+        self.round, self.entries, self.found = None, {}, None
+
+    def open(self, source_revision):
+        try:
+            documents = private_directory(private_directory(self.root) / "documents")
+            base = private_directory(documents / canonical_json_hash(self.key))
+            rounds = sorted(path for path in base.iterdir() if re.fullmatch(r"round-\d{4}", path.name))
+            latest = rounds[-1] if rounds else None
+            state = _read(latest, "round.json") if latest else None
+            sealed = latest is not None and (latest / "complete.json").exists()
+            if state and not sealed and state["source_revision"] == source_revision:
+                self.round, bases = latest, state["bases"]
+            else:
+                bases = ([] if state is None or sealed and state["source_revision"] == source_revision
+                         else [latest.name] if sealed else [latest.name, *state["bases"]])
+                number = int(latest.name[-4:]) + 1 if latest else 0
+                self.round = private_directory(base / f"round-{number:04}", exist_ok=False)
+                write_new(self.round / "round.json", canonical_json_bytes(
+                    {"source_revision": source_revision, "bases": bases}))
+            for directory in [self.round, *(base / name for name in bases)]:
+                self.found = self.found or _read(directory, "links.json")
+                for path in sorted(directory.glob("part-*.json")):
+                    entry = _read(directory, path.name)
+                    if (entry and path.name == f"part-{entry.get('sha256')}.json" and type(entry.get("characters")) is int
+                            and entry.get("payload_sha256") == canonical_json_hash(entry.get("payload"))):
+                        self.entries.setdefault(entry["sha256"], entry)
+        except _FAILURES:
+            self.round, self.entries, self.found = None, {}, None
+        return self
+
+    def links(self):
+        """이번 회차나 직전 회차에서 찾은 묶음 사이 연결(D-194)."""
+        found = self.found
+        return found if found and type(found.get("items")) is list else None
+
+    def save_links(self, value):
+        if self.round is None:
+            return
+        try:
+            write_new(self.round / "links.json", canonical_json_bytes(value))
+        except _FAILURES:
+            pass
+
+    def plan(self, source, *, part_characters, coordinates):
+        """그대로인 묶음의 경계를 지키고 사이만 다시 나눈다. 앞쪽 수정이 뒤쪽 경계를 밀지 않게 한다."""
+        whole = segmented_input.plan_parts(source, part_characters=part_characters, coordinates=coordinates)
+        if not self.entries:
+            return whole
+        body = whole[0]["start"]
+        starts = [body] + [match.start() + 1 for match in re.finditer(r"\n## ", source) if match.start() + 1 > body]
+        sizes = sorted({entry["characters"] for entry in self.entries.values()}, reverse=True)
+        kept, at = [], body
+
+        def match(start):
+            for size in sizes:
+                if start + size <= len(source):
+                    digest = sha256(source[start:start + size].encode("utf-8")).hexdigest()
+                    if digest in self.entries:
+                        return start + size
+            return None
+
+        pending = iter(starts)
+        start = next(pending, None)
+        while start is not None:
+            end = match(start) if start >= at else None
+            if end is not None:
+                kept.append((start, end))
+                at = end
+                # 제목이 아닌 곳에서 끝난 묶음의 바로 다음도 확인한다.
+                while at < len(source) and (end := match(at)) is not None:
+                    kept.append((at, end))
+                    at = end
+            start = next(pending, None)
+        ranges, at = [], body
+        for start, end in [*kept, (len(source), len(source))]:
+            if at < start:
+                # 앞뒤 경계 사이만 같은 규칙으로 나눈다.
+                ranges += segmented_input.plan_range(source, at, start, part_characters=part_characters,
+                                                     coordinates=coordinates)
+            if start < end:
+                ranges.append((start, end))
+            at = end
+        if len(ranges) > segmented_input.MAX_PARTS:
+            return whole
+        return [segmented_input.part_range(source, index, start, end) for index, (start, end) in enumerate(ranges)]
+
+    def find(self, part, *, source, coordinates, identity):
+        entry = self.entries.get(part["sha256"])
+        if entry is None:
+            return None
+        try:
+            return {"payload": rebase(entry, identity=identity, lines=_first_lines(source, part, coordinates)),
+                    "execution": entry["execution"]}
+        except _FAILURES:
+            return None
+
+    def save(self, part, *, source, coordinates, payload, execution):
+        if self.round is None:
+            return
+        try:
+            write_new(self.round / f"part-{part['sha256']}.json", canonical_json_bytes({
+                "sha256": part["sha256"], "characters": part["end"] - part["start"],
+                "lines": _first_lines(source, part, coordinates), "payload": payload,
+                "payload_sha256": canonical_json_hash(payload), "execution": execution}))
+        except _FAILURES:
+            pass  # 이미 있거나 보관할 수 없다. 이번 추출 결과에는 영향이 없다.
+
+    def complete(self):
+        """서버 저장을 확인한 뒤에만 부른다. 그 전에 실패하면 다음 실행이 이 회차를 이어 쓴다."""
+        if self.round is None:
+            return
+        try:
+            write_new(self.round / "complete.json", b"{}")
+        except _FAILURES:
+            pass

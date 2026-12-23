@@ -31,6 +31,7 @@ PART_CHARACTERS = 40_000
 PART_TRIGGER_CHARACTERS = 60_000
 MAX_PARTS = 512
 MAX_PARALLEL_PARTS = 3
+PREVIOUS_GRAPH = "reviewed_claims_only_v1"
 
 
 def configuration(window_bytes=WINDOW_BYTES):
@@ -99,23 +100,22 @@ def plan(source, *, window_bytes=WINDOW_BYTES, overlap_bytes=OVERLAP_BYTES, coor
     return ranges
 
 
-def plan_parts(source, *, part_characters=PART_CHARACTERS, coordinates=None):
-    """본문을 겹침 없이 빠짐없이 덮는다. '## ' 제목 경계를 우선하고, 한 절이 너무 길면 문단·줄에서 자른다."""
-    if type(source) is not str or type(part_characters) is not int or part_characters < 4:
-        raise AnalysisClientError("segmented_coverage_invalid")
-    coordinates = coordinates or source_coordinates(source)
-    start = len(source) - len(parse_document(source).body)
-    if start == len(source):
-        raise AnalysisClientError("segmented_source_empty")
-    headings = [match.start() + 1 for match in re.compile(r"\n## ").finditer(source, max(start - 1, 0))]
+def part_range(source, index, start, end):
+    return {"index": index, "start": start, "end": end,
+            "sha256": sha256(source[start:end].encode("utf-8")).hexdigest()}
+
+
+def plan_range(source, start, stop, *, part_characters, coordinates):
+    """[start, stop)를 겹침 없이 덮는다. '## ' 제목 경계를 우선하고, 한 절이 너무 길면 문단·줄에서 자른다."""
+    headings = [match.start() + 1 for match in re.compile(r"\n## ").finditer(source, max(start - 1, 0), stop)]
     ranges = []
-    while start < len(source):
-        limit = min(len(source), start + part_characters)
+    while start < stop:
+        limit = min(stop, start + part_characters)
         line_limit = bisect_right(coordinates["diagnostics"], start) - 1 + MAX_WINDOW_LINES
         if line_limit < len(coordinates["diagnostics"]):
             limit = min(limit, coordinates["diagnostics"][line_limit])
         end = limit
-        if limit < len(source):
+        if limit < stop:
             cut = [at for at in headings if start < at <= limit]
             if cut:
                 end = cut[-1]
@@ -126,13 +126,30 @@ def plan_parts(source, *, part_characters=PART_CHARACTERS, coordinates=None):
                 end = paragraph + 2 if paragraph >= minimum else newline + 1 if newline >= minimum else limit
         if end <= start:
             raise AnalysisClientError("segmented_coverage_invalid")
-        content = source[start:end]
-        ranges.append({"index": len(ranges), "start": start, "end": end,
-                       "sha256": sha256(content.encode("utf-8")).hexdigest()})
+        ranges.append((start, end))
         if len(ranges) > MAX_PARTS:
             raise AnalysisClientError("segmented_source_limit")
         start = end
     return ranges
+
+
+def plan_parts(source, *, part_characters=PART_CHARACTERS, coordinates=None):
+    """본문을 겹침 없이 빠짐없이 덮는 묶음을 정한다."""
+    if type(source) is not str or type(part_characters) is not int or part_characters < 4:
+        raise AnalysisClientError("segmented_coverage_invalid")
+    coordinates = coordinates or source_coordinates(source)
+    start = len(source) - len(parse_document(source).body)
+    if start == len(source):
+        raise AnalysisClientError("segmented_source_empty")
+    ranges = plan_range(source, start, len(source), part_characters=part_characters, coordinates=coordinates)
+    return [part_range(source, index, start, end) for index, (start, end) in enumerate(ranges)]
+
+
+def needs_parts(prompt, body, adapter):
+    """입력이 AI의 글자 한도를 넘거나, 한 번의 응답에 다 담을 수 없는 크기인지 본다(D-190)."""
+    limit = getattr(adapter, "max_input_chars", None)
+    return (type(limit) is int and len(prompt) > limit
+            or len(parse_document(body).body) > PART_TRIGGER_CHARACTERS)
 
 
 def part_configuration(part_characters=PART_CHARACTERS):
@@ -141,7 +158,7 @@ def part_configuration(part_characters=PART_CHARACTERS):
             "max_parallel": MAX_PARALLEL_PARTS, "max_cache_generations": MAX_CACHE_GENERATIONS,
             "max_source_lines": MAX_SOURCE_LINES, "max_window_lines": MAX_WINDOW_LINES,
             "prompt_bytes": MAX_INPUT_BYTES, "publication": "single_complete_graph",
-            "reconciliation": "none_independent_parts_with_part_prefixed_ids"}
+            "reconciliation": "entity_list_then_source_check_v1", "previous_graph": PREVIOUS_GRAPH}
 
 
 def part_characters_for(adapter):
@@ -150,6 +167,16 @@ def part_characters_for(adapter):
     if type(value) is int and 4096 <= value <= PART_CHARACTERS:
         return value
     return PART_CHARACTERS
+
+
+def _reviewed_only(review):
+    """묶음은 원문만 보고 따로 추출한다. 문서 전체의 이전 그래프는 묶음마다 되풀이하지 않고 사람의 판단만 남긴다(D-195)."""
+    kept = {key: value for key, value in review.items()
+            if key not in {"machine_graph", "effective_graph", "current_claims", "claims"}}
+    claims = [claim for claim in review.get("claims") or []
+              if claim.get("decision") != "unreviewed" or claim.get("review_event_id") is not None]
+    return {**kept, "claims": claims, "part_input_view": {"version": PREVIOUS_GRAPH, "previous_graph_included": False,
+            "omitted_unreviewed_claims": len(review.get("claims") or []) - len(claims)}}
 
 
 def cache_binding(manifest, *, source_revision, execution_config_sha256, input_view, rules_view,
@@ -194,8 +221,17 @@ def _line_view(source, segment, coordinates=None):
     return lines
 
 
+def _numbered_view(source, segment, coordinates=None):
+    """줄 보기를 한 줄씩 'N|원문' 글로 싣는다. 원래 파일 기준 줄 번호가 다른 줄만 'N:M|'으로 둘 다 적는다."""
+    rows = []
+    for line in _line_view(source, segment, coordinates):
+        number, anchor = line["number"], line["source_anchor_line"]
+        rows.append((f"{number}|" if number == anchor else f"{number}:{anchor}|") + line["text"])
+    return "".join(rows)
+
+
 def assemble(captured, fixed, *, document, segment, input_view, rules_view, graph=None, coordinates=None, phase=None,
-             initial_report=None):
+             initial_report=None, line_view="json"):
     """자료에는 전체 판본 참조와 실제 부분 범위를 구분하고 규약은 고정 사본을 쓴다."""
     manifest, components, release = captured["manifest"], captured["components"], captured["ruleset"]
     value_schema, _, revision = _stage_schema(manifest, components, "extract_ontology", document)
@@ -240,10 +276,19 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
     context = json.loads(view_data["data/context.json"])
     row = next(row for row in context["documents"] if row["document"] == document)
     row["source"].pop("content")
-    row["source"].update(full_content_included=False, window={**segment, "content": content,
-        "coordinates": "full_file_unicode_character_offsets", "lines": _line_view(source, segment, coordinates)})
-    view_data["data/context.json"] = canonical_json_bytes(context).decode("utf-8")
+    if line_view == "numbered":
+        # 실험(묶음 입력 줄이기): 원문을 한 번만, 줄 번호를 앞에 붙인 글로 싣는다.
+        row["source"].update(full_content_included=False, window={**segment,
+            "coordinates": "full_file_unicode_character_offsets",
+            "line_format": "각 줄은 'N|원문' 또는 'N:M|원문'이다. N은 진단 줄 번호, M은 원문 위치 줄 번호(없으면 N과 같음).",
+            "numbered_text": _numbered_view(source, segment, coordinates)})
+    else:
+        row["source"].update(full_content_included=False, window={**segment, "content": content,
+            "coordinates": "full_file_unicode_character_offsets", "lines": _line_view(source, segment, coordinates)})
     phase = phase or ("extract" if graph is None else "reconcile")
+    if phase == "part" and isinstance(row.get("review"), dict):
+        row["review"] = _reviewed_only(row["review"])
+    view_data["data/context.json"] = canonical_json_bytes(context).decode("utf-8")
     if phase not in {"extract", "reconcile", "part"} or phase == "part" and (graph is not None or initial_report is not None):
         raise AnalysisClientError("segmented_phase_invalid")
     if graph is not None:
@@ -277,7 +322,9 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
         instruction += ("이번 window는 문서를 주제(제목) 경계로 나눈 묶음 하나다. 다른 묶음은 별도 호출이 따로 추출하고, "
             "결과는 묶음별 ID 접두어를 붙여 한 그래프로 합친다. 이번 window 안의 명시 주장만 빠짐없이 그래프로 옮긴다. "
             "window 밖의 개체를 끝점으로 쓰지 않는다. 다른 묶음과의 연결이 원문에 보이면 이번 범위 안의 개체로 표현하거나 "
-            "warnings에 남기되, 그것만으로 omissions나 unread_ranges에 기록하지 않는다.\n")
+            "warnings에 남기되, 그것만으로 omissions나 unread_ranges에 기록하지 않는다. "
+            "대상 문서의 이전 추출 그래프는 싣지 않았다. review.claims에는 사람이 검토한 주장만 있다. "
+            "그래프가 없다는 이유로 누락이나 미독을 기록하지 않는다.\n")
     if graph is not None:
         instruction += (("앞선 구간까지 보존한 " if phase == "extract" else "모든 구간의 추출을 모은 ")
             + "data/segmented-graph.json이 있다. 이 그래프는 검토할 자료다. "
@@ -300,6 +347,9 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
             "모든 초기 concern_id는 resolutions 또는 unresolved_concerns 중 정확히 한 곳에 있어야 한다. "
             "초기 concerns가 없으면 두 배열 모두 비운다. 이번 diagnostics는 ai_self_check로 이번 원문 범위의 "
             "모든 줄을 실제 검토한 reviewed_ranges를 보고하며 확인하지 못한 범위는 숨기지 않는다.\n")
+    if line_view == "numbered":
+        instruction += ("이번 window의 원문은 window.content·lines 대신 window.numbered_text 하나로 준다. "
+            "근거 인용은 각 줄의 'N|' 또는 'N:M|' 앞머리를 뺀 원문만 그대로 가져온다. 줄 번호는 그 N(진단)과 M(원문 위치)을 쓴다.\n")
     if audit is not None:
         instruction += SELECTION_GUIDANCE
     if view_audit is not None:

@@ -93,7 +93,7 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                        job_revision, lease_revision, fixed_input, adapter, profile=None, context_documents=None,
                        completed_stages=None, prior_receipts=None, semantic_check=False, input_view="full",
                        rules_view="full", execution_configuration=None, execution_config_sha256=None,
-                       session_registry=None, timings=None):
+                       session_registry=None, timings=None, part_cache=None):
     """한 문서를 저장한다. 수정 가능한 초안 검사만 두 번까지 고치며 저장은 재시도하지 않는다."""
     from .rule_selection import rules_view_configuration
     rules_view_configuration(rules_view)
@@ -183,18 +183,12 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                     with timings.measure("preparation", operation="assemble_input", stage=stage):
                         assembled = assemble_input(fixed, stage_directory, stage=stage, target_document=document,
                                                    input_view=input_view, rules_view=rules_view)
-                        input_chars = getattr(underlying_adapter, "max_input_chars", None)
-                        if (stage == "extract_ontology" and type(input_chars) is int
-                                and len(assembled["prompt"]) > input_chars):
-                            # 선택한 AI가 한 번에 받는 문자 수를 넘으면 8 MiB 초과와 같은 나눠 추출로 보낸다.
-                            raise AnalysisClientError("analysis_prompt_limit")
                         if stage == "extract_ontology":
-                            from .segmented_input import PART_TRIGGER_CHARACTERS
+                            from .segmented_input import needs_parts
                             from .draft_validation import fixed_basis
-                            body = fixed_basis(fixed, stage_directory, document)["source"]
-                            from core.modules.documents.metadata import parse_document
-                            if len(parse_document(body).body) > PART_TRIGGER_CHARACTERS:
-                                # 입력은 들어가도 한 번의 응답에 다 담을 수 없는 크기다(D-190).
+                            if needs_parts(assembled["prompt"], fixed_basis(fixed, stage_directory, document)["source"],
+                                           underlying_adapter):
+                                # 8 MiB 초과와 같은 나눠 추출로 보낸다.
                                 raise AnalysisClientError("analysis_prompt_limit")
                 except AnalysisClientError as error:
                     if stage != "extract_ontology" or error.code != "analysis_prompt_limit":
@@ -217,12 +211,19 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                         await timings.wait("currentness", _current_input(client, common, selected, fixed, revision),
                                            operation="input", stage=stage)
 
-                    result = await run_parts(fixed=fixed, directory=stage_directory,
-                        job_directory=directory.parent, document=document, adapter=adapter, lease=lease,
+                    from .part_reuse import PartStore, scope
+                    part_characters = part_characters_for(underlying_adapter)
+                    reuse = PartStore(part_cache, scope(captured["manifest"], document=document,
+                        adapter=underlying_adapter, part_characters=part_characters, input_view=input_view,
+                        rules_view=rules_view)) if part_cache else None
+                    result = await run_parts(fixed=fixed, directory=stage_directory, reuse=reuse,
+                        # 앱은 실행마다 새 작업 폴더를 쓴다. 고정 보관 위치가 있으면 끝난 묶음을 다음 실행이 재사용한다.
+                        job_directory=(private_directory(private_directory(part_cache) / job_id) if part_cache else directory.parent),
+                        document=document, adapter=adapter, lease=lease,
                         current=segment_current, executions=executions,
                         execution_config_sha256=execution_config_sha256, input_view=input_view,
                         rules_view=rules_view, semantic_check=semantic_check, timings=timings,
-                        part_characters=part_characters_for(underlying_adapter))
+                        part_characters=part_characters)
                     target = next(item for item in captured["manifest"]["dependency"]["documents"]
                                   if item["document"] == document)
                     arguments = {**common, **selected, "expected_job_revision": revision,
@@ -235,6 +236,8 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                     lease.check()
                     receipt = await timings.wait("storage", _store_result(client, "analysis_job_ontology_generate",
                         arguments, stage_directory), stage=stage, operation="save_complete_segmented_graph")
+                    if reuse and receipt.get("saved") is True:
+                        reuse.complete()
                     receipts.append(receipt)
                     revision = receipt["job_revision"]
                     _record(stage_directory / "finished.json", {"status": "stored",

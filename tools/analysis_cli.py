@@ -30,6 +30,8 @@ def main():
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--session-registry", type=Path,
                         help="Protected local AI session references; defaults to work-dir/ai-session-refs.")
+    parser.add_argument("--part-cache", type=Path,
+                        help="Protected local cache of finished extraction parts kept across runs (D-190).")
     parser.add_argument("--reclaim", action="store_true", help="Explicitly request a new run after expiry or a stopped/failed report.")
     parser.add_argument("--prepare-input", action="store_true", help="Receive and verify a fixed read_source input and its published ruleset.")
     parser.add_argument("--context-document", action="append", default=None, help="Explicit required context document (up to eight).")
@@ -61,6 +63,7 @@ def main():
                                      adapter=adapter, profile=args.profile, expected_job_revision=expected_job_revision,
                                      semantic_check=args.semantic_check, input_view=args.input_view, rules_view=args.rules_view,
                                      session_registry=args.session_registry, execution_claim_id=args.execution_claim_id,
+                                     part_cache=args.part_cache,
                                      prepare_input=args.prepare_input, context_documents=[{
                                          "document": document, "required": True, "reason": "Explicit CLI context selection"}
                                          for document in args.context_document] if args.context_document is not None else None)

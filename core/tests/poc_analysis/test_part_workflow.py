@@ -41,11 +41,25 @@ class PlanPartsTests(unittest.TestCase):
             inputs.plan_parts("", part_characters=100)
 
 
+class PartReviewInputTests(unittest.TestCase):
+    def test_only_claims_a_person_reviewed_are_sent(self):
+        claims = [{"claim_id": "a", "decision": "unreviewed", "review_event_id": None},
+                  {"claim_id": "b", "decision": "rejected", "review_event_id": "e1"},
+                  {"claim_id": "c", "decision": "unreviewed", "review_event_id": "e2"}]
+        review = {"claims": claims, "current_claims": claims, "machine_graph": {}, "effective_graph": {},
+                  "policies": [{"p": 1}], "history": [{"id": "e1"}]}
+        value = inputs._reviewed_only(review)
+        self.assertEqual([item["claim_id"] for item in value["claims"]], ["b", "c"])
+        self.assertEqual((value["policies"], value["history"]), (review["policies"], review["history"]))
+        self.assertEqual(value["part_input_view"]["omitted_unreviewed_claims"], 1)
+        self.assertEqual(len(review["claims"]), 3)
+
+
 class MergePartsTests(unittest.TestCase):
-    def payload(self, label):
+    def payload(self, label, valve="밸브"):
         return {"submission": {"schema_version": 3,
             "entities": [{"id": "pump", "type": "physical_object", "label": label, "evidence": label},
-                         {"id": "valve", "type": "physical_object", "label": "밸브", "evidence": "밸브"}],
+                         {"id": "valve", "type": "physical_object", "label": valve, "evidence": valve}],
             "relations": [{"subject": "pump", "predicate": "uses", "object": "valve", "evidence": label,
                            "qualifiers": QUALIFIERS, "provenance": {"attributed_to": "valve"}}],
             "relation_candidates": [],
@@ -57,7 +71,7 @@ class MergePartsTests(unittest.TestCase):
                 "recommendation": None, "question": None}])}
 
     def test_same_ids_in_different_parts_stay_separate_and_references_follow(self):
-        graph, reports = merge_parts([self.payload("펌프 A"), self.payload("펌프 B")])
+        graph, reports = merge_parts([self.payload("펌프 A", "밸브 A"), self.payload("펌프 B", "밸브 B")])
         self.assertEqual([item["id"] for item in graph["entities"]], ["s00-pump", "s00-valve", "s01-pump", "s01-valve"])
         self.assertEqual([(r["subject"], r["object"]) for r in graph["relations"]],
                          [("s00-pump", "s00-valve"), ("s01-pump", "s01-valve")])
@@ -67,8 +81,25 @@ class MergePartsTests(unittest.TestCase):
         self.assertEqual(reports[1]["findings"][0]["target"], {"collection": "attributes", "index": 1})
         self.assertEqual(reports[0]["findings"][0]["target"], {"collection": "attributes", "index": 0})
 
+    def test_same_entity_and_claim_in_two_parts_are_kept_once(self):
+        # 서버 검증기는 종류·이름·맥락·식별자가 같은 개체를 한 문서에 두 번 두지 못하게 한다.
+        first, second = self.payload("펌프 A"), self.payload("펌프 A")
+        second["submission"]["relation_candidates"] = [{"id": "c", "subject": "valve", "predicate": "uses",
+            "object": "pump", "evidence": "펌프 A", "qualifiers": QUALIFIERS, "reason": "r", "question": "q"}]
+        second["diagnostics"]["findings"].append({**second["diagnostics"]["findings"][0],
+                                                  "target": {"collection": "relations", "index": 0}})
+        graph, reports = merge_parts([first, second])
+        self.assertEqual([item["id"] for item in graph["entities"]], ["s00-pump", "s00-valve"])
+        self.assertEqual(len(graph["relations"]), 1)
+        self.assertEqual(len(graph["attributes"]), 1)
+        self.assertEqual([(c["id"], c["subject"], c["object"]) for c in graph["relation_candidates"]],
+                         [("s01-c", "s00-valve", "s00-pump")])
+        # 진단 대상도 하나로 합친 항목을 가리킨다.
+        self.assertEqual([f["target"] for f in reports[1]["findings"]],
+                         [{"collection": "attributes", "index": 0}, {"collection": "relations", "index": 0}])
+
     def test_omissions_unread_and_open_findings_are_kept_for_review(self):
-        first, second = self.payload("펌프 A"), self.payload("펌프 B")
+        first, second = self.payload("펌프 A", "밸브 A"), self.payload("펌프 B", "밸브 B")
         second["diagnostics"]["omissions"] = ["모듈 도식의 연결 21개를 도형별 항목으로 옮기지 못했다."]
         second["diagnostics"]["findings"][0]["verdict"] = "ambiguous"
         graph, reports = merge_parts([first, second])
@@ -90,12 +121,14 @@ class MergePartsTests(unittest.TestCase):
         self.assertRegex(value, r"^[a-z][a-z0-9_-]{0,63}$")
         self.assertNotEqual(value, part_id(7, "a" * 63 + "b"))
 
-    def test_mixed_schema_versions_are_rejected(self):
+    def test_mixed_schema_versions_merge_at_the_highest_version(self):
         second = self.payload("펌프 B")
-        second["submission"]["schema_version"] = 4
+        second["submission"]["schema_version"] = 6
+        graph, _ = merge_parts([self.payload("펌프 A"), second])
+        self.assertEqual(graph["schema_version"], 6)
+        second["submission"]["schema_version"] = 7
         with self.assertRaises(AnalysisClientError):
             merge_parts([self.payload("펌프 A"), second])
-
 
 if __name__ == "__main__":
     unittest.main()

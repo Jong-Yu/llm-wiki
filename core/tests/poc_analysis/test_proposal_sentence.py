@@ -245,6 +245,113 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(review["claims"]), 2)
             self.assertTrue(all(item["decision"] == "unreviewed" for item in review["claims"]))
 
+    async def test_large_document_reruns_only_the_edited_part(self):
+        """큰 문서의 전체 다시 추출은 나눠 추출을 쓰고, 고치지 않은 묶음은 AI를 다시 부르지 않는다(D-193)."""
+        body = "".join(f"## 절 {n}\n장비{n}는 부품{n}를 사용한다.\n" for n in range(1, 4))
+
+        class PartAdapter(SentenceAdapter):
+            fail_on = None
+            links = ()
+
+            def connect(self, prompt, schema):
+                """묶음 사이 연결 단계(D-194)의 합성 답. 뒤의 두 절을 잇고, 첫 절과는 같은 것으로 본다."""
+                self.links += (prompt,)
+                if "checks" in schema["properties"]:
+                    value = {"checks": [{"number": 0, "verdict": "direct", "quotes": ["장비2는 부품2를 사용한다."],
+                        "qualifiers": Q, "why": "원문 확인"}]}
+                elif "same" in schema["properties"]:
+                    value = {"same": [{"ids": ["s00-a", "s01-a"], "reason": "같은 장비"}], "different": []}
+                else:
+                    value = {"links": [{"subject": "s01-a", "predicate": "depends_on", "object": "s02-a", "reason": "이어짐"}]}
+                return {"value": value, "execution": {"provider": "codex"}}
+
+            async def run(self, *, prompt, schema, output_schema, directory, on_event=None):
+                if "FIXED_INPUT_DATA" not in prompt:
+                    return self.connect(prompt, schema)
+                window = json.loads(json.loads(prompt.split("\nFIXED_INPUT_DATA\n")[-1])["components"]["data/context.json"])
+                window = next(row for row in window["documents"] if row["document"] == "large.md")["source"]["window"]
+                if self.fail_on and self.fail_on in window["content"]:
+                    raise AnalysisClientError("ai_timeout")
+                line = next(row for row in window["lines"] if "사용한다" in row["text"])
+                text = line["text"].strip()
+                subject, obj = text.split("는 ")[0], text.split("는 ")[1].split("를")[0]
+                identity = {key: value["const"] for key, value in schema["properties"]["segment"]["properties"].items()}
+                self.submission = pair(subject, obj, text)
+                self.report = {**empty_report(), "reviewer_kind": "ai_self_check", "reviewed_ranges": [
+                    {"start_line": window["lines"][0]["number"], "end_line": window["lines"][-1]["number"]}]}
+                result = await super().run(prompt=prompt, schema=schema, output_schema=output_schema,
+                                           directory=directory, on_event=on_event)
+                result["value"].update(segment=identity, resolutions=[], unresolved_concerns=[])
+                return result
+
+        async def extract(adapter, **options):
+            source, review = self.store.read("large.md"), ReviewStore(self.store).query("large.md")
+            path = f"/api/v1/tenants/{self.tenant}/analysis-proposals"
+            response = await self.http.post(path, json=dict(request_id=uuid4().hex, document="large.md",
+                expected_source_revision=source.revision, expected_state_revision=review["state_revision"], context_documents=[]))
+            self.assertEqual(response.status_code, 201, response.text[:300])
+            path += "/" + response.json()["data"]["proposal_id"]
+            response = await self.http.post(path + "/executions", json=dict(request_id=uuid4().hex,
+                expected_state_revision=response.json()["data"]["state_revision"], candidate_revision=None, reason="다시 추출"))
+            self.assertEqual(response.status_code, 200, response.text[:300])
+            result = await run_proposal(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=path.rsplit("/", 1)[1],
+                execution_id=response.json()["data"]["execution_id"], adapter=adapter,
+                part_cache=self.root / "parts", **options)
+            return result, (await self.http.get(path)).json()["data"]
+
+        self.enterContext(patch("core.client.ai.segmented_input.PART_TRIGGER_CHARACTERS", 10))
+        self.enterContext(patch("core.client.proposal.part_characters_for", return_value=40))
+        async with self.app.router.lifespan_context(self.app):
+            self.store.save("large.md", body, expected_revision=None)
+            adapter = PartAdapter(None)
+            result, _ = await extract(adapter, semantic_check=True)
+            self.assertEqual((result["error"]["code"], adapter.prompts), ("segmented_semantic_check_unavailable", []))
+            result, current = await extract(adapter)
+            self.assertEqual(result["status"], "candidate_ready", result["error"])
+            self.assertEqual(len(adapter.prompts), 3)
+            self.assertEqual(len(adapter.links), 3)
+            self.assertEqual([(item["subject"], item["object"]) for item in current["submission"]["relations"]],
+                             [("s00-a", "s00-b"), ("s01-a", "s01-b"), ("s02-a", "s02-b"), ("s01-a", "s02-a")])
+            [same] = current["submission"]["relation_candidates"]
+            self.assertEqual((same["subject"], same["predicate"], same["object"]), ("s00-a", "same_as", "s01-a"))
+
+            # 첫 절을 고치면 뒤 절의 줄 번호가 밀려도 첫 묶음만 다시 추출한다.
+            edited = body.replace("## 절 1\n", "## 절 1\n\n").replace("부품1", "부품9")
+            self.store.save("large.md", edited, expected_revision=self.store.read("large.md").revision)
+            failing = PartAdapter(None)
+            failing.fail_on = "부품9"
+            result, _ = await extract(failing)
+            self.assertEqual((result["error"]["code"], failing.prompts), ("ai_timeout", []))
+            adapter = PartAdapter(None)
+            result, current = await extract(adapter)
+            self.assertEqual(result["status"], "candidate_ready", result["error"])
+            self.assertEqual(len(adapter.prompts), 1)
+            self.assertEqual([item["label"] for item in current["submission"]["entities"]],
+                             ["장비1", "부품9", "장비2", "부품2", "장비3", "부품3"])
+            report = current["current_reports"][0]["report"]["diagnostics"]["report"]
+            self.assertEqual(report["reviewed_ranges"], [{"start_line": 1, "end_line": 7}])
+
+            # 이미 끝난 판본을 다시 추출하면 새 결과를 원한 것이므로 모두 다시 부른다.
+            adapter = PartAdapter(None)
+            result, current = await extract(adapter)
+            self.assertEqual((result["status"], len(adapter.prompts)), ("candidate_ready", 3))
+
+            # 관계를 이미 반영한 문서도 묶음 입력에 이전 그래프 전체를 되풀이해 싣지 않는다(D-195).
+            response = await self.http.post(f"/api/v1/tenants/{self.tenant}/analysis-proposals/{current['proposal_id']}/apply",
+                json=dict(request_id=uuid4().hex, expected_state_revision=current["state_revision"],
+                          candidate_revision=current["candidate_ref"]["candidate_revision"]))
+            self.assertEqual(response.status_code, 200, response.text[:300])
+            self.assertTrue(ReviewStore(self.store).query("large.md")["claims"])
+            adapter = PartAdapter(None)
+            result, _ = await extract(adapter)
+            self.assertEqual((result["status"], len(adapter.prompts)), ("candidate_ready", 3))
+            for prompt in adapter.prompts:
+                context = json.loads(json.loads(prompt.split("\nFIXED_INPUT_DATA\n")[-1])["components"]["data/context.json"])
+                review = next(row for row in context["documents"] if row["document"] == "large.md")["review"]
+                self.assertEqual((review["claims"], review["part_input_view"]["omitted_unreviewed_claims"] > 0), ([], True))
+                self.assertFalse({"machine_graph", "effective_graph", "current_claims"} & review.keys())
+
     async def test_wrong_scope_or_changed_source_does_not_replace_candidate(self):
         async with self.app.router.lifespan_context(self.app):
             for changed in (dict(end=len(self.source.content)), dict(old_claim_id="0" * 64), dict(start=0)):

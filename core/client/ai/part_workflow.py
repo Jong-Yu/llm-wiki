@@ -2,7 +2,7 @@
 
 누적 구간 방식(segmented_workflow)은 매 구간마다 전체 그래프를 다시 써서 AI 한 번의 출력 길이를
 넘었다. 여기서는 묶음마다 그 범위의 항목만 받고, 묶음 번호를 ID 접두어로 붙여 겹치지 않게 합친다.
-이름이 같다는 이유로 묶음 사이의 개체를 합치지 않는다.
+이름이 같다는 이유로 묶음 사이의 개체를 합치지 않는다. 묶음을 넘는 연결은 합친 뒤 part_links가 더한다(D-194).
 """
 
 import asyncio
@@ -13,13 +13,16 @@ from core.client.inputs import load_input
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
-from . import segmented_input, segmented_diagnostics
+from . import part_links, segmented_input, segmented_diagnostics
 from .draft_validation import fixed_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
 from .segmented_workflow import (COLLECTIONS, _EXECUTION_FIELDS, _REJECT_CACHE, _write, _generation, _cache,
                                  _inspect, MAX_ARTIFACT_BYTES)
 from core.client.inputs import _local_bytes
+from core.modules.documents.metadata import parse_document
 from core.modules.ontology import constants
 import json
+
+from jsonschema import Draft202012Validator
 
 _ID_LENGTH = 64
 
@@ -32,41 +35,119 @@ def part_id(index, value):
     return prefix + "h" + sha256(value.encode("utf-8")).hexdigest()[:24]
 
 
-def _rename(item, index, fields):
+def _context_key(item):
+    context = item.get("context") or {}
+    return (context.get("domain"), tuple(sorted(context.get("viewpoints") or [])))
+
+
+def _provenance_key(item):
+    provenance = item.get("provenance") or {}
+    return tuple(provenance.get(key) for key in ("source_entity", "attributed_to", "basis"))
+
+
+def _qualifier_key(item):
+    qualifiers = item.get("qualifiers") or {}
+    return tuple(qualifiers.get(key) for key in ("polarity", "modality", "condition", "scope", "time"))
+
+
+def _endpoint(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False) if isinstance(value, dict) else value
+
+
+def _entity_key(item):
+    # 서버 검증기가 같은 개체로 보는 기준(종류·이름·맥락·식별자)과 같다. 이 기준이 같으면 한 문서에
+    # 두 번 둘 수 없으므로, 묶음 사이에서는 먼저 나온 개체 하나로 합친다(D-190).
+    identifiers = tuple(sorted((value.get("namespace"), value.get("value")) for value in item.get("identifiers") or []))
+    return (item.get("type"), item.get("label"), _context_key(item), identifiers)
+
+
+def _claim_key(item):
+    mapping = item.get("mapping") or {}
+    return (_endpoint(item.get("subject")), item.get("predicate"), _endpoint(item.get("object")),
+            mapping.get("within"), _qualifier_key(item), _context_key(item), _provenance_key(item))
+
+
+def _attribute_key(item):
+    return (item.get("subject"), item.get("property"), item.get("datatype"), item.get("value"), item.get("unit"),
+            _qualifier_key(item), _context_key(item), _provenance_key(item))
+
+
+def _rename(item, names, fields):
+    def rename(value):
+        return names.get(value, value) if type(value) is str else value
     for key in fields:
-        if type(item.get(key)) is str:
-            item[key] = part_id(index, item[key])
+        item[key] = rename(item.get(key))
     provenance = item.get("provenance")
     if type(provenance) is dict:
         for key in ("attributed_to", "source_entity"):
-            if type(provenance.get(key)) is str:
-                provenance[key] = part_id(index, provenance[key])
+            if key in provenance:
+                provenance[key] = rename(provenance[key])
     mapping = item.get("mapping")
-    if type(mapping) is dict and type(mapping.get("within")) is str:
-        mapping["within"] = part_id(index, mapping["within"])
+    if type(mapping) is dict and "within" in mapping:
+        mapping["within"] = rename(mapping["within"])
     return item
 
 
 def merge_parts(payloads):
-    """묶음 결과를 순서대로 이어 붙인다. 진단의 대상 번호도 합친 목록 기준으로 옮긴다."""
+    """묶음 결과를 순서대로 합친다. 서버 기준으로 같은 개체·주장은 하나만 남기고,
+    진단의 대상 번호도 합친 목록 기준으로 옮긴다."""
     versions = {payload["submission"]["schema_version"] for payload in payloads}
-    if len(versions) != 1:
+    if not versions <= {3, 4, 5, 6}:
         raise AnalysisClientError("segmented_schema_mismatch")
-    merged = {"schema_version": versions.pop(), **{name: [] for name in COLLECTIONS}}
+    # 스키마 3~6은 앞 판의 항목을 그대로 받는 확장이다. 묶음마다 고른 판이 달라도 가장 높은 판으로
+    # 합친다. 합친 결과는 저장 전 전체 검사를 다시 거친다.
+    merged = {"schema_version": max(versions), **{name: [] for name in COLLECTIONS}}
+    entity_at, claim_at, attribute_at = {}, {}, {}
     reports = []
     for index, payload in enumerate(payloads):
         submission = deepcopy(payload["submission"])
-        offsets = {name: len(merged[name]) for name in COLLECTIONS}
-        merged["entities"] += [_rename(item, index, ("id",)) for item in submission["entities"]]
-        merged["relations"] += [_rename(item, index, ("subject", "object")) for item in submission["relations"]]
-        merged["relation_candidates"] += [_rename(item, index, ("id", "subject", "object"))
-                                          for item in submission["relation_candidates"]]
-        merged["attributes"] += [_rename(item, index, ("id", "subject")) for item in submission["attributes"]]
+        positions = {name: {} for name in COLLECTIONS}
+        names = {}
+        for at, item in enumerate(submission["entities"]):
+            key = _entity_key(item)
+            if key in entity_at:
+                names[item["id"]] = merged["entities"][entity_at[key]]["id"]
+                positions["entities"][at] = entity_at[key]
+                continue
+            names[item["id"]] = part_id(index, item["id"])
+            item["id"] = names[item["id"]]
+            entity_at[key] = positions["entities"][at] = len(merged["entities"])
+            merged["entities"].append(item)
+        for at, item in enumerate(submission["relations"]):
+            _rename(item, names, ("subject", "object"))
+            key = _claim_key(item)
+            if key in claim_at:
+                positions["relations"][at] = claim_at[key][1]
+                continue
+            claim_at[key] = ("relations", len(merged["relations"]))
+            positions["relations"][at] = len(merged["relations"])
+            merged["relations"].append(item)
+        for at, item in enumerate(submission["relation_candidates"]):
+            _rename(item, names, ("subject", "object"))
+            key = _claim_key(item)
+            if key in claim_at:
+                positions["relation_candidates"][at] = None
+                continue
+            item["id"] = part_id(index, item["id"])
+            claim_at[key] = ("relation_candidates", len(merged["relation_candidates"]))
+            positions["relation_candidates"][at] = len(merged["relation_candidates"])
+            merged["relation_candidates"].append(item)
+        for at, item in enumerate(submission["attributes"]):
+            _rename(item, names, ("subject",))
+            key = _attribute_key(item)
+            if key in attribute_at:
+                positions["attributes"][at] = attribute_at[key]
+                continue
+            item["id"] = part_id(index, item["id"])
+            attribute_at[key] = positions["attributes"][at] = len(merged["attributes"])
+            merged["attributes"].append(item)
         report = deepcopy(payload["diagnostics"])
         for finding in report["findings"]:
             target = finding.get("target")
-            if type(target) is dict and target.get("collection") in offsets:
-                target["index"] += offsets[target["collection"]]
+            if type(target) is dict and target.get("collection") in positions:
+                moved = positions[target["collection"]].get(target["index"])
+                # 합치며 빠진 중복 후보를 가리키면 대상 없이 판정만 남긴다.
+                finding["target"] = None if moved is None else {**target, "index": moved}
         reports.append(report)
     return merged, reports
 
@@ -101,7 +182,9 @@ async def run(**arguments):
         return await _run(**arguments, state=state)
     except AnalysisClientError as error:
         cache = state.get("cache")
-        if cache is not None and error.code in _REJECT_CACHE:
+        # 묶음은 하나씩 검사를 통과한 뒤에만 보관한다. 합친 뒤의 거부는 묶음 탓이 아니므로 보관을 남겨
+        # 합치기를 고친 다음 실행이 AI를 다시 부르지 않게 한다.
+        if cache is not None and error.code in _REJECT_CACHE and not state.get("merging"):
             marker = private_directory(cache / "rejected")
             if not (marker / "reason.json").exists():
                 _write(marker / "reason.json", {"code": error.code, "automatic_retry": False,
@@ -111,16 +194,15 @@ async def run(**arguments):
 
 async def _run(*, fixed, directory, job_directory, document, adapter, lease, current, executions,
                execution_config_sha256, input_view, rules_view, semantic_check, timings, state,
-               part_characters=segmented_input.PART_CHARACTERS):
-    """묶음 결과는 서버에 보내지 않고, 합친 전체 산출물만 호출자에게 돌려준다."""
+               part_characters=segmented_input.PART_CHARACTERS, reuse=None):
+    """묶음 결과는 서버에 보내지 않고, 합친 전체 산출물만 호출자에게 돌려준다.
+
+    reuse는 문서별 보관함(PartStore)이다. 이전 판본과 글이 같은 묶음은 AI를 다시 부르지 않는다(D-193)."""
     if semantic_check:
         raise AnalysisClientError("segmented_semantic_check_unavailable")
     captured = load_input(fixed, directory)
     basis = fixed_basis(fixed, directory, document)
     basis["segmented_coordinates"] = segmented_input.source_coordinates(basis["source"])
-    parts = segmented_input.plan_parts(basis["source"], part_characters=part_characters,
-                                       coordinates=basis["segmented_coordinates"])
-    basis["segmented_body_start"] = parts[0]["start"]
     binding = segmented_input.cache_binding(captured["manifest"], source_revision=basis["expected_revision"],
         execution_config_sha256=execution_config_sha256, input_view=input_view, rules_view=rules_view,
         policy=segmented_input.part_configuration(part_characters))
@@ -129,16 +211,25 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     lease.check()
     cache = _generation(parent, binding)
     state["cache"] = cache
-    manifest = {"binding": binding, "segments": parts}
+    planner = reuse.open(basis["expected_revision"]).plan if reuse else segmented_input.plan_parts
     if (cache / "plan.json").exists():
         try:
             previous = json.loads(_local_bytes(cache, "plan.json", MAX_ARTIFACT_BYTES))
-        except (ValueError, TypeError, UnicodeError):
+            parts = previous["segments"]
+            # 시작한 작업은 처음 정한 경계를 끝까지 쓴다. 본문을 빈틈없이 덮는지 다시 확인한다.
+            at = len(basis["source"]) - len(parse_document(basis["source"]).body)
+            for index, part in enumerate(parts):
+                if part != segmented_input.part_range(basis["source"], index, at, part["end"]) or part["end"] <= at:
+                    raise ValueError()
+                at = part["end"]
+            if previous["binding"] != binding or at != len(basis["source"]):
+                raise ValueError()
+        except (KeyError, ValueError, TypeError, UnicodeError):
             raise AnalysisClientError("segmented_cache_mismatch") from None
-        if previous != manifest:
-            raise AnalysisClientError("segmented_cache_mismatch")
     else:
-        _write(cache / "plan.json", manifest)
+        parts = planner(basis["source"], part_characters=part_characters, coordinates=basis["segmented_coordinates"])
+        _write(cache / "plan.json", {"binding": binding, "segments": parts})
+    basis["segmented_body_start"] = parts[0]["start"]
     _write(directory / "segmented-plan.json", {"policy": segmented_input.PART_POLICY, "segments": parts,
         "binding_sha256": canonical_json_hash(binding), "phase_count": 1,
         "publication": "only_after_all_parts_pass"})
@@ -152,6 +243,28 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         async with checking:
             await outer_current()
 
+    def keep(filename, part, payload, execution):
+        _write(cache / filename, {"binding": binding, "segment": part,
+            "input_graph_sha256": None, "initial_diagnostics_sha256": None,
+            "payload": payload, "payload_sha256": canonical_json_hash(payload), "execution": execution})
+
+    def adopt(part, assembled, filename):
+        """이전 판본의 같은 묶음을 현재 원문으로 다시 검사하고, 통과한 것만 이번 결과로 쓴다."""
+        found = reuse.find(part, source=basis["source"], coordinates=basis["segmented_coordinates"],
+                           identity=assembled["identity"])
+        if found is None:
+            return None
+        try:
+            if not _inspect(found["payload"], assembled, basis, part, None, None, unique_evidence=False)["passed"]:
+                return None
+        except AnalysisClientError:
+            return None
+        execution = {key: value for key, value in found["execution"].items() if key != "execution_config_sha256"}
+        if execution_config_sha256 is not None:
+            execution["execution_config_sha256"] = execution_config_sha256
+        keep(filename, part, found["payload"], execution)
+        return {"payload": found["payload"], "execution": execution}
+
     async def one(part):
         assembled = segmented_input.assemble(captured, fixed, document=document, segment=part,
             input_view=input_view, rules_view=rules_view, coordinates=basis["segmented_coordinates"], phase="part")
@@ -160,8 +273,14 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             await current()
             lease.check()
             saved = _cache(cache, filename, binding=binding, segment=part, assembled=assembled, graph=None,
-                           basis=basis, initial_report=None)
+                           basis=basis, initial_report=None, unique_evidence=False)
+            if saved is None and reuse:
+                saved = adopt(part, assembled, filename)
             if saved is not None:
+                if reuse:
+                    # 이번 회차만 보면 전체 묶음이 있게 한다. 다음 수정은 직전 회차만 찾는다.
+                    reuse.save(part, source=basis["source"], coordinates=basis["segmented_coordinates"],
+                               payload=saved["payload"], execution=saved["execution"])
                 _part_review(saved["payload"], basis, part)
                 reused.append({"phase": "part", "index": part["index"]})
                 last_execution[part["index"]] = saved["execution"]
@@ -187,7 +306,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 payload = result["value"]
                 _write(attempt / "output.json", payload)
                 try:
-                    validation = _inspect(payload, assembled, basis, part, None, None)
+                    validation = _inspect(payload, assembled, basis, part, None, None, unique_evidence=False)
                 except AnalysisClientError as error:
                     validation = {"passed": False, "repairable": True,
                         "errors": [{"path": "/", "code": error.code,
@@ -197,10 +316,12 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 if validation["passed"]:
                     # 묶음마다 범위 전체 검토·미독 없음을 확인한다. 미독을 합친 뒤로 미루지 않는다.
                     # 형식이 맞은 결과는 먼저 남긴다. 미독으로 멈춰도 다시 시작할 때 AI를 또 부르지 않는다.
-                    _write(cache / filename, {"binding": binding, "segment": part,
-                        "input_graph_sha256": None, "initial_diagnostics_sha256": None,
-                        "payload": payload, "payload_sha256": canonical_json_hash(payload), "execution": execution})
+                    keep(filename, part, payload, execution)
+                    original = deepcopy(payload)
                     _part_review(payload, basis, part)
+                    if reuse:
+                        reuse.save(part, source=basis["source"], coordinates=basis["segmented_coordinates"],
+                                   payload=original, execution=execution)
                     last_execution[part["index"]] = execution
                     return deepcopy(payload)
                 if not validation["repairable"]:
@@ -209,6 +330,47 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                     raise AnalysisClientError("analysis_draft_repair_exhausted")
                 prompt = repair_prompt(assembled["prompt"], payload, validation, repair + 1)
             raise AnalysisClientError("analysis_draft_invalid")
+
+    async def connect(graph, diagnostics):
+        """묶음 사이 연결을 붙인다(D-194). 같은 그래프로 끝낸 결과가 있으면 AI를 부르지 않는다."""
+        basis_sha256 = canonical_json_hash({"policy": part_links.POLICY, "graph": graph})
+
+        def check(submission):
+            return inspect({"submission": submission, "diagnostics": diagnostics, "document": document}, basis)
+
+        path = cache / f"links-{basis_sha256}.json"
+        done = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES)) if path.exists() else None
+        previous = reuse.links() if reuse else None
+        if done is None and previous and previous["basis_sha256"] == basis_sha256:
+            done = previous
+        if done is not None:
+            linked, _ = part_links.add(graph, part_links._carried(done["items"], graph, basis["source"]), check)
+            return linked, {**part_links.counts(done["items"]), "reused": True}
+        root = private_directory(directory / "links", exist_ok=False)
+
+        async def call(name, prompt, schema):
+            async with gate:
+                await current()
+                lease.check()
+                attempt = private_directory(root / name, exist_ok=False)
+                result = await timings.parallel("ai_initial", lease.guard(adapter.run(prompt=prompt, schema=schema,
+                    output_schema=schema, directory=attempt / "invocation")), stage="extract_ontology",
+                    segment_phase="links", segment=name)
+                executions.append({key: result["execution"].get(key) for key in _EXECUTION_FIELDS})
+                if next(Draft202012Validator(schema).iter_errors(result["value"]), None) is not None:
+                    raise AnalysisClientError("ai_invalid_result")
+                return result["value"]
+
+        linked, items, warnings = await part_links.find(graph, source=basis["source"], parts=parts, call=call, check=check,
+                                                        saved=previous["items"] if previous else None)
+        if warnings:
+            diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
+        else:
+            value = {"basis_sha256": basis_sha256, "items": items}
+            _write(path, value)
+            if reuse:
+                reuse.save_links(value)
+        return linked, {**part_links.counts(items), "reused": False, "complete": not warnings}
 
     tasks = [asyncio.ensure_future(one(part)) for part in parts]
     try:
@@ -219,7 +381,12 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+    state["merging"] = True
     graph, reports = merge_parts(payloads)
+    diagnostics = segmented_diagnostics.merge(reports, submission=graph, check=accept_reported)
+    found = None
+    if part_links.crosses(graph) and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
+        graph, found = await connect(graph, diagnostics)
     limits = dict(zip(COLLECTIONS, (constants.MAX_ENTITIES, constants.MAX_RELATIONS,
                                     constants.MAX_RELATION_CANDIDATES, constants.MAX_ATTRIBUTES)))
     if any(len(graph[name]) > limits[name] for name in COLLECTIONS):
@@ -227,7 +394,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         _write(directory / "segmented-over-limit.json", {"item_counts": {name: len(graph[name]) for name in COLLECTIONS},
                                                          "limits": limits})
         raise AnalysisClientError("segmented_graph_limit")
-    payload = {"submission": graph, "diagnostics": segmented_diagnostics.merge(reports, submission=graph, check=accept_reported)}
+    payload = {"submission": graph, "diagnostics": diagnostics}
     validation = inspect({**payload, "document": document}, basis)
     if not validation["passed"]:
         _write(directory / "segmented-merge-validation.json", validation)
@@ -239,6 +406,9 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         "payload_sha256": canonical_json_hash(payload),
         "item_counts": {name: len(graph[name]) for name in COLLECTIONS},
         "schema_limit_count": sum(item["verdict"] == "schema_limit" for item in payload["diagnostics"]["findings"]),
-        "cross_part_relations": "not_reconciled", "semantic_completeness": "not_certified",
+        "cross_part_relations": found or "not_checked", "semantic_completeness": "not_certified",
         "semantic_validation": "ai_self_check", "human_approval": False})
-    return {"payload": payload, "execution": last_execution[parts[-1]["index"]]}
+    # 실행 영수증에는 이번에 실제로 부른 AI 호출을 우선 싣는다.
+    called = sorted(set(last_execution) - {item["index"] for item in reused}) or sorted(last_execution)
+    return {"payload": payload, "execution": last_execution[called[-1]],
+            "part_count": len(parts), "reused_count": len(reused)}

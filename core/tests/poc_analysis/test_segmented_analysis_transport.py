@@ -2,6 +2,7 @@
 
 from io import BytesIO
 import json
+from core.client.analysis import prepare
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -29,6 +30,9 @@ class LargeAdapter(RetainedLimitAdapter):
         return {"provider": "codex", "cli_version": "synthetic-large-transport"}
 
     async def run(self, **kwargs):
+        if "FIXED_INPUT_DATA" not in kwargs["prompt"]:
+            # 묶음 사이 연결 단계(D-194)는 test_part_links에서 확인한다.
+            return {"value": {name: [] for name in kwargs["schema"]["properties"]}, "execution": {}}
         if self.stop_at_call is not None and self.calls + 1 == self.stop_at_call:
             self.calls += 1
             raise AnalysisClientError("synthetic_transport_interruption")
@@ -48,7 +52,9 @@ class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
             return access_value(self.policy.authorize(self.user["token"], self.tenant, permission or "read"))
         store = scope.store
         sources = SourceStore(store)
-        text = "Pump.\nPump direction is toward.\n" + "x" * filler + "\n"
+        # 묶음마다 글이 달라야 한다. 똑같은 글의 묶음은 한 결과를 함께 쓴다(D-193).
+        filling = "".join(f"{number:015d}x" for number in range(filler // 16 + 1))[:filler]
+        text = "Pump.\nPump direction is toward.\n" + filling + "\n"
         staged = sources.stage(BytesIO(text.encode()), kind="text", title="Large", format="txt")
         receipt = sources.commit(staged, tenant=self.tenant, user_id=self.user["user_id"],
             request_id=uuid4().hex, authorize=authorize)
@@ -117,8 +123,9 @@ class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
         store, jobs, text, original_conversion = self.large_registration()
         with patch.object(segmented_input, "ENABLED", True):
             first = LargeAdapter(stop_at_call=8)
+            cache = self.root / "part-cache"
             with self.assertRaises(Exception) as stopped:
-                await self.execute(first)
+                await self.execute(first, part_cache=cache)
             self.assertEqual(client_error_code(stopped.exception), "synthetic_transport_interruption")
             saved = store.read("large.md")
             self.assertEqual(parse_document(saved.content).body, text)
@@ -129,7 +136,7 @@ class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(wiki_writes[0]["content_ref"]["component"], "data/registration.md")
             self.assertLess(len(canonical_json_bytes(wiki_writes[0])), 4096)
             self.assertEqual(self.graph_writes(), [])
-            finished_segments = len(list((self.root / "work" / self.job_id / "segmented").rglob("part-*.json")))
+            finished_segments = len(list((cache / self.job_id / "segmented").rglob("part-*.json")))
             self.assertGreaterEqual(finished_segments, 5)
             total_parts = len(json.loads(next((self.root / "work" / self.job_id).rglob("segmented-plan.json")).read_text())["segments"])
             # 최종 저장 응답을 잃어도 같은 request_id 조회로 확인한다.
@@ -142,7 +149,10 @@ class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
                 return value
             second = LargeAdapter()
             with patch.object(workflow, "tool_call", side_effect=lose_graph_reply):
-                resumed = await self.execute(second, reclaim=True)
+                # 앱처럼 새 작업 폴더로 다시 시작해도 고정 보관 위치의 끝난 묶음을 재사용한다.
+                resumed = await prepare(base_url=self.base, tenant=self.tenant, job_id=self.job_id,
+                    token=self.user["token"], work_dir=self.root / "work-second", adapter=second,
+                    reclaim=True, part_cache=cache)
             self.assertEqual(resumed["ai_execution"]["status"], "stored")
             # 끝난 묶음은 다시 부르지 않고 남은 묶음만 부른다.
             self.assertEqual(second.calls, total_parts - finished_segments)

@@ -15,12 +15,14 @@ from tools.cli_io import add_ai_arguments, cancellation_handler, emit_json as em
 async def execute(args, token):
     event = asyncio.Event()
     with cancellation_handler(event.set):
-        adapter = create_adapter(args.ai_provider, cli=args.ai_cli, model=args.ai_model, timeout_seconds=args.ai_timeout) if args.run_ai else None
+        adapter = create_adapter(args.ai_provider, cli=args.ai_cli, model=args.ai_model,
+            # 문서 전체는 한 번의 답이 15분을 넘는다. 처음 등록과 같은 제한을 쓰고 한 문장만 짧게 둔다.
+            timeout_seconds=args.ai_timeout or (900 if args.sentence_sha256 else 3600)) if args.run_ai else None
         return await run_proposal(base_url=args.server, tenant=args.tenant, token=token, profile=args.profile,
             work_dir=args.work_dir, proposal_id=args.proposal_id, execution_id=args.execution_id,
             request_id=args.request_id, expected_proposal_revision=args.expected_proposal_revision,
             reason=args.reason, adapter=adapter, semantic_check=args.semantic_check, resume_dir=args.resume_dir,
-            sentence_sha256=args.sentence_sha256,
+            sentence_sha256=args.sentence_sha256, part_cache=args.part_cache,
             cancel=args.cancel, receipt_request_id=args.receipt_request_id, on_event=emit, cancel_event=event)
 
 
@@ -40,7 +42,8 @@ def main(argv=None):
     mode.add_argument("--cancel", action="store_true", help="Cancel the specified server execution without running AI.")
     mode.add_argument("--receipt-request-id", help="Read the exact proposal link receipt without executing or resubmitting.")
     parser.add_argument("--semantic-check", action="store_true")
-    add_ai_arguments(parser)
+    parser.add_argument("--part-cache", type=Path, help="Protected local cache of finished extraction parts, shared with registration (D-193).")
+    add_ai_arguments(parser, default_timeout=None)
     args = parser.parse_args(argv)
     try:
         value = asyncio.run(execute(args, read_token(args.token_file)))

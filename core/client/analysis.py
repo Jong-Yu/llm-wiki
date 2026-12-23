@@ -130,7 +130,7 @@ async def _download(http, endpoint, directory, source, *, text=True):
 async def prepare(*, base_url, tenant, job_id, token, work_dir, reclaim=False,
                   prepare_input=False, context_documents=None, adapter=None, profile=None,
                   expected_job_revision=None, semantic_check=False, input_view="full", rules_view="full",
-                  session_registry=None, execution_claim_id=None):
+                  session_registry=None, execution_claim_id=None, part_cache=None):
     """작업을 확인해 인계하고, 어댑터를 명시한 경우에만 실제 AI 단계를 실행한다."""
     from .ai.timings import StageTimings, outcome
     timings, local = StageTimings(), {}
@@ -140,7 +140,7 @@ async def prepare(*, base_url, tenant, job_id, token, work_dir, reclaim=False,
             context_documents=context_documents, adapter=adapter, profile=profile,
             expected_job_revision=expected_job_revision, semantic_check=semantic_check,
             input_view=input_view, rules_view=rules_view, session_registry=session_registry,
-            timings=timings, local=local, execution_claim_id=execution_claim_id)
+            timings=timings, local=local, execution_claim_id=execution_claim_id, part_cache=part_cache)
     except BaseException as error:
         # workflow 진입 뒤에는 기존 ai-failure가 기록한다. 준비 실패 관측은
         # 원래 예외를 가리지 않고, 이미 생성한 이번 실행 디렉터리에만 보존한다.
@@ -164,7 +164,7 @@ async def prepare(*, base_url, tenant, job_id, token, work_dir, reclaim=False,
 async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                    prepare_input, context_documents, adapter, profile, expected_job_revision,
                    semantic_check, input_view, rules_view, session_registry, timings, local,
-                   execution_claim_id=None):
+                   execution_claim_id=None, part_cache=None):
     base = server_url(base_url)
     from .ai.input_view import INPUT_VIEWS
     if input_view not in INPUT_VIEWS:
@@ -283,7 +283,8 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                     completed_stages=completed, prior_receipts=prior_receipts, semantic_check=semantic_check,
                     input_view=input_view, rules_view=rules_view, execution_configuration=execution_config,
                     execution_config_sha256=execution_config_hash,
-                    session_registry=registry_path(root, session_registry), timings=timings)
+                    session_registry=registry_path(root, session_registry), timings=timings,
+                    part_cache=part_cache)
                 output["job_revision"] = output["ai_execution"]["job_revision"]
                 output["lease_revision"] = output["ai_execution"]["lease_revision"]
                 # 처음 인계 시점의 준비 상태와 지금 확인한 저장 결과를 혼동하지 않게 구분한다.

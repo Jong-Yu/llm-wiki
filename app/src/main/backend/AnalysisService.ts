@@ -992,6 +992,9 @@ export class AnalysisService {
         execution.workDirectory,
         '--session-registry',
         join(dirname(privateRoot), 'ai-session-refs'),
+        // 끝난 추출 묶음을 실행 폴더 밖에 두어 다시 시작할 때 재사용합니다(D-190).
+        '--part-cache',
+        join(dirname(privateRoot), 'analysis-part-cache'),
         '--profile',
         context.selection.profile,
         '--run-ai',

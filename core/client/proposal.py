@@ -18,7 +18,12 @@ from mcp.client.streamable_http import streamable_http_client
 
 from core.client.analysis import _identifier, _private_directory, server_url, _same_job
 from core.client.ai.assembly import assemble_input
+from core.client.ai.draft_validation import fixed_basis
 from core.client.ai.lease import LeaseKeeper
+from core.client.ai.part_reuse import PartStore, scope
+from core.client.ai.part_workflow import run as run_parts
+from core.client.ai.segmented_input import needs_parts, part_characters_for
+from core.client.ai.timings import StageTimings
 from core.client.inputs import receive_input, load_input
 from core.client.transport import AnalysisClientError, tool_call, client_error_code
 from core.client.supervision import supervise
@@ -54,7 +59,9 @@ async def _call(http, method, path, body=None):
 
 
 class ProposalExecution:
-    def __init__(self, http, *, base, tenant, proposal_id, profile, directory, on_event, cancel_event):
+    def __init__(self, http, *, base, tenant, proposal_id, profile, directory, on_event, cancel_event,
+                 part_cache=None):
+        self.part_cache = part_cache
         self.http, self.base, self.tenant = http, base, tenant
         self.proposal_id, self.profile, self.directory = proposal_id, profile, directory
         self.on_event, self.cancel_event = on_event, cancel_event or asyncio.Event()
@@ -424,6 +431,23 @@ class ProposalExecution:
             raise AnalysisClientError("proposal_new_execution_required")
         return await self.run_stages(adapter, job["lease_revision"])
 
+    def part_store(self, manifest, document, adapter):
+        if self.part_cache is None:
+            return None
+        return PartStore(self.part_cache, scope(manifest, document=document, adapter=adapter,
+            part_characters=part_characters_for(adapter), input_view="full", rules_view="full"))
+
+    async def extract_parts(self, adapter, document, lease, store):
+        """큰 문서는 처음 등록과 같은 나눠 추출을 쓰고, 글이 그대로인 묶음은 이전 결과를 쓴다(D-193)."""
+        if hasattr(adapter, "persist_session"):
+            adapter.persist_session = False
+        result = await run_parts(fixed=self.fixed, directory=self.directory, job_directory=self.directory,
+            document=document, adapter=adapter, lease=lease, current=self.current, executions=[],
+            execution_config_sha256=None, input_view="full", rules_view="full", semantic_check=False,
+            timings=StageTimings(), part_characters=part_characters_for(adapter), reuse=store)
+        self.emit("progress", phase="extracting", part_count=result["part_count"], reused_count=result["reused_count"])
+        return {"value": result["payload"], "execution": {**result["execution"], "status": "completed"}}
+
     async def run_stages(self, adapter, lease_revision):
         document = self.proposal["basis"]["target_document"]
         sentence = self.execution.get("sentence_target")
@@ -434,12 +458,22 @@ class ProposalExecution:
             sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
         record(self.directory, "assembly.json", assembled["assembly"])
         target = next(item for item in assembled["manifest"]["dependency"]["documents"] if item["document"] == document)
+        parts = sentence is None and needs_parts(assembled["prompt"],
+            fixed_basis(self.fixed, self.directory, document)["source"], adapter)
+        if parts and self.semantic_check:
+            # 별도 의미 검사는 전체 문서를 한 번에 읽어야 한다. AI를 부르기 전에 알린다.
+            raise AnalysisClientError("segmented_semantic_check_unavailable")
+        store = self.part_store(assembled["manifest"], document, adapter) if parts else None
         async with LeaseKeeper(self.http, tenant=self.tenant, job_id=self.job_id, run_id=self.run_id,
                                lease_revision=lease_revision) as lease:
             draft = read_record(self.directory, "draft.json")
             if draft is None:
                 await self.current()
                 self.emit("progress", phase="extracting")
+            if draft is None and parts:
+                draft = await self.guarded(self.extract_parts(adapter, document, lease, store), lease)
+                record(self.directory, "draft.json", draft)
+            elif draft is None:
                 cache = ({"cache_prefix_characters": assembled["cache_prefix_characters"]}
                          if getattr(adapter, "supports_cache_prefix", False) else {})
                 draft = await self.guarded(adapter.run(prompt=assembled["prompt"], schema=assembled["schema"],
@@ -451,7 +485,7 @@ class ProposalExecution:
                 self.emit("candidate_preview", text=raw[:65536].decode("utf-8", errors="ignore"),
                           complete=len(raw) <= 65536, truncated=len(raw) > 65536, saved=False)
             observed = draft["execution"]
-            if observed.get("status") != "completed" or observed.get("prompt_sha256") != assembled["assembly"]["prompt_sha256"]:
+            if observed.get("status") != "completed" or not parts and observed.get("prompt_sha256") != assembled["assembly"]["prompt_sha256"]:
                 raise AnalysisClientError("proposal_draft_mismatch")
             if sentence is not None:
                 from core.modules.analysis_proposals.sentences import check_fragment, sentence_window
@@ -477,6 +511,8 @@ class ProposalExecution:
                 arguments = await self.submit_result(name, arguments)
                 await self.link(name, arguments)
             await submit("candidate", draft["value"]["diagnostics"])
+            if store:
+                store.complete()
             if self.semantic_check:
                 from core.client.semantic_check import run_semantic_check
                 report = read_record(self.directory, "semantic-report.json")
@@ -496,7 +532,8 @@ class ProposalExecution:
 async def run_proposal(*, base_url, tenant, token, work_dir, proposal_id, profile=None, adapter=None,
                        execution_id=None, request_id=None, expected_proposal_revision=None,
                        reason="Explicit personal AI re-extraction", semantic_check=False, resume_dir=None,
-                       cancel=False, receipt_request_id=None, on_event=None, cancel_event=None, sentence_sha256=None):
+                       cancel=False, receipt_request_id=None, on_event=None, cancel_event=None, sentence_sha256=None,
+                       part_cache=None):
     """인증된 사용자 범위를 확인하고 명시 adapter에서만 AI 실행을 시작한다."""
     base = server_url(base_url)
     _identifier(proposal_id)
@@ -531,7 +568,7 @@ async def run_proposal(*, base_url, tenant, token, work_dir, proposal_id, profil
     async with httpx2.AsyncClient(base_url=base + "/", headers={"Authorization": "Bearer " + token},
             timeout=15, trust_env=False, follow_redirects=False) as http:
         runner = ProposalExecution(http, base=base, tenant=tenant, proposal_id=proposal_id, profile=profile,
-            directory=directory, on_event=on_event, cancel_event=cancel_event)
+            directory=directory, on_event=on_event, cancel_event=cancel_event, part_cache=part_cache)
         return await runner.execute(adapter=adapter, execution_id=execution_id, request_id=request_id,
             expected_proposal_revision=expected_proposal_revision, reason=reason, semantic_check=semantic_check,
             resume=bool(resume_dir), cancel=cancel, receipt_request_id=receipt_request_id,

@@ -4,7 +4,7 @@ import type { AiActivity } from '@contracts/aiSessions.contract';
 import { aiArguments, personalAi } from './personalAi';
 import type { PersonalAi } from './personalAi';
 import { access } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
 import { z } from 'zod';
 import {
@@ -501,6 +501,8 @@ export class ProposalExecutionService {
         execution.tokenFile,
         '--work-dir',
         execution.workDirectory,
+        '--part-cache',
+        join(dirname(runtime.privateRoot), 'analysis-part-cache'),
         '--run-ai',
         ...(sentenceHash ? ['--sentence-sha256', sentenceHash] : []),
         ...aiArguments(runtime.ai),

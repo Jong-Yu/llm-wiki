@@ -23,12 +23,15 @@ from .values import _revision
 
 DRAFT_VALIDATION_VERSION = 2
 DIAGNOSTIC_WORK_POLICY = "bounded_evidence_and_anchor_scan_paths_v2"
-MAX_SUBMISSION_BYTES = 1024 * 1024
-MAX_INPUT_NODES = 20000
+# 검사 작업 예산은 문서당 그래프 상한(D-189)에 맞춘다. 옛 값(1 MiB·노드 2만)은 개체 100개 시절의 크기라,
+# 상한 안의 그래프도 '입력 한도'로 거부했다. 항목 하나는 한정어·근거를 합쳐 약 15~20개 노드다.
+MAX_SUBMISSION_BYTES = constants.MAX_ONTOLOGY_BYTES
+MAX_INPUT_NODES = 20 * (constants.MAX_ENTITIES + constants.MAX_RELATIONS
+                        + constants.MAX_RELATION_CANDIDATES + constants.MAX_ATTRIBUTES)
 MAX_INPUT_DEPTH = 32
 MAX_ERRORS = 100
-MAX_SCHEMA_STEPS = 200000
-MAX_CORE_ITEM_VISITS = 200000
+MAX_SCHEMA_STEPS = 10 * MAX_INPUT_NODES
+MAX_CORE_ITEM_VISITS = 10 * MAX_INPUT_NODES
 MAX_SOURCE_SCAN_WORK = 512 * 1024 * 1024
 COLLECTIONS = ("entities", "relations", "relation_candidates", "attributes")
 _LIMITS = (constants.MAX_ENTITIES, constants.MAX_RELATIONS,

@@ -29,7 +29,8 @@ from .sentences import sentence_ranges
 
 MAX_PROPOSALS = 200
 MAX_EVENTS = 100
-MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+# 이미 추출한 큰 문서는 원문·현재 검토 상태·이전 그래프를 함께 고정한다. 등록의 고정 묶음과 같은 한도다(D-194).
+MAX_CAPTURE_BYTES = limits.MAX_REGISTRATION_BUNDLE_BYTES
 MAX_CANDIDATES = 100
 MAX_CANDIDATE_TOTAL_BYTES = 32 * 1024 * 1024
 

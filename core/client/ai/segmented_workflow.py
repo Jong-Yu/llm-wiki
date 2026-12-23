@@ -66,8 +66,11 @@ def _new_items(submission, graph):
     return additions
 
 
-def _evidence_in_window(items, content, source, source_offset):
-    """새 주장의 모든 근거는 실제로 제공한 원문 범위에서 가져와야 한다."""
+def _evidence_in_window(items, content, source, source_offset, unique=True):
+    """새 주장의 모든 근거는 실제로 제공한 원문 범위에서 가져와야 한다.
+
+    unique는 누적 구간 방식의 기준이다. 서버는 일반 근거에 유일성을 요구하지 않으므로
+    나눠 추출(D-190)은 범위 안에 있는지만 본다(인용 위치 관계는 서버가 따로 검사한다)."""
     pending = [items]
     while pending:
         value = pending.pop()
@@ -75,7 +78,7 @@ def _evidence_in_window(items, content, source, source_offset):
             evidence = value.get("evidence")
             if evidence is not None and (type(evidence) is not str or evidence not in content):
                 raise AnalysisClientError("segmented_evidence_outside_window")
-            if evidence is not None:
+            if evidence is not None and unique:
                 at = source.find(evidence, source_offset)
                 if source.find(evidence, at + 1) >= 0:
                     raise AnalysisClientError("segmented_evidence_ambiguous")
@@ -84,14 +87,14 @@ def _evidence_in_window(items, content, source, source_offset):
             pending.extend(value)
 
 
-def _inspect(payload, assembled, basis, segment, graph, initial_report=None):
+def _inspect(payload, assembled, basis, segment, graph, initial_report=None, unique_evidence=True):
     """전체 판본 검사와 부분 범위 검사를 모두 통과해야 재사용 가능한 결과가 된다."""
     failure = next(Draft202012Validator(assembled["schema"]).iter_errors(payload), None)
     if failure is not None or payload.get("segment") != assembled["identity"]:
         raise AnalysisClientError("segmented_output_mismatch")
     additions = _new_items(payload["submission"], graph)
     _evidence_in_window(additions, basis["source"][segment["start"]:segment["end"]], basis["source"],
-                        basis.get("segmented_body_start", 0))
+                        basis.get("segmented_body_start", 0), unique=unique_evidence)
     # 진단 인용이 다른 범위로 빠져나가 전체 문서를 이미 읽은 것처럼 보고하지 못한다.
     lines = segmented_input._line_view(basis["source"], segment, basis.get("segmented_coordinates"))
     first, last = lines[0]["number"], lines[-1]["number"]
@@ -145,7 +148,7 @@ def _final_review(payload, basis, segment):
         raise AnalysisClientError("segmented_review_incomplete")
 
 
-def _cache(cache, filename, *, binding, segment, assembled, graph, basis, initial_report):
+def _cache(cache, filename, *, binding, segment, assembled, graph, basis, initial_report, unique_evidence=True):
     """캐시도 매번 같은 원문·스키마·실행 설정으로 검사한다. 옛 검증 표시는 믿지 않는다."""
     path = cache / filename
     if not path.exists():
@@ -157,7 +160,7 @@ def _cache(cache, filename, *, binding, segment, assembled, graph, basis, initia
                 or value["initial_diagnostics_sha256"] != assembled["assembly"]["initial_diagnostics_sha256"]
                 or value["payload_sha256"] != canonical_json_hash(value["payload"])):
             raise ValueError()
-        report = _inspect(value["payload"], assembled, basis, segment, graph, initial_report)
+        report = _inspect(value["payload"], assembled, basis, segment, graph, initial_report, unique_evidence)
         if not report["passed"]:
             raise ValueError()
         if assembled["assembly"]["phase"] == "reconcile":
