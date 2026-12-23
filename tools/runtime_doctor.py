@@ -97,7 +97,7 @@ async def diagnose(args):
     # Diagnostics do not install OCR or run recognition on user documents.
     try:
         from core.client.source_conversion_formats import diagnostics
-        result["conversion"] = diagnostics(language=getattr(args, "ocr_language", "eng"))
+        result["conversion"] = diagnostics()
     except Exception:
         result["conversion"] = {"status": "unavailable", "code": "conversion_diagnostic_unavailable"}
     # Office 미리보기는 설치 파일의 위치만 확인한다. 문서 변환이나 프로그램 실행은 하지 않는다.
@@ -153,7 +153,6 @@ def main(argv=None):
     parser.add_argument("--ai-provider", choices=("codex", "claude"), default="codex")
     parser.add_argument("--ai-cli", help="Selected provider's executable; defaults to its name.")
     parser.add_argument("--skip-ai", action="store_true")
-    parser.add_argument("--ocr-language", default="eng")
     parser.add_argument("--server")
     parser.add_argument("--token-file", type=Path)
     parser.add_argument("--tenant")

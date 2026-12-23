@@ -105,7 +105,7 @@ class PresentationDiagramTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.source = Path(temporary.name) / 'diagram.pptx'
         diagnostics = patch.object(formats, 'diagnostics', return_value={
-            'packages': {}, 'tesseract': {'version': None},
+            'packages': {}, 'ocr': {'engine': 'PP-OCRv5', 'version': None},
         })
         diagnostics.start()
         self.addCleanup(diagnostics.stop)

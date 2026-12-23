@@ -40,6 +40,22 @@ const diagnosticMessages: ReadonlyMap<string, string> = new Map([
     'ocr_low_or_missing_confidence_text_retained_manual_review_required',
     '인식한 문자는 보관됐지만 정확도를 확인해야 합니다. 원본과 대조해 주세요.',
   ],
+  [
+    'ocr_code_picture_symbols_may_be_missing',
+    '코드 그림은 괄호·따옴표 같은 기호가 빠졌을 수 있습니다. 원본과 대조해 주세요.',
+  ],
+  [
+    'ai_and_ocr_numbers_differ',
+    'AI가 읽은 숫자와 문자 인식 결과의 숫자가 다릅니다. 숫자를 원본과 대조해 주세요.',
+  ],
+  [
+    'ai_picture_reading_failed_ocr_text_kept',
+    '일부 그림을 AI로 다시 읽지 못해 문자 인식 결과를 그대로 두었습니다. 원본과 대조해 주세요.',
+  ],
+  [
+    'ai_picture_reading_limit_ocr_text_kept',
+    'AI로 다시 읽을 그림이 많아 일부는 문자 인식 결과를 그대로 두었습니다. 원본과 대조해 주세요.',
+  ],
 ]);
 
 const contentGapCodes: ReadonlySet<string> = new Set([

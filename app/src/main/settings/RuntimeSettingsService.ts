@@ -14,14 +14,7 @@ import {
   readdir,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import {
-  basename,
-  delimiter,
-  dirname,
-  isAbsolute,
-  join,
-  normalize,
-} from 'node:path';
+import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { z } from 'zod';
 import { discoverAiExecutable } from '../backend/personalAi';
 import { RuntimePathPicker } from './runtimePaths';
@@ -118,18 +111,10 @@ export function withCurrentBundledRuntime(
     !samePath(settings.python, join(root, 'python/python.exe'), platform)
   )
     return null;
-  const fromOldBundle = (value: string, path: string): boolean =>
-    !value || samePath(value, join(root, path), platform);
   return {
     ...settings,
     root: bundled.root,
     python: bundled.python,
-    tesseract: fromOldBundle(settings.tesseract, 'ocr/tesseract.exe')
-      ? bundled.tesseract
-      : settings.tesseract,
-    tessdata: fromOldBundle(settings.tessdata, 'ocr/tessdata')
-      ? bundled.tessdata
-      : settings.tessdata,
   };
 }
 /** 같은 제공자의 자동 로그인 확인 사이 최소 간격입니다. */
@@ -228,10 +213,8 @@ export class RuntimeSettingsService {
         defaultPython,
       codex: process.env.WIKI_ANALYSIS_CODEX_CLI || 'codex',
       claude: process.env.WIKI_CLAUDE_CLI || 'claude',
-      tesseract: process.env.WIKI_TESSERACT || bundled?.tesseract || '',
-      tessdata:
-        process.env.TESSDATA_PREFIX ||
-        (process.env.WIKI_TESSERACT ? '' : bundled?.tessdata || ''),
+      tesseract: '',
+      tessdata: '',
       models: { codex: DEFAULT_AI_MODEL, claude: DEFAULT_AI_MODEL },
       effort: DEFAULT_AI_EFFORT,
     };
@@ -333,9 +316,6 @@ export class RuntimeSettingsService {
           process.env[key] = value.codex;
       }
     process.env.PATH = withMacToolPaths(process.env.PATH);
-    if (value.tesseract)
-      process.env.PATH = `${dirname(value.tesseract)}${delimiter}${process.env.PATH || ''}`;
-    if (value.tessdata) process.env.TESSDATA_PREFIX = value.tessdata;
   }
   /** 설정 복사본만 공개합니다. */
   snapshot(): RuntimeSnapshot {
@@ -401,7 +381,7 @@ export class RuntimeSettingsService {
     this.#busy = true;
     try {
       const pathOptions = browse
-        ? await this.#paths.browse(kind, this.#settings, this.#choose, hint)
+        ? await this.#paths.browse(kind, this.#choose, hint)
         : await this.#paths.list(kind, this.#settings, this.#bundled);
       const current = pathOptions.candidates.find(
         (item: RuntimePathCandidate): boolean =>
@@ -424,7 +404,7 @@ export class RuntimeSettingsService {
     try {
       const base = this.#savedSettings ?? this.#initial;
       const checked = candidateId
-        ? await this.#paths.resolve(kind, candidateId, this.#settings)
+        ? await this.#paths.resolve(kind, candidateId)
         : null;
       if (!checked && base[kind] === this.#initial[kind])
         throw new Error('unchanged_path');
@@ -799,7 +779,6 @@ export class RuntimeSettingsService {
         root,
         python,
         join(directory, 'claude-connection-report.txt'),
-        this.#settings,
       );
       const created = (await readdir(directory)).filter(
         (name: string): boolean =>

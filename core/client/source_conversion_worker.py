@@ -1,6 +1,7 @@
 """변환 전용 자식 프로세스. 부모가 시간 제한·취소와 전체 프로세스 종료를 관리한다."""
 
 import argparse
+from contextlib import suppress
 import json
 import os
 from pathlib import Path
@@ -72,12 +73,20 @@ def main():
     parser.add_argument("--ocr", choices=["auto", "never", "always"], default="auto")
     parser.add_argument("--language", default="eng")
     parser.add_argument("--page", type=int)
+    parser.add_argument("--pictures", type=Path)
     parser.add_argument("--failure-report", type=Path)
     args = parser.parse_args()
     try:
         options = {"selected_page": args.page} if args.page is not None else {}
+        if args.pictures is not None:
+            from core.client.picture_ai import Pictures
+            options["pictures"] = Pictures(args.pictures)
         convert_file(args.original, args.format, ocr=args.ocr, language=args.language,
                      checkpoint=lambda value: atomic_json(args.result, value), **options)
+        if args.pictures is not None:
+            # 기록을 남기지 못하면 부모가 AI 읽기를 건너뛴다. 끝난 변환은 실패로 바꾸지 않는다.
+            with suppress(OSError):
+                options["pictures"].save()
     except Exception as error:
         if args.failure_report is not None:
             try:

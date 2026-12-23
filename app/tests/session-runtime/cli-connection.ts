@@ -36,16 +36,12 @@ async function fakeBundle(
   const root = join(parent, 'resources/personal-runtime');
   await mkdir(join(root, 'tools'), { recursive: true });
   await mkdir(join(root, 'python'), { recursive: true });
-  await mkdir(join(root, 'ocr/tessdata'), { recursive: true });
   await writeFile(join(root, 'tools/runtime_doctor.py'), '');
   await writeFile(join(root, 'python/python.exe'), python);
   await chmod(join(root, 'python/python.exe'), 0o755);
-  await writeFile(join(root, 'ocr/tesseract.exe'), '');
   return {
     root,
     python: join(root, 'python/python.exe'),
-    tesseract: join(root, 'ocr/tesseract.exe'),
-    tessdata: join(root, 'ocr/tessdata'),
   };
 }
 
@@ -90,7 +86,7 @@ if [ "$mode" = "hold-ocr" ]; then
   while [ ! -e "$0.release" ] && [ "$n" -lt 250 ]; do sleep 0.02; n=$((n+1)); done
 fi
 if [ "$mode" = "failed-ocr" ]; then echo 'private diagnostic stderr' >&2; exit 23; fi
-echo '{"diagnostics":{"tesseract":{"available":true,"ready":true}}}'
+echo '{"diagnostics":{"ocr":{"ready":true,"status":"ready"}}}'
 `,
   );
   const settingsDirectory = join(directory, 'settings');
@@ -101,6 +97,8 @@ echo '{"diagnostics":{"tesseract":{"available":true,"ready":true}}}'
       version: 2,
       settings: {
         ...bundle,
+        tesseract: '',
+        tessdata: '',
         provider: 'claude',
         codex: cli,
         claude: cli,
@@ -235,8 +233,8 @@ fi
     provider: 'claude',
     codex: cli,
     claude: cli,
-    tesseract: bundle.tesseract,
-    tessdata: bundle.tessdata,
+    tesseract: '',
+    tessdata: '',
     models: { codex: 'default', claude: 'default' },
     effort: null,
   };
@@ -467,14 +465,13 @@ async function pathSelection(base: string, project: string): Promise<void> {
   const directory = join(base, 'settings-paths');
   const path = join(directory, 'runtime.json');
   const bin = join(base, 'versions/5.5.3/bin');
-  const data = join(base, 'versions/5.5.3/share/tessdata');
-  const ocr = join(bin, 'tesseract');
+  const data = join(bin, 'python3');
+  const cli = join(bin, 'codex');
   await mkdir(bin, { recursive: true });
-  await mkdir(data, { recursive: true });
-  await writeFile(ocr, 'not a program');
-  await chmod(ocr, 0o700);
-  await writeFile(join(data, 'kor.traineddata'), 'fixture');
-  await writeFile(join(data, 'eng.traineddata'), 'fixture');
+  await writeFile(cli, 'not a program');
+  await chmod(cli, 0o700);
+  await writeFile(data, 'not a program');
+  await chmod(data, 0o700);
   let picked: string | null = null;
   let opens = 0;
   const service = new RuntimeSettingsService(
@@ -490,88 +487,87 @@ async function pathSelection(base: string, project: string): Promise<void> {
   await service.initialize();
   const initial = await service.save();
   const original = await readFile(path);
-  const previous = initial.settings.tesseract;
+  const previous = initial.settings.codex;
   assert.equal(
     runtimeRequestSchema.safeParse({
       operation: 'save-path',
-      kind: 'tesseract',
-      path: ocr,
+      kind: 'codex',
+      path: cli,
     }).success,
     false,
   );
   assert.equal(
     runtimeRequestSchema.safeParse({
       operation: 'browse-path',
-      kind: 'tesseract',
+      kind: 'codex',
       hint: 'bad\u0000path',
     }).success,
     false,
   );
-  await service.pathOptions('tesseract');
-  const relative = await service.pathOptions('tesseract', true, '../relative');
+  await service.pathOptions('codex');
+  const relative = await service.pathOptions('codex', true, '../relative');
   assert.match(relative.pathOptions?.message ?? '', /전체 경로/u);
   assert.equal(opens, 0);
-  const cancelled = await service.pathOptions('tesseract', true, ocr);
+  const cancelled = await service.pathOptions('codex', true, cli);
   assert.equal(cancelled.pathOptions?.selected, undefined);
   assert.equal(opens, 1);
   assert.deepEqual(await readFile(path), original);
-  picked = ocr;
-  const inspected = await service.pathOptions('tesseract', true, ocr);
+  picked = cli;
+  const inspected = await service.pathOptions('codex', true, cli);
   parseRuntimeResult({ ok: true, data: inspected });
   const candidate = inspected.pathOptions?.candidates[0];
   assert.ok(candidate);
-  assert.equal(candidate.path, ocr);
+  assert.equal(candidate.path, cli);
   assert.equal(candidate.version, '5.5.3');
-  assert.deepEqual(candidate.languages, ['한국어', '영어']);
-  assert.equal(inspected.settings.tesseract, previous);
+  assert.equal(inspected.settings.codex, previous);
   await assert.rejects(service.savePath('root', candidate.id));
-  await writeFile(ocr, 'changed file');
-  await assert.rejects(service.savePath('tesseract', candidate.id));
+  await writeFile(cli, 'changed file');
+  await assert.rejects(service.savePath('codex', candidate.id));
   assert.deepEqual(await readFile(path), original);
-  const fresh = await service.pathOptions('tesseract', true, ocr);
+  const fresh = await service.pathOptions('codex', true, cli);
   assert.ok(fresh.pathOptions?.selected);
   assert.equal(opens, 2);
-  const saved = await service.savePath('tesseract', fresh.pathOptions.selected);
+  const saved = await service.savePath('codex', fresh.pathOptions.selected);
   assert.equal(saved.restartRequired, true);
   assert.equal(saved.changedPaths?.[0]?.previous, previous);
   assert.equal(saved.changedPaths?.[0]?.checked, true);
-  assert.equal(saved.settings.tesseract, ocr);
+  assert.equal(saved.settings.codex, cli);
   await assert.rejects(
-    service.savePath('tesseract', fresh.pathOptions.selected),
+    service.savePath('codex', fresh.pathOptions.selected),
   );
   await service.selectEffort('medium');
-  await service.pathOptions('tessdata');
+  await service.pathOptions('python');
   picked = data;
-  const other = await service.pathOptions('tessdata', true);
+  const other = await service.pathOptions('python', true);
   assert.ok(other.pathOptions?.selected);
-  const both = await service.savePath('tessdata', other.pathOptions.selected);
+  const both = await service.savePath('python', other.pathOptions.selected);
   assert.equal(both.changedPaths?.length, 2);
-  const restored = await service.savePath('tesseract', null);
-  assert.equal(restored.settings.tesseract, previous);
+  const restored = await service.savePath('codex', null);
+  assert.equal(restored.settings.codex, previous);
   assert.equal(restored.settings.effort, 'medium');
-  assert.equal(restored.settings.tessdata, data);
+  assert.equal(restored.settings.python, data);
   assert.equal(restored.restartRequired, true);
   assert.equal(restored.changedPaths?.length, 1);
   assert.equal(
-    (await service.savePath('tessdata', null)).restartRequired,
+    (await service.savePath('python', null)).restartRequired,
     false,
   );
   await assert.rejects(
-    service.savePath('tesseract', fresh.pathOptions.selected),
+    service.savePath('codex', fresh.pathOptions.selected),
   );
   await assert.rejects(
-    service.savePath('tessdata', other.pathOptions.selected),
+    service.savePath('python', other.pathOptions.selected),
   );
-  await service.pathOptions('tessdata');
-  const reopened = await service.pathOptions('tessdata', true);
+  await service.pathOptions('python');
+  const reopened = await service.pathOptions('python', true);
   assert.ok(reopened.pathOptions?.selected);
   const external = (await readFile(path, 'utf8')) + '\n';
   await writeFile(path, external);
   await assert.rejects(
-    service.savePath('tessdata', reopened.pathOptions.selected),
+    service.savePath('python', reopened.pathOptions.selected),
   );
   assert.equal(await readFile(path, 'utf8'), external);
-  assert.equal(service.snapshot().settings.tessdata, initial.settings.tessdata);
+  assert.equal(service.snapshot().settings.python, initial.settings.python);
   process.stdout.write(
     'PASS runtime path picker, cancellation, file change, isolated save, undo and conflict\n',
   );
@@ -667,15 +663,15 @@ async function main(): Promise<void> {
     python: oldBundle.python,
     codex: 'codex',
     claude: loggedIn,
-    tesseract: oldBundle.tesseract,
-    tessdata: oldBundle.tessdata,
+    tesseract: '/old/ocr/tesseract.exe',
+    tessdata: '',
     models: { codex: 'default', claude: 'default' },
     effort: null,
   };
   const mapped = withCurrentBundledRuntime(savedOld, newBundle, 'win32');
   assert.equal(mapped?.root, newBundle.root);
   assert.equal(mapped?.python, newBundle.python);
-  assert.equal(mapped?.tessdata, newBundle.tessdata);
+  assert.equal(mapped?.tesseract, savedOld.tesseract);
   assert.equal(mapped?.claude, loggedIn);
   assert.equal(
     withCurrentBundledRuntime(

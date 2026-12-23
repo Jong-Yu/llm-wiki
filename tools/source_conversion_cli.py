@@ -32,6 +32,10 @@ def main():
     parser.add_argument("--ocr", choices=["auto", "never", "always"], default="auto")
     parser.add_argument("--ocr-language", default="eng")
     parser.add_argument("--page", type=int, help="Re-OCR only this PDF page as an unsubmitted review candidate.")
+    parser.add_argument("--ai-provider", choices=("codex", "claude"),
+                        help="Read low-confidence and code pictures again with this personal AI.")
+    parser.add_argument("--ai-cli")
+    parser.add_argument("--ai-model")
     parser.add_argument("--timeout", type=float, default=MAX_CONVERSION_SECONDS,
                         help="Total conversion limit in seconds (maximum 1800).")
     parser.add_argument("--idle-timeout", type=float, default=MAX_IDLE_SECONDS,
@@ -40,7 +44,7 @@ def main():
     if args.page is not None and (not 1 <= args.page <= 1_000_000 or args.submit):
         parser.error("--page requires a positive PDF page and cannot be combined with --submit")
     if args.diagnose:
-        emit({"schema_version": 1, "type": "result", "ok": True, "diagnostics": diagnostics(args.ocr_language)})
+        emit({"schema_version": 1, "type": "result", "ok": True, "diagnostics": diagnostics()})
         return
     for name in ("server", "tenant", "source_id", "source_version", "source_sha256", "registration_revision", "token_file", "work_dir"):
         if getattr(args, name) is None:
@@ -51,6 +55,8 @@ def main():
             options = {"selected_page": args.page} if args.page is not None else {}
             from core.client.source_conversion_resume import resume_report
             execute = resume_report if args.resume_report else convert_source
+            if args.ai_provider and not args.resume_report and args.page is None:
+                options["ai"] = {"provider": args.ai_provider, "cli": args.ai_cli, "model": args.ai_model}
             if args.resume_report:
                 options['report_sha256'] = args.report_sha256
             result = asyncio.run(execute(base_url=args.server, tenant=args.tenant, token=read_token(args.token_file),

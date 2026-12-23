@@ -160,8 +160,8 @@ class PageClientTests(unittest.IsolatedAsyncioTestCase):
         from pypdf import PdfWriter
         from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
         from io import BytesIO
-        if not formats.diagnostics('eng')['tesseract']['ready']:
-            self.skipTest('Tesseract English runtime is unavailable')
+        if not formats.diagnostics()['ocr']['ready']:
+            self.skipTest('PaddleOCR models are not installed')
         writer = PdfWriter()
         for text in ['ONLY PAGE ONE', 'ONLY PAGE TWO', 'ONLY PAGE THREE']:
             page = writer.add_blank_page(width=500, height=100)

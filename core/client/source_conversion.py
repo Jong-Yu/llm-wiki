@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 import httpx2
-from core.runtime.client_platform import is_windows
+from core.runtime.client_platform import is_windows, private_directory
 from core.runtime.client_process import WindowsJob, process_arguments, spawn_options, stop_windows
 from .analysis import _private_directory, server_url
 from .transport import AnalysisClientError, api_call
@@ -165,7 +165,7 @@ async def read_checkpoint(path, *, final=False):
 
 
 async def run_worker(original, format, result_path, *, ocr, language, timeout, cancel_file, emit,
-                     idle_timeout=MAX_IDLE_SECONDS, selected_page=None):
+                     idle_timeout=MAX_IDLE_SECONDS, selected_page=None, pictures=None):
     scratch = Path(tempfile.mkdtemp(prefix="scratch-", dir=result_path.parent))
     failure_path = scratch / "worker-failure.json"
     environment = {**os.environ, "TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch)}
@@ -181,6 +181,8 @@ async def run_worker(original, format, result_path, *, ocr, language, timeout, c
                      "--failure-report", str(failure_path)]
         if selected_page is not None:
             arguments.extend(["--page", str(selected_page)])
+        if pictures is not None:
+            arguments.extend(["--pictures", str(pictures)])
         process = await asyncio.create_subprocess_exec(*process_arguments(arguments),
             cwd=Path(__file__).resolve().parents[2], env=environment, stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL, **spawn_options())
@@ -328,9 +330,44 @@ async def submit_report(http, base, query, body, user_id, emit):
                 "error": {"code": "report_save_unconfirmed"}}
 
 
+async def read_pictures(original, conversion, result_path, pictures, ai, *, language, ocr, timeout, idle_timeout,
+                        cancel_file):
+    """자신 없는 그림을 AI로 다시 읽은 변환을 만든다. 어느 단계가 실패해도 먼저 끝낸 변환을 그대로 쓴다(D-198)."""
+    from .picture_ai import FAILED, OMITTED, read_pending
+    summary = None
+    try:
+        if conversion.get("worker_failure") or conversion["state"] not in {"complete", "partial"} or cancelled(cancel_file):
+            return conversion, summary
+        summary = await read_pending(pictures, cancel_file=cancel_file, **ai)
+        if summary["read"] and timeout > 1 and not cancelled(cancel_file):
+            second = await run_worker(original, conversion["format"], pictures / "conversion.json", ocr=ocr,
+                language=language, timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file,
+                emit=lambda stage, **values: None, pictures=pictures)
+            # 같은 단위를 끝까지 다시 만든 결과만 채택한다.
+            if (not second.get("worker_failure") and second["state"] in {"complete", "partial"}
+                    and [unit["unit_id"] for unit in second["units"]] == [unit["unit_id"] for unit in conversion["units"]]):
+                conversion = second
+            else:
+                summary["errors"].append("ai_picture_text_not_applied")
+    except Exception as error:
+        summary = summary or {"requested": None, "read": 0, "omitted": 0, "errors": []}
+        summary["errors"].append(getattr(error, "code", None) or type(error).__name__)
+    finally:
+        shutil.rmtree(pictures, ignore_errors=True)
+    for present, code in ((summary["errors"], FAILED), (summary["omitted"], OMITTED)):
+        if present:
+            if len(conversion["warnings"]) < 100:
+                conversion["warnings"].append("pictures: " + code)
+            if len(conversion["diagnostics"]) < 100:
+                conversion["diagnostics"].append({"code": code, "scope": "pictures", "unread": False})
+    atomic_json(result_path, conversion)
+    return conversion, summary
+
+
 async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profile=None, request_id=None,
                          cancel_file=None, submit=False, ocr="auto", ocr_language="eng", timeout=MAX_CONVERSION_SECONDS,
-                         idle_timeout=MAX_IDLE_SECONDS, on_event=None, http=None, selected_page=None):
+                         idle_timeout=MAX_IDLE_SECONDS, on_event=None, http=None, selected_page=None,
+                         ai=None):
     """원본 기준을 고정하고 다운로드→격리 변환→선택한 보고 저장을 실행한다."""
     base_url = server_url(base_url)
     check_ref(source_ref)
@@ -379,9 +416,17 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
                               directory, original, cancel_file, emit)
         local["original_file"] = str(path)
         options = {"selected_page": selected_page} if selected_page is not None else {}
+        started, pictures = time.monotonic(), None
+        if ai is not None and ocr != "never":
+            pictures = options["pictures"] = directory / "pictures"
+            private_directory(pictures, exist_ok=False)
         conversion = await run_worker(path, original["format"], result_path,
                                      ocr="always" if selected_page is not None else ocr, language=ocr_language,
                                      timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file, emit=emit, **options)
+        if pictures is not None:
+            conversion, local["ai_pictures"] = await read_pictures(path, conversion, result_path, pictures, ai,
+                language=ocr_language, ocr=ocr, timeout=timeout - (time.monotonic() - started),
+                idle_timeout=idle_timeout, cancel_file=cancel_file)
         local["conversion"] = conversion
         if conversion.get("worker_failure"):
             # 시도 방식과 별개로 실제 worker 실패 코드를 유지한다.

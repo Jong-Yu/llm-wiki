@@ -44,20 +44,6 @@ const additionalPaths: RuntimePathDescription[] = [
     description:
       'Python 실행 파일을 선택하세요. 예: .venv/bin/python(Mac), python/python.exe(Windows 설치판).',
   },
-  {
-    kind: 'tesseract',
-    short: '문자 인식',
-    label: '문자 인식 실행 파일 (선택)',
-    description:
-      '스캔 PDF·이미지를 읽으려면 tesseract(Mac) 또는 tesseract.exe(Windows)를 선택하세요.',
-  },
-  {
-    kind: 'tessdata',
-    short: '인식 언어',
-    label: '문자 인식 언어 폴더 (선택)',
-    description:
-      'kor.traineddata와 eng.traineddata가 들어 있는 tessdata 폴더를 선택하세요.',
-  },
 ];
 
 type Converter = { name: string; tools: string; description: string };
@@ -268,17 +254,11 @@ export function RuntimeDiagnostics({
         ];
       },
     ),
-    ...additionalPaths.filter(
-      (item: RuntimePathDescription): boolean => item.kind === 'tesseract',
-    ),
   ];
-  const advancedPaths = additionalPaths.filter(
-    (item: RuntimePathDescription): boolean => item.kind !== 'tesseract',
-  );
   const [pathsOpen, setPathsOpen] = useState((): boolean =>
-    advancedPaths.some(
+    additionalPaths.some(
       ({ kind }: RuntimePathDescription): boolean =>
-        (!state.settings[kind] && kind !== 'tessdata') ||
+        !state.settings[kind] ||
         changes.some(
           (entry: ChangedRuntimePath): boolean => entry.kind === kind,
         ),
@@ -508,7 +488,7 @@ export function RuntimeDiagnostics({
             추가 경로 · 문서 처리, Python, 인식 언어
           </summary>
           <ul className="m-0 grid min-w-0 grid-cols-1 list-none gap-1 p-0">
-            {advancedPaths.map(renderPath)}
+            {additionalPaths.map(renderPath)}
           </ul>
         </details>
         {unsaved && (!state.pathOptions || !editing) && (

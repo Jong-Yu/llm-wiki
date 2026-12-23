@@ -8,20 +8,14 @@ from hashlib import sha256
 from importlib import metadata, util
 from io import BytesIO
 from pathlib import Path
-import csv
 import json
 import math
 import re
-import shutil
-import subprocess
-import tempfile
-import time
 import unicodedata
 from zipfile import ZipFile
 from xml.etree import ElementTree
 
-from core.runtime.client_process import no_window_options
-
+from . import picture_ocr
 from . import source_conversion_xlsx as xlsx_view
 from . import source_conversion_presentation as presentation_view
 from . import source_conversion_relations as relations_view
@@ -40,61 +34,14 @@ PDF_IMAGE_OCR_MIN_FRACTION = .01
 PDF_IMAGE_OCR_MAX_PER_PAGE = 12
 PDF_IMAGE_TEXT_MIN_CHARS = 8
 PDF_IMAGE_TEXT_MIN_CONFIDENCE = 50
+PAGE_TEXT_MIN_CHARS = 12
+CODE_PICTURE = "ocr_code_picture_symbols_may_be_missing"
 LOW_CONFIDENCE = "ocr_low_or_missing_confidence_text_retained_manual_review_required"
-# kor+eng 읽기에서 한국어 단어가 영문 조각("결함을"→"SHS")으로 읽힌 경우만 그 단어를 kor로 다시 읽는다(D-161).
-HANGUL = re.compile("[가-힣]")
-LATIN_FRAGMENT = re.compile("^[A-Za-z]{2,}[^가-힣]*$")
-REREAD_MAX_SOURCE_CONFIDENCE = 80
-REREAD_MIN_CONFIDENCE = 70
-REREAD_MIN_HANGUL_SHARE = .6
-REREAD_MAX_WORDS = 60
-PACKAGES ={"pypdf": "pypdf", "pypdfium2": "pypdfium2", "openpyxl": "openpyxl",
+PACKAGES = {"pypdf": "pypdf", "pypdfium2": "pypdfium2", "openpyxl": "openpyxl",
             "python-docx": "docx", "Pillow": "PIL"}
 
 
-def ocr_diagnostics(language="eng"):
-    """실행파일과 요청한 언어를 분리해 진단한다. 원문이나 오류 원문은 출력하지 않는다."""
-    executable = shutil.which("tesseract")
-    value = {"available": bool(executable), "executable": executable, "version": None,
-             "languages": [], "requested_languages": [], "missing_languages": [],
-             "ready": False, "status": "executable_missing",
-             "install": "Install Tesseract OCR and the requested language data; put tesseract on PATH.",
-             "language_note": "--ocr-language eng; use kor+eng only when both language packs are installed. "
-                              "TESSDATA_PREFIX selects the data directory. Readiness checks listed files, not OCR accuracy."}
-    if not isinstance(language, str) or re.fullmatch(r"[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*", language) is None:
-        value["status"] = "invalid_ocr_language"
-        return value
-    value["requested_languages"] = list(dict.fromkeys(language.split("+")))
-    if not executable:
-        return value
-    try:
-        version = subprocess.run([executable, "--version"], stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=5, check=False, encoding="utf-8", errors="replace",
-            **no_window_options())
-        match = re.search(r"^tesseract ([A-Za-z0-9.+_-]{1,80})", version.stdout)
-        if version.returncode or not match:
-            value["status"] = "probe_failed"
-            return value
-        value["version"] = match.group(1)
-        languages = subprocess.run([executable, "--list-langs"], stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, timeout=5, check=False, encoding="utf-8", errors="replace",
-            **no_window_options())
-        if languages.returncode:
-            value["status"] = "probe_failed"
-            return value
-        value["languages"] = sorted(set(line.strip() for line in languages.stdout.splitlines()
-            if re.fullmatch(r"[A-Za-z0-9_/]+", line.strip())))[:1000]
-        value["missing_languages"] = [name for name in value["requested_languages"] if name not in value["languages"]]
-        value["ready"] = not value["missing_languages"]
-        value["status"] = "ready" if value["ready"] else "language_missing"
-    except subprocess.TimeoutExpired:
-        value["status"] = "probe_timeout"
-    except OSError:
-        value["status"] = "probe_failed"
-    return value
-
-
-def diagnostics(language="eng"):
+def diagnostics():
     """설치 여부를 조회할 뿐 설치하거나 로그인/정책을 바꾸지 않는다."""
     packages = {}
     for distribution, module in PACKAGES.items():
@@ -104,7 +51,7 @@ def diagnostics(language="eng"):
             version = None
         packages[distribution] = {"available": version is not None, "version": version,
                                   "install": f"Install the personal runtime dependency: {distribution}"}
-    return {"packages": packages, "tesseract": ocr_diagnostics(language)}
+    return {"packages": packages, "ocr": picture_ocr.diagnostics()}
 
 
 def location(kind, **kwargs):
@@ -133,181 +80,30 @@ def check_archive(path):
             raise OutputLimit()
 
 
-def _ocr_attempt(image, engine, language, directory, deadline, *, psm=3):
-    """문자는 txt 그대로 보존하고 TSV는 신뢰도 진단에만 사용한다."""
-    input_path, output = Path(directory) / "input.png", Path(directory) / "output"
-    image.save(input_path)
-    for suffix in (".txt", ".tsv"):
-        output.with_suffix(suffix).unlink(missing_ok=True)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        raise OcrFailure("ocr_timeout")
-    try:
-        run = subprocess.run([engine["executable"], str(input_path), str(output), "-l", language,
-                              "--psm", str(psm), "txt", "tsv"],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=remaining, check=False,
-            **no_window_options())
-    except subprocess.TimeoutExpired:
-        raise OcrFailure("ocr_timeout") from None
-    if run.returncode:
-        raise OcrFailure("ocr_engine_failed")
-    if b"Failed loading language" in (run.stderr or b""):
-        raise OcrFailure("ocr_language_load_failed")
-    with output.with_suffix(".txt").open("rb") as stream:
-        raw = stream.read(MAX_TEXT + 1)
-    if len(raw) > MAX_TEXT:
-        raise OutputLimit()
-    text = raw.decode("utf-8")
-    score, count, weak, words = None, 0, 0, []
-    try:
-        with output.with_suffix(".tsv").open("rb") as stream:
-            raw = stream.read(MAX_TEXT * 4 + 1)
-        if len(raw) > MAX_TEXT * 4:
-            raise OutputLimit()
-        weighted = 0.0
-        for row in csv.DictReader(raw.decode("utf-8").splitlines(), delimiter="\t", quoting=csv.QUOTE_NONE):
-            if row["level"] != "5" or not row["text"].strip():
-                continue
-            confidence = float(row["conf"])
-            if not math.isfinite(confidence) or not 0 <= confidence <= 100:
-                raise ValueError()
-            size = len(row["text"].strip())
-            weighted += confidence * size
-            count += size
-            weak += size if confidence < 60 else 0
-            words.append({"text": row["text"].strip(), "confidence": confidence,
-                          "line": (row["block_num"], row["par_num"], row["line_num"]),
-                          "box": tuple(int(row[key]) for key in ("left", "top", "width", "height"))})
-        score = weighted / count if count else None
-    except (OSError, ValueError, KeyError, TypeError, csv.Error):
-        score, count, weak, words = None, 0, 0, []
-    attempt = _Attempt((text, score, count, weak, psm))
-    attempt.words = words
-    return attempt
-
-
-class _Attempt(tuple):
-    """(문자, 평균 신뢰도, 글자 수, 약한 글자 수, psm). words는 TSV 단어의 문자·신뢰도·줄·위치다."""
-    words = ()
-
-
-def _reread_hangul_words(attempt, image, engine, language, directory, deadline):
-    """한국어 줄 안의 영문 조각 단어만 kor 단독으로 다시 읽어 바꾼 문자와 바꾼 단어 수를 돌려준다(D-161).
-
-    kor+eng 읽기는 한국어 단어를 "SHS"·"BAS" 같은 영문 조각으로 읽는 경우가 있다. 사전이나 추측으로 고치지 않고,
-    그 단어 위치의 그림만 다시 읽는다. 다시 읽은 결과가 대부분 한글이고 신뢰도가 70 이상이며 원래보다 높을 때만
-    바꾼다. txt 줄과 TSV 줄이 어긋나면 그 줄부터는 바꾸지 않는다.
-    """
-    text = attempt[0]
-    parts = language.split("+")
-    if "kor" not in parts or len(parts) < 2 or not getattr(attempt, "words", ()):
-        return text, 0
-    lines = {}
-    for word in attempt.words:
-        lines.setdefault(word["line"], []).append(word)
-    replacements = {}
-    for words in lines.values():
-        if not any(HANGUL.search(word["text"]) for word in words):
-            continue
-        for word in words:
-            if len(replacements) >= REREAD_MAX_WORDS or deadline - time.monotonic() < 1:
-                break
-            if not LATIN_FRAGMENT.match(word["text"]) or word["confidence"] >= REREAD_MAX_SOURCE_CONFIDENCE:
-                continue
-            left, top, width, height = word["box"]
-            pad = max(4, height // 4)
-            crop = image.crop((max(0, left - pad), max(0, top - pad), min(image.width, left + width + pad),
-                               min(image.height, top + height + pad)))
-            try:
-                candidate = _ocr_attempt(crop, engine, "kor", directory, deadline, psm=7)
-            except (OcrFailure, OutputLimit, OSError, UnicodeError):
-                break
-            found = "".join(item["text"] for item in getattr(candidate, "words", ()))
-            confidence = min((item["confidence"] for item in getattr(candidate, "words", ())), default=0)
-            if (found and len(HANGUL.findall(found)) >= len(found) * REREAD_MIN_HANGUL_SHARE
-                    and confidence >= max(REREAD_MIN_CONFIDENCE, word["confidence"])):
-                replacements[id(word)] = found
-    if not replacements:
-        return text, 0
-    output, order, changed = text.split("\n"), list(lines.values()), 0
-    cursor = 0
-    for index, line in enumerate(output):
-        # 한국어는 TSV가 글자 단위로 나누고 txt는 붙여 쓰는 경우가 있어, 공백을 뺀 글자 순서로 줄을 맞춘다.
-        positions = [offset for offset, char in enumerate(line) if not char.isspace()]
-        if not positions:
-            continue
-        if cursor >= len(order) or "".join(line[offset] for offset in positions) != "".join(
-                word["text"] for word in order[cursor]):
-            break
-        spans, start = [], 0
-        for word in order[cursor]:
-            spans.append((positions[start], positions[start + len(word["text"]) - 1] + 1, word))
-            start += len(word["text"])
-        for begin, end, word in reversed(spans):
-            if id(word) in replacements:
-                line = line[:begin] + replacements[id(word)] + line[end:]
-                changed += 1
-        output[index] = line
-        cursor += 1
-    return "\n".join(output), changed
-
-
-def _ocr_fragmented_retry(value, image, engine, language, directory, deadline, note):
-    # 한국어 가로 문장이 짧은 세로 조각으로 잘못 분할되는 경우만 단일 블록을 비교한다.
-    # 표/다단 문서의 읽기 순서를 복원하는 알고리즘은 아니다.
-    lines = [line.strip() for line in value[0].splitlines() if line.strip()]
-    # 잘못 나뉜 세로 조각 사이의 정렬 공백을 글자로 세면 가로 문장으로 오인한다.
-    if len(lines) < 6 or sum(len("".join(line.split())) <= 3 for line in lines) < len(lines) * .4:
-        return value
-    try:
-        candidate = _ocr_attempt(image, engine, language, directory, deadline, psm=6)
-        if (candidate[1] is not None and candidate[1] >= 70 and candidate[2] >= max(12, value[2] * .8)
-                and (value[1] is None or candidate[1] >= value[1] + 5)):
-            note("ocr_single_block_candidate_preferred_reading_order_not_verified", unread=False)
-            return candidate
-    except (OcrFailure, OutputLimit, OSError, UnicodeError):
-        note("ocr_segmentation_retry_failed_original_ocr_retained", unread=False)
-    note("ocr_fragmented_layout_manual_review_required", unread=False)
-    return value
-
-
-def _ocr_orientation(image, engine, directory, deadline):
-    """OSD의 시계방향 보정 제안만 반환한다. script로 요청 언어를 바꾸지 않는다."""
-    if "osd" not in engine.get("languages", []):
-        return None, None
-    remaining = min(5, deadline - time.monotonic())
-    if remaining <= 0:
-        return None, None
-    path = Path(directory) / "orientation.png"
-    image.save(path)
-    try:
-        run = subprocess.run([engine["executable"], str(path), "stdout", "--psm", "0"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=remaining, check=False,
-            encoding="utf-8", errors="replace", **no_window_options())
-        rotation = re.search(r"^Rotate: (0|90|180|270)$", run.stdout, re.M)
-        confidence = re.search(r"^Orientation confidence: ([0-9]+(?:\.[0-9]+)?)$", run.stdout, re.M)
-        if run.returncode == 0 and rotation and confidence:
-            value = float(confidence.group(1))
-            if math.isfinite(value):
-                return int(rotation.group(1)), value
-    except (OSError, subprocess.TimeoutExpired):
-        pass
-    return None, None
-
-
 def ocr_engine(language):
-    """OCR 실행 전 엔진·요청 언어를 확인한다. 준비되지 않으면 알려진 실패로 멈춘다."""
-    engine = ocr_diagnostics(language)
-    if engine["status"] == "invalid_ocr_language":
+    """읽기 전에 실행 라이브러리·모델을 확인한다. 준비되지 않으면 알려진 실패로 멈춘다.
+
+    한국어·영어를 한 모델이 함께 읽으므로 language는 형식만 확인하고 보고에 남긴다(D-198).
+    """
+    if not isinstance(language, str) or re.fullmatch(r"[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*", language) is None:
         raise OcrFailure("invalid_ocr_language")
-    if not engine["available"]:
-        raise DependencyMissing("tesseract_and_language_data")
-    if engine["missing_languages"]:
-        # Tesseract은 kor가 없어도 eng만으로 성공 종료할 수 있다. 요청 일부의 묵시적 대체를 막는다.
-        raise DependencyMissing("tesseract_languages:" + "+".join(engine["missing_languages"]))
-    if not engine["ready"]:
-        raise OcrFailure("ocr_" + engine["status"])
-    return engine
+    state = picture_ocr.diagnostics()
+    if not state["ready"]:
+        raise DependencyMissing("ocr_" + state["status"])
+    try:
+        return picture_ocr.load()
+    except Exception:
+        raise OcrFailure("ocr_engine_failed") from None
+
+
+def _read(action, *args):
+    """엔진 내부 오류의 원문 대신 알려진 실패 종류만 보고에 남긴다."""
+    try:
+        return action(*args)
+    except MemoryError:
+        raise
+    except Exception:
+        raise OcrFailure("ocr_engine_failed") from None
 
 
 def _white_background(image):
@@ -318,116 +114,68 @@ def _white_background(image):
 
 
 def ocr_region_text(image, engine, language):
-    """그림 한 장의 문자를 읽는다(D-159). 신뢰도·글자 수가 기준 미만인 잡음은 None으로 버린다.
+    """그림 한 장의 문자를 읽는다(D-159·D-198). 신뢰도·글자 수가 기준 미만인 잡음은 None으로 버린다.
 
     방향 보정은 하지 않는다. 화면 캡처·도식 그림은 바로 선 것으로 보고, 문자를 사전·추측으로 교정하지 않는다.
-    한국어 줄 속 영문 조각 단어만 그 위치를 kor로 다시 읽는다(D-161).
+    코드 그림은 신뢰도가 높아도 기호가 빠질 수 있어 저신뢰와 같은 확인 대상으로 돌려준다.
     """
     if image.width * image.height > MAX_PIXELS:
         raise OutputLimit()
     if image.width < 16 or image.height < 8:
         return None
-    normalized = _white_background(image)
-    warnings = []
-    with tempfile.TemporaryDirectory(prefix="wiki-ocr-") as directory:
-        deadline = time.monotonic() + 40
-        best = _ocr_attempt(normalized, engine, language, directory, deadline)
-        if best[2] < PDF_IMAGE_TEXT_MIN_CHARS or best[1] is None or best[1] < PDF_IMAGE_TEXT_MIN_CONFIDENCE:
-            # 테두리 상자 안 문자처럼 자동 단락 나누기가 놓친 경우만 한 덩어리로 다시 읽는다.
-            candidate = _ocr_attempt(normalized, engine, language, directory, deadline, psm=6)
-            if candidate[1] is not None and (best[1] is None or candidate[1] > best[1]):
-                best = candidate
-        # 그림 안 가로 문장을 세로 조각으로 읽은 경우에도 전체 쪽과 같은 재시도 기준을 쓴다.
-        # 정상·고신뢰 결과는 건드리지 않으며, 재시도 실패/내용 급감 때는 첫 결과를 보존한다.
-        elif best[4] == 3 and (best[1] is None or best[1] < 60 or best[3] > best[2] * .3):
-            best = _ocr_fragmented_retry(best, normalized, engine, language, directory, deadline,
-                                        lambda code, **kwargs: warnings.append(code))
-        text, score, count, weak, psm = best
-        if not text.strip() or count < PDF_IMAGE_TEXT_MIN_CHARS or score is None or score < PDF_IMAGE_TEXT_MIN_CONFIDENCE:
-            return None
-        text, reread = _reread_hangul_words(best, normalized, engine, language, directory, deadline)
-    return {"text": text.strip(), "score": score, "count": count, "weak": weak, "psm": psm,
-            "low_confidence": score < 60 or weak > count * .3, "reread_words": reread,
-            "warnings": warnings}
+    lines = _read(picture_ocr.read_lines, engine, _white_background(image))
+    state = picture_ocr.assess(lines)
+    if state["count"] < PDF_IMAGE_TEXT_MIN_CHARS or state["score"] < PDF_IMAGE_TEXT_MIN_CONFIDENCE:
+        return None
+    text = picture_ocr.reading_text(lines)
+    if len(text.encode("utf-8")) > MAX_TEXT:
+        raise OutputLimit()
+    return {"text": text, "score": state["score"], "count": state["count"], "weak": state["weak"],
+            "code": state["code"], "low_confidence": state["low_confidence"],
+            "warnings": [CODE_PICTURE] if state["code"] else []}
 
 
-def ocr_image(image, language, *, note=None):
+def ocr_image(image, language, *, note=None, pictures=None):
+    """스캔한 쪽·이미지 파일 전체를 읽는다. 방향을 확인하고, 짧거나 자신 없는 결과는 확인 대상으로 남긴다."""
+    from PIL import ImageOps
     note = note or (lambda code, **kwargs: None)
     engine = ocr_engine(language)
     if image.width * image.height > MAX_PIXELS:
         raise OutputLimit()
-    # 셸 없이 실행한다. 부모 worker의 프로세스 그룹에 속해 취소 시 함께 종료된다.
-    with tempfile.TemporaryDirectory(prefix="wiki-ocr-") as directory:
-        from PIL import Image, ImageOps
-        # 카메라의 방향 메타데이터를 적용하고 투명 영역은 종이색으로 합성한다.
-        exif = image.getexif().get(274, 1)
-        oriented = ImageOps.exif_transpose(image).convert("RGBA")
-        background = Image.new("RGBA", oriented.size, "white")
-        normalized = Image.alpha_composite(background, oriented).convert("RGB")
-        deadline = time.monotonic() + 40
-        selected = baseline = _ocr_attempt(normalized, engine, language, directory, deadline)
-        selected_image = normalized
-        rotation, confidence = _ocr_orientation(normalized, engine, directory, deadline)
-        applied, candidate_score = 0, None
-        if rotation:
-            try:
-                rotated = normalized.rotate(-rotation, expand=True)
-                candidate = _ocr_attempt(rotated, engine, language, directory, deadline)
-                candidate = _ocr_fragmented_retry(candidate, rotated, engine, language, directory, deadline, note)
-                candidate_score = candidate[1]
-                # 낮은 OSD라도 문자 신뢰도의 충분한 개선으로 뒷받침될 때만 보정한다.
-                # 높은 신뢰도 역시 정확도 보증이 아니며 txt를 추측 교정하지 않는다.
-                if (candidate_score is not None and candidate_score >= 70 and candidate[2] >= max(12, baseline[2] * .8)
-                        and (baseline[1] is None or candidate_score >= baseline[1] + 5
-                             or (confidence >= 15 and candidate_score >= baseline[1] - 2))):
-                    selected, applied, selected_image = candidate, rotation, rotated
-                else:
-                    note("ocr_orientation_candidate_rejected_manual_review_required", unread=False)
-            except (OcrFailure, OutputLimit, OSError, UnicodeError):
-                note("ocr_orientation_candidate_failed_original_ocr_retained", unread=False)
-        else:
-            selected = _ocr_fragmented_retry(baseline, normalized, engine, language, directory, deadline, note)
-        if confidence is None or confidence < 15 or rotation != applied:
-            note("ocr_orientation_uncertain_manual_review_required", unread=False)
-        short_for_review = False
-        if not selected[0].strip():
-            # 자동 단락 나누기(psm 3)가 테두리 상자 안 문자를 통째로 놓치는 경우가 있다(D-159).
-            # 한 덩어리 읽기 결과는 충분한 신뢰도일 때만 쓴다.
-            try:
-                source = normalized.rotate(-applied, expand=True) if applied else normalized
-                candidate = _ocr_attempt(source, engine, language, directory, deadline, psm=6)
-                if candidate[1] is not None and candidate[1] >= 70 and candidate[2] >= 12:
-                    note("ocr_single_block_used_after_empty_page_layout", unread=False)
-                    selected, selected_image = candidate, source
-                elif (candidate[1] is not None and candidate[1] >= 70 and 4 <= candidate[2] < 12
-                      and candidate[3] == 0 and len(candidate[0].strip().splitlines()) == 1
-                      and any(char.isalnum() for char in candidate[0])):
-                    # 짧은 표제·접수 번호는 한 줄 읽기까지 일치해야 내용 확인용 후보로 보존한다.
-                    line = _ocr_attempt(source, engine, language, directory, deadline, psm=7)
-                    if (line[1] is not None and line[1] >= 70 and line[3] == 0
-                            and line[0].strip() == candidate[0].strip()):
-                        selected, selected_image = candidate, source
-                        short_for_review = True
-                        note("ocr_short_line_agreement_retained_for_review", unread=False)
-            except (OcrFailure, OutputLimit, OSError, UnicodeError):
-                note("ocr_single_block_retry_failed_empty_result_retained", unread=False)
-        text, score, count, weak, psm = selected
-        if text.strip() and not short_for_review:
-            text, reread = _reread_hangul_words(selected, selected_image, engine, language, directory, deadline)
-            if reread:
-                note(f"ocr_hangul_words_reread_with_korean_model={reread}", unread=False)
-        if text.strip() and (short_for_review or score is None or score < 60 or weak > count * .3):
-            note(LOW_CONFIDENCE, unread=True)
-        note(f"ocr_exif={exif if exif in range(1, 9) else 'unknown'};osd_clockwise={rotation};"
-             f"osd_confidence={confidence};applied_clockwise={applied};psm={psm};"
-             f"mean_word_confidence={None if score is None else round(score, 2)};"
-             f"baseline_confidence={None if baseline[1] is None else round(baseline[1], 2)};"
-             f"candidate_confidence={None if candidate_score is None else round(candidate_score, 2)};"
-             "confidence_is_not_accuracy", unread=False)
-        return text
+    # 카메라의 방향 메타데이터를 적용하고 투명 영역은 종이색으로 합성한다.
+    exif = image.getexif().get(274, 1)
+    page = _white_background(ImageOps.exif_transpose(image))
+
+    def read():
+        lines, turned = _read(picture_ocr.upright, engine, page)
+        state = picture_ocr.assess(lines)
+        # 짧은 표제·접수 번호는 앞뒤 글로 오류를 알아채기 어려우므로 신뢰도가 높아도 다시 확인할 대상이다.
+        return {**state, "text": picture_ocr.reading_text(lines), "applied": turned,
+                "warnings": [CODE_PICTURE] if state["code"] else [],
+                "low_confidence": state["low_confidence"] or 0 < state["count"] < PAGE_TEXT_MIN_CHARS}
+    if pictures is None:
+        state = read()
+    else:
+        state = pictures.settle("page:" + sha256(page.tobytes()).hexdigest() + f":{page.size}",
+                                lambda found: page.rotate(-found["applied"], expand=True), read)
+    text, applied = state["text"], state["applied"]
+    if len(text.encode("utf-8")) > MAX_TEXT:
+        raise OutputLimit()
+    if applied:
+        note("ocr_orientation_corrected_manual_review_required", unread=False)
+    for code in state["warnings"]:
+        note(code, unread=False)
+    if state.get("origin"):
+        note(state["origin"], unread=False)
+    if text and state["low_confidence"]:
+        note(LOW_CONFIDENCE, unread=True)
+    note(f"ocr_exif={exif if exif in range(1, 9) else 'unknown'};applied_clockwise={applied};"
+         f"mean_line_confidence={None if state['score'] is None else round(state['score'], 2)};"
+         "confidence_is_not_accuracy", unread=False)
+    return text
 
 
-def picture_reader(language):
+def picture_reader(language, pictures=None):
     """슬라이드 그림 파일의 문자를 읽는 함수(D-159). 같은 그림은 한 번만 읽고, 실패는 알려진 코드로 돌려준다."""
     state = {"cache": {}}
 
@@ -447,7 +195,7 @@ def picture_reader(language):
         try:
             if "engine" not in state:
                 state["engine"] = ocr_engine(language)
-            found = ocr_region_text(picture, state["engine"], language)
+            found = _region(pictures, "picture:" + key, picture, state["engine"], language)
         except DependencyMissing as error:
             return {"failure": "dependency_missing:" + error.name}
         except OcrFailure as error:
@@ -457,6 +205,13 @@ def picture_reader(language):
         state["cache"][key] = found
         return found
     return read
+
+
+def _region(pictures, key, image, engine, language):
+    """그림 한 장을 읽고, 기록이 있으면 다시 읽을 그림을 남기거나 이미 받은 AI 답을 쓴다."""
+    if pictures is None:
+        return ocr_region_text(image, engine, language)
+    return pictures.settle(key, lambda found: _white_background(image), lambda: ocr_region_text(image, engine, language))
 
 
 def pdf_text_problem(text):
@@ -501,7 +256,7 @@ def pdf_image_regions(document, index, minimum=PDF_IMAGE_OCR_MIN_FRACTION):
         page.close()
 
 
-def pdf(path, result, ocr, language, *, selected_page=None):
+def pdf(path, result, ocr, language, *, selected_page=None, pictures=None):
     require("pypdf")
     from pypdf import PdfReader
     reader = PdfReader(path)
@@ -523,20 +278,20 @@ def pdf(path, result, ocr, language, *, selected_page=None):
         if key not in state["cache"]:
             if "engine" not in state:
                 state["engine"] = ocr_engine(language)
-            state["cache"][key] = ocr_region_text(image, state["engine"], language)
+            state["cache"][key] = _region(pictures, "region:" + key, image, state["engine"], language)
         return state["cache"][key]
 
     def relations(index):
         return relations_view.pdf_page_relations(document(), index)
 
     try:
-        _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read_region, relations)
+        _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read_region, relations, pictures)
     finally:
         if "document" in state:
             state["document"].close()
 
 
-def _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read_region, relations):
+def _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read_region, relations, pictures):
     if reader.is_encrypted:
         result.note("encrypted_pdf_not_read", "whole source")
         return
@@ -596,7 +351,7 @@ def _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read
                                         f"ocr_render_scale={scale:.4f};target_dpi={PDF_OCR_DPI}")
                         bitmap = rendered.render(scale=scale)
                         try:
-                            converted = ocr_image(bitmap.to_pil(), language,
+                            converted = ocr_image(bitmap.to_pil(), language, pictures=pictures,
                                 note=lambda code, **kwargs: result.ocr_note(scope, code, **kwargs))
                         finally:
                             bitmap.close()
@@ -675,7 +430,7 @@ def _with_image_text(text, regions, read_region, result, scope, summary, number)
             result.note(code, scope, unread=False)
         left, top, width, height = region["box"]
         sections.append(f"[그림 속 글자 {len(sections) + 1} · 쪽 안 위치: 왼쪽 {left}% 위 {top}% "
-                        f"크기 {width}%×{height}% · OCR]\n{found['text']}")
+                        f"크기 {width}%×{height}% · {'AI 전사' if found.get('origin') else 'OCR'}]\n{found['text']}")
         low = low or found["low_confidence"]
     if not sections:
         if readable:
@@ -825,7 +580,7 @@ def docx(path, result):
     result.note("body_order_and_table_coordinates_only_no_physical_page_mapping", "DOCX", unread=False)
 
 
-def image(path, result, ocr, language):
+def image(path, result, ocr, language, pictures=None):
     require("PIL", "Pillow")
     from PIL import Image
     if ocr == "never":
@@ -838,7 +593,7 @@ def image(path, result, ocr, language):
             text = ""
             try:
                 source.seek(index)
-                text = ocr_image(source, language,
+                text = ocr_image(source, language, pictures=pictures,
                     note=lambda code, **kwargs: result.ocr_note(f"frame {index + 1}", code, **kwargs))
                 if not text.strip():
                     result.note("ocr_no_text_detected_manual_review_required", f"frame {index + 1}")
@@ -853,39 +608,39 @@ def image(path, result, ocr, language):
             result.note("frame_limit", f"frames {MAX_PAGES + 1}-{count}")
 
 
-def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, selected_page=None):
-    """검증한 원본 사본을 읽으며 단위마다 부분 결과를 알린다."""
+def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, selected_page=None, pictures=None):
+    """검증한 원본 사본을 읽으며 단위마다 부분 결과를 알린다. pictures는 AI로 다시 읽을 그림의 기록이다(D-198)."""
     if selected_page is not None:
         if format != "pdf" or type(selected_page) is not int or not 1 <= selected_page <= 1_000_000:
             raise ValueError("invalid_page_conversion_options")
         ocr = "always"
     result = Conversion(format, checkpoint)
-    installed = diagnostics(language)
+    installed = diagnostics()
     versions = {name: value["version"] for name, value in installed["packages"].items() if value["available"]}
     result.result["execution"] = {"adapter": "llm-wiki-source-conversion-v1", "packages": versions,
                                   "ocr": ocr, "ocr_language": language, "pdf_render_scale": PDF_OCR_DPI / 72,
                                   "pdf_ocr_target_dpi": PDF_OCR_DPI,
-                                  "tesseract_version": installed["tesseract"]["version"],
-                                  }
+                                  "ocr_engine": installed["ocr"]["engine"],
+                                  "ocr_engine_version": installed["ocr"]["version"]}
     result.note("adapter=llm-wiki-source-conversion-v1", "tools", unread=False)
     for name, version in versions.items():
         result.note(f"{name}={version}", "tools", unread=False)
-    result.note(f"ocr={ocr};language={language};pdf_ocr_target_dpi={PDF_OCR_DPI};ocr_psm=3", "settings", unread=False)
-    if installed["tesseract"]["version"]:
-        result.note("tesseract=" + installed["tesseract"]["version"], "tools", unread=False)
+    result.note(f"ocr={ocr};language={language};pdf_ocr_target_dpi={PDF_OCR_DPI}", "settings", unread=False)
+    if installed["ocr"]["version"]:
+        result.note(f"ocr_engine={installed['ocr']['engine']};rapidocr={installed['ocr']['version']}", "tools", unread=False)
     try:
         if format == "pdf":
-            pdf(path, result, ocr, language, selected_page=selected_page)
+            pdf(path, result, ocr, language, selected_page=selected_page, pictures=pictures)
         elif format == "xlsx":
             xlsx(path, result)
         elif format == "docx":
             docx(path, result)
         elif format == "pptx":
-            presentation_view.pptx(path, result, picture_text=picture_reader(language) if ocr != "never" else None)
+            presentation_view.pptx(path, result, picture_text=picture_reader(language, pictures) if ocr != "never" else None)
         elif format == "ppt":
-            presentation_view.ppt(path, result, picture_text=picture_reader(language) if ocr != "never" else None)
+            presentation_view.ppt(path, result, picture_text=picture_reader(language, pictures) if ocr != "never" else None)
         elif format in {"png", "jpeg", "jpg", "tiff", "tif", "webp", "bmp", "gif"}:
-            image(path, result, ocr, language)
+            image(path, result, ocr, language, pictures)
         elif format in {"md", "txt"}:
             raw = Path(path).read_bytes()
             if len(raw) > MAX_TEXT:

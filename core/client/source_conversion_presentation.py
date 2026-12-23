@@ -346,7 +346,8 @@ def _picture_text(node, archive, relations, result, scope, picture_text, slide_s
         return []
     if found["low_confidence"]:
         result.note(LOW_CONFIDENCE, scope)
-    label = "AI 전사 후보" if found.get("origin") == "ai_image_recovery_candidate" else "OCR"
+    # 사용자가 직접 요청한 전사만 승인 전 후보이고, 변환 중 자동 전사는 등록할 본문의 일부다.
+    label = {"ai_image_recovery_candidate": "AI 전사 후보", "ai_picture_reading": "AI 전사"}.get(found.get("origin"), "OCR")
     return [f"[그림 속 글자 · {label}]\n" + found["text"]]
 
 

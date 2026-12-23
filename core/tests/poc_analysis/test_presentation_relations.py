@@ -82,7 +82,7 @@ class PresentationRelationTests(unittest.TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / 'source.pptx'
-        diagnostics = patch.object(formats, 'diagnostics', return_value={'packages': {}, 'tesseract': {'version': None}})
+        diagnostics = patch.object(formats, 'diagnostics', return_value={'packages': {}, 'ocr': {'engine': 'PP-OCRv5', 'version': None}})
         diagnostics.start()
         self.addCleanup(diagnostics.stop)
 

@@ -46,7 +46,7 @@ const MESSAGES: Record<string, string> = {
   file_unreadable:
     '파일을 읽지 못했어요. 파일이 손상됐거나 암호가 걸려 있을 수 있어요.',
   no_text_found:
-    '읽을 수 있는 글자가 없어요. 스캔한 문서나 그림이면 글자 인식 도구(Tesseract) 설치가 필요해요.',
+    '읽을 수 있는 글자가 없어요. 스캔한 문서나 그림이면 설정에서 그림 글자 읽기 상태를 확인해 주세요.',
   read_timeout: '파일을 읽는 데 너무 오래 걸려 멈췄어요.',
   read_unavailable:
     '파일을 읽는 도구를 시작하지 못했어요. 설정의 AI 실행에서 프로그램 위치를 확인해 주세요.',

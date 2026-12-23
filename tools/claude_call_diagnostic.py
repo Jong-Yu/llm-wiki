@@ -122,20 +122,12 @@ def select_settings(runtime, environment):
             model = models.get("claude", "default")
             settings = {key: settings[key] for key in ("root", "python", "claude")} | {
                 "model": None if model == "default" else model}
-            # These two optional settings affect the app's child environment only.
-            stored = value["settings"]
-            for key in ("tesseract", "tessdata"):
-                item = stored.get(key, "")
-                if not isinstance(item, str) or len(item) > 4096 or "\x00" in item:
-                    raise ValueError()
-                settings[key] = item
             return settings, "selected", 1
         except (OSError, ValueError, TypeError, KeyError, AttributeError):
             return None, "invalid", 1
     native = Path(environment.get("USERPROFILE", "")) / ".local" / "bin" / "claude.exe"
     return {"root": str(runtime), "python": sys.executable,
-            "claude": str(native) if native.is_file() else "claude", "model": None,
-            "tesseract": "", "tessdata": ""}, "bundled_default", 0
+            "claude": str(native) if native.is_file() else "claude", "model": None}, "bundled_default", 0
 
 
 def app_environment(settings, source):
@@ -146,10 +138,6 @@ def app_environment(settings, source):
         parts = [value for value in result.get("PATH", "").split(os.pathsep) if value]
         parts.extend(path for path in ("/opt/homebrew/bin", "/usr/local/bin") if path not in parts)
         result["PATH"] = os.pathsep.join(parts)
-    if settings.get("tesseract"):
-        result["PATH"] = str(Path(settings["tesseract"]).parent) + os.pathsep + result.get("PATH", "")
-    if settings.get("tessdata"):
-        result["TESSDATA_PREFIX"] = settings["tessdata"]
     return result
 
 

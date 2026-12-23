@@ -1,9 +1,12 @@
 """PDF 정상 내장 문자를 유지하고 그림 영역만 따로 읽어 덧붙인다(D-157·D-159)."""
+from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+from core.client import picture_ocr
 from core.client import source_conversion_formats as formats
 
 TEXT = 'Readable embedded text CQRS /hmm/-/vessel/1.0/{imoNo}'
@@ -124,7 +127,7 @@ class EmbeddedTextTests(unittest.TestCase):
     def test_picture_recovery_diagnostics_remain_attached_to_each_page(self):
         recovered = {'text': '배포 생성 화면', 'score': 79.0, 'count': 111, 'weak': 22,
                      'psm': 6, 'low_confidence': False,
-                     'warnings': ['ocr_single_block_candidate_preferred_reading_order_not_verified']}
+                     'warnings': ['ocr_code_picture_symbols_may_be_missing']}
         value, calls, regions = self.convert([(True, 80, False), (True, 80, False)],
                                             region=lambda image: recovered)
         self.assertEqual(calls, [])
@@ -137,11 +140,11 @@ class EmbeddedTextTests(unittest.TestCase):
 
     def test_missing_ocr_engine_keeps_embedded_text_and_reports_unread(self):
         def missing(language):
-            raise formats.DependencyMissing('tesseract_and_language_data')
+            raise formats.DependencyMissing('ocr_models_missing')
         value, calls, regions = self.convert([(True, 80, False)], engine=missing)
         self.assertEqual((calls, regions), ([], []))
         self.assertEqual(value['units'][0]['content'].strip(), TEXT)
-        self.assertIn('page 1: dependency_missing:tesseract_and_language_data', value['unread_ranges'])
+        self.assertIn('page 1: dependency_missing:ocr_models_missing', value['unread_ranges'])
 
     def test_form_without_image_is_not_a_reason_to_ocr(self):
         # 이전에는 그림이 아닌 서식 묶음(/XObject)만 있어도 전체 쪽 OCR로 대체했다.
@@ -184,165 +187,142 @@ class EmbeddedTextTests(unittest.TestCase):
         self.assertEqual(formats.pdf_text_problem('→ ← ↑ ↓ ■ □ ● ○ ◆ ◇ a'), 'pdf_text_mostly_symbols')
 
 
+def line(text, score=98.0, left=0, top=0, width=None, height=20):
+    """엔진이 돌려주는 글자 조각 하나를 만든다."""
+    return {'text': text, 'score': score, 'left': left, 'top': top,
+            'right': left + (width or len(text) * 12), 'bottom': top + height}
+
+
+def stacked(*texts, score=98.0):
+    return [line(text, score, top=index * 30) for index, text in enumerate(texts)]
+
+
 class RegionOcrTests(unittest.TestCase):
-    """그림 한 장 읽기의 잡음 거르기와 빈 자동 단락 결과의 한 덩어리 재시도."""
+    """그림 한 장 읽기의 잡음 거르기와 다시 읽어야 할 그림 고르기(D-198)."""
 
-    def read(self, attempts):
+    def read(self, lines):
         from PIL import Image
-        calls = []
+        with patch.object(picture_ocr, 'read_lines', return_value=lines):
+            return formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), None, 'kor+eng')
 
-        def attempt(image, engine, language, directory, deadline, *, psm=3):
-            calls.append(psm)
-            return attempts[psm]
-        with patch.object(formats, '_ocr_attempt', side_effect=attempt):
-            return formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), {}, 'kor+eng'), calls
+    def test_background_noise_and_empty_picture_are_discarded(self):
+        self.assertIsNone(self.read([]))
+        self.assertIsNone(self.read(stacked('ie살어6iy', '오늣ㅏ1', score=35.0)))
+        self.assertIsNone(self.read(stacked('OTA')))
 
-    def test_background_noise_is_discarded(self):
-        found, calls = self.read({3: ('', None, 0, 0, 3), 6: ('ie살어6iy', 35.0, 30, 30, 6)})
-        self.assertIsNone(found)
-        self.assertEqual(calls, [3, 6])
+    def test_confident_screen_text_is_kept_without_review(self):
+        found = self.read(stacked('배포 목록과 상태', '한라호 실패 2026-10-28'))
+        self.assertEqual((found['text'], found['low_confidence'], found['code'], found['warnings']),
+                         ('배포 목록과 상태\n한라호 실패 2026-10-28', False, False, []))
 
-    def test_confident_screenshot_text_is_kept_without_retry(self):
-        found, calls = self.read({3: ('toSearchParams(keyword)', 88.0, 22, 0, 3)})
-        self.assertEqual((found['text'], found['low_confidence'], calls), ('toSearchParams(keyword)', False, [3]))
+    def test_low_average_or_many_weak_letters_need_review(self):
+        self.assertTrue(self.read(stacked('배포 목록과 상태 화면', score=85.0))['low_confidence'])
+        mixed = [*stacked('배포 목록과 상태 화면을 엽니다'), line('흐린 글자 여섯', 70.0, top=60)]
+        self.assertTrue(self.read(mixed)['low_confidence'])
 
-    def test_single_block_retry_used_when_auto_layout_misses_boxed_text(self):
-        found, calls = self.read({3: ('', None, 0, 0, 3), 6: ('스캔한 쪽 문장입니다', 91.0, 10, 0, 6)})
-        self.assertEqual((found['text'], found['psm'], calls), ('스캔한 쪽 문장입니다', 6, [3, 6]))
+    def test_confident_code_picture_still_needs_another_reading(self):
+        # 실제로 빠진 사례: 원문은 page - 1인데 신뢰도 98로 page 1이 나왔다.
+        found = self.read(stacked('toSearchParams.ts', 'export function toSearchParams({ status, page }) {',
+                                  'return { status, page: page 1 };', '}'))
+        self.assertEqual((found['code'], found['low_confidence']), (True, True))
+        self.assertEqual(found['warnings'], [formats.CODE_PICTURE])
 
-    def test_fragmented_low_confidence_picture_uses_existing_recovery_thresholds(self):
-        fragmented = '배     포\n생     성\n대     상\n선     박\n이     름\n저     장\n읽은 내용'
-        found, calls = self.read({3: (fragmented, 54.1, 119, 70, 3),
-                                 6: ('배포 생성 대상 선박 이미 사용 중인 이름입니다', 78.9, 111, 22, 6)})
-        self.assertEqual(calls, [3, 6])
-        self.assertEqual(found['psm'], 6)
-        self.assertFalse(found['low_confidence'])
-        self.assertIn('이미 사용 중인 이름입니다', found['text'])
-        self.assertIn('ocr_single_block_candidate_preferred_reading_order_not_verified', found['warnings'])
+    def test_ordinary_sentences_with_code_words_are_not_code(self):
+        found = self.read(stacked('import 품목과 class 등급 안내', 'return 화물 접수 절차', '담당자가 확인합니다'))
+        self.assertFalse(found['code'])
 
-    def test_fragmented_picture_retains_first_text_when_retry_loses_text_or_has_low_confidence(self):
-        fragmented = '배\n포\n생\n성\n대\n상\n선\n박\n읽은 내용'
-        for candidate in [('너무 짧음', 99.0, 10, 0, 6), ('아직 불확실', 69.0, 120, 5, 6)]:
-            with self.subTest(candidate=candidate):
-                found, calls = self.read({3: (fragmented, 54.1, 119, 70, 3), 6: candidate})
-                self.assertEqual((found['text'], calls), (fragmented, [3, 6]))
-                self.assertTrue(found['low_confidence'])
-                self.assertIn('ocr_fragmented_layout_manual_review_required', found['warnings'])
-
-    def test_picture_segmentation_retry_failure_preserves_read_text(self):
+    def test_engine_error_is_reported_without_its_message(self):
         from PIL import Image
-        fragmented = '배\n포\n생\n성\n대\n상\n선\n박\n읽은 내용'
-        with patch.object(formats, '_ocr_attempt', side_effect=[
-                (fragmented, 54.1, 119, 70, 3), formats.OcrFailure('ocr_timeout')]):
-            found = formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), {}, 'kor+eng')
-        self.assertEqual(found['text'], fragmented)
-        self.assertTrue(found['low_confidence'])
-        self.assertIn('ocr_segmentation_retry_failed_original_ocr_retained', found['warnings'])
+        with patch.object(picture_ocr, 'read_lines', side_effect=RuntimeError('/private/path')), \
+                self.assertRaises(formats.OcrFailure) as caught:
+            formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), None, 'kor+eng')
+        self.assertEqual(str(caught.exception), 'ocr_engine_failed')
 
-    def test_confident_picture_with_short_lines_keeps_reading_order_without_retry(self):
-        text = 'A\nB\nC\nD\nE\nF\n이미 읽은 정상 내용'
-        found, calls = self.read({3: (text, 95.0, 20, 0, 3)})
-        self.assertEqual((found['text'], calls), (text, [3]))
 
-    def test_whole_page_ocr_retries_single_block_only_when_empty(self):
+class PageOcrTests(unittest.TestCase):
+    """스캔한 쪽 전체 읽기의 방향과 확인 표시."""
+
+    def read(self, *readings):
         from PIL import Image
-        attempts = {3: ('', None, 0, 0, 3), 6: ('선박 장비 점검 기록입니다', 92.0, 13, 0, 6)}
-        notes = []
-        with patch.object(formats, 'ocr_engine', return_value={}), \
-                patch.object(formats, '_ocr_orientation', return_value=(None, None)), \
-                patch.object(formats, '_ocr_attempt', side_effect=lambda *args, psm=3: attempts[psm]):
+        notes, sizes, answers = [], [], list(readings)
+
+        def lines(engine, image):
+            sizes.append(image.size)
+            return answers.pop(0)
+        with patch.object(formats, 'ocr_engine', return_value=None), \
+                patch.object(picture_ocr, 'read_lines', side_effect=lines):
             text = formats.ocr_image(Image.new('RGB', (200, 100), 'white'), 'kor+eng',
-                                     note=lambda code, **kwargs: notes.append(code))
-        self.assertEqual(text, '선박 장비 점검 기록입니다')
-        self.assertIn('ocr_single_block_used_after_empty_page_layout', notes)
+                                     note=lambda code, **kwargs: notes.append((code, kwargs['unread'])))
+        return text, notes, sizes
 
-    def test_short_line_after_empty_layout_needs_matching_readings_and_review(self):
-        from PIL import Image
-        content = '접수 번호 2512\n'
-        block = (content, 97.0, 8, 0, 6)
-        for label, single_line, accepted in [
-            ('exact', (content, 96.0, 8, 0, 7), True),
-            ('different digit', ('접수 번호 2513\n', 96.0, 8, 0, 7), False),
-            ('low confidence', (content, 51.0, 8, 3, 7), False),
-            ('timed out', formats.OcrFailure('ocr_timeout'), False),
-        ]:
-            with self.subTest(label=label):
-                notes = []
-                with patch.object(formats, 'ocr_engine', return_value={}), \
-                        patch.object(formats, '_ocr_orientation', return_value=(None, None)), \
-                        patch.object(formats, '_ocr_attempt',
-                                     side_effect=[('', None, 0, 0, 3), block, single_line]) as attempt:
-                    text = formats.ocr_image(Image.new('RGB', (200, 100), 'white'), 'kor+eng',
-                                             note=lambda c, **kw: notes.append((c, kw['unread'])))
-                self.assertEqual(attempt.call_args.kwargs['psm'], 7)
-                self.assertEqual(text, content if accepted else '')
-                self.assertEqual((formats.LOW_CONFIDENCE, True) in notes, accepted)
+    def test_confident_page_is_read_once_without_review(self):
+        text, notes, sizes = self.read(stacked('선박 장비 점검 기록입니다', '담당자 확인을 마쳤습니다'))
+        self.assertEqual(text, '선박 장비 점검 기록입니다\n담당자 확인을 마쳤습니다')
+        self.assertNotIn((formats.LOW_CONFIDENCE, True), notes)
+        self.assertEqual(sizes, [(200, 100)])
 
+    def test_short_page_is_kept_for_review_even_when_confident(self):
+        text, notes, _ = self.read(stacked('접수 번호 2512'))
+        self.assertEqual(text, '접수 번호 2512')
+        self.assertIn((formats.LOW_CONFIDENCE, True), notes)
 
-def attempt_with_words(text, words, psm=3):
-    """words: (문자, 신뢰도, 줄 번호) 목록. 위치는 왼쪽부터 차례로 둔다."""
-    found = formats._Attempt((text, 80.0, len(text), 0, psm))
-    found.words = [{'text': value, 'confidence': confidence, 'line': ('1', '1', str(line)),
-                    'box': (index * 30, line * 20, 25, 15)} for index, (value, confidence, line) in enumerate(words)]
-    return found
+    def test_sideways_page_uses_the_angle_that_reads_across(self):
+        sideways = [line('선박 장비 점검 기록', 97.0, left=30 * index, width=20, height=180) for index in range(3)]
+        upright = stacked('선박 장비 점검 기록', '선박 장비 점검 기록', '선박 장비 점검 기록', score=97.0)
+        text, notes, sizes = self.read(sideways, upright, stacked('뒤집힌 글자', score=30.0))
+        self.assertEqual(text.splitlines()[0], '선박 장비 점검 기록')
+        self.assertIn(('ocr_orientation_corrected_manual_review_required', False), notes)
+        self.assertEqual(sizes, [(200, 100), (100, 200), (100, 200)])
+
+    def test_upside_down_retry_keeps_first_text_unless_clearly_better(self):
+        first = stacked('흐린 선박 장비 점검 기록입니다', score=60.0)
+        for candidate in (stacked('뒤집은 결과도 여전히 흐립니다요', score=62.0), stacked('짧음', score=99.0), []):
+            with self.subTest(candidate=candidate):
+                text, notes, _ = self.read(first, candidate)
+                self.assertEqual(text, '흐린 선박 장비 점검 기록입니다')
+                self.assertIn((formats.LOW_CONFIDENCE, True), notes)
 
 
-class HangulRereadTests(unittest.TestCase):
-    """kor+eng 읽기에서 영문 조각으로 읽힌 한국어 단어만 kor로 다시 읽는다(D-161)."""
+class ReadingOrderTests(unittest.TestCase):
+    def test_table_cells_on_one_line_stay_together(self):
+        cells = [line(text, left=column * 200, top=row * 30 + column) for row in range(6)
+                 for column, text in enumerate((f'ota-{row}', '한라호', '실패'))]
+        self.assertEqual(picture_ocr.reading_text(cells).splitlines()[:2], ['ota-0 한라호 실패', 'ota-1 한라호 실패'])
 
-    def reread(self, attempt, answer, language='kor+eng'):
-        from PIL import Image
-        calls = []
+    def test_two_columns_of_sentences_are_read_one_after_another(self):
+        page = [line('두 단 전체에 걸친 제목입니다', left=100, top=0, width=700)]
+        page += [line(f'{side} 단의 {row}번째 문장이 이어집니다', left=x, top=60 + row * 30, width=400)
+                 for side, x in (('왼쪽', 0), ('오른쪽', 500)) for row in range(6)]
+        rows = picture_ocr.reading_text(page).splitlines()
+        self.assertEqual((rows[0], rows[1][:2], rows[6][:2], rows[7][:3]), ('두 단 전체에 걸친 제목입니다', '왼쪽', '왼쪽', '오른쪽'))
 
-        answers = list(answer) if isinstance(answer, list) else None
 
-        def again(image, engine, language, directory, deadline, *, psm=3):
-            calls.append((language, psm, image.size))
-            return answers.pop(0) if answers is not None else answer
-        with patch.object(formats, '_ocr_attempt', side_effect=again):
-            text, changed = formats._reread_hangul_words(attempt, Image.new('RGB', (400, 100), 'white'), {}, language,
-                                                         '.', __import__('time').monotonic() + 30)
-        return text, changed, calls
+class ModelInstallTests(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.directory = Path(temporary.name) / 'models'
+        raw = b'fixed model'
+        self.models = {'one.onnx': {'url': 'https://example.test/one', 'sha256': sha256(raw).hexdigest()}}
+        self.raw, self.calls = raw, []
 
-    def test_latin_fragment_in_korean_line_is_replaced_by_confident_korean_reading(self):
-        source = attempt_with_words('테스트는 SHS 발견해\nAPI 문서', [
-            ('테스트는', 91, 1), ('SHS', 60, 1), ('발견해', 90, 1), ('API', 70, 2), ('문서', 88, 2)])
-        # SHS와 신뢰도 80 미만인 API만 다시 읽는다. API를 kor로 읽으면 한글이 아니어서 그대로 둔다.
-        text, changed, calls = self.reread(source, [attempt_with_words('결함을', [('결함을', 92, 1)], psm=7),
-                                                    attempt_with_words('API', [('API', 75, 1)], psm=7)])
-        self.assertEqual((text, changed), ('테스트는 결함을 발견해\nAPI 문서', 1))
-        self.assertEqual([call[:2] for call in calls], [('kor', 7), ('kor', 7)])
+    def fetch(self, raw):
+        return lambda url: self.calls.append(url) or BytesIO(raw)
 
-    def test_uncertain_or_non_hangul_reading_keeps_original_word(self):
-        source = attempt_with_words('선박 Vessel 목록', [('선박', 92, 1), ('Vessel', 41, 1), ('목록', 90, 1)])
-        for answer in (attempt_with_words('시기', [('시기', 65, 1)]), attempt_with_words('\\/6556!을', [('\\/6556!을', 78, 1)])):
-            text, changed, _ = self.reread(source, answer)
-            self.assertEqual((text, changed), ('선박 Vessel 목록', 0))
+    def test_missing_model_is_fetched_once_and_changed_file_is_replaced(self):
+        with patch.object(picture_ocr, 'MODELS', self.models):
+            self.assertEqual(picture_ocr.model_problem(self.directory), 'models_missing')
+            picture_ocr.install_models(self.directory, fetch=self.fetch(self.raw))
+            picture_ocr.install_models(self.directory, fetch=self.fetch(self.raw))
+            self.assertEqual(len(self.calls), 1)
+            self.assertIsNone(picture_ocr.model_problem(self.directory))
+            (self.directory / 'one.onnx').write_bytes(b'changed')
+            self.assertEqual(picture_ocr.model_problem(self.directory), 'models_changed')
 
-    def test_confident_english_and_english_only_lines_are_not_reread(self):
-        source = attempt_with_words('배포 API 호출\nOTA package list', [
-            ('배포', 93, 1), ('API', 95, 1), ('호출', 91, 1), ('OTA', 40, 2), ('package', 50, 2), ('list', 52, 2)])
-        text, changed, calls = self.reread(source, attempt_with_words('결함을', [('결함을', 92, 1)]))
-        self.assertEqual((text, changed, calls), ('배포 API 호출\nOTA package list', 0, []))
-
-    def test_only_mixed_korean_reading_rereads(self):
-        source = attempt_with_words('테스트는 SHS', [('테스트는', 91, 1), ('SHS', 60, 1)])
-        for language in ('eng', 'kor'):
-            self.assertEqual(self.reread(source, None, language), ('테스트는 SHS', 0, []))
-
-    def test_per_character_korean_words_align_with_joined_text_line(self):
-        source = attempt_with_words('테스트는  SHS 발견', [
-            ('테', 90, 1), ('스', 90, 1), ('트', 90, 1), ('는', 90, 1), ('SHS', 50, 1), ('발견', 90, 1)])
-        text, changed, _ = self.reread(source, attempt_with_words('결함을', [('결함을', 90, 1)]))
-        self.assertEqual((text, changed), ('테스트는  결함을 발견', 1))
-
-    def test_misaligned_text_line_is_left_unchanged(self):
-        source = attempt_with_words('테스트는 SHS 발견해', [('테스트는', 91, 1), ('SHS', 60, 1), ('발견', 90, 1)])
-        text, changed, _ = self.reread(source, attempt_with_words('결함을', [('결함을', 92, 1)]))
-        self.assertEqual((text, changed), ('테스트는 SHS 발견해', 0))
-
-    def test_plain_attempt_without_word_positions_is_returned_as_is(self):
-        self.assertEqual(self.reread(('테스트는 SHS', 80.0, 9, 0, 3), None), ('테스트는 SHS', 0, []))
+    def test_wrong_download_is_never_published(self):
+        with patch.object(picture_ocr, 'MODELS', self.models), self.assertRaises(ValueError):
+            picture_ocr.install_models(self.directory, fetch=self.fetch(b'other bytes'))
+        self.assertEqual(list(self.directory.iterdir()), [])
 
 
 if __name__ == '__main__':

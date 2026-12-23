@@ -35,11 +35,9 @@ export async function registerRuntimeHandlers(
         title:
           kind === 'root'
             ? '문서 처리 프로그램 폴더 선택'
-            : kind === 'tessdata'
-              ? '문자 인식 언어 폴더 선택'
-              : `${kind === 'python' ? 'Python' : kind === 'codex' ? 'Codex' : kind === 'claude' ? 'Claude Code' : 'Tesseract'} 실행 파일 선택`,
+            : `${kind === 'python' ? 'Python' : kind === 'codex' ? 'Codex' : 'Claude Code'} 실행 파일 선택`,
         properties:
-          kind === 'root' || kind === 'tessdata'
+          kind === 'root'
             ? ['openDirectory']
             : kind === 'python'
               ? ['openFile', 'showHiddenFiles']

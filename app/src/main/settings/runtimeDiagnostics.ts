@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { delimiter, dirname, join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { z } from 'zod';
 import type {
   RuntimeCheck,
@@ -8,7 +8,7 @@ import type {
 import { AI_NETWORK_ENVIRONMENT } from './aiNetworkEnvironment';
 
 /** 진단에 필요한 로컬 환경만 전달하며 서버 인증을 포함하지 않습니다. */
-function environment(settings: RuntimeSettings): NodeJS.ProcessEnv {
+function environment(): NodeJS.ProcessEnv {
   const result: NodeJS.ProcessEnv = {};
   for (const key of [
     'PATH',
@@ -34,13 +34,10 @@ function environment(settings: RuntimeSettings): NodeJS.ProcessEnv {
   }
   result.PYTHONNOUSERSITE = '1';
   result.PATH = withMacToolPaths(result.PATH);
-  if (settings.tesseract)
-    result.PATH = `${dirname(settings.tesseract)}${delimiter}${result.PATH || ''}`;
-  if (settings.tessdata) result.TESSDATA_PREFIX = settings.tessdata;
   return result;
 }
 /**
- * Finder·Dock으로 연 앱은 셸의 PATH를 받지 못해 Homebrew로 설치한 도구(Tesseract 등)를 찾지 못합니다.
+ * Finder·Dock으로 연 앱은 셸의 PATH를 받지 못해 Homebrew로 설치한 도구를 찾지 못합니다.
  * macOS의 표준 설치 위치를 PATH 뒤에 덧붙여 시스템 도구가 먼저 선택되게 합니다.
  */
 export function withMacToolPaths(path: string | undefined): string {
@@ -72,7 +69,7 @@ export function runRuntimeJson(
         args,
         {
           cwd: settings.root,
-          env: environment(settings),
+          env: environment(),
           timeout: 60_000,
           maxBuffer: 512 * 1024,
           windowsHide: true,
@@ -245,42 +242,31 @@ export async function diagnoseOcr(
       .object({
         diagnostics: z
           .object({
-            tesseract: z
-              .object({
-                available: z.boolean(),
-                ready: z.boolean().optional(),
-                missing_languages: z.array(z.string()).optional(),
-              })
-              .loose(),
+            ocr: z.object({ ready: z.boolean(), status: z.string() }).loose(),
           })
           .loose(),
       })
       .parse(
         await runRuntimeJson(
           settings.python,
-          [
-            '-B',
-            '-m',
-            'tools.source_conversion_cli',
-            '--diagnose',
-            '--ocr-language',
-            'kor+eng',
-          ],
+          ['-B', '-m', 'tools.source_conversion_cli', '--diagnose'],
           settings,
         ),
       );
+    const { ocr } = conversion.diagnostics;
     return {
-      name: 'Tesseract OCR',
-      status:
-        conversion.diagnostics.tesseract.ready === true ? 'ok' : 'missing',
-      detail: conversion.diagnostics.tesseract.available
-        ? `실행 파일 탐지. 한국어·영어 준비: ${conversion.diagnostics.tesseract.ready === true ? '확인' : '미확인 또는 누락'}. 인식 정확도는 별도 검증합니다.`
-        : 'Tesseract 실행 파일과 사용할 언어 데이터를 설치해 주세요.',
+      name: '그림 글자 읽기',
+      status: ocr.ready ? 'ok' : 'missing',
+      detail: ocr.ready
+        ? 'PaddleOCR 한국어·영어 모델을 확인했습니다. 인식 정확도는 별도로 확인해야 합니다.'
+        : ocr.status === 'packages_missing'
+          ? 'PaddleOCR 실행 패키지가 없습니다. 개인 실행기를 다시 설치해 주세요.'
+          : 'PaddleOCR 모델 파일이 없거나 바뀌었습니다. 개인 실행기를 다시 설치해 주세요.',
       optional: true,
     };
   } catch {
     return {
-      name: 'Tesseract OCR',
+      name: '그림 글자 읽기',
       status: 'error',
       detail: '변환기 진단을 실행하지 못했습니다.',
       optional: true,
@@ -293,7 +279,6 @@ export function runClaudeDiagnostic(
   root: string,
   python: string,
   output: string,
-  settings: RuntimeSettings,
 ): Promise<number | null> {
   return runReport(
     python,
@@ -307,6 +292,6 @@ export function runClaudeDiagnostic(
       '--test',
     ],
     root,
-    environment(settings),
+    environment(),
   );
 }

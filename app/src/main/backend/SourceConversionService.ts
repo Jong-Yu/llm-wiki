@@ -1,3 +1,4 @@
+import { aiArguments, personalAi } from './personalAi';
 import { matchesExpectedScope } from './readApi';
 import type { DocumentTaskService } from './DocumentTaskService';
 import { sameAccessRevision } from '@contracts/connection.contract';
@@ -349,7 +350,8 @@ export class SourceConversionService {
                   ? ['--report-sha256', record.reportSha256]
                   : []),
               ]
-            : []),
+            : // 자신 없는 그림과 코드 그림은 고른 AI가 다시 읽습니다. AI를 쓰지 못해도 변환은 계속합니다(D-198).
+              aiArguments(await personalAi('analysis'))),
         ];
         const child = spawnPersonalProcess(runtime, args);
         child.stderr?.resume();

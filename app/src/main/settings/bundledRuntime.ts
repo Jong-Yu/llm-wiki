@@ -2,10 +2,7 @@ import { lstat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { RuntimeSettings } from '@contracts/runtime.contract';
 
-export type BundledRuntimePaths = Pick<
-  RuntimeSettings,
-  'root' | 'python' | 'tesseract' | 'tessdata'
->;
+export type BundledRuntimePaths = Pick<RuntimeSettings, 'root' | 'python'>;
 
 interface BundleLocation {
   packaged: boolean;
@@ -28,17 +25,14 @@ export async function discoverBundledRuntime(
   const paths: BundledRuntimePaths = {
     root,
     python: join(root, 'python/python.exe'),
-    tesseract: join(root, 'ocr/tesseract.exe'),
-    tessdata: join(root, 'ocr/tessdata'),
   };
   try {
     const directory = await lstat(root);
     if (!directory.isDirectory() || directory.isSymbolicLink()) return null;
     for (const path of [
       paths.python,
-      paths.tesseract,
-      join(paths.tessdata, 'kor.traineddata'),
-      join(paths.tessdata, 'eng.traineddata'),
+      join(root, 'python/share/llm-wiki-ocr/ch_PP-OCRv5_det_mobile.onnx'),
+      join(root, 'python/share/llm-wiki-ocr/korean_PP-OCRv5_rec_mobile.onnx'),
       join(root, 'core/paths.py'),
       join(root, 'tools/runtime_doctor.py'),
       join(root, 'tools/source_conversion_cli.py'),

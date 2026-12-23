@@ -521,8 +521,8 @@ class SourceImageRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(adapter.calls)
         self.assertFalse(any(request.url.path.endswith('/file') for request in self.requests))
 
-    async def test_missing_ocr_language_never_sends_images(self):
-        self.reader_failure = 'dependency_missing:tesseract_language:kor'
+    async def test_missing_ocr_models_never_sends_images(self):
+        self.reader_failure = 'dependency_missing:ocr_models_missing'
         adapter = CandidateAdapter()
         with self.assertRaises(AnalysisClientError):
             await self.run_recovery(adapter)

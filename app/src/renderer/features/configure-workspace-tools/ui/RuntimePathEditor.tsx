@@ -25,13 +25,9 @@ type RuntimePathEditorProps = {
   onRequest: (request: RuntimeRequest) => Promise<void>;
 };
 
-/** 표시하는 설치 정보는 로컬에서 읽은 버전과 언어만 사용합니다. */
+/** 표시하는 설치 정보는 로컬에서 읽은 버전만 사용합니다. */
 function descriptionOf(item: RuntimePathCandidate, current: string): string {
-  return [
-    item.version,
-    item.languages?.join('·'),
-    item.path === current ? '현재 위치' : null,
-  ]
+  return [item.version, item.path === current ? '현재 위치' : null]
     .filter(Boolean)
     .join(' · ');
 }
@@ -54,8 +50,6 @@ export function RuntimePathEditor({
     candidates.find(
       (item: RuntimePathCandidate): boolean => item.path === current,
     )?.id ??
-    candidates.find((item: RuntimePathCandidate): boolean => item.recommended)
-      ?.id ??
     candidates[0]?.id ??
     '';
   const [draft, setDraft] = useState({ options, choice: initial, hint: '' });
@@ -147,7 +141,6 @@ export function RuntimePathEditor({
                 <span className="text-muted-foreground">
                   {descriptionOf(item, current)}
                 </span>
-                {item.recommended && <span className="text-success">추천</span>}
               </label>
             ))}
           </RadioGroup>

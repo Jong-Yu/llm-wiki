@@ -172,7 +172,6 @@ export function personalEnvironment(): NodeJS.ProcessEnv {
     'WINDIR',
     'COMSPEC',
     'PATHEXT',
-    'TESSDATA_PREFIX',
     ...AI_NETWORK_ENVIRONMENT.map((name: string): string => name.toUpperCase()),
   ]);
   for (const [name, value] of Object.entries(process.env))

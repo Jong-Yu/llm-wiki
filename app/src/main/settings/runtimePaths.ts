@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, realpath, stat } from 'node:fs/promises';
-import { delimiter, dirname, isAbsolute, join, normalize } from 'node:path';
+import { isAbsolute, join, normalize } from 'node:path';
 import type {
   RuntimePathCandidate,
   RuntimePathKind,
@@ -10,41 +10,20 @@ import type {
 } from '@contracts/runtime.contract';
 import { findAiExecutables } from '../backend/personalAi';
 import type { BundledRuntimePaths } from './bundledRuntime';
-import { withMacToolPaths } from './runtimeDiagnostics';
 
 export type ChoosePath = (
   kind: RuntimePathKind,
   hint?: string,
 ) => Promise<string | null>;
 type Entry = { candidate: RuntimePathCandidate; identity: string };
-type Language = '한국어' | '영어';
-
-/** 기기에 설치된 실제 언어 파일을 읽을 수 있을 때만 해당 언어를 표시합니다. */
-async function languages(directory: string): Promise<Language[]> {
-  const result: Language[] = [];
-  for (const code of ['kor', 'eng']) {
-    try {
-      const file = join(directory, code + '.traineddata');
-      const info = await stat(file);
-      if (!info.isFile() || !info.size) continue;
-      await access(file, constants.R_OK);
-      result.push(code === 'kor' ? '한국어' : '영어');
-    } catch {
-      /* 없는 언어를 지원한다고 표시하지 않습니다. */
-    }
-  }
-  return result;
-}
-
 /** 프로그램을 호출하지 않고 필요한 파일·권한과 설치 폴더에 명시된 버전만 확인합니다. */
 async function inspect(
   kind: RuntimePathKind,
   path: string,
-  settings: RuntimeSettings,
 ): Promise<Entry | null> {
   if (!isAbsolute(path) || path.length > 4096) return null;
   try {
-    const directory = kind === 'root' || kind === 'tessdata';
+    const directory = kind === 'root';
     const actual = await realpath(path);
     const info = await stat(actual);
     if (directory ? !info.isDirectory() : !info.isFile()) return null;
@@ -62,7 +41,6 @@ async function inspect(
     const candidate: RuntimePathCandidate = {
       id: randomUUID(),
       path,
-      recommended: false,
     };
     // 실행 파일명에 든 숫자나 상위 임의 경로는 버전으로 해석하지 않습니다.
     const version = actual.match(
@@ -70,16 +48,6 @@ async function inspect(
     )?.[1];
     if (version && version.length <= 60 && !directory)
       candidate.version = version;
-    if (kind === 'tessdata' || kind === 'tesseract') {
-      const folder =
-        kind === 'tessdata'
-          ? actual
-          : settings.tessdata ||
-            join(dirname(actual), '..', 'share', 'tessdata');
-      const found = await languages(folder);
-      if (kind === 'tessdata' && !found.length) return null;
-      if (found.length) candidate.languages = found;
-    }
     return {
       candidate,
       identity: JSON.stringify([
@@ -116,22 +84,6 @@ async function locations(
         ),
       );
     }
-    if (kind === 'tesseract') {
-      for (const item of withMacToolPaths(process.env.PATH).split(delimiter)) {
-        const folder = item.replace(/^"(.*)"$/u, '$1');
-        if (isAbsolute(folder))
-          paths.push(
-            join(
-              folder,
-              process.platform === 'win32' ? 'tesseract.exe' : 'tesseract',
-            ),
-          );
-      }
-    }
-    if (kind === 'tessdata' && isAbsolute(settings.tesseract)) {
-      const folder = dirname(settings.tesseract);
-      paths.push(join(folder, 'tessdata'), join(folder, '../share/tessdata'));
-    }
   }
   return [
     ...new Set(paths.filter((path: string): boolean => isAbsolute(path))),
@@ -158,7 +110,7 @@ export class RuntimePathPicker {
     this.#entries = [];
     const paths = await locations(kind, settings, bundled);
     for (const path of paths) {
-      const entry = await inspect(kind, path, settings);
+      const entry = await inspect(kind, path);
       if (
         entry &&
         !this.#entries.some(
@@ -174,7 +126,6 @@ export class RuntimePathPicker {
   /** 알려진 후보는 바로 대조하고, 새 경로는 반드시 OS에서 사용자가 고른 값만 점검합니다. */
   async browse(
     kind: RuntimePathKind,
-    settings: RuntimeSettings,
     choose: ChoosePath,
     hint?: string,
   ): Promise<RuntimePathOptions> {
@@ -193,7 +144,7 @@ export class RuntimePathPicker {
       );
     const path = known ? known.candidate.path : await choose(kind, hint);
     if (!path) return this.#view(kind, undefined, '위치 선택을 취소했습니다.');
-    const entry = await inspect(kind, path, settings);
+    const entry = await inspect(kind, path);
     if (!entry)
       return this.#view(
         kind,
@@ -213,32 +164,24 @@ export class RuntimePathPicker {
   async resolve(
     kind: RuntimePathKind,
     id: string,
-    settings: RuntimeSettings,
   ): Promise<RuntimePathCandidate> {
     const item = this.#entries.find(
       (row: Entry): boolean => row.candidate.id === id,
     );
     if (!item || kind !== this.#kind) throw new Error('path_session_expired');
-    const verified = await inspect(kind, item.candidate.path, settings);
+    const verified = await inspect(kind, item.candidate.path);
     if (!verified || item.identity !== verified.identity)
       throw new Error('path_changed');
     return verified.candidate;
   }
 
-  /** 실제로 한글과 영어를 모두 찾은 후보가 하나일 때에만 추천합니다. */
   #view(
     kind: RuntimePathKind,
     selected?: string,
     message?: string,
   ): RuntimePathOptions {
-    const supported = this.#entries.filter(
-      (entry: Entry): boolean => entry.candidate.languages?.length === 2,
-    );
     const candidates = this.#entries.map(
-      (entry: Entry): RuntimePathCandidate => ({
-        ...entry.candidate,
-        recommended: supported.length === 1 && supported[0] === entry,
-      }),
+      (entry: Entry): RuntimePathCandidate => entry.candidate,
     );
     return { kind, candidates, selected, message };
   }

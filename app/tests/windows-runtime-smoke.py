@@ -90,6 +90,51 @@ def synthetic_presentation(path):
             package.writestr(f"ppt/slides/slide{number}.xml", content)
 
 
+def picture_reading(runtime, work):
+    """합성 코드 그림을 실제 변환 작업자(Windows Job)로 읽고, 대역 AI의 답이 들어간 둘째 변환까지 확인한다(D-198)."""
+    import asyncio
+    from PIL import Image, ImageDraw, ImageFont
+    import win32api
+    from core.client import picture_ocr
+    from core.client.source_conversion import read_pictures, run_worker
+    from core.runtime.client_platform import private_directory
+    state = picture_ocr.diagnostics()
+    if not state["ready"]:
+        raise ValueError("ocr_not_ready_" + state["status"])
+    korean = Path(os.environ["SystemRoot"]) / "Fonts/malgun.ttf"
+    lines = ["const page = 1;", "return { page };", "}"] + (["한라호 배포 상태를 확인합니다"] if korean.exists() else [])
+    font = ImageFont.truetype(str(korean), 40) if korean.exists() else ImageFont.load_default(40)
+    picture = Image.new("RGB", (1000, 360), "white")
+    ImageDraw.Draw(picture).multiline_text((20, 20), "\n".join(lines), fill="black", font=font, spacing=20)
+    source, pictures = work / "code.png", work / "pictures"
+    picture.save(source)
+    private_directory(pictures, exist_ok=False)
+
+    class Adapter:
+        async def run(self, *, prompt, schema, directory, images):
+            return {"value": {"images": [{"id": path.stem, "text": "AI const page = 1;", "unread": []} for path in images]}}
+
+    async def convert():
+        options = dict(ocr="auto", language="kor+eng", timeout=120, cancel_file=None)
+        first = await run_worker(source, "png", work / "conversion.json", emit=lambda *a, **k: None, pictures=pictures, **options)
+        second, summary = await read_pictures(source, json.loads(json.dumps(first)), work / "conversion.json", pictures,
+            {"provider": "codex", "adapter": Adapter()}, idle_timeout=120, **options)
+        return first, second, summary
+    started = time.monotonic()
+    first, second, summary = asyncio.run(convert())
+    text = first["units"][0]["content"] if first["units"] else ""
+    # 같은 프로세스에서도 모델을 열어 Visual C++ 런타임이 묶음 안의 파일인지 본다.
+    picture_ocr.load()
+    runtime_dll = Path(win32api.GetModuleFileName(win32api.GetModuleHandle("msvcp140.dll")))
+    result = {"text": text, "korean_checked": korean.exists(), "worker_failure": first.get("worker_failure"),
+              "ai_summary": summary, "ai_text": second["units"][0]["content"] if second["units"] else "",
+              "bundled_cpp_runtime": runtime_dll.is_relative_to(runtime), "seconds": round(time.monotonic() - started, 2)}
+    result["ok"] = ("const page" in text and "return" in text and (not korean.exists() or "한라호" in text)
+                    and result["ai_text"] == "AI const page = 1;" and summary["errors"] == []
+                    and result["bundled_cpp_runtime"] and not pictures.exists())
+    return result
+
+
 def child_environment(runtime):
     """앱과 같은 OS 필수 변수만 보존하고 시스템 Office/Python의 PATH 도움을 제거한다."""
     allowed = {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
@@ -259,6 +304,11 @@ def native(runtime, output):
                     finally:
                         textpage.close()
                         page.close()
+            if json.loads((runtime / "runtime-manifest.json").read_text(encoding="utf-8"))["ocr_version"] == "PP-OCRv5":
+                evidence["picture_reading"] = picture_reading(runtime, work)
+                write_json(output / "native-result.json", evidence)
+                if not evidence["picture_reading"]["ok"]:
+                    raise ValueError("picture_reading_failed")
             images = []
             for number in range(1, 4):
                 command(f"preview-render-{number}", [*base, "render", "--work-dir", str(work), "--format", "pptx", "--page", str(number)], bridge=True)
@@ -278,12 +328,22 @@ def native(runtime, output):
         write_json(output / "native-result.json", evidence)
 
 
+def run_bundled(runtime, output):
+    """묶음의 Python으로 이 파일을 다시 실행한다."""
+    result = subprocess.run([str(runtime / "python/python.exe"), "-B", str(Path(__file__).resolve()),
+                             "--native-runtime", str(runtime), "--output", str(output)],
+                            cwd=runtime, env=child_environment(runtime), timeout=600, check=False)
+    if result.returncode != 0:
+        raise RuntimeError("native_runtime_smoke_failed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--release-tag")
     source.add_argument("--archive", type=Path)
     source.add_argument("--native-runtime", type=Path)
+    source.add_argument("--prepared-runtime", type=Path, help="Run a runtime folder made by prepare-windows-runtime.py")
     parser.add_argument("--sha256-file", type=Path)
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--output", type=Path, required=True)
@@ -294,6 +354,10 @@ def main():
     try:
         if args.native_runtime:
             native(args.native_runtime.resolve(strict=True), output)
+            report["ok"] = True
+            return 0
+        if args.prepared_runtime:
+            run_bundled(args.prepared_runtime.resolve(strict=True), output)
             report["ok"] = True
             return 0
         if not args.work_dir or (args.archive and not args.sha256_file):
@@ -332,11 +396,7 @@ def main():
         report.update(runtime_files_verified=len(manifest["files"]), python_version=manifest["python_version"],
                       office_version=manifest["office_version"])
         write_json(output / "release-result.json", report)
-        result = subprocess.run([str(runtime / "python/python.exe"), "-B", str(Path(__file__).resolve()),
-                                 "--native-runtime", str(runtime), "--output", str(output)],
-                                cwd=runtime, env=child_environment(runtime), timeout=600, check=False)
-        if result.returncode != 0:
-            raise RuntimeError("native_runtime_smoke_failed")
+        run_bundled(runtime, output)
         report["ok"] = True
         return 0
     except Exception as error:

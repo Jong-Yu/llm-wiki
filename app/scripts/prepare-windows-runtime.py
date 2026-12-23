@@ -1,4 +1,4 @@
-"""해시로 고정한 Windows Python·OCR·Office와 개인 소스를 새 설치용 폴더에 조립한다."""
+"""해시로 고정한 Windows Python·글자 인식 모델·Office와 개인 소스를 새 설치용 폴더에 조립한다."""
 
 import argparse
 import hashlib
@@ -137,40 +137,24 @@ def extract_zip(source, destination, *, wheel=False):
                     shutil.copyfileobj(source_stream, output)
 
 
-def extract_ocr(source, destination, seven_zip, temporary):
-    """검증한 NSIS에서 OCR 실행에 쓰는 파일·설정·라이선스만 보존한다."""
-    listing = subprocess.run([str(seven_zip), 'l', '-slt', '-ba', str(source)],
-                             check=True, capture_output=True, text=True).stdout
-    paths = []
-    for block in listing.split('\n\n'):
-        fields = dict(line.split(' = ', 1) for line in block.splitlines() if ' = ' in line)
-        if 'Symbolic Link' in fields or 'Hard Link' in fields:
-            raise ValueError('ocr_archive_link')
-        if 'Path' in fields:
-            paths.append(safe_relative(fields['Path']))
-    if not paths:
-        raise ValueError('empty_ocr_archive')
-    subprocess.run([str(seven_zip), 'x', '-y', '-bd', str(source), '-o' + str(temporary)],
-                   check=True, capture_output=True)
-    candidates = list(temporary.rglob('tesseract.exe'))
-    if len(candidates) != 1:
-        raise ValueError('unexpected_ocr_layout')
-    root = candidates[0].parent
-    destination.mkdir()
-    selected = [root / 'tesseract.exe', *sorted(root.glob('*.dll'))]
-    for directory in ('doc', 'tessdata'):
-        if (root / directory).is_dir():
-            selected.extend(path for path in (root / directory).rglob('*') if not path.is_dir())
-    for path in selected:
-        normal_file(path)
-        relative = path.relative_to(root)
-        if any(part.is_symlink() for part in path.parents if part != temporary.parent):
-            raise ValueError('ocr_link_directory')
-        target = destination / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
-    if not (destination / 'doc/LICENSE').is_file():
-        raise ValueError('ocr_license_missing')
+OCR_MODELS = Path('python/share/llm-wiki-ocr')
+# onnxruntime은 Visual C++ 런타임을 쓰지만 embeddable Python에는 msvcp140.dll이 없다. 재배포 패키지를 설치하지 않은
+# PC에서도 열리도록 같은 묶음의 Office에 든 Microsoft 서명 DLL을 python.exe 옆에 둔다.
+VC_RUNTIME = ('msvcp140.dll', 'msvcp140_1.dll')
+
+
+def install_ocr(lock, downloads, staging):
+    """실행기가 찾는 위치에 고정한 글자 인식 모델과 필요한 DLL을 둔다. 첫 실행 때 내려받지 않는다."""
+    models = staging / OCR_MODELS
+    models.mkdir(parents=True)
+    for asset in lock['ocr']['models']:
+        shutil.copyfile(downloads[asset['filename']], models / asset['filename'])
+    for name in VC_RUNTIME:
+        source, target = staging / 'office/program' / name, staging / 'python' / name
+        if target.exists():
+            continue
+        validate_pe(source)
+        shutil.copyfile(source, target)
 
 
 def extract_office(source, destination, seven_zip, temporary):
@@ -271,6 +255,14 @@ def validate_pe(path):
             raise ValueError('windows_x64_required')
 
 
+def ocr_models(project):
+    """실행기가 요구하는 모델 이름과 hash. 다르면 설치판의 글자 읽기가 시작되지 않으므로 묶기 전에 막는다."""
+    spec = importlib.util.spec_from_file_location('picture_ocr', project / 'core/client/picture_ocr.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return {name: model['sha256'] for name, model in module.MODELS.items()}
+
+
 def validate_lock(lock, project):
     """소스의 고정 의존성이 바뀌면 예전 번들을 묵시적으로 재사용하지 않는다."""
     if lock['schema_version'] != 1 or sha256(project / 'requirements.lock') != lock['requirements_sha256']:
@@ -282,6 +274,9 @@ def validate_lock(lock, project):
             or not re.fullmatch(r'\d+\.\d+\.\d+', office.get('version', ''))
             or urlparse(office.get('source_url', '')).scheme != 'https'):
         raise ValueError('invalid_office_lock')
+    models = {asset['filename']: asset['sha256'] for asset in lock['ocr']['models']}
+    if models != ocr_models(project):
+        raise ValueError('ocr_models_changed')
     names = set()
     for asset in lock['wheels']:
         filename = asset['filename']
@@ -347,7 +342,7 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
     lock = json.loads(lock_path.read_text())
     validate_lock(lock, project)
     sources = source_files(project)
-    assets = [lock['python'], lock['ocr'], lock['office'], *lock['traineddata'], *lock['wheels']]
+    assets = [lock['python'], lock['office'], *lock['ocr']['models'], *lock['wheels']]
     downloads = {asset['filename']: fetch(asset, cache) for asset in assets}
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.windows-runtime-', dir=output.parent) as scratch:
@@ -363,27 +358,26 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
             extract_zip(downloads[asset['filename']], python / 'Lib/site-packages', wheel=True)
         # site가 pywin32.pth의 DLL 경로 초기화를 수행한다. 사용자 pip/PYTHONPATH는 쓰지 않는다.
         (python / 'python313._pth').write_text('python313.zip\n.\nLib/site-packages\n..\nimport site\n')
-        extract_ocr(downloads[lock['ocr']['filename']], staging / 'ocr', seven_zip,
-                    Path(scratch) / 'ocr-installer')
         extract_office(downloads[lock['office']['filename']], staging / 'office', seven_zip,
                        Path(scratch) / 'office-archive')
-        for asset in lock['traineddata']:
-            shutil.copyfile(downloads[asset['filename']], staging / 'ocr/tessdata' / asset['filename'])
-        for path in ('python/python.exe', 'python/python313.dll', 'ocr/tesseract.exe'):
+        install_ocr(lock, downloads, staging)
+        for path in ('python/python.exe', 'python/python313.dll',
+                     'python/Lib/site-packages/onnxruntime/capi/onnxruntime.dll'):
             validate_pe(staging / path)
         for path in ('python/Lib/site-packages/pywin32.pth',
                      'python/Lib/site-packages/pywin32_system32/pywintypes313.dll',
                      'python/Lib/site-packages/win32/win32api.pyd',
                      'python/Lib/site-packages/win32/win32job.pyd',
-                     'ocr/tessdata/eng.traineddata', 'ocr/tessdata/kor.traineddata'):
+                     *(str(OCR_MODELS / asset['filename']) for asset in lock['ocr']['models'])):
             normal_file(staging / path)
         notice = ('LLM Wiki Windows personal runtime\n\n'
                   f"CPython {lock['python']['version']}: python/LICENSE.txt\n"
-                  f"Tesseract {lock['ocr']['version']}: ocr/doc/LICENSE and documentation\n"
+                  f"{lock['ocr']['version']} text models (PaddleOCR, converted by RapidOCR), Apache License 2.0: "
+                  f"{OCR_MODELS.as_posix()}\n"
+                  "Microsoft Visual C++ runtime for OCR: python/msvcp140*.dll\n"
                   f"LibreOffice {lock['office']['version']}: office/license.txt, office/LICENSE.html, office/NOTICE\n"
                   f"LibreOffice unmodified source: {lock['office']['source_url']}\n"
                   f"LibreOffice portable distribution: {lock['office']['url']}\n"
-                  'Tesseract language data: ocr/tessdata/LICENSE\n'
                   'Python package licenses: python/Lib/site-packages/*.dist-info/\n\n'
                   'This application-private runtime does not install Office or modify the system Python or PATH.\n'
                   'No account credentials, user documents, history or server are included.\n'

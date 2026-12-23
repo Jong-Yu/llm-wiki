@@ -77,7 +77,7 @@ function unexplainedCodes(values: readonly string[]): string[] {
   return [...new Set(normalized)].filter(
     (code: string): boolean =>
       /^[a-zA-Z0-9_.-]+$/.test(code) &&
-      !/^(?:adapter_|pypdf_|pypdfium2_|openpyxl_|python-docx_|Pillow_|ocr_(?:auto|always|never)_language_|tesseract_v|unit_method_)/.test(
+      !/^(?:adapter_|pypdf_|pypdfium2_|openpyxl_|python-docx_|Pillow_|ocr_(?:auto|always|never)_language_|tesseract_v|ocr_engine_|ai_picture_reading$|unit_method_)/.test(
         code,
       ) &&
       conversionDiagnosticMessages([code]).length === 0,

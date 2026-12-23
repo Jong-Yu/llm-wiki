@@ -8,8 +8,6 @@ export const runtimePathKindSchema = z.enum([
   'python',
   'codex',
   'claude',
-  'tesseract',
-  'tessdata',
 ]);
 export type RuntimePathKind = z.infer<typeof runtimePathKindSchema>;
 /** AI 도구의 기본 모델을 쓰는 값이며 이때는 --model 인자를 넘기지 않습니다. */
@@ -36,6 +34,7 @@ const runtimeSettingsShape = {
   provider: aiProviderSchema,
   codex: z.string().max(4096),
   claude: z.string().max(4096),
+  /** 예전 문자 인식 도구의 위치입니다. 쓰지 않지만 이전 앱·진단 도구가 같은 파일을 읽도록 값을 보존합니다(D-198). */
   tesseract: z.string().max(4096),
   tessdata: z.string().max(4096),
 };
@@ -67,8 +66,6 @@ const runtimePathCandidateSchema = z.strictObject({
   id: candidateId,
   path: z.string().min(1).max(4096),
   version: z.string().max(60).optional(),
-  languages: z.array(z.enum(['한국어', '영어'])).optional(),
-  recommended: z.boolean(),
 });
 export type RuntimePathCandidate = z.infer<typeof runtimePathCandidateSchema>;
 const pathOptionsSchema = z.strictObject({

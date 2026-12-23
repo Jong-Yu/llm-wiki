@@ -62,7 +62,7 @@ class PresentationConversionTest(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.source = self.root / 'source.pptx'
-        self.diagnostics = patch.object(formats, 'diagnostics', return_value={'packages': {}, 'tesseract': {'version': None}})
+        self.diagnostics = patch.object(formats, 'diagnostics', return_value={'packages': {}, 'ocr': {'engine': 'PP-OCRv5', 'version': None}})
         self.diagnostics.start()
         self.addCleanup(self.diagnostics.stop)
 

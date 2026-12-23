@@ -40,6 +40,10 @@ def install(*, role, upgrade=False):
             arguments.append("--upgrade")
         subprocess.run(arguments, check=True, stdout=sys.stderr)
         subprocess.run([str(python), "-m", "pip", "check"], check=True, stdout=sys.stderr)
+        if role == "personal":
+            # 그림 글자 읽기 모델은 설치 때만 받고, 문서 변환은 받아 둔 파일만 쓴다(D-198).
+            subprocess.run([str(python), "-c", "from core.client.picture_ocr import install_models; install_models()"],
+                           check=True, cwd=PROJECT_DIR, stdout=sys.stderr)
         return {"ok": True, "role": role, "python": str(python),
                 "requirements_sha256": sha256((PROJECT_DIR / "requirements.lock").read_bytes()).hexdigest(),
                 "next": ["-m tools.runtime_doctor", "-m tools.source_conversion_cli --diagnose"] if role == "personal" else ["-m core.runtime.http_cli --help"]}
