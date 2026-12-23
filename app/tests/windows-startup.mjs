@@ -41,20 +41,43 @@ function start(executable, profile, extra = []) {
   child.on('error', (error) => { child.text += error.message; });
   return child;
 }
-/** MainWindowHandle은 화면에 보이는 창이 있을 때만 0이 아니다. */
-function visible(pid) {
+/** MainWindowHandle은 화면에 보이는 창(안내 창 포함)이 있을 때만 0이 아니다. */
+function windowOf(pid) {
   const result = spawnSync('powershell.exe', ['-NoProfile', '-Command',
-    `(Get-Process -Id ${pid} -ErrorAction SilentlyContinue).MainWindowHandle`], { encoding: 'utf8' });
-  return Number(result.stdout.trim() || 0) !== 0;
+    `[Console]::OutputEncoding=[Text.Encoding]::UTF8; $p = Get-Process -Id ${pid} -ErrorAction SilentlyContinue; "$($p.MainWindowHandle)|$($p.MainWindowTitle)"`], { encoding: 'utf8' });
+  const [handle, title = ''] = result.stdout.trim().split('|');
+  return Number(handle || 0) !== 0 ? { title } : null;
 }
+const visible = (pid) => windowOf(pid) !== null;
 async function observe(child, seconds) {
   const begin = Date.now();
   while (Date.now() - begin < seconds * 1000) {
     if (child.exitCode !== null) return { visible: false, exited: child.exitCode, seconds: (Date.now() - begin) / 1000 };
-    if (visible(child.pid)) return { visible: true, seconds: (Date.now() - begin) / 1000 };
+    const window = windowOf(child.pid);
+    if (window) return { visible: true, title: window.title, seconds: (Date.now() - begin) / 1000 };
     await delay(200);
   }
   return { visible: false, exited: null, seconds };
+}
+/** 새 프로필에 기록된 디버깅 포트로 앱 화면에서 식을 실행한다. */
+async function evaluate(profile, expression) {
+  let page;
+  for (let attempt = 0; !page && attempt < 200; attempt++) {
+    const port = /^(\d+)/.exec(await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => ''))?.[1];
+    if (port) page = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => []))
+      .find((item) => item.type === 'page');
+    if (!page) await delay(200);
+  }
+  assert(page, 'App page did not open');
+  const socket = new WebSocket(page.webSocketDebuggerUrl);
+  await once(socket, 'open');
+  try {
+    socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression, awaitPromise: true, returnByValue: true } }));
+    const [event] = await once(socket, 'message', { signal: AbortSignal.timeout(60_000) });
+    return JSON.parse(event.data).result?.result?.value;
+  } finally {
+    socket.close();
+  }
 }
 async function stop(child) {
   if (child.exitCode !== null) return;
@@ -72,16 +95,6 @@ async function scenario(name, executable, profile, seconds = 40) {
 async function login(profile) {
   const child = start(previous, profile, ['--remote-debugging-port=0']);
   try {
-    let page;
-    for (let attempt = 0; !page && attempt < 200; attempt++) {
-      const port = /^(\d+)/.exec(await readFile(join(profile, 'DevToolsActivePort'), 'utf8').catch(() => ''))?.[1];
-      if (port) page = (await fetch(`http://127.0.0.1:${port}/json/list`).then((r) => r.json()).catch(() => []))
-        .find((item) => item.type === 'page');
-      if (!page) await delay(200);
-    }
-    assert(page, 'Previous app page did not open');
-    const socket = new WebSocket(page.webSocketDebuggerUrl);
-    await once(socket, 'open');
     const run = async (name, serverUrl) => {
       const wait = async (selector) => {
         for (let i = 0; i < 200; i++) {
@@ -101,52 +114,77 @@ async function login(profile) {
       await wait('#assignment-title');
       return true;
     };
-    socket.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: {
-      expression: `(${run})(${JSON.stringify(account)},${JSON.stringify(origin)})`, awaitPromise: true, returnByValue: true } }));
-    const [event] = await once(socket, 'message', { signal: AbortSignal.timeout(60_000) });
-    assert.equal(JSON.parse(event.data).result?.result?.value, true, event.data);
-    socket.close();
+    assert.equal(await evaluate(profile, `(${run})(${JSON.stringify(account)},${JSON.stringify(origin)})`), true);
     // 보호 저장 키가 든 Local State는 약 10초 뒤에 기록되므로, 그전에 끄면 저장한 로그인을 다시 열 수 없다.
     await delay(12_000);
   } finally {
     await stop(child);
   }
 }
+const pageText = 'document.body.innerText.slice(0, 600)';
 
 try {
-  await scenario('previous-new-profile', previous, join(root, 'fresh-previous'));
   await scenario('current-new-profile', current, join(root, 'fresh-current'));
   const saved = join(root, 'saved');
   await login(saved);
   const copy = async (name) => {
     const target = join(root, name);
     await cp(saved, target, { recursive: true });
+    await rm(join(target, 'DevToolsActivePort'), { force: true });
     return target;
   };
-  assert(await scenario('current-upgraded-profile', current, await copy('upgraded')) > 0,
-    'Saved login was not restored, so the offline scenarios would prove nothing');
+
+  // 저장한 로그인은 다시 입력하지 않아도 복원돼야 한다.
+  let profile = await copy('upgraded');
+  let before = requests;
+  let child = start(current, profile, ['--remote-debugging-port=0']);
+  let result = await observe(child, 40);
+  const restored = await evaluate(profile, `new Promise((done) => { const end = Date.now() + 15000; (function look() {
+    if (document.querySelector('#assignment-title')) done(true); else if (Date.now() > end) done(false); else setTimeout(look, 100); })(); })`);
+  assert(requests > before, 'Saved login was not used, so the offline scenario would prove nothing');
+  report.scenarios.push({ name: 'current-upgraded-profile', ...result, restored, page: await evaluate(profile, pageText) });
+  await stop(child);
+
   hang = true;
-  await scenario('previous-server-not-responding', previous, await copy('hang-previous'));
-  await scenario('current-server-not-responding', current, await copy('hang-current'));
+  profile = await copy('hang-current');
+  child = start(current, profile, ['--remote-debugging-port=0']);
+  result = await observe(child, 40);
+  await delay(1000);
+  const waitingPage = await evaluate(profile, pageText);
+  await delay(12_000);
+  report.scenarios.push({ name: 'current-server-not-responding', ...result, waitingPage, page: await evaluate(profile, pageText) });
+  await stop(child);
   hang = false;
 
-  // 창을 닫아 트레이에만 남은 이전 앱이 있을 때 새 앱을 실행한다.
-  const shared = await copy('tray');
-  const old = start(previous, shared);
-  const opened = await observe(old, 40);
-  spawnSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${old.pid}).CloseMainWindow()`]);
-  await delay(2000);
-  const hidden = old.exitCode === null && !visible(old.pid);
-  const next = start(current, shared);
-  const result = await observe(next, 20);
-  report.scenarios.push({ name: 'previous-app-in-tray', previousOpened: opened.visible, previousHidden: hidden,
-    ...result, previousWindowShown: visible(old.pid), output: next.text });
-  await stop(next);
-  await stop(old);
+  // 창을 닫아 트레이에만 남은 앱이 있을 때 새 앱을 실행한다.
+  for (const [name, running] of [['previous-app-in-tray', previous], ['same-app-in-tray', current]]) {
+    const shared = await copy(name);
+    const old = start(running, shared);
+    const opened = await observe(old, 40);
+    spawnSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Process -Id ${old.pid}).CloseMainWindow()`]);
+    await delay(2000);
+    const hidden = old.exitCode === null && !visible(old.pid);
+    const next = start(current, shared);
+    result = await observe(next, 20);
+    report.scenarios.push({ name, firstOpened: opened.visible, firstHidden: hidden, ...result,
+      firstWindowShown: visible(old.pid), output: next.text });
+    await stop(next);
+    await stop(old);
+  }
 
   const damaged = await copy('damaged');
   await writeFile(join(damaged, 'notification-device.json'), '');
   await scenario('current-damaged-device-file', current, damaged, 20);
+
+  const found = Object.fromEntries(report.scenarios.map((item) => [item.name, item]));
+  assert(found['current-new-profile'].visible);
+  assert(found['current-upgraded-profile'].visible && restored, 'Saved login was not restored');
+  const offline = found['current-server-not-responding'];
+  assert(offline.visible && offline.seconds < 6, 'Window waited for the server');
+  assert(found['previous-app-in-tray'].firstHidden && found['previous-app-in-tray'].visible, 'Older running app was not explained');
+  assert(found['same-app-in-tray'].firstHidden && !found['same-app-in-tray'].visible && found['same-app-in-tray'].firstWindowShown,
+    'Second launch of the same version must only show the open app');
+  assert(found['current-damaged-device-file'].visible, 'Startup error was not shown');
 } catch (error) {
   report.error = String(error?.stack ?? error);
   process.exitCode = 1;

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Public portable release tag (for example app-0.6.6-portable)
+        description: Public portable release tag (for example app-0.6.6-portable), or 'source' with startup_from to test this branch
         required: true
         type: string
       proxy_login:
@@ -32,6 +32,21 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: inputs.release_tag == 'source'
+        with:
+          node-version: '24'
+      - name: Build this branch without the bundled document runtime
+        if: inputs.release_tag == 'source'
+        working-directory: app
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          npx electron-vite build --config config/electron.vite.config.ts
+          if ($LASTEXITCODE) { throw 'Build failed' }
+          npx electron-builder --config config/electron-builder.json --win dir --x64 --publish never
+          if ($LASTEXITCODE) { throw 'Packaging failed' }
       - name: Open the older and the released app with new, upgraded and offline profiles
         shell: pwsh
         env:
@@ -41,6 +56,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $apps = foreach ($tag in $env:PREVIOUS_TAG, $env:RELEASE_TAG) {
+            if ($tag -eq 'source') { (Get-Item 'app/release/win-unpacked/LLM Wiki.exe').FullName; continue }
             $work = Join-Path $env:RUNNER_TEMP $tag
             gh release download $tag -R Jong-Yu/llm-wiki-releases -p '*windows-x64-portable.zip' -D $work
             if ($LASTEXITCODE) { throw "Download failed: $tag" }

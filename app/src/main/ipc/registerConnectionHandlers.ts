@@ -180,8 +180,13 @@ export async function registerConnectionHandlers(
       join(app.getPath('userData'), 'connection-protection'),
     ),
   );
-  // 앱 시작 때 한 번 복원하며 어떤 renderer 요청도 복원 완료 전에 받을 수 없습니다.
-  await service.initialize();
+  // 저장한 서버가 응답하지 않아도 창은 먼저 엽니다. 아래 요청은 계정 힌트와 로그아웃을 빼고 복원이 끝난 뒤 처리합니다.
+  const restored = service.initialize().then(
+    (): void => {},
+    (error: unknown): void => {
+      console.error('저장한 연결을 복원하지 못했습니다.', error);
+    },
+  );
   registerVocHandlers(getWindow, rendererLocation, service);
   registerAdminHandlers(getWindow, rendererLocation, service);
   registerFileExportHandlers(
@@ -293,7 +298,7 @@ export async function registerConnectionHandlers(
     getWindow,
     rendererLocation,
   );
-  notificationDelivery.start();
+  void restored.then((): void => notificationDelivery.start());
   const conversion = new SourceConversionService(
     service,
     { workRoot: join(app.getPath('userData'), 'source-conversions') },
@@ -366,7 +371,19 @@ export async function registerConnectionHandlers(
       | Awaited<ReturnType<RegisteredMethods[Channel]>>
       | Promise<Awaited<ReturnType<RegisteredMethods[Channel]>>>,
   ): void => {
-    registrar.register(channel, count, operation);
+    registrar.register(
+      channel,
+      count,
+      channel === CONNECTION_CHANNELS.accountHint ||
+        channel === CONNECTION_CHANNELS.disconnect
+        ? operation
+        : async (
+            value: unknown,
+          ): Promise<Awaited<ReturnType<RegisteredMethods[Channel]>>> => {
+            await restored;
+            return operation(value);
+          },
+    );
   };
   register(
     CONNECTION_CHANNELS.authenticate,
