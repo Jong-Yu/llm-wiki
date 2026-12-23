@@ -5,7 +5,7 @@ import { once } from 'node:events';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 
 const [previous, current, reportFile] = process.argv.slice(2);
@@ -121,6 +121,13 @@ async function login(profile) {
     await stop(child);
   }
 }
+/** 앱 폴더의 접근 권한을 바꾸고 걸린 시간을 남긴다. */
+function changeAccess(folder, ...options) {
+  const begin = Date.now();
+  const result = spawnSync('icacls.exe', [folder, ...options, '/Q'], { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  return (Date.now() - begin) / 1000;
+}
 const pageText = 'document.body.innerText.slice(0, 600)';
 
 try {
@@ -176,6 +183,19 @@ try {
   await writeFile(join(damaged, 'notification-device.json'), '');
   await scenario('current-damaged-device-file', current, damaged, 20);
 
+  // 다른 프로그램이 상위 폴더에 남긴 앱 패키지 권한을 물려받은 상태를 만든다.
+  const stray = '*S-1-15-2-999-999-999:(OI)(CI)(RX)';
+  for (const [name, app] of [['previous-stray-package-access', previous], ['current-stray-package-access', current]]) {
+    const changeSeconds = changeAccess(dirname(app), '/grant', stray);
+    await scenario(name, app, join(root, name));
+    report.scenarios.at(-1).changeSeconds = changeSeconds;
+  }
+  await scenario('current-after-repair', current, join(root, 'after-repair'));
+  // 소유자까지 권한을 바꿀 수 없으면 창 없이 꺼지는 대신 이유를 알려야 한다. 검사용 컴퓨터의 폴더라 되돌리지 않는다.
+  changeAccess(dirname(current), '/remove', '*S-1-15-2-1');
+  changeAccess(dirname(current), '/deny', '*S-1-3-4:(WDAC)', '*S-1-1-0:(WDAC)');
+  await scenario('current-unrepairable-access', current, join(root, 'unrepairable'));
+
   const found = Object.fromEntries(report.scenarios.map((item) => [item.name, item]));
   assert(found['current-new-profile'].visible);
   assert(found['current-upgraded-profile'].visible && restored, 'Saved login was not restored');
@@ -185,6 +205,9 @@ try {
   assert(found['same-app-in-tray'].firstHidden && !found['same-app-in-tray'].visible && found['same-app-in-tray'].firstWindowShown,
     'Second launch of the same version must only show the open app');
   assert(found['current-damaged-device-file'].visible, 'Startup error was not shown');
+  assert(found['current-stray-package-access'].visible, 'Stray package access was not repaired');
+  assert(found['current-after-repair'].visible);
+  assert.match(found['current-unrepairable-access'].title ?? '', /열지 못했습니다/, 'Unrepairable access was not explained');
 } catch (error) {
   report.error = String(error?.stack ?? error);
   process.exitCode = 1;

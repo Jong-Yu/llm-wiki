@@ -47,7 +47,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Install failed' }
           npx electron-vite build --config config/electron.vite.config.ts
           if ($LASTEXITCODE) { throw 'Build failed' }
-          npx electron-builder --config config/electron-builder.json --win dir --x64 --publish never
+          # 비교할 공개 버전과 번호가 달라야 다른 버전 안내를 검사할 수 있다.
+          npx electron-builder --config config/electron-builder.json --win dir --x64 --publish never -c.extraMetadata.version=0.0.1
           if ($LASTEXITCODE) { throw 'Packaging failed' }
       - name: Open the older and the released app with new, upgraded and offline profiles
         shell: pwsh
@@ -68,6 +69,7 @@ jobs:
           }
           node --experimental-websocket app/tests/windows-startup.mjs $apps[0] $apps[1] "$env:RUNNER_TEMP/startup.json"
       - name: Run the startup report people paste into Windows PowerShell
+        if: inputs.release_tag != 'source'
         shell: powershell
         run: |
           $env:LLM_WIKI_EXE = (Get-ChildItem $env:RUNNER_TEMP, app/release -Filter 'LLM Wiki.exe' -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -like "*$env:RELEASE_TAG*" | Select-Object -First 1).FullName
