@@ -15,6 +15,23 @@ import { getRendererLocation } from './windows/rendererLocation';
 import { createAppUpdater } from './updates/AppUpdater';
 import { registerUpdateHandlers } from './ipc/registerUpdateHandlers';
 import { useServerApiSession } from './backend/serverFetch';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  clearRunningInstance,
+  isSameVersionRunning,
+  recordRunningInstance,
+} from './windows/runningInstance';
+
+/** 창 없이 꺼지는 대신 이유를 알리고 종료합니다. */
+function failStartup(message: string, error: unknown): void {
+  console.error(message, error);
+  dialog.showErrorBox(
+    'LLM Wiki를 열지 못했습니다',
+    `${message}\n\n${error instanceof Error ? error.message : String(error)}\n\n이 창의 내용을 관리자에게 알려 주세요. 저장된 자료와 설정은 그대로 있습니다.`,
+  );
+  app.quit();
+}
 
 /** Electron 시작·종료와 창/IPC 조립의 진입점입니다. */
 async function startApp(): Promise<void> {
@@ -110,8 +127,7 @@ async function startApp(): Promise<void> {
       window = null;
     });
     void window.loadURL(rendererLocation).catch((error: unknown): void => {
-      console.error('앱 화면을 열 수 없습니다.', error);
-      app.quit();
+      failStartup('앱 화면을 열 수 없습니다.', error);
     });
   };
   /** 트레이와 OS의 재열기는 같은 창과 진행 중인 작업을 유지합니다. */
@@ -135,16 +151,36 @@ app.on('window-all-closed', (): void => {
   if (process.platform !== 'darwin') app.quit();
 });
 
+const instancePath = join(app.getPath('userData'), 'running-instance.json');
+
+/** 다른 버전이 켜져 있으면 새 앱이 열리지 않은 이유와 종료 방법을 알립니다. */
+async function explainRunningInstance(): Promise<void> {
+  // 연달아 두 번 누른 경우 먼저 켜진 앱이 버전을 남길 시간을 줍니다.
+  await delay(500);
+  if (!(await isSameVersionRunning(instancePath, app.getVersion()))) {
+    await app.whenReady();
+    await dialog.showMessageBox({
+      type: 'info',
+      title: 'LLM Wiki',
+      message: '다른 버전의 LLM Wiki가 이미 켜져 있습니다.',
+      detail: `지금 연 버전은 ${app.getVersion()}입니다. ${process.platform === 'win32' ? '화면 오른쪽 아래 시계 옆의 LLM Wiki 아이콘을 마우스 오른쪽 단추로 누르고 ‘종료’를 고른 뒤' : '켜져 있는 LLM Wiki를 종료한 뒤'} 다시 열어 주세요. 창만 닫으면 종료되지 않습니다.`,
+      buttons: ['확인'],
+    });
+  }
+  app.quit();
+}
+
 // 같은 사용자 설정 경로를 두 프로세스가 동시에 갱신하지 않습니다.
 if (app.requestSingleInstanceLock()) {
   app.on('second-instance', (): void => {
     const existing = BrowserWindow.getAllWindows()[0];
     if (existing) showAppWindow(existing);
   });
-  void startApp().catch((error: unknown): void => {
-    console.error('앱을 시작할 수 없습니다.', error);
-    app.quit();
-  });
+  void recordRunningInstance(instancePath, app.getVersion());
+  app.once('will-quit', (): void => clearRunningInstance(instancePath));
+  void startApp().catch((error: unknown): void =>
+    failStartup('앱을 시작할 수 없습니다.', error),
+  );
 } else {
-  app.quit();
+  void explainRunningInstance();
 }

@@ -18,7 +18,9 @@ export async function loadNotificationDevice(
     return deviceSchema.parse(JSON.parse(await readFile(path, 'utf8')));
   } catch (error: unknown) {
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-      throw error;
+      throw new Error(`이 PC의 알림 기기 파일을 읽을 수 없습니다: ${path}`, {
+        cause: error,
+      });
   }
   const device = {
     deviceId: randomUUID().replaceAll('-', ''),
