@@ -48,7 +48,8 @@ jobs:
           npx electron-vite build --config config/electron.vite.config.ts
           if ($LASTEXITCODE) { throw 'Build failed' }
           # 비교할 공개 버전과 번호가 달라야 다른 버전 안내를 검사할 수 있다.
-          npx electron-builder --config config/electron-builder.json --win dir --x64 --publish never -c.extraMetadata.version=0.0.1
+          npm version 0.0.1 --no-git-tag-version
+          npx electron-builder --config config/electron-builder.json --win dir --x64 --publish never
           if ($LASTEXITCODE) { throw 'Packaging failed' }
       - name: Open the older and the released app with new, upgraded and offline profiles
         shell: pwsh
