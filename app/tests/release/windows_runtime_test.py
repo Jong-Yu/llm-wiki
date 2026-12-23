@@ -1,6 +1,7 @@
 """Office가 없는 Windows용 묶음의 실제 파일 경계와 실패 보존을 검증한다."""
 
 import importlib.util
+import json
 from pathlib import Path
 import struct
 import subprocess
@@ -140,6 +141,46 @@ class OfficeBundleTests(unittest.TestCase):
         self.extract()
         self.assertEqual((self.output / 'extra_languages_removed.txt').read_bytes(),
                          self.files['extra_languages_removed.txt'])
+
+
+class PictureReaderBundleTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.staging = self.root / 'staging'
+        (self.staging / 'python').mkdir(parents=True)
+        self.office = self.staging / 'office/program'
+        self.office.mkdir(parents=True)
+        for name in runtime.VC_RUNTIME:
+            (self.office / name).write_bytes(pe())
+        model = self.root / 'download'
+        model.write_bytes(b'model')
+        self.lock = {'ocr': {'models': [{'filename': 'korean.onnx'}]}}
+        self.downloads = {'korean.onnx': model}
+
+    def test_places_model_and_cpp_runtime_beside_bundled_python(self):
+        runtime.install_ocr(self.lock, self.downloads, self.staging)
+        self.assertEqual((self.staging / runtime.OCR_MODELS / 'korean.onnx').read_bytes(), b'model')
+        for name in runtime.VC_RUNTIME:
+            self.assertEqual((self.staging / 'python' / name).read_bytes(), pe())
+
+    def test_keeps_dll_shipped_with_python_and_rejects_wrong_cpu(self):
+        kept, wrong = runtime.VC_RUNTIME[:2]
+        (self.staging / 'python' / kept).write_bytes(b'python')
+        (self.office / wrong).write_bytes(b'not a PE file')
+        with self.assertRaises(Exception):
+            runtime.install_ocr(self.lock, self.downloads, self.staging)
+        self.assertEqual((self.staging / 'python' / kept).read_bytes(), b'python')
+        self.assertFalse((self.staging / 'python' / wrong).exists())
+
+    def test_lock_with_other_model_than_reader_is_rejected(self):
+        project = SCRIPT.parents[2]
+        lock = json.loads((project / 'app/config/windows-runtime.lock.json').read_text(encoding='utf-8'))
+        runtime.validate_lock(lock, project)
+        lock['ocr']['models'][0]['sha256'] = '0' * 64
+        with self.assertRaisesRegex(ValueError, 'ocr_models_changed'):
+            runtime.validate_lock(lock, project)
 
 
 if __name__ == '__main__':

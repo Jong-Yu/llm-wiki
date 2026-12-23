@@ -52,7 +52,7 @@ brew install python@3.12
 .venv/bin/python -B -m tools.runtime_doctor --skip-ai
 ```
 
-AI 기능에는 사용자가 로그인한 Codex CLI 또는 Claude Code CLI가 필요합니다. OCR에는 Tesseract와 사용할 언어 데이터가 필요합니다. 진단은 실제 모델 실행이나 문서 저장을 수행하지 않습니다.
+AI 기능에는 사용자가 로그인한 Codex CLI 또는 Claude Code CLI가 필요합니다. 그림 글자 읽기(PaddleOCR)의 패키지와 모델은 위 설치 명령이 함께 준비하며, 예전에 설치한 환경은 같은 명령에 `--upgrade`를 붙여 다시 실행합니다. 진단은 실제 모델 실행이나 문서 저장을 수행하지 않습니다.
 
 DOCX와 XLSX는 외부 변환 프로그램 없이 Python 패키지(`python-docx`, `openpyxl`)로 읽습니다. 내보내기(Word·PDF·Excel·PowerPoint)도 앱에 포함된 라이브러리로 만들며 별도 설치가 필요 없습니다. 진단의 `conversion.packages`에서 필요한 Python 패키지의 설치 여부와 버전을 확인합니다.
 

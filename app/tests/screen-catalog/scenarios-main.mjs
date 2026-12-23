@@ -151,10 +151,16 @@ const USAGE = {
 };
 const AI_LIMITS={ ...AI_VERIFIED, 'ai-sessions:read': USAGE };
 
-/** 실행하지 않는 설치본 두 개를 임시 폴더에 만들고 실제 main의 위치·권한·언어 검사를 통과시킵니다. */
-async function pickOcr(page,context){
-  await page.locator('#runtime-path-tesseract').click();
-  const field=page.getByRole('textbox',{name:'문자 인식 직접 경로 입력'});
+/** 실행하지 않는 설치본 두 개를 임시 폴더에 만들고 실제 main의 위치·권한 검사를 통과시킵니다. */
+async function openExtraPaths(page){
+  const row=page.locator('#runtime-path-python');
+  if(!await row.isVisible())await page.locator('[data-runtime-diagnostics] summary').filter({hasText:'추가 경로'}).click();
+  await row.waitFor();
+}
+async function pickPython(page,context){
+  await openExtraPaths(page);
+  await page.locator('#runtime-path-python').click();
+  const field=page.getByRole('textbox',{name:'Python 직접 경로 입력'});
   await field.waitFor();
   await page.waitForFunction(()=>document.activeElement?.matches('[role=radio],input'));
   await field.fill('relative-path');
@@ -162,24 +168,20 @@ async function pickOcr(page,context){
   await page.getByText('이 PC의 전체 경로를 입력해 주세요.').waitFor();
   if(await field.inputValue()!=='relative-path')throw new Error('입력한 경로가 사라졌습니다.');
   await field.press('Escape');
-  await page.waitForFunction(()=>document.activeElement?.id==='runtime-path-tesseract');
+  await page.waitForFunction(()=>document.activeElement?.id==='runtime-path-python');
   await page.keyboard.press('Enter');
   await field.waitFor();
   if(await field.inputValue())throw new Error('취소한 위치가 남았습니다.');
-  for(const version of ['4.1.1','5.5.3']){
+  for(const version of ['3.12.1','3.13.2']){
     const prefix=join(context.root,'versions',version);
-    const data=join(prefix,'share/tessdata');
-    const file=join(prefix,'bin/tesseract');
+    const file=join(prefix,'bin/python3');
     await mkdir(join(prefix,'bin'),{recursive:true});
-    await mkdir(data,{recursive:true});
     await writeFile(file,'fixture');
     await chmod(file,0o700);
-    await writeFile(join(data,'eng.traineddata'),'fixture');
-    if(version==='5.5.3')await writeFile(join(data,'kor.traineddata'),'fixture');
     await context.queue([file]);
-    if(version==='4.1.1')await page.getByRole('button',{name:'찾아보기',exact:true}).click();
+    if(version==='3.12.1')await page.getByRole('button',{name:'찾아보기',exact:true}).click();
     else{
-      await page.getByRole('textbox',{name:'문자 인식 직접 경로 입력'}).fill(file);
+      await page.getByRole('textbox',{name:'Python 직접 경로 입력'}).fill(file);
       await page.getByRole('button',{name:'점검',exact:true}).click();
     }
     await page.getByRole('radio',{name:file,checked:true,exact:true}).waitFor();
@@ -700,7 +702,7 @@ export const scenarios = [
       if (!await page.locator('#runtime-path-python').isVisible()) {
         await page.locator('[data-runtime-diagnostics] summary').filter({ hasText: '추가 경로' }).click();
       }
-      for (const id of ['root', 'python', 'tessdata']) await page.locator('#runtime-path-' + id).waitFor();
+      for (const id of ['root', 'python']) await page.locator('#runtime-path-' + id).waitFor();
     } },
   { id:'G-17B',group:'설정',screen:'설정',state:'진단 정보 복사 완료',route:'/settings?section=diagnostics',data:'altered',rules:AI_LIMITS,settle:300,
     act:async(page)=>{
@@ -709,19 +711,19 @@ export const scenarios = [
       await page.getByRole('button',{name:'진단 정보 복사'}).click();
       await page.getByText('진단 정보를 복사했습니다.').waitFor();
     } },
-  { id:'G-27B',group:'설정',screen:'설정',state:'문자 인식 프로그램 후보 선택',route:'/settings?section=diagnostics',data:'fixture',rules:AI_LIMITS,settle:600,
-    act: pickOcr,
-    after:async(page)=>{await page.getByRole('button',{name:'취소',exact:true}).click();await page.locator('#runtime-path-tesseract').waitFor();} },
+  { id:'G-27B',group:'설정',screen:'설정',state:'Python 후보 선택',route:'/settings?section=diagnostics',data:'fixture',rules:AI_LIMITS,settle:600,
+    act: pickPython,
+    after:async(page)=>{await page.getByRole('button',{name:'취소',exact:true}).click();await page.locator('#runtime-path-python').waitFor();} },
   { id:'G-25B',group:'설정',screen:'설정',state:'위치 저장 후 적용 대기',route:'/settings?section=diagnostics',data:'fixture',rules:AI_LIMITS,settle:700,
     act:async(page,context)=>{
-      await pickOcr(page,context);
+      await pickPython(page,context);
       await page.getByRole('button',{name:'이 프로그램 쓰기'}).click();
       await page.getByRole('button',{name:'되돌리기',exact:true}).waitFor();
-      await page.getByText(/위치 점검 통과 · 앱을 다시 시작/).waitFor();
+      await page.getByText(/위치 점검 통과 · .*앱을 다시 시작/).waitFor();
     },
     after:async(page)=>{
       await page.getByRole('button',{name:'되돌리기',exact:true}).click();
-      await page.locator('#runtime-path-tesseract').waitFor();
+      await page.locator('#runtime-path-python').waitFor();
       const result=await page.evaluate(()=>window.wiki.runtime.execute({operation:'read'}));
       if(!result.ok||result.data.changedPaths.length)throw new Error('변경한 위치 되돌리기 실패');
     } },

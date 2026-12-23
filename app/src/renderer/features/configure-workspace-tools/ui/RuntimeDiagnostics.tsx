@@ -55,6 +55,12 @@ const converters: Converter[] = [
       '본문은 pypdf로 읽고 쪽 그림은 PDFium으로 그립니다. 두 모듈은 아래 추가 경로에서 선택한 Python에 설치된 것을 사용합니다.',
   },
   {
+    name: '그림 글자 읽기',
+    tools: 'PaddleOCR',
+    description:
+      '그림과 스캔의 한국어·영어 글자를 이 PC에서 읽습니다. 글자가 흐릿한 그림과 코드 그림은 위에서 고른 AI가 한 번 더 읽습니다.',
+  },
+  {
     name: '오피스 변환',
     tools: 'Word · Excel · LibreOffice',
     description:
@@ -485,7 +491,7 @@ export function RuntimeDiagnostics({
           }
         >
           <summary className="cursor-pointer rounded-sm px-2 py-1 text-xs text-muted-foreground">
-            추가 경로 · 문서 처리, Python, 인식 언어
+            추가 경로 · 문서 처리, Python
           </summary>
           <ul className="m-0 grid min-w-0 grid-cols-1 list-none gap-1 p-0">
             {additionalPaths.map(renderPath)}
