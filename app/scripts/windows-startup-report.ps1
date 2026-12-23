@@ -34,7 +34,9 @@
       if ($p.MainWindowHandle -ne 0) { $state = "window shown: $($p.MainWindowTitle)"; break }
       Start-Sleep -Milliseconds 200
     }
-    Add "start $name" ('{0} ({1:N1} s)' -f $state, ((Get-Date) - $begin).TotalSeconds)
+    $seconds = ((Get-Date) - $begin).TotalSeconds
+    if (-not $p.HasExited) { Start-Sleep 5; $p.Refresh(); if ($p.HasExited) { $state += ', then exited, code 0x{0:X8}' -f $p.ExitCode } }
+    Add "start $name" ('{0} ({1:N1} s)' -f $state, $seconds)
     if ($options -and -not $p.HasExited) { taskkill.exe /PID $p.Id /T /F 2>&1 | Out-Null; Start-Sleep 1 }
     if (Test-Path $log) { Add "log $name" (Get-Content $log -Tail 40 -ErrorAction SilentlyContinue) }
   }
