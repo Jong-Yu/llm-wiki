@@ -28,6 +28,8 @@ jobs:
         os: [windows-2022, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -65,11 +67,21 @@ jobs:
             (Get-ChildItem "$work/app" -Filter 'LLM Wiki.exe' -Recurse -File).FullName
           }
           node --experimental-websocket app/tests/windows-startup.mjs $apps[0] $apps[1] "$env:RUNNER_TEMP/startup.json"
+      - name: Run the startup report people paste into Windows PowerShell
+        shell: powershell
+        run: |
+          $env:LLM_WIKI_EXE = (Get-ChildItem $env:RUNNER_TEMP, app/release -Filter 'LLM Wiki.exe' -Recurse -File -ErrorAction SilentlyContinue | Where-Object FullName -like "*$env:RELEASE_TAG*" | Select-Object -First 1).FullName
+          # 붙여 넣는 방식과 같게 파일 실행이 아닌 문자열로 실행한다.
+          Invoke-Expression (Get-Content app/scripts/windows-startup-report.ps1 -Raw)
+          Copy-Item (Get-Item "$env:TEMP/llm-wiki-check-*/report.txt").FullName "$env:RUNNER_TEMP/startup-report.txt"
+          Get-Content "$env:RUNNER_TEMP/startup-report.txt" -Encoding UTF8
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: windows-startup-${{ matrix.os }}
-          path: ${{ runner.temp }}/startup.json
+          path: |
+            ${{ runner.temp }}/startup.json
+            ${{ runner.temp }}/startup-report.txt
           retention-days: 14
   bundled-runtime:
     if: inputs.startup_from == ''
