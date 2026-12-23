@@ -561,11 +561,15 @@ export function useKnowledgeChat(
         ? basis.documents.length
         : 0;
       const retrieval = basis.retrieval;
+      // 관련 문서가 많아 순위로 고른 것은 알리지 않고, 읽지 못했거나 한도로 빠진 것이 있을 때만 알립니다(D-196).
+      // left_out이 없는 이전 서버에서는 둘을 나눌 수 없어 기존 complete 기준을 씁니다.
       const partialRetrieval =
         retrieval != null &&
         typeof retrieval === 'object' &&
         !Array.isArray(retrieval) &&
-        retrieval.complete !== true;
+        (Array.isArray(retrieval.left_out)
+          ? retrieval.left_out.length > 0
+          : retrieval.complete !== true);
       setFoundCount(preparedCount);
       patchThread({
         searchNotice: `${partialRetrieval ? '검색 범위 일부만 확인했습니다. ' : ''}${restricted ? '선택한 문서에서' : '허용된 공간에서'} 관련 문서 ${preparedCount}개와 검토 근거를 준비했습니다.${web ? ` ${webBasisSummary({ web }) ?? ''}` : ''}`,

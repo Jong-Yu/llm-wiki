@@ -438,6 +438,7 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
             documents = [document for document in documents if document not in dropped]
             retrieval["not_prepared_over_budget"] = dropped
             retrieval["complete"] = False
+            retrieval["left_out"].append("size_budget")
     scope = {"documents": documents, "required_documents": required_documents, "claims": claims,
         "source_refs": source_refs, "coverage": "explicit_selection_only", "profile": actor}
     if allow_empty and not selected and not source_refs:
