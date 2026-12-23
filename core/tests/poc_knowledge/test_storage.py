@@ -28,6 +28,7 @@ from core.modules.reviews.values import _input
 from core.modules.knowledge.catalogue import list_catalogue
 from core.modules.knowledge.capture import ConceptCapture
 from core.modules.knowledge.concepts import ConceptStore
+from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.impact_history import _review_prefix
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.aggregation import review_queue
@@ -387,6 +388,31 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
         (self.wiki.wiki_dir / "broken.md").write_text("---\nbroken metadata\n")
         result = self.ontology.connections("a.md")
         self.assertTrue(any(item["document"] == "broken.md" for item in result["skipped"]))
+
+    def test_candidates_include_other_types_and_separator_spelling_after_exact_matches(self):
+        # D-197: 유형이나 구분 기호만 다른 이름도 후보로 보이되, 이름·유형이 같은 후보가 먼저다.
+        def add(name, *labels):
+            body = ", ".join(label for label, _ in labels) + ".\n"
+            self.document(name, body=body)
+            self.ontology.generate(name, self.wiki.read(name).revision, [
+                {"id": f"e{n}", "label": label, "type": kind, "evidence": body.strip()}
+                for n, (label, kind) in enumerate(labels)], [])
+        add("a.md", ("access-context", "system"), ("Clean Up", "concept"), ("Rule 1-2", "concept"), ("Same", "system"))
+        add("b.md", ("access_context", "concept"), ("clean up", "process"), ("Rule 12", "concept"), ("same", "system"))
+        expected = [("Same", "same", "same_type_and_normalized_label"),
+                    ("Clean Up", "clean up", "same_normalized_label"),
+                    ("access-context", "access_context", "same_label_except_separators")]
+        def found(items):
+            return [(c["source_entity"]["label"], c["target_entity"]["label"], c["reason"]) for c in items]
+        result = self.ontology.connections("a.md")
+        self.assertEqual(found(result["candidates"]), expected)
+        self.assertFalse(result["truncated"])
+        limited = self.ontology.connections("a.md", 1)
+        self.assertEqual(found(limited["candidates"]), expected[:1])
+        self.assertTrue(limited["truncated"])
+        impact = ImpactStore(self.wiki).query("a.md")
+        self.assertEqual(found(impact["candidates"]), expected)
+        self.assertTrue(all(c["identity_confirmed"] is False for c in impact["candidates"]))
 
     def test_catalogue_matches_document_metadata_and_authorship(self):
         source = SourceStore(self.wiki)
