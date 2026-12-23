@@ -62,11 +62,12 @@ async function stop(child) {
   await delay(1000);
 }
 async function scenario(name, executable, profile, seconds = 40) {
-  const child = start(executable, profile);
   const before = requests;
+  const child = start(executable, profile);
   const result = await observe(child, seconds);
   report.scenarios.push({ name, ...result, serverRequests: requests - before, output: child.text });
   await stop(child);
+  return requests - before;
 }
 async function login(profile) {
   const child = start(previous, profile, ['--remote-debugging-port=0']);
@@ -105,7 +106,8 @@ async function login(profile) {
     const [event] = await once(socket, 'message', { signal: AbortSignal.timeout(60_000) });
     assert.equal(JSON.parse(event.data).result?.result?.value, true, event.data);
     socket.close();
-    await delay(1500);
+    // 보호 저장 키가 든 Local State는 약 10초 뒤에 기록되므로, 그전에 끄면 저장한 로그인을 다시 열 수 없다.
+    await delay(12_000);
   } finally {
     await stop(child);
   }
@@ -121,7 +123,8 @@ try {
     await cp(saved, target, { recursive: true });
     return target;
   };
-  await scenario('current-upgraded-profile', current, await copy('upgraded'));
+  assert(await scenario('current-upgraded-profile', current, await copy('upgraded')) > 0,
+    'Saved login was not restored, so the offline scenarios would prove nothing');
   hang = true;
   await scenario('previous-server-not-responding', previous, await copy('hang-previous'));
   await scenario('current-server-not-responding', current, await copy('hang-current'));

@@ -1,13 +1,13 @@
 """현재/과거 개체 출처를 보존하고 이름·유형 일치를 후보로만 계산한다."""
 
-# collect_references는 현재/과거 개체의 정확한 출처를 모으고 collect_candidates는 이름·유형 일치를 찾는다.
+# collect_references는 현재/과거 개체의 정확한 출처를 모으고 collect_candidates는 이름 일치를 찾는다.
 # 후자는 공통 개념 후보일 뿐 같은 실체·의미 의존·수정 필요가 확정됐다는 뜻은 아니다.
 
 from core.modules.ontology.errors import OntologyCorruptError
 from core.modules.ontology.validation import _graph
 from core.common.json_codec import canonical_json_hash as _hash
 from core.modules.reviews.values import _input
-from core.modules.ontology.connections import _normalized_label
+from core.modules.ontology.connections import CANDIDATE_REASONS, _candidate_key, _candidate_rank
 from core.modules.ontology.snapshots import _query_snapshot
 from .impact_history import _review_prefix
 from . import contracts
@@ -129,28 +129,29 @@ def collect_references(ctx):
         ctx.restoration["complete"] = all(ctx.restoration[name] != "unavailable" for name in ("source", "graph", "review"))
 
 def collect_candidates(ctx):
-    """타입/정규화 이름 일치는 동일성이나 의미 의존의 증거가 아니다."""
-    # 이름·유형 일치만 후보로 만든다. 후보를 실제 동일 개체나 확정된 수정 대상으로 승격하지 않는다.
+    """이름 일치는 유형까지 같아도 동일성이나 의미 의존의 증거가 아니다."""
+    # 이름이 같거나 구분 기호만 다르면 후보로 만들고, 유형까지 같은 것을 앞에 둔다(D-197).
+    # 후보를 실제 동일 개체나 확정된 수정 대상으로 승격하지 않는다.
     index = {}
     for name, items in ctx.references.items():
         if name != ctx.document:
             for item in items:
-                index.setdefault((item["type"], _normalized_label(item["label"])), []).append(item)
+                index.setdefault(_candidate_key(item["label"]), []).append(item)
     ctx.candidates = []
     candidate_pairs = set()
-    candidate_overflow = False
-    for entity in ctx.references[ctx.document]:
-        for target in index.get((entity["type"], _normalized_label(entity["label"])), []):
-            key = (_hash(entity), _hash(target))
-            if key in candidate_pairs:
-                continue
-            candidate_pairs.add(key)
-            if len(ctx.candidates) >= contracts.MAX_CONNECTION_LIMIT:
-                ctx.skip(ctx.document, "candidate_budget", "concepts")
-                candidate_overflow = True
-                break
-            ctx.candidates.append({"status": "candidate", "reason": "same_type_and_normalized_label",
+    # 과거 판본까지 모으면 쌍이 많을 수 있어 모두 만들어 정렬하지 않고, 순서대로 훑다가 한도에서 멈춘다.
+    matches = ((rank, entity, target) for rank in range(len(CANDIDATE_REASONS))
+               for entity in ctx.references[ctx.document]
+               for target in index.get(_candidate_key(entity["label"]), [])
+               if _candidate_rank(entity, target) == rank)
+    for rank, entity, target in matches:
+        key = (_hash(entity), _hash(target))
+        if key in candidate_pairs:
+            continue
+        candidate_pairs.add(key)
+        if len(ctx.candidates) >= contracts.MAX_CONNECTION_LIMIT:
+            ctx.skip(ctx.document, "candidate_budget", "concepts")
+            break
+        ctx.candidates.append({"status": "candidate", "reason": CANDIDATE_REASONS[rank],
                                "source_entity": entity, "target_entity": target,
                                "identity_confirmed": False, "dependency_confirmed": False, "current_fact": False})
-        if candidate_overflow:
-            break
