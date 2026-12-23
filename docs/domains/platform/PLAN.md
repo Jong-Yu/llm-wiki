@@ -1,8 +1,8 @@
 # API·MCP·실행 환경 계획
 
-## 현재 배포 — Windows 포터블 0.8.0과 Mac 서버 (2026-12-23)
+## 현재 배포 — Windows 포터블 0.8.1과 Mac 서버 (2026-12-23)
 
-Windows 포터블 0.8.0은 새 화면과 큰 문서의 나눠 추출·묶음 사이 연결을 포함합니다. Mac API·MCP 서버는 2026-12-23에 0.8.0의 서버 코드로 재시작했습니다. 새 글꼴 패키지 전체가 들어가 0.7.1보다 약 74MB 큽니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.0-portable) · [공개 기록과 검증](HISTORY.md#2026-12-23--windows-포터블-080-공개)
+Windows 포터블 0.8.1은 0.8.0의 새 화면과 큰 문서 추출에 시작 오류 안내와 검색 범위 안내 수정을 더했습니다. Mac API·MCP 서버는 2026-12-23에 0.8.0의 서버 코드로 재시작했으며 D-196·D-197은 다음 재시작 때 반영됩니다. 새 글꼴 패키지 전체가 들어가 0.7.1보다 약 74MB 큽니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.1-portable) · [공개 기록과 검증](HISTORY.md#2026-12-23--windows-포터블-081-공개)
 
 ## 현재 상태
 
