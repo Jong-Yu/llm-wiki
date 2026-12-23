@@ -174,6 +174,16 @@ class PictureReaderBundleTests(unittest.TestCase):
         self.assertEqual((self.staging / 'python' / kept).read_bytes(), b'python')
         self.assertFalse((self.staging / 'python' / wrong).exists())
 
+    def test_removes_unused_package_files_and_reports_renamed_ones(self):
+        packages = self.root / 'site-packages'
+        for name in (*runtime.UNUSED_FILES, 'cv2/cv2.pyd'):
+            (packages / name).parent.mkdir(parents=True, exist_ok=True)
+            (packages / name).write_bytes(b'data')
+        runtime.remove_unused(packages)
+        self.assertEqual([path.name for path in packages.rglob('*') if path.is_file()], ['cv2.pyd'])
+        with self.assertRaises(FileNotFoundError):
+            runtime.remove_unused(packages)
+
     def test_lock_with_other_model_than_reader_is_rejected(self):
         project = SCRIPT.parents[2]
         lock = json.loads((project / 'app/config/windows-runtime.lock.json').read_text(encoding='utf-8'))

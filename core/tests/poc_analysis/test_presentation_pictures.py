@@ -82,7 +82,7 @@ class PresentationPictureTests(unittest.TestCase):
         self.path.write_bytes(package(pictures, fill=fill, layout=layout, layout_fill=layout_fill))
         calls = []
 
-        def reader(language, pictures=None):
+        def reader(pictures=None):
             def read(raw):
                 calls.append(len(raw))
                 return found
@@ -92,7 +92,7 @@ class PresentationPictureTests(unittest.TestCase):
         return value, calls
 
     def test_picture_text_is_added_with_ocr_mark(self):
-        text = {'text': 'deploymentSchema', 'score': 88.0, 'count': 16, 'weak': 0, 'psm': 3, 'low_confidence': False}
+        text = {'text': 'deploymentSchema', 'score': 88.0, 'count': 16, 'weak': 0, 'low_confidence': False}
         value, calls = self.convert([.5], found=text)
         self.assertEqual(len(calls), 1)
         content = value['units'][0]['content']
@@ -117,7 +117,7 @@ class PresentationPictureTests(unittest.TestCase):
     def test_failure_and_low_confidence_stay_unread(self):
         value, _ = self.convert([.5], found={'failure': 'picture_format_not_read'})
         self.assertEqual(value['unread_ranges'], ['slide 1: picture_format_not_read'])
-        low = {'text': 'blurry', 'score': 52.0, 'count': 9, 'weak': 6, 'psm': 6, 'low_confidence': True}
+        low = {'text': 'blurry', 'score': 52.0, 'count': 9, 'weak': 6, 'low_confidence': True}
         value, _ = self.convert([.5], found=low)
         self.assertEqual(value['unread_ranges'], ['slide 1: ' + formats.LOW_CONFIDENCE])
 
@@ -142,7 +142,7 @@ class PresentationPictureTests(unittest.TestCase):
         self.assertEqual(value['unread_ranges'], [])
 
     def test_large_layout_picture_text_is_added_with_layout_mark(self):
-        text = {'text': '대외비', 'score': 91.0, 'count': 3, 'weak': 0, 'psm': 3, 'low_confidence': False}
+        text = {'text': '대외비', 'score': 91.0, 'count': 3, 'weak': 0, 'low_confidence': False}
         value, calls = self.convert([], found=text, layout=[.5])
         self.assertEqual(len(calls), 1)
         self.assertIn('### 슬라이드 레이아웃 그림 속 글자 (표시 여부 미검증)\n\n[그림 속 글자 · OCR]\n대외비',
@@ -156,12 +156,12 @@ class PresentationPictureTests(unittest.TestCase):
         self.assertIn('slide 1: layout_or_master_graphics_not_read', value['unread_ranges'])
 
     def test_reader_rejects_unknown_format_and_reads_same_picture_once(self):
-        read = formats.picture_reader('kor+eng')
+        read = formats.picture_reader()
         self.assertEqual(read(b'not an image'), {'failure': 'picture_format_not_read'})
         calls = []
         with patch.object(formats, 'ocr_engine', return_value={}), \
                 patch.object(formats, 'ocr_region_text', side_effect=lambda *args: calls.append(1) or None):
-            read = formats.picture_reader('kor+eng')
+            read = formats.picture_reader()
             self.assertIsNone(read(png()))
             self.assertIsNone(read(png()))
         self.assertEqual(calls, [1])

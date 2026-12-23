@@ -68,17 +68,17 @@ class EmbeddedTextTests(unittest.TestCase):
         make_pdf(self.path, pages)
         calls, regions = [], []
 
-        def recognize(image, language, **kwargs):
+        def recognize(image, **kwargs):
             calls.append(image.size)
             return 'OCR TEXT'
 
-        def read(image, engine, language):
+        def read(image, engine):
             regions.append(image.size)
             return region(image) if region else {'text': 'IMAGE TEXT', 'score': 90.0, 'count': 10, 'weak': 0,
-                                                 'psm': 3, 'low_confidence': False}
+                                                 'low_confidence': False}
         with patch.object(formats, 'ocr_image', side_effect=recognize), \
                 patch.object(formats, 'ocr_region_text', side_effect=read), \
-                patch.object(formats, 'ocr_engine', side_effect=engine or (lambda language: {})):
+                patch.object(formats, 'ocr_engine', side_effect=engine or (lambda: {})):
             if extracted is None:
                 value = formats.convert_file(self.path, 'pdf', ocr=ocr, language='kor+eng')
             else:
@@ -118,7 +118,7 @@ class EmbeddedTextTests(unittest.TestCase):
         self.assertIn('pages 1: pdf_images_without_readable_text', value['warnings'])
 
     def test_low_confidence_image_text_uses_existing_review_mark(self):
-        low = {'text': 'blurry', 'score': 55.0, 'count': 9, 'weak': 5, 'psm': 6, 'low_confidence': True}
+        low = {'text': 'blurry', 'score': 55.0, 'count': 9, 'weak': 5, 'low_confidence': True}
         value, _, _ = self.convert([(True, 80, False)], region=lambda image: low)
         self.assertIn('blurry', value['units'][0]['content'])
         self.assertEqual(value['unread_ranges'], ['page 1: ' + formats.LOW_CONFIDENCE])
@@ -126,7 +126,7 @@ class EmbeddedTextTests(unittest.TestCase):
 
     def test_picture_recovery_diagnostics_remain_attached_to_each_page(self):
         recovered = {'text': '배포 생성 화면', 'score': 79.0, 'count': 111, 'weak': 22,
-                     'psm': 6, 'low_confidence': False,
+                     'low_confidence': False,
                      'warnings': ['ocr_code_picture_symbols_may_be_missing']}
         value, calls, regions = self.convert([(True, 80, False), (True, 80, False)],
                                             region=lambda image: recovered)
@@ -139,7 +139,7 @@ class EmbeddedTextTests(unittest.TestCase):
         self.assertTrue(value['complete'])
 
     def test_missing_ocr_engine_keeps_embedded_text_and_reports_unread(self):
-        def missing(language):
+        def missing():
             raise formats.DependencyMissing('ocr_models_missing')
         value, calls, regions = self.convert([(True, 80, False)], engine=missing)
         self.assertEqual((calls, regions), ([], []))
@@ -203,7 +203,7 @@ class RegionOcrTests(unittest.TestCase):
     def read(self, lines):
         from PIL import Image
         with patch.object(picture_ocr, 'read_lines', return_value=lines):
-            return formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), None, 'kor+eng')
+            return formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), None)
 
     def test_background_noise_and_empty_picture_are_discarded(self):
         self.assertIsNone(self.read([]))
@@ -235,7 +235,7 @@ class RegionOcrTests(unittest.TestCase):
         from PIL import Image
         with patch.object(picture_ocr, 'read_lines', side_effect=RuntimeError('/private/path')), \
                 self.assertRaises(formats.OcrFailure) as caught:
-            formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), None, 'kor+eng')
+            formats.ocr_region_text(Image.new('RGB', (200, 100), 'white'), None)
         self.assertEqual(str(caught.exception), 'ocr_engine_failed')
 
 
@@ -251,7 +251,7 @@ class PageOcrTests(unittest.TestCase):
             return answers.pop(0)
         with patch.object(formats, 'ocr_engine', return_value=None), \
                 patch.object(picture_ocr, 'read_lines', side_effect=lines):
-            text = formats.ocr_image(Image.new('RGB', (200, 100), 'white'), 'kor+eng',
+            text = formats.ocr_image(Image.new('RGB', (200, 100), 'white'),
                                      note=lambda code, **kwargs: notes.append((code, kwargs['unread'])))
         return text, notes, sizes
 

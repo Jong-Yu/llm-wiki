@@ -30,9 +30,8 @@ class PageFormatTests(unittest.TestCase):
     def test_only_selected_original_page_is_ocr_and_other_ranges_stay_unread(self):
         original = self.path.read_bytes()
         sizes = []
-        def recognize(image, language, **kwargs):
+        def recognize(image, **kwargs):
             sizes.append(image.size)
-            self.assertEqual(language, 'kor+eng')
             return '다시 확인할 문자'
         with patch('pypdf._page.PageObject.extract_text', side_effect=ValueError('broken text')) as extract, \
                 patch.object(formats, 'ocr_image', side_effect=recognize) as ocr:

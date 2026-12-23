@@ -44,7 +44,7 @@ class SettleTests(unittest.TestCase):
     def region(self, pictures, text, score=98.0, key='one'):
         from PIL import Image
         with patch.object(picture_ocr, 'read_lines', return_value=lines(text, score)) as read:
-            found = formats._region(pictures, key, Image.new('RGB', (300, 200), 'white'), None, 'kor+eng')
+            found = formats._region(pictures, key, Image.new('RGB', (300, 200), 'white'), None)
         return found, read.call_count
 
     def answered(self, text, answer, unread=()):

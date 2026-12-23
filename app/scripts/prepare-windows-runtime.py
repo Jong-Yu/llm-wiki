@@ -143,6 +143,21 @@ OCR_MODELS = Path('python/share/llm-wiki-ocr')
 VC_RUNTIME = ('msvcp140.dll', 'msvcp140_1.dll')
 
 
+# 글자 읽기에 쓰지 않는데 큰 wheel 파일. 우리가 지정한 모델 두 개와 그림 처리만 필요하다.
+UNUSED_FILES = (
+    'rapidocr/models/PP-OCRv6_det_small.onnx',
+    'rapidocr/models/PP-OCRv6_rec_small.onnx',
+    'rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx',
+    'cv2/opencv_videoio_ffmpeg510_64.dll',
+)
+
+
+def remove_unused(packages):
+    """이름이 바뀌면 조용히 다시 커지지 않도록 없는 파일은 오류로 알린다."""
+    for name in UNUSED_FILES:
+        (packages / name).unlink()
+
+
 def install_ocr(lock, downloads, staging):
     """실행기가 찾는 위치에 고정한 글자 인식 모델과 필요한 DLL을 둔다. 첫 실행 때 내려받지 않는다."""
     models = staging / OCR_MODELS
@@ -356,6 +371,7 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
         extract_zip(downloads[lock['python']['filename']], python)
         for asset in lock['wheels']:
             extract_zip(downloads[asset['filename']], python / 'Lib/site-packages', wheel=True)
+        remove_unused(python / 'Lib/site-packages')
         # site가 pywin32.pth의 DLL 경로 초기화를 수행한다. 사용자 pip/PYTHONPATH는 쓰지 않는다.
         (python / 'python313._pth').write_text('python313.zip\n.\nLib/site-packages\n..\nimport site\n')
         extract_office(downloads[lock['office']['filename']], staging / 'office', seven_zip,

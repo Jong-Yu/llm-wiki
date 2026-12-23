@@ -80,13 +80,8 @@ def check_archive(path):
             raise OutputLimit()
 
 
-def ocr_engine(language):
-    """읽기 전에 실행 라이브러리·모델을 확인한다. 준비되지 않으면 알려진 실패로 멈춘다.
-
-    한국어·영어를 한 모델이 함께 읽으므로 language는 형식만 확인하고 보고에 남긴다(D-198).
-    """
-    if not isinstance(language, str) or re.fullmatch(r"[A-Za-z0-9_]+(?:\+[A-Za-z0-9_]+)*", language) is None:
-        raise OcrFailure("invalid_ocr_language")
+def ocr_engine():
+    """읽기 전에 실행 라이브러리·모델을 확인한다. 준비되지 않으면 알려진 실패로 멈춘다."""
     state = picture_ocr.diagnostics()
     if not state["ready"]:
         raise DependencyMissing("ocr_" + state["status"])
@@ -113,7 +108,7 @@ def _white_background(image):
     return Image.alpha_composite(background, rgba).convert("RGB")
 
 
-def ocr_region_text(image, engine, language):
+def ocr_region_text(image, engine):
     """그림 한 장의 문자를 읽는다(D-159·D-198). 신뢰도·글자 수가 기준 미만인 잡음은 None으로 버린다.
 
     방향 보정은 하지 않는다. 화면 캡처·도식 그림은 바로 선 것으로 보고, 문자를 사전·추측으로 교정하지 않는다.
@@ -135,11 +130,11 @@ def ocr_region_text(image, engine, language):
             "warnings": [CODE_PICTURE] if state["code"] else []}
 
 
-def ocr_image(image, language, *, note=None, pictures=None):
+def ocr_image(image, *, note=None, pictures=None):
     """스캔한 쪽·이미지 파일 전체를 읽는다. 방향을 확인하고, 짧거나 자신 없는 결과는 확인 대상으로 남긴다."""
     from PIL import ImageOps
     note = note or (lambda code, **kwargs: None)
-    engine = ocr_engine(language)
+    engine = ocr_engine()
     if image.width * image.height > MAX_PIXELS:
         raise OutputLimit()
     # 카메라의 방향 메타데이터를 적용하고 투명 영역은 종이색으로 합성한다.
@@ -175,7 +170,7 @@ def ocr_image(image, language, *, note=None, pictures=None):
     return text
 
 
-def picture_reader(language, pictures=None):
+def picture_reader(pictures=None):
     """슬라이드 그림 파일의 문자를 읽는 함수(D-159). 같은 그림은 한 번만 읽고, 실패는 알려진 코드로 돌려준다."""
     state = {"cache": {}}
 
@@ -194,8 +189,8 @@ def picture_reader(language, pictures=None):
             return {"failure": "picture_format_not_read"}
         try:
             if "engine" not in state:
-                state["engine"] = ocr_engine(language)
-            found = _region(pictures, "picture:" + key, picture, state["engine"], language)
+                state["engine"] = ocr_engine()
+            found = _region(pictures, "picture:" + key, picture, state["engine"])
         except DependencyMissing as error:
             return {"failure": "dependency_missing:" + error.name}
         except OcrFailure as error:
@@ -207,11 +202,11 @@ def picture_reader(language, pictures=None):
     return read
 
 
-def _region(pictures, key, image, engine, language):
+def _region(pictures, key, image, engine):
     """그림 한 장을 읽고, 기록이 있으면 다시 읽을 그림을 남기거나 이미 받은 AI 답을 쓴다."""
     if pictures is None:
-        return ocr_region_text(image, engine, language)
-    return pictures.settle(key, lambda found: _white_background(image), lambda: ocr_region_text(image, engine, language))
+        return ocr_region_text(image, engine)
+    return pictures.settle(key, lambda found: _white_background(image), lambda: ocr_region_text(image, engine))
 
 
 def pdf_text_problem(text):
@@ -256,7 +251,7 @@ def pdf_image_regions(document, index, minimum=PDF_IMAGE_OCR_MIN_FRACTION):
         page.close()
 
 
-def pdf(path, result, ocr, language, *, selected_page=None, pictures=None):
+def pdf(path, result, ocr, *, selected_page=None, pictures=None):
     require("pypdf")
     from pypdf import PdfReader
     reader = PdfReader(path)
@@ -277,21 +272,21 @@ def pdf(path, result, ocr, language, *, selected_page=None, pictures=None):
         key = sha256(image.tobytes()).hexdigest() + f":{image.size}"
         if key not in state["cache"]:
             if "engine" not in state:
-                state["engine"] = ocr_engine(language)
-            state["cache"][key] = _region(pictures, "region:" + key, image, state["engine"], language)
+                state["engine"] = ocr_engine()
+            state["cache"][key] = _region(pictures, "region:" + key, image, state["engine"])
         return state["cache"][key]
 
     def relations(index):
         return relations_view.pdf_page_relations(document(), index)
 
     try:
-        _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read_region, relations, pictures)
+        _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, pictures)
     finally:
         if "document" in state:
             state["document"].close()
 
 
-def _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read_region, relations, pictures):
+def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, pictures):
     if reader.is_encrypted:
         result.note("encrypted_pdf_not_read", "whole source")
         return
@@ -351,7 +346,7 @@ def _pdf_pages(path, reader, result, ocr, language, selected_page, regions, read
                                         f"ocr_render_scale={scale:.4f};target_dpi={PDF_OCR_DPI}")
                         bitmap = rendered.render(scale=scale)
                         try:
-                            converted = ocr_image(bitmap.to_pil(), language, pictures=pictures,
+                            converted = ocr_image(bitmap.to_pil(), pictures=pictures,
                                 note=lambda code, **kwargs: result.ocr_note(scope, code, **kwargs))
                         finally:
                             bitmap.close()
@@ -580,7 +575,7 @@ def docx(path, result):
     result.note("body_order_and_table_coordinates_only_no_physical_page_mapping", "DOCX", unread=False)
 
 
-def image(path, result, ocr, language, pictures=None):
+def image(path, result, ocr, pictures=None):
     require("PIL", "Pillow")
     from PIL import Image
     if ocr == "never":
@@ -593,7 +588,7 @@ def image(path, result, ocr, language, pictures=None):
             text = ""
             try:
                 source.seek(index)
-                text = ocr_image(source, language, pictures=pictures,
+                text = ocr_image(source, pictures=pictures,
                     note=lambda code, **kwargs: result.ocr_note(f"frame {index + 1}", code, **kwargs))
                 if not text.strip():
                     result.note("ocr_no_text_detected_manual_review_required", f"frame {index + 1}")
@@ -609,7 +604,10 @@ def image(path, result, ocr, language, pictures=None):
 
 
 def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, selected_page=None, pictures=None):
-    """검증한 원본 사본을 읽으며 단위마다 부분 결과를 알린다. pictures는 AI로 다시 읽을 그림의 기록이다(D-198)."""
+    """검증한 원본 사본을 읽으며 단위마다 부분 결과를 알린다. pictures는 AI로 다시 읽을 그림의 기록이다(D-198).
+
+    한국어·영어를 한 모델이 함께 읽으므로 language는 읽기에 쓰지 않고, 저장된 보고와 비교하도록 보고에만 남긴다.
+    """
     if selected_page is not None:
         if format != "pdf" or type(selected_page) is not int or not 1 <= selected_page <= 1_000_000:
             raise ValueError("invalid_page_conversion_options")
@@ -630,17 +628,17 @@ def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, s
         result.note(f"ocr_engine={installed['ocr']['engine']};rapidocr={installed['ocr']['version']}", "tools", unread=False)
     try:
         if format == "pdf":
-            pdf(path, result, ocr, language, selected_page=selected_page, pictures=pictures)
+            pdf(path, result, ocr, selected_page=selected_page, pictures=pictures)
         elif format == "xlsx":
             xlsx(path, result)
         elif format == "docx":
             docx(path, result)
         elif format == "pptx":
-            presentation_view.pptx(path, result, picture_text=picture_reader(language, pictures) if ocr != "never" else None)
+            presentation_view.pptx(path, result, picture_text=picture_reader(pictures) if ocr != "never" else None)
         elif format == "ppt":
-            presentation_view.ppt(path, result, picture_text=picture_reader(language, pictures) if ocr != "never" else None)
+            presentation_view.ppt(path, result, picture_text=picture_reader(pictures) if ocr != "never" else None)
         elif format in {"png", "jpeg", "jpg", "tiff", "tif", "webp", "bmp", "gif"}:
-            image(path, result, ocr, language, pictures)
+            image(path, result, ocr, pictures)
         elif format in {"md", "txt"}:
             raw = Path(path).read_bytes()
             if len(raw) > MAX_TEXT:

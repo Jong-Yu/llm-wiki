@@ -263,7 +263,7 @@ def _fix_slots(original, numbers, directory, cache, images, cancel_file):
 def _prepare(original, numbers, directory, language, cancel_file):
     """기존 OCR 결과를 고정하고 저신뢰 그림만 원본 해상도의 비공개 파일로 남긴다."""
     from PIL import Image
-    reader, cache, images = picture_reader(language), {}, []
+    reader, cache, images = picture_reader(), {}, []
 
     def read(raw):
         key = sha256(raw).hexdigest()
