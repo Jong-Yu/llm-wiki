@@ -13,6 +13,7 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import posixpath
+import re
 import stat
 import unicodedata
 from urllib.parse import unquote, urlsplit
@@ -94,6 +95,24 @@ def _link_target(document: str, href: str):
 
 def _normalized_label(label: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", label).casefold().split())
+
+
+# 숫자 사이의 구분 기호는 남긴다. ‘1-2’와 ‘12’는 다른 번호다.
+_LABEL_SEPARATORS = re.compile(r"(?<!\d)[\s_\-\u2010-\u2015]+|[\s_\-\u2010-\u2015]+(?!\d)")
+# 이름과 종류가 모두 같은 후보를 먼저 두어, 한도에 걸려도 넓힌 후보가 밀어내지 않게 한다(D-197).
+CANDIDATE_REASONS = ("same_type_and_normalized_label", "same_normalized_label", "same_label_except_separators")
+
+
+def _candidate_key(label: str) -> str:
+    normalized = _normalized_label(label)
+    return _LABEL_SEPARATORS.sub("", normalized) or normalized
+
+
+def _candidate_rank(entity: dict, other: dict) -> int:
+    """같은 _candidate_key를 가진 두 대상이 CANDIDATE_REASONS의 몇 번째 이유로 후보인지 돌려준다."""
+    if _normalized_label(entity["label"]) != _normalized_label(other["label"]):
+        return 2
+    return 0 if entity["type"] == other["type"] else 1
 
 
 def _source_links(content, *, parsed=None):
@@ -344,24 +363,21 @@ def connections_snapshot_locked(ontology, document: str, limit: int = 20, *, cap
     if focus_graph is not None:
         focus_entities = {}
         for entity in focus_graph["entities"]:
-            focus_entities.setdefault((entity["type"], _normalized_label(entity["label"])), []).append(entity)
+            focus_entities.setdefault(_candidate_key(entity["label"]), []).append(entity)
+        matches = []
         for name, graph in ready.items():
             if name == document:
                 continue
             for other in graph["entities"]:
-                for entity in focus_entities.get((other["type"], _normalized_label(other["label"])), ()):
-                    if len(candidates) >= limit:
-                        truncated = True
-                        break
-                    candidates.append({
-                        "status": "candidate", "reason": "same_type_and_normalized_label",
-                        "source_entity": {"document": document, "source_revision": focus_graph["source_revision"], **entity},
-                        "target_entity": {"document": name, "source_revision": graph["source_revision"], **other},
-                    })
-                if len(candidates) >= limit and truncated:
-                    break
-            if len(candidates) >= limit and truncated:
-                break
+                matches.extend((_candidate_rank(entity, other), entity, name, graph["source_revision"], other)
+                               for entity in focus_entities.get(_candidate_key(other["label"]), ()))
+        matches.sort(key=lambda match: match[0])
+        truncated = truncated or len(matches) > limit
+        candidates = [{
+            "status": "candidate", "reason": CANDIDATE_REASONS[rank],
+            "source_entity": {"document": document, "source_revision": focus_graph["source_revision"], **entity},
+            "target_entity": {"document": name, "source_revision": revision, **other},
+        } for rank, entity, name, revision, other in matches[:limit]]
     result = {
         "document": document, "source_revision": focus.revision,
         "layer": "machine", "review_tool": "ontology_review_query",

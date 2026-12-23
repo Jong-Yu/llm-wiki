@@ -218,7 +218,10 @@ def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStor
         links; excludes code, images, HTML links, URLs and paths outside wiki.
         Fragments are retained but heading existence is not checked. Link evidence
         marks the containing Markdown block, not an exact inline character range.
-        Candidates compare type and normalized label in ready ontologies only.
+        Candidates compare labels in ready ontologies only. reason tells how they
+        match, strongest first: same_type_and_normalized_label, then
+        same_normalized_label (types differ), then same_label_except_separators
+        (only spaces, hyphens or underscores differ; types may differ).
         Each endpoint retains its own document, entity ID, revision and evidence.
         They are NOT confirmed identity, semantic equivalence, or merged entities.
         Never merge based only on this result. Inspect ontology_states, skipped,

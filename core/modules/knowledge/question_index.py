@@ -17,6 +17,8 @@ NAMESPACE = "question_grounding_v1"
 MAX_TERMS = 60000
 MAX_QUERY_TERMS = 128
 MAX_POSTINGS = 16384
+# 관계를 아직 뽑지 않았거나 다시 뽑아야 하는 문서도 본문은 읽고 찾는다. 빠진 자료로 세지 않는다(D-196).
+GRAPH_NOT_READY = {"ontology_missing", "ontology_stale", "needs_reextraction"}
 # 그래프 점수 순위와 본문 드문 단어 순위를 번갈아 고른다(온톨로지가 없는 문서도 본문으로 찾는다).
 RANKING_POLICY = "graph_and_body_bm25_interleaved_v1"
 PROJECTION_VERSION = 2
@@ -276,7 +278,12 @@ def discover(store, actor, question, documents, required_documents, *, search_te
         limited = (len(query_terms) > MAX_QUERY_TERMS or len(postings) > MAX_POSTINGS
                    or relation_limited or len(set([*anchors, *ranked])) > limit
                    or any(m["truncated"] for _, m in manifests.values()))
-        return {"documents": chosen, "catalog_revision": catalog_revision(store, observed),
+        # 순위에서 밀린 것(limit)과 순위 보조 관계의 제한은 정상 선택이다. 실제로 읽거나 찾지 못한 것만 따로 남긴다(D-196).
+        left_out = [code for code, found in (
+            ("documents_unreadable", any(s.get("code") not in GRAPH_NOT_READY for s in skipped)),
+            ("index_limit", any(m["truncated"] for _, m in manifests.values())),
+            ("search_limit", len(query_terms) > MAX_QUERY_TERMS or len(postings) > MAX_POSTINGS)) if found]
+        return {"documents": chosen, "left_out": left_out, "catalog_revision": catalog_revision(store, observed),
             "coverage": "authorized_workspace", "complete": not skipped and not limited,
             "indexed_resources": "current_wiki_documents", "registered_originals": "explicit_selection_only",
             "truncated": limited, "skipped": skipped[:20], "matched_documents": len(scores),
