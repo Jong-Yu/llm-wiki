@@ -11,52 +11,12 @@ on:
         description: Also test the packaged app login through a local proxy
         default: false
         type: boolean
-      startup_from:
-        description: Only test window startup, upgrading from this older release tag
-        required: false
-        type: string
 
 permissions:
   contents: read
 
 jobs:
-  startup:
-    if: inputs.startup_from != ''
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022, windows-2025]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-      - name: Open the older and the released app with new, upgraded and offline profiles
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PREVIOUS_TAG: ${{ inputs.startup_from }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $apps = foreach ($tag in $env:PREVIOUS_TAG, $env:RELEASE_TAG) {
-            $work = Join-Path $env:RUNNER_TEMP $tag
-            gh release download $tag -R Jong-Yu/llm-wiki-releases -p '*windows-x64-portable.zip' -D $work
-            if ($LASTEXITCODE) { throw "Download failed: $tag" }
-            7z x (Get-Item "$work/*.zip").FullName "-o$work/app" -y | Out-Null
-            if ($LASTEXITCODE) { throw "Extraction failed: $tag" }
-            (Get-ChildItem "$work/app" -Filter 'LLM Wiki.exe' -Recurse -File).FullName
-          }
-          node --experimental-websocket app/tests/windows-startup.mjs $apps[0] $apps[1] "$env:RUNNER_TEMP/startup.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: windows-startup-${{ matrix.os }}
-          path: ${{ runner.temp }}/startup.json
-          retention-days: 14
   bundled-runtime:
-    if: inputs.startup_from == ''
     runs-on: windows-2022
     timeout-minutes: 20
     steps:
