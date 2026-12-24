@@ -8,6 +8,7 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-202 | `knowledge` | [쌓이는 자료는 개수와 합계 크기로 막지 않기](domains/knowledge/DECISIONS.md#d-202--쌓이는-자료는-개수와-합계-크기로-막지-않기-2026-12-24) |
 | D-201 | `knowledge` | [질문 근거의 같은 조각을 한 번만 보관하기](domains/knowledge/DECISIONS.md#d-201--질문-근거의-같은-조각을-한-번만-보관하기-2026-12-24) |
 | D-200 | `analysis` | [등록 위키 본문은 원본을 다시 열지 않아도 되게 표·제목·코드로 만든다](domains/analysis/DECISIONS.md#d-200--등록-위키-본문은-원본을-다시-열지-않아도-되게-표제목코드로-만든다-2026-12-24) |
 | D-198 | `sources` | [그림은 PaddleOCR로 먼저 읽고 자신 없는 그림과 코드만 AI로 다시 읽기](domains/sources/DECISIONS.md#d-198--그림은-paddleocr로-먼저-읽고-자신-없는-그림과-코드만-ai로-다시-읽기-2026-12-23) |

@@ -9,7 +9,6 @@ from copy import deepcopy
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
-import sys
 from threading import Lock
 from core.common.json_codec import canonical_json_hash
 from core.common.storage_layout import personal_root
@@ -20,6 +19,8 @@ from core.modules.documents.listing import _decode_cursor, _encode_cursor, Catal
 
 KINDS = {"conversations", "saved-results", "comparisons", "result-drafts", "question-runs", "knowledge-comparisons"}
 MAX_EVENTS = 100
+# 대화는 주고받은 횟수로 막지 않는다. 답을 만드는 실행기가 한 번에 받는 크기(8 MiB) 안에서만 저장한다.
+MAX_CONVERSATION_BYTES = 7 * 1024 * 1024
 # 목록 줄의 재사용 보관 개수다. 넘으면 비우고 다시 읽을 뿐 사용자의 기록을 막지 않는다.
 _LISTED_ENTRIES = 50000
 _LISTED = {}
@@ -36,6 +37,11 @@ class PersonalCorruptError(ValueError):
 
 class PersonalLimitError(ValueError):
     """전체 기록이 한도를 넘으면 기존 내용을 자르지 않고 저장을 거부한다."""
+
+
+def _maximum(kind):
+    """대화만 공통 JSON 한도보다 크게 둔다. 없으면 공통 한도를 쓴다."""
+    return MAX_CONVERSATION_BYTES if kind == "conversations" else None
 
 
 def timestamp():
@@ -89,8 +95,8 @@ class PersonalStore:
 
     def _names(self, kind):
         # 사용자의 기록은 개수로 막지 않는다. 오래 쓸수록 쌓이는 것이 정상이다.
-        current = files.entries(self.store, self.root / kind, maximum=sys.maxsize)
-        legacy = files.entries(self.store, self.legacy_root / kind, maximum=sys.maxsize)
+        current = files.entries(self.store, self.root / kind)
+        legacy = files.entries(self.store, self.legacy_root / kind)
         if set(current) & set(legacy):
             raise PersonalCorruptError("Duplicate personal records in both layouts")
         return sorted([*current, *legacy])
@@ -98,17 +104,18 @@ class PersonalStore:
     def _publish(self, kind, record_id, value):
         """공통 원자 기록의 바이트 한도 오류를 개인 기록의 오류로 구분한다."""
         try:
-            files.write_json(self.store, self._path(kind, record_id), value)
+            files.write_json(self.store, self._path(kind, record_id), value, maximum=_maximum(kind))
         except SourceLimitError as error:
             raise PersonalLimitError("The complete personal record exceeds its byte limit") from error
 
     def _read(self, kind, record_id):
         """파일 안의 소유권도 대조해 다른 사용자의 기록을 섞지 않는다."""
-        value = files.read_json(self.store, self._path(kind, record_id))
+        value = files.read_json(self.store, self._path(kind, record_id), maximum=_maximum(kind))
         if (value.get("schema_version") != 1 or value.get("kind") != kind or value.get("id") != record_id
                 or value.get("tenant") != self.scope.tenant or value.get("user_id") != self.scope.user_id
                 or type(value.get("events")) is not list or type(value.get("requests")) is not dict
-                or len(value["events"]) > MAX_EVENTS or len(value["requests"]) > MAX_EVENTS + 1
+                or kind != "conversations" and (
+                    len(value["events"]) > MAX_EVENTS or len(value["requests"]) > MAX_EVENTS + 1)
                 or type(value.get("data")) is not dict):
             raise PersonalCorruptError("Personal record is inconsistent")
         previous = None
@@ -276,7 +283,7 @@ class PersonalStore:
             return {"record": value, "revision": canonical_json_hash(value), "changed": False, "replayed": True}
         if canonical_json_hash(value) != expected_revision:
             raise PersonalConflictError()
-        if len(value["events"]) >= MAX_EVENTS:
+        if kind != "conversations" and len(value["events"]) >= MAX_EVENTS:
             raise PersonalLimitError("Personal event count limit reached")
         previous = value["events"][-1]["hash"] if value["events"] else None
         added = {**deepcopy(event), "id": request_id, "recorded_at": timestamp(), "actor": actor, "previous_hash": previous}

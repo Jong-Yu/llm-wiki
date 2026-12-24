@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from core.common import read_changes, read_snapshots
 from core.common.read_metrics import collect
+from core.modules.documents.search import search_documents
 from core.modules.documents import changes, history, listing
 from core.modules.documents.store import WikiStore, RevisionConflictError
 from core.tests.poc_mcp.test_server_integration import ServerFixture
@@ -153,10 +154,20 @@ class DocumentReadTrackingTests(unittest.TestCase):
         self.assertEqual(len(caught.exception.cleanup_failures), 1)
         for path, content in before.items():
             self.assertEqual((self.root / path).read_bytes(), content)
-        with patch.object(listing, "MAX_LIST_ENTRIES", 6):
-            actual = self.page()
-            self.assertTrue(actual["truncated"])
-            self.assertEqual(actual, self.page(self.strict))
+        self.assertEqual(self.page(), self.page(self.strict))
+
+    def test_listing_and_search_cover_more_than_the_previous_thousand_files(self):
+        folder = self.store.wiki_dir / "many"
+        folder.mkdir()
+        for index in range(1100):
+            (folder / f"{index:04d}.md").write_text(f"본문 {index}", encoding="utf-8")
+        for store in (self.store, self.strict):
+            page = self.page(store)
+            self.assertFalse(page["truncated"])
+            self.assertGreaterEqual(page["scanned"], 1100)
+        found = search_documents(self.store, "본문 1099", 5, read_error_code=lambda error: "read_error")
+        self.assertFalse(found["truncated"])
+        self.assertEqual([item["document"] for item in found["matches"]], ["many/1099.md"])
 
     def test_warm_history_and_pending_audit_success_remain_current(self):
         old = self.strict.read("folder/4.md")

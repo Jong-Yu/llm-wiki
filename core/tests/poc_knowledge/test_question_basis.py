@@ -255,6 +255,23 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(PersonalCorruptError):
             titles()
 
+    def test_long_conversation_continues_past_previous_length_limits(self):
+        personal = self.store.personal
+        made = personal.create("conversations", "a" * 32, {"n": 1}, {"title": "긴 대화"}, "alice", before_commit=lambda: None)
+        revision, record_id = made["revision"], made["record"]["id"]
+        for index in range(130):
+            made = personal.append("conversations", record_id, f"{index:032x}", revision, {"q": index},
+                {"role": "user", "content": "가" * 3000}, "alice", before_commit=lambda: None)
+            revision = made["revision"]
+        path = personal._path("conversations", record_id)
+        self.assertGreater(path.stat().st_size, 1024 * 1024)
+        self.assertEqual(len(personal.read("conversations", record_id)["record"]["events"]), 130)
+        before = path.read_bytes()
+        with patch("core.modules.personal.store.MAX_CONVERSATION_BYTES", len(before) + 10), self.assertRaises(PersonalLimitError):
+            personal.append("conversations", record_id, "f" * 32, revision, {"q": 1}, {"role": "user", "content": "더"},
+                            "alice", before_commit=lambda: None)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_damaged_shared_part_is_not_reused_or_repaired(self):
         self.store.freeze(self.large())
         part = max(self.parts(), key=lambda p: p.stat().st_size)

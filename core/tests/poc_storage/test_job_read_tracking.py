@@ -11,7 +11,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from core.common import read_metrics, read_snapshots
-from core.common.json_codec import canonical_json_bytes
 from core.common.read_index import CanonicalIndexUnavailable
 from core.modules.analysis_jobs import contracts, queries, records
 from core.modules.analysis_jobs.store import JobStore
@@ -249,16 +248,6 @@ class JobReadTrackingTests(unittest.TestCase):
             self.assertEqual(self.listing(limit=2), expected)
         self.assertTrue(preserved.is_file())
         self.assertEqual(self.snapshot(), before)
-
-    def test_warm_owner_and_total_metadata_limits_are_still_enforced(self):
-        jobs = self.create_jobs(3)
-        self.listing(limit=1)
-        total = sum(len(canonical_json_bytes(records.owned_state(self.jobs, job["job_id"], "tenant", "alice")))
-                    for job in jobs)
-        with patch.object(contracts, "MAX_JOBS", 2), self.assertRaises(contracts.JobLimitError):
-            self.listing(limit=1)
-        with patch.object(contracts, "MAX_TOTAL_METADATA_BYTES", total - 1), self.assertRaises(contracts.JobLimitError):
-            self.listing(limit=1)
 
     def test_changed_owner_and_source_errors_keep_original_validation_order(self):
         jobs = self.create_jobs(2)

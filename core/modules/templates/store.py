@@ -5,20 +5,16 @@ from datetime import datetime, timezone
 from hashlib import sha256
 import os
 import re
-import stat
 from unicodedata import normalize
 from uuid import uuid4
 
-from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.json_codec import canonical_json_hash
 from core.common.storage_layout import personal_root
 from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
-MAX_TOTAL_BYTES = 200 * 1024 * 1024
-MAX_TEMPLATES = 1000
 MAX_VERSIONS = 100
-MAX_SCAN_ENTRIES = 220000
 # 갤러리 첫 장 그림(PC 앱이 만들어 올린 PNG)과 분류·예시 질문의 한도.
 MAX_THUMBNAIL_BYTES = 2 * 1024 * 1024
 MAX_EXAMPLES = 8
@@ -208,7 +204,7 @@ class TemplateStore:
         return content
 
     def _names(self):
-        names = files.entries(self.store, self.root, maximum=MAX_TEMPLATES)
+        names = files.entries(self.store, self.root)
         if any(not _ID.fullmatch(name) for name in names):
             raise _corrupt()
         return names
@@ -331,28 +327,6 @@ class TemplateStore:
                 files.write_json(self.store, self._stars_path(), {"schema_version": 1, "starred": updated})
             return {"template_id": template_id, "starred": starred}
 
-    def _usage(self):
-        """공개 실패 뒤 남은 바이트도 포함하여 누적 용량과 탐색량을 제한한다."""
-        total = count = 0
-        stack = [(self.root, 0)]
-        while stack:
-            directory, depth = stack.pop()
-            if depth > 2:
-                raise _corrupt()
-            for name in files.entries(self.store, directory, maximum=MAX_SCAN_ENTRIES):
-                count += 1
-                if count > MAX_SCAN_ENTRIES:
-                    raise TemplateError("template_limit", "템플릿 보관 한도에 도달했습니다.", 413)
-                path = files.checked(self.store, directory / name)
-                info = path.stat(follow_symlinks=False)
-                if stat.S_ISDIR(info.st_mode):
-                    stack.append((path, depth + 1))
-                elif stat.S_ISREG(info.st_mode):
-                    total += info.st_size
-                else:
-                    raise _corrupt()
-        return total
-
     def _write_blob(self, directory, digest, content):
         """새 바이트만 배타적으로 공개하고 동일 지문 원본이 있으면 무결성을 확인한다."""
         target = files.checked(self.store, directory / "files" / (digest + ".bin"))
@@ -456,9 +430,7 @@ class TemplateStore:
             else:
                 if not creating:
                     raise FileNotFoundError()
-                names = self._names()
-                if template_id not in names and len(names) >= MAX_TEMPLATES:
-                    raise TemplateError("template_limit", "템플릿 등록 한도에 도달했습니다.", 413)
+                self._names()
                 previous = None
                 catalog = {"schema_version": 1, "tenant": self.scope.tenant, "id": template_id,
                            "current_revision": None, "versions": [], "requests": {}}
@@ -493,17 +465,8 @@ class TemplateStore:
             revision = canonical_json_hash(metadata)
             metadata["revision"] = revision
             blob_path = files.checked(self.store, directory / "files" / (metadata["sha256"] + ".bin"))
-            new_blob_bytes = 0 if blob_path.exists() else len(content)
-            if thumbnail is not None and not files.checked(
-                    self.store, directory / "files" / (thumbnail_ref["sha256"] + ".bin")).exists():
-                new_blob_bytes += len(thumbnail)
             updated = {**catalog, "current_revision": revision, "versions": [*catalog["versions"], revision],
                        "requests": {**catalog["requests"], key: {"input_sha256": digest, "revision": revision}}}
-            # 같은 원본을 공유하는 지침 편집에는 이미 보관된 바이트를 중복 계산하지 않는다.
-            catalog_bytes = len(canonical_json_bytes(updated))
-            old_catalog_bytes = path.stat(follow_symlinks=False).st_size if path.exists() else 0
-            if self._usage() + new_blob_bytes + len(canonical_json_bytes(metadata)) + catalog_bytes - old_catalog_bytes > MAX_TOTAL_BYTES:
-                raise TemplateError("template_limit", "워크스페이스의 템플릿 보관 용량에 도달했습니다.", 413)
             if before_commit is not None:
                 before_commit()
             self._write_blob(directory, metadata["sha256"], content)

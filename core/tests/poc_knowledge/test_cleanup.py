@@ -214,10 +214,6 @@ class CleanupTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(AccessDenied):
             self.apply(preview, before_commit=lambda: (_ for _ in ()).throw(AccessDenied()))
         self.assertEqual(self.tree(), before)
-        with patch.object(contracts, "MAX_REVIEW_EVENTS", 1):
-            with self.assertRaises(ReviewLimitError):
-                self.apply(preview)
-        self.assertEqual(self.tree(), before)
         with patch.object(contracts, "MAX_REVIEW_BYTES", len(self.reviews._path("a.md").read_bytes()) + 10):
             with self.assertRaises(ReviewLimitError):
                 self.apply(preview)

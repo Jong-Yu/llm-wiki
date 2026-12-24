@@ -162,7 +162,7 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertFalse(result["complete"])
         self.assertEqual(result["left_out"], [])
-        with patch.object(question_index, "MAX_POSTINGS", 1):
+        with patch.object(question_index, "MAX_QUERY_TERMS", 1):
             self.assertEqual(discover(self.wiki, ACTOR, "A B", [], [], limit=16)["left_out"], ["search_limit"])
         actual = question_index.ensure_locked
         def unreadable(*args, **kwargs):

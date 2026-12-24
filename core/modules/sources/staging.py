@@ -48,7 +48,7 @@ def stage(self, stream, *, kind, title, format, filename=None):
     staged = StagedSource(directory, values, 0, "")
     try:
         with self._coordination_lock(create=True):
-            used = files.original_usage(self.store, published=False)
+            used = files.incoming_usage(self.store)
             files.mkdir(self.store, directory)
             descriptor = os.open(directory / "original", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
             # 텍스트만 UTF-8로 검사한다. 바이너리는 아래에서 형식 표식을 확인한다.

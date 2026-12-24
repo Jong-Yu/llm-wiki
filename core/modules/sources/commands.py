@@ -82,14 +82,8 @@ def _new_request(self, staged, tenant, user_id, request_id, source_id, expected,
     with files.verify_original(self.store, staged.directory / "original", {
         "source_sha256": staged.source_sha256, "size_bytes": staged.size_bytes}):
         pass
-    if files.original_usage(self.store, incoming=False) + staged.size_bytes > limits.MAX_TENANT_SOURCE_BYTES:
-        raise SourceLimitError("The tenant original-byte quota was reached.")
-    if self._request_count() >= limits.MAX_REQUESTS:
-        raise SourceLimitError("The request receipt limit was reached.")
     operation = "create" if source_id is None else "version"
     if source_id is None:
-        if len(files.entries(self.store, self.sources_dir, maximum=limits.MAX_SOURCES + 1)) >= limits.MAX_SOURCES:
-            raise SourceLimitError("The source registration limit was reached.")
         source_id = uuid4().hex
         old_versions = []
     else:

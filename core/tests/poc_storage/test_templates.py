@@ -103,7 +103,6 @@ class TemplateStorage(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.update(original, filename="updated.docx", content=b"new")
         self.assertEqual(self.templates.read(original["id"])[0], original)
-        self.assertGreater(self.templates._usage(), len(b"binary\x00preserved\xff"))
         calls = []
         def denied():
             calls.append(True)
@@ -140,10 +139,6 @@ class TemplateStorage(unittest.TestCase):
             with self.assertRaises(TemplateError) as failure:
                 self.create(content=b"123456")
             self.assertEqual(failure.exception.code, "template_file_limit")
-        with patch("core.modules.templates.store.MAX_TOTAL_BYTES", 1):
-            with self.assertRaises(TemplateError) as failure:
-                self.create()
-            self.assertEqual(failure.exception.code, "template_limit")
         self.assertEqual(self.templates.list()["items"], [])
 
     def test_tenant_and_actor_identity_are_not_client_fields(self):

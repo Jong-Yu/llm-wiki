@@ -25,8 +25,6 @@ from core.modules.documents.store import DocumentTooLargeError, WikiStore
 
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 50
-MAX_LIST_FILES = 1000
-MAX_LIST_ENTRIES = 10000
 MAX_LIST_DEPTH = 100
 MAX_LIST_SKIPPED = 50
 MAX_CURSOR_CHARACTERS = 16384
@@ -120,8 +118,6 @@ def _scan(store):
                             for entry in entries:
                                 increment("scanned")
                                 names.append(entry.name)
-                                if len(names) > MAX_LIST_ENTRIES:
-                                    return None
                         if sorted(names) != previous["directories"].get(parent):
                             return None
                     finally:
@@ -168,9 +164,6 @@ def _scan_files(store, *, directories=None):
             with os.scandir(descriptor) as entries:
                 for entry in entries:
                     increment("scanned")
-                    if entries_seen >= MAX_LIST_ENTRIES:
-                        truncated = True
-                        return
                     entries_seen += 1
                     names.append(entry.name)
             if directories is not None:
@@ -193,9 +186,6 @@ def _scan_files(store, *, directories=None):
                             if truncated:
                                 return
                             continue
-                        if len(records) >= MAX_LIST_FILES:
-                            truncated = True
-                            return
                         records.append([document, info.st_dev, info.st_ino, info.st_size,
                                         info.st_mtime_ns, info.st_ctime_ns])
                 except (OSError, ValueError) as error:

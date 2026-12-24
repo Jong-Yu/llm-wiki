@@ -12,7 +12,6 @@ from core.modules.documents.store import RevisionConflictError
 
 MAX_REVIEW_BYTES = 8 * 1024 * 1024
 
-MAX_REVIEW_EVENTS = 1000
 
 MAX_HISTORY_ENTRIES = 10000
 
