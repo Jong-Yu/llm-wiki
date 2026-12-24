@@ -67,17 +67,6 @@ class SourceStore:
             return legacy
         return selected
 
-    def _request_count(self):
-        """Keep the tenant-wide receipt bound across both layouts."""
-        from .contracts import MAX_REQUESTS, MAX_SCAN_ENTRIES, SourceLimitError
-        count = len(files.entries(self.store, self.requests_dir, maximum=MAX_REQUESTS + 1))
-        root = self.store.data_dir / "_personal"
-        for owner in files.entries(self.store, root, maximum=MAX_SCAN_ENTRIES):
-            count += len(files.entries(self.store, root / owner / "_requests" / "sources", maximum=MAX_REQUESTS + 1))
-            if count >= MAX_REQUESTS:
-                raise SourceLimitError("The request receipt limit was reached.")
-        return count
-
     def _version_count(self, source_id):
         """Also count published originals left by interrupted catalog writes."""
         from .contracts import MAX_VERSIONS, ID

@@ -65,8 +65,6 @@ def validate(ledger):
     entries = ledger.get("cleanup_events", [])
     if not isinstance(entries, list) or ("cleanup_events" in ledger and not entries):
         raise ValueError("Invalid cleanup journal")
-    if len(entries) + len(ledger["events"]) > contracts.MAX_REVIEW_EVENTS:
-        raise ValueError("Combined review event limit exceeded")
     reviews = {event["id"]: event for event in ledger["events"]}
     seen, requests, undone, previous = {}, set(), set(), None
     for event in entries:

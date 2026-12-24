@@ -14,7 +14,7 @@ from core.common.json_codec import canonical_json_hash
 from core.modules.documents.listing import CatalogChangedError
 from core.modules.documents.store import WikiStore
 from core.modules.sources import files, queries, contracts
-from core.modules.sources.contracts import SourceCorruptError, SourceLimitError
+from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 
 
@@ -148,19 +148,6 @@ class SourceReadTrackingTests(unittest.TestCase):
         before = self.snapshot()
         self.assertEqual(self.list_sources(limit=1), first)
         self.assertEqual(self.snapshot(), before)
-
-    def test_changed_size_limit_uses_full_validation_and_recovers(self):
-        receipts = [self.source() for _ in range(3)]
-        self.list_sources(limit=1)
-        self.source(b"Full new original.", previous=receipts[0])
-        before = self.snapshot()
-        with patch.object(contracts, "MAX_CATALOG_BYTES", 1), \
-                patch.object(queries, "_catalog_ids_locked", wraps=queries._catalog_ids_locked) as scanned, \
-                self.assertRaises(SourceLimitError):
-            self.list_sources(limit=1)
-        self.assertEqual(scanned.call_count, 1)
-        self.assertEqual(self.snapshot(), before)
-        self.assertEqual(self.list_sources()["scanned"], 3)
 
     def test_failed_catalog_publish_keeps_original_and_later_write_is_observed(self):
         source = self.source()

@@ -371,14 +371,6 @@ class StoreCase(unittest.TestCase):
         self.assertFalse((base / 'catalog.json').exists())
         self.assertEqual((base / first['source_version'] / 'original').read_bytes(), b'original\r\n')
 
-    def test_receipt_limit_still_covers_legacy_and_other_users(self):
-        one = self.legacy_source()
-        with patch('core.modules.sources.contracts.MAX_REQUESTS',2):
-            self.source(user='bob')
-            before = self.snapshot_files()
-            with self.assertRaises(SourceLimitError): self.source(user='charlie')
-        self.assertEqual(self.snapshot_files(),before)
-
     def test_version_limit_counts_orphan_original_after_catalog_failure(self):
         one = self.source()
         with patch.object(self.sources,'_write_catalog',side_effect=OSError()):

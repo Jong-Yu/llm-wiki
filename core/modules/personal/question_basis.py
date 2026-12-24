@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import os
 import re
+from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.analysis_inputs import files as immutable_files
@@ -18,10 +19,9 @@ from .store import PersonalStore, PersonalCorruptError, PersonalLimitError
 REFERENCE_KIND = "question_basis_ref_v1"
 MAX_BASIS_BYTES = 16 * 1024 * 1024
 MAX_REFERENCE_BYTES = 128 * 1024
-MAX_BUNDLES = 200
-MAX_SCOPE_BYTES = 256 * 1024 * 1024
 _PART_CHARACTERS = 128 * 1024
 _MAX_PART_BYTES = 512 * 1024
+_PENDING = ".pending-"
 _MAX_MANIFEST_BYTES = 1024 * 1024
 _MAX_STORED_BYTES = MAX_BASIS_BYTES + _MAX_MANIFEST_BYTES
 _HEX = re.compile(r"[0-9a-f]{64}")
@@ -123,6 +123,8 @@ class QuestionBasisStore:
         # 현재 적용 가능 여부는 호출자가 observe_basis로 별도 확인한다.
         self.identity = {key: self.binding[key] for key in _IDENTITY_FIELDS}
         self.root = self.personal.root / "question-bases" / canonical_json_hash(self.identity)
+        # 같은 문서로 물으면 근거의 대부분이 같다. 새 묶음은 조각을 내용 지문으로 한 번만 둔다.
+        self.parts_root = self.personal.root / "question-basis-parts" / canonical_json_hash(self.identity)
 
     def _path(self, basis_id):
         if type(basis_id) is not str or not _HEX.fullmatch(basis_id):
@@ -143,10 +145,13 @@ class QuestionBasisStore:
         return reference
 
     def _manifest(self, path):
+        """판본 1은 묶음 안의 구성 파일, 판본 2는 함께 쓰는 조각의 지문 목록을 가진다."""
         value = files.read_json(self.store, path / "manifest.json")
-        if (set(value) != {"schema_version", "kind", "basis_id", "snapshot_revision", "binding",
-                          "raw_size_bytes", "reference_revision", "components"}
-                or type(value["schema_version"]) is not int or value["schema_version"] != 1
+        version = value.get("schema_version")
+        fields = {"schema_version", "kind", "basis_id", "snapshot_revision", "binding",
+                  "raw_size_bytes", "reference_revision", "components"}
+        if (type(version) is not int or version not in (1, 2)
+                or set(value) != (fields | {"parts"} if version == 2 else fields)
                 or value["kind"] != REFERENCE_KIND
                 or type(value["binding"]) is not dict or set(value["binding"]) != set(_BINDING_FIELDS)
                 or any(value["binding"].get(key) != self.identity[key] for key in _IDENTITY_FIELDS)
@@ -155,18 +160,59 @@ class QuestionBasisStore:
                 or type(value["reference_revision"]) is not str or not _HEX.fullmatch(value["reference_revision"])
                 or type(value["raw_size_bytes"]) is not int
                 or not 0 < value["raw_size_bytes"] <= MAX_BASIS_BYTES
-                or type(value["components"]) is not dict
-                or not 1 <= len(value["components"]) <= MAX_BASIS_BYTES // _PART_CHARACTERS + 1):
+                or type(value["components"]) is not dict):
             raise PersonalCorruptError("The immutable question basis manifest is invalid")
-        for index, (name, descriptor) in enumerate(value["components"].items()):
-            if (name != f"part-{index:04d}" or type(descriptor) is not dict
-                    or set(descriptor) != {"file", "sha256", "size_bytes"}
-                    or descriptor["file"] != f"component-{index}.txt"
-                    or type(descriptor["sha256"]) is not str or not _HEX.fullmatch(descriptor["sha256"])
-                    or type(descriptor.get("size_bytes")) is not int
-                    or not 0 < descriptor["size_bytes"] <= _MAX_PART_BYTES):
+        if version == 2:
+            if value["components"] or type(value["parts"]) is not list:
+                raise PersonalCorruptError("The immutable question basis manifest is invalid")
+            rows = value["parts"]
+        else:
+            rows = []
+            for index, (name, descriptor) in enumerate(value["components"].items()):
+                if (name != f"part-{index:04d}" or type(descriptor) is not dict
+                        or set(descriptor) != {"file", "sha256", "size_bytes"}
+                        or descriptor["file"] != f"component-{index}.txt"):
+                    raise PersonalCorruptError("A question basis component descriptor is invalid")
+                rows.append({key: descriptor[key] for key in ("sha256", "size_bytes")})
+        if not 1 <= len(rows) <= MAX_BASIS_BYTES // _PART_CHARACTERS + 1:
+            raise PersonalCorruptError("The immutable question basis manifest is invalid")
+        for row in rows:
+            if (type(row) is not dict or set(row) != {"sha256", "size_bytes"}
+                    or type(row["sha256"]) is not str or not _HEX.fullmatch(row["sha256"])
+                    or type(row["size_bytes"]) is not int or not 0 < row["size_bytes"] <= _MAX_PART_BYTES):
                 raise PersonalCorruptError("A question basis component descriptor is invalid")
         return value
+
+    def _read_part(self, row):
+        """함께 쓰는 조각을 읽고 설명서의 크기와 지문을 다시 맞춘다. 손상된 조각은 고치지 않는다."""
+        path = files.checked(self.store, self.parts_root / f"{row['sha256']}.txt")
+        self._file_size(path, _MAX_PART_BYTES)
+        text = immutable_files.read_text(self.store, path, maximum=_MAX_PART_BYTES)
+        raw = text.encode("utf-8")
+        if len(raw) != row["size_bytes"] or sha256(raw).hexdigest() != row["sha256"]:
+            raise PersonalCorruptError("A shared question basis part changed")
+        return text
+
+    def _write_part(self, digest, text):
+        """완성한 조각만 지문 이름으로 공개한다. 공개한 조각은 교체하거나 지우지 않는다."""
+        destination = files.checked(self.store, self.parts_root / f"{digest}.txt")
+        pending = self.parts_root / (_PENDING + uuid4().hex)
+        primary = None
+        try:
+            immutable_files.write_text(self.store, pending, text)
+            os.rename(pending, destination)
+        except BaseException as error:
+            primary = error
+            raise
+        finally:
+            try:
+                pending.unlink(missing_ok=True)
+            except OSError as error:
+                if primary is None:
+                    raise
+                primary.cleanup_failures = [*getattr(primary, "cleanup_failures", []), {
+                    "path": pending.relative_to(self.store.data_dir).as_posix(),
+                    "error_type": type(error).__name__, "errno": error.errno}]
 
     def _file_size(self, path, maximum):
         """각 구성 파일의 실제 크기도 읽기 전에 확인한다."""
@@ -175,23 +221,6 @@ class QuestionBasisStore:
         if size > maximum:
             raise PersonalCorruptError("An immutable question basis file exceeds its size limit")
         return size
-
-    def _usage(self):
-        """현재 사용자·조회 범위의 공개 묶음 수와 실제 파일 크기를 제한한다."""
-        count, total = 0, 0
-        for name in files.entries(self.store, self.root, maximum=MAX_BUNDLES + 1):
-            if not _HEX.fullmatch(name):
-                raise PersonalCorruptError("Unexpected entries remain in question basis storage")
-            path = self._path(name)
-            manifest = self._manifest(path)
-            expected = {"manifest.json", *(row["file"] for row in manifest["components"].values())}
-            if set(files.entries(self.store, path, maximum=len(expected) + 1)) != expected:
-                raise PersonalCorruptError("A question basis has missing or unexpected components")
-            for filename in expected:
-                maximum = _MAX_MANIFEST_BYTES if filename == "manifest.json" else _MAX_PART_BYTES
-                total += self._file_size(path / filename, maximum)
-            count += 1
-        return count, total
 
     def freeze(self, full_basis):
         """전체 준비 완료 근거를 한 번 공개한다. 기존 묶음과 사용자 자료는 덮어쓰지 않는다."""
@@ -203,12 +232,13 @@ class QuestionBasisStore:
             raise PersonalLimitError("The complete question basis exceeds its byte limit")
         reference = self._reference(basis)
         text = raw.decode("utf-8")
-        components = {f"part-{index:04d}": text[start:start + _PART_CHARACTERS]
-            for index, start in enumerate(range(0, len(text), _PART_CHARACTERS))}
-        manifest = {"schema_version": 1, "kind": REFERENCE_KIND, "basis_id": reference["basis_id"],
+        texts = [text[start:start + _PART_CHARACTERS] for start in range(0, len(text), _PART_CHARACTERS)]
+        parts = [{"sha256": sha256(part).hexdigest(), "size_bytes": len(part)}
+                 for part in (value.encode("utf-8") for value in texts)]
+        manifest = {"schema_version": 2, "kind": REFERENCE_KIND, "basis_id": reference["basis_id"],
             "snapshot_revision": basis["snapshot_revision"], "binding": self.binding,
             "raw_size_bytes": len(raw), "reference_revision": canonical_json_hash(reference),
-            "components": immutable_files.descriptors(components)}
+            "components": {}, "parts": parts}
         manifest_size = len(canonical_json_bytes(manifest))
         if manifest_size > _MAX_MANIFEST_BYTES:
             raise PersonalLimitError("The question basis manifest exceeds its byte limit")
@@ -219,10 +249,15 @@ class QuestionBasisStore:
                     if self.load(reference) != basis:
                         raise PersonalCorruptError("The existing immutable question basis differs")
                     return reference
-                count, used = self._usage()
-                if count >= MAX_BUNDLES or used + len(raw) + manifest_size > MAX_SCOPE_BYTES:
-                    raise PersonalLimitError("The retained question basis quota is exhausted")
-                immutable_files.publish(self.store, destination, manifest, components, maximum=_MAX_STORED_BYTES)
+                files.mkdir(self.store, self.parts_root)
+                # 조각을 모두 공개한 뒤 설명서를 공개한다. 중간에 멈춰도 읽을 수 없는 묶음은 생기지 않는다.
+                # 이미 있는 조각은 내용이 그대로인지 확인하고 함께 쓴다.
+                for row, value in zip(parts, texts):
+                    if files.checked(self.store, self.parts_root / f"{row['sha256']}.txt").exists():
+                        self._read_part(row)
+                    else:
+                        self._write_part(row["sha256"], value)
+                immutable_files.publish(self.store, destination, manifest, {}, maximum=_MAX_STORED_BYTES)
             return reference
         except (InputLimitError, SourceLimitError) as error:
             raise _mapped(error, PersonalLimitError, "The question basis storage limit was reached") from error
@@ -243,11 +278,14 @@ class QuestionBasisStore:
                 raise PersonalCorruptError("The question basis reference changed")
             for descriptor in manifest["components"].values():
                 self._file_size(path / descriptor["file"], _MAX_PART_BYTES)
+            for row in manifest.get("parts", []):
+                self._file_size(self.parts_root / f"{row['sha256']}.txt", _MAX_PART_BYTES)
             actual, _, parts = immutable_files.load(self.store, path,
                 expected_revision=canonical_json_hash(manifest), maximum=_MAX_STORED_BYTES)
             if actual != manifest:
                 raise PersonalCorruptError("The question basis manifest changed while reading")
-            raw = "".join(parts.values()).encode("utf-8")
+            texts = [self._read_part(row) for row in manifest["parts"]] if "parts" in manifest else parts.values()
+            raw = "".join(texts).encode("utf-8")
             if len(raw) != manifest["raw_size_bytes"] or sha256(raw).hexdigest() != reference["basis_id"]:
                 raise PersonalCorruptError("The complete question basis fingerprint changed")
             basis = json.loads(raw, object_pairs_hook=files._object,

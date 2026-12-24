@@ -29,7 +29,6 @@ def _ledger(self, raw, document):
         if (not isinstance(ledger, dict) or set(ledger) - {"document_id", "cleanup_events", "relation_events"} != {"version", "document", "events"}
                 or type(ledger["version"]) is not int or ledger["version"] not in (1, 2)
                 or ledger["document"] != document or not isinstance(ledger["events"], list)
-                or not 0 <= len(ledger["events"]) <= contracts.MAX_REVIEW_EVENTS
                 or (not ledger["events"] and not ledger.get("relation_events"))):
             raise ReviewValidationError("invalid review ledger")
         if ledger.get("document_id") is not None:
@@ -136,8 +135,6 @@ def _ledger(self, raw, document):
 def _commit_locked(self, document, ledger, cleanup_failures):
     """호출자가 잡은 잠금 안에서 전체 원장을 보존한 새 파일로 조건부 작업을 마무리한다."""
     # 완성된 전체 원장을 한도 확인 후 공개한다. cleanup_failures 목록은 이미 성공한 공개와 임시 정리 문제를 구분한다.
-    if len(ledger["events"]) + len(ledger.get("cleanup_events", [])) + len(ledger.get("relation_events", [])) > contracts.MAX_REVIEW_EVENTS:
-        raise ReviewLimitError("Review history reached its event limit; nothing was discarded")
     encoded = _encode(ledger)
     if len(encoded) > contracts.MAX_REVIEW_BYTES:
         raise ReviewLimitError("Review history reached its byte limit; nothing was discarded")

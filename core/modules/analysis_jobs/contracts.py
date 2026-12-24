@@ -6,11 +6,9 @@
 from datetime import datetime, timezone
 import re
 
-MAX_JOBS = 1000
 MAX_EVENTS = 1000
 MAX_RUNS = 1000
 MAX_TARGETS = 8
-MAX_TOTAL_METADATA_BYTES = 16 * 1024 * 1024
 LEASE_SECONDS = 300
 HEX = re.compile(r"[0-9a-f]{64}")
 ID = re.compile(r"[0-9a-f]{32}")

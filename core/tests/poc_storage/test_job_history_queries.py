@@ -85,7 +85,7 @@ class JobHistoryQueriesTests(unittest.TestCase):
         self.assert_failure_equal(lambda: self.full(limit=1), lambda: self.ids(limit=1))
         self.assertEqual(self.fixture.snapshot(), before)
 
-    def test_lease_before_source_error_and_canonical_byte_limit_keep_priority(self):
+    def test_lease_before_source_error_keeps_priority(self):
         job = self.fixture.create_job()
         claimed = self.fixture.claim(job)
         self.ids()
@@ -95,8 +95,6 @@ class JobHistoryQueriesTests(unittest.TestCase):
         self.assert_failure_equal(self.full, self.ids)
         self.assert_failure_equal(lambda: self.jobs.query(job["job_id"], tenant="tenant", user_id="alice"),
                                   lambda: self.event(job["job_id"]))
-        with patch.object(contracts, "MAX_TOTAL_METADATA_BYTES", 1):
-            self.assert_failure_equal(self.full, self.ids)
 
     def test_result_damage_is_separate_and_public_details_still_reject_it(self):
         job = self.fixture.create_job()

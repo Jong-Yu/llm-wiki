@@ -11,7 +11,7 @@ from core.modules.documents.history import _offset
 from .store import ReviewStore
 from .values import _actor, _reason, _token, actor_basis
 from .state import _scope
-from .contracts import ReviewConflictError, ReviewLimitError
+from .contracts import ReviewConflictError
 from . import contracts
 from .cleanup_state import identifier, eligible, active_items, validate
 
@@ -145,8 +145,6 @@ class CleanupStore:
                         raise ValueError("Select an applied, not yet undone event in the exact scope")
                     items, undo_of = deepcopy(original["items"]), original["id"]
                 entries = ledger.setdefault("cleanup_events", [])
-                if len(entries) + len(ledger["events"]) >= contracts.MAX_REVIEW_EVENTS:
-                    raise ReviewLimitError("Review history limit reached; nothing was discarded")
                 event = {"id": uuid4().hex, "action": action, "request_id": request_id, "request_hash": request_hash,
                          "actor": deepcopy(self.actor), "scope": deepcopy(self.scope), "timestamp": datetime.now(timezone.utc).isoformat(),
                          "reason": reason, "base_state_revision": snapshot["state_revision"],

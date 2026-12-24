@@ -34,13 +34,13 @@ def get_source_locked(self, source_id, *, include_deleted=False):
 def _catalog_ids_locked(self):
     # 새/옛 카탈로그 이름을 함께 수집하며 요청 영수증은 목록 항목으로 취급하지 않는다.
     ids = set()
-    for name in files.entries(self.store, self.registrations_dir, maximum=limits.MAX_SOURCES + 2):
+    for name in files.entries(self.store, self.registrations_dir):
         if name == "_requests":
             continue
         if not name.endswith(".json") or not limits.ID.fullmatch(name[:-5]):
             raise SourceCorruptError("The registration catalog contains an unexpected entry.")
         ids.add(name[:-5])
-    for name in files.entries(self.store, self.sources_dir, maximum=limits.MAX_SOURCES + 1):
+    for name in files.entries(self.store, self.sources_dir):
         if not limits.ID.fullmatch(name):
             raise SourceCorruptError("Source storage contains an unexpected entry.")
         path = files.checked(self.store, self.sources_dir / name / "catalog.json")
@@ -52,17 +52,7 @@ def _catalog_ids_locked(self):
 
 def capture_catalog_locked(self):
     # 등록 JSON 전체를 한 기준으로 읽는다. 다른 업무의 권위 조회는 캐시를 사용하지 않는다.
-    values, size = [], 0
-    for source_id in _catalog_ids_locked(self):
-        path = self._catalog_path(source_id)
-        with files.open_regular(self.store, path) as stream:
-            size += stream.seek(0, 2)
-        if size > limits.MAX_CATALOG_BYTES:
-            raise SourceLimitError("The total catalog metadata limit was reached.")
-        if len(values) >= limits.MAX_SOURCES:
-            raise SourceLimitError("The registration count exceeds its limit.")
-        values.append(get_source_locked(self, source_id))
-    return values
+    return [get_source_locked(self, source_id) for source_id in _catalog_ids_locked(self)]
 
 
 def _catalog_entry_locked(self, source_id):
@@ -77,16 +67,11 @@ def _catalog_entry_locked(self, source_id):
 
 
 def _scan_catalog_entries_locked(self):
-    """본문을 열람하지 않고 기존 범위·경로·누적 크기를 같은 순서로 검사한다."""
-    entries, sizes, size, failure = [], {}, 0, None
+    """본문을 열람하지 않고 기존 범위·경로를 같은 순서로 검사한다."""
+    entries, sizes, failure = [], {}, None
     for source_id in _catalog_ids_locked(self):
         try:
             signature, source_size = _catalog_entry_locked(self, source_id)
-            size += source_size
-            if size > limits.MAX_CATALOG_BYTES:
-                raise SourceLimitError("The total catalog metadata limit was reached.")
-            if len(entries) >= limits.MAX_SOURCES:
-                raise SourceLimitError("The registration count exceeds its limit.")
             entries.append((source_id, signature))
             sizes[source_id] = source_size
         except (OSError, ValueError, RuntimeError) as error:
@@ -122,9 +107,6 @@ def _update_catalog_entries_locked(self, previous, paths):
             signatures[source_id] = signature
             previous["sizes"][source_id] = size
     except (OSError, ValueError, RuntimeError):
-        return None
-    if (len(signatures) > limits.MAX_SOURCES
-            or sum(previous["sizes"].values()) > limits.MAX_CATALOG_BYTES):
         return None
     previous["entries"] = [(source_id, signatures[source_id]) for source_id, _ in previous["entries"]]
     return previous

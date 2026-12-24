@@ -40,6 +40,25 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
         return {p.relative_to(directory).as_posix(): p.read_bytes()
             for p in directory.rglob("*") if p.is_file() and not p.is_symlink()}
 
+    def parts(self):
+        return sorted(self.store.parts_root.glob("*.txt"))
+
+    def publish_version_one(self, basis):
+        """0.8.x까지 쓰던, 묶음마다 구성 파일을 모두 가진 형식을 그대로 만든다."""
+        raw = canonical_json_bytes(basis)
+        reference, text = self.store._reference(basis), raw.decode("utf-8")
+        size = module._PART_CHARACTERS
+        components = {f"part-{index:04d}": text[start:start + size]
+            for index, start in enumerate(range(0, len(text), size))}
+        manifest = {"schema_version": 1, "kind": module.REFERENCE_KIND, "basis_id": reference["basis_id"],
+            "snapshot_revision": basis["snapshot_revision"], "binding": self.store.binding,
+            "raw_size_bytes": len(raw), "reference_revision": canonical_json_hash(reference),
+            "components": module.immutable_files.descriptors(components)}
+        with self.store.personal._coordination(create=True):
+            module.immutable_files.publish(self.wiki, self.store._path(reference["basis_id"]), manifest, components,
+                                           maximum=module._MAX_STORED_BYTES)
+        return reference
+
     def test_descriptor_does_not_write_or_change_input(self):
         basis = self.large()
         original = deepcopy(basis)
@@ -66,9 +85,8 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
         self.assertLess(len(canonical_json_bytes(reference)), 128 * 1024)
         self.assertEqual(self.store.load(reference), basis)
         self.assertEqual(basis, original)
-        path = self.store._path(reference["basis_id"])
-        self.assertGreater(len(list(path.glob("component-*.txt"))), 1)
-        self.assertTrue(all(p.stat().st_size < 1024 * 1024 for p in path.iterdir()))
+        self.assertGreater(len(self.parts()), 1)
+        self.assertTrue(all(p.stat().st_size < 1024 * 1024 for p in self.parts()))
         loaded = self.store.load(reference)
         loaded["documents"].clear()
         self.assertEqual(self.store.load(reference), original)
@@ -138,8 +156,7 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
 
     def test_missing_or_tampered_component_is_corrupt_without_repair(self):
         reference = self.store.freeze(self.large())
-        path = self.store._path(reference["basis_id"])
-        part = next(path.glob("component-*.txt"))
+        part = self.parts()[0]
         original = part.read_bytes()
         part.write_bytes(b"invalid replacement")
         with self.assertRaises(PersonalCorruptError):
@@ -153,8 +170,7 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
 
     def test_symlink_components_are_rejected(self):
         reference = self.store.freeze(self.basis)
-        path = self.store._path(reference["basis_id"])
-        part = next(path.glob("component-*.txt"))
+        part = self.parts()[0]
         other = self.root / "unrelated.txt"
         other.write_bytes(part.read_bytes())
         part.unlink()
@@ -174,11 +190,115 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(PersonalCorruptError):
             self.store.load(reference)
         bad = deepcopy(original)
-        bad["components"]["part-0000"].pop("file")
+        bad["parts"][0].pop("sha256")
         files.write_json(self.wiki, manifest_path, bad)
         with self.assertRaises(PersonalCorruptError):
             self.store.freeze(self.basis)
         self.assertEqual(files.read_json(self.wiki, manifest_path), bad)
+
+    def test_similar_questions_share_unchanged_parts(self):
+        first, second = self.large(), None
+        reference = self.store.freeze(first)
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.parts()}
+        second = {**deepcopy(first), "z_question": "다른 질문"}
+        second.pop("snapshot_revision")
+        second["snapshot_revision"] = canonical_json_hash(second)
+        other = self.store.freeze(second)
+        after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.parts()}
+        self.assertNotEqual(reference["basis_id"], other["basis_id"])
+        self.assertEqual({key: after[key] for key in before}, before)
+        self.assertLessEqual(len(after) - len(before), 2)
+        self.assertEqual(self.store.load(reference), first)
+        self.assertEqual(self.store.load(other), second)
+
+    def test_earlier_format_stays_readable_and_unchanged(self):
+        reference = self.publish_version_one(self.large())
+        path = self.store._path(reference["basis_id"])
+        before = self.preserved_files(path)
+        self.assertEqual(self.store.freeze(self.large()), reference)
+        added = self.store.freeze(self.basis)
+        self.assertEqual(self.store.load(reference), self.large())
+        self.assertEqual(self.store.load(added), self.basis)
+        self.assertEqual(self.preserved_files(path), before)
+
+    def test_number_of_retained_questions_is_not_limited(self):
+        references = [(self.store.freeze(basis), basis)
+                      for basis in (self.changed(extra=f"question {index}") for index in range(230))]
+        self.assertEqual(len({reference["basis_id"] for reference, _ in references}), 230)
+        self.assertTrue(all(self.store.load(reference) == basis for reference, basis in references[::50]))
+
+    def test_personal_records_are_not_limited_and_reused_listing_stays_current(self):
+        personal, made = self.store.personal, []
+        for index in range(230):
+            made.append(personal.create("conversations", f"{index:032x}", {"n": index}, {"title": f"대화 {index}"},
+                                        "alice", before_commit=lambda: None)["record"])
+        def titles():
+            rows, cursor = {}, None
+            while True:
+                page = personal.list("conversations", scope_key="s", limit=50, cursor=cursor)
+                rows.update({row["id"]: row for row in page["items"]})
+                cursor = page["next_cursor"]
+                if cursor is None:
+                    return rows
+        first = titles()
+        self.assertEqual(len(first), 230)
+        with patch.object(type(personal), "_read", side_effect=AssertionError("unchanged records are reused")):
+            self.assertEqual(titles(), first)
+        record = made[7]
+        personal.append("conversations", record["id"], "f" * 32, first[record["id"]]["revision"], {"q": 1},
+                        {"role": "user", "content": "질문"}, "alice", before_commit=lambda: None)
+        after = titles()
+        self.assertEqual((after[record["id"]]["status"], after[record["id"]]["turn_count"]), ("waiting", 1))
+        self.assertNotEqual(after[record["id"]]["revision"], first[record["id"]]["revision"])
+        path = personal._path("conversations", made[9]["id"])
+        path.write_bytes(b"{}")
+        with self.assertRaises(PersonalCorruptError):
+            titles()
+
+    def test_long_conversation_continues_past_previous_length_limits(self):
+        personal = self.store.personal
+        made = personal.create("conversations", "a" * 32, {"n": 1}, {"title": "긴 대화"}, "alice", before_commit=lambda: None)
+        revision, record_id = made["revision"], made["record"]["id"]
+        for index in range(130):
+            made = personal.append("conversations", record_id, f"{index:032x}", revision, {"q": index},
+                {"role": "user", "content": "가" * 3000}, "alice", before_commit=lambda: None)
+            revision = made["revision"]
+        path = personal._path("conversations", record_id)
+        self.assertGreater(path.stat().st_size, 1024 * 1024)
+        self.assertEqual(len(personal.read("conversations", record_id)["record"]["events"]), 130)
+        before = path.read_bytes()
+        with patch("core.modules.personal.store.MAX_CONVERSATION_BYTES", len(before) + 10), self.assertRaises(PersonalLimitError):
+            personal.append("conversations", record_id, "f" * 32, revision, {"q": 1}, {"role": "user", "content": "더"},
+                            "alice", before_commit=lambda: None)
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_damaged_shared_part_is_not_reused_or_repaired(self):
+        self.store.freeze(self.large())
+        part = max(self.parts(), key=lambda p: p.stat().st_size)
+        damaged = b"x" * part.stat().st_size
+        part.write_bytes(damaged)
+        changed = {**self.large(), "z_question": "새 질문"}
+        changed.pop("snapshot_revision")
+        changed["snapshot_revision"] = canonical_json_hash(changed)
+        with self.assertRaises(PersonalCorruptError):
+            self.store.freeze(changed)
+        self.assertEqual(part.read_bytes(), damaged)
+
+    def test_part_failure_publishes_no_bundle_and_can_be_repeated(self):
+        original, calls = module.immutable_files.write_text, []
+        def fail_second(store, path, text):
+            calls.append(path)
+            if len(calls) == 2:
+                raise OSError("isolated write failure")
+            return original(store, path, text)
+        with patch.object(module.immutable_files, "write_text", side_effect=fail_second), self.assertRaises(OSError):
+            self.store.freeze(self.large())
+        self.assertEqual(files.entries(self.wiki, self.store.root, maximum=10), [])
+        self.assertFalse(list(self.store.parts_root.glob(".pending-*")))
+        (self.store.parts_root / ".pending-interrupted").write_bytes(b"left by a stopped process")
+        reference = self.store.freeze(self.large())
+        self.assertEqual(self.store.load(reference), self.large())
+        self.assertTrue((self.store.parts_root / ".pending-interrupted").exists())
 
     def test_partial_basis_is_described_but_cannot_be_frozen(self):
         basis = self.changed(complete=False, can_prepare=False, skipped=[{"code": "capture_limit"}], truncated=True)
@@ -188,14 +308,13 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
             self.store.freeze(basis)
         self.assertEqual(self.tree(), before)
 
-    def test_size_count_and_total_quota_reject_without_altering_prior_bundle(self):
+    def test_size_limit_rejects_without_altering_prior_bundle(self):
         reference = self.store.freeze(self.basis)
         path = self.store._path(reference["basis_id"])
         before = self.preserved_files(path)
         changed = self.changed(extra="a new immutable version")
-        for name, limit in (("MAX_BASIS_BYTES", 1024), ("MAX_BUNDLES", 1), ("MAX_SCOPE_BYTES", 1)):
-            with self.subTest(name=name), patch.object(module, name, limit), self.assertRaises(PersonalLimitError):
-                self.store.freeze(changed)
+        with patch.object(module, "MAX_BASIS_BYTES", 1024), self.assertRaises(PersonalLimitError):
+            self.store.freeze(changed)
         self.assertEqual(self.preserved_files(path), before)
         self.assertEqual(self.store.load(reference), self.basis)
 
@@ -231,8 +350,7 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
 
     def test_oversized_component_is_rejected_before_common_bundle_read(self):
         reference = self.store.freeze(self.basis)
-        path = self.store._path(reference["basis_id"])
-        part = next(path.glob("component-*.txt"))
+        part = self.parts()[0]
         part.write_bytes(b"x" * (module._MAX_PART_BYTES + 1))
         with patch.object(module.immutable_files, "load") as load:
             with self.assertRaises(PersonalCorruptError):

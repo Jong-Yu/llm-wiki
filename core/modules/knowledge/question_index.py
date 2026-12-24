@@ -16,7 +16,6 @@ NAMESPACE = "question_grounding_v1"
 # 큰 문서의 본문 단어가 가나다순으로 잘리지 않게 문서당 단어·질문당 색인 행 상한을 넉넉히 둔다.
 MAX_TERMS = 60000
 MAX_QUERY_TERMS = 128
-MAX_POSTINGS = 16384
 # 관계를 아직 뽑지 않았거나 다시 뽑아야 하는 문서도 본문은 읽고 찾는다. 빠진 자료로 세지 않는다(D-196).
 GRAPH_NOT_READY = {"ontology_missing", "ontology_stale", "needs_reextraction"}
 # 그래프 점수 순위와 본문 드문 단어 순위를 번갈아 고른다(온톨로지가 없는 문서도 본문으로 찾는다).
@@ -239,10 +238,10 @@ def discover(store, actor, question, documents, required_documents, *, search_te
     with store._write_lock(), read_index(store) as index:
         observed, manifests = ensure_locked(store, actor, index)
         scope = _scope(actor)
-        postings = index.page(NAMESPACE, scope, limit=MAX_POSTINGS + 1, filters={"state": "term",
+        postings = index.values(NAMESPACE, scope, filters={"state": "term",
             "source_id": [canonical_json_hash(word) for word in query_terms[:MAX_QUERY_TERMS]]})
         scores = defaultdict(int)
-        for _, row in postings[:MAX_POSTINGS]:
+        for _, row in postings:
             scores[row["owner"]] += row["weight"]
         # 이름 일치는 동일성 확정이 아니다. 관계의 양 끝점을 색인 조회해 다른 문서의 판단도 후보로 확장한다.
         seeds = sorted(scores, key=lambda doc: (-scores[doc], doc))[:8]
@@ -265,7 +264,7 @@ def discover(store, actor, question, documents, required_documents, *, search_te
         attention = {m["owner"]: m["attention"] for _, m in manifests.values()}
         ranked = sorted(set(scores) | set(documents),
             key=lambda doc: (-scores[doc], -attention.get(doc, False), doc not in documents, doc))
-        body = _body_scores(postings[:MAX_POSTINGS], {m["owner"]: m.get("term_count", 0) for _, m in manifests.values()})
+        body = _body_scores(postings, {m["owner"]: m.get("term_count", 0) for _, m in manifests.values()})
         body_ranked = sorted(set(scores) | set(documents),
             key=lambda doc: (-body.get(doc, 0.0), doc not in documents, doc))
         merged = []
@@ -275,14 +274,14 @@ def discover(store, actor, question, documents, required_documents, *, search_te
                     merged.append(doc)
         chosen = list(dict.fromkeys([*anchors, *merged]))[:limit]
         skipped = [*observed["skipped"], *(s for _, m in manifests.values() for s in m["skipped"])]
-        limited = (len(query_terms) > MAX_QUERY_TERMS or len(postings) > MAX_POSTINGS
+        limited = (len(query_terms) > MAX_QUERY_TERMS
                    or relation_limited or len(set([*anchors, *ranked])) > limit
                    or any(m["truncated"] for _, m in manifests.values()))
         # 순위에서 밀린 것(limit)과 순위 보조 관계의 제한은 정상 선택이다. 실제로 읽거나 찾지 못한 것만 따로 남긴다(D-196).
         left_out = [code for code, found in (
             ("documents_unreadable", any(s.get("code") not in GRAPH_NOT_READY for s in skipped)),
             ("index_limit", any(m["truncated"] for _, m in manifests.values())),
-            ("search_limit", len(query_terms) > MAX_QUERY_TERMS or len(postings) > MAX_POSTINGS)) if found]
+            ("search_limit", len(query_terms) > MAX_QUERY_TERMS)) if found]
         return {"documents": chosen, "left_out": left_out, "catalog_revision": catalog_revision(store, observed),
             "coverage": "authorized_workspace", "complete": not skipped and not limited,
             "indexed_resources": "current_wiki_documents", "registered_originals": "explicit_selection_only",

@@ -9,7 +9,7 @@ from core.common.json_codec import (
     canonical_json_bytes as _encode, canonical_json_hash as _hash,
 )
 from core.modules.reviews.contracts import (
-    MAX_HISTORY_ENTRIES, MAX_REVIEW_BYTES, MAX_REVIEW_EVENTS,
+    MAX_HISTORY_ENTRIES, MAX_REVIEW_BYTES,
     _ACTIONS, _ACTOR_FIELDS, _COLLECTIONS, _DECISIONS, _EVENT_FIELDS,
     _HEX, _ID, _POLICY_ACTIONS, _POLICY_EVENT_FIELDS, _POLICY_PREFIX, _UUID,
     ReviewConflictError, ReviewCorruptError, ReviewLimitError, ReviewValidationError,
