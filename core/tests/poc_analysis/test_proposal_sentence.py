@@ -251,10 +251,14 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
 
         class PartAdapter(SentenceAdapter):
             fail_on = None
-            links = ()
+            links = rechecks = ()
 
             def connect(self, prompt, schema):
                 """묶음 사이 연결 단계(D-194)의 합성 답. 뒤의 두 절을 잇고, 첫 절과는 같은 것으로 본다."""
+                if "against" in json.dumps(schema):
+                    # 후보 다시 대조(D-203): 문서 전체를 받고, 정하지 못한 채 사람에게 남긴다.
+                    self.rechecks += (prompt,)
+                    return {"value": {"checks": []}, "execution": {"provider": "codex"}}
                 self.links += (prompt,)
                 if "checks" in schema["properties"]:
                     value = {"checks": [{"number": 0, "verdict": "direct", "quotes": ["장비2는 부품2를 사용한다."],
@@ -311,6 +315,7 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result["status"], "candidate_ready", result["error"])
             self.assertEqual(len(adapter.prompts), 3)
             self.assertEqual(len(adapter.links), 3)
+            self.assertEqual([body in prompt for prompt in adapter.rechecks], [True])
             self.assertEqual([(item["subject"], item["object"]) for item in current["submission"]["relations"]],
                              [("s00-a", "s00-b"), ("s01-a", "s01-b"), ("s02-a", "s02-b"), ("s01-a", "s02-a")])
             [same] = current["submission"]["relation_candidates"]

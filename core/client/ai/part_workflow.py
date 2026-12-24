@@ -13,7 +13,7 @@ from core.client.inputs import load_input
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
-from . import part_links, segmented_input, segmented_diagnostics
+from . import candidate_recheck, part_links, segmented_input, segmented_diagnostics
 from .draft_validation import fixed_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
 from .segmented_workflow import (COLLECTIONS, _EXECUTION_FIELDS, _REJECT_CACHE, _write, _generation, _cache,
                                  _inspect, MAX_ARTIFACT_BYTES)
@@ -331,6 +331,45 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 prompt = repair_prompt(assembled["prompt"], payload, validation, repair + 1)
             raise AnalysisClientError("analysis_draft_invalid")
 
+    async def ask(root, name, prompt, schema, phase):
+        async with gate:
+            await current()
+            lease.check()
+            attempt = private_directory(root / name, exist_ok=False)
+            result = await timings.parallel("ai_initial", lease.guard(adapter.run(prompt=prompt, schema=schema,
+                output_schema=schema, directory=attempt / "invocation")), stage="extract_ontology",
+                segment_phase=phase, segment=name)
+            executions.append({key: result["execution"].get(key) for key in _EXECUTION_FIELDS})
+            if next(Draft202012Validator(schema).iter_errors(result["value"]), None) is not None:
+                raise AnalysisClientError("ai_invalid_result")
+            return result["value"]
+
+    async def recheck(graph, diagnostics):
+        """정하지 못한 후보를 문서 전체와 다시 대조한다(D-203). 같은 그래프로 끝낸 판정이 있으면 AI를 부르지 않는다."""
+        basis_sha256 = canonical_json_hash({"policy": candidate_recheck.POLICY, "graph": graph,
+                                            "source": basis["expected_revision"]})
+
+        def check(submission):
+            return inspect({"submission": submission, "diagnostics": diagnostics, "document": document}, basis)
+
+        path = cache / f"recheck-{basis_sha256}.json"
+        done = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES)) if path.exists() else None
+        warnings = []
+        if done is None:
+            root = private_directory(directory / "recheck", exist_ok=False)
+            checks, warnings = await candidate_recheck.find(graph, source=basis["source"],
+                call=lambda name, prompt, schema: ask(root, name, prompt, schema, "recheck"))
+            done = {"basis_sha256": basis_sha256, "checks": checks}
+            if warnings:
+                diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
+            else:
+                _write(path, done)
+        settled, applied = candidate_recheck.apply(graph, done["checks"], check)
+        # 뺀 후보와 확인 이유는 실행 기록에 남긴다.
+        _write(directory / "rechecked-candidates.json", {"policy": candidate_recheck.POLICY, "applied": applied,
+            "candidates": [item for item in graph["relation_candidates"] if item["id"] in applied], "human_approval": False})
+        return settled, {**candidate_recheck.counts(applied), "complete": not warnings}
+
     async def connect(graph, diagnostics):
         """묶음 사이 연결을 붙인다(D-194). 같은 그래프로 끝낸 결과가 있으면 AI를 부르지 않는다."""
         basis_sha256 = canonical_json_hash({"policy": part_links.POLICY, "graph": graph})
@@ -349,17 +388,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         root = private_directory(directory / "links", exist_ok=False)
 
         async def call(name, prompt, schema):
-            async with gate:
-                await current()
-                lease.check()
-                attempt = private_directory(root / name, exist_ok=False)
-                result = await timings.parallel("ai_initial", lease.guard(adapter.run(prompt=prompt, schema=schema,
-                    output_schema=schema, directory=attempt / "invocation")), stage="extract_ontology",
-                    segment_phase="links", segment=name)
-                executions.append({key: result["execution"].get(key) for key in _EXECUTION_FIELDS})
-                if next(Draft202012Validator(schema).iter_errors(result["value"]), None) is not None:
-                    raise AnalysisClientError("ai_invalid_result")
-                return result["value"]
+            return await ask(root, name, prompt, schema, "links")
 
         linked, items, warnings = await part_links.find(graph, source=basis["source"], parts=parts, call=call, check=check,
                                                         saved=previous["items"] if previous else None)
@@ -387,6 +416,9 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     found = None
     if part_links.crosses(graph) and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
         graph, found = await connect(graph, diagnostics)
+    rechecked = None
+    if graph["relation_candidates"] and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
+        graph, rechecked = await recheck(graph, diagnostics)
     limits = dict(zip(COLLECTIONS, (constants.MAX_ENTITIES, constants.MAX_RELATIONS,
                                     constants.MAX_RELATION_CANDIDATES, constants.MAX_ATTRIBUTES)))
     if any(len(graph[name]) > limits[name] for name in COLLECTIONS):
@@ -406,7 +438,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         "payload_sha256": canonical_json_hash(payload),
         "item_counts": {name: len(graph[name]) for name in COLLECTIONS},
         "schema_limit_count": sum(item["verdict"] == "schema_limit" for item in payload["diagnostics"]["findings"]),
-        "cross_part_relations": found or "not_checked", "semantic_completeness": "not_certified",
+        "cross_part_relations": found or "not_checked", "rechecked_candidates": rechecked or "not_checked", "semantic_completeness": "not_certified",
         "semantic_validation": "ai_self_check", "human_approval": False})
     # 실행 영수증에는 이번에 실제로 부른 AI 호출을 우선 싣는다.
     called = sorted(set(last_execution) - {item["index"] for item in reused}) or sorted(last_execution)
