@@ -289,18 +289,29 @@ def _rows(items):
 
 
 def _stacked(items):
-    """폭이 같고 위아래로 맞닿은 상자(제목 칸과 내용 칸)는 한 상자의 글로 잇는다."""
-    output = []
-    for place, value in sorted(items, key=lambda item: (item[0][1], item[0][0])):
-        x, y, w, h = place
-        above = next((index for index, ((left, top, width, height), _) in enumerate(output)
-                      if width and abs(left - x) <= width * .03 and abs(width - w) <= width * .03
-                      and abs(top + height - y) <= min(height, h) * .15), None)
-        if above is None or looks_like_code(value) or looks_like_code(output[above][1]):
-            output.append((place, value))
+    """폭이 같고 위아래로 맞닿은 두 상자(제목 칸과 내용 칸)는 한 상자의 글로 잇는다.
+
+    셋 이상 이어지거나 높이까지 같은 상자는 도형으로 그린 표의 칸일 수 있어 잇지 않는다. 이으면 옆 칸과의 짝을 잃는다.
+    """
+    chains = []
+    for item in sorted(items, key=lambda item: (item[0][1], item[0][0])):
+        x, y, w, h = item[0]
+        for chain in chains:
+            left, top, width, height = chain[-1][0]
+            if (width and abs(left - x) <= width * .03 and abs(width - w) <= width * .03
+                    and abs(top + height - y) <= min(height, h) * .15):
+                chain.append(item)
+                break
         else:
-            (left, top, width, _), first = output[above]
-            output[above] = ((left, top, width, y + h - top), first.rstrip("\n") + "\n" + value)
+            chains.append([item])
+    output = []
+    for chain in chains:
+        if len(chain) == 2:
+            ((x, y, w, h), first), ((_, top, _, height), second) = chain
+            if abs(h - height) > min(h, height) * .1 and not looks_like_code(first) and not looks_like_code(second):
+                output.append(((x, y, w, top + height - y), first.rstrip("\n") + "\n" + second))
+                continue
+        output += chain
     return output
 
 

@@ -51,6 +51,18 @@ class SlideTests(unittest.TestCase):
         self.assertIn("| 구분 | 관리자 |\n| --- | --- |\n| 조회 | O\\|X |\n| 조회 | 첫 줄 / 둘째 줄 |", body)
         self.assertNotIn("행 1 · 열 1", body)
 
+    def test_table_drawn_with_boxes_keeps_rows_together(self):
+        def box(at, x, y, height, text):
+            return (f'### 도형: id="{at}", name="Text {at}"\n원본 좌표·변환 (좌표는 EMU, rot·flip은 원본 속성값, '
+                    f'슬라이드 또는 상위 그룹 기준): off(x="{x}", y="{y}"); ext(cx="100", cy="{height}")\n{text}\n')
+        cells = [box(1, 0, 0, 20, "코드"), box(2, 0, 20, 20, "400"), box(3, 0, 40, 20, "401"),
+                 box(4, 100, 0, 20, "의미"), box(5, 100, 20, 20, "잘못된 요청"), box(6, 100, 40, 20, "세션 만료")]
+        body = pages(['## 슬라이드 1\n\n### 도형: id="9", name="제목 1"\n응답\n' + "\n".join(cells)])
+        self.assertIn("- 코드 | 의미\n- 400 | 잘못된 요청\n- 401 | 세션 만료", body)
+        pair = [box(1, 0, 0, 20, "Space"), box(2, 0, 20, 60, "spaceId\nname")]
+        self.assertIn("Space / spaceId / name",
+                      pages(['## 슬라이드 1\n\n### 도형: id="9", name="제목 1"\n모델\n' + "\n".join(pair)]))
+
     def test_contents_list_appears_for_long_decks_only(self):
         slides = [f'## 슬라이드 {at}\n\n### 도형: id="2", name="제목 1"\n주제 {at}\n' for at in range(1, 11)]
         self.assertTrue(pages(slides).startswith("## 목차\n\n- 슬라이드 1 · 주제 1\n"))
