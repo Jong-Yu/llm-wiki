@@ -11,6 +11,8 @@ import re
 
 TOC_MIN_UNITS = 10
 _TITLE_LIMIT = 80
+_TOUCH = 19_050  # 1.5pt(EMU). 이만큼 벌어지거나 겹친 상자까지 맞댄 것으로 본다.
+_CAPTION = 190_500  # 15pt(EMU)
 
 _SHAPE = re.compile(r'### (도형|그림|그래픽|연결선|그룹 시작|그룹 끝)(?:: (.*))?')
 _NAME = re.compile(r'(?:^|, )name="((?:[^"\\]|\\.)*)"')
@@ -315,6 +317,106 @@ def _stacked(items):
     return output
 
 
+def _touching(items):
+    """변을 맞댄 상자끼리 묶은 번호 목록."""
+    group = list(range(len(items)))
+
+    def root(index):
+        while group[index] != index:
+            index = group[index]
+        return index
+    for index, ((x, y, w, h), _) in enumerate(items):
+        for other in range(index):
+            left, top, width, height = items[other][0]
+            across = min(x + w, left + width) - max(x, left)
+            down = min(y + h, top + height) - max(y, top)
+            if (abs(across) <= _TOUCH and down > min(h, height) * .8) or (abs(down) <= _TOUCH and across > min(w, width) * .8):
+                group[root(index)] = root(other)
+    found = {}
+    for index in range(len(items)):
+        found.setdefault(root(index), []).append(index)
+    return list(found.values())
+
+
+def _lines_of(values):
+    """거의 같은 좌표를 하나로 모은 격자선."""
+    lines = []
+    for value in sorted(values):
+        if lines and value - lines[-1][-1] <= 2 * _TOUCH:
+            lines[-1].append(value)
+        else:
+            lines.append([value])
+    return [sum(line) / len(line) for line in lines]
+
+
+def _tiled(cells):
+    """맞댄 상자가 빈틈·겹침 없이 격자를 채우면 (앞 글, 표의 행, 뒤 글)을, 아니면 None을 돌려준다.
+
+    여러 줄에 걸친 칸은 줄마다 값을 다시 적는다. 옆으로 합친 칸은 머리글에서만 다시 적는다. 표 위아래의 전체 너비 칸은
+    제목이나 설명이므로 표 밖으로 뺀다. 왼쪽 위 모서리 한 칸은 비어 있어도 된다.
+    """
+    across = _lines_of(value for (x, _, w, _), _ in cells for value in (x, x + w))
+    down = _lines_of(value for (_, y, _, h), _ in cells for value in (y, y + h))
+
+    def at(lines, value):
+        return min(range(len(lines)), key=lambda index: abs(lines[index] - value))
+    width, height, owner = len(across) - 1, len(down) - 1, {}
+    for index, ((x, y, w, h), _) in enumerate(cells):
+        for row in range(at(down, y), at(down, y + h)):
+            for column in range(at(across, x), at(across, x + w)):
+                if (row, column) in owner:
+                    return None
+                owner[row, column] = index
+    missing = {(row, column) for row in range(height) for column in range(width)} - set(owner)
+    if missing - {(0, 0)}:
+        return None
+    whole = [len({owner.get((row, column)) for column in range(width)}) == 1 for row in range(height)]
+    first = next((row for row in range(height) if not whole[row]), height)
+    last = next((row for row in range(height, first, -1) if not whole[row - 1]), first)
+    if width < 2 or last - first < 2 or width * (last - first) < 6:
+        return None
+
+    def value(row, column):
+        cell = owner.get((row, column))
+        joined = row > first and column > 0 and owner.get((row, column - 1)) == cell
+        return "" if cell is None or joined else cells[cell][1]
+    rows = [[value(row, column) for column in range(width)] for row in range(first, last)]
+    outside = [list(dict.fromkeys(cells[owner[row, 0]][1] for row in area)) for area in (range(first), range(last, height))]
+    return outside[0], rows, outside[1]
+
+
+def _drawn_tables(items, empty):
+    """상자를 맞대어 그린 표를 찾아 (표 목록, 남은 상자)로 나눈다. 확실하지 않은 상자는 그대로 남긴다.
+
+    empty는 글이 없는 상자의 위치다. 다른 상자를 담은 바탕은 빼고 빈칸으로만 쓴다.
+    """
+    def center_in(box, place):
+        x, y = box[0] + box[2] / 2, box[1] + box[3] / 2
+        return place[0] <= x <= place[0] + place[2] and place[1] <= y <= place[1] + place[3]
+    items = list(items)
+    every = items + [(place, "") for place in empty if min(place[2:]) > 4 * _TOUCH
+                     and not any(center_in(box, place) for box, _ in items)]
+    tables, used = [], set()
+    for group in _touching(every):
+        cells = [every[index] for index in group]
+        found = _tiled(cells) if sum(bool(text) for _, text in cells) >= 4 else None
+        if found is None:
+            continue
+        before, rows, after = found
+        left, top = min(box[0] for box, _ in cells), min(box[1] for box, _ in cells)
+        right, bottom = max(box[0] + box[2] for box, _ in cells), max(box[1] + box[3] for box, _ in cells)
+        used |= set(group)
+        # 표 바로 위에 놓인 한 줄 글은 그 표의 제목이다. 나란한 표의 제목과 섞이지 않게 표와 함께 둔다.
+        captions = [index for index, ((x, y, w, h), text) in enumerate(items) if index not in used and "\n" not in text.strip()
+                    and 0 <= top - y - h <= _CAPTION and x >= left - _CAPTION and x + w <= right + _CAPTION]
+        if len(captions) == 1:
+            used |= set(captions)
+            before = [items[captions[0]][1], *before]
+        blocks = [*map(prose, before), table(rows), *map(prose, after)]
+        tables.append(((left, top, right - left, bottom - top), "\n\n".join(blocks)))
+    return tables, [item for index, item in enumerate(items) if index not in used]
+
+
 def _one_line(text):
     return " / ".join(_literal(re.sub(r"^\s*[-•▪◦]\s+", "", line)) for line in text.split("\n") if line.strip())
 
@@ -360,12 +462,17 @@ def _slide(number, text, version):
         else:
             small.append((place, value))
     output += body
-    boxes = []
+    boxes, drawn = [], []
+    if version >= 4:
+        empty = [place for part in parts if part["kind"] == "shape" and not "".join(part["lines"]).strip()
+                 and (place := _placed(part))]
+        drawn, small = _drawn_tables(small, empty)
     for place, value in _stacked(small):
         lines = [line for line in value.split("\n") if line.strip()]
         boxes.append((place, value, looks_like_code(value) or len(lines) > 6 or sum(map(len, lines)) > 200))
     run = []
-    for row in _rows(boxes):
+    # 표는 아래 변을 기준으로 놓아, 옆에 나란한 글 사이에 끼어 그 글을 끊지 않게 한다.
+    for row in _rows(boxes + [((x, y + h, w, 0), value, "table") for (x, y, w, h), value in drawn]):
         short = []
         for value, same in groupby(_one_line(value) for _, value, long in row if not long):
             count = len(list(same))
@@ -377,7 +484,7 @@ def _slide(number, text, version):
                 if run:
                     output.append("\n".join(run))
                     run = []
-                output.append(prose(value))
+                output.append(value if long == "table" else prose(value))
     if run:
         output.append("\n".join(run) if len(run) > 1 else run[0].removeprefix("- "))
     output += _blocks(parts)

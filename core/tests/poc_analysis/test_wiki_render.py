@@ -32,6 +32,13 @@ def open_fence(text):
     return opened
 
 
+def box(at, x, y, w, h, text):
+    """pt 단위 위치에 놓인 도형 하나의 변환 글."""
+    x, y, w, h = (value * 12700 for value in (x, y, w, h))
+    return (f'### 도형: id="{at}", name="Text {at}"\n원본 좌표·변환 (좌표는 EMU, rot·flip은 원본 속성값, '
+            f'슬라이드 또는 상위 그룹 기준): off(x="{x}", y="{y}"), ext(cx="{w}", cy="{h}")\n{text}\n\n')
+
+
 class SlideTests(unittest.TestCase):
     def test_unclosed_fence_in_one_slide_does_not_reach_the_next(self):
         first = "\n".join(["## 슬라이드 1", "", '### 도형: id="2", name="제목 1"', "문서 예시", "",
@@ -69,6 +76,28 @@ class SlideTests(unittest.TestCase):
         units = [{"unit_id": "s", "location": {"kind": "slides", "start": 1, "end": 1}}]
         self.assertEqual(render(units, {"s": text}, method="pptx_text", version=3), "## 슬라이드 1 · 테스트\n\nI\n")
         self.assertIn("\n1\n", pages([text.replace("\nI\n", "\n1\n")]))
+
+    def test_table_drawn_with_touching_boxes_keeps_merged_cells_on_every_row(self):
+        head = [box(2, 0, 100, 40, 20, "코드"), box(3, 40, 100, 100, 20, "의미"), box(4, 140, 100, 100, 20, "메시지")]
+        body = [box(5, 0, 120, 40, 20, "403"), box(6, 40, 120, 100, 20, "권한 없음"), box(7, 0, 140, 40, 20, "404"),
+                box(8, 40, 140, 100, 20, "없음"), box(9, 140, 120, 100, 40, "백엔드 메시지")]
+        side = [box(10, 0, 82, 120, 12, "1. 응답 코드"), box(11, 400, 120, 90, 20, "옆 상자"), box(12, -10, 70, 260, 100, "")]
+        drawn = "1. 응답 코드\n\n| 코드 | 의미 | 메시지 |\n| --- | --- | --- |\n| 403 | 권한 없음 | 백엔드 메시지 |\n| 404 | 없음 | 백엔드 메시지 |"
+        text = "## 슬라이드 1\n\n" + "".join([box(1, 0, 0, 200, 20, "제목"), *head, *body, *side])
+        view = pages([text])
+        self.assertIn(drawn, view)
+        self.assertIn("옆 상자", view)
+        units = [{"unit_id": "s", "location": {"kind": "slides", "start": 1, "end": 1}}]
+        self.assertNotIn("| --- |", render(units, {"s": text}, method="pptx_text", version=3))
+
+        def without(*boxes):
+            return pages(["## 슬라이드 1\n\n" + "".join([box(1, 0, 0, 200, 20, "제목"), *boxes])])
+        # 빈 상자는 빈칸이 되고, 상자가 없는 자리·떨어진 상자는 표로 단정하지 않는다.
+        self.assertIn("| 404 |  | 백엔드 메시지 |", without(*head, *body[:3], box(8, 40, 140, 100, 20, ""), body[4]))
+        self.assertNotIn("| --- |", without(*head, *body[:3], body[4]))
+        covered = without(*head, *body, box(13, 100, 110, 90, 40, "덮은 글"))  # 위에 얹은 글은 칸에 섞지 않고 따로 남긴다.
+        self.assertIn("- 덮은 글\n\n| 코드 | 의미 | 메시지 |", covered)
+        self.assertNotIn("| --- |", without(*(box(n, n % 3 * 60, 100 + n // 3 * 40, 50, 30, f"단계 {n}") for n in range(2, 11))))
 
     def test_contents_list_appears_for_long_decks_only(self):
         slides = [f'## 슬라이드 {at}\n\n### 도형: id="2", name="제목 1"\n주제 {at}\n' for at in range(1, 11)]
