@@ -48,6 +48,12 @@ function windowOf(pid) {
   const [handle, title = ''] = result.stdout.trim().split('|');
   return Number(handle || 0) !== 0 ? { title } : null;
 }
+/** 안내 창의 제목은 항상 같으므로 화면에 적힌 글을 읽는다. */
+function dialogText(pid) {
+  return spawnSync('powershell.exe', ['-NoProfile', '-Command',
+    `[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $w = [Windows.Automation.AutomationElement]::FromHandle((Get-Process -Id ${pid}).MainWindowHandle); $w.FindAll('Descendants', [Windows.Automation.Condition]::TrueCondition) | ForEach-Object { $_.Current.Name }`],
+  { encoding: 'utf8' }).stdout;
+}
 const visible = (pid) => windowOf(pid) !== null;
 async function observe(child, seconds) {
   const begin = Date.now();
@@ -88,7 +94,8 @@ async function scenario(name, executable, profile, seconds = 40) {
   const before = requests;
   const child = start(executable, profile);
   const result = await observe(child, seconds);
-  report.scenarios.push({ name, ...result, serverRequests: requests - before, output: child.text });
+  const text = result.title === 'Error' ? dialogText(child.pid) : undefined;
+  report.scenarios.push({ name, ...result, text, serverRequests: requests - before, output: child.text });
   await stop(child);
   return requests - before;
 }
@@ -204,10 +211,10 @@ try {
   assert(found['previous-app-in-tray'].firstHidden && found['previous-app-in-tray'].visible, 'Older running app was not explained');
   assert(found['same-app-in-tray'].firstHidden && !found['same-app-in-tray'].visible && found['same-app-in-tray'].firstWindowShown,
     'Second launch of the same version must only show the open app');
-  assert(found['current-damaged-device-file'].visible, 'Startup error was not shown');
+  assert.match(found['current-damaged-device-file'].text ?? '', /알림 기기 파일/, 'Startup error was not shown');
   assert(found['current-stray-package-access'].visible, 'Stray package access was not repaired');
   assert(found['current-after-repair'].visible);
-  assert.match(found['current-unrepairable-access'].title ?? '', /열지 못했습니다/, 'Unrepairable access was not explained');
+  assert.match(found['current-unrepairable-access'].text ?? '', /접근 권한/, 'Unrepairable access was not explained');
 } catch (error) {
   report.error = String(error?.stack ?? error);
   process.exitCode = 1;
