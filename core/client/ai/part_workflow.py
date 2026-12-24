@@ -345,7 +345,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             return result["value"]
 
     async def recheck(graph, diagnostics):
-        """정하지 못한 후보를 문서 전체와 다시 대조한다(D-203). 같은 그래프로 끝낸 판정이 있으면 AI를 부르지 않는다."""
+        """정하지 못한 후보를 문서 전체와 다시 대조한다(D-205). 같은 그래프로 끝낸 판정이 있으면 AI를 부르지 않는다."""
         basis_sha256 = canonical_json_hash({"policy": candidate_recheck.POLICY, "graph": graph,
                                             "source": basis["expected_revision"]})
 

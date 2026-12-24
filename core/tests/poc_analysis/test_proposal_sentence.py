@@ -256,7 +256,7 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             def connect(self, prompt, schema):
                 """묶음 사이 연결 단계(D-194)의 합성 답. 뒤의 두 절을 잇고, 첫 절과는 같은 것으로 본다."""
                 if "against" in json.dumps(schema):
-                    # 후보 다시 대조(D-203): 문서 전체를 받고, 정하지 못한 채 사람에게 남긴다.
+                    # 후보 다시 대조(D-205): 문서 전체를 받고, 정하지 못한 채 사람에게 남긴다.
                     self.rechecks += (prompt,)
                     return {"value": {"checks": []}, "execution": {"provider": "codex"}}
                 self.links += (prompt,)
