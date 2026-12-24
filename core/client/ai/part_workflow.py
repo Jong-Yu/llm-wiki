@@ -88,7 +88,7 @@ def _rename(item, names, fields):
     return item
 
 
-def merge_parts(payloads):
+def merge_parts(payloads, name=part_id):
     """묶음 결과를 순서대로 합친다. 서버 기준으로 같은 개체·주장은 하나만 남기고,
     진단의 대상 번호도 합친 목록 기준으로 옮긴다."""
     versions = {payload["submission"]["schema_version"] for payload in payloads}
@@ -109,7 +109,7 @@ def merge_parts(payloads):
                 names[item["id"]] = merged["entities"][entity_at[key]]["id"]
                 positions["entities"][at] = entity_at[key]
                 continue
-            names[item["id"]] = part_id(index, item["id"])
+            names[item["id"]] = name(index, item["id"])
             item["id"] = names[item["id"]]
             entity_at[key] = positions["entities"][at] = len(merged["entities"])
             merged["entities"].append(item)
@@ -128,7 +128,7 @@ def merge_parts(payloads):
             if key in claim_at:
                 positions["relation_candidates"][at] = None
                 continue
-            item["id"] = part_id(index, item["id"])
+            item["id"] = name(index, item["id"])
             claim_at[key] = ("relation_candidates", len(merged["relation_candidates"]))
             positions["relation_candidates"][at] = len(merged["relation_candidates"])
             merged["relation_candidates"].append(item)
@@ -138,7 +138,7 @@ def merge_parts(payloads):
             if key in attribute_at:
                 positions["attributes"][at] = attribute_at[key]
                 continue
-            item["id"] = part_id(index, item["id"])
+            item["id"] = name(index, item["id"])
             attribute_at[key] = positions["attributes"][at] = len(merged["attributes"])
             merged["attributes"].append(item)
         report = deepcopy(payload["diagnostics"])
@@ -150,6 +150,19 @@ def merge_parts(payloads):
                 finding["target"] = None if moved is None else {**target, "index": moved}
         reports.append(report)
     return merged, reports
+
+
+def fold_part(payload):
+    """한 묶음 안에서 서버 기준으로 같은 개체가 여러 번 나오면 합칠 때와 같은 규칙으로 하나만 남긴다.
+
+    같은 이름이 여러 절에 나오는 문서에서 AI가 절마다 개체를 만들면 그 개체를 가리키는 관계까지 모두 오류가 되어
+    고칠 기회 없이 추출 전체가 멈췄다."""
+    entities = payload["submission"]["entities"]
+    if (len({_entity_key(item) for item in entities}) == len(entities)
+            or len({item["id"] for item in entities}) != len(entities)):
+        return payload
+    submission, [diagnostics] = merge_parts([payload], name=lambda index, value: value)
+    return {**payload, "submission": submission, "diagnostics": diagnostics}
 
 
 def accept_reported(report, *, submission=None):
@@ -306,6 +319,8 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 payload = result["value"]
                 _write(attempt / "output.json", payload)
                 try:
+                    if next(Draft202012Validator(assembled["schema"]).iter_errors(payload), None) is None:
+                        payload = fold_part(payload)
                     validation = _inspect(payload, assembled, basis, part, None, None, unique_evidence=False)
                 except AnalysisClientError as error:
                     validation = {"passed": False, "repairable": True,
