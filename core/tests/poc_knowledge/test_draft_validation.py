@@ -291,6 +291,22 @@ class DraftValidationTests(unittest.TestCase):
         self.assertEqual([error["path"] for error in result["errors"]], ["/attributes/1"])
         self.assertIn("duplicate attribute claim", result["errors"][0]["message"])
 
+    def test_omitted_attribute_unit_means_no_unit(self):
+        source = BODY + "A color blue.\n"
+        value = submission()
+        value["attributes"] = [{"id": "color", "subject": "a", "property": "color", "datatype": "text",
+                                "value": "blue", "evidence": "A color blue.",
+                                "qualifiers": dict(constants._QUALIFIER_DEFAULTS)}]
+        result = self.check(value, source)
+        self.assertTrue(result["passed"], result)
+        graphs = [_graph("a.md", "0" * 64, value["entities"], value["relations"], source, [],
+                         attributes=[{**value["attributes"][0], **extra}], schema_version=3)
+                  for extra in ({}, {"unit": None})]
+        self.assertIsNone(graphs[0]["attributes"][0]["unit"])
+        self.assertEqual(graphs[0], graphs[1])
+        value["attributes"][0].pop("datatype")
+        self.assertFalse(self.check(value, source)["passed"])
+
     def test_collection_resource_limit_is_not_an_automatic_repair(self):
         value = submission()
         value["entities"] = [deepcopy(value["entities"][0]) for _ in range(constants.MAX_ENTITIES + 1)]

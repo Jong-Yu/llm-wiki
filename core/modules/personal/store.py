@@ -17,7 +17,7 @@ from core.modules.documents.listing import _decode_cursor, _encode_cursor, Catal
 
 
 KINDS = {"conversations", "saved-results", "comparisons", "result-drafts", "question-runs", "knowledge-comparisons"}
-MAX_RECORDS = 200
+MAX_RECORDS = 1000
 MAX_EVENTS = 100
 
 
