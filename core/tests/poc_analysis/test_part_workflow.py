@@ -36,6 +36,14 @@ class PlanPartsTests(unittest.TestCase):
         self.assertEqual("".join(source[p["start"]:p["end"]] for p in parts), source)
         self.assertTrue(all(source[p["end"] - 1] == "\n" for p in parts))
 
+    def test_claude_splits_earlier_and_smaller(self):
+        from core.client.ai.claude import ClaudeAdapter
+        self.assertEqual(inputs.part_characters_for(ClaudeAdapter()), 20_000)
+        for size, claude, other in ((29_000, False, False), (31_000, True, False), (61_000, True, True)):
+            with self.subTest(size=size):
+                self.assertEqual((inputs.needs_parts("", "가" * size, ClaudeAdapter()),
+                                  inputs.needs_parts("", "가" * size, object())), (claude, other))
+
     def test_empty_body_is_rejected(self):
         with self.assertRaises(AnalysisClientError):
             inputs.plan_parts("", part_characters=100)

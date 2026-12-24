@@ -149,7 +149,8 @@ def needs_parts(prompt, body, adapter):
     """입력이 AI의 글자 한도를 넘거나, 한 번의 응답에 다 담을 수 없는 크기인지 본다(D-190)."""
     limit = getattr(adapter, "max_input_chars", None)
     return (type(limit) is int and len(prompt) > limit
-            or len(parse_document(body).body) > PART_TRIGGER_CHARACTERS)
+            or len(parse_document(body).body)
+            > PART_TRIGGER_CHARACTERS * part_characters_for(adapter) // PART_CHARACTERS)
 
 
 def part_configuration(part_characters=PART_CHARACTERS):

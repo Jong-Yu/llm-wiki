@@ -245,6 +245,9 @@ class _Events:
                         queries, known = self.web_inputs[block["tool_use_id"]]
                         self.web_queries.extend(query for query in queries if query not in self.web_queries)
                         self.web_queries_complete = self.web_queries_complete and known
+                    elif block["type"] == "text" and not self.structured_ids:
+                        # 답을 내기 전에 CLI가 스스로 이어 가라고 넣은 말이다. 도구를 쓴 것이 아니라 답이 끊긴 것이다.
+                        raise AIAdapterError("ai_incomplete_turn")
                     elif block["type"] != "tool_result" or block.get("tool_use_id") not in self.structured_ids:
                         raise AIAdapterError("ai_unexpected_tool_activity")
             elif kind == "result":
@@ -304,6 +307,9 @@ class ClaudeAdapter(CodexAdapter):
     supports_images = True
     # 앞부분 고정 글을 따로 캐시 표시할 수 있다(D-181). 다른 제공자에는 넘기지 않는다.
     supports_cache_prefix = True
+    # Claude는 생각까지 합쳐 한 번에 약 12만 토큰만 낼 수 있다. 4만 자 묶음 하나에 7~11만 토큰을 써서
+    # 한도에 닿으면 결과 없이 끝났다. 생각 깊이를 낮춰도 줄지 않아 묶음을 절반으로 나눈다(D-206).
+    part_characters = 20_000
     _image_help = ("--help",)
     _image_flag = b"--input-format"
 
