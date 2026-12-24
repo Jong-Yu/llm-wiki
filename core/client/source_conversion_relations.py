@@ -941,11 +941,11 @@ def pdf_relation_lines(nodes, lines, size, *, position_of=None):
     return relation_lines(nodes, merged, size, position_of=position_of)
 
 
-def pdf_page_relations(document, index, *, max_review_ratio=.3):
+def pdf_page_relations(document, index, *, max_review_ratio=.3, tables=()):
     """PDF 한 쪽의 관계 정리 묶음(문자열)과 상태("added"/"review"/None)를 돌려준다.
 
     연결이 하나 이상이고 끝을 못 찾은 연결·이름 없는 상자가 각각 연결의 30% 이하일 때만 본문에 붙일 묶음을 준다.
-    기준을 넘으면 "review"(AI 해석 후보)로만 알린다.
+    기준을 넘으면 "review"(AI 해석 후보)로만 알린다. tables는 표로 읽은 영역이며 그 안의 칸 선은 연결로 보지 않는다.
     """
     import ctypes
     import pypdfium2.raw as pdfium_c
@@ -955,6 +955,9 @@ def pdf_page_relations(document, index, *, max_review_ratio=.3):
         try:
             width, height = page.get_size()
             nodes, lines = pdf_shapes(page, textpage, pdfium_c, ctypes)
+            for table in tables:
+                nodes = [node for node in nodes if not _within(node["box"], table, 3)]
+                lines = [line for line in lines if not all(_within((*end, *end), table, 3) for end in line["ends"])]
             position = lambda node: (f"왼쪽 {round((node['box'][0]) / width * 100)}% "
                                      f"위 {round((height - node['box'][3]) / height * 100)}%")
             block, _, unresolved = pdf_relation_lines(nodes, lines, (width, height), position_of=position)
