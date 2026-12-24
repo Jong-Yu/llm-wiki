@@ -19,11 +19,8 @@ from .store import PersonalStore, PersonalCorruptError, PersonalLimitError
 REFERENCE_KIND = "question_basis_ref_v1"
 MAX_BASIS_BYTES = 16 * 1024 * 1024
 MAX_REFERENCE_BYTES = 128 * 1024
-MAX_BUNDLES = 1000
-MAX_SCOPE_BYTES = 256 * 1024 * 1024
 _PART_CHARACTERS = 128 * 1024
 _MAX_PART_BYTES = 512 * 1024
-_MAX_SHARED_PARTS = 20000
 _PENDING = ".pending-"
 _MAX_MANIFEST_BYTES = 1024 * 1024
 _MAX_STORED_BYTES = MAX_BASIS_BYTES + _MAX_MANIFEST_BYTES
@@ -225,31 +222,6 @@ class QuestionBasisStore:
             raise PersonalCorruptError("An immutable question basis file exceeds its size limit")
         return size
 
-    def _usage(self):
-        """현재 사용자·조회 범위의 공개 묶음 수와 실제 파일 크기를 제한한다."""
-        count, total, shared = 0, 0, {}
-        for name in files.entries(self.store, self.parts_root, maximum=_MAX_SHARED_PARTS):
-            # 저장 도중 멈춰 남은 임시 조각은 크기만 더한다. 새 질문을 막거나 임의로 지우지 않는다.
-            if not name.startswith(_PENDING) and not (name.endswith(".txt") and _HEX.fullmatch(name[:-4])):
-                raise PersonalCorruptError("Unexpected entries remain in question basis storage")
-            shared[name] = self._file_size(self.parts_root / name, _MAX_PART_BYTES)
-        total += sum(shared.values())
-        for name in files.entries(self.store, self.root, maximum=MAX_BUNDLES + 1):
-            if not _HEX.fullmatch(name):
-                raise PersonalCorruptError("Unexpected entries remain in question basis storage")
-            path = self._path(name)
-            manifest = self._manifest(path)
-            expected = {"manifest.json", *(row["file"] for row in manifest["components"].values())}
-            if set(files.entries(self.store, path, maximum=len(expected) + 1)) != expected:
-                raise PersonalCorruptError("A question basis has missing or unexpected components")
-            if any(shared.get(f"{row['sha256']}.txt") != row["size_bytes"] for row in manifest.get("parts", [])):
-                raise PersonalCorruptError("A question basis has missing or unexpected components")
-            for filename in expected:
-                maximum = _MAX_MANIFEST_BYTES if filename == "manifest.json" else _MAX_PART_BYTES
-                total += self._file_size(path / filename, maximum)
-            count += 1
-        return count, total, shared
-
     def freeze(self, full_basis):
         """전체 준비 완료 근거를 한 번 공개한다. 기존 묶음과 사용자 자료는 덮어쓰지 않는다."""
         basis = _basis(deepcopy(full_basis))
@@ -277,19 +249,14 @@ class QuestionBasisStore:
                     if self.load(reference) != basis:
                         raise PersonalCorruptError("The existing immutable question basis differs")
                     return reference
-                count, used, shared = self._usage()
-                new = {row["sha256"]: (row, value) for row, value in zip(parts, texts)
-                       if f"{row['sha256']}.txt" not in shared}
-                if (count >= MAX_BUNDLES or len(shared) + len(new) >= _MAX_SHARED_PARTS
-                        or used + sum(row["size_bytes"] for row, _ in new.values()) + manifest_size > MAX_SCOPE_BYTES):
-                    raise PersonalLimitError("The retained question basis quota is exhausted")
                 files.mkdir(self.store, self.parts_root)
-                for row in parts:
-                    if row["sha256"] not in new:
-                        self._read_part(row)
                 # 조각을 모두 공개한 뒤 설명서를 공개한다. 중간에 멈춰도 읽을 수 없는 묶음은 생기지 않는다.
-                for digest, (_, value) in new.items():
-                    self._write_part(digest, value)
+                # 이미 있는 조각은 내용이 그대로인지 확인하고 함께 쓴다.
+                for row, value in zip(parts, texts):
+                    if files.checked(self.store, self.parts_root / f"{row['sha256']}.txt").exists():
+                        self._read_part(row)
+                    else:
+                        self._write_part(row["sha256"], value)
                 immutable_files.publish(self.store, destination, manifest, {}, maximum=_MAX_STORED_BYTES)
             return reference
         except (InputLimitError, SourceLimitError) as error:

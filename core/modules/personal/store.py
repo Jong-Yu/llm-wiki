@@ -9,6 +9,8 @@ from copy import deepcopy
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
+import sys
+from threading import Lock
 from core.common.json_codec import canonical_json_hash
 from core.common.storage_layout import personal_root
 from core.modules.sources import files
@@ -17,8 +19,11 @@ from core.modules.documents.listing import _decode_cursor, _encode_cursor, Catal
 
 
 KINDS = {"conversations", "saved-results", "comparisons", "result-drafts", "question-runs", "knowledge-comparisons"}
-MAX_RECORDS = 1000
 MAX_EVENTS = 100
+# 목록 줄의 재사용 보관 개수다. 넘으면 비우고 다시 읽을 뿐 사용자의 기록을 막지 않는다.
+_LISTED_ENTRIES = 50000
+_LISTED = {}
+_LISTED_LOCK = Lock()
 
 
 class PersonalConflictError(Exception):
@@ -83,12 +88,11 @@ class PersonalStore:
         return present[0] if present else paths[0]
 
     def _names(self, kind):
-        current = files.entries(self.store, self.root / kind, maximum=MAX_RECORDS)
-        legacy = files.entries(self.store, self.legacy_root / kind, maximum=MAX_RECORDS)
+        # 사용자의 기록은 개수로 막지 않는다. 오래 쓸수록 쌓이는 것이 정상이다.
+        current = files.entries(self.store, self.root / kind, maximum=sys.maxsize)
+        legacy = files.entries(self.store, self.legacy_root / kind, maximum=sys.maxsize)
         if set(current) & set(legacy):
             raise PersonalCorruptError("Duplicate personal records in both layouts")
-        if len(current) + len(legacy) > MAX_RECORDS:
-            raise PersonalLimitError("Personal record count limit reached")
         return sorted([*current, *legacy])
 
     def _publish(self, kind, record_id, value):
@@ -120,6 +124,25 @@ class PersonalStore:
             value = self._read(kind, record_id)
             return {"record": value, "revision": canonical_json_hash(value), "sharing": "personal"}
 
+    def _listed(self, kind, record_id):
+        """목록 한 줄을 만든다. 파일이 그대로면 앞서 확인한 줄을 다시 써서 기록이 많아도 느려지지 않게 한다."""
+        path = self._path(kind, record_id)
+        state = path.stat(follow_symlinks=False)
+        version = (state.st_ino, state.st_size, state.st_mtime_ns, state.st_ctime_ns)
+        key = (str(path), self.scope.tenant, self.scope.user_id)
+        with _LISTED_LOCK:
+            found = _LISTED.get(key)
+        if found is None or found[0] != version:
+            value = self._read(kind, record_id)
+            found = (version, {"id": value["id"], "title": value["data"].get("title", ""),
+                "created_at": value["created_at"], "revision": canonical_json_hash(value), "kind": kind},
+                conversation_summary(value) if kind == "conversations" else None)
+            with _LISTED_LOCK:
+                if len(_LISTED) >= _LISTED_ENTRIES:
+                    _LISTED.clear()
+                _LISTED[key] = found
+        return dict(found[1]), deepcopy(found[2])
+
     def list(self, kind, *, scope_key, limit=20, cursor=None):
         """자기 폴더만 탐색하고 페이지를 사용자·관점·현재 목록 기준에 묶는다."""
         if kind not in KINDS or not 1 <= limit <= 50:
@@ -130,11 +153,9 @@ class PersonalStore:
             for name in names:
                 if not name.endswith(".json"):
                     raise PersonalCorruptError("Unexpected personal record")
-                value = self._read(kind, name[:-5])
-                if kind == "conversations":
-                    summaries[value["id"]] = conversation_summary(value)
-                values.append({"id": value["id"], "title": value["data"].get("title", ""),
-                    "created_at": value["created_at"], "revision": canonical_json_hash(value), "kind": kind})
+                item, summary = self._listed(kind, name[:-5])
+                values.append(item)
+                summaries[item["id"]] = summary
             basis = canonical_json_hash(values)
             scope = canonical_json_hash([scope_key, kind, self.scope.user_id])
             after = ""
@@ -169,7 +190,7 @@ class PersonalStore:
             return {}
         value = files.read_json(self.store, path)
         if (type(value) is not dict or set(value) != {"schema_version", "reads"} or value["schema_version"] != 1
-                or type(value["reads"]) is not dict or len(value["reads"]) > MAX_RECORDS
+                or type(value["reads"]) is not dict
                 or any(type(key) is not str or type(item) is not str for key, item in value["reads"].items())):
             raise PersonalCorruptError("Conversation read marks are inconsistent")
         return value["reads"]
@@ -204,8 +225,7 @@ class PersonalStore:
                 if old["requests"].get(request_id) != fingerprint:
                     raise PersonalConflictError()
                 return {"record": old, "revision": canonical_json_hash(old), "replayed": True, "changed": False}
-            if len(self._names(kind)) >= MAX_RECORDS:
-                raise PersonalLimitError("Personal record count limit reached")
+            self._names(kind)
             value = {"schema_version": 1, "id": record_id, "kind": kind, "tenant": self.scope.tenant,
                 "user_id": self.scope.user_id, "created_at": timestamp(), "actor": actor, "data": deepcopy(data),
                 "events": [], "requests": {request_id: fingerprint}}

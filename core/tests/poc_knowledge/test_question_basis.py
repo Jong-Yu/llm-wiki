@@ -221,6 +221,40 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(self.store.load(added), self.basis)
         self.assertEqual(self.preserved_files(path), before)
 
+    def test_number_of_retained_questions_is_not_limited(self):
+        references = [(self.store.freeze(basis), basis)
+                      for basis in (self.changed(extra=f"question {index}") for index in range(230))]
+        self.assertEqual(len({reference["basis_id"] for reference, _ in references}), 230)
+        self.assertTrue(all(self.store.load(reference) == basis for reference, basis in references[::50]))
+
+    def test_personal_records_are_not_limited_and_reused_listing_stays_current(self):
+        personal, made = self.store.personal, []
+        for index in range(230):
+            made.append(personal.create("conversations", f"{index:032x}", {"n": index}, {"title": f"대화 {index}"},
+                                        "alice", before_commit=lambda: None)["record"])
+        def titles():
+            rows, cursor = {}, None
+            while True:
+                page = personal.list("conversations", scope_key="s", limit=50, cursor=cursor)
+                rows.update({row["id"]: row for row in page["items"]})
+                cursor = page["next_cursor"]
+                if cursor is None:
+                    return rows
+        first = titles()
+        self.assertEqual(len(first), 230)
+        with patch.object(type(personal), "_read", side_effect=AssertionError("unchanged records are reused")):
+            self.assertEqual(titles(), first)
+        record = made[7]
+        personal.append("conversations", record["id"], "f" * 32, first[record["id"]]["revision"], {"q": 1},
+                        {"role": "user", "content": "질문"}, "alice", before_commit=lambda: None)
+        after = titles()
+        self.assertEqual((after[record["id"]]["status"], after[record["id"]]["turn_count"]), ("waiting", 1))
+        self.assertNotEqual(after[record["id"]]["revision"], first[record["id"]]["revision"])
+        path = personal._path("conversations", made[9]["id"])
+        path.write_bytes(b"{}")
+        with self.assertRaises(PersonalCorruptError):
+            titles()
+
     def test_damaged_shared_part_is_not_reused_or_repaired(self):
         self.store.freeze(self.large())
         part = max(self.parts(), key=lambda p: p.stat().st_size)
@@ -257,14 +291,13 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
             self.store.freeze(basis)
         self.assertEqual(self.tree(), before)
 
-    def test_size_count_and_total_quota_reject_without_altering_prior_bundle(self):
+    def test_size_limit_rejects_without_altering_prior_bundle(self):
         reference = self.store.freeze(self.basis)
         path = self.store._path(reference["basis_id"])
         before = self.preserved_files(path)
         changed = self.changed(extra="a new immutable version")
-        for name, limit in (("MAX_BASIS_BYTES", 1024), ("MAX_BUNDLES", 1), ("MAX_SCOPE_BYTES", 1)):
-            with self.subTest(name=name), patch.object(module, name, limit), self.assertRaises(PersonalLimitError):
-                self.store.freeze(changed)
+        with patch.object(module, "MAX_BASIS_BYTES", 1024), self.assertRaises(PersonalLimitError):
+            self.store.freeze(changed)
         self.assertEqual(self.preserved_files(path), before)
         self.assertEqual(self.store.load(reference), self.basis)
 
