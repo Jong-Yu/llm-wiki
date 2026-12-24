@@ -99,6 +99,24 @@ class SlideTests(unittest.TestCase):
         self.assertIn("- 덮은 글\n\n| 코드 | 의미 | 메시지 |", covered)
         self.assertNotIn("| --- |", without(*(box(n, n % 3 * 60, 100 + n // 3 * 40, 50, 30, f"단계 {n}") for n in range(2, 11))))
 
+    def test_boxes_side_by_side_are_written_one_after_another(self):
+        def panel(at, left, name, *texts):
+            return [box(at, left, 100, 100, 100, ""), box(at + 1, left + 5, 104, 80, 10, name),
+                    *(box(at + 2 + n, left + 10, 130 + n * 30, 60, 20, text) for n, text in enumerate(texts))]
+
+        def view(*boxes):
+            return pages(["## 슬라이드 1\n\n" + "".join([box(1, 0, 0, 200, 20, "제목"), *boxes])])
+        body = view(*panel(10, 0, "vessel", "endpoint", "store"), *panel(20, 150, "ota", "service", "event"))
+        self.assertIn("- vessel\n  - endpoint\n  - store\n- ota\n  - service\n  - event", body)
+        # 상자에 직접 쓴 글도 제목이다.
+        self.assertIn("- 분석 단계\n  - 가\n  - 나\n- 설계 단계\n  - 다\n  - 라", view(
+            box(10, 0, 100, 100, 100, "분석 단계"), box(11, 10, 130, 60, 20, "가"), box(12, 10, 160, 60, 20, "나"),
+            box(20, 150, 100, 100, 100, "설계 단계"), box(21, 160, 130, 60, 20, "다"), box(22, 160, 160, 60, 20, "라")))
+        # 제목이 없으면 어느 상자의 글인지 적을 수 없으므로 줄 배치를 지킨다.
+        self.assertIn("- 가 | 다\n- 나 | 라", view(
+            box(10, 0, 100, 100, 100, ""), box(11, 10, 130, 60, 20, "가"), box(12, 10, 160, 60, 20, "나"),
+            box(20, 150, 100, 100, 100, ""), box(21, 160, 130, 60, 20, "다"), box(22, 160, 160, 60, 20, "라")))
+
     def test_contents_list_appears_for_long_decks_only(self):
         slides = [f'## 슬라이드 {at}\n\n### 도형: id="2", name="제목 1"\n주제 {at}\n' for at in range(1, 11)]
         self.assertTrue(pages(slides).startswith("## 목차\n\n- 슬라이드 1 · 주제 1\n"))

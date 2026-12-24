@@ -13,6 +13,7 @@ TOC_MIN_UNITS = 10
 _TITLE_LIMIT = 80
 _TOUCH = 19_050  # 1.5pt(EMU). 이만큼 벌어지거나 겹친 상자까지 맞댄 것으로 본다.
 _CAPTION = 190_500  # 15pt(EMU)
+_PANEL_TOP = 152_400  # 12pt(EMU). 위 변이 이 절반 안에서 어긋난 상자는 같은 높이에서 시작한 것으로 본다.
 
 _SHAPE = re.compile(r'### (도형|그림|그래픽|연결선|그룹 시작|그룹 끝)(?:: (.*))?')
 _NAME = re.compile(r'(?:^|, )name="((?:[^"\\]|\\.)*)"')
@@ -417,6 +418,85 @@ def _drawn_tables(items, empty):
     return tables, [item for index, item in enumerate(items) if index not in used]
 
 
+def _inside(box, frame):
+    """box가 더 큰 frame 안에 있는지. 글 상자가 바깥 선을 조금 넘은 것은 안으로 본다."""
+    x, y, w, h = box
+    left, top, width, height = frame
+    return (min(x + w, left + width) - max(x, left) >= w * .9 and min(y + h, top + height) - max(y, top) >= h * .9
+            and w * h < width * height * .95)
+
+
+def _panel_title(boxes, frame):
+    """바깥 상자의 제목과 나머지 글. 제목은 상자에 직접 쓴 글이거나, 위 변 가까이에 혼자 놓였고
+    아래 상자와 크기가 다른 짧은 글이다.
+    """
+    members = [box for box in boxes if _inside(box[0], frame)]
+    own = [box for box in boxes if box[0] == frame]
+    if len(members) < 2 or own:
+        return (own[0], members) if len(own) == 1 and members and not own[0][2] else None
+    first, *others = _rows(members)
+    if len(first) > 1 or first[0][2] or not others or first[0][0][1] - frame[1] > _CAPTION or any(
+            abs(box[0][2] - first[0][0][2]) <= box[0][2] * .1 and abs(box[0][3] - first[0][0][3]) <= box[0][3] * .1
+            for box in others[0]):
+        return None
+    return first[0], [box for box in members if box is not first[0]]
+
+
+def _panels(boxes, frames):
+    """제목이 있고 옆에도 그런 상자가 나란한 바깥 상자. 나란하지 않은 상자는 건너뛰고 그 안에서 다시 찾는다.
+
+    제목이 없는 상자는 묶어도 어디까지가 한 상자인지 글로 보이지 않으므로 줄 배치를 그대로 둔다.
+    """
+    frames = [frame for frame in dict.fromkeys(frames) if _panel_title(boxes, frame)]
+
+    def outermost(among):
+        return [frame for frame in among if not any(_inside(frame, other) for other in among)]
+
+    def beside(one, other):
+        return (min(one[0] + one[2], other[0] + other[2]) - max(one[0], other[0]) <= _TOUCH
+                and min(one[1] + one[3], other[1] + other[3]) - max(one[1], other[1]) > min(one[3], other[3]) * .2)
+    level = outermost(frames)
+    while True:
+        alone = [frame for frame in level if not any(beside(frame, other) for other in level)]
+        if not alone:
+            return level
+        level = [frame for frame in level if frame not in alone]
+        for frame in alone:
+            level += outermost([inner for inner in frames if _inside(inner, frame)])
+
+
+def _arranged(boxes, frames, depth=0):
+    """상자를 읽는 순서대로 ("line", 목록 한 줄)이나 ("block", 긴 글·표)로 늘어놓는다.
+
+    나란한 바깥 상자는 하나씩 끝까지 적어 제목 아래에 안의 글을 들여 써서, 옆 상자의 글과 한 줄에 섞이지 않게 한다.
+    """
+    panels, rest = [], list(boxes)
+    for frame in sorted(_panels(boxes, frames), key=lambda frame: frame[2] * frame[3]):
+        found = _panel_title(rest, frame)
+        if found:
+            title, members = found
+            rest = [box for box in rest if box is not title and box not in members]
+            panels.append(((frame[0], frame[1], frame[2], _PANEL_TOP), (frame, title, members), "panel"))
+    output, indent = [], "  " * depth
+    for row in _rows(rest + panels):
+        short = []
+        for value, same in groupby(_one_line(value) for _, value, long in row if not long):
+            count = len(list(same))
+            short += [f"{value} ×{count}"] if count > 2 else [value] * count
+        if short:
+            output.append(("line", indent + "- " + " | ".join(short)))
+        for _, value, long in row:
+            if long == "table":
+                output.append(("block", value))
+            elif long == "panel":
+                frame, title, members = value
+                output.append(("line", f"{indent}- {_one_line(title[1])}"))
+                output += _arranged(members, [inner for inner in frames if _inside(inner, frame)], depth + 1)
+            elif long:
+                output.append(("block", prose(value)))
+    return output
+
+
 def _one_line(text):
     return " / ".join(_literal(re.sub(r"^\s*[-•▪◦]\s+", "", line)) for line in text.split("\n") if line.strip())
 
@@ -470,21 +550,18 @@ def _slide(number, text, version):
     for place, value in _stacked(small):
         lines = [line for line in value.split("\n") if line.strip()]
         boxes.append((place, value, looks_like_code(value) or len(lines) > 6 or sum(map(len, lines)) > 200))
-    run = []
     # 표는 아래 변을 기준으로 놓아, 옆에 나란한 글 사이에 끼어 그 글을 끊지 않게 한다.
-    for row in _rows(boxes + [((x, y + h, w, 0), value, "table") for (x, y, w, h), value in drawn]):
-        short = []
-        for value, same in groupby(_one_line(value) for _, value, long in row if not long):
-            count = len(list(same))
-            short += [f"{value} ×{count}"] if count > 2 else [value] * count
-        if short:
-            run.append("- " + " | ".join(short))
-        for _, value, long in row:
-            if long:
-                if run:
-                    output.append("\n".join(run))
-                    run = []
-                output.append(value if long == "table" else prose(value))
+    boxes += [((x, y + h, w, 0), value, "table") for (x, y, w, h), value in drawn]
+    frames = [place for part in parts if part["kind"] == "shape" and (place := _placed(part))] if version >= 4 else []
+    run = []
+    for kind, value in _arranged(boxes, frames):
+        if kind == "line":
+            run.append(value)
+            continue
+        if run:
+            output.append("\n".join(run))
+            run = []
+        output.append(value)
     if run:
         output.append("\n".join(run) if len(run) > 1 else run[0].removeprefix("- "))
     output += _blocks(parts)
