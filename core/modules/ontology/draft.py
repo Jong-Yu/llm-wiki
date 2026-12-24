@@ -38,6 +38,13 @@ _LIMITS = (constants.MAX_ENTITIES, constants.MAX_RELATIONS,
            constants.MAX_RELATION_CANDIDATES, constants.MAX_ATTRIBUTES)
 
 
+# Folding automatically would mix two real things that share a heading, so the repair decides from the source.
+_DUPLICATE_GUIDANCE = (
+    "Compare the source passages of both entities. If they are the same thing, keep one and point every reference "
+    "to it. If they are different things, keep both and give each a longer label, quoted verbatim from its own "
+    "evidence, that tells them apart. Do not drop any claim.")
+
+
 class _BudgetExceeded(ValueError):
     pass
 
@@ -191,7 +198,26 @@ def _dependencies(item, rejected):
     return sorted({rejected[ref] for ref in references if type(ref) is str and ref in rejected})
 
 
+def _duplicate_of(item, accepted):
+    """Locate the entity this one collides with, so a repair can compare both passages."""
+    def key(value):
+        context = value.get("context") or {}
+        return (value["type"], value["label"], context.get("domain"), sorted(context.get("viewpoints") or []),
+                sorted((part["namespace"], part["value"]) for part in value.get("identifiers") or []))
+    return next((index for index, value in enumerate(accepted) if value["id"] != item["id"] and key(value) == key(item)), None)
+
+
 def _diagnose(result, source, submission, document, revision, max_errors, budget):
+    """Dependent errors never use up the limit: one rejected entity with many claims
+    would otherwise hide its own cause as 'truncated' and forbid the repair."""
+    dependents = []
+    try:
+        _diagnose_items(result, source, submission, document, revision, max_errors, budget, dependents)
+    finally:
+        result["errors"].extend(dependents[:max(0, max_errors - len(result["errors"]))])
+
+
+def _diagnose_items(result, source, submission, document, revision, max_errors, budget, dependents):
     accepted = {name: [] for name in COLLECTIONS}
     rejected = {}
     claim_validation = None
@@ -205,11 +231,12 @@ def _diagnose(result, source, submission, document, revision, max_errors, budget
                 return
             path = _pointer((name, index))
             blocked = [] if name == "entities" else _dependencies(item, rejected)
-            valid = False
+            valid = valid_alone = False
             if blocked:
                 details["dependency_errors"] += 1
-                result["errors"].append(_error(path, "dependency_error", "References rejected entity inputs; item was not validated.",
-                                               kind="dependent", blocked_by=blocked))
+                if len(dependents) < max_errors:
+                    dependents.append(_error(path, "dependency_error", "References rejected entity inputs; item was not validated.",
+                                             kind="dependent", blocked_by=blocked))
             else:
                 try:
                     if name == "entities":
@@ -234,13 +261,21 @@ def _diagnose(result, source, submission, document, revision, max_errors, budget
                             _candidates([item], claim_validation, set())
                         else:
                             _attributes([item], claim_validation)
+                    valid_alone = True
                     prefix = {key: list(values) for key, values in accepted.items()}
                     prefix[name].append(item)
                     _core_items(submission, None, document, revision, budget, **prefix)
                 except _BudgetExceeded:
                     raise
                 except (OntologyValidationError, ValueError, TypeError, KeyError, UnicodeError) as error:
-                    result["errors"].append(_error(path, "item_validation", error))
+                    twin = _duplicate_of(item, accepted["entities"]) if name == "entities" and valid_alone else None
+                    if twin is None:
+                        result["errors"].append(_error(path, "item_validation", error))
+                    else:
+                        first = next(at for at, value in enumerate(submission["entities"])
+                                     if value is accepted["entities"][twin])
+                        result["errors"].append(_error(path, "item_validation", f"{error}. {_DUPLICATE_GUIDANCE}",
+                                                       duplicate_of=_pointer(("entities", first))))
                 else:
                     accepted[name].append(item)
                     valid = True

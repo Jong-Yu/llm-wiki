@@ -1,9 +1,8 @@
 """주제별 나눠 추출: 제목 경계 묶음, 묶음 번호 ID, 진단 대상 번호 이동을 확인한다(D-190)."""
-from copy import deepcopy
 import unittest
 
 from core.client.ai import segmented_input as inputs
-from core.client.ai.part_workflow import fold_part, merge_parts, part_id, accept_reported
+from core.client.ai.part_workflow import merge_parts, part_id, accept_reported
 from core.client.ai import segmented_diagnostics
 from core.client.transport import AnalysisClientError
 
@@ -81,22 +80,6 @@ class MergePartsTests(unittest.TestCase):
         # 두 번째 묶음의 진단 대상은 합친 목록에서 두 번째 속성을 가리킨다.
         self.assertEqual(reports[1]["findings"][0]["target"], {"collection": "attributes", "index": 1})
         self.assertEqual(reports[0]["findings"][0]["target"], {"collection": "attributes", "index": 0})
-
-    def test_same_entity_twice_in_one_part_is_folded_with_its_references(self):
-        first = self.payload("펌프 A")
-        self.assertIs(fold_part(first), first)
-        part = first["submission"]
-        part["entities"].append({"id": "again", "type": "physical_object", "label": "펌프 A", "evidence": "펌프 A 설명"})
-        part["relations"] += [{**part["relations"][0], "subject": "again"},
-                              {**part["relations"][0], "subject": "again", "predicate": "depends_on"}]
-        first["diagnostics"]["findings"][0]["target"] = {"collection": "relations", "index": 2}
-        before = deepcopy(first)
-        folded = fold_part(first)
-        self.assertEqual(first, before)
-        self.assertEqual([item["id"] for item in folded["submission"]["entities"]], ["pump", "valve"])
-        self.assertEqual([(item["subject"], item["predicate"]) for item in folded["submission"]["relations"]],
-                         [("pump", "uses"), ("pump", "depends_on")])
-        self.assertEqual(folded["diagnostics"]["findings"][0]["target"], {"collection": "relations", "index": 1})
 
     def test_same_entity_and_claim_in_two_parts_are_kept_once(self):
         # 서버 검증기는 종류·이름·맥락·식별자가 같은 개체를 한 문서에 두 번 두지 못하게 한다.
