@@ -13,6 +13,7 @@ from core.modules.analysis_inputs.contracts import InputCorruptError, InputLimit
 from core.modules.documents.metadata import parse_document, DocumentMetadataError
 from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError, SourceLimitError
+from .freshness import file_state
 from .store import PersonalStore, PersonalCorruptError, PersonalLimitError
 
 
@@ -263,6 +264,19 @@ class QuestionBasisStore:
             raise _mapped(error, PersonalLimitError, "The question basis storage limit was reached") from error
         except (InputCorruptError, SourceCorruptError) as error:
             raise _mapped(error, PersonalCorruptError, "The immutable question basis could not be stored") from error
+
+    def file_states(self, reference):
+        """보관한 근거를 이루는 파일의 상태. 내용은 설명서만 읽는다."""
+        path = self._path(reference.get("basis_id"))
+        try:
+            manifest = self._manifest(path)
+            members = [path / "manifest.json", *(path / row["file"] for row in manifest["components"].values()),
+                       *(self.parts_root / f"{row['sha256']}.txt" for row in manifest.get("parts", []))]
+            return tuple(file_state(self.store, member) for member in members)
+        except (SourceCorruptError, FileNotFoundError, ValueError) as error:
+            if isinstance(error, PersonalCorruptError):
+                raise
+            raise _mapped(error, PersonalCorruptError, "The immutable question basis is incomplete or corrupt") from error
 
     def load(self, reference):
         """불변 공개 경로를 읽어 원래 근거를 복원한다. 부모 조정 잠금 안에서도 중첩 잠금을 잡지 않는다."""

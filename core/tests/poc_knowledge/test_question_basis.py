@@ -13,6 +13,7 @@ from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.knowledge.aggregation import prepare_question
 from core.modules.personal import question_basis as module
 from core.modules.personal.question_basis import QuestionBasisStore, describe_basis, is_basis_reference
+from core.modules.personal.workflow_io import observe_basis
 from core.modules.personal.store import PersonalCorruptError, PersonalLimitError
 from core.modules.sources import files
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR
@@ -271,6 +272,16 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
             personal.append("conversations", record_id, "f" * 32, revision, {"q": 1}, {"role": "user", "content": "더"},
                             "alice", before_commit=lambda: None)
         self.assertEqual(path.read_bytes(), before)
+
+    def test_damaged_part_is_noticed_after_an_earlier_successful_check(self):
+        reference = self.store.freeze(self.large())
+        self.assertEqual(observe_basis(self.wiki, reference, ACTOR)["status"], "current")
+        with patch.object(QuestionBasisStore, "load", side_effect=AssertionError("unchanged evidence was read again")):
+            self.assertEqual(observe_basis(self.wiki, reference, ACTOR)["status"], "current")
+        part = max(self.parts(), key=lambda p: p.stat().st_size)
+        part.write_bytes(b"x" * part.stat().st_size)
+        with self.assertRaises(PersonalCorruptError):
+            observe_basis(self.wiki, reference, ACTOR)
 
     def test_damaged_shared_part_is_not_reused_or_repaired(self):
         self.store.freeze(self.large())
