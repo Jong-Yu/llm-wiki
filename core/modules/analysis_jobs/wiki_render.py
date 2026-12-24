@@ -597,6 +597,22 @@ def _blocks(parts):
 
 # ---- PDF·이미지 ---------------------------------------------------------------
 
+def _running_lines(texts):
+    """쪽 위아래에 되풀이되는 머리글·바닥글. (제목으로 쓰지 않을 줄, 본문에서 한 번만 남길 줄)을 돌려준다."""
+    counts = Counter()
+    for text in texts:
+        lines = [line.strip() for line in text.split("\n") if line.strip()]
+        counts.update({_page_number(line) for line in [*lines[:2], *lines[-2:]]})
+    enough = max(5, len(texts) * .1)
+    titles = {line for line, count in counts.items() if count >= enough}
+    return titles, {line for line in titles if counts[line] >= len(texts) * .4 and not line.endswith("#")}
+
+
+def _page_number(line):
+    """쪽마다 숫자만 다른 쪽 번호를 같은 줄로 본다. 다른 번호는 내용일 수 있어 건드리지 않는다."""
+    return re.sub(r"[-–—]\s*\d+\s*[-–—]$|^\d+(?:\s*/\s*\d+)?$", "#", line.strip())
+
+
 def _page_text(lines):
     """쪽 글에서 코드가 이어진 곳만 코드 블록으로 감싼다. 나머지는 글머리표만 Markdown 목록으로 바꾼다."""
     marks = [bool(_CODE_LINE.match(line) or re.match(r"(?: {2,}|\t)\S", line) or any(mark in line for mark in "├└│"))
@@ -630,8 +646,23 @@ def _page_text(lines):
     return output
 
 
-def _page(label, number, text):
-    """쪽 본문은 줄 순서를 지키고, 뒤에 덧붙은 표·그림 글자·도식 관계만 따로 나눈다."""
+def _page(label, number, text, running=None):
+    """쪽 본문은 줄 순서를 지키고, 뒤에 덧붙은 표·그림 글자·도식 관계만 따로 나눈다.
+
+    running은 _running_lines의 결과에 이미 적은 줄의 집합을 더한 값이며 4판부터 쓴다.
+    """
+    if running is not None:
+        titles, repeated, written = running
+        lines = []
+        for line in text.split("\n"):
+            if line.strip() in repeated:
+                if line.strip() in written:
+                    continue
+                written.add(line.strip())
+            # 목차의 점선과, 읽지 못한 글머리 기호
+            line = re.sub(r"(?:[·.…‥]\s?){6,}", " … ", line)
+            lines.append(re.sub(r"^\s*[\ufffd\U000f0000-\U0010ffff]\s*", "- ", line))
+        text = "\n".join(lines)
     chunks = [("text", "", [])]
     for line in text.split("\n"):
         picture = _PICTURE.fullmatch(line)
@@ -651,7 +682,9 @@ def _page(label, number, text):
             chunks[-1][2].append(line)
     if chunks[0][2] and chunks[0][2][0].strip() == str(number):
         del chunks[0][2][0]  # 본문 첫 줄에 찍힌 쪽 번호
-    first = next((line.strip() for line in chunks[0][2] if len(line.strip()) > 3), "")
+    skipped = running[0] if running is not None else ()
+    first = next((line.strip() for line in chunks[0][2] if len(line.strip()) > 3
+                  and _page_number(line) not in skipped), "")
     name = _title(first) if len(first) <= _TITLE_LIMIT and not _FENCE.match(first) else ""
     output = [f"## {label} {number}" + (f" · {name}" if name else "")]
     for kind, title, lines in chunks:
@@ -684,6 +717,24 @@ def _code_run(lines, start):
             or any(mark in lines[end] for mark in "├└│") or re.fullmatch(r"[\w.-]+:(?: \S.{0,60})?", lines[end], re.A)):
         end += 1
     return end
+
+
+def _word_extras(text):
+    """문단·표에 놓인 글상자와 그림 속 글자."""
+    chunks = []
+    for line in text.split("\n"):
+        picture = _PICTURE.fullmatch(line)
+        if picture or line == "[글상자]":
+            chunks.append((picture[1] if picture else None, []))
+        elif chunks:
+            chunks[-1][1].append(line)
+        else:
+            chunks.append((None, [line]))
+    output = []
+    for label, lines in chunks:
+        value = "\n".join(lines).strip("\n")
+        output += picture_text(label, value) if label else [prose(value)]
+    return output
 
 
 def _document(units, parts, marked):
@@ -735,6 +786,14 @@ def _document(units, parts, marked):
             cells[where["row"], where["column"]] = (text, {})
             continue
         flush_table()
+        if where["kind"] == "blocks":
+            flush_code()
+            output += _word_extras(text)
+            continue
+        if where["kind"] == "whole":
+            flush_code()
+            output += ["## 머리글·바닥글·각주", close_fences(text).strip("\n")]
+            continue
         if marked and re.match(r"#{1,6} \S", text) and "\n" not in text:
             flush_code()
             output.append(text)
@@ -788,12 +847,23 @@ def _relative(formula, row, column):
     return re.sub(r"(?<![A-Za-z_])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(])", moved, formula)
 
 
-def _sheet(name, cells, info):
+def _number(value):
+    """계산 오차로 붙은 끝자리만 뗀다(0.01999999999999602 → 0.02). 원래 자릿수가 긴 값은 그대로 둔다."""
+    if not re.fullmatch(r"-?\d+\.\d{10,}(?:[eE][-+]?\d+)?", value):
+        return value
+    short = f"{float(value):.12g}"
+    return short if len(short) + 6 <= len(value) and "e" not in short else value
+
+
+def _sheet(name, cells, info, version):
     """값이 있는 칸을 빈 줄로 나뉜 덩어리마다 표 하나로 만들고 원본의 칸 범위를 적는다."""
     state = {"hidden": "숨긴 시트", "veryHidden": "숨긴 시트"}.get(info.get("state"))
     output = [f"## 시트 · {_title(name)}" + (f" ({state})" if state else "")]
     shown = {key: _formula(text) for key, text in cells.items()}
     grid = {key: value for key, (value, _) in shown.items()}
+    if version >= 4:
+        # 공백만 든 칸은 간격용이다. 그런 칸만 있는 줄·열은 표에 넣지 않는다.
+        grid = {key: _number(value) for key, value in grid.items() if value.replace("\u00a0", " ").strip()}
     used = {row for row, _ in grid}
     for merged in info.get("merged_ranges", []):
         start, _, end = merged["range"].partition(":")
@@ -842,7 +912,7 @@ def _sheet(name, cells, info):
     return output, _title(name)
 
 
-def _workbook(units, parts):
+def _workbook(units, parts, version):
     structure, sheets, order = {}, {}, []
     for unit in units:
         where, text = unit["location"], parts[unit["unit_id"]]
@@ -858,7 +928,7 @@ def _workbook(units, parts):
         literal = _LITERAL_CELL.fullmatch(text)
         sheets.setdefault(where["sheet"], {})[_address(where["cells"])] = literal[2] if literal else text
     info = {sheet["name"]: sheet for sheet in structure.get("sheets", [])}
-    output = [_sheet(name, sheets[name], info.get(name, {})) for name in order]
+    output = [_sheet(name, sheets[name], info.get(name, {}), version) for name in order]
     empty = [name for name in info if name not in sheets]
     if empty:
         output.append((["내용이 없는 시트: " + ", ".join(empty)], ""))
@@ -878,19 +948,24 @@ def render(units, parts, *, method, warnings=(), corrected=(), version=4):
     """
     kinds = Counter(unit["location"]["kind"] for unit in units)
     if kinds["cells"] and set(kinds) <= {"cells", "whole"}:
-        sections = _workbook(units, parts)
-    elif method == "docx_text" and set(kinds) <= {"paragraphs", "table_cells"}:
+        sections = _workbook(units, parts, version)
+    elif method == "docx_text" and (set(kinds) <= {"paragraphs", "table_cells"} or version >= 4
+            and (kinds["paragraphs"] or kinds["table_cells"])
+            and set(kinds) <= {"paragraphs", "table_cells", "blocks", "whole"}):
         marked = any("docx_heading_and_list_marks_from_paragraph_styles" in item for item in warnings)
         return "\n\n".join(_document(units, parts, marked)) + "\n"
     else:
-        sections = []
+        sections, running = [], None
+        if version >= 4:
+            running = (*_running_lines([parts[unit["unit_id"]] for unit in units if unit["location"]["kind"] == "pages"
+                                        and unit["unit_id"] not in corrected]), set())
         for unit in units:
             where, text = unit["location"], parts[unit["unit_id"]]
             if where["kind"] == "slides" and (unit["unit_id"] not in corrected or re.search(r"^### 도형: ", text, re.M)):
                 sections.append(_slide(where["start"], text, version))
             elif where["kind"] == "pages" and unit["unit_id"] not in corrected and len(units) > 1:
                 sections.append(_page("쪽" if method == "pdf_text" or unit["unit_id"].startswith("page-") else "이미지",
-                                      where["start"], text))
+                                      where["start"], text, running))
             elif where["kind"] in {"slides", "pages"}:
                 label = "슬라이드" if where["kind"] == "slides" else "쪽"
                 text = close_fences(text).strip("\n")

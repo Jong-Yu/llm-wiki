@@ -82,7 +82,9 @@ class EmbeddedTextTests(unittest.TestCase):
             if extracted is None:
                 value = formats.convert_file(self.path, 'pdf', ocr=ocr, language='kor+eng')
             else:
-                with patch('pypdf._page.PageObject.extract_text', side_effect=extracted):
+                # PDFium이 읽지 못한 쪽은 pypdf로 다시 읽는다.
+                with patch.object(formats.tables_view, 'page_text', side_effect=ValueError('unreadable')), \
+                        patch('pypdf._page.PageObject.extract_text', side_effect=extracted):
                     value = formats.convert_file(self.path, 'pdf', ocr=ocr, language='kor+eng')
         return value, calls, regions
 

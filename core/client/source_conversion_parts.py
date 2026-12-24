@@ -1,4 +1,5 @@
 """큰 변환 보고를 기존 단위 경계로 전송하고 확정된 전체 manifest만 완료로 인정한다."""
+import asyncio
 from hashlib import sha256
 import json
 import re
@@ -10,6 +11,7 @@ from core.client.transport import AnalysisClientError
 PART_TEXT_BYTES = 4 * 1024 * 1024
 PART_TRANSPORT_BYTES = 6 * 1024 * 1024
 PART_MAX_UNITS = 1000
+BUSY_PAUSES = (1, 2, 4, 8)  # 초. 서버의 저장 잠금 대기(5초)에 더해 기다린다.
 
 
 class ReportRejected(AnalysisClientError):
@@ -69,6 +71,14 @@ def _part_receipt(value, body, part_id):
     return {'part_id': part_id, 'part_revision': value['revision']}
 
 
+def _error_code(response):
+    try:
+        code = response.json().get('error', {}).get('code')
+    except (ValueError, AttributeError):
+        code = None
+    return code if isinstance(code, str) and re.fullmatch(r'[a-z0-9_]{1,80}', code) else 'report_rejected'
+
+
 async def _write_then_read(http, post, get, body, check):
     """기존 영수증을 먼저 읽고 없을 때 한 번 보내며 응답 유실 뒤에는 조회만 한다."""
     existing = await http.get(get)
@@ -77,12 +87,16 @@ async def _write_then_read(http, post, get, body, check):
     if existing.status_code != 404:
         raise AnalysisClientError('report_save_unconfirmed')
     try:
-        response = await http.post(post, json=body)
-        if response.status_code in {200, 201}:
-            return check(response.json()['data'])
+        for pause in (*BUSY_PAUSES, None):
+            response = await http.post(post, json=body)
+            if response.status_code in {200, 201}:
+                return check(response.json()['data'])
+            # 다른 작업이 저장소를 쓰는 중이면 아무것도 저장되지 않았으므로 같은 요청을 잠시 뒤 다시 보낸다.
+            if response.status_code != 503 or pause is None or _error_code(response) != 'storage_busy':
+                break
+            await asyncio.sleep(pause)
         if response.status_code < 500:
-            code = response.json().get('error', {}).get('code', 'report_rejected')
-            raise ReportRejected(code if isinstance(code, str) and re.fullmatch(r'[a-z0-9_]{1,80}', code) else 'report_rejected')
+            raise ReportRejected(_error_code(response))
     except httpx2.HTTPError:
         pass
     response = await http.get(get)

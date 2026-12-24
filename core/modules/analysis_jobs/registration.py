@@ -98,6 +98,7 @@ def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, au
 # 빼고 슬라이드 제목·글·표·발표자 노트와 변환 단계가 만든 '도식 관계'·'포함 관계' 문장만 남긴다.
 # 원래 변환 보고와 사용자 보정은 따로 보관되므로 지운 줄은 그쪽에서 다시 볼 수 있다(D-188).
 WIKI_CLEANUP_VERSION = 4
+MAX_LISTED_UNITS = 1000
 _RAW_LINE = re.compile(
     r"원본 좌표·변환 \(좌표는 EMU, rot·flip은 원본 속성값, 슬라이드 또는 상위 그룹 기준\): [^\n]*"
     r"|도형 종류: (?:prst=\"[A-Za-z0-9]*\")?"
@@ -212,6 +213,12 @@ def materialize(jobs, job, actor):
             changed = {unit["unit_id"] for unit in units if raw_parts.get(unit["unit_id"]) != parts[unit["unit_id"]]}
             body, report['wiki_cleanup'] = wiki_body(units, parts, method=manifest["method"],
                                                      warnings=manifest["warnings"], corrected=changed, version=version)
+        if version >= 4:
+            # 칸·문단마다 한 줄씩인 위치 목록은 불변 변환 보고에 그대로 있다. 작업 기록과 AI 입력에는 개수만 둔다.
+            # 엑셀·긴 워드에서는 이 목록이 본문의 몇 배가 되어 기록 상한을 넘거나 AI 입력을 낭비한다.
+            report["unit_count"] = len(report.pop("units"))
+            if len(report.get("effective_units", ())) > MAX_LISTED_UNITS:
+                report["effective_unit_count"] = len(report.pop("effective_units"))
     content = render_document(body, title=value["title"], document_id=job["job_id"],
                               source={"id": source["source_id"], "version": source["source_version"]})
     return content, {"schema_version": 1, "mode": "preserve", "source_ref": reference,

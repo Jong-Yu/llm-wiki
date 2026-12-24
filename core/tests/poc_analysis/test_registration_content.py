@@ -81,7 +81,7 @@ class RegistrationContentTests(unittest.TestCase):
         self.assertLess(markdown.index('First page retained.'), markdown.index('User supplied'))
         self.assertFalse(report['complete'])
         self.assertEqual(report['unread_ranges'], unread)
-        self.assertEqual(report['units'], original['manifest']['units'])
+        self.assertEqual(report['unit_count'], len(original['manifest']['units']))
         self.assertEqual(report['user_input_resolution'], dict(complete=True, resolved_ranges=unread, remaining_ranges=[]))
         self.assertEqual(len(report['effective_units']), 2)
         job = self.jobs.query(self.job_id, **self.scope)
@@ -186,7 +186,7 @@ class RegistrationContentTests(unittest.TestCase):
                          ['slide-121', 'slide-122', 'slide-124', 'slide-128', 'slide-136'])
         self.assertTrue(all(not item['input_required'] for item in pages))
         markdown, report = self.frozen()
-        self.assertEqual(report['units'], original['manifest']['units'])
+        self.assertEqual(report['unit_count'], len(original['manifest']['units']))
         self.assertFalse(report['complete'])
         self.assertEqual(report['unread_ranges'], original['manifest']['unread_ranges'])
         self.jobs.claim(self.job_id, **self.scope, expected_job_revision=self.query()['job_revision'],
