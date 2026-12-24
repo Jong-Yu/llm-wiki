@@ -913,9 +913,12 @@ def _sheet(name, cells, info, version):
 
 
 def _workbook(units, parts, version):
-    structure, sheets, order = {}, {}, []
+    structure, sheets, order, extras = {}, {}, [], []
     for unit in units:
         where, text = unit["location"], parts[unit["unit_id"]]
+        if version >= 4 and unit["unit_id"] == "workbook-notes":
+            extras = _workbook_notes(text)
+            continue
         if where["kind"] != "cells":
             match = re.search(r"```json\n(.*)\n```", text, re.S)
             try:
@@ -936,6 +939,18 @@ def _workbook(units, parts, version):
              if item["text"] and "#REF!" not in item["text"] and not item["attributes"].get("name", "").startswith("_xlnm.")]
     if names:
         output.append((["## 이름을 붙인 범위", "\n".join(names)], ""))
+    if extras:
+        output.append((["## 글상자·그림·메모", *extras], ""))
+    return output
+
+
+def _workbook_notes(text):
+    """시트 위에 놓인 글상자·그림·메모. 놓인 자리가 제목이다."""
+    output = []
+    for part in re.split(r"(?m)^(?=### )", text):
+        heading, _, body = part.partition("\n")
+        if part.strip():
+            output += [heading, *([close_fences(body).strip("\n")] if heading == "### 메모" else _word_extras(body.strip("\n")))]
     return output
 
 

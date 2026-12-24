@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, patch
 from core.client import source_conversion_formats as formats
 from core.client import source_conversion_parts as transport
 from core.client import source_conversion_tables as tables
+from core.client import transport as client_transport
+from core.client.ai.lease import LeaseKeeper
 from core.client.source_conversion_worker import Checkpoints
 from core.modules.analysis_jobs.wiki_render import render
 
@@ -122,6 +124,42 @@ class WordTests(unittest.TestCase):
         self.assertEqual(self.body(value).count("상자 글"), 1)
 
 
+class ExcelTests(unittest.TestCase):
+    def test_pictures_comments_and_charts_do_not_block_the_workbook(self):
+        from openpyxl import Workbook
+        from openpyxl.chart import BarChart, Reference
+        from openpyxl.comments import Comment
+        from openpyxl.drawing.image import Image as SheetImage
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.title = "현황"
+        for row in (("구분", "값"), ("주문", 3), ("결제", 5)):
+            sheet.append(row)
+        sheet["B2"].comment = Comment("잠정 값", "작성자")
+        image = SheetImage(BytesIO(picture()))
+        image.width = image.height = 400
+        sheet.add_image(image, "D4")
+        chart = BarChart()
+        chart.add_data(Reference(sheet, min_col=2, min_row=1, max_row=3), titles_from_data=True)
+        sheet.add_chart(chart, "D30")
+        found = {"text": "주문 서버", "score": 95.0, "count": 5, "weak": 0, "low_confidence": False}
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "original"
+            workbook.save(path)
+            with patch.object(formats, "ocr_engine", return_value={}), \
+                    patch.object(formats, "ocr_region_text", return_value=found):
+                value = formats.convert_file(path, "xlsx", ocr="auto", language="kor+eng")
+            skipped = formats.convert_file(path, "xlsx", ocr="never", language="kor+eng")
+        self.assertEqual((value["complete"], value["unread_ranges"]), (True, []))
+        self.assertTrue(any("현황!D30: chart_not_read" in item for item in value["warnings"]))
+        self.assertEqual(skipped["unread_ranges"], ["현황!D4: picture_content_not_read"])
+        text = WordTests.body(self, value)
+        self.assertIn("| 구분 | 값 |", text)
+        self.assertIn("### 현황!D4", text)
+        self.assertIn("주문 서버", text)
+        self.assertIn("### 메모\n\n- 현황!B2: 잠정 값", text)
+
+
 class RenderTests(unittest.TestCase):
     def sheet(self, cells, version=4):
         units = [{"unit_id": key, "location": {"kind": "cells", "sheet": "표", "cells": key}} for key in cells]
@@ -171,13 +209,33 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
                     return httpx2.Response(503, json={"error": {"code": code}})
                 return httpx2.Response(201, json={"data": "saved"})
             async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer), base_url="http://test") as http:
-                with patch.object(transport.asyncio, "sleep", AsyncMock()):
+                with patch.object(client_transport.asyncio, "sleep", AsyncMock()):
                     if calls == 2:
                         self.assertEqual(await transport._write_then_read(http, "/p", "/g", {"a": 1}, lambda value: value), "saved")
                     else:
                         with self.assertRaises(transport.AnalysisClientError):
                             await transport._write_then_read(http, "/p", "/g", {"a": 1}, lambda value: value)
             self.assertEqual((len(seen), len(set(seen))), (calls, 1))
+
+    async def test_a_busy_heartbeat_keeps_the_running_extraction(self):
+        import httpx2
+        for code, kept in (("storage_busy", True), ("service_unavailable", False)):
+            seen = []
+
+            def answer(request):
+                seen.append(request.content)
+                if len(seen) == 1:
+                    return httpx2.Response(503, json={"error": {"code": code}})
+                return httpx2.Response(200, json={"data": {"lease_revision": "new"}})
+            async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer), base_url="http://test") as http:
+                keeper = LeaseKeeper(http, tenant="t", job_id="j", run_id="r", lease_revision="old")
+                with patch("core.client.ai.lease.BUSY_RETRY_SECONDS", 0):
+                    if kept:
+                        await keeper._renew()
+                    else:
+                        with self.assertRaises(client_transport.AnalysisClientError):
+                            await keeper._renew()
+            self.assertEqual((len(seen), keeper.revision), (2, "new") if kept else (1, "old"))
 
 
 if __name__ == "__main__":

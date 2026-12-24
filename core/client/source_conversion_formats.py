@@ -491,7 +491,7 @@ def preserve_xlsx_cell_blocks(result):
     result.total_bytes = size + other
 
 
-def xlsx(path, result):
+def xlsx(path, result, *, picture_text=None):
     require("openpyxl")
     check_archive(path)
     from openpyxl import load_workbook
@@ -550,20 +550,26 @@ def xlsx(path, result):
                             result.note("formula_cached_value_unavailable", f"{sheet.title}!{cell.coordinate}")
                     result.add(f"sheet-{sheet_index}-{cell.coordinate}",
                         location("cells", sheet=sheet.title, cells=cell.coordinate), text, "xlsx_values")
-        with ZipFile(path) as archive:
-            if any(name.startswith(("xl/drawings/", "xl/charts/", "xl/media/", "xl/embeddings/", "xl/externalLinks/")) for name in archive.namelist()):
-                result.note("embedded_images_charts_drawings_not_read", "workbook")
+        try:
+            from . import source_conversion_xlsx_drawings as drawings_view
+            notes = drawings_view.notes(path, result, picture_text)
+        except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError, StopIteration):
+            result.note("embedded_images_charts_drawings_not_read", "workbook")
+            notes = ""
     finally:
         formulas.close()
         values.close()
     if structure is not None:
         for issue in xlsx_view.non_anchor_issues(structure, result.result["units"]):
-            result.note(issue["code"], issue["scope"])
+            # 화면에 보이지 않는 값일 수 있지만 글자는 칸 기록에 남아 있으므로 미독이 아니다.
+            result.note(issue["code"], issue["scope"], unread=False)
     result.note("raw_values_and_formulas_only_no_recalculation_or_visual_layout", "workbook", unread=False)
     # 구조 설명을 맨 앞에 두고, 정확한 셀 기록은 코드 블록에 보존해 원문의 Markdown 기호가 문법으로 사라지지 않게 한다.
     if structure_text:
         result.add("workbook-structure", location("whole"), structure_text, "xlsx_structure")
         result.result["units"].insert(0, result.result["units"].pop())
+    if notes:
+        result.add("workbook-notes", location("whole"), notes, "xlsx_values")
     preserve_xlsx_cell_blocks(result)
 
 
@@ -753,7 +759,7 @@ def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, s
         if format == "pdf":
             pdf(path, result, ocr, selected_page=selected_page, pictures=pictures)
         elif format == "xlsx":
-            xlsx(path, result)
+            xlsx(path, result, picture_text=picture_reader(pictures) if ocr != "never" else None)
         elif format == "docx":
             docx(path, result, picture_text=picture_reader(pictures) if ocr != "never" else None)
         elif format == "pptx":

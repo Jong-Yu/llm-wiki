@@ -56,6 +56,22 @@ def _fraction(node, page_area):
         return 1.0  # 크기를 모르면 작다고 보지 않는다.
 
 
+def settled_picture(found, result, scope):
+    """그림을 읽은 결과를 표시와 함께 돌려준다. 글자가 없거나 읽지 못했으면 이유를 남기고 None이다."""
+    if found is None:
+        result.note("picture_without_readable_text", scope, unread=False)
+        return None
+    for code in found.get("warnings", []):
+        result.note(code, scope, unread=False)
+    if "failure" in found:
+        result.note(found["failure"], scope)
+        return None
+    if found["low_confidence"]:
+        result.note("ocr_low_or_missing_confidence_picture_text_retained", scope, unread=False)
+    label = "AI 전사" if found.get("origin") == "ai_picture_reading" else "OCR"
+    return f"[그림 속 글자 · {label}]\n" + found["text"]
+
+
 def block_extras(block, part, page_area, result, scope, picture_text):
     """문단·표 하나에 놓인 글상자와 그림의 글자를 순서대로 돌려준다."""
     output, seen = [], set()
@@ -80,19 +96,8 @@ def block_extras(block, part, page_area, result, scope, picture_text):
             if picture_text is None or not raw or len(raw) > MAX_PICTURE_BYTES:
                 result.note("picture_content_not_read", scope)
                 continue
-            found = picture_text(raw)
-            if found is None:
-                result.note("picture_without_readable_text", scope, unread=False)
-                continue
-            for code in found.get("warnings", []):
-                result.note(code, scope, unread=False)
-            if "failure" in found:
-                result.note(found["failure"], scope)
-                continue
-            if found["low_confidence"]:
-                result.note("ocr_low_or_missing_confidence_picture_text_retained", scope, unread=False)
-            label = "AI 전사" if found.get("origin") == "ai_picture_reading" else "OCR"
-            output.append(f"[그림 속 글자 · {label}]\n" + found["text"])
+            if text := settled_picture(picture_text(raw), result, scope):
+                output.append(text)
     return "\n\n".join(output)
 
 

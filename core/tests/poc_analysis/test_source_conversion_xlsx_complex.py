@@ -188,8 +188,7 @@ class ComplexXlsxTest(unittest.TestCase):
                 archive.writestr(name, content)
         self.raw = changed.getvalue(); self.path.write_bytes(self.raw)
         result = self.convert()
-        self.assertFalse(result['complete'])
-        self.assertTrue(any('non_anchor_value_inside_merge' in value and 'D3' in value for value in result['unread_ranges']))
+        self.assertTrue(any('non_anchor_value_inside_merge' in value and 'D3' in value for value in result['warnings']))
         unit = next(item for item in result['units'] if item['location'].get('cells') == 'D3')
         self.assertIn('formula: =99', unit['content']); self.assertIn('cached_raw: "99"', unit['content'])
 
