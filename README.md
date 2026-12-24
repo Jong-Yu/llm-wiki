@@ -20,7 +20,7 @@ Python 코드의 위치와 실행 흐름은 [core 길잡이](core/README.md)에�
 
 비밀 값과 개인 자료는 Git에 포함하지 않습니다. 새 컴퓨터의 실행 환경은 아래 설치 명령으로 준비하며 기존 자료·정책·토큰은 자동으로 대체하지 않습니다.
 
-Windows x64 포터블 0.8.1은 저장한 서버가 응답하지 않아도 창을 먼저 열고, 다른 버전이 켜져 있거나 시작 중 오류가 나면 이유를 알려 줍니다. 0.8.0의 새 화면과 큰 문서 관계 추출을 포함합니다. 기존 앱을 종료한 뒤 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 별도 설치·로그인이 필요합니다. [다운로드와 변경 사항](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.1-portable)
+Windows x64 포터블 0.8.2는 다른 프로그램이 남긴 폴더 권한 때문에 창 없이 꺼지던 문제를 앱이 스스로 고치고, 그림 속 글자를 PaddleOCR로 읽은 뒤 흐릿하거나 코드가 든 그림은 AI로 다시 읽습니다. 0.8.0의 새 화면과 큰 문서 관계 추출을 포함합니다. 기존 앱을 종료한 뒤 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 별도 설치·로그인이 필요합니다. [다운로드와 변경 사항](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.2-portable)
 
 ## 프로젝트 스킬
 
