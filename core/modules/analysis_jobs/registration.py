@@ -91,7 +91,7 @@ def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, au
         registration={"mode": "preserve", "title": title, "conversion_ref": conversion_ref})
 
 
-# 위키 정리본 v3(D-199)은 wiki_render가 단위별로 조립한다. 아래 v2는 v3 전에 접수한 작업을 같은 바이트로
+# 위키 정리본 v3(D-200)은 wiki_render가 단위별로 조립한다. 아래 v2는 v3 전에 접수한 작업을 같은 바이트로
 # 복원할 때만 쓴다. 고정 입력과 저장 영수증이 그 본문의 지문을 가리키므로 고치지 않는다.
 #
 # 위키 정리본 v2: PPTX 변환의 원자료 줄(도형 번호·좌표·종류, 연결선 참조, 표시 여부를 모르는 공통 문자)을
@@ -154,8 +154,10 @@ def _cleanup_version(jobs, job):
     path = next((root / "conversion.json" for root in paths if (root / "conversion.json").exists()), None)
     if path is None:
         return WIKI_CLEANUP_VERSION
-    # 정리 기록이 없는 이전 작업은 지금까지처럼 2판으로 복원한다.
+    # 정리 기록이 없거나 1판인 이전 작업은 지금까지처럼 2판으로 복원한다.
     version = records.read(jobs, path).get("wiki_cleanup", {}).get("version", 2)
+    if version == 1:
+        version = 2
     if version not in {2, WIKI_CLEANUP_VERSION}:
         raise JobCorruptError("The registration used an unsupported wiki text version.")
     return version

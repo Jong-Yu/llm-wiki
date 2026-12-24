@@ -410,7 +410,7 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
 
 
 def _with_tables(text, tables, index, summary):
-    """선으로 칸을 나눈 표의 글자를 그 자리에서 표로 바꾼다(D-199). 실패하면 쪽 글을 그대로 둔다."""
+    """선으로 칸을 나눈 표의 글자를 그 자리에서 표로 바꾼다(D-200). 실패하면 쪽 글을 그대로 둔다."""
     try:
         found = tables(index)
         view, count = tables_view.replace_tables(text, found) if found else (text, 0)

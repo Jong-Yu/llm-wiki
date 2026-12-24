@@ -1,13 +1,117 @@
-"""읽기 좋은 위키 본문 조립: 닫히지 않은 코드 표시가 뒤로 번지지 않는지 확인한다."""
+"""변환 보고로 만든 위키 본문이 읽고 찾을 수 있는 Markdown인지 확인한다(D-200)."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import json
 import unittest
+import unittest.mock
 
-from core.modules.analysis_jobs.wiki_render import close_fences
+from core.client.source_conversion_tables import replace_tables
+from core.modules.analysis_jobs import registration
+from core.modules.analysis_jobs.registration import JobCorruptError
+from core.modules.analysis_jobs.wiki_render import close_fences, render
 
 
-class CloseFencesTest(unittest.TestCase):
-    def test_unclosed_fence_is_closed_and_closed_text_is_kept(self):
-        self.assertEqual(close_fences("앞\n```\ncode").count("```"), 2)
-        self.assertEqual(close_fences("앞\n```\ncode\n```\n뒤"), "앞\n```\ncode\n```\n뒤")
+def pages(texts, *, kind="slides", method="pptx_text", corrected=()):
+    name = "slide" if kind == "slides" else "page"
+    units = [{"unit_id": f"{name}-{at}", "location": {"kind": kind, "start": at, "end": at}}
+             for at in range(1, len(texts) + 1)]
+    return render(units, {unit["unit_id"]: text for unit, text in zip(units, texts)}, method=method, corrected=corrected)
+
+
+def open_fence(text):
+    opened = None
+    for line in text.split("\n"):
+        mark = line.strip()
+        if mark.startswith("```"):
+            run = len(mark) - len(mark.lstrip("`"))
+            if opened is None:
+                opened = run
+            elif run >= opened and not mark.strip("`"):
+                opened = None
+    return opened
+
+
+class SlideTests(unittest.TestCase):
+    def test_unclosed_fence_in_one_slide_does_not_reach_the_next(self):
+        first = "\n".join(["## 슬라이드 1", "", '### 도형: id="2", name="제목 1"', "문서 예시", "",
+                           '### 도형: id="3", name="Text 1"', "# 규칙", "```java", "class A {", "}"])
+        second = '## 슬라이드 2\n\n### 도형: id="2", name="제목 1"\n다음 장\n'
+        body = pages([first, second])
+        self.assertIsNone(open_fence(body))
+        self.assertIsNone(open_fence(body.split("## 슬라이드 2")[0]))
+        self.assertIn("\n## 슬라이드 2 · 다음 장", body)
+        self.assertNotIn("\n# 규칙", body)  # 코드 안의 줄이 문서 제목이 되지 않는다.
+
+    def test_table_cells_become_one_table_with_merged_rows_repeated(self):
+        text = "\n".join(["## 슬라이드 1", "", '### 도형: id="2", name="제목 1"', "권한", "", "### 표 1",
+                          "행 1 · 열 1", "구분", "행 1 · 열 2", "관리자", "행 2 · 열 1 (rowSpan=2)", "조회",
+                          "행 2 · 열 2", "O|X", "행 3 · 열 1 (vMerge=1)", "", "행 3 · 열 2", "첫 줄", "둘째 줄"])
+        body = pages([text])
+        self.assertIn("| 구분 | 관리자 |\n| --- | --- |\n| 조회 | O\\|X |\n| 조회 | 첫 줄 / 둘째 줄 |", body)
+        self.assertNotIn("행 1 · 열 1", body)
+
+    def test_contents_list_appears_for_long_decks_only(self):
+        slides = [f'## 슬라이드 {at}\n\n### 도형: id="2", name="제목 1"\n주제 {at}\n' for at in range(1, 11)]
+        self.assertTrue(pages(slides).startswith("## 목차\n\n- 슬라이드 1 · 주제 1\n"))
+        self.assertNotIn("## 목차", pages(slides[:9]))
+
+    def test_user_corrected_slide_keeps_its_markdown_and_is_closed(self):
+        text = "## 슬라이드 1\n\n| 가 | 나 |\n| --- | --- |\n| 1 | 2 |\n\n```\ncode"
+        body = pages([text], corrected={"slide-1"})
+        self.assertEqual(body, text + "\n```\n")
+
+    def test_close_fences_keeps_closed_text(self):
+        for text in ("앞\n```\ncode\n```\n뒤", "````\n```\n````"):
+            self.assertEqual(close_fences(text), text)
+        self.assertEqual(close_fences("앞\n~~~\n```"), "앞\n~~~\n```\n~~~")
+
+
+class DocumentTests(unittest.TestCase):
+    def test_word_paragraphs_and_table_cells_stay_in_order(self):
+        rows = [("paragraphs", {"start": 1, "end": 1}, "## 개요"), ("paragraphs", {"start": 2, "end": 2}, "- 첫째"),
+                ("table_cells", {"table": 1, "row": 1, "column": 1}, "항목"),
+                ("table_cells", {"table": 1, "row": 1, "column": 2}, "값"),
+                ("table_cells", {"table": 1, "row": 2, "column": 1}, "포인트"),
+                ("table_cells", {"table": 1, "row": 2, "column": 2}, "10"),
+                ("paragraphs", {"start": 3, "end": 3}, "끝")]
+        units = [{"unit_id": str(at), "location": {"kind": kind, **where}} for at, (kind, where, _) in enumerate(rows)]
+        body = render(units, {str(at): row[2] for at, row in enumerate(rows)}, method="docx_text",
+                      warnings=["docx_heading_and_list_marks_from_paragraph_styles: DOCX"])
+        self.assertEqual(body, "## 개요\n\n- 첫째\n\n| 항목 | 값 |\n| --- | --- |\n| 포인트 | 10 |\n\n끝\n")
+
+
+class PdfTableTests(unittest.TestCase):
+    TABLE = {"grid": [["구분", "값"], ["포인트", "10"]], "texts": ["구분", "값", "포인트", "10"]}
+
+    def test_table_text_is_replaced_in_place(self):
+        text, count = replace_tables("앞 문장\n구분 값\n포인트 10\n뒤 문장", [self.TABLE])
+        self.assertEqual(count, 1)
+        self.assertIn("| 구분 | 값 |\n| --- | --- |\n| 포인트 | 10 |", text)
+        self.assertTrue(text.startswith("앞 문장") and text.endswith("뒤 문장"))
+
+    def test_page_text_is_kept_when_cells_do_not_match(self):
+        original = "앞 문장\n구분 값\n다른 내용\n뒤 문장"
+        self.assertEqual(replace_tables(original, [self.TABLE]), (original, 0))
+
+
+class CleanupVersionTests(unittest.TestCase):
+    def test_accepted_jobs_keep_their_version_and_new_jobs_use_the_current_one(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            job = {"job_id": "a" * 32, "actor": {"user_id": "tester"}}
+            target = root / "job"
+            target.mkdir()
+            jobs = SimpleNamespace(job_root=lambda _: target, store=SimpleNamespace(data_dir=root))
+            self.assertEqual(registration._cleanup_version(jobs, job), 3)
+            for saved, expected in (({}, 2), ({"wiki_cleanup": {"version": 1}}, 2),
+                                    ({"wiki_cleanup": {"version": 2}}, 2), ({"wiki_cleanup": {"version": 3}}, 3)):
+                with unittest.mock.patch("core.modules.analysis_jobs.records.read", return_value=saved):
+                    (target / "conversion.json").write_text(json.dumps(saved), encoding="utf-8")
+                    self.assertEqual(registration._cleanup_version(jobs, job), expected)
+            with unittest.mock.patch("core.modules.analysis_jobs.records.read",
+                                     return_value={"wiki_cleanup": {"version": 9}}):
+                self.assertRaises(JobCorruptError, registration._cleanup_version, jobs, job)
 
 
 if __name__ == "__main__":
