@@ -25,7 +25,7 @@ import type { PersonalRuntime, PrivateExecution } from './personalProcess';
 
 const metadataSchema = z.object({
   pageCount: z.number().int().min(1).max(100000),
-  kind: z.enum(['office', 'image']),
+  kind: z.enum(['office', 'image', 'pdf']),
   limited: z.boolean(),
 });
 const outputSchema = z.discriminatedUnion('ok', [
@@ -42,13 +42,15 @@ type Connection = Pick<
 >;
 type PreviewSession = {
   previewId: string;
-  workflowId: string;
+  owner: string;
   context: AnalysisContext;
   source: SourcePreviewRequest;
-  registrationRevision: string;
+  /** 등록 작업은 현재 판본·등록 기준에 묶이고, 원본 상세의 지난 판본 읽기는 묶이지 않습니다. */
+  registrationRevision: string | null;
   execution: PrivateExecution;
   metadata: z.infer<typeof metadataSchema>;
 };
+type PreviewTarget = Pick<PreviewSession, 'source' | 'registrationRevision'>;
 type Options = { workRoot: string; runtime?: PersonalRuntime };
 const messages: Record<string, string> = {
   office_preview_unavailable:
@@ -57,6 +59,8 @@ const messages: Record<string, string> = {
     '이 PC에서는 구형 PPT 미리보기를 지원하지 않습니다. 원본을 열어 확인하거나 PPTX 파일로 다시 등록해 주세요.',
   office_preview_failed:
     'Office 원본을 표시하지 못했습니다. 원본 파일을 열어 확인해 주세요.',
+  pdf_preview_failed:
+    'PDF를 표시하지 못했습니다. 암호가 걸렸거나 손상된 파일일 수 있습니다. 원본 파일을 열어 확인해 주세요.',
   preview_page_count_mismatch:
     '원본 슬라이드 수와 미리보기 결과가 달라 표시하지 못했습니다.',
   preview_page_not_found: '해당 원본 페이지를 찾을 수 없습니다.',
@@ -66,6 +70,17 @@ const messages: Record<string, string> = {
   scope_changed: '작업 공간이나 연결이 변경되었습니다.',
   preview_cancelled: '원본 미리보기를 닫았습니다.',
 };
+
+/** 같은 화면에서도 대상 원본이 바뀌면 앞선 임시 사본을 다시 쓰지 않습니다. */
+function previewOwner(request: SourceVisualPreviewRequest): string {
+  return 'source' in request
+    ? JSON.stringify([
+        request.source.sourceId,
+        request.source.sourceVersion,
+        request.source.sourceSha256,
+      ])
+    : request.workflowId;
+}
 
 /** 원본 사본과 렌더 파일은 현재 화면의 보호 폴더에만 두고 범위 변경·닫기에 회수합니다. */
 export class SourceVisualPreviewService {
@@ -159,7 +174,9 @@ export class SourceVisualPreviewService {
           await this.#clear();
         return result;
       } catch (error: unknown) {
-        await this.#clear().catch((): void => {});
+        // 쪽을 빨리 넘겨 취소된 때는 변환 사본을 남깁니다. 닫기·범위 변경은 뒤이어 직접 지웁니다.
+        if (!controller.signal.aborted)
+          await this.#clear().catch((): void => {});
         const code = controller.signal.aborted
           ? 'preview_cancelled'
           : error instanceof Error && messages[error.message]
@@ -188,8 +205,9 @@ export class SourceVisualPreviewService {
     if (!this.#connection.isAnalysisCurrent(session.context))
       return apiFailure('scope_changed', messages.scope_changed);
     if (
-      result.data.currentVersion !== session.source.sourceVersion ||
-      result.data.registrationRevision !== session.registrationRevision ||
+      (session.registrationRevision !== null &&
+        (result.data.currentVersion !== session.source.sourceVersion ||
+          result.data.registrationRevision !== session.registrationRevision)) ||
       !result.data.versions.some(
         (version: SourceVersion): boolean =>
           version.sourceVersion === session.source.sourceVersion &&
@@ -233,6 +251,57 @@ export class SourceVisualPreviewService {
     return output.data;
   }
 
+  /** 등록 작업은 서버의 고정 원본을, 원본 상세는 화면에서 고른 판본을 대상으로 삼습니다. */
+  async #target(
+    request: SourceVisualPreviewRequest,
+  ): Promise<PreviewTarget | ApiFailure> {
+    if ('source' in request) {
+      if (request.source.connectionId !== request.connectionId)
+        return apiFailure('scope_changed', messages.scope_changed);
+      if (['md', 'txt'].includes(request.source.format))
+        return apiFailure(
+          'preview_format_unsupported',
+          '이 형식은 본문으로 확인해 주세요.',
+        );
+      return { source: request.source, registrationRevision: null };
+    }
+    const detail = await this.#notifications.read(request);
+    if (!detail.ok) return detail;
+    const ref = detail.data.workflow.source_ref;
+    const catalog = await this.#connection.readSourceVersions({
+      connectionId: request.connectionId,
+      sourceId: ref.source_id,
+    });
+    if (!catalog.ok) return catalog;
+    const version = catalog.data.versions.find(
+      (item: SourceVersion): boolean =>
+        item.sourceVersion === ref.source_version &&
+        item.sourceSha256 === ref.source_sha256,
+    );
+    if (
+      !version ||
+      catalog.data.currentVersion !== ref.source_version ||
+      catalog.data.registrationRevision !== ref.registration_revision
+    )
+      return apiFailure('source_changed', messages.source_changed);
+    if (['pdf', 'md', 'txt'].includes(version.format))
+      return apiFailure(
+        'preview_format_unsupported',
+        '이 형식은 기존 원본 보기에서 확인해 주세요.',
+      );
+    return {
+      source: {
+        connectionId: request.connectionId,
+        sourceId: ref.source_id,
+        sourceVersion: ref.source_version,
+        sourceSha256: ref.source_sha256,
+        sizeBytes: version.sizeBytes,
+        format: version.format,
+      },
+      registrationRevision: ref.registration_revision,
+    };
+  }
+
   async #read(
     request: SourceVisualPreviewRequest,
     controller: AbortController,
@@ -249,45 +318,16 @@ export class SourceVisualPreviewService {
     if (
       session &&
       (session.previewId !== request.previewId ||
-        session.workflowId !== request.workflowId ||
+        session.owner !== previewOwner(request) ||
         !this.#connection.isAnalysisCurrent(session.context))
     ) {
       await this.#clear();
       session = null;
     }
     if (!session) {
-      const detail = await this.#notifications.read(request);
-      if (!detail.ok) return detail;
-      const ref = detail.data.workflow.source_ref;
-      const catalog = await this.#connection.readSourceVersions({
-        connectionId: request.connectionId,
-        sourceId: ref.source_id,
-      });
-      if (!catalog.ok) return catalog;
-      const version = catalog.data.versions.find(
-        (item: SourceVersion): boolean =>
-          item.sourceVersion === ref.source_version &&
-          item.sourceSha256 === ref.source_sha256,
-      );
-      if (
-        !version ||
-        catalog.data.currentVersion !== ref.source_version ||
-        catalog.data.registrationRevision !== ref.registration_revision
-      )
-        return apiFailure('source_changed', messages.source_changed);
-      if (['pdf', 'md', 'txt'].includes(version.format))
-        return apiFailure(
-          'preview_format_unsupported',
-          '이 형식은 기존 원본 보기에서 확인해 주세요.',
-        );
-      const source: SourcePreviewRequest = {
-        connectionId: request.connectionId,
-        sourceId: ref.source_id,
-        sourceVersion: ref.source_version,
-        sourceSha256: ref.source_sha256,
-        sizeBytes: version.sizeBytes,
-        format: version.format,
-      };
+      const target = await this.#target(request);
+      if ('ok' in target) return target;
+      const { source, registrationRevision } = target;
       const original = await this.#connection.readSourceDownload(source);
       if (!original.ok) return original;
       if (
@@ -331,10 +371,10 @@ export class SourceVisualPreviewService {
         );
         session = {
           previewId: request.previewId,
-          workflowId: request.workflowId,
+          owner: previewOwner(request),
           context,
           source,
-          registrationRevision: ref.registration_revision,
+          registrationRevision,
           execution,
           metadata,
         };

@@ -25,6 +25,7 @@ import type {
   SourceDetail as SourceDetailValue,
   LinkedSourceDocuments,
 } from '../api/sourceDetail.api';
+import { SourceVisualPreview } from './SourceVisualPreview';
 import { useLibrarySourcePreview } from '../model/useLibrarySourcePreview';
 import { useSourceAnalysis } from '../model/useSourceAnalysis';
 import type { SourceAnalysisStarter } from '../model/documentLibrary.types';
@@ -497,21 +498,15 @@ export function SourceDetail({
                   {state.result.data.content || '본문이 비어 있습니다.'}
                 </pre>
               ) : (
-                <div className={styles.previewUnavailable}>
-                  <Icon name="file-text" size={24} />
-                  <h2>{selected?.filename ?? detail.item.title}</h2>
-                  <p>원본을 내려받아 확인할 수 있습니다.</p>
-                  <Button
-                    variant="surface"
-                    disabled={state.downloading}
-                    onClick={(): void => {
-                      void preview.download();
-                    }}
-                  >
-                    <Icon name="download" />
-                    원본 내려받기
-                  </Button>
-                </div>
+                <SourceVisualPreview
+                  key={`${detail.item.sourceId}:${detail.item.sourceVersion}`}
+                  item={detail.item}
+                  scope={detail.scope}
+                  downloading={state.downloading}
+                  onDownload={(): void => {
+                    void preview.download();
+                  }}
+                />
               )}
             </section>
           </div>
