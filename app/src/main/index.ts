@@ -9,6 +9,7 @@ import { registerRuntimeHandlers } from './ipc/registerRuntimeHandlers';
 import { registerAppHandlers } from './ipc/registerAppHandlers';
 import { registerConnectionHandlers } from './ipc/registerConnectionHandlers';
 import { createAppWindow } from './windows/createAppWindow';
+import { ensureInstallFolderAccess } from './windows/installFolderAccess';
 import { createAppTray } from './windows/createAppTray';
 import { watchSystemIconTheme } from './windows/watchSystemIconTheme';
 import { getRendererLocation } from './windows/rendererLocation';
@@ -170,8 +171,10 @@ async function explainRunningInstance(): Promise<void> {
   app.quit();
 }
 
-// 같은 사용자 설정 경로를 두 프로세스가 동시에 갱신하지 않습니다.
-if (app.requestSingleInstanceLock()) {
+if (!ensureInstallFolderAccess()) {
+  app.exit(1);
+  // 같은 사용자 설정 경로를 두 프로세스가 동시에 갱신하지 않습니다.
+} else if (app.requestSingleInstanceLock()) {
   app.on('second-instance', (): void => {
     const existing = BrowserWindow.getAllWindows()[0];
     if (existing) showAppWindow(existing);

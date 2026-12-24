@@ -22,6 +22,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 APP = Path(__file__).resolve().parents[1]
 MARKERS = ("VISIBLE FIRST", "HIDDEN SECOND", "VISIBLE THIRD")
+EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 COLORS = ("F3B1AB", "A8D8B9", "A9C9F0")
 
 
@@ -391,6 +392,10 @@ def main():
             relative = Path(name)
             if relative.is_absolute() or ".." in relative.parts or ":" in name or "\\" in name:
                 raise ValueError("unsafe_runtime_manifest")
+            if relative.name == ".gitkeep" and expected_hash == EMPTY_SHA256 and not (runtime / relative).exists():
+                # 앱 포장 도구가 항상 빼는 내용 없는 자리 표시 파일이다.
+                report.setdefault("omitted_placeholders", []).append(name)
+                continue
             if digest(runtime / relative) != expected_hash:
                 raise ValueError("runtime_manifest_hash_mismatch")
         report.update(runtime_files_verified=len(manifest["files"]), python_version=manifest["python_version"],
