@@ -66,6 +66,15 @@ export const reviewFormSchema = z.object({
 });
 export type ReviewFormValues = z.infer<typeof reviewFormSchema>;
 
+/** 할 일에서는 보류·반려만 이유를 받습니다. 승인·수정의 이유는 비워 둘 수 있습니다. */
+export const claimJudgmentSchema = z.discriminatedUnion('action', [
+  reviewFormSchema.extend({ action: z.enum(['reject', 'defer']) }),
+  reviewFormSchema.extend({
+    action: z.enum(['accept', 'edit']),
+    reason: z.string(),
+  }),
+]);
+
 /** 저장 형식의 인용 위치/status만 입력 형식으로 되돌리고 다른 의미 필드는 보존합니다. */
 export function sourceInput(value: KnowledgeJson): KnowledgeJson {
   if (value === null || typeof value !== 'object') return value;

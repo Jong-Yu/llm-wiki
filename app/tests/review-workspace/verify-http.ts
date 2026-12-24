@@ -34,7 +34,7 @@ globalThis.fetch = async (
   const method =
     init?.method ?? (input instanceof Request ? input.method : 'GET');
   const path = new URL(url).pathname;
-  requests.push(`${method} ${path}`);
+  requests.push(`${method} ${path}${new URL(url).searchParams.has('claim_id') ? '?claim_id' : ''}`);
   if (
     !['GET', 'HEAD'].includes(method) &&
     !path.endsWith('/auth/login') &&
@@ -121,7 +121,7 @@ async function run(): Promise<void> {
     await until('!!document.querySelector(\'a[href="#/review"]\')');
     await js('document.querySelector(\'a[href="#/review"]\').click()');
     await until(
-      "[...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='review') && [...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='past')",
+      "[...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='candidate') && [...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='past')",
     );
     assert.equal(
       await js(
@@ -135,14 +135,14 @@ async function run(): Promise<void> {
       ),
       false,
     );
-    await selectDocument('document_claim', 'review');
+    await selectDocument('document_claim', 'candidate');
     // 원문 주장은 근거 줄(앞뒤 한 줄)과 판단 위젯이 상세를 대신합니다(시안 TD-01).
     await until(
       '!!document.querySelector(\'[data-workspace-route][data-active=true] [data-review-detail] [aria-label="원문"]\') && !!document.querySelector(\'[data-workspace-route][data-active=true] [data-review-detail] [aria-label="판단 선택"]\')',
     );
     assert.equal(
       await js(
-        'document.querySelector(\'[data-workspace-route][data-active=true] [data-review-detail] a[href="#/document?path=review.md"]\')?.textContent.trim()',
+        'document.querySelector(\'[data-workspace-route][data-active=true] [data-review-detail] a[href="#/document?path=candidate.md"]\')?.textContent.trim()',
       ),
       '문서 열기',
     );
@@ -152,6 +152,30 @@ async function run(): Promise<void> {
       ),
       4,
     );
+    // 주장 하나를 고르면 그 주장만 한 번 읽습니다.
+    assert.deepEqual(
+      requests.filter((request: string): boolean =>
+        request.includes('/documents/knowledge'),
+      ),
+      ['GET /api/v1/tenants/sdv-platform/documents/knowledge?claim_id'],
+    );
+    // 이유는 보류·반려에서만 받고, 인용이 없는 후보는 승인할 수 없습니다.
+    const detail =
+      "document.querySelector('[data-workspace-route][data-active=true] [data-review-detail]')";
+    const reason = `!!${detail}.querySelector('textarea[aria-label="이유"]')`;
+    assert.equal(await js(reason), false);
+    assert.equal(
+      await js(`${detail}.querySelector('[data-action=accept]').disabled`),
+      true,
+    );
+    for (const [action, shown] of [
+      ['defer', true],
+      ['edit', false],
+      ['reject', true],
+    ] as const) {
+      await js(`${detail}.querySelector('[data-action=${action}]').click()`);
+      await until(`${reason} === ${shown}`);
+    }
     await selectDocument('pending_document_event', 'past');
     assert.equal(
       await js(
@@ -180,11 +204,11 @@ async function run(): Promise<void> {
       'document.querySelector(\'nav[aria-label="기본 메뉴"] a[href="#/review"]\').click()',
     );
     await until(
-      "[...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='review')",
+      "[...document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-document]')].some(e=>e.textContent.trim()==='candidate')",
     );
-    // 다시 열면 목록을 새로 읽으므로 이전 선택 상세는 갱신이 끝나기 전 잠시 남을 수 있고 끝나면 사라져야 합니다.
+    // 다시 열었을 때 목록이 그대로면 선택을 유지하고, 다시 그려지면 첫 관계 판단을 고릅니다. 어느 쪽이든 선택과 상세는 하나입니다.
     await until(
-      "!document.querySelector('[data-workspace-route][data-active=true] [data-review-detail]')",
+      "document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-select][aria-pressed=true]').length===1 && document.querySelectorAll('[data-workspace-route][data-active=true] [data-review-detail]').length===1",
     );
     assert.equal(
       await js(

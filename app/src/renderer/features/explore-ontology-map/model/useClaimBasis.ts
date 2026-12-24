@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
-import { loadCorrectionBasis, loadOntologyPage } from '../api/ontologyMap.api';
+import { loadClaimBasis } from '../api/ontologyMap.api';
 import type { CorrectionBasis } from './ontologyMap.types';
-import { reviewAssertion } from './reviewTargets';
 
 export type ClaimBasisState =
   | { phase: 'loading' }
@@ -23,39 +22,15 @@ export function useClaimBasis(
   useEffect((): (() => void) => {
     let current = true;
     void (async (): Promise<void> => {
-      const page = await loadOntologyPage(null, undefined, document);
-      if (!current) return;
-      if (!page.ok) {
-        setLoaded({
-          key,
-          state: { phase: 'error', message: page.error.message },
-        });
-        return;
-      }
-      const knowledge = page.data.documents.find(
-        (item: (typeof page.data.documents)[number]): boolean =>
-          item.document === document,
-      );
-      const claim = [
-        ...(knowledge?.currentClaims ?? knowledge?.claims ?? []),
-      ].find(
-        (item: { claim_id: string }): boolean => item.claim_id === claimId,
-      );
-      if (!knowledge || !claim) {
-        setLoaded({ key, state: { phase: 'missing' } });
-        return;
-      }
-      const basis = await loadCorrectionBasis(
-        reviewAssertion(knowledge, claim),
-        page.data.scope,
-        'review',
-      );
+      const result = await loadClaimBasis(document, claimId);
       if (!current) return;
       setLoaded({
         key,
-        state: basis.ok
-          ? { phase: 'ready', basis: basis.data }
-          : { phase: 'error', message: basis.error.message },
+        state: !result.ok
+          ? { phase: 'error', message: result.error.message }
+          : result.data
+            ? { phase: 'ready', basis: result.data }
+            : { phase: 'missing' },
       });
     })();
     return (): void => {

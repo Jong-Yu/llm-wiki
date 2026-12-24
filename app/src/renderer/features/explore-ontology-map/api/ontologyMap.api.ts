@@ -20,6 +20,7 @@ import type {
   OntologyScope,
   OntologySnapshot,
 } from '../model/ontologyMap.types';
+import { reviewAssertion } from '../model/reviewTargets';
 
 /** 사용자·공간·관점 기준만 보내며 연결 ID와 UI 권한 목록은 보내지 않습니다. */
 export function workspaceScopeForOntology(
@@ -381,6 +382,70 @@ export async function loadCorrectionBasis(
     return failure(
       'bridge_unavailable',
       '수정 기준과 원문을 읽지 못했습니다. 기존 그래프를 유지합니다.',
+    );
+  }
+}
+
+/** 할 일에서 고른 주장 하나의 판단 기준과 원문을 한 번에 읽습니다. 현재 목록에 없으면 null입니다. */
+export async function loadClaimBasis(
+  document: string,
+  claimId: string,
+): Promise<OntologyOutcome<CorrectionBasis | null>> {
+  try {
+    const scope = readScope(await connectionGateway.getState());
+    if (!scope)
+      return failure(
+        'selection_required',
+        '연결 화면에서 작업 공간을 선택해 주세요.',
+      );
+    const { connectionId } = scope;
+    const [knowledge, body] = await Promise.all([
+      knowledgeGateway.read({ connectionId, document, claimId }),
+      documentsGateway.content({ connectionId, document }),
+    ]);
+    if (!sameScope(scope, readScope(await connectionGateway.getState())))
+      return failure(
+        'scope_changed',
+        '판단할 내용을 읽는 동안 연결 또는 작업 공간이 변경되었습니다.',
+      );
+    if (!knowledge.ok) return knowledge;
+    if (!body.ok) return body;
+    if (
+      !sameAccess(scope, knowledge.data.access) ||
+      !sameAccess(scope, body.data.access)
+    )
+      return failure(
+        'scope_changed',
+        '판단할 내용의 권한 범위를 확인할 수 없습니다.',
+      );
+    const data = knowledge.data;
+    if (
+      data.document !== document ||
+      body.data.document !== document ||
+      data.sourceRevision !== body.data.revision
+    )
+      return failure(
+        'conflict',
+        '읽는 동안 원문이 변경되었습니다. 목록을 새로고침한 뒤 다시 골라 주세요.',
+      );
+    const claim = (data.currentClaims ?? data.claims).find(
+      (item: (typeof data.claims)[number]): boolean =>
+        item.claim_id === claimId,
+    );
+    return {
+      ok: true,
+      data: claim
+        ? {
+            scope,
+            assertion: reviewAssertion(data, claim),
+            body: body.data.content,
+          }
+        : null,
+    };
+  } catch {
+    return failure(
+      'bridge_unavailable',
+      '판단할 관계와 원문을 읽지 못했습니다. 연결을 확인하고 다시 시도해 주세요.',
     );
   }
 }

@@ -578,7 +578,7 @@ export const scenarios = [
     act: async (page) => { await page.getByRole('radio', { name: /^내용 확인/ }).click(); await page.locator('[data-review-kind="content_check"] button').first().click(); await page.getByRole('link', {name:'내용 확인 열기'}).waitFor(); } },
   { id: 'R-0C', group: '검토함', screen: '검토함', state: '판단 저장 결과 확인 중', data:'altered', route:'/review', settle: 900,
     rules: { 'workspace:execute': opHang('review') },
-    act: async (page) => { await page.locator('[data-review-title]').filter({hasText:'→ 사용 →'}).first().click(); await page.getByRole('radio',{name:'승인',exact:true}).click(); await page.getByLabel('이유',{exact:true}).fill('원문 근거와 일치'); await page.getByRole('button',{name:'판단 저장 · 다음'}).click(); await page.getByText('판단 저장 결과를 서버에서 확인하고 있습니다').waitFor({timeout:6000}); } },
+    act: async (page) => { await page.locator('[data-review-title]').filter({hasText:'→ 사용 →'}).first().click(); await page.getByRole('radio',{name:'승인',exact:true}).click(); await page.getByRole('button',{name:'판단 저장 · 다음'}).click(); await page.getByText('판단 저장 결과를 서버에서 확인하고 있습니다').waitFor({timeout:6000}); } },
   { id: 'R-07', group: '검토함', screen: '검토함', state: '관계 추출 상태 확인 항목 선택', route: '/review', settle: 1500,
     act: async (page) => { await page.getByRole('radio', { name: /^추출 상태/ }).click(); await page.getByText(/^(관계 추출 전|원문이 바뀌어 관계를 다시 추출해야 함|추출 결과 확인 (가능|필요))$/).first().click(); } },
   { id: 'R-03', group: '검토함', screen: '검토함', state: '판단 · 수정 선택', route: '/review', settle: 1500,

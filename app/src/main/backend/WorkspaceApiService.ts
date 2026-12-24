@@ -19,6 +19,13 @@ import { apiFailure, readApiJsonBody, matchesExpectedScope } from './readApi';
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+/** 저장 영수증만 확인하는 판단 저장입니다. 서버가 전체 지식 응답을 뺄 수 있습니다. */
+const receiptOnly: ReadonlySet<string> = new Set([
+  'review',
+  'reviewUndo',
+  'policy',
+  'policyUndo',
+]);
 const accessSchema = z.object({
   user_id: z.string(),
   tenant: z.string(),
@@ -557,6 +564,10 @@ export class WorkspaceApiService {
         headers: {
           Authorization: `Bearer ${context.token}`,
           Accept: 'application/json',
+          // 저장 확인에는 영수증만 쓰므로 문서 전체 지식을 다시 받지 않습니다.
+          ...(receiptOnly.has(request.operation)
+            ? { Prefer: 'return=minimal' }
+            : {}),
           ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
         ...(body === undefined ? {} : { body }),

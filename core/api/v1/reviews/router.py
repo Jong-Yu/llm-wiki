@@ -14,12 +14,25 @@ from .schemas import DocumentReview, DocumentReviewUndo, DocumentPolicy, EventLi
 router = APIRouter(tags=["reviews"])
 
 
-def _mutation(scope, body, check_access, method):
+# 저장 확인에 필요한 값이다. 전체 지식은 큰 문서에서 수 MB라 요청할 때만 뺀다.
+RECEIPT_FIELDS = ("document", "event_id", "changed", "state_revision", "source_revision", "graph_revision",
+                  "review_revision", "history_revision", "status", "cleanup_failures")
+
+
+def _minimal(request):
+    """`Prefer: return=minimal`을 모르는 이전 앱은 지금처럼 전체 응답을 받는다."""
+    return any(token.strip().lower() == "return=minimal"
+               for token in request.headers.get("prefer", "").split(","))
+
+
+def _mutation(scope, body, check_access, method, minimal=False):
     """인증 주체는 입력 JSON 대신 현재 권한에서 만들고 업무 저장은 기존 메서드에 위임한다."""
     check_access()
     fields = body.model_dump(exclude={"document", "profile"})
     value = getattr(ReviewStore(scope.store), method)(body.document, **fields, actor=access_value(scope),
                                                    before_commit=check_access)
+    if minimal:
+        value = {**{key: value[key] for key in RECEIPT_FIELDS}, "access": access_value(scope)}
     return {**value, "mutation_receipt": None, "retry_policy": "read_and_reconcile"}
 
 
@@ -27,7 +40,7 @@ async def _mutate_request(request, tenant, token, model, permission, method):
     """네 검토 쓰기의 본문·선택 관점·저장 직전 권한 연결을 같은 순서로 조립한다."""
     return await json_operation(request, tenant, token, model, permission,
         lambda scope, body: _mutation(scope, body,
-            lambda: reauthorize(request, tenant, token, permission, body.profile, expected=scope), method))
+            lambda: reauthorize(request, tenant, token, permission, body.profile, expected=scope), method, _minimal(request)))
 
 
 @router.post("/documents/reviews", response_model=Envelope[dict[str, JsonValue]],
