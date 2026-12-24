@@ -174,7 +174,7 @@ const sourceReferenceSchema = z.object({
   sizeBytes: countSchema.max(MAX_SOURCE_BYTES),
   format: sourceFormatSchema,
 });
-const sourcePreviewRequestSchema = sourceReferenceSchema
+export const sourcePreviewRequestSchema = sourceReferenceSchema
   .safeExtend({
     connectionId: textSchema,
   })

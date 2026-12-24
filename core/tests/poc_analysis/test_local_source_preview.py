@@ -51,6 +51,26 @@ class LocalSourcePreviewTest(unittest.TestCase):
         with Image.open(self.root / "page.png") as result:
             self.assertEqual(result.size, (20, 30))
 
+    def test_pdf_pages_bounds_and_broken_file(self):
+        from pypdf import PdfWriter
+        source = self.root / "source.pdf"
+        writer = PdfWriter()
+        for width in (100, 200):
+            writer.add_blank_page(width=width, height=100)
+        with source.open("wb") as output:
+            writer.write(output)
+        original = source.read_bytes()
+        self.assertEqual(prepare(self.root, "pdf"), {"pageCount": 2, "kind": "pdf", "limited": False})
+        render(self.root, "pdf", 2)
+        with Image.open(self.root / "page.png") as result:
+            self.assertEqual(result.size, (400, 200))
+        with self.assertRaisesRegex(PreviewError, "preview_page_not_found"):
+            render(self.root, "pdf", 3)
+        self.assertEqual(source.read_bytes(), original)
+        source.write_bytes(b"%PDF-1.7 broken")
+        with self.assertRaisesRegex(PreviewError, "pdf_preview_failed"):
+            prepare(self.root, "pdf")
+
     def test_static_copy_removes_active_and_external_parts_without_original_mutation(self):
         source = self.root / "source.docx"
         entries = {
