@@ -80,6 +80,7 @@ const access = {
 };
 let allowed = true;
 let registrationRevision = revision;
+let currentVersion = version;
 let scopeChanged: () => void = (): void => {};
 let downloads = 0;
 let catalogReads = 0;
@@ -116,7 +117,7 @@ const connection: Pick<
         connectionId: 'fixture',
         sourceId,
         title: '격리 이미지',
-        currentVersion: version,
+        currentVersion,
         registrationRevision,
         versions: [
           {
@@ -279,6 +280,60 @@ try {
   const cancelled = service.read(request);
   await service.release(request.previewId);
   assert.equal((await cancelled).ok, false);
+  assert.deepEqual(await readdir(root), []);
+  checks += 1;
+  // 원본 상세는 등록 기준이 바뀌거나 지난 판본이어도 고른 판본을 그대로 보여 줍니다.
+  const direct = sourceVisualPreviewRequestSchema.parse({
+    connectionId: 'fixture',
+    expectedScope: request.expectedScope,
+    source: {
+      connectionId: 'fixture',
+      sourceId,
+      sourceVersion: version,
+      sourceSha256: sha256,
+      sizeBytes: bytes.length,
+      format: 'png',
+    },
+    previewId: '1'.repeat(32),
+    page: 1,
+  });
+  assert.ok('source' in direct);
+  registrationRevision = '0'.repeat(64);
+  currentVersion = '9'.repeat(32);
+  assert.equal((await service.read(direct)).ok, true);
+  // 목록에 없는 내용의 판본은 거부하고 사본도 남기지 않습니다.
+  const missing = await service.read({
+    ...direct,
+    source: { ...direct.source, sourceSha256: '0'.repeat(64) },
+  });
+  assert.equal(missing.ok, false);
+  if (!missing.ok) assert.equal(missing.error.code, 'source_changed');
+  assert.deepEqual(await readdir(root), []);
+  const otherConnection = await service.read({
+    ...direct,
+    source: { ...direct.source, connectionId: 'other' },
+  });
+  assert.equal(otherConnection.ok, false);
+  const text = await service.read({
+    ...direct,
+    source: { ...direct.source, format: 'md' },
+  });
+  assert.equal(text.ok, false);
+  allowed = false;
+  assert.equal((await service.read(direct)).ok, false);
+  allowed = true;
+  assert.equal((await service.read(direct)).ok, true);
+  // 쪽을 빨리 넘겨 앞 요청이 취소돼도 받은 원본과 변환 사본을 다시 씁니다.
+  const beforeFlip = downloads;
+  const skipped = service.read(direct);
+  await new Promise<void>((done: () => void): void => {
+    setTimeout(done, 20);
+  });
+  const latest = service.read(direct);
+  assert.equal((await skipped).ok, false);
+  assert.equal((await latest).ok, true);
+  assert.equal(downloads, beforeFlip);
+  await service.release(direct.previewId);
   assert.deepEqual(await readdir(root), []);
   checks += 1;
   console.log(

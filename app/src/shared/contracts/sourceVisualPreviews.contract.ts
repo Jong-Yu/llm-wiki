@@ -1,14 +1,26 @@
 import { z } from 'zod';
-import { notificationReadSchema } from './notifications.contract';
+import {
+  notificationReadSchema,
+  notificationSessionSchema,
+} from './notifications.contract';
+import { sourcePreviewRequestSchema } from './documents.contract';
 
 export const SOURCE_VISUAL_PREVIEW_CHANNELS = {
   read: 'source-visual-previews:read',
   release: 'source-visual-previews:release',
 } as const;
-export const sourceVisualPreviewRequestSchema = notificationReadSchema.extend({
+const previewPosition = {
   previewId: z.string().regex(/^[a-f0-9]{32}$/),
   page: z.number().int().min(1).max(100000),
-});
+};
+/** 등록 작업의 고정 원본 또는 원본 상세에서 고른 판본 하나를 요청합니다. */
+export const sourceVisualPreviewRequestSchema = z.union([
+  notificationReadSchema.extend(previewPosition),
+  notificationSessionSchema.extend({
+    ...previewPosition,
+    source: sourcePreviewRequestSchema,
+  }),
+]);
 export const sourceVisualPreviewReleaseSchema = z.strictObject({
   previewId: z.string().regex(/^[a-f0-9]{32}$/),
 });
@@ -27,7 +39,7 @@ export const sourceVisualPreviewResultSchema = z.discriminatedUnion('ok', [
       previewId: z.string().regex(/^[a-f0-9]{32}$/),
       page: z.number().int().min(1).max(100000),
       pageCount: z.number().int().min(1).max(100000),
-      kind: z.enum(['office', 'image']),
+      kind: z.enum(['office', 'image', 'pdf']),
       limited: z.boolean(),
       dataUrl: z
         .string()

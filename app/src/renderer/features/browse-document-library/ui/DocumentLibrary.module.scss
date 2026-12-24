@@ -379,8 +379,7 @@
   min-height: min(52vh, 520px);
   padding: var(--wiki-space-24);
   background: color-mix(in srgb, var(--wiki-color-ui-muted) 55%, transparent);
-  > pre,
-  .previewUnavailable {
+  > pre {
     padding: var(--wiki-space-24);
     background: var(--wiki-color-ui-background);
     border: 1px solid var(--wiki-color-ui-border);
@@ -403,24 +402,6 @@
     > [data-shape] {
       width: 100%;
     }
-  }
-}
-.previewUnavailable {
-  display: grid;
-  justify-items: center;
-  gap: var(--wiki-space-12);
-  padding: 40px 16px;
-  text-align: center;
-  h2 {
-    margin: 0;
-    font-size: var(--wiki-font-size-14);
-    line-height: 20px;
-  }
-  p {
-    margin: 0;
-    font-size: var(--wiki-font-size-13);
-    line-height: 20px;
-    color: var(--wiki-color-text-secondary);
   }
 }
 .sourceFacts {
