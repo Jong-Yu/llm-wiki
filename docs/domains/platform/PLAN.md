@@ -1,8 +1,8 @@
 # API·MCP·실행 환경 계획
 
-## 현재 배포 — Windows 포터블 0.8.1과 Mac 서버 (2026-12-23)
+## 현재 배포 — Windows 포터블 0.8.2와 Mac 서버 (2026-12-24)
 
-Windows 포터블 0.8.1은 0.8.0의 새 화면과 큰 문서 추출에 시작 오류 안내와 검색 범위 안내 수정을 더했습니다. Mac API·MCP 서버는 2026-12-23에 0.8.0의 서버 코드로 재시작했으며 D-196·D-197은 다음 재시작 때 반영됩니다. 새 글꼴 패키지 전체가 들어가 0.7.1보다 약 74MB 큽니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.1-portable) · [공개 기록과 검증](HISTORY.md#2026-12-23--windows-포터블-081-공개)
+Windows 포터블 0.8.2는 0.8.1에 앱 폴더 접근 권한의 자동 수정과 PaddleOCR·AI 그림 읽기를 더했습니다. Mac API·MCP 서버는 2026-12-23에 0.8.0의 서버 코드로 재시작했으며 D-196·D-197은 다음 재시작 때 반영됩니다. ZIP은 약 642MB로, 그림 읽기 교체 때문에 0.8.1보다 약 36MB 큽니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.2-portable) · [공개 기록과 검증](HISTORY.md#2026-12-24--windows-포터블-082-공개)
 
 ## 현재 상태
 
@@ -48,7 +48,7 @@ Windows 포터블 0.8.1은 0.8.0의 새 화면과 큰 문서 추출에 시작 �
 
 ## 남은 작업과 검증
 
-- 다음 Windows 배포에 PaddleOCR 실행기를 포함합니다. 묶음의 글자 읽기는 Windows Server 2022에서 확인했고 사용자 PC와 실제 AI 호출은 남았습니다. [검증](../sources/HISTORY.md#2026-12-23--그림-읽기를-paddleocr과-ai로-교체)
+- 0.8.2에 PaddleOCR 실행기를 포함했습니다. 묶음의 글자 읽기는 Windows Server 2022에서 확인했고 사용자 PC와 실제 AI 호출은 남았습니다. [검증](../sources/HISTORY.md#2026-12-23--그림-읽기를-paddleocr과-ai로-교체)
 - 실제 Windows의 문서 전체 처리·OCR·LibreOffice·AI 호출·보호 기능·설치/업데이트 확인.
 - 0.5.0의 Windows OS 알림 허용/거부/클릭과 앱 숨김/종료, 실제 두 PC의 읽음·판단·승인·실행 인계. 격리 부하·회귀 검증을 실기기 성공으로 확대하지 않습니다.
 - Claude의 **추출 후 같은 세션 대조** 전체 성공은 미확인입니다. 이후 질문/추가 질문 실제 호출 성공과 구분합니다. [기존 제한 기록](../analysis/HISTORY.md#2026-10-2930--실제-codex-추출과-동일-세션-대조).
