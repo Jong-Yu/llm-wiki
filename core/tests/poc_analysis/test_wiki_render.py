@@ -63,6 +63,13 @@ class SlideTests(unittest.TestCase):
         self.assertIn("Space / spaceId / name",
                       pages(['## 슬라이드 1\n\n### 도형: id="9", name="제목 1"\n모델\n' + "\n".join(pair)]))
 
+    def test_section_slide_drops_the_bar_beside_its_title(self):
+        text = '## 슬라이드 1\n\n### 도형: id="2", name="Text 1"\nI\n\n### 도형: id="3", name="제목 1"\n테스트\n'
+        self.assertEqual(pages([text]), "## 슬라이드 1 · 테스트\n")
+        units = [{"unit_id": "s", "location": {"kind": "slides", "start": 1, "end": 1}}]
+        self.assertEqual(render(units, {"s": text}, method="pptx_text", version=3), "## 슬라이드 1 · 테스트\n\nI\n")
+        self.assertIn("\n1\n", pages([text.replace("\nI\n", "\n1\n")]))
+
     def test_contents_list_appears_for_long_decks_only(self):
         slides = [f'## 슬라이드 {at}\n\n### 도형: id="2", name="제목 1"\n주제 {at}\n' for at in range(1, 11)]
         self.assertTrue(pages(slides).startswith("## 목차\n\n- 슬라이드 1 · 주제 1\n"))
@@ -115,9 +122,9 @@ class CleanupVersionTests(unittest.TestCase):
             target = root / "job"
             target.mkdir()
             jobs = SimpleNamespace(job_root=lambda _: target, store=SimpleNamespace(data_dir=root))
-            self.assertEqual(registration._cleanup_version(jobs, job), 3)
+            self.assertEqual(registration._cleanup_version(jobs, job), 4)
             for saved, expected in (({}, 2), ({"wiki_cleanup": {"version": 1}}, 2),
-                                    ({"wiki_cleanup": {"version": 2}}, 2), ({"wiki_cleanup": {"version": 3}}, 3)):
+                                    ({"wiki_cleanup": {"version": 2}}, 2), ({"wiki_cleanup": {"version": 3}}, 3), ({"wiki_cleanup": {"version": 4}}, 4)):
                 with unittest.mock.patch("core.modules.analysis_jobs.records.read", return_value=saved):
                     (target / "conversion.json").write_text(json.dumps(saved), encoding="utf-8")
                     self.assertEqual(registration._cleanup_version(jobs, job), expected)

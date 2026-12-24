@@ -324,7 +324,7 @@ def _title(value):
     return value if len(value) <= _TITLE_LIMIT else value[:_TITLE_LIMIT - 1].rstrip() + "…"
 
 
-def _slide(number, text):
+def _slide(number, text, version):
     parts, notes = _slide_parts(text)
     texts = []
     for part in parts:
@@ -343,6 +343,9 @@ def _slide(number, text):
             heading = texts[min(placed)[2]]
         elif texts and "\n" not in texts[0][1] and len(texts[0][1]) <= _TITLE_LIMIT:
             heading = texts[0]
+    if version >= 4 and heading and len(texts) > 1 and all(
+            item is heading or re.fullmatch(r"\s*[Il|│ㅣ]\s*", item[1]) for item in texts):
+        texts = [heading]  # 장 구분 슬라이드에서 제목 옆 세로 막대를 글자로 그린 것이다.
     name = _title(heading[1]) if heading else ""
     output = [f"## 슬라이드 {number}" + (f" · {name}" if name else "")]
     body, small = [], []
@@ -684,8 +687,11 @@ def _workbook(units, parts):
 
 # ---- 조립 --------------------------------------------------------------------
 
-def render(units, parts, *, method, warnings=(), corrected=()):
-    """단위를 순서대로 조립한 본문. corrected는 사용자가 고친 단위 ID이며 그 글의 Markdown은 그대로 둔다."""
+def render(units, parts, *, method, warnings=(), corrected=(), version=4):
+    """단위를 순서대로 조립한 본문. corrected는 사용자가 고친 단위 ID이며 그 글의 Markdown은 그대로 둔다.
+
+    version은 위키 정리 판본이다. 이미 접수한 3판 작업은 같은 본문으로 복원해야 하므로 결과가 달라지는 변경은 판본으로 나눈다.
+    """
     kinds = Counter(unit["location"]["kind"] for unit in units)
     if kinds["cells"] and set(kinds) <= {"cells", "whole"}:
         sections = _workbook(units, parts)
@@ -697,7 +703,7 @@ def render(units, parts, *, method, warnings=(), corrected=()):
         for unit in units:
             where, text = unit["location"], parts[unit["unit_id"]]
             if where["kind"] == "slides" and (unit["unit_id"] not in corrected or re.search(r"^### 도형: ", text, re.M)):
-                sections.append(_slide(where["start"], text))
+                sections.append(_slide(where["start"], text, version))
             elif where["kind"] == "pages" and unit["unit_id"] not in corrected and len(units) > 1:
                 sections.append(_page("쪽" if method == "pdf_text" or unit["unit_id"].startswith("page-") else "이미지",
                                       where["start"], text))
