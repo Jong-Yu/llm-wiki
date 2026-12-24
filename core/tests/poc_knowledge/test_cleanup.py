@@ -108,7 +108,8 @@ class CleanupTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(current["current_pending_history"], [])
         self.assertEqual(current["claims"][0]["decision"], "unreviewed")
         queue = review_queue(self.wiki, ACTOR, documents=["a.md"], correspondence_ids=[], states=["pending", "unreviewed"])
-        self.assertEqual([item["status"] for item in queue["items"]], ["unreviewed"])
+        # 원문 근거가 있는 관계는 정리한 뒤 다시 할 일에 올리지 않는다(D-199).
+        self.assertEqual(queue["items"], [])
         self.assertEqual(current["machine_graph"], raw["machine_graph"])
         self.generate(expected_state_revision=current["state_revision"], force_generation=True)
         current = self.reviews.query("a.md")

@@ -183,6 +183,10 @@ export function OntologyClaimJudgment({
     });
   }
 
+  const candidate =
+    claim?.collection === 'relation_candidates' ? claim.value : null;
+  // 원문 인용이 없는 후보는 서버가 그대로 승인하지 않으므로(D-028) 저장 전에 막고 방법을 알립니다.
+  const needsQuote = candidate !== null && !valueObject(candidate.evidence);
   const reasonError = form.formState.errors.reason;
   return (
     <div className="grid gap-4" aria-label="판단">
@@ -210,6 +214,22 @@ export function OntologyClaimJudgment({
           </span>
         )}
       </h2>
+      {candidate &&
+        (typeof candidate.question === 'string' ||
+          typeof candidate.reason === 'string') && (
+          <div
+            role="note"
+            aria-label="확인이 필요한 이유"
+            className="grid gap-1 text-sm leading-6"
+          >
+            {typeof candidate.question === 'string' && (
+              <p className="font-medium">{candidate.question}</p>
+            )}
+            {typeof candidate.reason === 'string' && (
+              <p className="text-muted-foreground">{candidate.reason}</p>
+            )}
+          </div>
+        )}
       {source}
       <form
         className="grid gap-3"
@@ -238,7 +258,9 @@ export function OntologyClaimJudgment({
             return (
               <ToggleGroupItem
                 key={item.action}
-                disabled={!canReview}
+                disabled={
+                  !canReview || (needsQuote && item.action === 'accept')
+                }
                 value={item.action}
                 data-action={item.action}
                 className="flex-1"
@@ -249,6 +271,12 @@ export function OntologyClaimJudgment({
             );
           })}
         </ToggleGroup>
+        {needsQuote && (
+          <p className="text-sm text-muted-foreground">
+            원문 근거가 없어 바로 승인할 수 없습니다. 근거가 있으면 ‘수정’에서
+            원문 인용을 넣고, 없으면 보류하거나 반려해 주세요.
+          </p>
+        )}
         <fieldset
           disabled={!canReview}
           className="m-0 grid min-w-0 gap-3 border-0 p-0"

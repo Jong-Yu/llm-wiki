@@ -198,7 +198,7 @@ export function ChatSaveStatus({
 }
 
 const reviewLabels = new Map([
-  ['unreviewed', '미검토'],
+  ['unreviewed', 'AI 추출'],
   ['accept', '승인'],
   ['edit', '수정'],
   ['reject', '반려'],
@@ -265,8 +265,8 @@ function TemplateReviewNotice({
             <h3 className="m-0 font-semibold">답변 전에 확인할 관계</h3>
             {summary && summary.total > 0 && (
               <span className="rounded-full bg-warning-soft px-2 py-0.5 text-xs">
-                {summary.incomplete ? '조회한 관계 중 ' : ''}미검토{' '}
-                {summary.unreviewed}
+                {summary.incomplete ? '조회한 관계 중 ' : ''}판단 대기{' '}
+                {summary.awaiting}
               </span>
             )}
           </div>
@@ -278,7 +278,9 @@ function TemplateReviewNotice({
           {!!summary?.rows.length && (
             <ul className="m-0 grid max-h-32 list-none gap-0.5 overflow-auto p-0">
               {summary.rows.map((item: QuestionReview): JSX.Element => {
-                const decision = reviewLabels.get(item.decision) ?? '검토 기록';
+                const decision = item.awaiting
+                  ? '판단 대기'
+                  : (reviewLabels.get(item.decision) ?? '검토 기록');
                 return (
                   <li key={JSON.stringify([item.document, item.id])}>
                     <Link
@@ -294,7 +296,7 @@ function TemplateReviewNotice({
                         })
                       }
                     >
-                      {item.decision === 'unreviewed' ? (
+                      {item.awaiting ? (
                         <Circle
                           aria-hidden
                           className="size-3.5 shrink-0 text-warning"

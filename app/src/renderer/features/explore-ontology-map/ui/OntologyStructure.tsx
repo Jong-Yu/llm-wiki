@@ -68,7 +68,7 @@ function countOf(page: OntologyTypesPage | undefined, value: string): number {
   );
 }
 
-/** ‘구조’ 보기: 왼쪽 유형 트리(유형별 개념 수)와 오른쪽 개념 표(관계 수·판단 대기). */
+/** ‘구조’ 보기: 왼쪽 유형 트리(유형별 개념 수)와 오른쪽 개념 표(관계 수·AI 추출 그대로인 수). */
 export function OntologyStructure({
   scope,
   onOpen,
@@ -253,7 +253,7 @@ export function OntologyStructure({
                 {origin === 'all' && rows.length < total
                   ? ` 중 ${rows.length}`
                   : ''}{' '}
-                · 판단 대기 {pendingTotal}
+                · AI 추출 {pendingTotal}
               </span>
               <div
                 role="group"
@@ -292,7 +292,7 @@ export function OntologyStructure({
                   <TableHead>개념</TableHead>
                   <TableHead>유형</TableHead>
                   <TableHead>관계</TableHead>
-                  <TableHead>판단 대기</TableHead>
+                  <TableHead>AI 추출</TableHead>
                   <TableHead>문서</TableHead>
                 </TableRow>
               </TableHeader>
@@ -334,8 +334,8 @@ export function OntologyStructure({
                       {row.pending_count === undefined ? (
                         <span className="text-muted-foreground">—</span>
                       ) : (row.pending_count ?? 1) > 0 ? (
-                        // 시안 OE-05: 판단 대기는 작은 노란 표시입니다.
-                        <Badge variant="warning">
+                        // 원문 근거가 있으면 승인 없이 쓰므로 경고 색을 쓰지 않습니다(D-199).
+                        <Badge variant="neutral">
                           {row.pending_count === null
                             ? '많음'
                             : row.pending_count}

@@ -1,4 +1,5 @@
 import { documentDisplayName } from '@renderer/domains/documents';
+import { awaitsJudgment } from '@renderer/domains/ontology';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { Badge } from '@renderer/shared/ui/kit';
 import { documentEvidenceLink } from '@renderer/shared/lib/documentEvidence';
@@ -50,7 +51,6 @@ const labels: Record<string, string> = {
   provenance: '출처와 귀속',
 };
 const decisions: Record<string, string> = {
-  unreviewed: '미검토',
   accept: '원문 대조 확인',
   edit: '원문 근거 정정',
   reject: '거절',
@@ -201,7 +201,9 @@ export function OntologyAssertionDetails({
               {!claim
                 ? '판단 대상 없음'
                 : claim.decision === 'unreviewed'
-                  ? '판단 대기'
+                  ? awaitsJudgment(claim)
+                    ? '판단 대기'
+                    : '원문 근거 있음'
                   : decisions[claim.decision] || claim.decision}
             </Badge>
             <span className="text-sm text-muted-foreground">
@@ -238,7 +240,11 @@ export function OntologyAssertionDetails({
           <p className={styles.muted}>
             {documentDisplayName(assertion.document)} ·{' '}
             {claim
-              ? decisions[claim.decision] || claim.decision
+              ? claim.decision === 'unreviewed'
+                ? awaitsJudgment(claim)
+                  ? '판단 대기'
+                  : '원문 근거 있음'
+                : decisions[claim.decision] || claim.decision
               : '판단 대상 없음'}
           </p>
         </div>

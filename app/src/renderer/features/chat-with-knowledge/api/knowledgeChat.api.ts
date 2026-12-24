@@ -11,7 +11,7 @@ import {
   invalidatesReadScope,
   ReadQueryError,
 } from '@renderer/shared/lib/readQueries';
-import { claimTitle } from '@renderer/domains/ontology';
+import { awaitsJudgment, claimTitle } from '@renderer/domains/ontology';
 import { documentsGateway } from '@renderer/platform/documents';
 import { isDocumentPath } from '@contracts/documents.contract';
 import type {
@@ -801,15 +801,17 @@ export type QuestionReview = {
   id: string;
   title: string;
   decision: string;
+  /** 근거로 판단할 수 없어 사람의 판단을 기다립니다(D-199). */
+  awaiting: boolean;
 };
 type QuestionReviewSummary = {
   rows: QuestionReview[];
   incomplete: boolean;
-  unreviewed: number;
+  awaiting: number;
   total: number;
 };
 
-/** 질문에서 고정한 원문·그래프·판단과 같은 판본의 공개 주장만 읽습니다. 미검토 수는 중단 사유와 구분합니다. */
+/** 질문에서 고정한 원문·그래프·판단과 같은 판본의 공개 주장만 읽습니다. 판단 대기 수는 중단 사유와 구분합니다. */
 export async function questionReviews(
   session: QuestionSession,
   documents: QuestionEvidence[],
@@ -818,7 +820,7 @@ export async function questionReviews(
   const outcome: QuestionReviewSummary = {
     rows: [],
     incomplete: false,
-    unreviewed: 0,
+    awaiting: 0,
     total: 0,
   };
   /** 업무 도중 연결이 바뀌면 먼저 읽은 다른 문서의 결과도 사용하지 않습니다. */
@@ -879,7 +881,8 @@ export async function questionReviews(
     );
     const claims: KnowledgeClaim[] = value.currentClaims ?? value.claims;
     for (const claim of claims) {
-      if (claim.decision === 'unreviewed') outcome.unreviewed++;
+      const awaiting = awaitsJudgment(claim);
+      if (awaiting) outcome.awaiting++;
       outcome.total++;
       if (outcome.rows.length >= 50) continue;
       const { subject, object } = claim.reviewed_value;
@@ -894,6 +897,7 @@ export async function questionReviews(
         document: item.label,
         title,
         decision: claim.decision,
+        awaiting,
       });
     }
   }

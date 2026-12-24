@@ -158,11 +158,13 @@ class ExtractionMustTransport(unittest.TestCase):
         reviewed, queue = self.review(), self.queue()
         self.assertEqual({claim["decision"] for claim in reviewed["claims"]}, {"unreviewed"})
         self.assertEqual(reviewed["history"], [])
-        # Current capability boundary: queue items derive from claims, not findings.
-        self.assertEqual(len(queue["items"]), len(reviewed["claims"]))
+        # Queue items derive from claims the evidence could not settle, not from findings (D-199).
+        waiting = [claim for claim in reviewed["claims"] if claim["collection"] == "relation_candidates"]
+        self.assertLess(len(waiting), len(reviewed["claims"]))
+        self.assertEqual(len(queue["items"]), len(waiting))
         self.assertEqual({item["kind"] for item in queue["items"]}, {"document_claim"})
         self.assertEqual({item["claim"]["claim_id"] for item in queue["items"]},
-                         {claim["claim_id"] for claim in reviewed["claims"]})
+                         {claim["claim_id"] for claim in waiting})
         candidate = next(item["claim"] for item in queue["items"] if item["claim"]["collection"] == "relation_candidates")
         self.assertEqual(candidate["decision"], "unreviewed")
 

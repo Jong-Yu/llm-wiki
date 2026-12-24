@@ -7,7 +7,7 @@ from uuid import uuid4
 from core.modules.documents.store import WikiStore
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
-from core.tests.poc_knowledge.test_storage import ENTITIES, RELATIONS
+from core.tests.poc_knowledge.test_storage import CANDIDATES, ENTITIES, RELATIONS
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
@@ -25,7 +25,7 @@ class KnowledgeQueryTransportTests(ServerFixture):
         self.ontology = OntologyStore(self.store)
         self.reviews = ReviewStore(self.store)
         self.ontology.generate("example.md", self.store.read("example.md").revision,
-                               deepcopy(ENTITIES), deepcopy(RELATIONS))
+                               deepcopy(ENTITIES), deepcopy(RELATIONS), deepcopy(CANDIDATES))
         self.prefix = f"/api/v1/tenants/{self.tenant}"
 
     def call(self, name, **fields):
@@ -79,7 +79,7 @@ class KnowledgeQueryTransportTests(ServerFixture):
 
     def test_selected_and_tenant_queue_pages_and_cursor_scope(self):
         self.store.save("second.md", "A uses B.\n", expected_revision=None)
-        self.ontology.generate("second.md", self.store.read("second.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        self.ontology.generate("second.md", self.store.read("second.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS), deepcopy(CANDIDATES))
         for fields in ({"documents": ["example.md", "second.md"]}, {"coverage": "tenant"}):
             with self.subTest(fields=fields):
                 first = self.equal("ontology_review_queue", **fields, limit=1)

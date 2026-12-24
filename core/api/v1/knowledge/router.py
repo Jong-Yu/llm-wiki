@@ -144,7 +144,7 @@ async def impact(request: Request, tenant: str, token: Annotated[str, Depends(cr
 
 @router.post("/review-queue/query", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(ReviewQueueRequest))
 async def queue(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    """명시 문서·대응의 미검토/보류/옛 기준 항목만 페이지로 모은다."""
+    """명시 문서·대응의 근거 부족 후보/보류/옛 기준 항목만 페이지로 모은다."""
     return await json_operation(request, tenant, token, ReviewQueueRequest, "read", lambda scope, body:
         review_queue(scope.store, access_value(scope), **body.model_dump(exclude={"profile"})))
 

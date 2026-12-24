@@ -4,15 +4,16 @@ import { ArrowRightIcon, CheckIcon, MapIcon } from 'lucide-react';
 import { Button, buttonVariants } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
 import { documentDisplayName } from '@renderer/domains/documents';
+import { awaitsJudgment } from '@renderer/domains/ontology';
 import type {
   OntologyReviewDocument,
   OntologyReviewRow,
 } from '../model/ontologyWorkspace';
 
-/** 아직 판단하지 않은 현재 관계 수입니다. */
+/** 사람의 판단을 기다리는 현재 관계 수입니다(원문 근거가 있는 관계는 제외). */
 export function pendingCount(item: OntologyReviewDocument): number {
-  return item.current.filter(
-    (row: OntologyReviewRow): boolean => row.claim.decision === 'unreviewed',
+  return item.current.filter((row: OntologyReviewRow): boolean =>
+    awaitsJudgment(row.claim),
   ).length;
 }
 

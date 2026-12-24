@@ -334,7 +334,7 @@ export function ImportDocumentProgress({
         !savedWiki,
         failedStage || state.canExecute || state.phase === 'partial',
       ),
-      note: savedOntology ? '저장 완료 · 검토 전' : undefined,
+      note: savedOntology ? '저장 완료' : undefined,
     },
   ];
   const phaseTitles: Partial<Record<typeof state.phase, string>> = {
@@ -411,8 +411,8 @@ export function ImportDocumentProgress({
         {finished && (
           <div className={styles.notice} role="status">
             <p>
-              문서를 만들고 관계를 추출했습니다. 추출한 관계는 검토 전 상태이며,
-              비교한 뒤 반영해야 관계가 새 버전으로 바뀝니다.
+              문서를 만들고 관계를 추출했습니다. 비교한 뒤 반영해야 관계가 새
+              버전으로 바뀝니다. 근거로 판단할 수 없는 관계만 할 일에 올립니다.
             </p>
           </div>
         )}

@@ -72,3 +72,17 @@ export function claimTitle(
     context,
   };
 }
+
+/**
+ * 근거로 판단할 수 없어 사람의 판단을 기다리는 주장인지 봅니다(D-199).
+ * 원문 근거가 있는 관계·속성은 판단 기록이 없어도 쓰므로 기다리는 수에 넣지 않습니다.
+ */
+export function awaitsJudgment(claim: {
+  collection: string;
+  decision: string;
+}): boolean {
+  return (
+    claim.decision === 'unreviewed' &&
+    claim.collection === 'relation_candidates'
+  );
+}

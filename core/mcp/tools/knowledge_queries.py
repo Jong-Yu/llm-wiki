@@ -161,7 +161,11 @@ def _register_knowledge_query_tools(server, get_store):
         states: Annotated[list[ReviewState], Field(min_length=1, max_length=3)] = ["unreviewed", "defer", "pending"],
         limit: Limit = 20, cursor: Cursor = "",
     ) -> CallToolResult:
-        """Read unreviewed, deferred and pending items without changing any judgments.
+        """Read items awaiting a human judgment without changing any judgments.
+
+        unreviewed lists only relation_candidates the source evidence could not settle (and
+        ambiguous claims); evidence-backed relations and attributes stay usable with decision
+        unreviewed and are not queued. That is not human approval.
 
         selected requires explicit documents and optional correspondences; tenant performs bounded
         discovery in the authorized workspace and cannot also select individual resources.
