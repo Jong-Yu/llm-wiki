@@ -33,7 +33,7 @@ class AttachmentTextTest(unittest.TestCase):
     def test_docx_keeps_body_order_and_joins_table_rows(self):
         result = read_attachment(self.docx(), "docx", limit=12000)
         lines = result["text"].split("\n")
-        self.assertEqual(lines, ["분기 보고서", "본문 첫 문단입니다.", "항목 | 값", "포인트 | 10", "표 뒤 문단."])
+        self.assertEqual(lines, ["## 분기 보고서", "본문 첫 문단입니다.", "항목 | 값", "포인트 | 10", "표 뒤 문단."])
         self.assertFalse(result["truncated"])
 
     def test_xlsx_makes_sheet_headings_and_tab_separated_rows(self):

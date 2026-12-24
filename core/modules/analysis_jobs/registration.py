@@ -91,10 +91,13 @@ def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, au
         registration={"mode": "preserve", "title": title, "conversion_ref": conversion_ref})
 
 
+# 위키 정리본 v3(D-199)은 wiki_render가 단위별로 조립한다. 아래 v2는 v3 전에 접수한 작업을 같은 바이트로
+# 복원할 때만 쓴다. 고정 입력과 저장 영수증이 그 본문의 지문을 가리키므로 고치지 않는다.
+#
 # 위키 정리본 v2: PPTX 변환의 원자료 줄(도형 번호·좌표·종류, 연결선 참조, 표시 여부를 모르는 공통 문자)을
 # 빼고 슬라이드 제목·글·표·발표자 노트와 변환 단계가 만든 '도식 관계'·'포함 관계' 문장만 남긴다.
 # 원래 변환 보고와 사용자 보정은 따로 보관되므로 지운 줄은 그쪽에서 다시 볼 수 있다(D-188).
-WIKI_CLEANUP_VERSION = 2
+WIKI_CLEANUP_VERSION = 3
 _RAW_LINE = re.compile(
     r"원본 좌표·변환 \(좌표는 EMU, rot·flip은 원본 속성값, 슬라이드 또는 상위 그룹 기준\): [^\n]*"
     r"|도형 종류: (?:prst=\"[A-Za-z0-9]*\")?"
@@ -106,7 +109,7 @@ _RAW_SECTION = re.compile(r"### 연결선(?:: [^\n]*)?|### [^\n]* 공통 문자 
 _RELATION_DETAIL = re.compile(r" · (?:선 모양 [A-Za-z]+|연결선 id=[^ ]+)")
 
 
-def wiki_body(body):
+def wiki_body_v2(body):
     """변환 본문을 사람이 읽기 좋은 위키 본문으로 정리한다. 글과 관계 문장은 고치지 않는다."""
     # 지운 줄 자리에 남는 빈 줄만 하나로 줄인다. 원문 자체의 연속 빈 줄(빈 셀 등)은 그대로 둔다.
     lines, removed, skipping, gap = [], 0, False, False
@@ -126,9 +129,36 @@ def wiki_body(body):
                 line = _RELATION_DETAIL.sub("", line)
         lines.append(line)
     cleaned = "\n".join(lines)
-    return cleaned, {"version": WIKI_CLEANUP_VERSION, "removed_lines": removed,
+    return cleaned, {"version": 2, "removed_lines": removed,
                      "original_characters": len(body), "characters": len(cleaned),
                      "original_body_sha256": sha256(body.encode()).hexdigest()}
+
+
+def wiki_body(units, parts, *, method, warnings=(), corrected=()):
+    """변환 단위를 읽기 좋은 위키 본문으로 조립한다. 원래 변환 보고와 사용자 보정은 바꾸지 않는다."""
+    from .wiki_render import render
+    original = "\n\n".join(parts[unit["unit_id"]] for unit in units)
+    body = render(units, parts, method=method, warnings=warnings, corrected=corrected)
+    return body, {"version": WIKI_CLEANUP_VERSION, "original_characters": len(original), "characters": len(body),
+                  "original_body_sha256": sha256(original.encode()).hexdigest()}
+
+
+def _cleanup_version(jobs, job):
+    """이미 접수한 작업은 접수할 때 쓴 정리 판본으로, 새 작업은 현재 판본으로 만든다."""
+    from core.common.storage_layout import analysis_job_root
+    from . import records
+    # 고정 입력을 복원하는 호출자는 작업 위치를 아직 조회하지 않았으므로 소유자 폴더도 확인한다.
+    # 고정 입력의 작업 참조에는 최상위 user_id가 없으므로 접수한 사용자를 쓴다.
+    owner = job.get("user_id") or job["actor"]["user_id"]
+    paths = (jobs.job_root(job["job_id"]), analysis_job_root(jobs.store.data_dir, owner, job["job_id"]))
+    path = next((root / "conversion.json" for root in paths if (root / "conversion.json").exists()), None)
+    if path is None:
+        return WIKI_CLEANUP_VERSION
+    # 정리 기록이 없는 이전 작업은 지금까지처럼 2판으로 복원한다.
+    version = records.read(jobs, path).get("wiki_cleanup", {}).get("version", 2)
+    if version not in {2, WIKI_CLEANUP_VERSION}:
+        raise JobCorruptError("The registration used an unsupported wiki text version.")
+    return version
 
 
 def materialize(jobs, job, actor):
@@ -156,7 +186,7 @@ def materialize(jobs, job, actor):
         manifest, _, parts = plans._load_locked("conversions", ref["conversion_id"], ref["conversion_revision"])
         if manifest["source_ref"] != reference:
             raise JobValidationError("The conversion belongs to a different original version.")
-        corrected = []
+        corrected, raw_parts = [], parts
         units = manifest['units']
         if value.get('approved_corrections'):
             from core.modules.analysis_plans import corrections
@@ -165,7 +195,6 @@ def materialize(jobs, job, actor):
                 workflow_id=value['approval_ref']['workflow_id'], source_ref=reference, conversion_ref=ref,
                 selected_target=corrections.target(item), report=raw_report) for item in value['approved_corrections']]
             units, parts = corrections.effective_units(raw_report, corrected)
-        body = "\n\n".join(parts[unit["unit_id"]] for unit in units)
         report = {key: manifest[key] for key in ("method", "complete", "unread_ranges", "warnings",
                     "coverage", "original_coverage", "units")}
         if corrected:
@@ -174,7 +203,12 @@ def materialize(jobs, job, actor):
             report['approval_ref'] = value['approval_ref']
             report['effective_units'] = units
             report['user_input_resolution'] = corrections.resolution(raw_report, corrected)
-        body, report['wiki_cleanup'] = wiki_body(body)
+        if _cleanup_version(jobs, job) == 2:
+            body, report['wiki_cleanup'] = wiki_body_v2("\n\n".join(parts[unit["unit_id"]] for unit in units))
+        else:
+            changed = {unit["unit_id"] for unit in units if raw_parts.get(unit["unit_id"]) != parts[unit["unit_id"]]}
+            body, report['wiki_cleanup'] = wiki_body(units, parts, method=manifest["method"],
+                                                     warnings=manifest["warnings"], corrected=changed)
     content = render_document(body, title=value["title"], document_id=job["job_id"],
                               source={"id": source["source_id"], "version": source["source_version"]})
     return content, {"schema_version": 1, "mode": "preserve", "source_ref": reference,

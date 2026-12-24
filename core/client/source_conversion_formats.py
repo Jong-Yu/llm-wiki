@@ -19,6 +19,7 @@ from . import picture_ocr
 from . import source_conversion_xlsx as xlsx_view
 from . import source_conversion_presentation as presentation_view
 from . import source_conversion_relations as relations_view
+from . import source_conversion_tables as tables_view
 from .source_conversion_report import Conversion, OutputLimit, MAX_TEXT, MAX_UNITS
 
 MAX_PAGES = 500
@@ -276,17 +277,20 @@ def pdf(path, result, ocr, *, selected_page=None, pictures=None):
             state["cache"][key] = _region(pictures, "region:" + key, image, state["engine"])
         return state["cache"][key]
 
-    def relations(index):
-        return relations_view.pdf_page_relations(document(), index)
+    def relations(index, boxes):
+        return relations_view.pdf_page_relations(document(), index, tables=boxes)
+
+    def tables(index):
+        return tables_view.page_tables(document(), index)
 
     try:
-        _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, pictures)
+        _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, tables, pictures)
     finally:
         if "document" in state:
             state["document"].close()
 
 
-def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, pictures):
+def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, tables, pictures):
     if reader.is_encrypted:
         result.note("encrypted_pdf_not_read", "whole source")
         return
@@ -303,11 +307,12 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
         if selected_page < count:
             result.note("not_selected_for_page_ocr", f"pages {selected_page + 1}-{count}")
     indices = [selected_page - 1] if selected_page is not None else range(min(count, MAX_PAGES))
-    summary = {"small": [], "added": [], "no_text": [], "relations": [], "review": [], "relation_failed": []}
+    summary = {"small": [], "added": [], "no_text": [], "relations": [], "review": [], "relation_failed": [],
+               "tables": [], "table_failed": []}
     for index in indices:
         page = reader.pages[index]
         scope = f"page {index + 1}"
-        text, method, problem, image_regions = "", "pdf_text", None, None
+        text, method, problem, image_regions, boxes = "", "pdf_text", None, None, []
         try:
             # 선택 쪽 재인식에서는 깨진 내장 문자 추출 때문에 OCR까지 막지 않는다.
             if selected_page is None:
@@ -359,7 +364,9 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
                     result.note("ocr_no_text_detected_manual_review_required", scope)
             elif needs_ocr:
                 result.note("ocr_required_but_disabled", scope)
-            elif image_regions:
+            else:
+                text, boxes = _with_tables(text, tables, index, summary)
+            if image_regions and method == "pdf_text":
                 text = _with_image_text(text, image_regions, read_region, result, scope, summary, index + 1)
         except DependencyMissing as error:
             result.note("dependency_missing:" + error.name, scope)
@@ -372,7 +379,7 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
         if selected_page is None and method == "pdf_text" and text.strip():
             # 도식이 있으면 상자·선 위치로 추정한 관계를 덧붙인다(D-160). 실패해도 쪽 변환은 계속한다.
             try:
-                block, status = relations(index)
+                block, status = relations(index, boxes)
             except Exception:
                 summary["relation_failed"].append(index + 1)
             else:
@@ -392,12 +399,27 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
                           ("pdf_images_without_readable_text", summary["no_text"]),
                           ("pdf_diagram_relations_added_estimated_by_position", summary["relations"]),
                           ("pdf_diagram_relations_need_review", summary["review"]),
-                          ("pdf_diagram_relations_failed", summary["relation_failed"])):
+                          ("pdf_diagram_relations_failed", summary["relation_failed"]),
+                          ("pdf_ruled_tables_read_by_position", summary["tables"]),
+                          ("pdf_ruled_tables_failed", summary["table_failed"])):
         for offset in range(0, len(numbers), 40):
             # AI 해석 후보 목록은 분석 단계가 쪽 그림을 붙일 때 읽으므로 상한에 밀리지 않게 남긴다(D-169).
             result.note(code, "pages " + ",".join(map(str, numbers[offset:offset + 40])), unread=False,
                         reserved=code == "pdf_diagram_relations_need_review")
     result.note("layout_annotations_images_and_reading_order_not_verified", "PDF", unread=False)
+
+
+def _with_tables(text, tables, index, summary):
+    """선으로 칸을 나눈 표의 글자를 그 자리에서 표로 바꾼다(D-199). 실패하면 쪽 글을 그대로 둔다."""
+    try:
+        found = tables(index)
+        view, count = tables_view.replace_tables(text, found) if found else (text, 0)
+    except Exception:
+        summary["table_failed"].append(index + 1)
+        return text, []
+    if count:
+        summary["tables"].append(index + 1)
+    return view, [table["box"] for table in found] if count == len(found) else []
 
 
 def _with_image_text(text, regions, read_region, result, scope, summary, number):
@@ -535,6 +557,40 @@ def xlsx(path, result):
     preserve_xlsx_cell_blocks(result)
 
 
+DOCX_MARKS = "docx_heading_and_list_marks_from_paragraph_styles"
+
+
+def docx_mark(paragraph, qn):
+    """문단 스타일의 제목 수준·목록 여부를 Markdown 표시로 바꾼다. 글자·번호는 만들지 않는다."""
+    if not paragraph.text.strip():
+        return ""
+    level, listed, style = None, None, paragraph.style
+    properties = [paragraph._p.pPr]
+    while style is not None and len(properties) < 12:
+        name = style.name or ""
+        if level is None and (match := re.fullmatch(r"(?:heading|제목) ([1-9])", name, re.I)):
+            level = int(match[1])
+        elif level is None and name == "Title":
+            level = 0
+        properties.append(style.element.pPr)
+        style = style.base_style
+    for item in properties:
+        if item is None:
+            continue
+        outline = item.find(qn("w:outlineLvl"))
+        if level is None and outline is not None and (value := outline.get(qn("w:val"), "")).isdigit() and int(value) < 9:
+            level = int(value) + 1
+        number = item.find(qn("w:numPr"))
+        if listed is None and number is not None:
+            identifier, depth = number.find(qn("w:numId")), number.find(qn("w:ilvl"))
+            listed = (-1 if identifier is not None and identifier.get(qn("w:val")) == "0"
+                      else int(depth.get(qn("w:val"), "0")) if depth is not None else 0)
+    if level is not None:
+        # 문서 제목과 1수준 제목을 위키의 절 경계(##)로 쓴다.
+        return "" if "\n" in paragraph.text else "#" * min(6, max(2, level + 1)) + " "
+    return "  " * min(listed, 8) + "- " if listed is not None and listed >= 0 else ""
+
+
 def docx(path, result):
     """본문 순서와 표 좌표로 문단·셀을 읽는다. 쪽 위치는 제공하지 않는다."""
     result.result["execution"]["converter"] = "python-docx"
@@ -545,13 +601,14 @@ def docx(path, result):
     from docx.table import Table
     from docx.text.paragraph import Paragraph
     document = Document(path)
+    result.note(DOCX_MARKS, "DOCX", unread=False)
     paragraph_index, table_index = 0, 0
     for block in document.element.body.iterchildren():
         if block.tag == qn("w:p"):
             paragraph_index += 1
             paragraph = Paragraph(block, document)
             result.add(f"paragraph-{paragraph_index}", location("paragraphs", start=paragraph_index, end=paragraph_index),
-                       paragraph.text, "docx_text")
+                       docx_mark(paragraph, qn) + paragraph.text.lstrip("\n"), "docx_text")
         elif block.tag == qn("w:tbl"):
             table_index += 1
             table = Table(block, document)

@@ -518,7 +518,7 @@ class RegistrationFlowTest(unittest.IsolatedAsyncioTestCase):
                     # 합성 작성자가 헤더/각주/수식 누락을 실제 보완한 전체 본문을 선택한다.
                     self.assertTrue(manual_content_appendix)
                     manual_content = expected_body + '\n\n' + manual_content_appendix
-                    expected_body = manual_content
+                    expected_body = manual_content + '\n'
                     workflow_path = prefix + '/notification-workflows/' + converted['receipt']['conversion_ref']['conversion_id']
                     selected = await self.workflow_mutation(http, workflow_path, 'corrections',
                         whole_document=True, method='manual', content=manual_content)
@@ -531,6 +531,12 @@ class RegistrationFlowTest(unittest.IsolatedAsyncioTestCase):
                     granted = await self.workflow_mutation(http, workflow_path, 'claim',
                         device_id='1' * 32, device_name='Synthetic owner')
                     request_id, execution_claim_id = granted['resume_request_id'], granted['execution']['claim_id']
+                else:
+                    # 저장한 보고에서 같은 정리 판본으로 만든 본문이 그대로 저장되는지 본다.
+                    from core.modules.analysis_jobs.registration import wiki_body
+                    expected_body, _ = wiki_body(stored['units'], {row['unit_id']: unit['content']
+                        for row, unit in zip(stored['units'], conversion['units'])},
+                        method=stored['method'], warnings=stored['warnings'])
                 response = await http.post(prefix + '/analysis-jobs/registrations', json=dict(request_id=request_id,
                     source_ref=source, title='조건 보존', document='conditions.md', conversion_ref=converted['receipt']['conversion_ref']))
                 self.assertEqual(response.status_code, 201, response.text)
