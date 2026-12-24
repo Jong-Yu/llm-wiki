@@ -147,6 +147,16 @@ def prepare(work: Path, format: str) -> dict:
             if count > 10000:
                 raise PreviewError("preview_document_too_complex")
         return {"pageCount": count, "kind": "image", "limited": False}
+    if format == "pdf":
+        import pypdfium2
+        try:
+            with pypdfium2.PdfDocument(source) as document:
+                count = len(document)
+        except pypdfium2.PdfiumError as error:
+            raise PreviewError("pdf_preview_failed") from error
+        if not 1 <= count <= 100000:
+            raise PreviewError("preview_document_too_complex")
+        return {"pageCount": count, "kind": "pdf", "limited": False}
     if format not in OFFICE:
         raise PreviewError("preview_format_unsupported")
     binary = office_binary()
@@ -226,7 +236,7 @@ def render(work: Path, format: str, page: int) -> None:
             image.thumbnail((MAX_EDGE, MAX_EDGE))
     else:
         import pypdfium2
-        with pypdfium2.PdfDocument(work / "preview.pdf") as document:
+        with pypdfium2.PdfDocument(work / ("source.pdf" if format == "pdf" else "preview.pdf")) as document:
             if page > len(document):
                 raise PreviewError("preview_page_not_found")
             item = document[page - 1]
@@ -251,7 +261,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("operation", choices=("prepare", "render"))
     parser.add_argument("--work-dir", type=Path, required=True)
-    parser.add_argument("--format", choices=sorted(OFFICE | IMAGES), required=True)
+    parser.add_argument("--format", choices=sorted(OFFICE | IMAGES | {"pdf"}), required=True)
     parser.add_argument("--page", type=int, default=1)
     args = parser.parse_args()
     try:
