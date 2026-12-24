@@ -106,6 +106,17 @@ def close_fences(text):
     return text if opened is None else text.rstrip("\n") + "\n" + opened
 
 
+# Office가 `-->` 등을 자동으로 바꿀 때 쓰는 Wingdings 화살표. 글꼴 정보가 없으면 글자가 아닌 빈 상자로 보이고
+# AI도 근거 인용에 옮겨 적지 못한다. 다른 글꼴 전용 문자는 뜻을 확정할 수 없어 그대로 둔다.
+_ARROWS = {"\uf0df": "←", "\uf0e0": "→", "\uf0e7": "⇐", "\uf0e8": "⇒", "\uf0f3": "⇔"}
+
+
+def plain_arrows(text, *, bullets=False):
+    """bullets면 줄 맨 앞의 것은 글머리표로 처리하도록 남긴다."""
+    return re.sub(r"(?m)(^[ \t]*)?([\uf0df\uf0e0\uf0e7\uf0e8\uf0f3])",
+                  lambda match: match[0] if bullets and match[1] is not None else (match[1] or "") + _ARROWS[match[2]], text)
+
+
 def prose(text):
     """여러 줄 글은 줄마다 목록 한 항목으로, 한 줄 글은 그대로 둔다."""
     if looks_like_code(text):
@@ -962,6 +973,9 @@ def render(units, parts, *, method, warnings=(), corrected=(), version=4):
     version은 위키 정리 판본이다. 이미 접수한 3판 작업은 같은 본문으로 복원해야 하므로 결과가 달라지는 변경은 판본으로 나눈다.
     """
     kinds = Counter(unit["location"]["kind"] for unit in units)
+    if version >= 4:
+        parts = {**parts, **{unit["unit_id"]: plain_arrows(parts[unit["unit_id"]], bullets=unit["location"]["kind"] == "pages")
+                             for unit in units if unit["unit_id"] not in corrected}}
     if kinds["cells"] and set(kinds) <= {"cells", "whole"}:
         sections = _workbook(units, parts, version)
     elif method == "docx_text" and (set(kinds) <= {"paragraphs", "table_cells"} or version >= 4

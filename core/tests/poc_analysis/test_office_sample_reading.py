@@ -171,6 +171,14 @@ class RenderTests(unittest.TestCase):
         self.assertIn("| 구분 | 차이 |\n| --- | --- |\n| 공업 | 0.02 |\n| 농업 | 2.3108125685 |", self.sheet(cells))
         self.assertIn("0.01999999999999602", self.sheet(cells, version=3))
 
+    def test_office_arrows_become_plain_characters_except_in_user_text(self):
+        units = [{"unit_id": f"slide-{n}", "location": {"kind": "slides", "start": n, "end": n}} for n in (1, 2)]
+        parts = {"slide-1": "전환\n무엇 \uf0e0 어떻게", "slide-2": "수정\n앞 \uf0e0 뒤"}
+        text = render(units, parts, method="pptx_text", corrected=("slide-2",))
+        self.assertIn("무엇 → 어떻게", text)
+        self.assertIn("앞 \uf0e0 뒤", text)
+        self.assertIn("무엇 \uf0e0 어떻게", render(units, parts, method="pptx_text", version=3))
+
     def test_running_header_is_not_the_title_of_every_page(self):
         parts = {f"page-{n}": f"표준 운영 지침\n- {n} -\n{n}장 절차\n내용 {n} " + "·" * 30 + f" {n}" for n in range(1, 11)}
         units = [{"unit_id": key, "location": {"kind": "pages", "start": n, "end": n}} for n, key in enumerate(parts, 1)]
