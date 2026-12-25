@@ -15,7 +15,7 @@ from core.modules.documents.listing import CatalogChangedError, InvalidCursorErr
 from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError
 from . import contracts as limits, records
-from .contracts import JobCorruptError, JobLimitError
+from .contracts import JobCorruptError
 from core.common.storage_layout import personal_root
 
 
@@ -104,16 +104,14 @@ def request_receipt(self, *, tenant, user_id, request_id):
 
 def _owner_jobs(self, tenant, user_id):
     directory = self.jobs_dir / "_owners" / records.owner_key(tenant, user_id)
-    old_names = files.entries(self.store, directory, maximum=limits.MAX_JOBS + 1)
+    old_names = files.entries(self.store, directory)
     personal = personal_root(self.store.data_dir, user_id) / "analysis"
-    personal_names = files.entries(self.store, personal, maximum=limits.MAX_JOBS + 1)
+    personal_names = files.entries(self.store, personal)
     if any(not limits.ID.fullmatch(name) for name in personal_names):
         raise JobCorruptError("The personal job registry contains an invalid entry.")
     names = sorted([*old_names, *(name + ".json" for name in personal_names)])
     if len(set(names)) != len(names):
         raise JobCorruptError("Both legacy and personal job records exist.")
-    if len(names) > limits.MAX_JOBS:
-        raise JobLimitError("The owner job count limit was reached.")
     personal_ids = set(personal_names)
     jobs = []
     for name in names:
@@ -229,8 +227,6 @@ def _cached_lease(lease):
 
 
 def _indexed_values(self, index, jobs, tenant, user_id, scope, *, fingerprints=None, source_paths=None):
-    if len(jobs) > limits.MAX_JOBS:
-        raise JobLimitError("The owner job count limit was reached.")
     observed = {name: {} for name in (
         "analysis_job_owners", "analysis_jobs", "analysis_job_leases", "analysis_job_sources")}
     def fingerprint(path, *, record=False, missing=False):
@@ -258,7 +254,7 @@ def _indexed_values(self, index, jobs, tenant, user_id, scope, *, fingerprints=N
         job = records.owned_state(self, job_id, tenant, user_id)
         return {key: job[key] for key in ("job_id", "tenant", "user_id", "source_ref", "run_id")} | {
             "job_revision": canonical_json_hash(job), "metadata_bytes": len(canonical_json_bytes(job))}
-    states, size = {}, 0
+    states = {}
     for name, marker_path, path in jobs:
         job_id = _job_id(name)
         expected = {"job_id": job_id, "tenant": tenant, "user_id": user_id}
@@ -271,9 +267,6 @@ def _indexed_values(self, index, jobs, tenant, user_id, scope, *, fingerprints=N
         signature = canonical_json_hash([marker_signature, fingerprint(path, record=True)])
         job = cached("analysis_jobs", job_id, signature, lambda: load_job(job_id))
         _cached_job(job_id, job, tenant, user_id)
-        size += job["metadata_bytes"]
-        if size > limits.MAX_TOTAL_METADATA_BYTES:
-            raise JobLimitError("The owner job metadata limit was reached.")
         if path.name == "job.json":
             self._job_paths[job_id] = path.parent
         else:
@@ -390,13 +383,10 @@ def _listing_result(page, *, tenant, user_id, scope, basis, more, scanned):
 
 
 def _uncached_list(self, jobs, *, tenant, user_id, scope, limit, previous):
-    values, states, size = {}, {}, 0
+    values, states = {}, {}
     for name, _, _ in jobs:
         job_id = _job_id(name)
         job = records.owned_state(self, job_id, tenant, user_id)
-        size += len(canonical_json_bytes(job))
-        if size > limits.MAX_TOTAL_METADATA_BYTES:
-            raise JobLimitError("The owner job metadata limit was reached.")
         values[job_id] = job
         states[job_id] = listing_state(self, job)
     basis = _listing_basis(states, previous)
@@ -411,8 +401,7 @@ def _uncached_list(self, jobs, *, tenant, user_id, scope, limit, previous):
 def find_jobs(self, *, tenant, user_id, source_id=None, document=None, limit=20):
     """본인 작업 중 원본 ID·대상 문서가 맞는 것을 최근 것부터 고른다(문서 상세 ‘등록 진행’용).
 
-    목록 캐시 대신 본인 작업 원문을 한 기준으로 훑는다. 작업 수·메타데이터 크기 한도는 목록과 같고,
-    고른 작업만 표시용 상태로 펼친다. 조회는 실행·결과를 만들지 않는다.
+    목록 캐시 대신 본인 작업 원문을 한 기준으로 훑는다. 고른 작업만 표시용 상태로 펼친다. 조회는 실행·결과를 만들지 않는다.
     """
     if type(limit) is not int or not 1 <= limit <= 50:
         raise limits.JobValidationError("limit must be an integer from 1 to 50.")
@@ -421,12 +410,9 @@ def find_jobs(self, *, tenant, user_id, source_id=None, document=None, limit=20)
     if source_id is not None:
         limits.identifier(source_id)
     with self.sources._coordination_lock():
-        jobs, size, matches = _owner_jobs(self, tenant, user_id), 0, []
+        jobs, matches = _owner_jobs(self, tenant, user_id), []
         for name, _, _ in jobs:
             job = records.owned_state(self, _job_id(name), tenant, user_id)
-            size += len(canonical_json_bytes(job))
-            if size > limits.MAX_TOTAL_METADATA_BYTES:
-                raise JobLimitError("The owner job metadata limit was reached.")
             if source_id is not None and job["source_ref"]["source_id"] != source_id:
                 continue
             if document is not None and all(target["document"] != document for target in job["targets"]):
@@ -490,13 +476,10 @@ def history(self, job_id, *, tenant, user_id):
 
 
 def _uncached_history_ids(self, jobs, *, tenant, user_id, scope, limit, previous):
-    values, states, size = {}, {}, 0
+    values, states = {}, {}
     for name, _, _ in jobs:
         job_id = _job_id(name)
         job = records.owned_state(self, job_id, tenant, user_id)
-        size += len(canonical_json_bytes(job))
-        if size > limits.MAX_TOTAL_METADATA_BYTES:
-            raise JobLimitError("The owner job metadata limit was reached.")
         values[job_id] = job
         states[job_id] = listing_state(self, job)
     basis = _listing_basis(states, previous)

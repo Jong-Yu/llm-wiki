@@ -24,7 +24,7 @@ import httpx2
 from core.runtime.client_platform import is_windows, private_directory
 from core.runtime.client_process import WindowsJob, process_arguments, spawn_options, stop_windows
 from .analysis import _private_directory, server_url
-from .transport import AnalysisClientError, api_call
+from .transport import AnalysisClientError, api_call, request_when_free
 from .source_conversion_worker import atomic_json, transient_checkpoint_error
 from .source_conversion_report import empty_conversion, interrupt_conversion, retain_empty_attempt
 from .source_conversion_parts import needs_parts
@@ -307,7 +307,7 @@ async def submit_report(http, base, query, body, user_id, emit):
     conversion_id = sha256(f"conversions:{base.rsplit('/', 1)[-1]}:{user_id}:{body['request_id']}".encode()).hexdigest()[:32]
     emit("submit", completed=0)
     try:
-        response = await http.post(base + "/analysis-conversions", json=body)
+        response = await request_when_free(http, "POST", base + "/analysis-conversions", body)
         if response.status_code in {200, 201}:
             receipt = checked_receipt(response.json()["data"], body, conversion_id)
             emit("submit", completed=1)

@@ -288,7 +288,7 @@ class RegistrationTest(unittest.TestCase):
         self.assertFalse(report['complete'])
         self.assertEqual(report['unread_ranges'], ['page 2 unread'])
         self.assertEqual(report['warnings'], ['layout not verified'])
-        self.assertEqual(report['units'][0]['location']['start'], 1)
+        self.assertEqual(report['unit_count'], 1)
         _, fixed, parts = self.prepare('extract_ontology')
         self.assertTrue(fixed['input_ready'])
         self.assertFalse(fixed['completeness']['complete'])

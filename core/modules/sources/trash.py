@@ -11,7 +11,7 @@ from core.common.read_changes import before_change
 from core.modules.documents.trash import (PURGE_AFTER, finish_pending, log_purge, purge_at,
     remove_tree, write_record)
 from . import files, queries, validation
-from .contracts import SourceConflictError, SourceCorruptError, identifier, HEX, MAX_SOURCES
+from .contracts import SourceConflictError, SourceCorruptError, identifier, HEX
 
 
 def path(self, source_id):
@@ -90,7 +90,7 @@ def purge_expired(self, now=None):
     root = store.data_dir / "_trash" / "sources"
     purged, failed = [], []
     finish_pending(store, "_purging-sources")
-    for name in files.entries(store, root, maximum=MAX_SOURCES + 1):
+    for name in files.entries(store, root):
         try:
             if not name.endswith(".json"):
                 continue
@@ -122,7 +122,7 @@ def list_trash(self):
     with self._coordination_lock():
         purge = purge_expired(self)
         root = self.store.data_dir / "_trash" / "sources"
-        for name in files.entries(self.store, root, maximum=MAX_SOURCES + 1):
+        for name in files.entries(self.store, root):
             scanned += 1
             try:
                 if not name.endswith(".json"):

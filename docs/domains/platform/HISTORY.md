@@ -2,6 +2,16 @@
 
 [현재 배포·미검증 환경](PLAN.md) · [플랫폼 결정](DECISIONS.md)
 
+## 2026-12-25 — Windows 포터블 0.9.0 공개와 서버 반영
+
+관계 확인 줄이기(D-199·D-205·D-206), 읽기 쉬운 등록 본문(D-200·D-204), 질문 근거 재사용(D-203)을 작업별 커밋으로 `main`에 합치고 사용자 승인으로 서버와 앱에 함께 반영했다. 소스는 `e3667a2a`(`v0.9.0`)다. [Windows 포터블과 SHA-256](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.9.0-portable)
+
+- 합친 코드에서 서버 시험 2,013개와 앱 시험 144개, 타입·린트·포맷·디자인 토큰 검사가 통과했다. 이 기기에 없는 `codex`는 이름만 있는 빈 명령으로 대신해 관련 시험을 돌렸다.
+- 2026-12-24 재시작 뒤 실제 서버의 추출은 `ruleset_incompatible`로 막혀 있었다. `validation.py`가 바뀌어 규약의 검증기 지문과 달라졌기 때문이다. 규약 `common/2026-12-25.1`을 발행했다. `manifest.json` 외의 파일은 이전 판과 같다. 이전 판이 허용 목록에 있으면 `transition_ruleset`을 쓸 수 없어 정책 파일을 백업한 뒤 직접 바꿨다. 실제 규약·정책을 새 코드로 읽어 두 공간이 막힘에서 `allowed`로 바뀐 것을 확인하고 서버를 재시작했다.
+- 실제 자료·규약의 복사본에서 Word 샘플 하나를 등록하고 실제 Claude로 추출해 저장했다. 뒤이은 문서 비교는 `incomplete`로 끝났고 원인은 조사하지 않았다. 실제 서버에서는 추출을 돌리지 않았다.
+- ZIP은 642,413,375바이트, SHA-256은 `8dd187394a54949438ae3fce5190903fdcbaaa62cd9ca4b8571e4ef90221caba`다. 파일 18,832개가 빌드 결과와 같고 실행기의 `core`·`tools`는 소스와 같다.
+- 사전 릴리스로 검사한 뒤 정식으로 바꿨다. [시작 검사](https://github.com/Jong-Yu/llm-wiki/actions/runs/51738632487)는 Windows Server 2022·2025에서, [실행기·로그인 검사](https://github.com/Jong-Yu/llm-wiki/actions/runs/51738636773)는 2022에서 통과했다. 사용자 PC와 Windows에서의 실제 AI 호출은 확인하지 않았다.
+
 ## 2026-12-24 — Windows 포터블 0.8.2 공개
 
 아래 접근 권한 수정과 그림 읽기 교체([D-198](../sources/DECISIONS.md#d-198--그림은-paddleocr로-먼저-읽고-자신-없는-그림과-코드만-ai로-다시-읽기-2026-12-23))를 담아 사용자 확인 뒤 공개했다. 소스는 `57c2c24`(`v0.8.2`)다. [Windows 포터블과 SHA-256](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.2-portable)

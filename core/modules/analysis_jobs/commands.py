@@ -7,7 +7,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_hash
-from core.common.storage_layout import analysis_job_root, analysis_request_root, personal_root
+from core.common.storage_layout import analysis_job_root, personal_root
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources import files
 from . import contracts as limits, queries, records
@@ -94,15 +94,9 @@ def create(self, *, tenant, user_id, request_id, source_id, source_version, sour
         source_request = self.sources._request_path(tenant, user_id, request_id)
         if files.checked(self.store, source_request).exists():
             raise JobConflictError("request_conflict", request_id=request_id)
-        jobs = files.entries(self.store, personal_root(self.store.data_dir, user_id) / "analysis", maximum=limits.MAX_JOBS + 1)
+        jobs = files.entries(self.store, personal_root(self.store.data_dir, user_id) / "analysis")
         if any(not limits.ID.fullmatch(name) for name in jobs):
             raise limits.JobCorruptError("The job registry contains an unexpected entry.")
-        old_jobs = files.entries(self.store, self.jobs_dir / "_owners" / records.owner_key(tenant, user_id), maximum=limits.MAX_JOBS + 1)
-        if len(jobs) + len(old_jobs) >= limits.MAX_JOBS:
-            raise JobLimitError("The job count limit was reached.")
-        requests = files.entries(self.store, analysis_request_root(self.store.data_dir, user_id), maximum=limits.MAX_JOBS + 1)
-        if len(requests) >= limits.MAX_JOBS:
-            raise JobLimitError("The job request count limit was reached.")
         catalog = self.sources._get_source_locked(source_id)
         current = catalog["versions"][-1]
         source = {"source_id": source_id, "source_version": source_version, "source_sha256": source_sha256,

@@ -17,7 +17,7 @@ from core.common.read_index import CanonicalIndexUnavailable
 from core.modules.documents.listing import CatalogChangedError, InvalidCursorError
 from core.modules.documents.store import WikiStore
 from core.modules.sources import contracts, queries
-from core.modules.sources.contracts import SourceCorruptError, SourceLimitError
+from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 
 
@@ -155,34 +155,16 @@ class SourceReadIndexTests(unittest.TestCase):
                 action()
         self.assertEqual(self.snapshot(), before)
 
-    def test_warm_metadata_limits_and_unexpected_entries_still_fail(self):
+    def test_warm_unexpected_entries_still_fail(self):
         self.source()
         self.source()
         self.list_sources(limit=1)
         self.summaries()
         before = self.snapshot()
-        total = sum(path.stat().st_size for path in (self.root / "_sources").glob("*/catalog.json"))
-        with patch.object(contracts, "MAX_CATALOG_BYTES", total - 1):
-            for action in (self.list_sources, self.summaries):
-                with self.assertRaises(SourceLimitError):
-                    action()
-        with patch.object(contracts, "MAX_SOURCES", 1):
-            for action in (self.list_sources, self.summaries):
-                with self.assertRaises(SourceLimitError):
-                    action()
         self.assertEqual(self.snapshot(), before)
         (self.root / "_sources" / "unexpected").mkdir()
         with self.assertRaises(SourceCorruptError):
             self.list_sources()
-
-    def test_earlier_catalog_error_keeps_priority_over_later_metadata_limit(self):
-        self.source()
-        self.source()
-        paths = sorted((self.root / "_sources").glob("*/catalog.json"))
-        paths[0].write_bytes(b"{bad")
-        with patch.object(contracts, "MAX_CATALOG_BYTES", paths[0].stat().st_size + 1):
-            with self.assertRaises(SourceCorruptError):
-                self.list_sources()
 
     def test_legacy_catalog_is_cached_without_migration_and_duplicate_is_rejected(self):
         source = self.source()

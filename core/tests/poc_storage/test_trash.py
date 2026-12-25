@@ -21,8 +21,8 @@ from core.modules.knowledge.question_index import discover
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
-from core.modules.sources import trash as source_trash, files, contracts
-from core.modules.sources.contracts import SourceConflictError, SourceLimitError, SourceCorruptError
+from core.modules.sources import trash as source_trash, contracts
+from core.modules.sources.contracts import SourceConflictError, SourceCorruptError
 from core.tests.poc_knowledge.test_storage import ACTOR, ENTITIES, RELATIONS
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
@@ -210,12 +210,11 @@ class TrashStorageTests(unittest.TestCase):
             trash.restore(self.store, "folder/a.md", self.saved.revision)
         self.assertEqual((location / "content.md").read_bytes(), self.current.encode())
 
-    def test_source_trash_preserves_original_quota_linked_wiki_and_warm_lists(self):
+    def test_source_trash_preserves_originals_linked_wiki_and_warm_lists(self):
         source = self.source()
         linked = render_document("Linked body", title="Linked", source={"id": source["source_id"], "version": source["source_version"]})
         self.store.save("linked.md", linked, expected_revision=None)
         original_files = {p: p.read_bytes() for p in self.sources.sources_dir.rglob("*") if p.is_file()}
-        usage = files.original_usage(self.store, incoming=False)
         self.sources.list_sources(tenant="team", scope_key="scope")
         self.listing()
         result = source_trash.set_state(self.sources, source["source_id"], source["registration_revision"], authorize=lambda: ACTOR)
@@ -230,21 +229,12 @@ class TrashStorageTests(unittest.TestCase):
             self.assertEqual(stream.read(), b"Exact original.\r\n")
         linked_snapshot = self.store.read("linked.md")
         self.store.save("linked.md", linked + " edited", expected_revision=linked_snapshot.revision)
-        self.assertEqual(files.original_usage(self.store, incoming=False), usage)
         for path, raw in original_files.items():
             self.assertEqual(path.read_bytes(), raw)
         self.assertEqual(len(source_trash.list_trash(self.sources)["items"]), 1)
         source_trash.set_state(self.sources, source["source_id"], source["registration_revision"], restore=True, authorize=lambda: ACTOR)
         self.assertEqual(source_trash.list_trash(self.sources)["items"], [])
         self.assertEqual(len(self.sources.list_sources(tenant="team", scope_key="scope")["items"]), 1)
-
-    def test_deleted_sources_still_count_toward_registration_quota(self):
-        source = self.source()
-        source_trash.set_state(self.sources, source["source_id"], source["registration_revision"], authorize=lambda: ACTOR)
-        with patch.object(contracts, "MAX_SOURCES", 1):
-            with self.assertRaises(SourceLimitError):
-                self.source()
-        self.assertEqual(len(source_trash.list_trash(self.sources)["items"]), 1)
 
     def test_source_conflict_failed_publish_and_deleted_version_write_preserve_bytes(self):
         source = self.source()

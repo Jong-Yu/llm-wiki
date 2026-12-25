@@ -17,8 +17,6 @@ from core.modules.documents.store import WikiStore
 
 MAX_SEARCH_RESULTS = 50
 MAX_QUERY_CHARACTERS = 200
-MAX_SEARCH_FILES = 1000
-MAX_SEARCH_BYTES = 16 * 1024 * 1024
 MAX_SKIPPED_FILES = 50
 SNIPPET_CHARACTERS = 200
 
@@ -57,7 +55,6 @@ def search_documents(
     matches = []
     skipped = []
     scanned = 0
-    scanned_bytes = 0
     truncated = False
 
     def walk_error(error):
@@ -76,9 +73,6 @@ def search_documents(
             path = Path(directory) / name
             if path.is_symlink() or not path.is_file():
                 continue
-            if scanned >= MAX_SEARCH_FILES or scanned_bytes >= MAX_SEARCH_BYTES:
-                truncated = True
-                break
             document = path.relative_to(store.wiki_dir).as_posix()
             scanned += 1
             try:
@@ -89,7 +83,6 @@ def search_documents(
                     truncated = True
                     break
                 continue
-            scanned_bytes += len(snapshot.content.encode("utf-8"))
             if needle not in fold(document) and needle not in fold(snapshot.content):
                 continue
             if len(matches) == limit:

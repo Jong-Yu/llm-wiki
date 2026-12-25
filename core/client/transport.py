@@ -3,6 +3,8 @@
 
 """CLI의 API·MCP 응답을 검증하고 서버 오류 원문 대신 고정 오류 코드를 전달한다."""
 
+import asyncio
+
 
 class AnalysisClientError(Exception):
     """토큰·주소가 섞일 수 있는 전송 예외를 사용자 출력에 그대로 노출하지 않는다."""
@@ -29,6 +31,30 @@ def client_error_code(error):
                 return None
             pending.extend(children)
     return None
+
+
+BUSY_PAUSES = (1, 2, 4, 8)  # 초. 서버의 저장 잠금 대기(5초)에 더해 기다린다.
+
+
+def storage_busy(response):
+    """다른 작업이 저장소를 쓰는 중이라 아무것도 바뀌지 않은 응답인지 본다. 이때만 같은 요청을 다시 보내도 된다."""
+    try:
+        return response.status_code == 503 and response.json()["error"]["code"] == "storage_busy"
+    except (ValueError, KeyError, TypeError):
+        return False
+
+
+async def request_when_free(http, method, path, body=None):
+    """조회(GET)와 저장(POST)에 쓴다. 저장소가 바쁘면 같은 요청을 간격을 늘려 다시 보내고 마지막 응답을 반환한다. 다른 오류는 다시 보내지 않는다."""
+    async def send():
+        return await (http.get(path) if method == "GET" else http.post(path, json=body))
+
+    for pause in BUSY_PAUSES:
+        response = await send()
+        if not storage_busy(response):
+            return response
+        await asyncio.sleep(pause)
+    return await send()
 
 
 async def api_call(http, method, path, body=None):

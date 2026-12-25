@@ -4,13 +4,16 @@ intent는 '시도하기 전에 고정한 요청', saved는 Store가 성공을 �
 증거다. 현재 파일 내용이 우연히 같다는 이유로 저장 성공을 추측하지 않는다.
 """
 
+from contextlib import nullcontext
+from copy import deepcopy
+
 from core.common.json_codec import canonical_json_hash
+from core.modules.documents.store import StorageBusyError
 from core.modules.sources import files
 from core.modules.sources.store import SourceStore
 from core.modules.sources.contracts import identifier
-from core.modules.reviews.store import ReviewStore
-from core.modules.analysis_inputs.capture import documents_locked
 from core.modules.personal.store import PersonalConflictError, PersonalCorruptError, PersonalLimitError
+from core.modules.personal.freshness import TOKEN_FIELDS, document_tokens, remember
 
 
 def materialize_basis(store, basis, actor):
@@ -20,23 +23,43 @@ def materialize_basis(store, basis, actor):
     return QuestionBasisStore(SimpleNamespace(store=store, **actor)).load(basis) if is_basis_reference(basis) else basis
 
 
+def _observed_basis(store, basis, actor):
+    """현재성 확인에 쓰는 판본 정보만 돌려준다. 보관한 근거 파일이 그대로면 전체를 다시 읽지 않는다."""
+    from types import SimpleNamespace
+    from .question_basis import QuestionBasisStore, is_basis_reference
+
+    def summary(full):
+        return {"documents": [{"document": item["document"],
+                               "knowledge": {key: item["knowledge"][key] for key in TOKEN_FIELDS}}
+                              for item in full["documents"]],
+                "originals": [{"source_ref": item["source_ref"]} for item in full.get("originals", [])],
+                "scope": full.get("scope", {}),
+                **({"retrieval": full["retrieval"]} if "retrieval" in full else {})}
+    if not is_basis_reference(basis):
+        return summary(basis)
+    bases = QuestionBasisStore(SimpleNamespace(store=store, **actor))
+    key = (store.data_dir.resolve(), "basis", canonical_json_hash(bases.identity), canonical_json_hash(basis))
+    return remember(key, lambda: bases.file_states(basis), lambda: deepcopy(summary(bases.load(basis))))
+
+
 def observe_basis(store, basis, actor, *, wiki_locked=False, coordination_locked=False):
     """당시 snapshot은 보존하고 최신 판본과의 차이만 별도 반환한다."""
-    basis = materialize_basis(store, basis, actor)
+    basis = _observed_basis(store, basis, actor)
     expected = {item["document"]: item["knowledge"] for item in basis["documents"]}
-    documents, originals = [], []
-    for document, before in expected.items():
-        try:
-            if wiki_locked:
-                _, deps, _ = documents_locked(store, [{"document": document, "required": True, "reason": "basis_check"}], actor)
-                current = deps[0]
-            else:
-                current = ReviewStore(store).query(document, domain=actor["domain"], viewpoint=actor["viewpoint"])
-            tokens = {key: current[key] for key in ("source_revision", "graph_revision", "state_revision", "history_revision")}
-            same = all(tokens[key] == before[key] for key in tokens)
-            documents.append({"document": document, "status": "current" if same else "changed", **tokens})
-        except (OSError, ValueError):
-            documents.append({"document": document, "status": "unavailable"})
+    retrieval = basis.get("retrieval", {})
+    documents, originals, discovery_changed = [], [], False
+    # 문서와 자료 목록을 한 잠금에서 확인한다. 잠금을 못 얻은 것은 근거가 바뀐 것이 아니므로 그대로 알린다.
+    with nullcontext() if wiki_locked else store._write_lock():
+        for document, before in expected.items():
+            try:
+                tokens = document_tokens(store, document, actor)
+                same = all(tokens[key] == before[key] for key in tokens)
+                documents.append({"document": document, "status": "current" if same else "changed", **tokens})
+            except (OSError, ValueError):
+                documents.append({"document": document, "status": "unavailable"})
+        if retrieval.get("coverage") == "authorized_workspace":
+            from core.modules.knowledge.question_index import catalog_revision
+            discovery_changed = catalog_revision(store) != retrieval["catalog_revision"]
     for original in basis.get("originals", []):
         reference = original["source_ref"]
         try:
@@ -44,21 +67,14 @@ def observe_basis(store, basis, actor, *, wiki_locked=False, coordination_locked
             current = sources._get_source_locked(reference["source_id"]) if coordination_locked else sources.get_source(reference["source_id"])
             status = "current" if current["current_version"] == reference["source_version"] else "changed"
             originals.append({"source_id": reference["source_id"], "source_version": current["current_version"], "status": status})
+        except StorageBusyError:
+            raise
         except (OSError, ValueError):
             originals.append({"source_id": reference["source_id"], "status": "unavailable"})
     old_profile = basis.get("scope", {}).get("profile", {})
     profile_changed = any(old_profile.get(key) != actor.get(key) for key in ("profile_id", "domain", "viewpoint"))
     old_access = basis.get("scope", {}).get("access_revision") or old_profile.get("access_revision")
     access_changed = old_access is not None and old_access != actor.get("access_revision")
-    retrieval = basis.get("retrieval", {})
-    discovery_changed = False
-    if retrieval.get("coverage") == "authorized_workspace":
-        from core.modules.knowledge.question_index import catalog_revision
-        if wiki_locked:
-            discovery_changed = catalog_revision(store) != retrieval["catalog_revision"]
-        else:
-            with store._write_lock():
-                discovery_changed = catalog_revision(store) != retrieval["catalog_revision"]
     statuses = [item["status"] for item in [*documents, *originals]]
     status = "unavailable" if "unavailable" in statuses else "changed" if profile_changed or access_changed or discovery_changed or "changed" in statuses else "current"
     value = {"status": status, "documents": documents, "originals": originals, "profile_changed": profile_changed,

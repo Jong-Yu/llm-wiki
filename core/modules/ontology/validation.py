@@ -211,7 +211,7 @@ def _attributes(attributes, validation):
     attribute_ids, attribute_claims = set(), set()
     normalized_attributes = []
     for item in attributes:
-        _optional_fields(item, constants._ATTRIBUTE_FIELDS, constants._ATTRIBUTE_FIELDS | {"qualifiers"} | constants._METADATA_FIELDS, "attribute")
+        _optional_fields(item, constants._ATTRIBUTE_FIELDS - {"unit"}, constants._ATTRIBUTE_FIELDS | {"qualifiers"} | constants._METADATA_FIELDS, "attribute")
         identifier = _identifier(item["id"], "attribute id")
         if identifier in attribute_ids:
             raise OntologyValidationError("duplicate attribute id is not allowed")
@@ -221,7 +221,8 @@ def _attributes(attributes, validation):
             raise OntologyValidationError("attribute subject must reference an entity in this document")
         property_name = _text(item["property"], constants.MAX_LABEL_CHARACTERS, "attribute property")
         value = _text(item["value"], constants.MAX_ATTRIBUTE_VALUE_CHARACTERS, "attribute value")
-        unit = item["unit"]
+        # 단위가 없는 속성은 null과 같다. AI에 주는 스키마도 unit을 선택 항목(기본 null)으로 안내한다.
+        unit = item.get("unit")
         if unit is not None:
             unit = _text(unit, constants.MAX_LABEL_CHARACTERS, "attribute unit")
         datatype = item["datatype"]

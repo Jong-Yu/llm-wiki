@@ -758,12 +758,13 @@ async function verifyRestoration(): Promise<RestoreFixture> {
   await until(
     `document.querySelector('header h1')?.textContent.includes(${JSON.stringify(dirty.current.metadata?.title)}) && !!document.querySelector('[aria-label="문서 본문"]') && !!document.querySelector('[data-layout="reading"] header:has(h1[data-slot="title"])')`,
   );
-  // 문서 정보는 본문 옆 패널이 아니라 제목 아래 문서 요약에 두고, 본문은 읽기 폭을 넘지 않습니다.
+  // 문서 정보는 본문 옆 패널이 아니라 제목 아래 문서 요약에 두고, 본문은 콘텐츠 영역의 폭을 모두 씁니다.
   assert.ok(
     await js(`(() => {
     const body = document.querySelector('[aria-label="문서 본문"]').getBoundingClientRect();
     const summary = document.querySelector('[data-layout="reading"] header:has(h1[data-slot="title"])').getBoundingClientRect();
-    return body.width <= 760 && summary.bottom <= body.top && !document.querySelector('[data-layout="reading"] aside');
+    const area = document.querySelector('[data-layout="reading"]').getBoundingClientRect();
+    return Math.abs(body.width - area.width) <= 1 && summary.bottom <= body.top && !document.querySelector('[data-layout="reading"] aside');
   })()`),
   );
   await capture('document-reading-wide');

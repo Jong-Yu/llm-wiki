@@ -11,7 +11,7 @@ from hashlib import sha256
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from . import contracts, events
-from .contracts import ReviewConflictError, ReviewValidationError, ReviewLimitError
+from .contracts import ReviewConflictError, ReviewValidationError
 from .values import _token, _reason, _actor, _target_entities
 from .state import _scope, _epoch, _is_policy, _inactive_policy, _policy_visible
 
@@ -77,8 +77,6 @@ def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revisio
             ledger["version"] = 2
             ledger["events"].append(event)
             # Reuse the disk reader's complete ledger validation before commit.
-            if len(ledger["events"]) > contracts.MAX_REVIEW_EVENTS:
-                raise ReviewLimitError("Review history reached its event limit; nothing was discarded")
             self._ledger(_encode(ledger), document)
             result = self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
             self._validate_all_layers(source, graph_raw, ledger, tokens)

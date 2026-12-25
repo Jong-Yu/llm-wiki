@@ -114,7 +114,7 @@ class RelationTests(KnowledgeFixture, unittest.TestCase):
     def test_combined_limit_corrupt_journal_and_cleanup_warning(self):
         self.accept()
         payload = self.payload(); before = self.tree()
-        with patch('core.modules.reviews.contracts.MAX_REVIEW_EVENTS', 1):
+        with patch('core.modules.reviews.contracts.MAX_REVIEW_BYTES', len(self.reviews._path('a.md').read_bytes()) + 10):
             with self.assertRaises(ReviewLimitError): self.relations.create('a.md', **payload)
         self.assertEqual(self.tree(), before)
         commit = ReviewStore._commit_locked

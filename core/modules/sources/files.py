@@ -101,13 +101,14 @@ def _object(pairs):
     return result
 
 
-def read_json(store, path):
+def read_json(store, path, *, maximum=None):
     # 한도보다 1바이트 더 읽어, 파일 크기 정보가 바뀌어도 실제 읽은 크기로 초과를 잡는다.
+    maximum = limits.MAX_JSON_BYTES if maximum is None else maximum
     try:
         increment("canonical_reads")
         with span("canonical_read"), open_regular(store, path) as stream:
-            raw = stream.read(limits.MAX_JSON_BYTES + 1)
-        if len(raw) > limits.MAX_JSON_BYTES:
+            raw = stream.read(maximum + 1)
+        if len(raw) > maximum:
             raise SourceCorruptError("A metadata record exceeds its byte limit.")
         value = json.loads(raw.decode("utf-8"), object_pairs_hook=_object,
                            parse_constant=lambda value: (_ for _ in ()).throw(ValueError()))
@@ -132,10 +133,10 @@ def _indexed_record(store, path):
     )
 
 
-def write_json(store, path, value):
+def write_json(store, path, value, *, maximum=None):
     """같은 디렉터리의 임시 파일을 fsync 후 교체한다. 다중 파일 거래는 아니다."""
     raw = canonical_json_bytes(value)
-    if len(raw) > limits.MAX_JSON_BYTES:
+    if len(raw) > (limits.MAX_JSON_BYTES if maximum is None else maximum):
         raise SourceLimitError("A metadata record exceeds its byte limit.")
     checked(store, path)
     if _indexed_record(store, path):
@@ -168,15 +169,16 @@ def write_json(store, path, value):
                     "error_type": type(error).__name__, "errno": error.errno}]
 
 
-def entries(store, directory, *, maximum):
-    # 항목 이름만 정렬해 반환한다. 폴더가 없으면 빈 목록이고, 너무 많거나 링크가 있으면 오류다.
+def entries(store, directory, *, maximum=None):
+    # 항목 이름만 정렬해 반환한다. 폴더가 없으면 빈 목록이고, 링크가 있으면 오류다.
+    # maximum은 한 작업의 범위를 정할 때만 준다. 사용자의 자료가 쌓이는 곳은 개수로 막지 않는다.
     checked(store, directory)
     try:
         with span("scan"), os.scandir(directory) as scan:
             result = []
             for entry in scan:
                 increment("scanned")
-                if len(result) >= maximum:
+                if maximum is not None and len(result) >= maximum:
                     raise SourceLimitError("The metadata scan limit was reached.")
                 if entry.is_symlink():
                     raise SourceCorruptError("Symbolic links are not allowed in source storage.")
@@ -186,15 +188,10 @@ def entries(store, directory, *, maximum):
         return []
 
 
-def original_usage(store, *, published=True, incoming=True):
-    """공개 카탈로그가 없는 원본과 수신 중 원본도 합산한다."""
+def incoming_usage(store):
+    """수신 중인 원본의 크기를 합산한다. 등록을 마친 원본은 합계로 막지 않는다."""
     total = count = 0
-    roots = []
-    if published:
-        roots.append(store.data_dir / "_sources")
-    if incoming:
-        roots.append(store.data_dir / "_incoming")
-    for root in roots:
+    for root in (store.data_dir / "_incoming",):
         stack = [(root, 0)]
         # stack에는 (다음에 살필 폴더, 깊이)를 넣는다. 재귀 호출 대신 반복으로 탐색 범위를 제한한다.
         while stack:

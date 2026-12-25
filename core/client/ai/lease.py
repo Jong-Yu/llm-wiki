@@ -7,11 +7,14 @@
 import asyncio
 from contextlib import suppress
 
-from core.client.transport import AnalysisClientError, api_call
+from core.client.transport import AnalysisClientError, storage_busy
 from core.client.supervision import supervise
 
 
 HEARTBEAT_SECONDS = 30
+# 서버의 사용권은 300초다. 저장소가 잠깐 바쁜 것으로 몇 분 걸린 AI 작업을 버리지 않되, 끝나기 전에 포기한다.
+BUSY_RETRY_SECONDS = 5
+BUSY_LIMIT_SECONDS = 180
 
 
 class LeaseKeeper:
@@ -35,14 +38,26 @@ class LeaseKeeper:
         try:
             while True:
                 await asyncio.sleep(HEARTBEAT_SECONDS)
-                result = await api_call(self.http, "POST", self.path, {
-                    "run_id": self.run_id, "expected_lease_revision": self.revision})
-                self.revision = result["lease_revision"]
+                await self._renew()
         except asyncio.CancelledError:
             raise
         except Exception:
             # 오류 원문에는 연결/인증 정보가 섞일 수 있어 고정된 실패 신호만 전달한다.
             self.failed.set()
+
+    async def _renew(self):
+        clock = asyncio.get_running_loop().time
+        deadline = clock() + BUSY_LIMIT_SECONDS
+        while True:
+            response = await self.http.request("POST", self.path, json={
+                "run_id": self.run_id, "expected_lease_revision": self.revision})
+            if response.status_code in {200, 201, 202}:
+                self.revision = response.json()["data"]["lease_revision"]
+                return
+            # storage_busy는 사용권이 바뀌지 않았다는 응답이다. 다른 실패는 전처럼 바로 멈춘다.
+            if not storage_busy(response) or clock() >= deadline:
+                raise AnalysisClientError("analysis_lease_lost")
+            await asyncio.sleep(BUSY_RETRY_SECONDS)
 
     def check(self):
         # 파일 저장 전에 호출하면 갱신 실패가 있었던 실행을 다음 단계로 진행시키지 않는다.

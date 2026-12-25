@@ -6,7 +6,7 @@ from core.modules.analysis_inputs.contracts import InputCorruptError, InputLimit
 from .contracts import CompletePartsCommand
 
 MAX_CONVERSION_TEXT_BYTES = 20 * 1024 * 1024
-MAX_CONVERSION_UNITS = 10000
+MAX_CONVERSION_UNITS = 64000  # 부분 64개 × 부분당 1,000단위
 
 
 def resolve(plans, manifest):

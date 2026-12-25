@@ -11,7 +11,7 @@ from uuid import uuid4
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash as digest
 from core.modules.ontology.context import _context_selection
-from .contracts import ReviewConflictError, ReviewValidationError, ReviewCorruptError, ReviewLimitError
+from .contracts import ReviewConflictError, ReviewValidationError, ReviewCorruptError
 from . import contracts
 from .values import _actor, _reason, _token, _target_entities
 from .state import _epoch, _scope
@@ -27,8 +27,6 @@ def validate(owner, ledger):
     entries = ledger.get("relation_events", [])
     if not isinstance(entries, list) or ("relation_events" in ledger and not entries):
         raise ReviewValidationError("Invalid authored relation journal")
-    if len(entries) + len(ledger['events']) + len(ledger.get('cleanup_events', [])) > contracts.MAX_REVIEW_EVENTS:
-        raise ReviewValidationError("Combined event limit exceeded")
     seen, requests, undone, previous = {}, set(), set(), None
     reserved = {event['id'] for event in ledger['events'] + ledger.get('cleanup_events', [])}
     for event in entries:
@@ -178,8 +176,6 @@ class RelationStore:
                     return self._receipt(document, previous, tokens['state_revision'])
                 if tokens['state_revision'] != expected_state_revision:
                     raise ReviewConflictError(document, expected_state_revision, tokens['state_revision'])
-                if len(ledger['events']) + len(ledger.get('cleanup_events', [])) + len(ledger.get('relation_events', [])) >= contracts.MAX_REVIEW_EVENTS:
-                    raise ReviewLimitError('Review history reached its event limit; nothing was discarded')
                 snapshot = self.reviews._render(source, raw, ledger, tokens, **self.scope)
                 machine = snapshot['machine_graph']
                 if snapshot['status'] != 'ready' or machine.get('schema_version') not in (3, 4, 5, 6):

@@ -13,7 +13,6 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from core.common.json_codec import canonical_json_bytes
 from core.common.read_index import CanonicalIndexUnavailable, CanonicalReadIndex
 from core.modules.analysis_jobs import contracts, queries, records
 from core.modules.analysis_jobs.store import JobStore
@@ -251,8 +250,7 @@ class JobReadIndexTests(unittest.TestCase):
                                   expected_job_revision=job["job_revision"])
         self.list_jobs()
         (root / "leases" / (claimed["run_id"] + ".json")).write_text('{"invalid":true}')
-        with patch.object(contracts, "MAX_TOTAL_METADATA_BYTES", 1):
-            self.assert_failure_matches_canonical(contracts.JobLimitError)
+        self.assert_failure_matches_canonical(contracts.JobCorruptError)
 
     def test_heartbeat_and_time_only_expiry_change_off_page_cursor_basis(self):
         jobs = sorted([self.create_job() for _ in range(3)], key=lambda job: job["job_id"])
@@ -275,25 +273,6 @@ class JobReadIndexTests(unittest.TestCase):
         expired = self.list_jobs()["items"][-1]
         self.assertEqual(expired["lease_status"], "expired")
         self.assertEqual(expired["lease_revision"], renewed["lease_revision"])
-        self.assertEqual(self.snapshot(), before)
-
-    def test_warm_metadata_and_owner_count_limits_use_all_canonical_jobs(self):
-        jobs = [self.create_job() for _ in range(3)]
-        self.list_jobs(limit=1)
-        total = sum(len(canonical_json_bytes(records.owned_state(self.jobs, job["job_id"], "tenant", "alice")))
-                    for job in jobs)
-        before = self.snapshot()
-        with patch.object(contracts, "MAX_TOTAL_METADATA_BYTES", total - 1), self.assertRaises(contracts.JobLimitError):
-            self.list_jobs(limit=1)
-        with patch.object(contracts, "MAX_JOBS", 2), self.assertRaises(contracts.JobLimitError):
-            self.list_jobs(limit=1)
-        self.assertEqual(self.snapshot(), before)
-        # The budget counts canonical JSON bytes, rather than whitespace on disk.
-        path = self.jobs.job_root(jobs[-1]["job_id"]) / "job.json"
-        path.write_text(json.dumps(json.loads(path.read_text()), indent=4))
-        before = self.snapshot()
-        with patch.object(contracts, "MAX_TOTAL_METADATA_BYTES", total):
-            self.assertEqual(self.list_jobs(limit=1)["scanned"], 3)
         self.assertEqual(self.snapshot(), before)
 
     def test_failed_creation_and_orphan_lease_are_preserved_without_auto_repair(self):

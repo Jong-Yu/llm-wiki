@@ -16,7 +16,6 @@ const pageSchema = z.object({
   items: z.array(z.unknown()),
   next_cursor: z.string().nullable(),
 });
-const MAX_PAGES = 4;
 export type ConversationSummary = z.infer<typeof summarySchema>;
 /** 대화 목록 점: 진행 중 · 확인 필요(새 답) · 실패. 없으면 점을 그리지 않습니다. */
 export type ThreadMark = 'running' | 'unread' | 'failed' | null;
@@ -93,7 +92,7 @@ export function useConversationStatus(
     const found = new Map<string, ConversationSummary>();
     let cursor: string | null = null;
     try {
-      for (let page = 0; page < MAX_PAGES; page += 1) {
+      do {
         const value = pageSchema.parse(
           await requestChat({
             ...access.session,
@@ -106,8 +105,7 @@ export function useConversationStatus(
           if (parsed.success) found.set(parsed.data.id, parsed.data);
         }
         cursor = value.next_cursor;
-        if (!cursor) break;
-      }
+      } while (cursor);
       if (live.current) setSummaries(found);
     } catch {
       /* 상태 점은 보조 정보라 읽지 못해도 대화는 그대로 씁니다. */
