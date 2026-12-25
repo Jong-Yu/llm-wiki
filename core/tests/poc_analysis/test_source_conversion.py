@@ -51,7 +51,7 @@ def docx_bytes(*, extras=False, image=False, header=False):
     if image:
         from PIL import Image
         pixels = BytesIO(); Image.new('RGB', (10, 10), 'white').save(pixels, format='PNG'); pixels.seek(0)
-        document.add_picture(pixels)
+        document.add_picture(pixels, width=3_000_000)
     if header:
         document.sections[0].header.paragraphs[0].text = 'Unread header condition.'
     raw = BytesIO(); document.save(raw)
@@ -154,15 +154,14 @@ class ConversionTest(unittest.TestCase):
         result = formats.convert_file(self.path, 'docx')
         self.assertEqual(result['state'], 'partial')
         self.assertFalse(result['complete'])
-        self.assertTrue(any('headers_footers_notes_images_or_embedded_objects_not_read' in item for item in result['unread_ranges']))
         self.assertTrue(any('revision_markup' in item for item in result['unread_ranges']))
 
-    def test_image_and_header_remain_partial(self):
+    def test_unread_image_remains_partial_while_header_text_is_kept(self):
         self.path.write_bytes(docx_bytes(image=True, header=True))
-        result = formats.convert_file(self.path, 'docx')
+        result = formats.convert_file(self.path, 'docx', ocr='never')
         self.assertEqual(result['state'], 'partial')
         self.assertFalse(result['complete'])
-        self.assertTrue(any('images_or_embedded_objects_not_read' in item for item in result['unread_ranges']))
+        self.assertTrue(any('picture_content_not_read' in item for item in result['unread_ranges']))
 
     def test_merged_cell_is_read_once_and_nested_table_is_reported_unread(self):
         from docx import Document

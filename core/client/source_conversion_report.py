@@ -7,7 +7,7 @@
 import re
 
 MAX_TEXT = 20 * 1024 * 1024
-MAX_UNITS = 10000
+MAX_UNITS = 64000  # 전송 상한(1,000단위 부분 64개, source_conversion_parts)과 같다.
 MAX_UNIT_TEXT = 4 * 1024 * 1024
 # 서버 보고의 경고·미독은 100항목까지다. 마지막 몇 칸은 분석 단계가 읽는 요약(AI 해석 후보 쪽 목록)에 남겨 둔다(D-169).
 MAX_NOTES = 100

@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | D-206 | `analysis` | [Claude로 추출할 때는 묶음을 절반 크기로 나누기](domains/analysis/DECISIONS.md#d-206--claude로-추출할-때는-묶음을-절반-크기로-나누기-2026-12-25) |
 | D-205 | `analysis` | [정하지 못한 관계는 문서 전체와 한 번 더 대조한 뒤 남은 것만 사람에게 묻기](domains/analysis/DECISIONS.md#d-205--정하지-못한-관계는-문서-전체와-한-번-더-대조한-뒤-남은-것만-사람에게-묻기-2026-12-24) |
+| D-204 | `sources` | [Word·Excel·PDF도 원본을 다시 열지 않아도 되게 읽는다](domains/sources/DECISIONS.md#d-204--wordexcelpdf도-원본을-다시-열지-않아도-되게-읽는다-2026-12-25) |
 | D-202 | `knowledge` | [쌓이는 자료는 개수와 합계 크기로 막지 않기](domains/knowledge/DECISIONS.md#d-202--쌓이는-자료는-개수와-합계-크기로-막지-않기-2026-12-24) |
 | D-201 | `knowledge` | [질문 근거의 같은 조각을 한 번만 보관하기](domains/knowledge/DECISIONS.md#d-201--질문-근거의-같은-조각을-한-번만-보관하기-2026-12-24) |
 | D-200 | `analysis` | [등록 위키 본문은 원본을 다시 열지 않아도 되게 표·제목·코드로 만든다](domains/analysis/DECISIONS.md#d-200--등록-위키-본문은-원본을-다시-열지-않아도-되게-표제목코드로-만든다-2026-12-24) |

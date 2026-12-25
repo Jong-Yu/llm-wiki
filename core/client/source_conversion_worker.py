@@ -51,6 +51,34 @@ def atomic_json(path, value):
         Path(name).unlink(missing_ok=True)
 
 
+class Checkpoints:
+    """단위마다 전체 보고를 다시 쓰면 단위 수의 제곱으로 느려지므로 쓰는 데 든 시간의 몇 배를 쉬고 쓴다.
+
+    끝난 보고(state가 running이 아님)는 항상 쓴다. 중간에 멈춰도 마지막으로 쓴 부분 결과가 남는다.
+    """
+    MIN_INTERVAL = .2
+    REST = 5
+
+    def __init__(self, path):
+        self.path, self.next, self.waiting = path, 0.0, None
+
+    def __call__(self, value):
+        started = time.monotonic()
+        if value.get("state") == "running" and started < self.next:
+            self.waiting = value
+            return
+        atomic_json(self.path, value)
+        self.waiting = None
+        finished = time.monotonic()
+        self.next = finished + max(self.MIN_INTERVAL, (finished - started) * self.REST)
+
+    def flush(self):
+        """실패로 끝날 때 아직 쓰지 않은 부분 결과를 남긴다."""
+        if self.waiting is not None:
+            with suppress(OSError, CheckpointWriteError):
+                atomic_json(self.path, self.waiting)
+
+
 def worker_failure(error):
     """파서 원문·파일 경로 없이 지원에 필요한 고정 분류와 OS 숫자만 남긴다."""
     code = (error.code if isinstance(error, CheckpointWriteError)
@@ -76,18 +104,20 @@ def main():
     parser.add_argument("--pictures", type=Path)
     parser.add_argument("--failure-report", type=Path)
     args = parser.parse_args()
+    checkpoints = Checkpoints(args.result)
     try:
         options = {"selected_page": args.page} if args.page is not None else {}
         if args.pictures is not None:
             from core.client.picture_ai import Pictures
             options["pictures"] = Pictures(args.pictures)
         convert_file(args.original, args.format, ocr=args.ocr, language=args.language,
-                     checkpoint=lambda value: atomic_json(args.result, value), **options)
+                     checkpoint=checkpoints, **options)
         if args.pictures is not None:
             # 기록을 남기지 못하면 부모가 AI 읽기를 건너뛴다. 끝난 변환은 실패로 바꾸지 않는다.
             with suppress(OSError):
                 options["pictures"].save()
     except Exception as error:
+        checkpoints.flush()
         if args.failure_report is not None:
             try:
                 # checkpoint와 다른 새 파일이므로 기존 부분 결과를 덮지 않는다.

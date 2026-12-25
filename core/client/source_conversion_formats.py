@@ -212,7 +212,8 @@ def _region(pictures, key, image, engine):
 
 def pdf_text_problem(text):
     """내장 문자의 판독 불가 신호만 본다. 읽을 수 있다고 판정해도 정확도를 보증하지 않는다."""
-    visible = [char for char in text if not char.isspace()]
+    # 차례의 점선은 글이 깨진 신호가 아니다.
+    visible = [char for char in re.sub(r"(?:[·.…‥]\s?){6,}", " ", text) if not char.isspace()]
     if not visible:
         return "pdf_text_empty"
     odd = sum(char == "\ufffd" or unicodedata.category(char) in ("Co", "Cc", "Cs", "Cn") for char in visible)
@@ -284,13 +285,15 @@ def pdf(path, result, ocr, *, selected_page=None, pictures=None):
         return tables_view.page_tables(document(), index)
 
     try:
-        _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, tables, pictures)
+        _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, tables, pictures,
+                   lambda index: tables_view.page_text(document(), index))
     finally:
         if "document" in state:
             state["document"].close()
 
 
-def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, tables, pictures):
+def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, relations, tables, pictures,
+               stored_text):
     if reader.is_encrypted:
         result.note("encrypted_pdf_not_read", "whole source")
         return
@@ -316,8 +319,15 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
         try:
             # 선택 쪽 재인식에서는 깨진 내장 문자 추출 때문에 OCR까지 막지 않는다.
             if selected_page is None:
-                text = page.extract_text() or ""
-                problem = pdf_text_problem(text)
+                # 띄어쓰기·문장부호 위치는 PDFium이 정확하다. 읽지 못한 쪽만 pypdf로 다시 읽는다.
+                try:
+                    text = stored_text(index)
+                    problem = pdf_text_problem(text)
+                except Exception:
+                    problem = "pdf_text_empty"
+                if problem:
+                    text = page.extract_text() or ""
+                    problem = pdf_text_problem(text)
                 needs_ocr = problem is not None
                 # 정상 내장 문자를 기본으로 쓰고 그림은 영역만 따로 읽어 덧붙인다(D-157·D-159).
                 if not needs_ocr and ocr == "auto" and page.get("/Resources", {}).get("/XObject"):
@@ -481,7 +491,7 @@ def preserve_xlsx_cell_blocks(result):
     result.total_bytes = size + other
 
 
-def xlsx(path, result):
+def xlsx(path, result, *, picture_text=None):
     require("openpyxl")
     check_archive(path)
     from openpyxl import load_workbook
@@ -540,20 +550,26 @@ def xlsx(path, result):
                             result.note("formula_cached_value_unavailable", f"{sheet.title}!{cell.coordinate}")
                     result.add(f"sheet-{sheet_index}-{cell.coordinate}",
                         location("cells", sheet=sheet.title, cells=cell.coordinate), text, "xlsx_values")
-        with ZipFile(path) as archive:
-            if any(name.startswith(("xl/drawings/", "xl/charts/", "xl/media/", "xl/embeddings/", "xl/externalLinks/")) for name in archive.namelist()):
-                result.note("embedded_images_charts_drawings_not_read", "workbook")
+        try:
+            from . import source_conversion_xlsx_drawings as drawings_view
+            notes = drawings_view.notes(path, result, picture_text)
+        except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError, StopIteration):
+            result.note("embedded_images_charts_drawings_not_read", "workbook")
+            notes = ""
     finally:
         formulas.close()
         values.close()
     if structure is not None:
         for issue in xlsx_view.non_anchor_issues(structure, result.result["units"]):
-            result.note(issue["code"], issue["scope"])
+            # 화면에 보이지 않는 값일 수 있지만 글자는 칸 기록에 남아 있으므로 미독이 아니다.
+            result.note(issue["code"], issue["scope"], unread=False)
     result.note("raw_values_and_formulas_only_no_recalculation_or_visual_layout", "workbook", unread=False)
     # 구조 설명을 맨 앞에 두고, 정확한 셀 기록은 코드 블록에 보존해 원문의 Markdown 기호가 문법으로 사라지지 않게 한다.
     if structure_text:
         result.add("workbook-structure", location("whole"), structure_text, "xlsx_structure")
         result.result["units"].insert(0, result.result["units"].pop())
+    if notes:
+        result.add("workbook-notes", location("whole"), notes, "xlsx_values")
     preserve_xlsx_cell_blocks(result)
 
 
@@ -591,7 +607,53 @@ def docx_mark(paragraph, qn):
     return "  " * min(listed, 8) + "- " if listed is not None and listed >= 0 else ""
 
 
-def docx(path, result):
+def docx_estimated_headings(document, qn):
+    """제목 스타일을 한 번도 쓰지 않은 문서에서 굵고 본문보다 작지 않은 짧은 문단을 제목으로 추정한다.
+
+    {문단 요소: 제목 수준(2부터)}을 돌려준다. 표지처럼 몇 번만 쓴 큰 글자는 가장 큰 절 제목과 같은 수준으로 둔다.
+    """
+    from docx.text.paragraph import Paragraph
+    paragraphs = [Paragraph(item, document) for item in document.element.body.iterchildren(qn("w:p"))]
+    if any(docx_mark(item, qn).startswith("#") for item in paragraphs):
+        return {}
+
+    def looks(paragraph):
+        runs = [run for run in paragraph.runs if run.text.strip()]
+        styles, style = [], paragraph.style
+        while style is not None and len(styles) < 12:
+            styles.append(style.font)
+            style = style.base_style
+        sizes = [run.font.size or next((font.size for font in styles if font.size), None) for run in runs]
+        bold = all(run.bold if run.bold is not None else next((font.bold for font in styles if font.bold is not None), False)
+                   for run in runs)
+        return bool(runs) and bold, max((size.pt if size else 0 for size in sizes), default=0)
+    normal = document.styles.element.xpath("w:docDefaults/w:rPrDefault/w:rPr/w:sz/@w:val")
+    base = float(normal[0]) / 2 if normal else 10.0
+    seen, weights = [], {}
+    for paragraph in paragraphs:
+        text = paragraph.text.strip()
+        if not text:
+            continue
+        bold, size = looks(paragraph)
+        size = size or base
+        if bold and len(text) <= 80 and not re.search(r"[\n\t]", text) and not docx_mark(paragraph, qn):
+            seen.append((paragraph._p, size))
+        else:
+            weights[size] = weights.get(size, 0) + len(text)
+    body = max(weights, key=weights.get) if weights else base
+    seen = [(item, size) for item, size in seen if size >= body]
+    cells = sum(1 for _ in document.element.body.iter(qn("w:tc")))
+    if len(seen) < 3 or len(seen) > (sum(bool(item.text.strip()) for item in paragraphs) + cells) * .4:
+        return {}
+    counts = {}
+    for _, size in seen:
+        counts[size] = counts.get(size, 0) + 1
+    top = max((size for size, count in counts.items() if count >= 5), default=max(counts))
+    order = sorted((size for size in counts if size <= top), reverse=True)
+    return {item: 2 if size >= top else min(6, 2 + order.index(size)) for item, size in seen}
+
+
+def docx(path, result, *, picture_text=None):
     """본문 순서와 표 좌표로 문단·셀을 읽는다. 쪽 위치는 제공하지 않는다."""
     result.result["execution"]["converter"] = "python-docx"
     require("docx", "python-docx")
@@ -600,15 +662,22 @@ def docx(path, result):
     from docx.oxml.ns import qn
     from docx.table import Table
     from docx.text.paragraph import Paragraph
+    from . import source_conversion_word as word_view
     document = Document(path)
+    section = document.sections[0] if len(document.sections) else None
+    page_area = (section.page_width or 0) * (section.page_height or 0) if section is not None else 0
     result.note(DOCX_MARKS, "DOCX", unread=False)
+    estimated = docx_estimated_headings(document, qn)
+    if estimated:
+        result.note("docx_headings_estimated_from_bold_text_and_size", "DOCX", unread=False)
     paragraph_index, table_index = 0, 0
-    for block in document.element.body.iterchildren():
+    for block_index, block in enumerate(document.element.body.iterchildren(), 1):
         if block.tag == qn("w:p"):
             paragraph_index += 1
             paragraph = Paragraph(block, document)
             result.add(f"paragraph-{paragraph_index}", location("paragraphs", start=paragraph_index, end=paragraph_index),
-                       docx_mark(paragraph, qn) + paragraph.text.lstrip("\n"), "docx_text")
+                       ("#" * estimated[block] + " " if block in estimated else docx_mark(paragraph, qn))
+                       + paragraph.text.lstrip("\n"), "docx_text")
         elif block.tag == qn("w:tbl"):
             table_index += 1
             table = Table(block, document)
@@ -624,11 +693,14 @@ def docx(path, result):
                         result.note("nested_table_not_read", f"table {table_index} row {row_index} column {column_index}")
         elif block.tag != qn("w:sectPr"):
             result.note("unsupported_body_block", "DOCX body")
-    with ZipFile(path) as archive:
-        if any(re.match(r"word/(header\d|footer\d|footnotes|endnotes|comments|media/|embeddings/)", name) for name in archive.namelist()):
-            result.note("headers_footers_notes_images_or_embedded_objects_not_read", "DOCX package")
-    if document.element.xpath(".//w:txbxContent | .//w:del | .//w:ins | .//w:sym | .//w:altChunk"):
-        result.note("textboxes_revision_markup_symbols_or_external_content_not_read", "DOCX body")
+        extras = word_view.block_extras(block, document.part, page_area, result, f"block {block_index}", picture_text)
+        if extras:
+            result.add(f"block-{block_index}", location("blocks", start=block_index, end=block_index), extras, "docx_text")
+    notes = word_view.package_notes(document, result)
+    if notes:
+        result.add("notes", location("whole"), notes, "docx_text")
+    if document.element.xpath(".//w:del | .//w:ins | .//w:sym | .//w:altChunk"):
+        result.note("revision_markup_symbols_or_external_content_not_read", "DOCX body")
     result.note("body_order_and_table_coordinates_only_no_physical_page_mapping", "DOCX", unread=False)
 
 
@@ -687,9 +759,9 @@ def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, s
         if format == "pdf":
             pdf(path, result, ocr, selected_page=selected_page, pictures=pictures)
         elif format == "xlsx":
-            xlsx(path, result)
+            xlsx(path, result, picture_text=picture_reader(pictures) if ocr != "never" else None)
         elif format == "docx":
-            docx(path, result)
+            docx(path, result, picture_text=picture_reader(pictures) if ocr != "never" else None)
         elif format == "pptx":
             presentation_view.pptx(path, result, picture_text=picture_reader(pictures) if ocr != "never" else None)
         elif format == "ppt":

@@ -82,17 +82,81 @@ def _covered(lines, at, start, end):
 
 
 def _characters(textpage, pdfium_c, ctypes):
-    """저장된 순서의 (문자, 가운데 x, 가운데 y, 왼쪽, 오른쪽). 위치 없는 공백·줄바꿈은 앞 글자를 따른다."""
-    output, place = [], None
+    """읽는 순서의 (문자, 가운데 x, 가운데 y, 왼쪽, 오른쪽, 폭 시작, 폭 끝, 높이). 위치 없는 공백·줄바꿈은 앞 글자를 따른다."""
+    output, place, half = [], None, 0
     values = [ctypes.c_double() for _ in range(4)]
+    loose = pdfium_c.FS_RECTF()
     for index in range(textpage.count_chars()):
-        char = chr(pdfium_c.FPDFText_GetUnicode(textpage, index))
+        code = pdfium_c.FPDFText_GetUnicode(textpage, index)
+        if 0xD800 <= code < 0xDC00:
+            half = code
+            continue
+        if 0xDC00 <= code < 0xE000:
+            # 둘로 나뉜 글자는 합치고, 짝이 없으면 읽지 못한 글자로 적는다.
+            code = 0x10000 + (half - 0xD800 << 10) + code - 0xDC00 if half else 0xFFFD
+        half = 0
+        # U+0002·U+FFFE는 PDFium이 줄 끝 붙임표 자리에 넣는 내부 표시다.
+        char = "-" if code in (2, 0xFFFE) else chr(code)
         if not char.isspace() and pdfium_c.FPDFText_GetCharBox(textpage, index, *(ctypes.byref(value) for value in values)):
             left, right, bottom, top = (value.value for value in values)
-            place = (left + right) / 2, (bottom + top) / 2, left, right
+            if pdfium_c.FPDFText_GetLooseCharBox(textpage, index, ctypes.byref(loose)):
+                # 글자 폭에는 앞뒤 여백이 들어 있어 '1'처럼 좁은 글자 옆을 띄어쓰기로 보지 않는다.
+                place = (left + right) / 2, (bottom + top) / 2, left, right, loose.left, loose.right, loose.top - loose.bottom
+            else:
+                place = (left + right) / 2, (bottom + top) / 2, left, right, left, right, top - bottom
         if place is not None and char != "\x00":
             output.append((char, *place))
+    return _in_reading_order(output)
+
+
+def _in_reading_order(characters):
+    """한 줄 안에서 문장부호 등이 늦게 저장된 경우만 왼쪽부터 다시 세우고, 벌어진 곳에 띄어쓰기를 둔다."""
+    output, line = [], []
+
+    def flush():
+        shown = [item for item in line if not item[0].isspace()]
+        back = sum(after[1] < before[1] - 1 for before, after in zip(shown, shown[1:]))
+        tall = max((item[2] for item in shown), default=0) - min((item[2] for item in shown), default=0)
+        wide = sorted(item[4] - item[3] for item in shown)
+        # 뒤로 가는 곳이 많으면 뒤집힌 글, 높이가 다르면 여러 줄이 섞인 것이므로 저장 순서를 따른다.
+        if not back or back > len(shown) * .3 or tall > wide[len(wide) // 2] * 1.2:
+            output.extend(line)
+        else:
+            shown.sort(key=lambda item: item[1])
+            for before, item in zip([None, *shown], shown):
+                if before and item[5] - before[6] > wide[len(wide) // 2] * .25:
+                    output.append((" ", *before[1:]))
+                output.append(item)
+        line.clear()
+    for item in characters:
+        if item[0] in "\r\n":
+            flush()
+            output.append(item)
+        else:
+            last = next((before for before in reversed(line) if not before[0].isspace()), None)
+            if last and not item[0].isspace() and item[1] < last[1] and last[2] - item[2] > .8 * min(last[7], item[7]):
+                # 줄바꿈 없이 저장된 다음 줄. 아래 줄의 왼쪽으로 돌아간 곳에서 나눈다.
+                flush()
+                output.append(("\n", *last[1:]))
+            line.append(item)
+    flush()
     return output
+
+
+def page_text(document, index):
+    """쪽에 저장된 글자를 줄 순서대로 읽는다. 표의 칸도 같은 글자에서 나누므로 서로 어긋나지 않는다."""
+    import ctypes
+    import pypdfium2.raw as pdfium_c
+    page = document[index]
+    try:
+        textpage = page.get_textpage()
+        try:
+            text = "".join(char for char, *_ in _characters(textpage, pdfium_c, ctypes))
+        finally:
+            textpage.close()
+    finally:
+        page.close()
+    return "\n".join(line.rstrip() for line in re.split(r"\r\n|\r|\n", text))
 
 
 def _crossing_lines(characters, cell_at):
@@ -138,7 +202,7 @@ def _table(rows, columns, characters):
         row = next(index for index in range(height) if y > ys[index + 1])
         return owner[row, bisect_right(xs, x) - 1][:2]
     crossing = _crossing_lines(characters, cell_at)
-    for index, (char, x, y, _, _) in enumerate(characters):
+    for index, (char, x, y, *_) in enumerate(characters):
         if index not in crossing and (key := cell_at(x, y)) is not None:
             found[key].append(char)
     texts = {key: "\n".join(line.strip() for line in re.split(r"[\r\n]+", "".join(chars)) if line.strip())

@@ -86,7 +86,6 @@
 }
 .documentBody {
   min-width: 0;
-  max-width: var(--wiki-layout-content-reading-width);
 }
 .hint {
   font-size: var(--wiki-font-size-12);
@@ -94,8 +93,8 @@
   color: var(--wiki-color-text-secondary);
   margin: 12px 0 !important;
 }
+// 본문은 표·코드가 많아 읽기 폭으로 제한하지 않고 속성 옆 공간을 모두 씁니다.
 .markdown {
-  max-width: var(--wiki-layout-content-reading-width);
   padding-bottom: var(--wiki-space-24);
   // 시안 DH: 본문은 16px · 줄 높이 28px, 줄마다 한 줄로 보입니다(원문 줄바꿈 유지).
   font-size: var(--wiki-font-size-16);

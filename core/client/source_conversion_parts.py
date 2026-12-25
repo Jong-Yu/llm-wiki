@@ -5,7 +5,7 @@ import re
 
 import httpx2
 
-from core.client.transport import AnalysisClientError
+from core.client.transport import AnalysisClientError, request_when_free
 
 PART_TEXT_BYTES = 4 * 1024 * 1024
 PART_TRANSPORT_BYTES = 6 * 1024 * 1024
@@ -69,23 +69,30 @@ def _part_receipt(value, body, part_id):
     return {'part_id': part_id, 'part_revision': value['revision']}
 
 
+def _error_code(response):
+    try:
+        code = response.json().get('error', {}).get('code')
+    except (ValueError, AttributeError):
+        code = None
+    return code if isinstance(code, str) and re.fullmatch(r'[a-z0-9_]{1,80}', code) else 'report_rejected'
+
+
 async def _write_then_read(http, post, get, body, check):
     """기존 영수증을 먼저 읽고 없을 때 한 번 보내며 응답 유실 뒤에는 조회만 한다."""
-    existing = await http.get(get)
+    existing = await request_when_free(http, 'GET', get)
     if existing.status_code == 200:
         return check(existing.json()['data'])
     if existing.status_code != 404:
         raise AnalysisClientError('report_save_unconfirmed')
     try:
-        response = await http.post(post, json=body)
+        response = await request_when_free(http, 'POST', post, body)
         if response.status_code in {200, 201}:
             return check(response.json()['data'])
         if response.status_code < 500:
-            code = response.json().get('error', {}).get('code', 'report_rejected')
-            raise ReportRejected(code if isinstance(code, str) and re.fullmatch(r'[a-z0-9_]{1,80}', code) else 'report_rejected')
+            raise ReportRejected(_error_code(response))
     except httpx2.HTTPError:
         pass
-    response = await http.get(get)
+    response = await request_when_free(http, 'GET', get)
     if response.status_code == 200:
         return check(response.json()['data'])
     raise AnalysisClientError('report_save_unconfirmed')
