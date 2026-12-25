@@ -100,7 +100,7 @@ async def find(graph, *, source, call):
             value = await call(f"recheck-{number:02}", prompt(batch, entities, source), SCHEMA)
         except AnalysisClientError as error:
             # AI의 답을 못 받은 경우만 건너뛴다. 권한·사용권·취소·판본 변경은 그대로 멈춘다.
-            if not error.code.startswith("ai_") or error.code == "ai_cancelled":
+            if not error.code.startswith("ai_") or error.code in {"ai_cancelled", "ai_rate_limited"}:
                 raise
             failed.append(number)
             return {}

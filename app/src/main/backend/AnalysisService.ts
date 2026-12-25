@@ -1110,6 +1110,9 @@ export class AnalysisService {
             )
               message =
                 '이전 단계의 저장 영수증을 확정할 수 없어 실행을 멈췄습니다. 결과를 먼저 확인해 주세요.';
+            else if (failure.error.code === 'ai_rate_limited')
+              message =
+                'AI 사용 한도에 도달해 멈췄습니다. 끝난 부분은 보관했습니다. 사용량이 회복된 뒤 다시 시작하면 이어서 진행합니다.';
             else if (failure.error.code === 'ai_timeout')
               message =
                 '개인 AI 응답 시간이 초과되었습니다. 서버에 먼저 저장된 결과를 확인해 주세요.';

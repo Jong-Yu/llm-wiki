@@ -68,11 +68,13 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
         checks, warnings = await recheck.find(START, source="가" * (recheck.MAX_SOURCE_CHARACTERS + 1), call=None)
         self.assertEqual((checks, len(warnings)), ({}, 1))
 
-        async def cancelled(name, prompt, schema):
-            raise AnalysisClientError("ai_cancelled")
+        # 사용량이 다 되면 후보를 모두 사람에게 넘기지 않고 멈춘다. 끝난 묶음은 남아 있어 이 단계부터 잇는다.
+        for code in ("ai_cancelled", "ai_rate_limited"):
+            async def stopped(name, prompt, schema):
+                raise AnalysisClientError(code)
 
-        with self.assertRaises(AnalysisClientError):
-            await recheck.find(START, source=SOURCE, call=cancelled)
+            with self.assertRaisesRegex(AnalysisClientError, code):
+                await recheck.find(START, source=SOURCE, call=stopped)
 
     async def test_whole_document_goes_with_every_batch(self):
         seen = []
