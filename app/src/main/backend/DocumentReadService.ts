@@ -288,9 +288,14 @@ export class DocumentReadService {
         );
         url.searchParams.set('document', request.document);
         url.searchParams.set('profile', selection.profile);
-        const result = await readApiJson(url.href, token, controller, {
-          maxResponseBytes: 16 * 1024 * 1024,
-        });
+        if (request.claimId) url.searchParams.set('claim_id', request.claimId);
+        const options = { maxResponseBytes: 16 * 1024 * 1024 };
+        let result = await readApiJson(url.href, token, controller, options);
+        // 이전 서버는 claim_id를 몰라 422로 거절하므로 문서 전체를 읽습니다.
+        if (!result.ok && request.claimId && result.error.status === 422) {
+          url.searchParams.delete('claim_id');
+          result = await readApiJson(url.href, token, controller, options);
+        }
         if (!result.ok) return result;
         try {
           const data = parseDocumentKnowledgeResponse(

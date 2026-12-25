@@ -13,6 +13,11 @@ class KnowledgeQuery(Model):
     profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
 
 
+class DocumentKnowledgeQuery(KnowledgeQuery):
+    """claim_id를 주면 문서 전체 대신 그 주장의 판단에 필요한 부분만 받는다."""
+    claim_id: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+
+
 class SearchQuery(Model):
     """주소의 검색어와 페이지 크기를 검증한다. 문자열 검색이지 의미 검색은 아니다."""
     query: str = Field(min_length=1, max_length=200)
@@ -227,4 +232,6 @@ class DocumentKnowledge(Model):
     relation_history: list[dict[str, JsonValue]]
     selection: dict[str, JsonValue]
     needs_review: bool
+    # 값이 있으면 문서 전체가 아니라 그 주장만 남긴 응답이다.
+    focus_claim_id: str | None = None
     access: Access

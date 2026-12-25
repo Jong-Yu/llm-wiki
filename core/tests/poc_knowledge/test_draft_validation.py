@@ -147,6 +147,21 @@ class DraftValidationTests(unittest.TestCase):
         self.assertFalse(result["repairable"])
         self.assertEqual(result["item_diagnostics"]["uninspected_items"], 2)
 
+    def test_repeated_entity_with_many_claims_can_still_be_repaired(self):
+        value = submission()
+        value["entities"].append({"id": "other_b", "type": "system", "label": "B", "evidence": BODY.strip()})
+        claim = value["relations"][0]
+        value["relations"] = [{**deepcopy(claim), "object": "other_b"} for _ in range(30)]
+        result = self.check(value)
+        self.assertEqual((result["passed"], result["repairable"], result["truncated"]), (False, True, False))
+        first = result["errors"][0]
+        self.assertEqual((first["path"], first["duplicate_of"]), ("/entities/2", "/entities/1"))
+        self.assertIn("different things", first["message"])
+        # 딸린 오류는 한도 안에서만 보여 주되 전체 개수는 남긴다.
+        self.assertEqual(len(result["errors"]), 20)
+        self.assertEqual({item["code"] for item in result["errors"][1:]}, {"dependency_error"})
+        self.assertEqual(result["item_diagnostics"]["dependency_errors"], 30)
+
     def test_json_depth_nodes_size_cycles_and_non_json_are_rejected(self):
         cycle = {}; cycle["self"] = cycle
         deep = {}; cursor = deep

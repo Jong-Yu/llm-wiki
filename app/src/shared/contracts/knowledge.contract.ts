@@ -39,6 +39,8 @@ export type KnowledgeEntity = z.infer<typeof knowledgeEntitySchema>;
 export const knowledgeRequestSchema = z.strictObject({
   connectionId: text,
   document: text.refine(isDocumentPath),
+  /** 주면 문서 전체 대신 이 주장의 판단에 필요한 부분만 받습니다. */
+  claimId: revision.optional(),
 });
 const rawAccess = z.object({
   user_id: text,

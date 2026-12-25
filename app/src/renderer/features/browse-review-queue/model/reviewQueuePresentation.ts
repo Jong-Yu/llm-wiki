@@ -83,7 +83,7 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
     reference: item.ref.reference,
     statusLabel:
       item.status === 'unreviewed'
-        ? '검토 대기'
+        ? '판단 대기'
         : item.status === 'defer'
           ? '보류'
           : '다시 검토',

@@ -19,6 +19,7 @@ from core.client.transport import AnalysisClientError, client_error_code
 from core.common.json_codec import canonical_json_bytes
 from core.modules.access.auth import initialize_auth
 from core.modules.access.policy import AccessPolicy
+from core.modules.analysis_results.contracts import ResultError
 from core.modules.analysis_results.diagnostics import empty_report
 from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import RulesetRegistry
@@ -28,6 +29,31 @@ from core.runtime.client_platform import private_directory, write_new
 from core.runtime.extraction_schema import build_submission_schema
 from core.tests.poc_access.fixtures import grant_test_membership
 from core.tests.poc_analysis.test_source_line_reference import prompt_data
+
+
+class ErrorLimitTests(unittest.TestCase):
+    """오류 목록이 찼을 때 원인인 진단 오류가 딸린 오류에 밀려 수정 기회를 잃지 않게 한다."""
+    def inspect(self, kinds):
+        report = {"passed": False, "repairable": True, "truncated": False, "full_validation": {"status": "failed"},
+                  "errors": [{"path": f"/{at}", "code": kind, "kind": kind} for at, kind in enumerate(kinds)],
+                  "limits": {"max_errors": 20}}
+        basis = dict.fromkeys(("source", "document", "expected_revision", "schema", "manifest", "components"))
+        with patch.object(draft_validation, "validate_draft", return_value=report), \
+             patch.object(draft_validation, "validate_diagnostics", side_effect=ResultError("invalid_diagnostics")):
+            return draft_validation.inspect({"submission": {}, "diagnostics": {}}, basis)
+
+    def test_dependent_error_gives_way_to_a_diagnostic_error(self):
+        report = self.inspect(["first_failure"] * 6 + ["dependent"] * 14)
+        self.assertTrue(report["repairable"])
+        self.assertFalse(report["truncated"])
+        self.assertEqual([error["kind"] for error in report["errors"]],
+                         ["first_failure"] * 6 + ["dependent"] * 13 + ["diagnostics"])
+
+    def test_full_list_of_causes_still_refuses_repair(self):
+        report = self.inspect(["first_failure"] * 20)
+        self.assertFalse(report["repairable"])
+        self.assertTrue(report["truncated"])
+        self.assertEqual(len(report["errors"]), 20)
 
 
 class DraftAdapter:

@@ -118,12 +118,11 @@ function relationBadge(
         : { label: '관계 상태 확인 불가', variant: 'destructive' };
 }
 
-/** 관계 탭의 판단 표시입니다. 용어는 확정 목록(승인·수정·보류·반려·판단 대기·연결 후보)을 따릅니다. */
+/** 관계 탭의 판단 표시입니다. 원문 근거가 있는 관계는 승인 없이 쓰므로 ‘AI 추출’로 표시합니다(D-199). */
 function decisionBadge(row: DocumentRelationRow): {
   label: string;
   variant: 'success' | 'neutral' | 'info' | 'destructive' | 'outline';
 } {
-  if (row.candidate) return { label: '연결 후보', variant: 'outline' };
   switch (row.decision) {
     case 'accept':
       return { label: '승인', variant: 'success' };
@@ -134,7 +133,9 @@ function decisionBadge(row: DocumentRelationRow): {
     case 'reject':
       return { label: '반려', variant: 'destructive' };
     default:
-      return { label: '판단 대기', variant: 'info' };
+      return row.candidate
+        ? { label: '판단 대기', variant: 'info' }
+        : { label: 'AI 추출', variant: 'outline' };
   }
 }
 
@@ -428,7 +429,7 @@ function LoadedDocument({
   const pendingCount =
     relationValue?.rows.filter(
       (row: DocumentRelationRow): boolean =>
-        !row.candidate && row.decision === 'unreviewed',
+        row.candidate && row.decision === 'unreviewed',
     ).length ?? 0;
   const updatedRecord =
     current.authorship?.status === 'recorded'

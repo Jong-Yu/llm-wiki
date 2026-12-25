@@ -594,7 +594,7 @@ export class ImportProcessingSession {
         ? '문서·관계 저장이 확인됐습니다. 후속 AI 작업이 계속 진행 중입니다.'
         : complete
           ? this.#extract
-            ? 'Markdown 본문과 관계 추출의 저장 결과를 확인했습니다. 추출된 관계는 검토 전 상태입니다.'
+            ? 'Markdown 본문과 관계 추출의 저장 결과를 확인했습니다. 근거로 판단할 수 없는 관계만 할 일에 올립니다.'
             : 'Markdown 본문의 저장 결과를 확인했습니다.'
           : active
             ? '선택한 개인 CLI가 작업을 진행 중입니다. 실제 저장 결과를 확인하고 있습니다.'

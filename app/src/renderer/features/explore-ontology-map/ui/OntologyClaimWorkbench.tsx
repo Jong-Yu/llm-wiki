@@ -118,6 +118,10 @@ export function OntologyClaimWorkbench({
   const basis = state.basis;
   const lines = basis.body.split('\n');
   const range = evidenceRange(basis, lines);
+  const hasQuote = !!valueObject(
+    basis.assertion.claim?.reviewed_value.evidence ??
+      basis.assertion.claim?.value.evidence,
+  );
   // 문서 정보(앞머리)는 근거 앞뒤 줄로 보이지 않게 건너뜁니다.
   const infoEnd = frontMatterEnd(lines);
   const before =
@@ -168,7 +172,9 @@ export function OntologyClaimWorkbench({
             </p>
           ) : (
             <p className="text-muted-foreground">
-              근거 줄을 원문에서 찾지 못했습니다. 문서를 열어 확인해 주세요.
+              {hasQuote
+                ? '근거 줄을 원문에서 찾지 못했습니다. 문서를 열어 확인해 주세요.'
+                : '이 관계를 뒷받침하는 원문 구절이 없습니다.'}
             </p>
           )}
           {after !== null && after.trim() !== '' && (

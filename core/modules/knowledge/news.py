@@ -102,7 +102,7 @@ class NewsStore:
         return items
 
     def _relations(self, since, skipped):
-        """최근 7일 안에 추출된 문서마다 검토 대기 관계 수를 ‘할 일에 올림’ 소식으로 만든다."""
+        """최근 7일 안에 추출된 문서마다 판단이 필요한 관계 수를 ‘할 일에 올림’ 소식으로 만든다."""
         queue, _, missing, _ = tenant_collect(self.store, self.actor, kind="review_queue", states=["unreviewed"])
         skipped.extend(missing)
         counts = {}

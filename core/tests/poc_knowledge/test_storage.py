@@ -43,6 +43,9 @@ OLD_ACTOR = {key: value for key, value in ACTOR.items() if key != "access_revisi
 BODY = "A uses B.\n"
 ENTITIES = [{"id": char.lower(), "label": char, "type": "system", "evidence": BODY.strip()} for char in "AB"]
 RELATIONS = [{"subject": "a", "predicate": "uses", "object": "b", "evidence": BODY.strip()}]
+# 근거로 정하지 못해 사람의 판단을 기다리는 후보(D-199).
+CANDIDATES = [{"id": "maybe", "subject": "b", "predicate": "depends_on", "object": "a", "evidence": None,
+               "reason": "원문에 방향이 없다.", "question": "B가 A에 의존합니까?"}]
 
 
 class KnowledgeFixture:
@@ -431,8 +434,8 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
 
     def test_access_revision_drives_concept_and_queue_currentness(self):
         for name in ("a.md", "b.md"):
-            self.document(name)
-            self.generate(name)
+            source = self.document(name)
+            self.ontology.generate(name, source.revision, deepcopy(ENTITIES), deepcopy(RELATIONS), deepcopy(CANDIDATES))
         def find(actor):
             return ConceptStore(self.wiki, actor=actor).find("A", documents=["a.md"], as_of="2026-10-28T00:00:00+00:00")
         other_signup = {**ACTOR, "policy_revision": "2" * 64}

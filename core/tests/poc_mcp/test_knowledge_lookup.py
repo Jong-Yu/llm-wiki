@@ -107,12 +107,12 @@ class KnowledgeLookupTests(ServerFixture):
         self.assertTrue(result["ok"], result)
         [listed] = result["documents"]
         self.assertEqual(listed["status"], "ready")
-        self.assertTrue(listed["needs_review"])
+        self.assertFalse(listed["needs_review"])
         self.assertEqual(listed["claim_decisions"], {"unreviewed": len(RELATIONS)})
         knowledge = result["evidence"]["knowledge"]
         claims = [item for item in knowledge["items"] if item["kind"] == "claim"]
         self.assertTrue(claims)
-        self.assertTrue(all(item["decision"] == "unreviewed" and item["needs_review"] for item in claims))
+        self.assertTrue(all(item["decision"] == "unreviewed" and not item["needs_review"] for item in claims))
         self.assertNotIn("retrieval", knowledge["scope"])
         self.assertEqual(knowledge["scope"]["semantic_completeness"], "not_proven")
 

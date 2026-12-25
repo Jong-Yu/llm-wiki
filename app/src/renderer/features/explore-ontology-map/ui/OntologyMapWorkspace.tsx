@@ -1,4 +1,5 @@
 import { documentDisplayName } from '@renderer/domains/documents';
+import { awaitsJudgment } from '@renderer/domains/ontology';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
@@ -990,10 +991,20 @@ export function OntologyMapWorkspace({
     ? reviewDocuments.find(
         (item: OntologyReviewDocument): boolean =>
           item.knowledge.document === scopeDocument &&
-          item.current.length > 0 &&
-          pendingCount(item) === 0,
+          pendingCount(item) === 0 &&
+          // 판단한 것이 하나도 없는 문서는 끝 화면 없이 관계 목록을 바로 보입니다.
+          item.current.some(
+            ({ claim }: OntologyReviewRow): boolean =>
+              claim.decision !== 'unreviewed',
+          ),
       )
     : undefined;
+  // 승인 없이 쓰는 AI 추출 관계도 고치거나 반려할 수 있게 목록을 남깁니다(D-199).
+  const reviewListHidden =
+    reviewDone?.current.every(
+      ({ claim }: OntologyReviewRow): boolean =>
+        claim.decision !== 'unreviewed',
+    ) ?? false;
   const relationTodo = useRelationTodo(Boolean(reviewDone));
   const loadedNext = reviewDone
     ? reviewDocuments.find(
@@ -1656,11 +1667,14 @@ export function OntologyMapWorkspace({
             onMap={closeTask}
           />
         )}
-        {/* 판단을 마친 문서는 끝 화면만 둡니다(시안 OD-07). 목록은 지도·할 일에서 다시 엽니다. */}
-        {!reviewDone && (
-          <p>거절·보류된 주장과 미확정 후보도 선택해 검토할 수 있습니다.</p>
+        {/* 모든 관계에 판단 기록이 있으면 끝 화면만 둡니다(시안 OD-07). */}
+        {!reviewListHidden && (
+          <p>
+            원문 근거가 있는 관계는 승인 없이 쓰입니다. 잘못된 관계는 선택해
+            수정하거나 반려할 수 있습니다.
+          </p>
         )}
-        <div hidden={!!reviewDone}>
+        <div hidden={reviewListHidden}>
           {basisError && <p role="alert">{basisError.message}</p>}
           {reviewDocuments.map(
             ({
@@ -1688,7 +1702,9 @@ export function OntologyMapWorkspace({
                           ? '후보 · '
                           : ''}
                         {{
-                          unreviewed: '검토 대기',
+                          unreviewed: awaitsJudgment(claim)
+                            ? '판단 대기'
+                            : 'AI 추출',
                           accept: '확인됨',
                           edit: '정정됨',
                           reject: '거절',

@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from core.api.dependencies import access_value
 from core.modules.knowledge.news import NewsStore
 from core.modules.ontology.store import OntologyStore
-from core.tests.poc_knowledge.test_storage import ENTITIES, RELATIONS
+from core.tests.poc_knowledge.test_storage import CANDIDATES, ENTITIES, RELATIONS
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
@@ -32,7 +32,8 @@ class NewsTests(ServerFixture):
                         actor=self.other, origin="human", reason="내용 보강")
         self.store.save("mine.md", "내 문서\n", expected_revision=None, actor=self.actor, origin="human")
         ontology = OntologyStore(self.store)
-        ontology.generate("example.md", self.store.read("example.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        ontology.generate("example.md", self.store.read("example.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS),
+                          deepcopy(CANDIDATES))
         news = self.post("/news/query")["data"]
         kinds = {(item["kind"], item["document"]) for item in news["items"]}
         # 내가 저장한 문서는 소식이 아니다.
@@ -41,7 +42,7 @@ class NewsTests(ServerFixture):
         saved = next(item for item in news["items"] if item["kind"] == "document_saved")
         self.assertEqual((saved["actor_name"], saved["origin"], saved["count"]), ("김동료", "human", 2))
         relations = next(item for item in news["items"] if item["kind"] == "relations_ready")
-        self.assertGreater(relations["count"], 0)
+        self.assertEqual(relations["count"], len(CANDIDATES))
         self.assertEqual(news["unread_count"], len(news["items"]))
         self.assertTrue(all(item["unread"] for item in news["items"]))
 

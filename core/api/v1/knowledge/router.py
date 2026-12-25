@@ -19,10 +19,11 @@ from core.modules.knowledge.todo import todo_query
 from core.modules.knowledge.news import NewsStore
 from core.modules.notifications.store import NotificationStore
 from core.modules.ontology.status import graph_status
+from core.modules.reviews.projection import focus_claim
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
 from .schemas import (
-    DocumentKnowledge, KnowledgeQuery, SearchQuery, ConnectionsQuery,
+    DocumentKnowledge, DocumentKnowledgeQuery, KnowledgeQuery, SearchQuery, ConnectionsQuery,
     ContextRequest, FindRequest, ConceptRequest, ImpactRequest,
     ReviewQueueRequest, HistoryRequest, QuestionContextRequest, TodoRequest,
     NewsRequest, NewsSeen, NewsDismiss,
@@ -36,10 +37,13 @@ from .glossary_schemas import GlossaryRequest, GlossaryCard
 router = APIRouter(tags=["knowledge"])
 
 
-@router.get("/documents/knowledge", response_model=Envelope[DocumentKnowledge])
-def knowledge(query: Annotated[KnowledgeQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
-    """전체 원장과 현재 관점의 유효 지식·보류 상태·출처를 함께 읽는다."""
+# 전체 조회에는 focus_claim_id를 넣지 않아 기존 응답과 MCP 조회의 모양이 같다.
+@router.get("/documents/knowledge", response_model=Envelope[DocumentKnowledge], response_model_exclude_unset=True)
+def knowledge(query: Annotated[DocumentKnowledgeQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
+    """전체 원장과 현재 관점의 유효 지식·보류 상태·출처를 함께 읽는다. claim_id를 주면 검증 뒤 그 주장만 보낸다."""
     value = ReviewStore(scope.store).query(query.document, domain=scope.domain, viewpoint=scope.viewpoint)
+    if query.claim_id is not None:
+        value = focus_claim(value, query.claim_id)
     return envelope({**value, "access": access_value(scope)})
 
 
@@ -144,7 +148,7 @@ async def impact(request: Request, tenant: str, token: Annotated[str, Depends(cr
 
 @router.post("/review-queue/query", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(ReviewQueueRequest))
 async def queue(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    """명시 문서·대응의 미검토/보류/옛 기준 항목만 페이지로 모은다."""
+    """명시 문서·대응의 근거 부족 후보/보류/옛 기준 항목만 페이지로 모은다."""
     return await json_operation(request, tenant, token, ReviewQueueRequest, "read", lambda scope, body:
         review_queue(scope.store, access_value(scope), **body.model_dump(exclude={"profile"})))
 

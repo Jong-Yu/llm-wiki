@@ -4,7 +4,7 @@ import { isPublicWebUrl } from '@contracts/webEvidence.contract';
 
 type CitationFact = { label: string; text: string };
 const decisions: Record<string, string> = {
-  unreviewed: '미검토',
+  unreviewed: 'AI 추출',
   accept: '원문 대조 확인',
   edit: '원문 근거 정정',
   reject: '거절',

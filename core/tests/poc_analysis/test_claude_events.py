@@ -66,6 +66,16 @@ class ClaudeSystemEventTests(unittest.TestCase):
             events(json.dumps(tool), None)
         self.assertEqual(caught.exception.code, "ai_unexpected_tool_activity")
 
+    def test_answer_cut_before_output_is_not_reported_as_tool_use(self):
+        # 출력 한도에 닿으면 CLI가 답 없이 이어 가라는 사용자 글을 스스로 넣는다(D-206).
+        events = _Events()
+        events(json.dumps({"type": "assistant", "session_id": SESSION,
+                           "message": {"content": [{"type": "thinking", "thinking": "..."}]}}), None)
+        with self.assertRaises(AIAdapterError) as caught:
+            events(json.dumps({"type": "user", "session_id": SESSION,
+                               "message": {"content": [{"type": "text", "text": "Resume"}]}}), None)
+        self.assertEqual(caught.exception.code, "ai_incomplete_turn")
+
     def test_public_text_and_structured_output_are_distinct_and_thinking_is_not_forwarded(self):
         received = []
         update = "[[wiki-work-update]]두 규칙의 예외를 확인하겠습니다.[[/wiki-work-update]]"

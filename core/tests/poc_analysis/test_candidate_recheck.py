@@ -1,0 +1,91 @@
+"""후보를 문서 전체와 다시 대조하는 단계: 인용 확인, 엇갈림, 적용, 실패 규칙을 확인한다(D-205)."""
+
+from copy import deepcopy
+import unittest
+
+from core.client.ai import candidate_recheck as recheck
+from core.client.transport import AnalysisClientError
+from core.tests.poc_analysis.test_part_links import GRAPH, Q, SOURCE, check
+
+SAME = "Notification은 알림 서비스이다."
+USES = "장애가 나면 알림 서비스는 Kafka를 쓴다."
+
+
+def candidate(identifier, subject, predicate, target, evidence=None, **qualifiers):
+    return {"id": identifier, "subject": subject, "predicate": predicate, "object": target, "reason": "r", "question": "q",
+            "qualifiers": {**Q, **qualifiers}, **({"evidence": evidence} if evidence else {})}
+
+
+CANDIDATES = [candidate("link-000", "s00-notify", "same_as", "s02-notification"),
+              candidate("link-001", "s00-notify", "uses", "s01-kafka", USES, condition="장애가 나면"),
+              candidate("link-002", "s01-kafka", "same_as", "s02-notification")]
+START = {**GRAPH, "relation_candidates": CANDIDATES}
+
+
+def row(identifier, verdict, *quotes, against=()):
+    return {"id": identifier, "verdict": verdict, "quotes": list(quotes), "against": list(against), "why": "이유"}
+
+
+class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
+    def verdicts(self, *rows):
+        return {key: value["verdict"] for key, value in recheck.accept({"checks": list(rows)}, CANDIDATES, SOURCE).items()}
+
+    def test_only_exact_quotes_settle_a_candidate(self):
+        self.assertEqual(self.verdicts(row("link-000", "confirmed", SAME), row("link-001", "confirmed", USES, "없는 문장"),
+                                       row("link-002", "rejected"), row("link-999", "confirmed", SAME)),
+                         {"link-000": "confirmed", "link-001": "unresolved", "link-002": "unresolved"})
+
+    def test_a_passage_that_says_otherwise_keeps_the_question_open(self):
+        self.assertEqual(self.verdicts(row("link-000", "confirmed", SAME, against=["Kafka는 이벤트를 전달한다."])),
+                         {"link-000": "unresolved"})
+
+    def test_confirmed_becomes_a_relation_and_rejected_leaves(self):
+        before = deepcopy(START)
+        checks = recheck.accept({"checks": [row("link-000", "confirmed", SAME), row("link-001", "confirmed", SAME),
+                                            row("link-002", "rejected", SAME)]}, CANDIDATES, SOURCE)
+        graph, applied = recheck.apply(START, checks, check)
+        self.assertEqual(START, before)
+        self.assertEqual(graph["relation_candidates"], [])
+        self.assertEqual([(item["predicate"], item["evidence"]) for item in graph["relations"]],
+                         [("same_as", SAME), ("uses", USES)])
+        self.assertEqual(graph["relations"][1]["qualifiers"]["condition"], "장애가 나면")
+        self.assertEqual(recheck.counts(applied), {"confirmed": 2, "rejected": 1})
+
+    def test_an_item_the_server_would_refuse_stays_a_candidate(self):
+        start = {**START, "relation_candidates": [CANDIDATES[0], {**CANDIDATES[1], "evidence": "없는 문장"}]}
+        checks = recheck.accept({"checks": [row("link-000", "confirmed", SAME), row("link-001", "confirmed", SAME)]},
+                                start["relation_candidates"], SOURCE)
+        graph, applied = recheck.apply(start, checks, lambda value: check({**value, "relation_candidates": []}))
+        self.assertEqual([item["id"] for item in graph["relation_candidates"]], ["link-001"])
+        self.assertEqual(list(applied), ["link-000"])
+
+    async def test_failed_or_too_long_leaves_every_candidate_for_a_person(self):
+        async def broken(name, prompt, schema):
+            raise AnalysisClientError("ai_timeout")
+
+        checks, warnings = await recheck.find(START, source=SOURCE, call=broken)
+        self.assertEqual((checks, len(warnings)), ({}, 1))
+        checks, warnings = await recheck.find(START, source="가" * (recheck.MAX_SOURCE_CHARACTERS + 1), call=None)
+        self.assertEqual((checks, len(warnings)), ({}, 1))
+
+        async def cancelled(name, prompt, schema):
+            raise AnalysisClientError("ai_cancelled")
+
+        with self.assertRaises(AnalysisClientError):
+            await recheck.find(START, source=SOURCE, call=cancelled)
+
+    async def test_whole_document_goes_with_every_batch(self):
+        seen = []
+
+        async def call(name, prompt, schema):
+            seen.append((name, SOURCE in prompt, prompt.count('"question": "q"')))
+            return {"checks": []}
+
+        many = [{**CANDIDATES[0], "id": f"link-{number:03}"} for number in range(recheck.BATCH + 1)]
+        checks, warnings = await recheck.find({**START, "relation_candidates": many}, source=SOURCE, call=call)
+        self.assertEqual((sorted(seen), checks, warnings),
+                         ([("recheck-00", True, recheck.BATCH), ("recheck-01", True, 1)], {}, []))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -114,7 +114,8 @@ def _queue_items(resources, skipped, states):
         if resource["kind"] == "document":
             for claim in value.get("current_claims", value["claims"]):
                 decision = claim["decision"]
-                if decision in states:
+                # 원문 근거가 있는 미판단 관계·속성은 확인을 기다리지 않는다(D-199).
+                if decision in states and claim["needs_review"]:
                     items.append({"key": f"document:{reference}:claim:{claim['claim_id']}",
                         "kind": "document_claim", "status": decision, "ref": ref, "claim": claim})
             for event_id in value.get("current_pending_history", value["pending_history"]):
@@ -141,7 +142,7 @@ def _queue_items(resources, skipped, states):
 
 
 def review_queue(store, actor, *, documents, correspondence_ids, states, limit=20, cursor=None, coverage="selected"):
-    """선택 범위 또는 현재 허용 공간의 미검토/보류/오래된 판단을 읽는다."""
+    """선택 범위 또는 현재 허용 공간에서 근거로 판단할 수 없는 후보·보류·오래된 판단을 읽는다."""
     if coverage == "tenant":
         if documents or correspondence_ids:
             raise ValueError("Tenant coverage cannot also select individual resources")

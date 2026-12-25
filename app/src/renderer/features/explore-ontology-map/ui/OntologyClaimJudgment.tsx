@@ -28,9 +28,9 @@ import type {
 } from '../model/ontologyMap.types';
 import { relationPredicateLabel } from '../model/ontologyRelation.schema';
 import {
+  claimJudgmentSchema,
   editedValue,
   initialReviewValues,
-  reviewFormSchema,
   reviewInput,
   reviewLeaves,
 } from '../model/ontologyReviewForm';
@@ -63,7 +63,13 @@ const judgments: readonly {
   { action: 'reject', label: '반려', icon: BanIcon },
 ];
 
-/** 근거 줄 아래에서 승인·수정·보류·반려를 고르고 이유(모두 필수)와 함께 저장합니다. */
+/** 이유를 따로 받지 않는 판단은 어디서 했는지를 기록의 이유로 남깁니다(지도의 바로 승인과 같은 방식). */
+const recordedReasons: Partial<Record<Judgment, string>> = {
+  accept: '할 일에서 승인',
+  edit: '할 일에서 수정',
+};
+
+/** 근거 줄 아래에서 승인·수정·보류·반려를 골라 저장합니다. 이유는 보류·반려에서만 받습니다. */
 export function OntologyClaimJudgment({
   basis,
   onDecided,
@@ -78,7 +84,7 @@ export function OntologyClaimJudgment({
   const base = reviewInput(basis);
   const leaves = reviewLeaves(base);
   const form = useForm<ReviewFormValues>({
-    resolver: zodResolver(reviewFormSchema),
+    resolver: zodResolver(claimJudgmentSchema),
     defaultValues: initialReviewValues(leaves),
   });
   const [chosen, setChosen] = useState<Judgment | null>(null);
@@ -135,7 +141,7 @@ export function OntologyClaimJudgment({
         ? '전문가 의견'
         : 'AI 추출';
 
-  /** 판단을 고르면 같은 자리에서 이유 입력이 열리고, 이미 쓴 이유는 유지합니다. */
+  /** 보류·반려를 고르면 같은 자리에서 이유 입력이 열리고, 이미 쓴 이유는 유지합니다. */
   function choose(action: Judgment): void {
     setChosen(action);
     setInputError(null);
@@ -176,13 +182,18 @@ export function OntologyClaimJudgment({
         document: basis.assertion.document,
         claim_id: claim.claim_id,
         expected_state_revision: knowledge.stateRevision,
-        reason: values.reason,
+        reason: recordedReasons[chosen] ?? values.reason,
         action: chosen,
         replacement,
       },
     });
   }
 
+  const candidate =
+    claim?.collection === 'relation_candidates' ? claim.value : null;
+  // 원문 인용이 없는 후보는 서버가 그대로 승인하지 않으므로(D-028) 저장 전에 막고 방법을 알립니다.
+  const needsQuote = candidate !== null && !valueObject(candidate.evidence);
+  const needsReason = chosen === 'defer' || chosen === 'reject';
   const reasonError = form.formState.errors.reason;
   return (
     <div className="grid gap-4" aria-label="판단">
@@ -210,6 +221,22 @@ export function OntologyClaimJudgment({
           </span>
         )}
       </h2>
+      {candidate &&
+        (typeof candidate.question === 'string' ||
+          typeof candidate.reason === 'string') && (
+          <div
+            role="note"
+            aria-label="확인이 필요한 이유"
+            className="grid gap-1 text-sm leading-6"
+          >
+            {typeof candidate.question === 'string' && (
+              <p className="font-medium">{candidate.question}</p>
+            )}
+            {typeof candidate.reason === 'string' && (
+              <p className="text-muted-foreground">{candidate.reason}</p>
+            )}
+          </div>
+        )}
       {source}
       <form
         className="grid gap-3"
@@ -238,7 +265,9 @@ export function OntologyClaimJudgment({
             return (
               <ToggleGroupItem
                 key={item.action}
-                disabled={!canReview}
+                disabled={
+                  !canReview || (needsQuote && item.action === 'accept')
+                }
                 value={item.action}
                 data-action={item.action}
                 className="flex-1"
@@ -249,6 +278,12 @@ export function OntologyClaimJudgment({
             );
           })}
         </ToggleGroup>
+        {needsQuote && (
+          <p className="text-sm text-muted-foreground">
+            원문 근거가 없어 바로 승인할 수 없습니다. 근거가 있으면 ‘수정’에서
+            원문 인용을 넣고, 없으면 보류하거나 반려해 주세요.
+          </p>
+        )}
         <fieldset
           disabled={!canReview}
           className="m-0 grid min-w-0 gap-3 border-0 p-0"
@@ -260,16 +295,18 @@ export function OntologyClaimJudgment({
               entities={entities}
             />
           )}
-          <Textarea
-            {...form.register('reason')}
-            rows={3}
-            disabled={!canReview}
-            placeholder="이유 (필수)"
-            aria-label="이유"
-            aria-invalid={!!reasonError}
-            aria-describedby={reasonError ? errorId : undefined}
-          />
-          {reasonError && (
+          {needsReason && (
+            <Textarea
+              {...form.register('reason')}
+              rows={3}
+              disabled={!canReview}
+              placeholder="이유 (필수)"
+              aria-label="이유"
+              aria-invalid={!!reasonError}
+              aria-describedby={reasonError ? errorId : undefined}
+            />
+          )}
+          {needsReason && reasonError && (
             <p role="alert" id={errorId} className="text-sm text-destructive">
               {reasonError.message}
             </p>

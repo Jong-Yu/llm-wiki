@@ -7,7 +7,7 @@ from core.modules.documents.store import WikiStore
 from core.modules.knowledge.todo import todo_query
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
-from core.tests.poc_knowledge.test_storage import ENTITIES, RELATIONS
+from core.tests.poc_knowledge.test_storage import CANDIDATES, ENTITIES, RELATIONS
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
@@ -35,9 +35,11 @@ class TodoQueryTests(ServerFixture):
         scope = self.policy.authorize(self.token, self.tenant, "read")
         self.store = scope.store
         ontology = OntologyStore(self.store)
-        ontology.generate("example.md", self.store.read("example.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        ontology.generate("example.md", self.store.read("example.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS),
+                          deepcopy(CANDIDATES))
         self.store.save("battery.md", "A uses B.\n", expected_revision=None)
-        ontology.generate("battery.md", self.store.read("battery.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        ontology.generate("battery.md", self.store.read("battery.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS),
+                          deepcopy(CANDIDATES))
         self.prefix = f"/api/v1/tenants/{self.tenant}"
         self.actor = access_value(scope)
 
@@ -86,10 +88,28 @@ class TodoQueryTests(ServerFixture):
         for item in items:
             if item["kind"] != "document_claim":
                 continue
-            self.assertEqual((item["subject_label"], item["object_label"]), ("A", "B"))
-            self.assertEqual(item["claim"]["reviewed_value"]["subject"], "a")
+            self.assertEqual((item["subject_label"], item["object_label"]), ("B", "A"))
+            self.assertEqual(item["claim"]["reviewed_value"]["subject"], "b")
             self.assertEqual(self.query(text=item["display_number"])["items"], [item])
             self.assertIn(item, self.query(document=item["document"])["items"])
+
+    def test_only_claims_the_evidence_cannot_settle_wait_for_a_person(self):
+        waiting = [item["claim"] for item in self.query(document="example.md")["items"]]
+        self.assertEqual([claim["collection"] for claim in waiting], ["relation_candidates"])
+        reviews = ReviewStore(self.store)
+        value = reviews.query("example.md")
+        relation = next(claim for claim in value["claims"] if claim["collection"] == "relations")
+        # 근거가 있는 관계는 판단 기록 없이 쓰되 사람 승인으로 바꾸지 않는다.
+        self.assertEqual((relation["decision"], relation["review_event_id"], relation["needs_review"]), ("unreviewed", None, False))
+        self.assertEqual(len(value["effective_graph"]["relations"]), 1)
+        self.assertTrue(value["needs_review"])
+        # 사용자가 근거 있는 관계를 직접 보류하면 할 일에 남는다.
+        value = reviews.review("example.md", action="defer", claim_id=relation["claim_id"], reason="확인 필요",
+                               expected_state_revision=value["state_revision"], actor=self.actor)
+        self.assertEqual({item["status"] for item in self.query(document="example.md")["items"]}, {"defer", "unreviewed"})
+        reviews.review("example.md", action="reject", claim_id=waiting[0]["claim_id"], reason="관계 없음",
+                       expected_state_revision=value["state_revision"], actor=self.actor)
+        self.assertEqual([item["status"] for item in self.query(document="example.md")["items"]], ["defer"])
 
     def test_rejects_unknown_kind_and_long_text(self):
         for body in ({"kind": "other"}, {"text": "가" * 201}, {"limit": 0}):

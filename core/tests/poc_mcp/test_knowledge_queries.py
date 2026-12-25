@@ -7,7 +7,7 @@ from uuid import uuid4
 from core.modules.documents.store import WikiStore
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
-from core.tests.poc_knowledge.test_storage import ENTITIES, RELATIONS
+from core.tests.poc_knowledge.test_storage import CANDIDATES, ENTITIES, RELATIONS
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
@@ -25,7 +25,7 @@ class KnowledgeQueryTransportTests(ServerFixture):
         self.ontology = OntologyStore(self.store)
         self.reviews = ReviewStore(self.store)
         self.ontology.generate("example.md", self.store.read("example.md").revision,
-                               deepcopy(ENTITIES), deepcopy(RELATIONS))
+                               deepcopy(ENTITIES), deepcopy(RELATIONS), deepcopy(CANDIDATES))
         self.prefix = f"/api/v1/tenants/{self.tenant}"
 
     def call(self, name, **fields):
@@ -79,7 +79,7 @@ class KnowledgeQueryTransportTests(ServerFixture):
 
     def test_selected_and_tenant_queue_pages_and_cursor_scope(self):
         self.store.save("second.md", "A uses B.\n", expected_revision=None)
-        self.ontology.generate("second.md", self.store.read("second.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        self.ontology.generate("second.md", self.store.read("second.md").revision, deepcopy(ENTITIES), deepcopy(RELATIONS), deepcopy(CANDIDATES))
         for fields in ({"documents": ["example.md", "second.md"]}, {"coverage": "tenant"}):
             with self.subTest(fields=fields):
                 first = self.equal("ontology_review_queue", **fields, limit=1)
@@ -168,6 +168,49 @@ class KnowledgeQueryTransportTests(ServerFixture):
         self.change_policy(lambda value: value["users"][self.user["user_id"]]["memberships"][self.tenant].update(permissions=[]))
         for name in self.routes:
             self.assertEqual(self.call(name, documents=["example.md"])["error"]["code"], "access_denied")
+
+    def test_one_claim_view_keeps_the_basis_and_drops_other_claims(self):
+        url = self.prefix + "/documents/knowledge"
+        full = self.client.get(url, headers=self.headers(), params={"document": "example.md"}).json()["data"]
+        self.assertNotIn("focus_claim_id", full)
+        for claim in full["claims"]:
+            response = self.client.get(url, headers=self.headers(),
+                                       params={"document": "example.md", "claim_id": claim["claim_id"]})
+            self.assertEqual(response.status_code, 200, response.text)
+            focused = response.json()["data"]
+            self.assertEqual(focused["focus_claim_id"], claim["claim_id"])
+            self.assertEqual(focused["claims"], [claim])
+            self.assertEqual(focused["current_claims"], [claim])
+            for key in ("document", "status", "state_revision", "source_revision", "graph_revision", "review_revision", "access"):
+                self.assertEqual(focused[key], full[key])
+            self.assertEqual([(item["id"], item["label"]) for item in focused["machine_graph"]["entities"]],
+                             [(item["id"], item["label"]) for item in full["machine_graph"]["entities"]])
+            self.assertEqual(focused["machine_graph"]["relations"], [])
+        missing = self.client.get(url, headers=self.headers(), params={"document": "example.md", "claim_id": "0" * 64})
+        self.assertEqual(missing.json()["data"]["claims"], [])
+        self.assertEqual(self.client.get(url, headers=self.headers(),
+                                         params={"document": "example.md", "claim_id": "bad"}).status_code, 422)
+
+    def test_review_receipt_is_small_only_when_asked(self):
+        current = self.reviews.query("example.md")
+        claim = next(item for item in current["claims"] if item["collection"] == "relation_candidates")
+        body = {"document": "example.md", "claim_id": claim["claim_id"], "action": "defer", "reason": "확인 필요",
+                "expected_state_revision": current["state_revision"]}
+        url = self.prefix + "/documents/reviews"
+        small = self.client.post(url, headers={**self.headers(), "Prefer": "return=minimal"}, json=body)
+        self.assertEqual(small.status_code, 200, small.text)
+        receipt = small.json()["data"]
+        saved = self.reviews.query("example.md")
+        self.assertNotIn("claims", receipt)
+        self.assertEqual((receipt["changed"], receipt["event_id"], receipt["state_revision"], receipt["cleanup_failures"]),
+                         (True, saved["history"][-1]["id"], saved["state_revision"], []))
+        focused = self.client.get(self.prefix + "/documents/knowledge", headers=self.headers(),
+                                  params={"document": "example.md", "claim_id": claim["claim_id"]}).json()["data"]
+        self.assertEqual([event["id"] for event in focused["history"]], [receipt["event_id"]])
+        full = self.client.post(url, headers=self.headers(), json={
+            **body, "action": "reject", "expected_state_revision": receipt["state_revision"]})
+        self.assertEqual(full.status_code, 200, full.text)
+        self.assertEqual(len(full.json()["data"]["claims"]), len(current["claims"]))
 
 
 if __name__ == "__main__":

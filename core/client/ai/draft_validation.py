@@ -70,6 +70,12 @@ def inspect(payload, basis):
         report["passed"] = False
         report["full_validation"]["status"] = "failed"
         report["full_validation"]["diagnostics"] = {"status": "failed", "code": error.code}
+        if len(report["errors"]) >= report["limits"]["max_errors"]:
+            # 딸린 오류는 원인이 아니므로, 목록이 차면 하나를 빼고 이 원인을 싣는다.
+            spare = next((at for at in reversed(range(len(report["errors"])))
+                          if report["errors"][at].get("kind") == "dependent"), None)
+            if spare is not None:
+                del report["errors"][spare]
         if len(report["errors"]) < report["limits"]["max_errors"]:
             report["errors"].append({"path": error.details.get("diagnostic_path", "/diagnostics"), "code": error.code,
                 "message": error.details.get("reason",

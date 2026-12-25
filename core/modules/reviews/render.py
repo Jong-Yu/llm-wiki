@@ -17,6 +17,16 @@ from .contracts import ReviewCorruptError, ReviewValidationError
 from .state import _is_policy, _policy_key, _epoch, _source_layer_matches
 
 
+def _awaits_judgment(claim):
+    """근거로 판단할 수 없어 사람의 확인이 필요한 주장만 고른다(D-199).
+
+    원문 인용이 검증된 관계·속성은 판단 기록이 없어도 쓰며 decision은 unreviewed로 남긴다.
+    사람 승인으로 표시하지 않는다. 추출이 근거 부족으로 따로 둔 후보와 보류만 확인을 기다린다.
+    """
+    return (claim["ambiguous"] or claim["decision"] == "defer"
+            or claim["decision"] == "unreviewed" and claim["collection"] == "relation_candidates")
+
+
 def _render(self, source, graph_raw, ledger, tokens, domain=None, viewpoint=None, *, policies=True, machine_capture=None):
     """기계층과 같은 세대의 검토를 조합하고 정확한 관점의 정책을 별도로 적용한다."""
     # machine_graph는 그대로 보존하고, 같은 세대의 검토를 합쳐 effective_graph와 주장별 판단을 만든다.
@@ -58,7 +68,7 @@ def _render(self, source, graph_raw, ledger, tokens, domain=None, viewpoint=None
         claim["ambiguous"] = ids[claim["claim_id"]] != 1
         if claim["ambiguous"] and claim["review_event_id"] is not None:
             raise ReviewCorruptError("A reviewed claim has ambiguous semantic identity")
-        claim["needs_review"] = claim["ambiguous"] or claim["decision"] in {"unreviewed", "defer"}
+        claim["needs_review"] = _awaits_judgment(claim)
         if claim["decision"] in {"reject", "defer"}:
             continue
         collection = claim["collection"]
