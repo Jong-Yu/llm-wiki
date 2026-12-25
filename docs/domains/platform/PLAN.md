@@ -1,8 +1,8 @@
 # API·MCP·실행 환경 계획
 
-## 현재 배포 — Windows 포터블 0.8.2와 Mac 서버 (2026-12-24)
+## 현재 배포 — Windows 포터블 0.9.0과 Mac 서버 (2026-12-25)
 
-Windows 포터블 0.8.2는 0.8.1에 앱 폴더 접근 권한의 자동 수정과 PaddleOCR·AI 그림 읽기를 더했습니다. Mac API·MCP 서버는 2026-12-23에 0.8.0의 서버 코드로 재시작했으며 D-196·D-197은 다음 재시작 때 반영됩니다. ZIP은 약 642MB로, 그림 읽기 교체 때문에 0.8.1보다 약 36MB 큽니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.8.2-portable) · [공개 기록과 검증](HISTORY.md#2026-12-24--windows-포터블-082-공개)
+Windows 포터블 0.9.0과 Mac API·MCP 서버는 같은 코드(`v0.9.0`)입니다. D-196~D-206이 모두 들어 있고, 추출 규약은 두 공간 모두 `common/2026-12-25.1`입니다. ZIP은 약 642MB입니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.9.0-portable) · [공개 기록과 검증](HISTORY.md#2026-12-25--windows-포터블-090-공개와-서버-반영)
 
 ## 현재 상태
 
