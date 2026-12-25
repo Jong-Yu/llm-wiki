@@ -15,7 +15,7 @@ from core.client.question_ai import assemble_question
 from core.client.question_grounding import run_grounded_model
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.read_index import read_index, CanonicalIndexUnavailable
-from core.modules.documents.store import WikiStore
+from core.modules.documents.store import StorageBusyError, WikiStore
 from core.modules.knowledge.aggregation import prepare_question
 from core.modules.knowledge.question_evidence import initial_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
 from core.modules.knowledge.question_index import discover, NAMESPACE, _scope
@@ -62,6 +62,38 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual([i["citation"] for i in result["citations"]], resolve_evidence_ids(basis, result["evidence_ids"]))
         self.assertEqual(self.tree(), before)
         self.assertLessEqual(len(canonical_json_bytes(result)), MAX_RESPONSE_BYTES)
+
+    def test_unchanged_material_is_checked_once_and_every_change_is_noticed(self):
+        basis = self.basis()
+        self.assertEqual(observe_basis(self.wiki, basis, ACTOR)["status"], "current")
+        with patch.object(ReviewStore, "_query_captured", side_effect=AssertionError("unchanged material was validated again")):
+            self.assertEqual(observe_basis(self.wiki, basis, ACTOR)["status"], "current")
+        # 검토 판단, 그래프, 원문을 차례로 바꾼다. 각각 바뀐 판본이 바로 보여야 한다.
+        seen = [observe_basis(self.wiki, basis, ACTOR)["documents"][0]]
+        state = self.reviews.query("a.md")
+        self.reviews.review("a.md", action="reject", claim_id=state["claims"][0]["claim_id"],
+            expected_state_revision=state["state_revision"], reason="Recheck", actor=ACTOR)
+        seen.append(observe_basis(self.wiki, basis, ACTOR)["documents"][0])
+        graph = next((self.root / "_knowledge/graphs").glob("*.json"))
+        original = graph.read_bytes()
+        graph.write_bytes(original + b"\n")
+        seen.append(observe_basis(self.wiki, basis, ACTOR)["documents"][0])
+        graph.write_bytes(b"{broken")
+        self.assertEqual(observe_basis(self.wiki, basis, ACTOR)["documents"][0]["status"], "unavailable")
+        graph.write_bytes(original)
+        source = self.wiki.read("a.md")
+        self.wiki.save("a.md", source.content + "More.\n", expected_revision=source.revision)
+        seen.append(observe_basis(self.wiki, basis, ACTOR)["documents"][0])
+        self.assertEqual([row["status"] for row in seen], ["current", "changed", "changed", "changed"])
+        self.assertEqual(len({row["state_revision"] for row in seen}), 4)
+        (self.root / "wiki/a.md").unlink()
+        self.assertEqual(observe_basis(self.wiki, basis, ACTOR)["documents"][0]["status"], "unavailable")
+
+    def test_busy_storage_is_not_reported_as_changed_material(self):
+        basis = self.basis()
+        waiting = WikiStore(self.root, lock_timeout_seconds=0)
+        with self.wiki._write_lock(), self.assertRaises(StorageBusyError):
+            observe_basis(waiting, basis, ACTOR)
 
     def test_rejection_remains_a_judgment_not_negative_and_refreshes_only_changed_document(self):
         self.exception()
