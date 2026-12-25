@@ -61,30 +61,47 @@ def accept(value, candidates, source):
 
 
 def apply(graph, checks, check):
-    """(새 그래프, 실제로 적용한 후보 id별 판정)을 돌려준다. 전체 검사에 걸린 항목은 후보로 되돌린다."""
+    """(새 그래프, 실제로 적용한 후보 id별 판정, 후보의 새 자리)를 돌려준다. 전체 검사에 걸린 항목은 후보로 되돌린다.
+
+    check는 새 그래프와 함께 후보의 새 자리를 받는다. 진단은 항목을 번호로 가리키므로 같이 옮겨야 한다."""
     checks = {identifier: row for identifier, row in checks.items() if row["verdict"] != "unresolved"}
     while checks:
-        relations, candidates, moved = list(graph["relations"]), [], {}
-        for item in graph["relation_candidates"]:
+        relations, candidates, moved, places = list(graph["relations"]), [], {}, {}
+        for at, item in enumerate(graph["relation_candidates"]):
             row = checks.get(item["id"])
+            places[at] = None
             if row is None or row["verdict"] == "confirmed" and len(relations) >= constants.MAX_RELATIONS:
+                places[at] = ("relation_candidates", len(candidates))
                 candidates.append(item)
             elif row["verdict"] == "confirmed":
                 moved[len(relations)] = item["id"]
+                places[at] = ("relations", len(relations))
                 # 후보에 이미 붙은 인용은 조건·범위의 근거이기도 하므로 그대로 쓴다.
                 relations.append({**{key: value for key, value in item.items() if key not in ("id", "reason", "question")},
                                   "evidence": item.get("evidence") or row["quotes"][0]})
         merged = {**graph, "relations": relations, "relation_candidates": candidates}
-        report = check(merged)
+        report = check(merged, places)
         if report["passed"]:
             left = {item["id"] for item in candidates}
-            return merged, {identifier: row for identifier, row in checks.items() if identifier not in left}
+            return merged, {identifier: row for identifier, row in checks.items() if identifier not in left}, places
         wrong = {moved[int(found[1])] for error in report.get("errors", [])
                  if (found := re.match(r"/relations/(\d+)", error.get("path", ""))) and int(found[1]) in moved}
         if not wrong:
             break
         checks = {identifier: row for identifier, row in checks.items() if identifier not in wrong}
-    return graph, {}
+    return graph, {}, {}
+
+
+def retarget(diagnostics, places):
+    """후보를 가리키던 진단이 옮긴 뒤에도 같은 항목을 가리키게 한다. 빠진 후보를 가리키던 진단은 대상만 비운다."""
+    findings = []
+    for finding in diagnostics["findings"]:
+        target = finding["target"]
+        if target and target["collection"] == "relation_candidates" and target["index"] in places:
+            place = places[target["index"]]
+            finding = {**finding, "target": place and {**target, "collection": place[0], "index": place[1]}}
+        findings.append(finding)
+    return {**diagnostics, "findings": findings}
 
 
 async def find(graph, *, source, call):
