@@ -15,6 +15,8 @@ import type {
 import type { ImportScope } from '@renderer/features/import-document-content/api/importRegistration.api';
 import type { SourceRegistrationRecord } from '@contracts/sources.contract';
 import { SourceConversionService } from '@main/backend/SourceConversionService';
+import { NotificationContentReader } from '@main/backend/NotificationContentReader';
+import { apiFailure, type ReadApiResult } from '@main/backend/readApi';
 import type { AnalysisContext } from '@main/backend/ConnectionService';
 import { ProtectedRecoveryStore } from '@main/backend/ProtectedRecoveryStore';
 import type { ConnectionCipher } from '@main/backend/ProtectedConnectionStore';
@@ -30,6 +32,7 @@ import {
   conversionStoredSchema,
 } from '@main/backend/sourceConversionProtocol';
 import { notificationDetailDataSchema } from '@contracts/notifications.contract';
+import { contentText } from '@renderer/features/review-source-notifications/model/notificationView';
 import { readConversionParts } from '@main/backend/sourceConversionParts';
 import { conversionReportSchema } from '@contracts/sourceConversion.contract';
 
@@ -193,6 +196,86 @@ async function verifyConversionSize(count: number): Promise<void> {
   assert.ok(!shape.parts.safeParse([...parts, parts[0]]).success);
   assert.ok(shape.text_bytes.safeParse(20 * 1024 * 1024).success);
   assert.ok(!shape.text_bytes.safeParse(20 * 1024 * 1024 + 1).success);
+
+  // 원문뿐 아니라 단위 목록도 응답에 담을 수 없을 때 고정된 부분에서 둘 다 복원한다.
+  const selection = { tenant: access.tenant, profile: access.profile_id };
+  const context: AnalysisContext = {
+    active: {
+      status: 'connected',
+      connectionId: request,
+      serverUrl: 'https://example.invalid/',
+      userId: access.user_id,
+      policyRevision: access.policy_revision,
+      workspaces: [],
+      selection,
+      checkedAt: 'now',
+    },
+    selection,
+    token: '',
+    generation: 1,
+  };
+  const summary = {
+    access,
+    content_included: false,
+    source_format: 'docx',
+    conversion: { manifest, revision: data.revision, components: {} },
+    corrections: [],
+    events: [],
+    workflow: {
+      workflow_id: request,
+      revision: '3'.repeat(64),
+      source_ref: base.source_ref,
+      conversion_ref: {
+        conversion_id: request,
+        conversion_revision: data.revision,
+      },
+      title: '대형 보고',
+      target_document: null,
+      state: 'review',
+      pages: [{ whole_document: true, state: 'pending' }],
+      approval: null,
+      execution: null,
+      resume_request_id: request,
+      created_at: 'now',
+      updated_at: 'now',
+    },
+  };
+  const path = `notification-workflows/${request}`;
+  const reader = new NotificationContentReader(
+    async (_context: AnalysisContext, url: string): Promise<ReadApiResult> => {
+      if (url === path) return apiFailure('input_limit', '응답 한도', 413);
+      if (url === path + '?include_content=false')
+        return { ok: true, value: summary };
+      assert.ok(url.startsWith('analysis-conversion-parts/'));
+      const id = url.slice('analysis-conversion-parts/'.length);
+      return {
+        ok: true,
+        value: conversionPartStoredSchema.parse(stored.get(id)).data,
+      };
+    },
+  );
+  const opened = await reader.read(context, request);
+  assert.ok(opened.ok);
+  assert.deepEqual(opened.data.conversion?.manifest.units, result.units);
+  assert.deepEqual(opened.data.conversion?.components, result.components);
+  // 전체 입력을 만들 때 각 단위마다 같은 목록을 재탐색하지 않는지 확인한다.
+  const firstUnit = opened.data.conversion?.manifest.units[0];
+  assert.ok(firstUnit);
+  const firstId = firstUnit.unit_id;
+  let visits = 0;
+  Object.defineProperty(firstUnit, 'unit_id', {
+    get(): string {
+      assert.ok(++visits < 10);
+      return firstId;
+    },
+  });
+  assert.equal(
+    contentText(opened.data, { whole_document: true }, { 'unit:p1': '수정' }),
+    '수정' + '\n\nx'.repeat(count - 1),
+  );
+  summary.conversion.manifest.text_bytes--;
+  const changed = await reader.read(context, request);
+  assert.ok(!changed.ok && changed.error.code === 'content_mismatch');
 }
 
 /** 실제 main 복원·개인 CLI·격리 HTTP를 연결하되 OS 키체인은 시험용 AES로 대체한다. */

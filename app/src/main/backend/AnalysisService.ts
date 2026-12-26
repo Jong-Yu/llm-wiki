@@ -270,6 +270,11 @@ export class AnalysisService {
     return readScopedApiJson(this.#connection, this.#requests, context, path, {
       body,
       schema: envelopeSchema,
+      // 승인한 변환의 등록은 부분 전체와 선택한 보정을 다시 검증한다.
+      timeoutMs:
+        path === 'analysis-jobs/registrations' && body?.conversion_ref
+          ? 60_000
+          : undefined,
       changed,
       invalidMessage: '서버의 분석 응답 형식을 확인할 수 없습니다.',
       // 작업 API의 서버 기본 관점을 유지하며 선택 관점은 실제 CLI 입력에 고정합니다.

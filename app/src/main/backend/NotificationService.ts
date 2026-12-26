@@ -442,6 +442,13 @@ export class NotificationService {
         invalidMessage: '알림 응답을 확인할 수 없습니다.',
         profile: 'get-query',
         body,
+        prefer: path.endsWith('?include_content=false')
+          ? 'conversion-parts'
+          : undefined,
+        // 큰 보고는 조회·보정 시 서버에서 모든 부분의 원문과 해시를 대조한다.
+        timeoutMs: path.startsWith('notification-workflows')
+          ? 60_000
+          : undefined,
         maxResponseBytes: 8 * 1024 * 1024,
       },
     );

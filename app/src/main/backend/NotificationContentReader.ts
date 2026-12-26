@@ -38,7 +38,18 @@ type PageCorrection = Extract<
   { ok: true }
 >['data']['corrections'][number];
 const contentMetadata = z.object({ content_included: z.literal(false) });
+const storedConversion = conversionStoredSchema.shape.data;
+const storedManifest = storedConversion.shape.manifest;
 const summarySchema = notificationDetailDataSchema.extend({
+  // 구서버는 단위 목록을, 부분 참조를 지원하는 서버는 저장 당시의 manifest를 보낸다.
+  conversion: notificationDetailDataSchema.shape.conversion.or(
+    storedConversion.omit({ access: true }).extend({
+      manifest: storedManifest.extend({
+        units: z.never().optional(),
+        parts: storedManifest.shape.parts.unwrap().min(1),
+      }),
+    }),
+  ),
   corrections: z
     .array(
       z.object({
@@ -103,16 +114,19 @@ export class NotificationContentReader {
     let data: Extract<NotificationDetailResult, { ok: true }>['data'];
     if (contentMetadata.safeParse(result.value).success) {
       const summary = summarySchema.parse(result.value);
-      data = notificationDetailDataSchema.parse(summary);
+      const conversion = summary.conversion;
       let originalLoaded = false;
       if (
         summary.workflow.conversion_ref &&
-        summary.conversion?.manifest.method !== null
+        conversion &&
+        conversion.manifest.method !== null
       ) {
-        const original = await this.#readApi(
-          context,
-          `analysis-conversions/${summary.workflow.conversion_ref.conversion_id}`,
-        );
+        const original: ReadApiResult = conversion.manifest.units
+          ? await this.#readApi(
+              context,
+              `analysis-conversions/${summary.workflow.conversion_ref.conversion_id}`,
+            )
+          : { ok: true, value: { ...conversion, access: summary.access } };
         if (original.ok) {
           const stored = conversionStoredSchema.parse({
             data: original.value,
@@ -152,23 +166,28 @@ export class NotificationContentReader {
             );
           }
           if (
-            !data.conversion ||
+            conversion.manifest.units &&
             JSON.stringify(resolved.units) !==
-              JSON.stringify(data.conversion.manifest.units)
+              JSON.stringify(conversion.manifest.units)
           )
             return apiFailure(
               'source_mismatch',
               '원래 변환 위치와 보관한 내용을 연결하지 못했습니다.',
             );
-          data.conversion.components = resolved.components;
+          summary.conversion = {
+            ...conversion,
+            manifest: { ...conversion.manifest, units: resolved.units },
+            components: resolved.components,
+          };
           originalLoaded = true;
         } else if (
           !['response_too_large', 'input_limit'].includes(original.error.code)
         )
           return original;
       }
+      data = notificationDetailDataSchema.parse(summary);
       if (!originalLoaded) {
-        for (const unit of summary.conversion?.manifest.units ?? []) {
+        for (const unit of data.conversion?.manifest.units ?? []) {
           const loaded = await this.#content(
             context,
             workflowId,
