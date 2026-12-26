@@ -50,6 +50,13 @@ class AttachmentTextTest(unittest.TestCase):
         self.assertEqual(result["text"], "# 제목\n본문")
         self.assertEqual(read_attachment(self.write("b.txt", "한글"), ".TXT", limit=100)["text"], "한글")
 
+    def test_invalid_utf8_is_not_sent_as_replacement_text(self):
+        for extension in ("txt", "md"):
+            with self.subTest(extension=extension):
+                with self.assertRaises(AttachmentError) as caught:
+                    read_attachment(self.write("a." + extension, "한글".encode("cp949")), extension, limit=100)
+                self.assertEqual(caught.exception.code, "file_unreadable")
+
     def test_limit_marks_truncated_with_the_full_length(self):
         result = read_attachment(self.write("a.txt", "가" * 500), "txt", limit=120)
         self.assertEqual((len(result["text"]), result["total_chars"], result["truncated"]), (120, 500, True))

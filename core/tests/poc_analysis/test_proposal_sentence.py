@@ -16,6 +16,7 @@ from core.client.ai.assembly import assemble_input
 from core.client.ai.lease import LeaseKeeper
 from core.client.inputs import receive_input
 from core.client.proposal import _call, run_proposal, tool_call
+from core.client.proposal_records import read_record, record
 from core.client.semantic_check import run_semantic_check
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes
@@ -31,6 +32,7 @@ from core.modules.ontology.submission import build_submission_schema
 from core.modules.ontology.validation import _graph
 from core.modules.reviews.store import ReviewStore
 from core.runtime.application import create_application
+from core.runtime.client_platform import private_directory
 from core.tests.poc_access.fixtures import grant_test_membership
 from core.tests.poc_analysis.test_segmented_analysis_client import SyntheticAdapter
 
@@ -132,6 +134,22 @@ class SentenceChoiceTest(unittest.TestCase):
         self.assertEqual(result["attributes"][1]["id"], "level-1")
         self.assertEqual(result["attributes"][1]["provenance"]["attributed_to"], "a-1")
         self.assertEqual(merge_fragment(result, normalized(result), fragment, normalized(fragment)), result)
+
+
+class ProposalRecordTest(unittest.TestCase):
+    def test_large_basis_can_be_reopened_and_compared_without_raising_other_limits(self):
+        directory = private_directory(Path(self.enterContext(TemporaryDirectory())).resolve() / "private")
+        basis = {"content": "a" * (8 * 1024 * 1024)}
+        record(directory, "proposal-basis.json", basis)
+        self.assertEqual(read_record(directory, "proposal-basis.json"), basis)
+        record(directory, "proposal-basis.json", basis)
+        with self.assertRaisesRegex(AnalysisClientError, "proposal_local_record_conflict"):
+            record(directory, "proposal-basis.json", {"content": "수정"})
+        record(directory, "draft.json", basis)
+        with self.assertRaises(AnalysisClientError):
+            read_record(directory, "draft.json")
+        with self.assertRaises(AnalysisClientError):
+            record(directory, "draft.json", basis)
 
 
 class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
@@ -348,6 +366,40 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
                 result = await self.run_personal(execution, adapter, cancel_event=cancel)
             self.assertEqual((result["status"], result["cancellation"]), ("cancelled", "confirmed"))
             self.assertEqual(adapter.prompts, [])
+
+    async def test_rejected_result_is_final_only_for_a_matching_receipt(self):
+        self.body.pop("sentence_target")
+        adapter = SentenceAdapter(self.previous)
+        # 첫 줄의 문장을 둘째 줄에서 인용했다고 보고해 서버 검증에서 거절되게 한다.
+        adapter.report.update(reviewer_kind="ai_self_check", reviewed_ranges=[dict(start_line=1, end_line=2)],
+            findings=[dict(rule_id="R-S01", verdict="supported", source=dict(start_line=2, end_line=2, quote=TEXT),
+                           target=None, reason="센서 확인", recommendation=None, question=None)])
+        submissions = []
+        mismatch = False
+
+        async def observe(client, name, arguments):
+            if name == "analysis_job_ontology_generate":
+                submissions.append(arguments["request_id"])
+            value = await tool_call(client, name, arguments)
+            if name == "analysis_job_result_query" and mismatch:
+                return {**value, "request_id": uuid4().hex}
+            return value
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            options = dict(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=self.p["proposal_id"], execution_id=execution["execution_id"])
+            with patch("core.client.proposal.tool_call", side_effect=observe):
+                result = await run_proposal(**options, adapter=adapter)
+                resumed = await run_proposal(**options, resume_dir=result["work_dir"])
+                mismatch = True
+                uncertain = await run_proposal(**options, resume_dir=result["work_dir"])
+            for outcome in (result, resumed):
+                self.assertEqual((outcome["status"], outcome["error"]), ("failed", {"code": "proposal_result_rejected"}))
+                self.assertFalse(outcome["candidate_saved"])
+            self.assertEqual((uncertain["status"], uncertain["error"]), ("unconfirmed", {"code": "proposal_result_mismatch"}))
+            self.assertEqual(submissions, [result["request_id"]])
+            self.assertEqual((await self.current())["result_links"], [])
 
     async def test_whole_prompt_overflows_after_json_escaping(self):
         """고정 입력은 한도 안이지만 따옴표를 다시 이스케이프한 전체 프롬프트가 넘으면 나눠 추출한다."""

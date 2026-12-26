@@ -28,8 +28,8 @@ from core.client.ai.timings import StageTimings
 from core.client.inputs import receive_input, load_input
 from core.client.transport import AnalysisClientError, tool_call, client_error_code
 from core.client.supervision import supervise
-from core.client.proposal_records import (PROTOCOL, CandidatePreview, checked_result, record,
-                                         read_record, result_reference)
+from core.client.proposal_records import (MAX_PROPOSAL_RESPONSE_BYTES, PROTOCOL, CandidatePreview,
+                                         checked_result, record, read_record, result_reference)
 from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
 
@@ -42,7 +42,7 @@ async def _call(http, method, path, body=None):
     """서버 오류 본문/토큰/주소를 출력하지 않으며 실패한 POST를 재전송하지 않는다."""
     try:
         response = await http.request(method, path, json=body)
-        if len(response.content) > 20 * 1024 * 1024:
+        if len(response.content) > MAX_PROPOSAL_RESPONSE_BYTES:
             raise AnalysisClientError("proposal_response_limit")
         value = response.json()
         if response.status_code not in {200, 201, 202}:
@@ -180,7 +180,12 @@ class ProposalExecution:
                 "tenant": self.tenant, "job_id": arguments["job_id"], "request_id": arguments["request_id"]})
         except Exception:
             raise AnalysisClientError("proposal_result_unconfirmed") from None
-        value = checked_result(value, arguments)
+        try:
+            value = checked_result(value, arguments)
+        except AnalysisClientError as error:
+            if error.code == "proposal_result_rejected":
+                self.pending = None
+            raise
         self.pending = None
         self.job_revision = value["job_revision"]
         record(self.directory, name + "-result-receipt.json", {

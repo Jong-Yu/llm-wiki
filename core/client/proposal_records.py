@@ -8,6 +8,13 @@ from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.runtime.client_platform import write_new
 
 PROTOCOL = "proposal-cli-v1"
+MAX_PROPOSAL_RESPONSE_BYTES = 20 * 1024 * 1024
+
+
+def _record_bytes(directory, name):
+    # 원문과 기존 그래프가 함께 들어 있는 추출안 사본만 서버 응답과 같은 한도로 읽는다.
+    limit = MAX_PROPOSAL_RESPONSE_BYTES if name == "proposal-basis.json" else 8 * 1024 * 1024
+    return _local_bytes(directory, name, limit)
 
 
 def record(directory, name, value):
@@ -16,7 +23,7 @@ def record(directory, name, value):
     try:
         write_new(directory / name, raw)
     except FileExistsError:
-        if _local_bytes(directory, name, 8 * 1024 * 1024) != raw:
+        if _record_bytes(directory, name) != raw:
             raise AnalysisClientError("proposal_local_record_conflict") from None
 
 
@@ -25,7 +32,7 @@ def read_record(directory, name):
     if not (directory / name).exists() and not (directory / name).is_symlink():
         return None
     try:
-        value = json.loads(_local_bytes(directory, name, 8 * 1024 * 1024))
+        value = json.loads(_record_bytes(directory, name))
         if type(value) is not dict:
             raise ValueError()
         return value
