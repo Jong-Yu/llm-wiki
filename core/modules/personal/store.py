@@ -9,6 +9,8 @@ from copy import deepcopy
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
+import re
+import stat
 from threading import Lock
 from core.common.json_codec import canonical_json_hash
 from core.common.storage_layout import personal_root
@@ -95,8 +97,16 @@ class PersonalStore:
 
     def _names(self, kind):
         # 사용자의 기록은 개수로 막지 않는다. 오래 쓸수록 쌓이는 것이 정상이다.
-        current = files.entries(self.store, self.root / kind)
-        legacy = files.entries(self.store, self.legacy_root / kind)
+        def records(directory):
+            for name in files.entries(self.store, directory):
+                # 예전 원자 교체에서 남은 정규 임시 파일만 목록에서 제외하고 보존한다.
+                if re.fullmatch(r"\.source-[a-z0-9_]{8}\.tmp", name):
+                    info = (directory / name).stat(follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                        continue
+                yield name
+        current = list(records(self.root / kind))
+        legacy = list(records(self.legacy_root / kind))
         if set(current) & set(legacy):
             raise PersonalCorruptError("Duplicate personal records in both layouts")
         return sorted([*current, *legacy])
@@ -104,7 +114,8 @@ class PersonalStore:
     def _publish(self, kind, record_id, value):
         """공통 원자 기록의 바이트 한도 오류를 개인 기록의 오류로 구분한다."""
         try:
-            files.write_json(self.store, self._path(kind, record_id), value, maximum=_maximum(kind))
+            path = self._path(kind, record_id)
+            files.write_json(self.store, path, value, maximum=_maximum(kind), staging_dir=path.parent.parent)
         except SourceLimitError as error:
             raise PersonalLimitError("The complete personal record exceeds its byte limit") from error
 

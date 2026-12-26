@@ -128,12 +128,21 @@ class QuestionRunStore(QuestionGrounding):
             return {**receipt, "state": "pending_reconcile", "run_state_update": "unconfirmed"}
         return receipt
 
-    def _project(self, record):
-        """실행 상태와 실제 답변 저장 증거를 각각 반환한다."""
+    def _state_and_answers(self, record):
+        """완료 이벤트를 쓰지 못해도 저장 증거가 있는 실행의 사용권은 끝난다."""
         runtime = _state(record)
         requests = []
         for request_id in workflow_io.request_ids(self.personal, "question-answers", record["id"]):
-            requests.append(self._answer_receipt(record, request_id))
+            receipt = self._answer_receipt(record, request_id)
+            requests.append(receipt)
+            if receipt["saved"] is True and runtime["status"] != "complete":
+                runtime.update(status="complete", progress="answer_stored", answer_turn_id=request_id,
+                               run_id=receipt["run_id"], lease_expires_at=None)
+        return runtime, requests
+
+    def _project(self, record):
+        """실행 상태와 실제 답변 저장 증거를 각각 반환한다."""
+        runtime, requests = self._state_and_answers(record)
         return {"record": record, "revision": canonical_json_hash(record), "runtime": runtime,
             "state_revision": _version(runtime), "lease_revision": runtime["lease_revision"],
             "lease_status": "none" if runtime["lease_expires_at"] is None else "active" if _live(runtime) else "expired",
@@ -274,7 +283,7 @@ class QuestionRunStore(QuestionGrounding):
 
     def _live_run(self, record, run_id):
         """현재 run만 실행할 수 있다. 다른 실행·취소·만료는 새 저장을 허용하지 않는다."""
-        runtime = _state(record)
+        runtime, _ = self._state_and_answers(record)
         if runtime["status"] != "running" or runtime["run_id"] != run_id or not _live(runtime):
             raise PersonalConflictError()
         return runtime
@@ -300,7 +309,7 @@ class QuestionRunStore(QuestionGrounding):
                 if record["requests"][request_id] != canonical_json_hash(payload):
                     raise PersonalConflictError()
                 return {**self._project(record), "replayed": True}
-            runtime = _state(record)
+            runtime, requests = self._state_and_answers(record)
             if operation != "heartbeat" and payload["expected_state_revision"] != _version(runtime):
                 raise PersonalConflictError()
             # 근거 변경으로 중단한 실행도 유효한 사용권으로 실패를 기록할 수 있다.
@@ -310,7 +319,7 @@ class QuestionRunStore(QuestionGrounding):
                 self._fresh(record)
                 if runtime["status"] not in {"queued", "running"} or (runtime["status"] == "running" and (_live(runtime) or not payload["reclaim"])):
                     raise PersonalConflictError()
-                if self._project(record)["answer_requests"]:
+                if requests:
                     raise PersonalConflictError()
                 runtime.update(status="running", run_id=uuid4().hex, progress="claimed")
             elif operation == "cancel":
@@ -353,6 +362,8 @@ class QuestionRunStore(QuestionGrounding):
                 return self._answer_receipt(record, request_id, payload=payload)
             except FileNotFoundError:
                 pass
+            if request_id in record["requests"]:
+                raise PersonalConflictError()
             runtime = self._active(record, payload["run_id"])
             if payload["expected_state_revision"] != _version(runtime):
                 raise PersonalConflictError()
@@ -377,8 +388,6 @@ class QuestionRunStore(QuestionGrounding):
                     raise ValueError("A question can request user input at most five times")
                 if conversation["events"][-1]["id"] != record["data"]["question_turn_id"]:
                     raise PersonalConflictError()
-            path, intent = workflow_io.start_request(self.personal, "question-answers", question_run_id,
-                request_id, payload, {"conversation_id": conversation_id, "run_id": runtime["run_id"]})
             event = {"role": "assistant", "content": payload["content"], "status": "complete",
                 "reply_to": record["data"]["question_turn_id"], "basis": record["data"]["basis"],
                 "citations": citations, "execution": {**execution, "origin": "client_reported"},
@@ -397,6 +406,8 @@ class QuestionRunStore(QuestionGrounding):
                     raise ValueError("Answer support needs a grounded answer")
                 event["support"] = {"level": support["level"], "gaps": list(support.get("gaps") or []),
                                     "origin": "model_self_report"}
+            path, intent = workflow_io.start_request(self.personal, "question-answers", question_run_id,
+                request_id, payload, {"conversation_id": conversation_id, "run_id": runtime["run_id"]})
             try:
                 # 근거를 마지막으로 검사한 뒤 답변이 기록될 때까지 원문·그래프 쓰기를 막는다.
                 with self.scope.store._write_lock():

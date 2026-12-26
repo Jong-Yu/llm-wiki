@@ -151,6 +151,45 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.assertEqual(self.post(f"/question-runs/{execution['run_id']}/answers", payload), receipt)
         self.assertEqual(self.canonical_source_files(), before)
 
+    def test_answer_cannot_reuse_claim_request_before_saving(self):
+        execution = self.start()
+        claim_id = execution["active"]["record"]["events"][0]["id"]
+        payload = self.answer_payload(execution)
+        path = f"/question-runs/{execution['run_id']}"
+        self.post(path + "/answers", {**payload, "request_id": claim_id}, 409)
+        self.assertEqual(self.get(path)["answer_requests"], [])
+        conversation = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+        self.assertEqual(conversation["revision"], execution["conversation"]["revision"])
+        self.assertEqual(self.submit(execution, payload)["state"], "complete")
+
+    def test_saved_answer_ends_lease_even_if_run_publication_fails(self):
+        execution = self.start()
+        payload = self.answer_payload(execution)
+        path = f"/question-runs/{execution['run_id']}"
+        publish = PersonalStore._publish
+
+        def fail_completion(personal, kind, record_id, value):
+            if kind == "question-runs":
+                raise OSError("실행 완료 기록 실패")
+            publish(personal, kind, record_id, value)
+
+        with patch.object(PersonalStore, "_publish", fail_completion):
+            saved = self.submit(execution, payload)
+        self.assertEqual(saved["run_state_update"], "unconfirmed")
+        self.assertEqual(self.submit(execution, payload), saved)
+        run = self.get(path)
+        self.assertEqual(run["runtime"]["status"], "complete")
+        self.assertEqual(run["runtime"]["answer_turn_id"], payload["request_id"])
+        self.assertEqual(run["lease_status"], "none")
+        self.assertEqual(run["record"], execution["active"]["record"])
+        self.post(path + "/heartbeat", {"request_id": uuid4().hex, "run_id": payload["run_id"],
+            "expected_lease_revision": execution["active"]["lease_revision"]}, 409)
+        self.post(path + "/cancel", {"request_id": uuid4().hex,
+            "expected_state_revision": payload["expected_state_revision"]}, 409)
+        self.post(path + "/answers", {**payload, "request_id": uuid4().hex,
+            "expected_conversation_revision": saved["receipt"]["conversation_revision"]}, 409)
+        self.assertEqual(len(self.get(f"/conversations/{execution['conversation']['record']['id']}")["record"]["events"]), 2)
+
     def test_last_run_event_is_reserved_for_completion(self):
         execution = self.start(context={**self.context, "retrieval_scope": "workspace"})
         _, initial = self.evidence(execution, action="initial")

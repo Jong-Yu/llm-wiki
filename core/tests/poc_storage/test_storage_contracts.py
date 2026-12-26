@@ -575,6 +575,30 @@ class StoreCase(unittest.TestCase):
         with self.assertRaises(PersonalCorruptError): person.read('conversations',record)
         with self.assertRaises(PersonalCorruptError): person.list('conversations',scope_key='scope')
 
+    def test_abandoned_personal_write_does_not_break_conversation_pages(self):
+        person = self.personal()
+        first, second = [person.create('conversations',uuid4().hex,{}, {'title':title},actor(),
+            before_commit=lambda:None) for title in ('첫 대화','다음 대화')]
+        before = person.list('conversations',scope_key='scope')
+        with patch.object(os,'replace',side_effect=OSError('교체 실패')), \
+                patch.object(Path,'unlink',side_effect=OSError('정리 실패')):
+            with self.assertRaises(OSError) as raised:
+                person.append('conversations',first['record']['id'],uuid4().hex,first['revision'],{},
+                    {'role':'user','content':'질문'},actor(),before_commit=lambda:None)
+        abandoned = self.root / raised.exception.cleanup_failures[0]['path']
+        records = person.root / 'conversations'
+        self.assertNotEqual(abandoned.parent,records)
+        self.assertEqual(person.list('conversations',scope_key='scope'),before)
+        # 이전 버전에서 목록 폴더에 남긴 임시 파일은 보존하되 목록에 섞지 않는다.
+        old = abandoned.rename(records / abandoned.name)
+        page = person.list('conversations',scope_key='scope',limit=1)
+        following = person.list('conversations',scope_key='scope',limit=1,cursor=page['next_cursor'])
+        self.assertEqual(page['items']+following['items'],before['items'])
+        self.assertTrue(old.exists())
+        (records / '.source-unexpected.tmp').write_bytes(b'')
+        with self.assertRaises(PersonalCorruptError):
+            person.list('conversations',scope_key='scope')
+
     def test_personal_corruption_and_symlink_are_preserved(self):
         person = self.personal()
         value = person.create('saved-results',uuid4().hex,{}, {'title':'R'},actor(),before_commit=lambda:None)
@@ -585,6 +609,39 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(self.snapshot_files(),before)
         (self.root / '_personal/bob').symlink_to(person.root,target_is_directory=True)
         with self.assertRaises(SourceCorruptError): self.personal('bob').read('saved-results',value['record']['id'])
+
+    def test_initial_intent_failure_allows_retry_and_preserves_independent_evidence(self):
+        person = self.personal()
+        replace = os.replace
+
+        def fail_intent(source, target):
+            if Path(target).name == 'intent.json':
+                raise OSError('요청 기록 실패')
+            replace(source,target)
+
+        with person._coordination(create=True):
+            for kind in ('draft-applications','question-answers'):
+                for reuse_id in (True,False):
+                    with self.subTest(kind=kind,reuse_id=reuse_id):
+                        record,request = uuid4().hex,uuid4().hex
+                        path = workflow_io.request_path(person,kind,record,request)
+                        with patch.object(os,'replace',fail_intent), self.assertRaises(OSError):
+                            workflow_io.start_request(person,kind,record,request,{})
+                        self.assertFalse(path.exists())
+                        # 이전 저장 방식에서 남은 빈 폴더도 실제 요청이 아니다.
+                        path.mkdir(parents=True)
+                        self.assertEqual(workflow_io.request_ids(person,kind,record),[])
+                        retry = request if reuse_id else uuid4().hex
+                        _,intent = workflow_io.start_request(person,kind,record,retry,{})
+                        self.assertEqual(workflow_io.receipt(person,kind,record,retry),intent)
+                        self.assertEqual(workflow_io.request_ids(person,kind,record),[retry])
+                record,request = uuid4().hex,uuid4().hex
+                path = workflow_io.request_path(person,kind,record,request)
+                files.write_json(self.store,path / 'saved.json',{'saved':True})
+                before = self.snapshot_files()
+                with self.assertRaises(PersonalCorruptError):
+                    workflow_io.start_request(person,kind,record,request,{})
+                self.assertEqual(self.snapshot_files(),before)
 
     def test_workflow_requests_migrate_by_new_write_without_hiding_old_pending(self):
         person = self.personal()

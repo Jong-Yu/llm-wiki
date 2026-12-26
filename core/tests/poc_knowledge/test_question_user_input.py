@@ -118,6 +118,20 @@ class QuestionUserInputTests(ServerFixture):
         self.post("/saved-results", {"request_id": uuid4().hex, "title": "보고서", "conversation_id": conversation["record"]["id"],
             "turn_id": final["request_id"]}, 201)
 
+    def test_invalid_clarification_support_does_not_reserve_request_or_run(self):
+        for reuse_id in (True, False):
+            with self.subTest(reuse_id=reuse_id):
+                execution = self.start()
+                path = f"/question-runs/{execution['run_id']}"
+                answer = self.answer(execution)
+                invalid = {**answer, "support": {"level": "full"}}
+                self.post(path + "/answers", invalid, 422)
+                self.assertEqual(self.get(path)["answer_requests"], [])
+                self.post(path + "/answers", invalid, 422)
+                if not reuse_id:
+                    answer["request_id"] = uuid4().hex
+                self.assertTrue(self.post(path + "/answers", answer)["saved"])
+
     def test_old_contract_and_optional_null_fields_keep_request_fingerprints(self):
         execution = self.start(opt_in=False)
         self.assertNotIn("interaction_contract", execution["handoff"])

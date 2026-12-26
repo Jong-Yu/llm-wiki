@@ -6,6 +6,9 @@ intent는 '시도하기 전에 고정한 요청', saved는 Store가 성공을 �
 
 from contextlib import nullcontext
 from copy import deepcopy
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from core.common.json_codec import canonical_json_hash
 from core.modules.documents.store import StorageBusyError
@@ -106,7 +109,15 @@ def request_ids(personal, kind, record_id):
     for parent in (personal.root / "_requests" / kind / record_id,
                    personal.root / ("_" + kind) / record_id,
                    personal.legacy_root / ("_" + kind) / record_id):
-        names.extend(files.entries(personal.store, parent, maximum=100))
+        for name in files.entries(personal.store, parent, maximum=100):
+            identifier(name)
+            path = parent / name
+            if not files.checked(personal.store, path / "intent.json").exists():
+                # 이전 방식에서 첫 기록에 실패한 빈 폴더만 건너뛴다. 저장 증거는 버리지 않는다.
+                if path.is_dir() and next(path.iterdir(), None) is None:
+                    continue
+                raise PersonalCorruptError("Workflow request is missing its intent")
+            names.append(name)
     if len(names) != len(set(names)):
         raise PersonalCorruptError("Duplicate workflow requests in both layouts")
     if len(names) > 100:
@@ -149,7 +160,11 @@ def start_request(personal, kind, record_id, request_id, payload, extra=None):
             raise PersonalConflictError()
     value = {"record_id": record_id, "request_id": request_id, "payload_hash": canonical_json_hash(payload),
         "state": "pending_reconcile", "saved": None, "receipt": None, "cleanup_failures": [], **(extra or {})}
-    files.write_json(personal.store, path / "intent.json", value)
+    # 요청 목록 밖에서 준비한 뒤 완성된 폴더만 공개한다. 기존 빈 폴더도 원자 교체한다.
+    files.mkdir(personal.store, path.parent)
+    with TemporaryDirectory(prefix=".request-", dir=path.parent.parent) as staging:
+        files.write_json(personal.store, Path(staging) / "intent.json", value)
+        os.replace(staging, files.checked(personal.store, path))
     return path, value
 
 
