@@ -3,7 +3,7 @@ from copy import deepcopy
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.evidence_transport import expand_initial_citations, initial_citation_encoding
-from core.modules.knowledge.question_evidence import (RANKED_SEARCH_POLICY, WHOLE_WINDOW_READ_POLICY,
+from core.modules.knowledge.question_evidence import (RANKED_SEARCH_POLICY, SECTION_WINDOW_READ_POLICY, WHOLE_WINDOW_READ_POLICY,
                                                      read_evidence, resolve_evidence_ids)
 from .question_basis import QuestionBasisStore, is_basis_reference
 from .store import PersonalConflictError, PersonalLimitError
@@ -193,9 +193,10 @@ class QuestionGrounding:
             if policy is not None and policy != RANKED_SEARCH_POLICY:
                 raise ValueError("Unknown frozen evidence search policy")
             read_policy = record["data"].get("evidence_read_policy")
-            if read_policy is not None and read_policy != WHOLE_WINDOW_READ_POLICY:
+            if read_policy not in {None, WHOLE_WINDOW_READ_POLICY, SECTION_WINDOW_READ_POLICY}:
                 raise ValueError("Unknown frozen evidence read policy")
-            whole_window = read_policy == WHOLE_WINDOW_READ_POLICY
+            section_window = read_policy == SECTION_WINDOW_READ_POLICY
+            whole_window = section_window or read_policy == WHOLE_WINDOW_READ_POLICY
             if query["action"] == "initial":
                 if record["data"]["input_contract_version"] != PREFETCH_CONTRACT:
                     raise ValueError("Initial evidence requires the prefetch question contract")
@@ -207,7 +208,7 @@ class QuestionGrounding:
                 result = self._dialogue(record, query)
             else:
                 result = read_evidence(full_basis, source_query, ranked_search=policy == RANKED_SEARCH_POLICY,
-                                       whole_window=whole_window)
+                                       whole_window=whole_window, section_window=section_window)
             event = {"operation": "evidence", "run_id": payload["run_id"], "runtime": runtime, "query": query,
                      "evidence": result, "evidence_sha256": canonical_json_hash(result)}
             def final_guard():

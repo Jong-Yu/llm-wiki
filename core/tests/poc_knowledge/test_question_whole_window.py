@@ -6,7 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes
-from core.modules.knowledge.question_evidence import (MAX_RESPONSE_BYTES, WHOLE_WINDOW_READ_POLICY,
+from core.modules.knowledge.question_evidence import (MAX_RESPONSE_BYTES, SECTION_WINDOW_READ_POLICY,
                                                       read_evidence, resolve_evidence_ids)
 from core.modules.personal.question_runs import QuestionRunStore
 from core.modules.personal.store import PersonalStore
@@ -62,6 +62,25 @@ class WholeWindowReadTests(unittest.TestCase):
         self.assertEqual(read_evidence(basis, ranked, ranked_search=True),
                          read_evidence(basis, ranked, ranked_search=True, whole_window=True))
 
+    def test_narrow_read_starts_at_its_section_heading_and_keeps_requested_lines(self):
+        content = ("# Guide\n\n" + "".join(f"Intro {n}.\n" for n in range(80))
+                   + "\n## Topic\n\nAnswer.\n\n```sh\n# not a heading\n```\n\n### Detail\n\nMore.\n\nLast.\n\n## Next\n\nOther.\n")
+        basis, lines = source_basis(content), content.splitlines()
+        topic, last = lines.index("## Topic") + 1, lines.index("Last.") + 1
+        narrow = read_evidence(basis, read(basis, start_line=last, line_count=1), whole_window=True, section_window=True)
+        self.assertEqual(narrow["read_window"]["requested_range"], [topic, topic + 59])
+        texts = " ".join(item["text"] for item in narrow["items"])
+        for expected in ("## Topic", "Answer.", "Last.", "## Next"):
+            self.assertIn(expected, texts)
+        self.assertEqual(resolve_evidence_ids(basis, narrow["evidence_ids"]),
+                         [row["citation"] for row in narrow["citations"]])
+        # 제목이 60줄보다 멀면 요청한 줄에서 시작하고, 넉넉한 요청은 그대로 둔다.
+        far = read_evidence(basis, read(basis, start_line=70, line_count=5), whole_window=True, section_window=True)
+        self.assertEqual(far["read_window"]["requested_range"], [70, 129])
+        wide = read(basis, start_line=last, line_count=60)
+        self.assertEqual(read_evidence(basis, wide, whole_window=True, section_window=True),
+                         read_evidence(basis, wide, whole_window=True))
+
     def test_byte_budget_still_pages_and_offset_recovers_every_passage_once(self):
         content = "".join(f"Clause {index} " + "x" * 2500 + "\n\n" for index in range(1, 21))
         basis = source_basis(content)
@@ -93,6 +112,8 @@ class WholeWindowReadTests(unittest.TestCase):
         for value in (None, 0, 1, "true"):
             with self.assertRaisesRegex(ValueError, "whole_window"):
                 read_evidence(None, {}, whole_window=value)
+            with self.assertRaisesRegex(ValueError, "section_window"):
+                read_evidence(None, {}, section_window=value)
             with self.assertRaisesRegex(ValueError, "whole_window_reads"):
                 QuestionRunStore(None, whole_window_reads=value)
 
@@ -128,7 +149,7 @@ class WholeWindowRunTests(ServerFixture):
 
     def test_frozen_policy_serves_the_whole_window_and_legacy_runs_keep_pages(self):
         made, execution = self.created(QuestionRunStore(self.scope, user_dialogue=True, whole_window_reads=True))
-        self.assertEqual(made["record"]["data"]["evidence_read_policy"], WHOLE_WINDOW_READ_POLICY)
+        self.assertEqual(made["record"]["data"]["evidence_read_policy"], SECTION_WINDOW_READ_POLICY)
         _, whole = self.evidence(execution, line_count=79)
         self.assertEqual(len(whole["evidence"]["items"]), 40)
         self.assertIsNone(whole["evidence"]["next_offset"])
@@ -146,7 +167,7 @@ class WholeWindowRunTests(ServerFixture):
         # 앱의 질문 접수 경로는 새 작업에 정책을 고정하고, 고정된 작업은 요청 창을 한 번에 받는다.
         execution = self.start()
         record = self.get(f"/question-runs/{execution['run_id']}")["record"]
-        self.assertEqual(record["data"]["evidence_read_policy"], WHOLE_WINDOW_READ_POLICY)
+        self.assertEqual(record["data"]["evidence_read_policy"], SECTION_WINDOW_READ_POLICY)
         _, whole = self.evidence(execution, line_count=79)
         self.assertEqual(len(whole["evidence"]["items"]), 40)
         self.assertIsNone(whole["evidence"]["next_offset"])

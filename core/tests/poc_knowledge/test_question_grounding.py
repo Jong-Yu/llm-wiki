@@ -440,7 +440,7 @@ class QuestionGroundingHTTPTests(ServerFixture):
 
     def test_thirty_turns_keep_large_basis_once_and_small_conversation_and_input(self):
         for name in ("large-a.md", "large-b.md"):
-            self.store.save(name, "# Large material\n" + "bounded source data\n" * 30000, expected_revision=None)
+            self.store.save(name, "# Large material\n\n" + "bounded source data\n" * 30000, expected_revision=None)
         context = {"documents": ["large-a.md", "large-b.md"], "required_documents": [], "mode": "on_demand"}
         conversation = self.conversation()
         reference_ids = set()
@@ -450,7 +450,10 @@ class QuestionGroundingHTTPTests(ServerFixture):
             reference_ids.add(execution["handoff"]["basis"]["basis_id"])
             self.assertLess(len(canonical_json_bytes(execution["handoff"])), 20000)
             _, served = self.evidence(execution, line_count=1)
-            self.submit(execution, self.answer_payload(execution, served))
+            # 좁은 read도 절 단위로 넓어지므로, 답이 실제로 쓴 표제 구절만 인용한다.
+            title = served["evidence"]["citations"][0]["citation"]
+            self.submit(execution, self.answer_payload(execution, served, citations=[title],
+                                                       ids=served["evidence"]["evidence_ids"][:1]))
             conversation = self.get(f"/conversations/{conversation['record']['id']}")
         self.assertEqual(len(conversation["record"]["events"]), 60)
         self.assertEqual(len(reference_ids), 1)
