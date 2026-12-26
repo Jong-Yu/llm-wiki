@@ -15,7 +15,7 @@ import httpx2
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.client.analysis import _identifier, _private_directory, server_url
-from core.client.transport import AnalysisClientError
+from core.client.transport import AnalysisClientError, BUSY_PAUSES, storage_busy
 from core.client.question_ai import AnswerPreview, assemble_question, answer_payload, question_answer_schema
 from core.client.question_commentary import QuestionCommentary
 from core.client.question_streaming import GroundedAnswerPreview
@@ -38,9 +38,15 @@ class QuestionClientError(AnalysisClientError):
 
 
 async def _call(http, method, path, body=None):
-    """HTTP/업무 실패 코드를 구분하되 서버 메시지·전송 예외는 내보내지 않는다."""
+    """HTTP/업무 실패 코드를 구분하되 서버 메시지·전송 예외는 내보내지 않는다.
+
+    저장소가 바쁘다는 응답은 아무것도 바뀌지 않은 것이므로 같은 요청을 간격을 늘려 다시 보낸다."""
     try:
-        response = await http.request(method, path, json=body)
+        for pause in (*BUSY_PAUSES, None):
+            response = await http.request(method, path, json=body)
+            if pause is None or not storage_busy(response):
+                break
+            await asyncio.sleep(pause)
     except asyncio.CancelledError:
         raise
     except Exception as error:
