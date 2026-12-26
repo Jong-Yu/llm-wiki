@@ -131,6 +131,21 @@ class AppServerTurnTests(unittest.TestCase):
         self.state.accept(self.notice("item/started", item={"type": "reasoning", "id": "private", "text": "private"}))
         self.assertEqual(self.events, [])
 
+    def test_provider_retry_notice_waits_for_the_new_answer(self):
+        self.start()
+        self.state.accept(self.notice("item/agentMessage/delta", itemId="answer", delta="cut"))
+        self.state.accept(self.notice("error", error={"message": "stream disconnected"}, willRetry=True))
+        self.state.accept(self.notice("item/started", item={"type": "agentMessage", "id": "second", "text": "",
+                                                            "phase": "final_answer"}))
+        self.state.accept(self.notice("item/completed", item={"type": "agentMessage", "id": "second",
+                                                              "text": "{}", "phase": "final_answer"}))
+        self.state.accept(self.notice("turn/completed", turn={"id": "turn-1", "status": "completed"}))
+        self.assertEqual((self.state.completed, self.state.final, self.state.retries), (True, "{}", 1))
+        for params in ({"willRetry": False}, {}):
+            with self.subTest(params=params), self.assertRaises(AIAdapterError) as caught:
+                self.state.accept(self.notice("error", error={"message": "usage limit"}, **params))
+            self.assertEqual(caught.exception.code, "ai_execution_failed")
+
     def test_tools_and_unsolicited_server_activity_fail(self):
         for kind in ("commandExecution", "mcpToolCall", "webSearch", "fileChange"):
             with self.subTest(kind=kind), self.assertRaises(AIAdapterError) as caught:
