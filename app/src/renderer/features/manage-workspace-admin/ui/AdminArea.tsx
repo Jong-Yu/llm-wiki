@@ -41,6 +41,7 @@ import { shortTime } from '../model/permissions';
 import { AdminHistory } from './AdminHistory';
 import { UserDetail, WorkspaceDetail } from './AdminDetails';
 import {
+  ChangeError,
   MembershipDialog,
   NewWorkspaceDialog,
   RenameWorkspaceDialog,
@@ -240,6 +241,9 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
           </Button>
         </div>
       ) : null}
+      {admin.historyMissing && (
+        <ChangeError error={null} historyMissing onReload={admin.reload} />
+      )}
       {admin.error ? (
         <p
           role="alert"

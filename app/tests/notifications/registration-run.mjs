@@ -264,6 +264,101 @@ try {
     '알림 삭제는 아이콘 전용 / 키보드 설명·Escape / 긴 문서명에도 행·행동 위치 유지',
   );
 
+  const search = list().getByRole('searchbox', { name: '소식 찾기' });
+  const mark = list().getByRole('button', { name: '표시된 알림 읽음' });
+  const refreshList = list().getByRole('button', {
+    name: '새로고침',
+    exact: true,
+  });
+  const entries = list().locator('[data-notification-row]');
+  await action('이전 알림 더 보기').click();
+  await expect(entries).toHaveCount(9);
+  await search.fill('처리 기록 9');
+  await expect(entries).toHaveCount(1);
+  const reads = (await snapshot()).calls.list;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect
+    .poll(async () => (await snapshot()).calls.list)
+    .toBeGreaterThan(reads);
+  await expect(refreshList).toBeEnabled();
+  await expect(entries).toHaveCount(1);
+  await search.fill('');
+  await list()
+    .getByRole('button', { name: '합성 처리 기록 8 알림 삭제' })
+    .click();
+  await expect(refreshList).toBeEnabled();
+  await expect(entries).toHaveCount(8);
+  await search.fill('처리 기록 9');
+  // 두 번째 쪽이 실패하면 앞쪽만 교체하지 않고, 접근 거부 때는 보관한 줄도 지웁니다.
+  await page.evaluate(() => {
+    const bridge = window.wiki.notifications;
+    const read = bridge.list;
+    bridge.list = async (request) => {
+      if (request.cursor) throw new Error('두 번째 쪽 실패');
+      return read(request);
+    };
+  });
+  await refreshList.click();
+  await expect(list().getByRole('alert')).toContainText('두 번째 쪽 실패');
+  await expect(entries).toHaveCount(1);
+  await control('deny');
+  await refreshList.click();
+  await expect(entries).toHaveCount(0);
+  pass('포커스 갱신과 부분 실패 때 이전 쪽 검색 결과 유지 / 권한 회수 때 제거');
+
+  await reset('/notifications');
+  await expect(entries).toHaveCount(5);
+  await page.evaluate(() => {
+    window.newsSeen = 0;
+    window.wiki.workspace = {
+      execute: async ({ operation }) => {
+        if (operation === 'newsSeen') window.newsSeen++;
+        const items = ['설계', '검토'].map((key) => ({
+          kind: 'relations_ready',
+          key,
+          document: key + '.md',
+          time: new Date().toISOString(),
+          count: 1,
+          unread: !window.newsSeen,
+        }));
+        return {
+          ok: true,
+          data: {
+            data: {
+              items,
+              total_count: 2,
+              unread_count: window.newsSeen ? 0 : 2,
+              window_days: 7,
+              complete: true,
+            },
+          },
+        };
+      },
+    };
+  });
+  await refreshList.click();
+  await expect(list().locator('[data-news-row]')).toHaveCount(2);
+  await search.fill('처리 기록 2');
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(0);
+  assert.deepEqual(
+    (await snapshot()).items
+      .filter((item) => item.read_at)
+      .map((item) => item.title),
+    ['합성 처리 기록 2'],
+  );
+  assert.equal(await page.evaluate(() => window.newsSeen), 0);
+  await search.fill('설계');
+  await expect(list().locator('[data-news-row]')).toHaveCount(1);
+  await expect(mark).toBeDisabled();
+  await search.fill('관계 추출 결과');
+  await mark.click();
+  assert.equal(await page.evaluate(() => window.newsSeen), 1);
+  assert.equal((await snapshot()).calls.markRead, 1);
+  pass('검색된 미독 알림만 저장 / 미독 소식 전체가 보일 때만 소식 읽음');
+  await reset('/notifications');
+  await expect(entries).toHaveCount(5);
+
   const toolbarPositions = () =>
     list()
       .getByRole('button', { name: /^(표시된 알림 읽음|새로고침)$/ })
@@ -434,6 +529,50 @@ try {
   pass(
     '여러 페이지 초안 유지 / 보정 저장 확인 뒤 전 페이지 선택 / 한 번의 등록 계속 / 원 보고 보존',
   );
+
+  await expect(page).toHaveURL(/#\/documents\?jobId=9{32}$/);
+  for (const stage of ['continue', 'clear']) {
+    await reset();
+    await available();
+    await editor().fill('다른 화면에서 등록 완료');
+    await page.evaluate((stage) => {
+      const bridge =
+        stage === 'continue'
+          ? window.wiki.notifications
+          : window.wiki.registrationDrafts;
+      const run = bridge[stage];
+      bridge[stage] = async (request) => {
+        await new Promise((resolve) => {
+          window.releaseRegistration = resolve;
+        });
+        return run(request);
+      };
+    }, stage);
+    await action('이 내용으로 등록 계속').click();
+    await page.waitForFunction(() => !!window.releaseRegistration);
+    await page.evaluate(() => {
+      location.hash = '/chat';
+    });
+    await expect(
+      page.locator('[data-active=false] [data-workflow-detail]'),
+    ).toHaveCount(1);
+    await page.evaluate(() => window.releaseRegistration());
+    await continued();
+    await expect
+      .poll(async () =>
+        Object.values((await snapshot()).drafts).some(
+          ({ data }) => data.cleared === 'registered',
+        ),
+      )
+      .toBe(true);
+    await settle();
+    await expect(page).toHaveURL(/#\/chat$/);
+    assert.equal(
+      (await snapshot()).detail.workflow.execution.job_id,
+      '9'.repeat(32),
+    );
+    pass(stage + ' 응답 전 화면 이동 시 등록과 초안 정리만 완료');
+  }
 
   for (const mode of ['fail', 'lose']) {
     await reset();

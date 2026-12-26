@@ -67,8 +67,7 @@ type FeedRow = {
   open: () => void;
   deleteLabel: string;
   remove: () => void;
-  source: 'notification' | 'news';
-};
+} & ({ source: 'notification'; notificationId: string } | { source: 'news' });
 
 /** 등록 알림의 아이콘과 색: 완료=초록 체크, 실패·중단=빨간 X, 확인 필요=경고. */
 function notificationLook(item: NotificationItem): [LucideIcon, string] {
@@ -107,6 +106,7 @@ export function NotificationList({
   const [receivedAt, setReceivedAt] = useState<string | null>(null);
   const generation = useRef(0);
   const pending = useRef(false);
+  const loadedPages = useRef(1);
   const live = useRef(true);
   const load = useCallback(
     async (cursor: string | null = null): Promise<void> => {
@@ -115,31 +115,45 @@ export function NotificationList({
       setBusy(true);
       const request = ++generation.current;
       try {
-        const result = await notificationsApi.list({
-          ...notificationSession(scope),
-          filter: 'all',
-          cursor,
-          limit: 50,
-        });
-        if (!live.current || request !== generation.current) return;
-        if (!result.ok) {
-          if (notificationAccessLost(result.error)) setData(null);
-          throw new Error(result.error.message);
-        }
+        // 새로고침은 처음부터 열어 둔 쪽까지 다시 읽고, 모두 성공한 뒤 한 번에 교체합니다.
+        const pages = cursor ? 1 : loadedPages.current;
+        let next = cursor;
+        let page: ListData;
+        const items: NotificationItem[] = [];
+        let count = 0;
+        do {
+          const result = await notificationsApi.list({
+            ...notificationSession(scope),
+            filter: 'all',
+            cursor: next,
+            limit: 50,
+          });
+          if (!live.current || request !== generation.current) return;
+          if (!result.ok) {
+            if (notificationAccessLost(result.error)) {
+              loadedPages.current = 1;
+              setData(null);
+            }
+            throw new Error(result.error.message);
+          }
+          page = result.data;
+          items.push(...page.items);
+          next = page.next_cursor;
+          count += 1;
+        } while (next && count < pages);
+        loadedPages.current = cursor ? loadedPages.current + 1 : count;
         setData((previous: ListData | null): ListData => {
-          if (!cursor || !previous) return result.data;
-          const items = new Map(
-            previous.items.map(
+          const combined =
+            cursor && previous ? [...previous.items, ...items] : items;
+          const unique = new Map(
+            combined.map(
               (item: NotificationItem): [string, NotificationItem] => [
                 item.notification_id,
                 item,
               ],
             ),
           );
-          result.data.items.forEach((item: NotificationItem): void => {
-            items.set(item.notification_id, item);
-          });
-          return { ...result.data, items: [...items.values()] };
+          return { ...page, items: [...unique.values()] };
         });
         setReceivedAt(new Date().toISOString());
         setError(null);
@@ -183,12 +197,8 @@ export function NotificationList({
   }, [active, load]);
 
   /** 화면에 받은 미독 사건만 읽음으로 저장하며 페이지 확인은 바꾸지 않습니다. */
-  async function markRead(items: readonly NotificationItem[]): Promise<void> {
-    if (pending.current) return;
-    const ids = items
-      .filter((item: NotificationItem): boolean => !item.read_at)
-      .map((item: NotificationItem): string => item.notification_id);
-    if (!ids.length) return;
+  async function markRead(ids: string[]): Promise<void> {
+    if (pending.current || !ids.length) return;
     pending.current = true;
     setBusy(true);
     try {
@@ -279,7 +289,7 @@ export function NotificationList({
         tone,
         openLabel: item.state === 'review' ? '내용 확인' : '열기',
         open: (): void => {
-          void markRead([item]);
+          if (!item.read_at) void markRead([item.notification_id]);
           void navigate(notificationWorkflowPath(item.workflow_id));
         },
         deleteLabel: `${item.title} 알림 삭제`,
@@ -287,6 +297,7 @@ export function NotificationList({
           void dismiss(item);
         },
         source: 'notification',
+        notificationId: item.notification_id,
       };
     },
   );
@@ -326,7 +337,20 @@ export function NotificationList({
     )
     .sort((a: FeedRow, b: FeedRow): number => b.time.localeCompare(a.time));
   const working = busy || news.busy;
-  const anyUnread = rows.some((row: FeedRow): boolean => row.unread);
+  const unreadIds = rows.flatMap((row: FeedRow): string[] =>
+    row.source === 'notification' && row.unread ? [row.notificationId] : [],
+  );
+  // 소식의 읽음 처리는 전체에 적용되므로 미독 소식이 모두 보일 때만 보냅니다.
+  const visibleNews = rows.filter(
+    (row: FeedRow): boolean => row.source === 'news' && row.unread,
+  ).length;
+  const canMarkNews =
+    !!data &&
+    !news.needsRefresh &&
+    !news.error &&
+    news.page?.complete &&
+    visibleNews > 0 &&
+    visibleNews === news.page.unread_count;
   const refresh = (): void => {
     void load();
     void news.reload();
@@ -353,10 +377,10 @@ export function NotificationList({
             size="icon-sm"
             aria-label="표시된 알림 읽음"
             title="표시된 알림 읽음"
-            disabled={working || news.needsRefresh || !anyUnread}
+            disabled={working || (!unreadIds.length && !canMarkNews)}
             onClick={(): void => {
-              if (data) void markRead(data.items);
-              if (news.page?.unread_count) void news.markSeen();
+              void markRead(unreadIds);
+              if (canMarkNews) void news.markSeen();
             }}
           >
             <CheckCheckIcon />

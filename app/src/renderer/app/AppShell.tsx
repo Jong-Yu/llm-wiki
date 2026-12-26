@@ -177,15 +177,6 @@ function useConnectionDisplay(path: string): ConnectionDisplay {
     display.status === 'ready' &&
     display.snapshot.status === 'connected' &&
     display.snapshot.serverUnreachable === true;
-  // 끊김 안내가 떠 있는 동안에는 다른 화면의 요청이 성공해 안내가 풀리는지 주기적으로 다시 읽습니다.
-  useEffect((): (() => void) | void => {
-    if (!unreachable) return;
-    const poll = window.setInterval((): void => {
-      window.dispatchEvent(new Event('wiki-connection-changed'));
-    }, 8000);
-    return (): void => window.clearInterval(poll);
-  }, [unreachable]);
-
   useEffect((): (() => void) => {
     let active = true;
     let pending = false;
@@ -227,16 +218,19 @@ function useConnectionDisplay(path: string): ConnectionDisplay {
     refresh();
     // getState는 네트워크 요청 없이 main의 공개 snapshot을 읽습니다.
     // 실제 권한 재확인은 각 feature의 자료 요청이 담당합니다.
+    // 끊김 표시는 직접 확인합니다. 연결 변경을 알리면 같은 권한에서도 작성 중인 폼이 초기화됩니다.
+    const poll = unreachable ? window.setInterval(refresh, 8000) : undefined;
     window.addEventListener('focus', refresh);
     window.addEventListener('wiki-connection-changed', refresh);
     document.addEventListener('visibilitychange', refresh);
     return (): void => {
       active = false;
+      window.clearInterval(poll);
       window.removeEventListener('focus', refresh);
       window.removeEventListener('wiki-connection-changed', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [path]);
+  }, [path, unreachable]);
 
   return display;
 }

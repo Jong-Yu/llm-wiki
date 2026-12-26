@@ -22,6 +22,10 @@ import type { DocumentTaskAction } from '@renderer/features/browse-document-task
 import { workflowReturnTo } from '@renderer/shared/lib/workflowNavigation';
 import { WorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import type { ImportScope } from '@renderer/features/import-document-content';
+import { TooltipProvider } from '@renderer/shared/ui/kit';
+import { DocumentDetailPage } from '@renderer/pages/document/DocumentDetailPage';
+import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
+import { visualConnection } from '../ai-sessions/visualFixtures';
 import { RemoteDocumentProgress } from '@renderer/pages/documents/RemoteDocumentProgress';
 import {
   fixtureAnalysis,
@@ -190,6 +194,9 @@ function resolveInspection(): void {
 }
 
 const remoteChecks = {
+  connection: visualConnection,
+  task: failed,
+  job: remoteDetail.job,
   reset: (): void => {
     if (finishInspection) throw new Error('Unresolved inspection at reset');
     inspectRequests.length = 0;
@@ -243,6 +250,17 @@ function Fixture(): JSX.Element {
   const [parameters] = useSearchParams();
   const location = useLocation();
   const [actions, setActions] = useState<DocumentTaskAction[]>([]);
+  if (
+    location.pathname === '/document' &&
+    parameters.get('view') === 'progress'
+  )
+    return (
+      <ReadQueriesProvider identity="registration-version">
+        <TooltipProvider>
+          <DocumentDetailPage />
+        </TooltipProvider>
+      </ReadQueriesProvider>
+    );
   const task = parameters.has('jobId')
     ? remote
     : variants.find(

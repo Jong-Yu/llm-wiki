@@ -175,6 +175,28 @@ try {
   );
   checks.push('권한 충돌 후 초안 보존과 최신 권한에서 다시 선택');
 
+  // 정책 변경은 성공했지만 감사 기록이 누락된 경우에도 창을 닫고 경고를 유지합니다.
+  await page.evaluate(() => {
+    const call = window.wiki.admin.call;
+    window.wiki.admin.call = async (request) => {
+      const result = await call(request);
+      if (request.operation === 'setMembership')
+        result.data.history_recorded = false;
+      return result;
+    };
+  });
+  const warning = page.getByText('저장했지만 변경 기록은 남기지 못했습니다');
+  await expect(warning).toHaveCount(0);
+  await page.getByRole('button', { name: '작성자 권한 바꾸기' }).click();
+  await source.click();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  await expect(warning).toBeVisible();
+  await page.getByRole('button', { name: '새로고침', exact: true }).click();
+  await expect(warning).toBeVisible();
+  assert.equal(await page.evaluate(() => window.changes.length), 3);
+  checks.push('권한 적용 뒤 기록 누락 경고 유지와 중복 저장 방지');
+
   // 1분마다 스스로 다시 확인합니다(시간을 앞당겨 확인).
   await page.clock.install();
   await page.goto('file:///private/tmp/wiki-assignment-current.html');

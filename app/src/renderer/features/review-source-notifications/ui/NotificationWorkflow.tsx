@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ChangeEvent, InputEvent, JSX, SubmitEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -11,6 +18,7 @@ import type { RegistrationContentOrigins } from '@contracts/registrationDrafts.c
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import { LineComparison } from '@renderer/shared/ui/LineComparison';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { conversionFailureExplanation } from '@renderer/shared/lib/sourceConversionFailure';
 import {
@@ -120,6 +128,19 @@ function NotificationWorkflowContent({
     restoreDraft,
     scheduleDraft,
   } = model;
+  const active = useWorkspaceActivity();
+  const continueHere =
+    useRef<NotificationWorkflowProps['onContinued']>(undefined);
+  // 제출과 초안 정리 중 화면이 바뀌어도 작업 번호는 제출 모델에 남기고 자동 이동만 막습니다.
+  useLayoutEffect((): (() => void) => {
+    continueHere.current =
+      active && detail?.workflow.workflow_id === workflowId
+        ? onContinued
+        : undefined;
+    return (): void => {
+      continueHere.current = undefined;
+    };
+  }, [active, detail?.workflow.workflow_id, workflowId, onContinued]);
   const [compareConflict, setCompareConflict] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
   const [range, setRange] = useState<'review' | 'all'>('review');
@@ -294,7 +315,7 @@ function NotificationWorkflowContent({
           '등록은 이어지고 있습니다. 이 기기의 초안 정리는 다시 확인해 주세요.',
         );
       }
-      onContinued?.(jobId);
+      continueHere.current?.(jobId);
     }
   }
 

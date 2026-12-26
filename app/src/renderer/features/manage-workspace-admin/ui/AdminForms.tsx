@@ -10,7 +10,11 @@ import {
   adminDisplayNameSchema,
   adminWorkspaceIdSchema,
 } from '@contracts/admin.contract';
-import type { AdminOverview, AdminPermission } from '@contracts/admin.contract';
+import type {
+  AdminChange,
+  AdminOverview,
+  AdminPermission,
+} from '@contracts/admin.contract';
 import {
   Alert,
   AlertActions,
@@ -107,7 +111,7 @@ type AdminDialogProps = {
   overview: AdminOverview;
   /** 창을 닫을 때(취소·저장 뒤) 돌아갈 주소입니다. */
   closeTo: string;
-  onReload: () => void;
+  onReload: (change?: AdminChange) => void;
 };
 
 /** 새 공간 만들기 창입니다. 빈 공간이 생기고 사람은 상세에서 따로 넣습니다. */

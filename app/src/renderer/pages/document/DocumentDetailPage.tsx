@@ -43,15 +43,32 @@ function renderSourceName(sourceId: string, version: string): ReactNode {
   );
 }
 
-function renderProgress(document: string, sourceId: string | null): ReactNode {
-  return <DocumentRegistrationTab document={document} sourceId={sourceId} />;
+function renderProgress(
+  document: string,
+  sourceId: string | null,
+  sourceVersion: string | null,
+): ReactNode {
+  return (
+    <DocumentRegistrationTab
+      document={document}
+      sourceId={sourceId}
+      sourceVersion={sourceVersion}
+    />
+  );
 }
 
 function renderProgressBadge(
   document: string,
   sourceId: string | null,
+  sourceVersion: string | null,
 ): ReactNode {
-  return <DocumentRegistrationBadge document={document} sourceId={sourceId} />;
+  return (
+    <DocumentRegistrationBadge
+      document={document}
+      sourceId={sourceId}
+      sourceVersion={sourceVersion}
+    />
+  );
 }
 
 function renderMissing(path: string, retry: () => void): ReactNode {

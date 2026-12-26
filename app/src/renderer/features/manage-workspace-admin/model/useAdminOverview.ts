@@ -7,7 +7,9 @@ export type AdminOverviewState = {
   overview: AdminOverview | null;
   loading: boolean;
   error: AdminError | null;
-  reload: () => void;
+  /** 저장 창을 닫고 목록을 다시 읽은 뒤에도 기록 누락을 알립니다. */
+  historyMissing: boolean;
+  reload: (change?: AdminChange) => void;
 };
 
 /** 오류를 화면이 다룰 AdminError로 맞춥니다. */
@@ -25,6 +27,7 @@ export function useAdminOverview(): AdminOverviewState {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<AdminError | null>(null);
+  const [historyMissing, setHistoryMissing] = useState(false);
   const sequence = useRef<number>(0);
   /** 화면 상태를 바로 바꾸지 않고 응답이 왔을 때만 반영합니다. */
   const load = useCallback((): void => {
@@ -43,10 +46,15 @@ export function useAdminOverview(): AdminOverviewState {
       },
     );
   }, []);
-  const reload = useCallback((): void => {
-    setLoading(true);
-    load();
-  }, [load]);
+  const reload = useCallback(
+    (change?: AdminChange): void => {
+      if (change?.history_recorded !== undefined)
+        setHistoryMissing(!change.history_recorded);
+      setLoading(true);
+      load();
+    },
+    [load],
+  );
   useEffect((): (() => void) => {
     load();
     // 다른 계정으로 바뀌면 이전 관리 정보를 다시 읽습니다.
@@ -54,14 +62,12 @@ export function useAdminOverview(): AdminOverviewState {
     return (): void =>
       window.removeEventListener('wiki-connection-changed', load);
   }, [load]);
-  return { overview, loading, error, reload };
+  return { overview, loading, error, historyMissing, reload };
 }
 
 export type AdminChangeState = {
   pending: boolean;
   error: AdminError | null;
-  /** 저장했지만 변경 기록을 남기지 못했을 때 true입니다. */
-  historyMissing: boolean;
   run: (change: () => Promise<AdminChange>) => Promise<boolean>;
   clear: () => void;
 };
@@ -70,19 +76,18 @@ export type AdminChangeState = {
  * 관리 변경 하나를 보냅니다. 같은 요청을 자동으로 다시 보내지 않으며,
  * 충돌이면 입력은 화면에 남기고 새로 읽기만 권합니다.
  */
-export function useAdminChange(onSaved: () => void): AdminChangeState {
+export function useAdminChange(
+  onSaved: (result: AdminChange) => void,
+): AdminChangeState {
   const [pending, setPending] = useState<boolean>(false);
   const [error, setError] = useState<AdminError | null>(null);
-  const [historyMissing, setHistoryMissing] = useState<boolean>(false);
   const run = async (change: () => Promise<AdminChange>): Promise<boolean> => {
     if (pending) return false;
     setPending(true);
     setError(null);
-    setHistoryMissing(false);
     try {
       const result = await change();
-      setHistoryMissing(!result.history_recorded);
-      onSaved();
+      onSaved(result);
       return true;
     } catch (reason: unknown) {
       setError(asAdminError(reason));
@@ -94,11 +99,9 @@ export function useAdminChange(onSaved: () => void): AdminChangeState {
   return {
     pending,
     error,
-    historyMissing,
     run,
     clear: (): void => {
       setError(null);
-      setHistoryMissing(false);
     },
   };
 }

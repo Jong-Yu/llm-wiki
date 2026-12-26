@@ -291,6 +291,139 @@ try {
   await page.evaluate(() => {
     document.documentElement.dataset.wikiTheme = 'light';
   });
+  // 새 판본이 같은 문서 또는 다른 문서에 등록돼도 상세는 메타데이터의 판본만 엽니다.
+  for (const local of [true, false]) {
+    await page.evaluate((local) => {
+      const { task, job, connection } = window.__remoteProgressChecks;
+      const version = 'd'.repeat(32);
+      const newer = {
+        ...task,
+        taskId: '2'.repeat(32),
+        createdAt: '2026-12-01T00:00:00Z',
+        source: { ...task.source, sourceVersion: version },
+        conversions: [],
+        item: { ...task.item, sourceVersion: version },
+      };
+      const other = {
+        ...task,
+        taskId: '3'.repeat(32),
+        targetDocument: '다른.md',
+        createdAt: '2026-12-02T00:00:00Z',
+        conversions: [],
+      };
+      const newerJob = {
+        ...job,
+        job_id: newer.taskId,
+        created_at: newer.createdAt,
+        source_ref: { ...job.source_ref, source_version: version },
+        lease_status: 'active',
+      };
+      const otherJob = {
+        ...job,
+        job_id: other.taskId,
+        created_at: other.createdAt,
+        targets: [{ ...job.targets[0], document: other.targetDocument }],
+        lease_status: 'active',
+      };
+      window.selectedTasks = [];
+      window.analysisQueries = [];
+      window.wiki = {
+        connection: { getState: async () => connection },
+        documents: {
+          content: async () => ({
+            ok: true,
+            data: {
+              connectionId: connection.data.connectionId,
+              document: task.targetDocument,
+              content: '첫 판본',
+              revision: '1'.repeat(64),
+              traceId: '2'.repeat(32),
+              access: {
+                userId: connection.data.userId,
+                tenant: 'fixture',
+                profileId: 'default',
+                policyRevision: connection.data.policyRevision,
+                domain: null,
+                viewpoint: null,
+              },
+              metadata: {
+                source: {
+                  id: task.source.sourceId,
+                  version: task.source.sourceVersion,
+                },
+              },
+            },
+          }),
+        },
+        documentTasks: {
+          list: async () => ({
+            ok: true,
+            data: {
+              items: local ? [task, newer, other] : [],
+              scope: 'this_device',
+              cleanupWarningCount: 0,
+            },
+          }),
+          read: async ({ taskId }) => {
+            window.selectedTasks.push(taskId);
+            return {
+              ok: true,
+              data: { task, conversion: null, analysis: null, errors: [] },
+            };
+          },
+        },
+        analysis: {
+          list: async (request) => {
+            window.analysisQueries.push(request);
+            return {
+              ok: true,
+              data: {
+                items: [job, newerJob, otherJob],
+                complete: true,
+                nextCursor: null,
+                skippedCount: 0,
+                truncated: false,
+                requiresRefresh: false,
+              },
+            };
+          },
+        },
+      };
+      location.hash =
+        '/document?view=progress&path=' +
+        encodeURIComponent(task.targetDocument) +
+        '&sourceVersion=' +
+        version;
+    }, local);
+    await expect(page.getByRole('tab', { name: /^등록 진행/ })).toContainText(
+      local ? '실패' : '확인 필요',
+    );
+    if (local) {
+      await expect
+        .poll(() => page.evaluate(() => window.selectedTasks))
+        .toEqual(['a'.repeat(32)]);
+    } else {
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            window.__remoteProgressChecks
+              .counts()
+              .inspections.map((request) => request.jobId),
+          ),
+        )
+        .toEqual(['a'.repeat(32)]);
+      assert.deepEqual(
+        await page.evaluate(() =>
+          window.analysisQueries.map((q) => q.targetDocument),
+        ),
+        ['설계/아키텍처.md', '설계/아키텍처.md'],
+      );
+    }
+    await page.goto(`${pathToFileURL(file).href}#/documents`);
+    await expect(page.locator('[data-task-id]')).toHaveCount(3);
+  }
+  console.log('PASS 등록 진행 배지와 작업 상세의 문서·원본 판본 일치');
+
   await page.clock.install({ time: new Date('2026-11-25T03:00:00Z') });
   await page.clock.pauseAt(new Date('2026-11-25T03:01:00Z'));
   await page.evaluate(() => window.__remoteProgressChecks.reset());

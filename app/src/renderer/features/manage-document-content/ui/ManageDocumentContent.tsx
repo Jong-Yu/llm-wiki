@@ -149,11 +149,16 @@ type DocumentTabs = {
   /** 머리줄의 ‘원본 파일이름’입니다. 없으면 ‘원본 연결됨’을 보입니다. */
   renderSourceName?: (sourceId: string, version: string) => ReactNode;
   /** 등록 진행 탭 안에 그릴 화면입니다. */
-  renderProgress?: (document: string, sourceId: string | null) => ReactNode;
+  renderProgress?: (
+    document: string,
+    sourceId: string | null,
+    sourceVersion: string | null,
+  ) => ReactNode;
   /** 등록 진행 탭 이름 옆의 상태 표시(시안 DH)입니다. */
   renderProgressBadge?: (
     document: string,
     sourceId: string | null,
+    sourceVersion: string | null,
   ) => ReactNode;
 };
 
@@ -598,7 +603,11 @@ function LoadedDocument({
             )}
             <TabsTrigger value="progress" disabled={editing || !!versionId}>
               등록 진행
-              {renderProgressBadge?.(current.document, sourceRef?.id ?? null)}
+              {renderProgressBadge?.(
+                current.document,
+                sourceRef?.id ?? null,
+                sourceRef?.version ?? null,
+              )}
             </TabsTrigger>
             <TabsTrigger value="relations" disabled={editing || !!versionId}>
               관계
@@ -821,7 +830,11 @@ function LoadedDocument({
           )}
           {view === 'progress' && (
             <TabsContent value="progress" className="mt-0">
-              {renderProgress?.(current.document, sourceRef?.id ?? null)}
+              {renderProgress?.(
+                current.document,
+                sourceRef?.id ?? null,
+                sourceRef?.version ?? null,
+              )}
             </TabsContent>
           )}
           <TabsContent value="relations" className="mt-0 grid gap-3">
