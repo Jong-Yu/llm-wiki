@@ -216,9 +216,69 @@ class TemplateRenderTests(unittest.TestCase):
         self.assertEqual(cells["E1"].attrib["t"], "n")
         self.assertIn(b'<f>SUM(D1:E1)</f>', xml)
 
+    def test_xlsx_blank_text_cell_keeps_leading_zeros(self):
+        try:
+            from openpyxl import Workbook, load_workbook
+        except ImportError:
+            self.skipTest("openpyxl is not installed")
+        book = Workbook()
+        sheet = book.active
+        sheet["A1"].number_format = "@"
+        sheet["B1"].number_format = "0"
+        sheet["C1"] = "=B1+1"
+        original = BytesIO()
+        book.save(original)
+        raw = original.getvalue()
+        fields = inspect_template("codes.xlsx", raw)["fields"]
+        self.assertEqual([item["text"] for item in fields], ["", ""])
+        updated = render_template("codes.xlsx", raw, result(("f0001", "00123"), ("f0002", "00123")))
+        reopened = load_workbook(BytesIO(updated)).active
+        self.assertEqual((reopened["A1"].value, reopened["A1"].data_type, reopened["A1"].number_format),
+                         ("00123", "s", "@"))
+        self.assertEqual((reopened["B1"].value, reopened["B1"].data_type), (123, "n"))
+        self.assertEqual(reopened["C1"].value, "=B1+1")
+
+    def test_xlsx_custom_and_inherited_text_formats(self):
+        original = package({"xl/workbook.xml": f'<workbook xmlns="{S}"/>',
+            "xl/styles.xml": f'<styleSheet xmlns="{S}"><numFmts><numFmt numFmtId="164" formatCode="@"/></numFmts>'
+                '<cellStyleXfs><xf numFmtId="49"/></cellStyleXfs><cellXfs><xf numFmtId="164"/>'
+                '<xf xfId="0" numFmtId="0" applyNumberFormat="0"/><xf xfId="0" numFmtId="1" applyNumberFormat="1"/>'
+                '</cellXfs></styleSheet>',
+            "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{S}"><sheetData><row>'
+                '<c r="A1"/><c r="B1" s="1"/><c r="C1" s="2"/></row></sheetData></worksheet>'})
+        updated = render_template("codes.xlsx", original, result(("f0001", "01"), ("f0002", "02"), ("f0003", "03")))
+        root = ET.fromstring(read_file(updated, "xl/worksheets/sheet1.xml"))
+        self.assertEqual([cell.attrib["t"] for cell in root.iter(f"{{{S}}}c")], ["inlineStr", "inlineStr", "n"])
+
     def test_xlsx_cell_length_limit_is_checked_before_publishing(self):
         with self.assertRaises(TemplateRenderError):
             render_template("long.xlsx", workbook(), result(("f0001", "x" * 32768)))
+
+    def test_xlsx_phonetic_guides_are_excluded_from_visible_text_and_replacements(self):
+        guide = '<rPh sb="0" eb="2"><t>トウキョウ</t></rPh><phoneticPr fontId="1"/>'
+        rich = '<r><rPr><b/></rPr><t>東</t></r><r><t>京</t></r>' + guide
+        untouched = f'<c r="D1" t="inlineStr"><is><t>東京</t>{guide}</is></c>'
+        original = package({"xl/workbook.xml": f'<workbook xmlns="{S}"/>',
+            "xl/sharedStrings.xml": f'<sst xmlns="{S}"><si>{rich}</si></sst>',
+            "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{S}"><sheetData><row>'
+                f'<c r="A1" t="inlineStr"><is><t>東京</t>{guide}</is></c>'
+                f'<c r="B1" t="inlineStr"><is>{rich}</is></c><c r="C1" t="s"><v>0</v></c>'
+                f'{untouched}<c r="E1" t="s"><v>0</v></c></row></sheetData></worksheet>'})
+        fields = inspect_template("guide.xlsx", original)["fields"]
+        self.assertEqual([item["text"] for item in fields], ["東京"] * 5)
+        updated = render_template("guide.xlsx", original, result(*[(item["id"], "New York") for item in fields[:3]]))
+        xml = read_file(updated, "xl/worksheets/sheet1.xml")
+        cells = list(ET.fromstring(xml).iter(f"{{{S}}}c"))
+        for cell in cells[:3]:
+            self.assertEqual("".join(cell.itertext()), "New York")
+            self.assertIsNone(cell.find(f".//{{{S}}}rPh"))
+            self.assertIsNone(cell.find(f".//{{{S}}}phoneticPr"))
+        for cell in cells[1:3]:
+            self.assertIsNotNone(cell.find(f".//{{{S}}}b"))
+            self.assertEqual([run.text for run in cell.iter(f"{{{S}}}t")], ["N", "ew York"])
+        self.assertIn(untouched.encode(), xml)
+        self.assertIn(b'<c r="E1" t="s"><v>0</v></c>', xml)
+        self.assertEqual(read_file(updated, "xl/sharedStrings.xml"), read_file(original, "xl/sharedStrings.xml"))
 
     def test_xlsx_shared_rich_text_retains_run_styles_and_namespaces(self):
         original = workbook()

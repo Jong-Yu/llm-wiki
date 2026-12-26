@@ -360,6 +360,17 @@ def _sheet_ranges(nodes: list[_Node]) -> list[tuple[int, int, int, int, bool]]:
     return ranges
 
 
+def _sheet_text_runs(node: _Node) -> list[_Node]:
+    """공유·인라인 문자열에서 발음 안내(rPh)를 제외한 본문만 문서 순서로 읽는다."""
+    runs = []
+    for child in node.children:
+        if child.tag == SHEET + "t":
+            runs.append(child)
+        elif child.tag == SHEET + "r":
+            runs.extend(item for item in child.children if item.tag == SHEET + "t")
+    return runs
+
+
 def _prepare(filename: str, original: bytes) -> _Prepared:
     """지원 여부와 모든 작성 영역을 한 번의 동일한 해석으로 결정한다."""
     if not isinstance(filename, str) or not isinstance(original, bytes) or len(original) > MAX_FILE_BYTES:
@@ -447,7 +458,7 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
                 raise _invalid()
             for item in strings_root.children:
                 if item.tag == SHEET + "si":
-                    strings.append(("".join(node.text for node in _walk(item) if node.tag == SHEET + "t"), item))
+                    strings.append(("".join(node.text for node in _sheet_text_runs(item)), item))
         order, labels = _part_labels(parts, "xlsx")
         names = order + [name for name in sorted(parts, key=_natural) if name not in order]
         for name in names:
@@ -490,8 +501,8 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
                     except (ValueError, IndexError) as error:
                         raise _invalid() from error
                 elif node.attrs.get("t") == "inlineStr":
-                    value = "".join(item.text for item in _walk(node) if item.tag == SHEET + "t")
                     rich_node = next((child for child in node.children if child.tag == SHEET + "is"), None)
+                    value = "".join(item.text for item in _sheet_text_runs(rich_node)) if rich_node else ""
                     rich_part = name
                 sheet_label = labels.get(name, name.rsplit("/", 1)[-1].removesuffix(".xml").replace("sheet", "시트 "))
                 address = node.attrs.get("r", "입력 셀")
@@ -672,15 +683,17 @@ def _namespace_attributes(raw: bytes, node: _Node) -> bytes:
 
 def _rich_string(raw: bytes, node: _Node, value: str) -> bytes:
     """공유 문자열을 셀별 복사하면서 기존 run의 글꼴·강조를 유지한다."""
-    runs = [item for item in _walk(node) if item.tag == SHEET + "t"]
+    runs = _sheet_text_runs(node)
     remaining = value
-    edits: list[tuple[int, int, bytes]] = []
+    # 원문 위치에 묶인 발음 안내는 수정하는 셀의 복사본에서만 제거한다.
+    edits = [(child.start - node.open_end, child.end - node.open_end, b"") for child in node.children
+             if child.tag in {SHEET + "rPh", SHEET + "phoneticPr"}]
     for index, item in enumerate(runs):
         chunk = remaining if index == len(runs) - 1 else remaining[:len(item.text)]
         remaining = remaining[len(chunk):]
         edits.append((item.start - node.open_end, item.end - node.open_end, _text_markup(raw, item, chunk, SHEET)))
     body = raw[node.open_end:node.end_start]
-    for start, end, replacement in reversed(edits):
+    for start, end, replacement in sorted(edits, reverse=True):
         body = body[:start] + replacement + body[end:]
     declarations = _namespace_attributes(raw, node)
     local_prefix = b"wikiTemplate"
@@ -693,7 +706,30 @@ def _rich_string(raw: bytes, node: _Node, value: str) -> bytes:
     return b"<" + local_prefix + b"is" + declarations + b">" + body + b"</" + local_prefix + b"is>"
 
 
-def _cell_edit(raw: bytes, item: _Field, value: str, parts: dict[str, bytes]) -> tuple[int, int, bytes]:
+def _text_cell_styles(raw: bytes) -> set[str]:
+    """셀 서식 인덱스 중 기본 텍스트 서식(49)이나 사용자 지정 @를 쓰는 항목을 찾는다."""
+    root = _xml(raw)
+
+    def entries(group: str, tag: str) -> list[dict[str, str]]:
+        return [item.attrs for parent in root.children if parent.tag == SHEET + group
+                for item in parent.children if item.tag == SHEET + tag]
+
+    text_formats = {"49"}
+    text_formats.update(item["numFmtId"] for item in entries("numFmts", "numFmt")
+                        if item.get("formatCode") == "@" and "numFmtId" in item)
+    bases = {str(index): item.get("numFmtId") for index, item in enumerate(entries("cellStyleXfs", "xf"))}
+    styles = set()
+    for index, cell in enumerate(entries("cellXfs", "xf")):
+        number_format = cell.get("numFmtId")
+        if number_format is None or cell.get("applyNumberFormat") in {"0", "false"}:
+            number_format = bases.get(cell.get("xfId", ""))
+        if number_format in text_formats:
+            styles.add(str(index))
+    return styles
+
+
+def _cell_edit(raw: bytes, item: _Field, value: str, parts: dict[str, bytes],
+               text_styles: set[str]) -> tuple[int, int, bytes]:
     """대상 셀만 inline string으로 바꾸고 다른 공유 문자열과 수식은 건드리지 않는다."""
     node = item.node
     if node is None:
@@ -703,7 +739,8 @@ def _cell_edit(raw: bytes, item: _Field, value: str, parts: dict[str, bytes]) ->
     start = _open(raw, node)
     cell_type = "inlineStr"
     original_type = node.attrs.get("t", "n")
-    if original_type in {"n", "b"} and re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value):
+    if (original_type in {"n", "b"} and node.attrs.get("s", "0") not in text_styles
+            and re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?", value)):
         try:
             if math.isfinite(float(value)):
                 cell_type = "b" if original_type == "b" and value in {"0", "1"} else "n"
@@ -746,11 +783,16 @@ def render_template(filename: str, original: bytes, content: str) -> bytes:
         result = (b"\xef\xbb\xbf" if prepared.bom else b"") + text.encode("utf-8")
     else:
         changes: dict[str, list[tuple[int, int, bytes]]] = {}
+        styles = prepared.parts.get("xl/styles.xml") if prepared.format == "xlsx" else None
+        text_styles = _text_cell_styles(styles) if styles is not None else set()
         for item in prepared.fields:
             if item.id not in replacements or replacements[item.id] == item.text:
                 continue
             raw = prepared.parts[item.part]
-            edits = [_cell_edit(raw, item, replacements[item.id], prepared.parts)] if item.kind == "xlsx" else _paragraph_edits(raw, item, replacements[item.id])
+            if item.kind == "xlsx":
+                edits = [_cell_edit(raw, item, replacements[item.id], prepared.parts, text_styles)]
+            else:
+                edits = _paragraph_edits(raw, item, replacements[item.id])
             changes.setdefault(item.part, []).extend(edits)
         updated = {name: _apply(prepared.parts[name], edits) for name, edits in changes.items()}
         output = BytesIO()
