@@ -81,6 +81,8 @@ export type KnowledgeChatModel = {
   foundCount: number | null;
   error: string;
   recoveryNotice: string;
+  /** 끝난 실행의 저장 여부를 자동으로 다시 읽는 중인지 나타냅니다. */
+  settling: boolean;
   runtime: RuntimeSnapshot | null;
   /** 이 PC에서 이어 갈 AI 세션이 있는지입니다. 확인 전·불가·실패는 null입니다. */
   resumable: boolean | null;
@@ -1031,6 +1033,13 @@ export function useKnowledgeChat(
       ? run.local.requestId
       : null;
   const checkedReceipt = useRef<string | null>(null);
+  // 자동으로 다시 읽는 동안에는 저장 미확인으로 단정하지 않습니다.
+  const [settledRequest, setSettledRequest] = useState<string | null>(null);
+  const settling =
+    finishedRequest !== null &&
+    finishedRequest !== settledRequest &&
+    !state.pending &&
+    !thread.startUnconfirmed;
   useEffect((): void => {
     if (
       !finishedRequest ||
@@ -1043,7 +1052,9 @@ export function useKnowledgeChat(
     )
       return;
     checkedReceipt.current = finishedRequest;
-    void refreshFromEffect();
+    void refreshFromEffect().finally((): void => {
+      if (alive.current) setSettledRequest(finishedRequest);
+    });
   }, [
     finishedRequest,
     ready,
@@ -1137,6 +1148,7 @@ export function useKnowledgeChat(
 
   return {
     resumable,
+    settling,
     thread,
     threads: state.threads,
     conversation,

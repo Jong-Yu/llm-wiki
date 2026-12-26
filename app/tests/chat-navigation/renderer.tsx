@@ -125,6 +125,7 @@ const run: {
   commentaries: QuestionCommentary[];
   status: QuestionDetail['status'];
   localStatus: QuestionLocal['status'];
+  requestId: QuestionLocal['requestId'];
   savedAnswer: boolean;
   errorCode: string | null;
 } = {
@@ -133,6 +134,7 @@ const run: {
   commentaries: [],
   status: 'running',
   localStatus: 'running',
+  requestId: null,
   savedAnswer: false,
   errorCode: null,
 };
@@ -294,7 +296,7 @@ function localFor(runId: string): QuestionLocal {
     phase: runId === '7'.repeat(32) ? checks.run.phase : '',
     preview: runId === '7'.repeat(32) ? checks.run.preview : '',
     commentaries: runId === '7'.repeat(32) ? checks.run.commentaries : [],
-    requestId: null,
+    requestId: runId === '7'.repeat(32) ? checks.run.requestId : null,
     errorCode: runId === '7'.repeat(32) ? checks.run.errorCode : null,
     cleanupWarning: false,
   };

@@ -1048,16 +1048,16 @@ export const scenarios = [
       // 첫 답을 그린 뒤 완료 처리가 끝나야 후속 질문을 보낼 수 있습니다.
       await page.getByLabel('질문',{exact:true}).first().fill('그 조건 중 정비 모드에 적용되는 부분도 정리해줘');
       await button(page,'질문 보내기').click();
-      await button(page,'같은 요청 확인').waitFor({timeout:15000});
+      await button(page,'다시 확인').waitFor({timeout:15000});
       await context.rules({'workspace:execute':onOperation('personalReceipt','return new Promise(resolve=>setTimeout(resolve,5000)).then(()=>next());')});
-      await button(page,'같은 요청 확인').click();
-      await page.getByText('대화 저장 결과를 서버에서 확인하고 있습니다').waitFor({timeout:5000});
+      await button(page,'다시 확인').click();
+      await page.getByRole('button',{name:'확인하는 중'}).waitFor({timeout:5000});
     },
     after:async(page,context)=>{await context.rules({});await page.locator('[data-chat-save-status]').waitFor({state:'hidden',timeout:12000});}},
-  // 저장 미확인은 같은 작업 공간의 다음 질문을 막으므로 채팅 장면 맨 뒤에 두고 끝나면 같은 요청 확인으로 풉니다.
+  // 저장 미확인은 같은 작업 공간의 다음 질문을 막으므로 채팅 장면 맨 뒤에 두고 끝나면 ‘다시 확인’으로 풉니다.
   { id: 'C-38', group: 'AI 채팅', screen: 'AI 채팅', state: '저장 결과 확인 필요(응답 끊김)', data: 'altered', route: '/chat', settle: 2000,
     act: async (page, context) => { await freshChat(page); await context.rules({ 'workspace:execute': onOperation('createConversation', "throw new Error('response lost');") }); await ask(page, '정비 주기 기준을 정리해줘'); await wait(page, 2500); },
-    after: async (page, context) => { await context.rules({}); await button(page, '같은 요청 확인').click().catch(() => undefined); await wait(page, 2500); } },
+    after: async (page, context) => { await context.rules({}); await button(page, '다시 확인').click().catch(() => undefined); await wait(page, 2500); } },
 
   { id:'D-10B',group:'문서',screen:'문서 목록',state:'원본 행에서 AI 연결 필요',route:'/documents',data:'altered',rules:AI_REQUIRED,
     act:async(page)=>{await page.getByText('AI 연결 필요',{exact:true}).first().waitFor();} },

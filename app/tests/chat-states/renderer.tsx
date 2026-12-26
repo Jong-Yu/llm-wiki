@@ -39,6 +39,8 @@ type State =
   | 'file'
   | 'chips'
   | 'running'
+  | 'saving'
+  | 'unsaved'
   | 'failed'
   | 'aibroken'
   | 'reload'
@@ -59,6 +61,8 @@ const states: readonly State[] = [
   'file',
   'chips',
   'running',
+  'saving',
+  'unsaved',
   'failed',
   'aibroken',
   'reload',
@@ -80,6 +84,8 @@ const stateNames: Record<State, string> = {
   file: '파일 답변',
   chips: '첨부한 질문',
   running: '답변 진행 중 · 중단',
+  saving: '답변 저장 중',
+  unsaved: '답변 저장 미확인',
   failed: '응답 실패',
   aibroken: 'AI 연결 오류',
   reload: '불러온 대화',
@@ -294,7 +300,7 @@ let runStatus: QuestionDetail['status'] = hasAnswer
     ? 'cancelled'
     : failed
       ? 'failed'
-      : state === 'running'
+      : state === 'running' || state === 'saving' || state === 'unsaved'
         ? 'running'
         : 'queued';
 let currentQuestion = question;
@@ -305,7 +311,7 @@ let conversationRevision = rev;
 let revisionCount = 0;
 let completionTimer: number | null = null;
 let preview =
-  state === 'running'
+  state === 'running' || state === 'saving' || state === 'unsaved'
     ? '센서는 온도가 설정 범위를 벗어나면 경고 신호를 보냅니다. 운전 모드 전환 중의 경고 상태도 확인하고 있습니다.'
     : '';
 const events: ChatTurn[] = [];
@@ -405,7 +411,7 @@ function advanceRevision(): string {
 }
 /** 실제 계약에 맞는 상태를 읽되 파일·AI·서버에는 접근하지 않습니다. */
 function readRun(): QuestionDetail {
-  const active = runStatus === 'running';
+  const active = runStatus === 'running' && state !== 'unsaved';
   return {
     id: currentRunId,
     conversationId: a,
@@ -429,7 +435,7 @@ function readRun(): QuestionDetail {
     stateRevision: rev,
     status: runStatus,
     progress: '',
-    leaseStatus: active ? 'active' : 'none',
+    leaseStatus: active ? 'active' : state === 'unsaved' ? 'expired' : 'none',
     receipts: [...runReceipts],
     answers: events
       .filter(
@@ -443,10 +449,18 @@ function readRun(): QuestionDetail {
       })),
     answerReadError: null,
     local: {
-      status: active ? 'running' : runStatus === 'failed' ? 'failed' : 'idle',
+      status: active
+        ? 'running'
+        : runStatus === 'failed'
+          ? 'failed'
+          : state === 'unsaved'
+            ? 'exited'
+            : 'idle',
       phase: active ? 'answering' : '',
       preview,
-      requestId: null,
+      // 답변 전송을 시작했지만 저장 영수증을 아직 읽지 못한 상태입니다.
+      requestId:
+        state === 'saving' || state === 'unsaved' ? '9'.repeat(32) : null,
       errorCode:
         runStatus !== 'failed'
           ? null

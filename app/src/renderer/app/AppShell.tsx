@@ -46,6 +46,7 @@ import {
 import styles from './AppShell.module.scss';
 import { useResolvedTheme } from '@renderer/shared/theme/useThemePreference';
 import { useRouteTitles } from '@renderer/shared/lib/routeTitle';
+import { ServerUnreachableContext } from '@renderer/shared/lib/serverReachability';
 import { HeaderActionsProvider } from '@renderer/shared/lib/headerActions';
 import { documentEvidenceReturnTo } from '@renderer/shared/lib/documentEvidence';
 import { workflowReturnTo } from '@renderer/shared/lib/workflowNavigation';
@@ -160,13 +161,8 @@ const workspaceDataRoutes: readonly string[] = [
 
 /** 하위 영역이 여럿이라 헤더·본문 영역을 각각 별도 패널로 나누는 화면입니다. */
 const splitPanelRoutes: readonly string[] = ['/ontology'];
-/** 서버가 끊겨도 작성 중인 입력이 남는 화면입니다. 끊김 상자는 여기서만 보입니다. */
-const inputRoutes: readonly string[] = [
-  '/chat',
-  '/register',
-  '/document',
-  '/templates',
-];
+/** 서버가 끊겨도 작성 중인 입력이 남는 화면입니다. 끊김 상자는 여기서만 보입니다. 채팅은 입력칸 위에서 직접 알립니다. */
+const inputRoutes: readonly string[] = ['/register', '/document', '/templates'];
 
 /** 공개 연결 상태만 관찰하며 화면의 권한·자료 조회는 각 feature에 맡깁니다. */
 function useConnectionDisplay(path: string): ConnectionDisplay {
@@ -780,7 +776,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
               data-workspace-container
               tabIndex={-1}
             >
-              {/* 시안 CH-29 · FR-11: 입력이 남는 화면(채팅·등록·문서·템플릿)에서만 위 상자로 알리고, 다른 화면은 아래 줄 표시만 둡니다. */}
+              {/* 시안 CH-29 · FR-11: 입력이 남는 화면(등록·문서·템플릿)에서만 위 상자로 알립니다. 채팅은 입력칸 위에 두고, 다른 화면은 아래 줄 표시만 둡니다. */}
               {serverUnreachable && inputRoutes.includes(location.pathname) && (
                 <Alert variant="destructive" role="alert">
                   <WifiOffIcon />
@@ -829,7 +825,9 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
                 className={styles.contentInner}
               >
                 <HeaderActionsProvider node={actionsNode} titleNode={titleNode}>
-                  {children}
+                  <ServerUnreachableContext value={serverUnreachable}>
+                    {children}
+                  </ServerUnreachableContext>
                 </HeaderActionsProvider>
               </div>
             </div>
