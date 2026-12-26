@@ -1216,6 +1216,69 @@ async function verifyBatchRecovery(): Promise<void> {
   assert.deepEqual(await js('window.__registrationFixture.receipts'), uploads);
 }
 
+/** 앞 변환의 취소와 변환기 정리가 끝난 뒤 다음 파일만 시작합니다. */
+async function verifyBatchConversion(): Promise<void> {
+  await js(`(async f => {
+    const api = f.importProcessingApi;
+    f.originalApi = {...api};
+    const template = (await api.createTask()).data;
+    const tasks = new Map();
+    api.createTask = async (_, {item}, targetDocument) => {
+      const task = {...template, taskId:item.sourceId, item, source:item, targetDocument};
+      tasks.set(task.taskId, task);
+      return {ok:true,data:task};
+    };
+    f.uploads = [];
+    f.starts = [];
+    f.sourcesGateway.chooseFile = async () => ({ok:true,files:['가','나'].map((name,i) =>
+      ({filename:name+'.pdf',fileId:String(i+7).repeat(32),sizeBytes:20,format:'pdf'}))});
+    f.sourcesGateway.register = async ({fileId,requestId}) => {
+      f.uploads.push(fileId);
+      return {ok:true,data:{...f.registered,requestId,
+        item:{...f.registered.item,format:'pdf',sourceId:fileId}}};
+    };
+    api.conversionRead = async () => ({ok:true,data:null});
+    api.conversionStart = async (_,source) => {
+      f.starts.push(source.sourceId);
+      if (f.starts.length === 2)
+        return {ok:false,error:{code:'conversion_busy',message:'변환기 정리 중'}};
+      if (f.starts.length > 2)
+        return {ok:false,error:{code:'outcome_unknown',message:'응답 유실'}};
+      f.run = {source,requestId:'a'.repeat(32),state:'running',receiptState:'pending'};
+      return {ok:true,data:f.run};
+    };
+    api.conversionCancel = async () => ({ok:true,data:{...f.run,state:'cancelling'}});
+    api.readTask = async (_,taskId) => ({ok:true,data:{
+      task:tasks.get(taskId),analysis:null,errors:[],
+      conversion:{...f.run,state:'cancelled',receiptState:'not_submitted'},
+    }});
+    const batch = f.batch();
+    await batch.choose();
+    await batch.submitAll();
+    f.sessions = batch.getSnapshot().completed.map(({completed,draft}) =>
+      f.importProcessingSession(f.scope,completed,draft));
+  })(window.__registrationFixture)`);
+  try {
+    await until('window.__registrationFixture.starts.length > 0');
+    await js('window.__registrationFixture.sessions[0].stopConversion()');
+    assert.equal(await js('window.__registrationFixture.starts.length'), 1);
+    await js('window.__registrationFixture.sessions[0].refresh()');
+    await until(
+      "window.__registrationFixture.sessions[1].getSnapshot().phase === 'conversion_unconfirmed'",
+    );
+    const first = '7'.repeat(32);
+    const second = '8'.repeat(32);
+    assert.deepEqual(await js('window.__registrationFixture.uploads'), [first, second]);
+    assert.deepEqual(await js('window.__registrationFixture.starts'), [
+      first,
+      second,
+      second,
+    ]);
+  } finally {
+    await js('(f => { Object.assign(f.importProcessingApi,f.originalApi); })(window.__registrationFixture)');
+  }
+}
+
 /** 본문 재조회 성공·실패 모두 문서 정보 저장 영수증의 경고를 보존합니다. */
 async function verifyInfoReceipt(): Promise<void> {
   for (const failed of [false, true]) {
@@ -1557,6 +1620,7 @@ async function verifyRegistrationFixtures(): Promise<void> {
   await verifyDocumentDrafts();
   await verifyAnalysisPolling();
   await verifyBatchRecovery();
+  await verifyBatchConversion();
   await verifyInfoReceipt();
   await verifyPartialHistory();
   await verifyArchiveTime();

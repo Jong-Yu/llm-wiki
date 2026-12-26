@@ -241,6 +241,12 @@ export function DocumentTaskDetail({
           returnState={resultReturnState}
         />
       )}
+      {!!task.cleanupWarningCount && (
+        <p className="m-0 rounded-md bg-warning-soft p-3 text-sm" role="status">
+          저장은 완료됐지만 임시 파일 정리 경고가 {task.cleanupWarningCount}건
+          있습니다. 저장을 다시 실행하지 마세요.
+        </p>
+      )}
       {executionContent}
       {!done && (
         <footer className={styles.progressFooter}>

@@ -1,6 +1,7 @@
 import { sourceConversionRunSchema } from '@contracts/sourceConversion.contract';
 import assert from 'node:assert/strict';
 import { mock } from 'node:test';
+import { ImportProcessingSession } from '@renderer/features/import-document-content/model/ImportProcessingSession';
 import { documentTaskApi } from '@renderer/features/browse-document-tasks/api/documentTasks.api';
 import { analysisGateway } from '@renderer/platform/analysis';
 import type {
@@ -338,6 +339,61 @@ assert.equal(completeView.state, 'complete');
 assert.equal(completeView.completedStepCount, 3);
 assert.equal(completeView.status, '등록 완료');
 assert.equal(completeView.measurement, null);
+// 같은 저장 경고를 세션과 영수증 양쪽에서 받아도 한 번만 표시합니다.
+const warned = structuredClone(completeDetail);
+assert.ok(warned.receipts[0]);
+warned.receipts[0].cleanup_failures.push({ code: 'cleanup_failed' });
+const markdown = {
+  ...linkedTask,
+  item: { ...linkedTask.item, format: 'md' as const },
+  conversions: [],
+};
+const restored = new ImportProcessingSession(
+  {
+    connectionId: 'fixture',
+    userId: warned.job.user_id,
+    tenant: warned.job.tenant,
+    profileId: warned.job.actor.profile_id,
+    policyRevision: warned.job.actor.policy_revision,
+  },
+  { item: markdown.item, cleanupWarningCount: 1 },
+  markdown.targetDocument,
+  true,
+  undefined,
+  { task: markdown, analysis: warned, conversion: null, errors: [] },
+);
+const withSession = buildDocumentTaskView(markdown, {
+  analysis: warned,
+  processing: restored.getSnapshot(),
+});
+assert.equal(withSession.state, 'complete');
+assert.equal(withSession.primaryAction, null);
+// 원본 보관 1건과 Wiki 저장 1건입니다. 세션이 없으면 영수증의 경고만 알 수 있습니다.
+assert.equal(withSession.cleanupWarningCount, 2);
+assert.equal(
+  buildDocumentTaskView(markdown, { analysis: warned }).cleanupWarningCount,
+  1,
+);
+assert.equal(buildAnalysisProgressView(warned).cleanupWarningCount, 1);
+const otherTask = {
+  ...markdown,
+  registration: {
+    ...markdown.registration,
+    requestId: '5'.repeat(32),
+    jobId: '6'.repeat(32),
+  },
+};
+assert.equal(
+  buildDocumentTaskView(otherTask, { processing: restored.getSnapshot() })
+    .cleanupWarningCount,
+  0,
+);
+assert.ok(warned.receipts[0].receipt);
+warned.receipts[0].receipt.document = '다른 문서.md';
+assert.equal(
+  buildDocumentTaskView(markdown, { analysis: warned }).cleanupWarningCount,
+  0,
+);
 for (const status of ['changed', 'unavailable'] as const) {
   const staleReceipt = structuredClone(completeDetail);
   assert.ok(staleReceipt.receipts[1]);

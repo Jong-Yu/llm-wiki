@@ -31,6 +31,7 @@ export type DocumentTaskProcessingView = {
   canRefresh: boolean;
   scopeInvalid: boolean;
   document: string | null;
+  cleanupWarningCount?: number;
 };
 type DocumentTaskViewOptions = {
   processing?: DocumentTaskProcessingView | null;
@@ -195,6 +196,24 @@ function registrationUsesCurrentText(
       accepted.registration.conversion_ref.conversion_revision ===
         reference.conversionRevision)
   );
+}
+
+/** 세션 없이 다시 열 때도 해당 문서의 저장 영수증에서 정리 경고를 복원합니다. */
+function cleanupWarnings(
+  detail: AnalysisDetail | null,
+  targets: readonly string[],
+): number {
+  let count = 0;
+  for (const item of detail?.receipts ?? []) {
+    if (
+      item.state === 'complete' &&
+      item.saved &&
+      item.receipt &&
+      targets.includes(item.receipt.document)
+    )
+      count += item.cleanup_failures.length;
+  }
+  return count;
 }
 
 /** 부분 결과는 저장 영수증·첫 본문 참조로 확인하며 추출 완료와 구별합니다. */
@@ -643,6 +662,14 @@ export function buildDocumentTaskView(
     warnings: conversion?.historyWarning
       ? [...warnings, conversion.historyWarning]
       : warnings,
+    // 처리 세션의 합계에는 변환과 분석 영수증의 경고도 들어 있습니다.
+    cleanupWarningCount: Math.max(
+      processing?.detail && !matchingAnalysis(task, processing.detail)
+        ? 0
+        : (processing?.cleanupWarningCount ?? 0),
+      (conversion?.cleanupWarning ? 1 : 0) +
+        cleanupWarnings(detail, [task.targetDocument]),
+    ),
     textReviewScopes: reviewScopes,
     textReviewUnits: textReviewUnits(conversion, reviewScopes),
     primaryAction,
@@ -736,6 +763,7 @@ export function buildAnalysisProgressView(
     ),
     attempts: [],
     warnings: [],
+    cleanupWarningCount: cleanupWarnings(detail, targets),
     textReviewScopes: [],
     textReviewUnits: [],
     // 쓰기 권한만으로 실행 준비를 추정하지 않습니다. 조회는 항상 새 실행과 분리합니다.

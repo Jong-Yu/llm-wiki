@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { JSX } from 'react';
 import { Link, useNavigate } from 'react-router';
 import {
@@ -13,6 +13,7 @@ import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import type { RecentDocument } from '@renderer/shared/lib/recentDocuments';
 import { Button } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   documentTitleKey,
   useRouteTitle,
@@ -42,6 +43,11 @@ export function MissingDocument({
   onRestored,
 }: MissingDocumentProps): JSX.Element {
   const navigate = useNavigate();
+  const active = useWorkspaceActivity();
+  const activeRef = useRef(active);
+  useLayoutEffect((): void => {
+    activeRef.current = active;
+  }, [active]);
   const model = useMissingDocument(path, onRestored);
   // 시안 NF-01: 머리글은 ‘문서 › 찾을 수 없음’입니다.
   useRouteTitle(documentTitleKey(path), '찾을 수 없음');
@@ -61,7 +67,9 @@ export function MissingDocument({
       setRestoreError(outcome.message || '복원하지 못했습니다.');
       return;
     }
-    if (!item.sameAddress) void navigate(documentHref(item.document));
+    // 보관된 화면에서 끝난 복원은 현재 보고 있는 주소를 바꾸지 않습니다.
+    if (!item.sameAddress && activeRef.current)
+      void navigate(documentHref(item.document));
   }
 
   function search(): void {

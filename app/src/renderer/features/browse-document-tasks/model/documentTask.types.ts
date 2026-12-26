@@ -84,6 +84,7 @@ export type DocumentTaskView = {
   hasPreviousResults: boolean;
   attempts: readonly DocumentTaskAttemptView[];
   warnings: readonly string[];
+  cleanupWarningCount?: number;
   textReviewScopes: readonly string[];
   textReviewUnits: readonly { label: string; content: string }[];
   primaryAction: { id: DocumentTaskAction; label: string } | null;

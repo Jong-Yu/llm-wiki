@@ -680,6 +680,67 @@ export async function verifyImportProcessing(
     conversions: [],
     registration: { ...task.registration, state: 'not_started', jobId: null },
   };
+  // 접수 직후 실행 조건 조회만 실패한 경우 같은 작업을 새로 읽어도 자동 실행하지 않습니다.
+  const markdown = { ...task.item, format: 'md' as const };
+  const linked = {
+    ...pendingTask,
+    item: markdown,
+    registration: {
+      ...pendingTask.registration,
+      state: 'linked' as const,
+      jobId: reviewDetail.job.job_id,
+    },
+  };
+  let inspections = 0;
+  const executions: string[] = [];
+  const interruptedInspection = new ImportProcessingSession(
+    scope,
+    { item: markdown, cleanupWarningCount: 0 },
+    task.targetDocument,
+    true,
+    {
+      ...api,
+      createTask: async () => ({
+        ok: true,
+        data: { ...pendingTask, item: markdown },
+      }),
+      register: async () => ({ ok: true, data: reviewDetail }),
+      inspectJob: async (...args) =>
+        ++inspections === 1
+          ? {
+              ok: false,
+              error: {
+                code: 'service_unavailable',
+                status: 503,
+                message: '일시 오류',
+              },
+            }
+          : reviewApi.inspectJob(...args),
+      executeJob: async (_scope, _id, revision) => {
+        executions.push(revision);
+        return { ok: true, data: reviewDetail };
+      },
+    },
+  );
+  await interruptedInspection.begin();
+  assert.equal(interruptedInspection.getSnapshot().phase, 'error');
+  const refreshed = {
+    task: linked,
+    conversion: null,
+    analysis: reviewDetail,
+    errors: [],
+  };
+  interruptedInspection.observeTask({ ...refreshed, task: pendingTask });
+  assert.equal(inspections, 1);
+  interruptedInspection.observeTask(refreshed);
+  interruptedInspection.observeTask(refreshed);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(inspections, 2);
+  assert.equal(interruptedInspection.getSnapshot().canExecute, true);
+  assert.deepEqual(executions, []);
+  await interruptedInspection.execute();
+  assert.equal(inspections, 3);
+  assert.deepEqual(executions, [reviewDetail.job.job_revision]);
   for (const conversion of [
     {
       ...review,

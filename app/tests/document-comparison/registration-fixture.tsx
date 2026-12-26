@@ -301,6 +301,8 @@ Reflect.set(window, '__registrationFixture', {
   workspaceGateway,
   analysisGateway,
   documentTasksGateway,
+  importProcessingApi,
+  importProcessingSession,
   analysis: (starter: SourceAnalysisStarter) =>
     root.render(<Analysis starter={starter} />),
   registration: () =>

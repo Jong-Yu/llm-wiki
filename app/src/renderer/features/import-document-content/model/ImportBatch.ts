@@ -61,7 +61,7 @@ export type ImportBatchSnapshot = {
   completed: readonly BatchCompleted[];
 };
 
-/** 한 번에 처리하면 PC가 버거우니 변환·추출은 등록 순서대로 하나씩 진행합니다. */
+/** 이 기기의 변환기 하나를 등록 순서대로 사용합니다. */
 let processingQueue: Promise<void> = Promise.resolve();
 
 /** 여러 파일 등록 — 파일마다 같은 이름 확인·올리기·실패 처리를 그 줄 안에서 합니다. 화면을 떠나도 유지됩니다. */
@@ -351,7 +351,7 @@ export class ImportBatch {
       if (this.scope.canPrepare)
         processingQueue = processingQueue
           .then((): Promise<void> =>
-            importProcessingSession(this.scope, completed, draft).begin(),
+            importProcessingSession(this.scope, completed, draft).beginBatch(),
           )
           .catch((): void => undefined);
       return;
