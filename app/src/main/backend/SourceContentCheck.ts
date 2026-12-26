@@ -106,7 +106,8 @@ export function createSourceContentCheck(options: {
           signal,
         },
       );
-      if (run.timedOut || run.tooLarge) throw new Error('source_check_failed');
+      if (run.timedOut) throw new Error('conversion_timeout');
+      if (run.tooLarge) throw new Error('source_check_failed');
       const result = resultSchema.parse(JSON.parse(run.output));
       if (!result.ok) throw new Error(result.code);
       if (result.masked)

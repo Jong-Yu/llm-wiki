@@ -26,7 +26,7 @@ def masked_document(conversion, filename):
     note = [f"> {mask_text(filename)}에서 읽은 글입니다. 비밀번호·인증키·주민등록번호 값은 가렸습니다."]
     unread = conversion["unread_ranges"]
     if unread:
-        note += [">", "> 읽지 못했거나 확인이 필요한 부분:"]
+        note += [">", "> 읽지 못했거나 확인이 필요한 부분입니다. 여기에 가려야 할 값이 있는지는 확인하지 못했습니다."]
         note += ["> - " + " ".join(mask_text(item).split()) for item in unread[:MAX_LISTED]]
         if len(unread) > MAX_LISTED:
             note.append(f"> - 그 밖에 {len(unread) - MAX_LISTED}곳")

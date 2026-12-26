@@ -421,3 +421,27 @@ assert.ok(!refused.ok && refused.error.code === 'source_check_failed');
 console.log(
   'PASS a file with a fake password is registered as masked text, a clean file keeps its bytes and an unreadable file is not sent',
 );
+
+/** 시간 제한에 걸린 파일은 보내지 않고 나눠 올리라고 안내해야 합니다. */
+const slow = new SourceRegistrationService(
+  () => session,
+  () => {},
+  async () => ({ canceled: false, filePaths: [join(root, 'clean.docx')] }),
+  async () => {
+    throw new Error('conversion_idle_timeout');
+  },
+);
+const slowFile = await slow.chooseFile({ connectionId: scope.connectionId });
+assert.ok(slowFile.ok && slowFile.data);
+const timedOut = await slow.register({
+  connectionId: scope.connectionId,
+  expectedScope: maskedRequest.expectedScope,
+  kind: 'file',
+  requestId: '7'.repeat(32),
+  title: 'slow',
+  fileId: slowFile.data.fileId,
+});
+assert.ok(
+  !timedOut.ok && timedOut.error.message.includes('파일을 나눠 올려 주세요'),
+);
+console.log('PASS a file that takes too long to check asks for a split upload');

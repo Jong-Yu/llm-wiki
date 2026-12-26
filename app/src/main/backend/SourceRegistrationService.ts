@@ -512,9 +512,15 @@ export class SourceRegistrationService {
       if (!this.#check) throw new Error('source_check_unavailable');
       return await this.#check(file, controller.signal);
     } catch (error: unknown) {
+      const code = error instanceof Error ? error.message : '';
+      if (code === 'conversion_timeout' || code === 'conversion_idle_timeout')
+        return apiFailure(
+          'source_check_failed',
+          '파일을 읽는 데 시간이 너무 오래 걸려 비밀번호나 주민등록번호가 들어 있는지 끝까지 확인하지 못했습니다. 서버에 올리지 않았습니다. 파일을 나눠 올려 주세요.',
+        );
       return apiFailure(
         'source_check_failed',
-        error instanceof Error && error.message === 'source_unreadable'
+        code === 'source_unreadable'
           ? '파일에서 글을 읽지 못했습니다. 비밀번호나 주민등록번호가 들어 있는지 확인할 수 없어 서버에 올리지 않았습니다. 암호가 걸렸거나 손상된 파일인지 확인해 주세요.'
           : '비밀번호나 주민등록번호가 들어 있는지 확인하지 못해 서버에 올리지 않았습니다. 잠시 뒤 다시 등록해 주세요. 계속되면 설정에서 문서 변환 도구가 설치됐는지 확인해 주세요.',
       );
