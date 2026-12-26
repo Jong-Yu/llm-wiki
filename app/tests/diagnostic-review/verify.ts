@@ -3,6 +3,9 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ProposalComparison } from '../../src/renderer/features/review-analysis-proposals/ui/ProposalComparison';
 import { auditAccessibility } from '../accessibility/audit';
 import { proposalRelations } from '../../src/renderer/features/review-analysis-proposals/model/proposalRelations';
 import type { ProposalClaim } from '../../src/renderer/features/review-analysis-proposals/model/analysisProposal.schema';
@@ -131,10 +134,47 @@ async function checkCandidateDecisions(): Promise<void> {
   assert.deepEqual(proposalRelations(record).undecidedIds, []);
 }
 
+/** 같은 이름의 관계도 서버 주장별로 한 번씩만 짝짓고 바뀐 근거와 조건을 표시합니다. */
+async function checkProposalComparison(): Promise<void> {
+  const record = await fixture('v2');
+  const base = record.preview_claims[0];
+  const claim = (
+    id: string,
+    polarity: string,
+    condition: string,
+  ): ProposalClaim => ({
+    ...base,
+    claim_id: id.repeat(64),
+    value: { ...base.value, qualifiers: { polarity, condition } },
+  });
+  const a = claim('a', 'positive', '조건 A');
+  const b = claim('b', 'positive', '조건 B');
+  const negative = claim('c', 'negative', '조건 A');
+  const compare = (before: ProposalClaim[], after: ProposalClaim[]): string =>
+    renderToStaticMarkup(
+      createElement(ProposalComparison, {
+        previous: { ...record, preview_claims: before },
+        next: { ...record, preview_claims: after },
+      }),
+    ).split('<details>')[0];
+  const reversed = compare([a], [negative]);
+  assert.match(reversed, /추가 1 · 사라짐 1 · 그대로 0/);
+  assert.match(reversed, /negative/);
+  assert.match(reversed, /positive/);
+  assert.match(reversed, /센서는 조건 A에서 경고를 보낸다/);
+  assert(!reversed.includes(a.claim_id));
+  assert.match(compare([a], [b]), /추가 1 · 사라짐 1 · 그대로 0/);
+  assert.match(compare([a, b], [a]), /추가 0 · 사라짐 1 · 그대로 1/);
+  assert.match(compare([a, b], [a]), /조건 B/);
+  assert.match(compare([a, a], [a]), /추가 0 · 사라짐 1 · 그대로 1/);
+  assert.match(compare([a], [a, a]), /추가 1 · 사라짐 0 · 그대로 1/);
+}
+
 /** 실제 Electron 모듈 평가를 완료한 후 ready와 React 비동기 표시를 확인합니다. */
 async function run(directory: string): Promise<void> {
   await app.whenReady();
   await checkCandidateDecisions();
+  await checkProposalComparison();
   window = new BrowserWindow({
     show: false,
     width: 1280,

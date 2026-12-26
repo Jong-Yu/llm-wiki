@@ -722,6 +722,12 @@ async function checkReviewTargets(): Promise<void> {
       };
       const graph = {schema_version:6,status:'ready',entities:['a','b','c'].map(id=>({id,label:id==='a'?document:id,type:'component'})),
         relations:[value],attributes:[],relation_candidates:[]};
+      if (document==='candidate.md' || document==='quoted.md') {
+        claim.collection='relation_candidates';
+        if (document==='candidate.md' || state.removeQuote) value.evidence=null;
+        graph.relations=[];
+        graph.relation_candidates=[value];
+      }
       if (document==='empty.md') {
         graph.entities=[];
         graph.relations=[];
@@ -733,7 +739,7 @@ async function checkReviewTargets(): Promise<void> {
       }] : [];
       return {ok:true,data:{document,access,status:'ready',sourceRevision:'1'.repeat(64),
         stateRevision:'2'.repeat(64),claims:document==='empty.md'?[]:[claim],history,pendingHistory:history,policies:[],
-        machineGraph:graph,effectiveGraph:{...graph,relations:document==='empty.md'?[]:[reviewed_value]}}};
+        machineGraph:graph,effectiveGraph:{...graph,relations:graph.relations.length?[reviewed_value]:[]}}};
     }};
   })()`);
   // 목록에 남은 두 번째 항목은 다른 사람이 이미 승인했습니다.
@@ -848,6 +854,55 @@ async function checkReviewTargets(): Promise<void> {
     await js('mapChecks.writes.at(-1).replacement.predicate'),
     'uses',
   );
+  // 선을 연 뒤 새로 읽은 후보에서 인용이 빠졌다면 승인 요청을 보내지 않습니다.
+  await openEdge('quoted.md');
+  await js('mapChecks.removeQuote=true');
+  await js(approve + '.click()');
+  await until(
+    "document.body.innerText.includes('원문 인용이 없어 승인할 수 없습니다')",
+  );
+  assert.equal(await js('mapChecks.writes.length'), 5);
+  await js(
+    "mapChecks.removeQuote=false; location.hash='#/ontology?path=candidate.md'",
+  );
+  await until(`${pill} && document.body.innerText.includes('candidate.md')`);
+  await js(`${pill}.click()`);
+  await until("!!document.querySelector('[data-slot=edge-quote]')");
+  assert.equal(await js(approve + '.disabled'), true);
+  assert.equal(
+    await js(
+      '!!document.querySelector(\'button[aria-label="원문 근거 정정"]\')',
+    ),
+    false,
+  );
+  await click('정정 후 수용');
+  const editor =
+    "document.querySelector('[data-workspace-page]:not([hidden]) [data-ontology-editor]')";
+  const quote = `[...${editor}.querySelectorAll('label')].find(l=>l.textContent.trim()==='원문 인용')`;
+  await until(`${editor} && !!${quote}`);
+  assert.equal(
+    await js(`${editor}.querySelector('[data-action=accept]').disabled`),
+    true,
+  );
+  await js(
+    `${quote}.parentElement.querySelector('input[type=checkbox]').click()`,
+  );
+  await until(`!${quote}.querySelector('textarea').disabled`);
+  await js(`(() => {
+    const set=Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set;
+    for (const [field,text] of [[${quote}.querySelector('textarea'),'새 근거'],[${editor}.querySelector('textarea[name=reason]'),'인용 확인']]) {
+      set.call(field,text);
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+  })()`);
+  await click('근거 확인 후 후보 수용 기록');
+  await until('mapChecks.writes.length===6');
+  assert.equal(await js('mapChecks.writes.at(-1).action'), 'edit');
+  assert.equal(
+    await js('mapChecks.writes.at(-1).replacement.evidence'),
+    '새 근거',
+  );
+  await click('검토 초안 버리기');
 }
 
 /** 추출 작업만 남은 문서와 검색에서 빠진 판단을 완료 안내에 섞지 않습니다. */
@@ -964,6 +1019,103 @@ async function checkOverview(): Promise<void> {
   assert.equal(await js(`${card}?.dataset.topic`), 'true');
 }
 
+/** 다른 문서 지도를 거쳐 보관 목록에서 같은 새 관계 초안을 엽니다. */
+async function reopenRelation(): Promise<void> {
+  await js("location.hash='#/ontology?path=other.md'");
+  await until(
+    "document.body.innerText.includes('other.md') && !!document.querySelector('[data-slot=edge-pill]')",
+  );
+  await js(`(() => {
+    const draft=[...document.querySelectorAll('details button')].find(b=>b.textContent.includes('draft.md · 새 관계'));
+    draft.closest('details').open=true;
+    draft.click();
+  })()`);
+  await until(
+    "document.querySelector('select[name=predicate]')?.checkVisibility()",
+  );
+}
+
+/** 직접 쓴 이유가 있어도 대상을 바꾼 뒤에는 새 문장을 골라야 합니다. */
+async function checkRelationReason(): Promise<void> {
+  await js("location.hash='#/ontology?path=draft.md&view=relation-new'");
+  const select = "document.querySelector('select[name=predicate]')";
+  const input =
+    "document.querySelector('[data-pane=details] input[role=combobox]')";
+  const save = `${select}.form.querySelector('button[type=submit]')`;
+  const sentence = "document.querySelector('[data-slot=relation-sentence]')";
+  await until(`${select}?.checkVisibility()`);
+  await js(
+    `${select}.value='depends_on'; ${select}.dispatchEvent(new Event('change',{bubbles:true}))`,
+  );
+  for (const id of ['a', 'b', 'c']) {
+    await js(
+      `${input}.dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))`,
+    );
+    const option = `document.querySelector('[role=option][id$="-opt-${id}"]')`;
+    await until(`!!${option}`);
+    await js(
+      `${option}.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))`,
+    );
+    if (id === 'b') {
+      await js(`${sentence}.click()`);
+      await until(`!${save}.disabled`);
+      await click('직접 쓰기');
+      assert.equal(
+        await js(`${select}.form.querySelector('textarea').value`),
+        '',
+      );
+      await js(`(() => {
+        const field=${select}.form.querySelector('textarea[name=reason]');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'직접 쓴 판단');
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      })()`);
+    }
+  }
+  await click('원문 문장에서 고르기');
+  await until(`!!${sentence}`);
+  assert.equal(await js(`${sentence}.getAttribute('aria-checked')`), 'false');
+  assert.equal(await js(`${save}.disabled`), true);
+  await js(
+    `${select}.form.requestSubmit(); new Promise(resolve=>setTimeout(resolve,30))`,
+  );
+  assert.equal(await js('!!mapChecks.lost'), false);
+  await click('직접 쓰기');
+}
+
+/** 다른 지도에서 돌아와도 작성 기준과 미확인 저장의 요청 번호를 유지합니다. */
+async function checkRelationDraft(): Promise<void> {
+  const select = "document.querySelector('select[name=predicate]')";
+  const input =
+    "document.querySelector('[data-pane=details] input[role=combobox]')";
+  const save = `${select}.form.querySelector('button[type=submit]')`;
+  await js("mapChecks.draftRevision='3'.repeat(64)");
+  await reopenRelation();
+  assert.equal(await js(`${select}.value`), 'depends_on');
+  assert.equal(await js(`${input}.value`), 'c');
+  assert.equal(
+    await js(`${select}.form.querySelector('textarea').value`),
+    '직접 쓴 판단',
+  );
+  assert.equal(await js(`${save}.disabled`), false);
+  await click('관계 저장');
+  await until("document.body.innerText.includes('추가 요청 저장 여부 확인')");
+  await reopenRelation();
+  await click('추가 요청 저장 여부 확인');
+  await until('!!mapChecks.lookup');
+  assert.equal(
+    await js('mapChecks.lookup'),
+    await js('mapChecks.lost.request_id'),
+  );
+  assert.equal(await js('mapChecks.lost.replacement.subject'), 'a');
+  assert.equal(
+    await js('mapChecks.lost.expected_state_revision'),
+    '2'.repeat(64),
+  );
+  assert.equal(await js('mapChecks.lost.reason'), '직접 쓴 판단');
+  await click('새 관계 닫기');
+  await until(`!${select}`);
+}
+
 /** 전문가 판단 두 종류 모두 저장 알림에서 같은 종류와 영수증으로 되돌립니다. */
 async function checkPolicyUndo(): Promise<void> {
   await js(`(async () => {
@@ -972,6 +1124,8 @@ async function checkPolicyUndo(): Promise<void> {
     const read = wiki.knowledge.read;
     wiki.knowledge.read = async request => {
       const result = await read(request);
+      if (request.document === 'draft.md' && mapChecks.draftRevision)
+        result.data.stateRevision=mapChecks.draftRevision;
       if (request.document === 'new.md' && mapChecks.created)
         result.data.claims.push({...result.data.claims[0],claim_id:'d'.repeat(64),
           authored_event_id:'8'.repeat(32),authored_kind:'policy',decision:'policy',
@@ -982,6 +1136,11 @@ async function checkPolicyUndo(): Promise<void> {
     mapChecks.decisions = [];
     wiki.workspace.execute = async request => {
       const {operation,input} = request;
+      if (input.document==='draft.md' && ['relationCreate','relationRequest'].includes(operation)) {
+        if (operation==='relationCreate') mapChecks.lost=input;
+        else mapChecks.lookup=input.request_id;
+        return {ok:false,error:{code:'outcome_unknown',message:'응답 유실'}};
+      }
       if (!['policy','relationCreate','policyUndo','reviewUndo','relationUndo'].includes(operation))
         return execute(request);
       mapChecks.decisions.push([operation,input.kind ?? null,input.event_id,input.expected_state_revision]);
@@ -994,6 +1153,8 @@ async function checkPolicyUndo(): Promise<void> {
       }}};
     };
   })()`);
+  await checkRelationReason();
+  await checkRelationDraft();
   for (const create of [true, false]) {
     if (create) {
       await js("location.hash='#/ontology?path=new.md&view=relation-new'");

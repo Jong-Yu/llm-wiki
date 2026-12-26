@@ -1,5 +1,6 @@
 import { workspaceScopeForOntology } from '../api/ontologyMap.api';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { JSX, SubmitEvent } from 'react';
 import { Controller, useForm, useWatch } from 'react-hook-form';
 import type { ControllerRenderProps } from 'react-hook-form';
@@ -104,6 +105,7 @@ function Marked({
 }
 
 type OntologyRelationPanelProps = {
+  container?: HTMLDivElement | null;
   basis: CorrectionBasis;
   open: boolean;
   /** 열려 있는 동안 지도·목록에서 누른 개념을 빈 주체·대상 칸에 채우는 함수를 알립니다. */
@@ -116,13 +118,14 @@ type OntologyRelationPanelProps = {
 
 /** 새 관계는 주체·관계·대상·이유만 받아 전문가 의견으로 저장하며 원문 인용은 만들지 않습니다. 지도 오른쪽 패널에 들어갑니다. */
 export function OntologyRelationPanel({
+  container,
   basis,
   open,
   onPickerChange,
   onSaved,
   onInvalidate,
   onChooseDocument,
-}: OntologyRelationPanelProps): JSX.Element {
+}: OntologyRelationPanelProps): JSX.Element | null {
   const errorId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const workspaceActive = useWorkspaceActivity();
@@ -137,7 +140,12 @@ export function OntologyRelationPanel({
   // 시안 OD-02: 주체·대상이 정해지면 두 개념이 함께 나온 원문 문장을 근거로 고릅니다.
   const [manual, setManual] = useState(false);
   const [changingSubject, setChangingSubject] = useState(false);
-  const [picked, setPicked] = useState<number | null>(null);
+  const manualReason = useRef('');
+  const [selection, setSelection] = useState<{
+    subject: string;
+    object: string;
+    line: number;
+  } | null>(null);
   const names = useMemo((): string[] => {
     const entities = basis.assertion.knowledge.machineGraph.entities;
     const labelOf = (id: string): string =>
@@ -150,30 +158,36 @@ export function OntologyRelationPanel({
       relationSentences(basis.body, names),
     [basis.body, names],
   );
-  // 주체·대상을 바꾸면 고른 문장은 맞지 않으므로 고른 근거를 비웁니다.
-  const pickedLine = useRef<number | null>(null);
-  useEffect((): void => {
-    if (pickedLine.current === null) return;
-    pickedLine.current = null;
-    setPicked(null);
-    form.setValue('reason', '', { shouldDirty: true });
-  }, [subject, object, form]);
   const choosing = !manual && sentences.items.length > 0;
+  const picked =
+    choosing && selection?.subject === subject && selection.object === object
+      ? selection.line
+      : null;
+  // 양끝이나 입력 방식이 바뀌면 선택한 문장을 버리고 직접 쓰던 이유만 복원합니다.
+  if (selection && picked === null) setSelection(null);
+  useEffect((): void => {
+    if (picked !== null) return;
+    form.setValue('reason', manualReason.current, { shouldDirty: true });
+  }, [picked, form]);
   /** 고른 문장을 ‘N행: 문장’으로 근거 칸에 넣습니다. */
   function pick(sentence: Sentence): void {
-    pickedLine.current = sentence.line;
-    setPicked(sentence.line);
+    if (!selection) manualReason.current = reason;
+    setSelection({ subject, object, line: sentence.line });
     form.setValue('reason', `${sentence.line}행: ${sentence.text}`, {
       shouldDirty: true,
       shouldValidate: true,
     });
   }
   // 주체·관계·대상·이유가 모두 채워졌을 때만 저장할 수 있습니다.
-  const filled = !!subject && !!predicate && !!object && reason.trim() !== '';
+  const filled =
+    !!subject &&
+    !!predicate &&
+    !!object &&
+    (choosing ? picked !== null : reason.trim() !== '');
   // 패널이 새로 열리면 초점을 패널로 옮기고, 닫히면 숨긴 초안으로 입력을 받지 않습니다.
   useEffect((): void => {
     if (open && workspaceActive) panelRef.current?.focus();
-  }, [open, workspaceActive]);
+  }, [open, workspaceActive, container]);
   // 열려 있는 동안만 개념을 눌러 주체, 그다음 대상 순서로 비어 있는 칸을 채웁니다.
   useEffect((): (() => void) | void => {
     if (!open) return;
@@ -202,7 +216,7 @@ export function OntologyRelationPanel({
     knowledge.machineGraph.needs_reextraction !== true;
   /** 명시 제출 때만 요청 식별자를 만들고 같은 요청의 결과를 나중에 조회합니다. */
   async function submit(values: RelationValues): Promise<void> {
-    if (!allowed || model.blocked) return;
+    if (!allowed || model.blocked || (choosing && picked === null)) return;
     const requestId = crypto.randomUUID().replaceAll('-', '');
     const { connectionId } = basis.scope;
     const expectedScope = workspaceScopeForOntology(basis.scope);
@@ -232,7 +246,8 @@ export function OntologyRelationPanel({
       ),
     [knowledge.machineGraph.entities],
   );
-  return (
+  if (container === null) return null;
+  const panel = (
     <div
       ref={panelRef}
       tabIndex={-1}
@@ -446,11 +461,7 @@ export function OntologyRelationPanel({
                 variant="link"
                 size="sm"
                 className="h-auto w-fit px-0"
-                onClick={(): void => {
-                  setManual(true);
-                  pickedLine.current = null;
-                  setPicked(null);
-                }}
+                onClick={(): void => setManual(true)}
               >
                 직접 쓰기
               </KitButton>
@@ -501,4 +512,5 @@ export function OntologyRelationPanel({
       </form>
     </div>
   );
+  return container ? createPortal(panel, container) : panel;
 }

@@ -4,7 +4,10 @@ import type {
   ProposalClaim,
 } from '../model/analysisProposal.schema';
 import styles from './ReviewAnalysisProposals.module.scss';
-import { ProposalGraphDetails } from './ProposalGraphDetails';
+import {
+  ProposalClaimDetails,
+  ProposalGraphDetails,
+} from './ProposalGraphDetails';
 import { describeClaim } from './ProposalClaimSummary';
 import type { ClaimParts } from './ProposalClaimSummary';
 
@@ -12,22 +15,42 @@ type ProposalComparisonProps = {
   previous: ProposalRecord;
   next: ProposalRecord;
 };
-type Described = { claim: ProposalClaim; parts: ClaimParts; key: string };
+type Described = {
+  claim: ProposalClaim;
+  parts: ClaimParts;
+  key: string;
+  label: string;
+};
 
-/** 주체·관계·대상이 같으면 같은 관계로 보며 근거 문장만 바뀐 경우는 사라짐+추가로 나뉩니다. */
+/** 같은 주장 ID가 여러 번 나오면 등장 순서대로 한 건씩만 짝짓습니다. */
 function describeAll(record: ProposalRecord): Described[] {
+  const counts = new Map<string, number>();
   return record.preview_claims.map((claim: ProposalClaim): Described => {
+    const index = counts.get(claim.claim_id) ?? 0;
+    counts.set(claim.claim_id, index + 1);
     const parts = describeClaim(claim.value, record.submission);
     return {
       claim,
       parts,
-      key: `${parts.subject}\u0000${parts.relation}\u0000${parts.target}`,
+      key: `${claim.claim_id}:${index}`,
+      label: JSON.stringify(parts),
     };
   });
 }
 
-/** 관계 한 줄: 주체 → 관계 → 대상. */
-function RelationRow({ item }: { item: Described }): JSX.Element {
+type RelationRowProps = { item: Described; record?: ProposalRecord };
+
+/** 표시 이름이 겹치는 변경 행은 한정 조건과 근거로 구별합니다. */
+function RelationRow({ item, record }: RelationRowProps): JSX.Element {
+  if (record)
+    return (
+      <li>
+        <ProposalClaimDetails
+          value={item.claim.value}
+          graph={record.submission}
+        />
+      </li>
+    );
   return (
     <li>
       <strong>{item.parts.subject}</strong> <span>{item.parts.relation} →</span>{' '}
@@ -43,6 +66,12 @@ export function ProposalComparison({
 }: ProposalComparisonProps): JSX.Element {
   const before = describeAll(previous);
   const after = describeAll(next);
+  const labels = new Set<string>();
+  const repeated = new Set<string>();
+  for (const { label } of [...before, ...after]) {
+    if (labels.has(label)) repeated.add(label);
+    labels.add(label);
+  }
   const beforeKeys = new Set(before.map((item: Described): string => item.key));
   const afterKeys = new Set(after.map((item: Described): string => item.key));
   const added = after.filter(
@@ -65,7 +94,11 @@ export function ProposalComparison({
         <h4>추가된 관계 {added.length}</h4>
         <ul className={styles.claimList}>
           {added.map((item: Described): JSX.Element => (
-            <RelationRow key={item.claim.claim_id} item={item} />
+            <RelationRow
+              key={item.key}
+              item={item}
+              record={repeated.has(item.label) ? next : undefined}
+            />
           ))}
         </ul>
       </section>
@@ -73,7 +106,11 @@ export function ProposalComparison({
         <h4>사라진 관계 {removed.length}</h4>
         <ul className={styles.claimList}>
           {removed.map((item: Described): JSX.Element => (
-            <RelationRow key={item.claim.claim_id} item={item} />
+            <RelationRow
+              key={item.key}
+              item={item}
+              record={repeated.has(item.label) ? previous : undefined}
+            />
           ))}
         </ul>
       </section>
@@ -81,7 +118,7 @@ export function ProposalComparison({
         <summary>그대로인 관계 {same.length}</summary>
         <ul className={styles.claimList}>
           {same.map((item: Described): JSX.Element => (
-            <RelationRow key={item.claim.claim_id} item={item} />
+            <RelationRow key={item.key} item={item} />
           ))}
         </ul>
       </details>

@@ -32,7 +32,7 @@ type OntologyReviewPageProps = {
   onSaved: DecisionSaved;
   onInvalidate: () => void;
   onDiscard: () => void;
-  initialAction?: 'accept' | 'reject';
+  initialAction?: 'accept' | 'edit' | 'reject';
 };
 
 /** 읽은 근거·초안은 닫기와 탭 전환에도 유지하고 저장 후 새 검토는 다시 읽게 합니다. */
