@@ -432,15 +432,19 @@ export async function loadClaimBasis(
       (item: (typeof data.claims)[number]): boolean =>
         item.claim_id === claimId,
     );
+    // 목록을 읽은 뒤 다른 사람이 처리한 항목은 새 판본으로 다시 판단하지 않습니다.
+    if (
+      !claim?.needs_review ||
+      (claim.decision !== 'unreviewed' && claim.decision !== 'defer')
+    )
+      return { ok: true, data: null };
     return {
       ok: true,
-      data: claim
-        ? {
-            scope,
-            assertion: reviewAssertion(data, claim),
-            body: body.data.content,
-          }
-        : null,
+      data: {
+        scope,
+        assertion: reviewAssertion(data, claim),
+        body: body.data.content,
+      },
     };
   } catch {
     return failure(

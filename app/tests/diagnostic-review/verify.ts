@@ -4,6 +4,9 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
 import { auditAccessibility } from '../accessibility/audit';
+import { proposalRelations } from '../../src/renderer/features/review-analysis-proposals/model/proposalRelations';
+import type { ProposalClaim } from '../../src/renderer/features/review-analysis-proposals/model/analysisProposal.schema';
+import { fixture } from './fixtures';
 import type { WebContentsConsoleMessageEventParams, Event } from 'electron';
 
 const root = process.env.WIKI_DIAGNOSTIC_ROOT;
@@ -77,9 +80,61 @@ async function editEnabled(): Promise<unknown> {
     "[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='진단을 보며 전체 추출 결과 편집' && !button.disabled)",
   );
 }
+/** 다른 관계 복구로 후보가 바뀌면 제외만 다시 판단하고 남아 있는 복구·대응은 유지합니다. */
+async function checkCandidateDecisions(): Promise<void> {
+  const record = await fixture('v2');
+  const current = record.candidate_ref;
+  const restored = record.preview_claims[0];
+  assert(current && restored);
+  const [a, b, c] = ['1', '2', '3'].map((id: string): ProposalClaim => ({
+    ...restored,
+    claim_id: id.repeat(64),
+  }));
+  record.missing_claims = [a, b, c];
+  const previous = { ...current, candidate_id: 'e'.repeat(32) };
+  const decision_id = '4'.repeat(32);
+  record.decisions = [
+    {
+      old_claim_id: b.claim_id,
+      action: 'keep',
+      candidate_ref: previous,
+      new_claim_id: restored.claim_id,
+    },
+    {
+      old_claim_id: c.claim_id,
+      action: 'reextract',
+      decision_id,
+      candidate_ref: previous,
+    },
+  ];
+  record.resolution_bindings = [
+    { decision_id, new_claim_id: restored.claim_id, reason: '대응 확인' },
+  ];
+  for (const candidate_ref of [
+    previous,
+    { ...current, candidate_revision: 'e'.repeat(64) },
+  ]) {
+    record.decisions.push({
+      old_claim_id: a.claim_id,
+      action: 'exclude',
+      candidate_ref,
+    });
+    const result = proposalRelations(record);
+    assert.deepEqual(result.undecidedIds, [a.claim_id]);
+    assert.equal(result.decisionLabels.get(a.claim_id), null);
+  }
+  record.decisions.push({
+    old_claim_id: a.claim_id,
+    action: 'exclude',
+    candidate_ref: current,
+  });
+  assert.deepEqual(proposalRelations(record).undecidedIds, []);
+}
+
 /** 실제 Electron 모듈 평가를 완료한 후 ready와 React 비동기 표시를 확인합니다. */
 async function run(directory: string): Promise<void> {
   await app.whenReady();
+  await checkCandidateDecisions();
   window = new BrowserWindow({
     show: false,
     width: 1280,
@@ -570,6 +625,27 @@ async function run(directory: string): Promise<void> {
     "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='다시 추출')";
   const applyButton =
     "[...document.querySelectorAll('button')].find(x=>x.textContent.trim()==='반영')";
+  // 자동 검사 통과 뒤 반영 직전 조회가 실패하면 앞선 통과 결과로 쓰지 않습니다.
+  await until(
+    "document.body.innerText.includes('자동 검사 통과') && !" +
+      applyButton +
+      '.disabled',
+  );
+  await js('window.__diagnosticChecks.failValidation=true');
+  await js(applyButton + '.click()');
+  await until(
+    "document.body.innerText.includes('반영 직전 검사 실패') || window.__diagnosticChecks.calls.includes('proposal:apply')",
+  );
+  assert.equal(
+    await js("window.__diagnosticChecks.calls.includes('proposal:apply')"),
+    false,
+  );
+  assert.equal(
+    await js("document.body.innerText.includes('자동 검사 통과')"),
+    false,
+  );
+  await js('window.__diagnosticChecks.failValidation=false');
+  checks++;
   for (const scenario of ['changed', 'repeated', 'unsupported']) {
     await js('window.__diagnosticChecks.showWorkspace(false)');
     await until("document.body.innerText.includes('비교할 결과가 없습니다')");
@@ -690,6 +766,12 @@ async function run(directory: string): Promise<void> {
     "document.body.innerText.includes('일괄 판단 101건 중 101건 기록 확인')",
   );
   assert.deepEqual(await js('window.__diagnosticChecks.batchSizes'), [100, 1]);
+  // 요청 기록은 남지만 누락이 해소되기 전에는 여전히 판단이 필요합니다.
+  assert.equal(
+    await js("document.body.innerText.includes('판단할 것 101')"),
+    true,
+  );
+  assert.equal(await js(applyButton + '.disabled'), true);
   checks++;
   assert.deepEqual(errors, []);
   console.log(

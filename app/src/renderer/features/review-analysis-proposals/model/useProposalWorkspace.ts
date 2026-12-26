@@ -541,19 +541,21 @@ export function useProposalWorkspace(
     const current = session.snapshot().record;
     if (!current?.candidate_ref) return;
     setConfirmed(false);
-    await session.run({
+    const validation = await session.run({
       ...session.requestFields(),
       operation: 'validate',
       input: { proposal_id: current.proposal_id },
     });
-    // 검사 결과는 진단 칸에 남습니다. 통과하지 못하면 반영하지 않습니다.
+    // 이번 호출의 검사 결과가 여전히 현재 후보에 유효할 때만 반영합니다.
     const checked = session.snapshot();
     const target = checked.record;
     if (
       !target?.candidate_ref ||
+      !validation ||
+      checked.validation !== validation ||
       checked.pending ||
       proposalRelations(target).undecidedIds.length > 0 ||
-      !canApplyProposal(target, checked.validation)
+      !canApplyProposal(target, validation)
     )
       return;
     await session.run({

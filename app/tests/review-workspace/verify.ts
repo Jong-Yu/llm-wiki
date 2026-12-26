@@ -547,6 +547,165 @@ async function review(): Promise<void> {
   console.log(
     'PASS read-only workspace lists and sessions navigation perform no approve/write/AI calls',
   );
+  window.setContentSize(1440, 960);
+  await checkReviewTargets();
+}
+
+/** 같은 창에서 할 일과 문서 지도를 오가며 화면의 관계와 실제 저장 대상을 대조합니다. */
+async function checkReviewTargets(): Promise<void> {
+  await until(
+    "innerWidth===1440 && !!document.querySelector('[data-layout=wide]')",
+  );
+  await selectReview('pending_document_event');
+  await js(`(async () => {
+    const wiki = window.wiki;
+    const connection = await wiki.connection.getState();
+    connection.data.workspaces[0].permissions.push('ontology_review');
+    wiki.connection.getState = async () => connection;
+    const {userId, policyRevision, accessRevision} = connection.data;
+    const access = {userId, policyRevision, accessRevision, tenant:'fixture', profileId:'default'};
+    const state = window.mapChecks = {writes:[], error:'storage_busy', reads:0};
+    const queue = wiki.workspace.execute;
+    wiki.workspace.execute = async request => {
+      if (request.operation === 'todo') return queue(request);
+      state.writes.push(request.input);
+      if (state.hold) await new Promise(resolve => state.release = resolve);
+      return {ok:false, error:{code:state.error, message:'합성 저장 오류'}};
+    };
+    wiki.documents = {content:async ({document}) => ({ok:true, data:{
+      document, access, revision:'1'.repeat(64), content:'# 제목\\n'+document+'\\n새 근거'
+    }})};
+    wiki.knowledge = {read:async ({document, claimId}) => {
+      state.reads++;
+      const policy = document === 'policy.md' || state.policy;
+      const accepted = claimId === 'b'.repeat(64) || document === 'accepted.md';
+      const value = {subject:'a', predicate:'uses', object:'b', evidence:{quote:document,start_line:2,end_line:2}};
+      const reviewed_value = policy ? {...value, object:'c', provenance:{kind:'expert_policy'}} : value;
+      const claim = {
+        claim_id:claimId || (document==='B.md'?'b':'a').repeat(64),
+        value, reviewed_value, collection:'relations', ambiguous:false, needs_review:!!claimId && !accepted,
+        decision:policy?'policy':accepted?'accept':claimId?'defer':'unreviewed',
+        review_event_id:accepted?'9'.repeat(32):null,
+        ...(document==='authored.md'?{authored_event_id:'8'.repeat(32),decision:'accept'}:{})
+      };
+      const graph = {schema_version:6,status:'ready',entities:['a','b','c'].map(id=>({id,label:id==='a'?document:id,type:'component'})),
+        relations:[value],attributes:[],relation_candidates:[]};
+      if (claimId) state.focused = claimId;
+      return {ok:true,data:{document,access,status:'ready',sourceRevision:'1'.repeat(64),
+        stateRevision:'2'.repeat(64),claims:[claim],history:[],pendingHistory:[],policies:[],
+        machineGraph:graph,effectiveGraph:{...graph,relations:[reviewed_value]}}};
+    }};
+  })()`);
+  // 목록에 남은 두 번째 항목은 다른 사람이 이미 승인했습니다.
+  await js('window.__reviewChecks.holdNext=true');
+  await js(
+    `document.querySelectorAll('[data-review-kind="document_claim"] [data-review-select]')[1].click()`,
+  );
+  await until(
+    "window.__reviewChecks.waiting || !!document.querySelector('[aria-label=판단]')",
+  );
+  assert.equal(
+    await js("!!document.querySelector('[aria-label=판단]')"),
+    false,
+  );
+  assert.equal(await js('mapChecks.focused'), 'b'.repeat(64));
+  await js('window.__reviewChecks.release()');
+  await until("!!document.querySelector('[aria-label=판단]')");
+  assert.equal(await js('mapChecks.focused'), 'a'.repeat(64));
+
+  const pill = "document.querySelector('[data-slot=edge-pill]')";
+  const approve =
+    "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='승인' && b.getBoundingClientRect().width)";
+  /** 이전 문서가 사라지고 새 문서의 근거가 보일 때까지 기다립니다. */
+  async function openEdge(document: string): Promise<void> {
+    await js(`location.hash='#/ontology?path=${document}'`);
+    await until(`${pill} && document.body.innerText.includes('${document}')`);
+    await js(`${pill}.click()`);
+    await until(
+      `document.querySelector('[data-slot=edge-quote]')?.textContent.includes('${document}')`,
+    );
+  }
+  for (const path of ['policy.md', 'authored.md']) {
+    await openEdge(path);
+    assert.equal(await js(`!!${approve} && !${approve}.disabled`), false);
+    assert.equal(
+      await js("document.body.innerText.includes('검토 기록')"),
+      true,
+    );
+  }
+  // 선을 연 뒤 다시 읽은 대상이 정책으로 바뀌어도 원문은 승인하지 않습니다.
+  await openEdge('changed.md');
+  await js('mapChecks.policy=true');
+  await js(approve + '.click()');
+  await until("document.body.innerText.includes('승인하지 못했습니다')");
+  assert.equal(await js('mapChecks.writes.length'), 0);
+  await js('mapChecks.policy=false');
+  await openEdge('accepted.md');
+  await js(
+    "mapChecks.error='outcome_unknown'; mapChecks.before=mapChecks.reads",
+  );
+  await js(approve + '.click()');
+  await until(
+    "mapChecks.reads >= mapChecks.before+2 && document.body.innerText.includes('승인 저장 여부를 확인하지 못했습니다')",
+  );
+  assert.equal(
+    await js(
+      "document.body.innerText.includes('판단을 저장했습니다') || document.body.innerText.includes('되돌리기')",
+    ),
+    false,
+  );
+
+  await openEdge('A.md');
+  await js("mapChecks.error='storage_busy'");
+  await js(approve + '.click()');
+  await until("document.body.innerText.includes('다시 저장')");
+  await click('다시 저장');
+  await until(
+    "mapChecks.writes.length===3 && document.body.innerText.includes('다시 저장')",
+  );
+  assert.equal(
+    await js('mapChecks.writes[2].expected_state_revision'),
+    '2'.repeat(64),
+  );
+  await openEdge('B.md');
+  assert.equal(
+    await js("document.body.innerText.includes('다시 저장')"),
+    false,
+  );
+  await js('mapChecks.hold=true');
+  await js(approve + '.click()');
+  await until('!!mapChecks.release');
+  await openEdge('C.md');
+  await js(
+    'mapChecks.hold=false; mapChecks.release(); new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+  );
+  await until('!' + approve + '.disabled');
+  assert.equal(
+    await js("document.body.innerText.includes('다시 저장')"),
+    false,
+  );
+  assert.deepEqual(await js('mapChecks.writes.map(item=>item.document)'), [
+    'accepted.md',
+    'A.md',
+    'A.md',
+    'B.md',
+  ]);
+
+  await js(
+    'document.querySelector(\'button[aria-label="원문 근거 정정"]\').click()',
+  );
+  await until("!!document.querySelector('[data-slot=evidence-line]')");
+  await js("document.querySelectorAll('[data-slot=evidence-line]')[2].click()");
+  await click('정정 저장');
+  await until('mapChecks.writes.length===5');
+  assert.equal(
+    await js('mapChecks.writes.at(-1).replacement.evidence'),
+    '새 근거',
+  );
+  assert.equal(
+    await js('mapChecks.writes.at(-1).replacement.predicate'),
+    'uses',
+  );
 }
 
 /** 고립된 Electron 창에서 운영 연결 없이 기준 화면과 읽기 호출을 검증합니다. */

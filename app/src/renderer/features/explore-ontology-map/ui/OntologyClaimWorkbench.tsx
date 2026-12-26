@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
@@ -11,6 +11,7 @@ export type OntologyClaimWorkbenchProps = {
   document: string;
   claimId: string;
   onDecided: () => void;
+  onMissing?: () => void;
   onSavingChange?: (saving: boolean) => void;
   /** 판단하지 않고 다음 항목으로 넘깁니다. */
   onSkip?: () => void;
@@ -90,6 +91,7 @@ export function OntologyClaimWorkbench({
   document,
   claimId,
   onDecided,
+  onMissing,
   onSavingChange,
   onSkip,
   remaining,
@@ -97,6 +99,11 @@ export function OntologyClaimWorkbench({
 }: OntologyClaimWorkbenchProps): JSX.Element {
   const state = useClaimBasis(document, claimId);
   const [scopeLost, setScopeLost] = useState(false);
+  // 처리된 항목은 저장 완료 안내를 띄우지 않고 목록만 갱신합니다.
+  const refreshMissing = useEffectEvent((): void => onMissing?.());
+  useEffect((): void => {
+    if (state.phase === 'missing') refreshMissing();
+  }, [state.phase]);
 
   if (state.phase === 'loading')
     return <WorkbenchState>원문을 불러오고 있습니다…</WorkbenchState>;

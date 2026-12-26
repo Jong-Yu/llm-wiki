@@ -6,6 +6,7 @@ import {
   useCallback,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -70,8 +71,10 @@ import type {
   MapConcept,
   OntologyFailure,
   OntologyScope,
+  OntologySnapshot,
 } from '../model/ontologyMap.types';
 import { reviewAssertion } from '../model/reviewTargets';
+import { valueObject } from '../model/buildOntologyGraph';
 import { useOntologyMap } from '../model/useOntologyMap';
 import { OntologyMapLayout } from './OntologyMapLayout';
 import { OntologyGraphCanvas } from './OntologyGraphCanvas';
@@ -99,6 +102,16 @@ const EDGE_ORIGIN_LABELS: Record<MapEdge['origin'], string> = {
   candidate: '연결 후보',
 };
 
+/** 전문가 정책과 독립 관계에는 원문 주장을 승인하는 명령을 보내지 않습니다. */
+function isSourceClaim(claim: KnowledgeClaim): boolean {
+  return (
+    claim.decision !== 'policy' &&
+    !claim.authored_event_id &&
+    !claim.policy_event_id &&
+    valueObject(claim.reviewed_value.provenance)?.kind !== 'expert_policy'
+  );
+}
+
 /** 관계선 판단 칸에 보일 원문 인용과 줄 번호를 꺼냅니다. */
 function edgeEvidence(assertion: MapAssertion): {
   quote: string | null;
@@ -125,6 +138,12 @@ type CleanupWorkspace = {
   document: string;
   scope: OntologyScope;
   documents: DocumentKnowledge[];
+};
+type QuickTarget = {
+  generation: number;
+  routeKey: string;
+  peekKey: string;
+  snapshot: OntologySnapshot;
 };
 /** 문서·대상·작업은 주소에 두고 대상별 초안은 같은 권한 범위 안에서 별도로 보관합니다. */
 const noRelationTodo: UseRelationTodo = (): null => null;
@@ -278,6 +297,8 @@ export function OntologyMapWorkspace({
   }
   function clearScopedState(): void {
     requestGeneration.current += 1;
+    quickGeneration.current += 1;
+    setQuickNotice(null);
     attemptedDocument.current = '';
     setLoadingBasis(false);
     setBasisError(null);
@@ -328,6 +349,7 @@ export function OntologyMapWorkspace({
   function selectAssertion(
     assertion: MapAssertion,
     nextMode: 'edit' | 'review' | null = null,
+    tab: 'history' | null = null,
   ): void {
     navigateTo({
       view: 'detail',
@@ -340,7 +362,7 @@ export function OntologyMapWorkspace({
         (assertion.subject === focus.key || assertion.object === focus.key)
           ? focus.key
           : null,
-      tab: null,
+      tab,
       saved: null,
     });
   }
@@ -492,30 +514,59 @@ export function OntologyMapWorkspace({
         : undefined,
     });
   }
-  /** 시안 OD-04: 지도의 관계선에서 바로 승인합니다. 이유는 ‘지도에서 승인’으로 채웁니다. */
-  const [quickSaving, setQuickSaving] = useState(false);
-  // 시안 OD-04 · 06: 지도에서 바로 승인한 결과가 불확실하거나 실패하면 지도 위 안내 자리에 알립니다.
-  const [quickNotice, setQuickNotice] = useState<
-    | { phase: 'checking' }
-    | { phase: 'failed'; assertion: MapAssertion; message: string }
-    | null
-  >(null);
-  async function quickAccept(assertion: MapAssertion): Promise<void> {
-    if (!model.snapshot || quickSaving) return;
-    setQuickSaving(true);
+  // 같은 주소로 돌아와도 이전 요청을 이어받지 않습니다. 스냅샷은 권한 범위와 문서 판본을 고정합니다.
+  const snapshot = model.snapshot;
+  const quickGeneration = useRef(0);
+  useLayoutEffect((): (() => void) => {
+    return (): void => {
+      quickGeneration.current += 1;
+    };
+  }, [workspaceActive, routeKey, peekKey, snapshot]);
+  const [quickNotice, setQuickNotice] = useState<{
+    target: QuickTarget;
+    phase: 'saving' | 'checking' | 'failed';
+    message?: string;
+  } | null>(null);
+  if (
+    quickNotice &&
+    (!workspaceActive ||
+      quickNotice.target.routeKey !== routeKey ||
+      quickNotice.target.peekKey !== peekKey ||
+      quickNotice.target.snapshot !== snapshot)
+  )
+    setQuickNotice(null);
+  const quickSaving =
+    quickNotice?.phase === 'saving' || quickNotice?.phase === 'checking';
+
+  /** 바로 승인과 재시도 모두 현재 관계선에서 대상을 다시 찾습니다. */
+  async function quickAccept(): Promise<void> {
+    if (!workspaceActive || !snapshot || !peekKey || quickSaving) return;
+    const generation = quickGeneration.current;
+    if (quickNotice && quickNotice.target.generation !== generation) return;
+    const quickTarget = { generation, routeKey, peekKey, snapshot };
+    const assertion = graph.assertions.find(
+      (item: MapAssertion): boolean => item.key === quickTarget.peekKey,
+    );
+    if (!assertion?.claim || !isSourceClaim(assertion.claim)) return;
+    setQuickNotice({ target: quickTarget, phase: 'saving' });
     const loaded = await loadCorrectionBasis(
       assertion,
-      model.snapshot.scope,
+      quickTarget.snapshot.scope,
       'review',
     );
-    const claim = loaded.ok ? loaded.data.assertion.claim : null;
-    if (!loaded.ok || !claim) {
-      if (mounted.current) setQuickSaving(false);
+    if (generation !== quickGeneration.current) return;
+    const knowledge = loaded.ok ? loaded.data.assertion.knowledge : null;
+    const claim = (knowledge?.currentClaims ?? knowledge?.claims)?.find(
+      (item: KnowledgeClaim): boolean =>
+        item.claim_id === assertion.claim?.claim_id,
+    );
+    if (!loaded.ok || !claim || !isSourceClaim(claim)) {
+      setQuickNotice(null);
       if (!loaded.ok && invalidatesScope(loaded.error)) invalidate();
       else
         toast.error('승인하지 못했습니다', {
           description: loaded.ok
-            ? '이 관계의 판단 대상을 찾지 못했습니다.'
+            ? '원문 승인 대상을 확인할 수 없습니다. 관계 상세의 검토 기록을 확인해 주세요.'
             : loaded.error.message,
         });
       return;
@@ -533,8 +584,7 @@ export function OntologyMapWorkspace({
         replacement: null,
       },
     });
-    if (!mounted.current) return;
-    setQuickSaving(false);
+    if (generation !== quickGeneration.current) return;
     if (!result.ok) {
       if (invalidatesScope(result.error)) {
         invalidate();
@@ -542,40 +592,23 @@ export function OntologyMapWorkspace({
       }
       if (result.error.code !== 'outcome_unknown') {
         setQuickNotice({
+          target: quickTarget,
           phase: 'failed',
-          assertion,
           message: result.error.message,
         });
         return;
       }
-      // 응답이 끊기면 쓰기를 다시 보내지 않고 문서를 다시 읽어 이 관계가 승인됐는지만 확인합니다.
-      setQuickNotice({ phase: 'checking' });
-      const knowledge = await model.refreshDocument(basis.assertion.document);
-      if (!mounted.current) return;
-      const saved = (knowledge?.currentClaims ?? knowledge?.claims ?? []).find(
-        (item: KnowledgeClaim): boolean => item.claim_id === claim.claim_id,
-      );
-      if (
-        !knowledge ||
-        saved?.decision !== 'accept' ||
-        !saved.review_event_id
-      ) {
-        setQuickNotice({
-          phase: 'failed',
-          assertion,
-          message: knowledge
-            ? '서버에 승인이 저장되지 않았습니다.'
-            : '저장 여부를 아직 확인하지 못했습니다. 관계 상세의 검토 기록을 확인한 뒤 다시 저장해 주세요.',
-        });
-        return;
-      }
+      // 원문 승인에는 요청 ID가 없어 다시 읽은 승인 이벤트를 이번 요청에 귀속할 수 없습니다.
+      setQuickNotice({ target: quickTarget, phase: 'checking' });
+      toast.warning('승인 저장 여부를 확인하지 못했습니다', {
+        id: 'ontology-decision',
+        description: '관계 상세의 검토 기록을 확인해 주세요.',
+        action: undefined,
+      });
+      await model.refreshDocument(basis.assertion.document);
+      if (generation !== quickGeneration.current) return;
       setQuickNotice(null);
       setPeekKey(null);
-      announceQuick(basis, assertion, {
-        eventId: saved.review_event_id,
-        stateRevision: knowledge.stateRevision,
-        cleanupWarningCount: 0,
-      });
       return;
     }
     setQuickNotice(null);
@@ -886,7 +919,8 @@ export function OntologyMapWorkspace({
     !!model.snapshot &&
     !model.snapshot.scope.permissions.includes('ontology_review');
   const hasNotices = Boolean(
-    quickNotice ||
+    quickNotice?.phase === 'checking' ||
+    quickNotice?.phase === 'failed' ||
     readOnly ||
     (model.error && model.snapshot) ||
     (outdated.length > 0 && !scopedEmpty) ||
@@ -919,12 +953,7 @@ export function OntologyMapWorkspace({
             <KitButton
               size="sm"
               variant="outline"
-              disabled={quickSaving}
-              onClick={(): void => {
-                const { assertion } = quickNotice;
-                setQuickNotice(null);
-                void quickAccept(assertion);
-              }}
+              onClick={(): void => void quickAccept()}
             >
               <RefreshCwIcon />
               다시 저장
@@ -1496,10 +1525,11 @@ export function OntologyMapWorkspace({
                             );
                             if (!assertion || edge.key !== peekKey) return null;
                             const { quote, line } = edgeEvidence(assertion);
+                            const historyOnly =
+                              !!assertion.claim &&
+                              !isSourceClaim(assertion.claim);
                             const correctable =
                               !candidate &&
-                              !policy &&
-                              !assertion.claim?.authored_event_id &&
                               !!model.snapshot?.scope.permissions.includes(
                                 'ontology_review',
                               );
@@ -1525,50 +1555,67 @@ export function OntologyMapWorkspace({
                                     : '확인 가능한 원문 인용이 없습니다.'}
                                 </button>
                                 {/* 시안 OD-01 · 04: 승인은 바로 저장(이유 자동), 정정 · 반려는 판단 화면을 엽니다. */}
-                                <div className="flex items-center gap-1">
+                                {historyOnly ? (
                                   <KitButton
                                     size="sm"
-                                    className="flex-1"
-                                    disabled={
-                                      loadingBasis ||
-                                      quickSaving ||
-                                      !assertion.claim
-                                    }
-                                    onClick={(): void =>
-                                      void quickAccept(assertion)
-                                    }
+                                    variant="outline"
+                                    onClick={(): void => {
+                                      setPeekKey(null);
+                                      selectAssertion(
+                                        assertion,
+                                        null,
+                                        'history',
+                                      );
+                                    }}
                                   >
-                                    <CheckIcon />
-                                    승인
+                                    검토 기록
                                   </KitButton>
-                                  {correctable && (
+                                ) : (
+                                  <div className="flex items-center gap-1">
+                                    <KitButton
+                                      size="sm"
+                                      className="flex-1"
+                                      disabled={
+                                        loadingBasis ||
+                                        quickSaving ||
+                                        !assertion.claim
+                                      }
+                                      onClick={(): void => void quickAccept()}
+                                    >
+                                      <CheckIcon />
+                                      승인
+                                    </KitButton>
+                                    {correctable && (
+                                      <KitButton
+                                        size="icon-sm"
+                                        variant="outline"
+                                        aria-label="원문 근거 정정"
+                                        title="원문 근거 정정"
+                                        disabled={loadingBasis}
+                                        onClick={(): void => {
+                                          setPeekKey(null);
+                                          beginCorrection(assertion);
+                                        }}
+                                      >
+                                        <PencilIcon />
+                                      </KitButton>
+                                    )}
                                     <KitButton
                                       size="icon-sm"
                                       variant="outline"
-                                      aria-label="원문 근거 정정"
-                                      title="원문 근거 정정"
-                                      disabled={loadingBasis}
-                                      onClick={(): void => {
-                                        setPeekKey(null);
-                                        beginCorrection(assertion);
-                                      }}
+                                      aria-label="반려"
+                                      title="반려"
+                                      disabled={
+                                        loadingBasis || !assertion.claim
+                                      }
+                                      onClick={(): void =>
+                                        beginReview(assertion, 'reject')
+                                      }
                                     >
-                                      <PencilIcon />
+                                      <BanIcon />
                                     </KitButton>
-                                  )}
-                                  <KitButton
-                                    size="icon-sm"
-                                    variant="outline"
-                                    aria-label="반려"
-                                    title="반려"
-                                    disabled={loadingBasis || !assertion.claim}
-                                    onClick={(): void =>
-                                      beginReview(assertion, 'reject')
-                                    }
-                                  >
-                                    <BanIcon />
-                                  </KitButton>
-                                </div>
+                                  </div>
+                                )}
                               </>
                             );
                           }

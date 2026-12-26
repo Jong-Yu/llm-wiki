@@ -39,6 +39,7 @@ export function ReviewQueuePage(): JSX.Element {
         onDecided: () => void,
         remaining: number,
         onSkip: () => void,
+        onMissing?: () => void,
       ): JSX.Element | null =>
         item.kind === 'document_claim' && item.document && item.claimId ? (
           <OntologyClaimWorkbench
@@ -48,6 +49,7 @@ export function ReviewQueuePage(): JSX.Element {
             onDecided={onDecided}
             onSavingChange={setSaving}
             onSkip={onSkip}
+            onMissing={onMissing}
             remaining={remaining}
             displayNumber={item.displayNumber}
           />

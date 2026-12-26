@@ -36,10 +36,15 @@ export function correctionDefaults(
 ): OntologyCorrectionValues {
   const value = basis.assertion.value;
   const condition = valueObject(value.qualifiers)?.condition;
+  // 지도에 표시한 번역 대신 원래 관계·속성 이름을 편집합니다.
+  const label =
+    basis.assertion.collection === 'attributes'
+      ? value.property
+      : value.predicate;
   return {
     subject: typeof value.subject === 'string' ? value.subject : '',
     object: typeof value.object === 'string' ? value.object : '',
-    label: basis.assertion.label,
+    label: typeof label === 'string' ? label : '',
     value: displayValue(value.value),
     condition: typeof condition === 'string' ? condition : '',
     // 수정 이유 칸은 두지 않고 정해진 이유로 저장합니다(12-17 사용자 결정, 시안 OD-03).
