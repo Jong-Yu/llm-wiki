@@ -13,6 +13,7 @@ store.py가 '언제 무엇을 저장할지' 정하고, 이 파일은 '어디에 
 
 from collections import OrderedDict
 import json
+import re
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.analysis_inputs import basis, contracts as input_limits, files
@@ -80,6 +81,14 @@ def directory(service, job_id, request_id):
     return service.jobs.job_root(job_id) / "results" / request_id
 
 
+def _result_names(store, parent):
+    # 공개 전 중단된 임시 폴더만 제외한다. 다른 이름이나 손상된 공개 결과는 그대로 검사한다.
+    def pending(entry):
+        return re.fullmatch(r"\.pending-[0-9a-f]{32}", entry.name) and entry.is_dir(follow_symlinks=False)
+
+    return source_files.entries(store, parent, maximum=MAX_RESULTS + 1, exclude=pending)
+
+
 def publish(service, job, request_id, payload):
     """제출값을 새 불변 묶음으로 보관한다. 기존 요청의 파일을 덮어쓰지 않는다.
 
@@ -87,7 +96,7 @@ def publish(service, job, request_id, payload):
     누적 바이트 한도를 확인하며, 초과하면 예외를 내고 기존 제출은 그대로 둔다.
     """
     parent = service.jobs.job_root(job["job_id"]) / "results"
-    names = source_files.entries(service.store, parent, maximum=MAX_RESULTS + 1)
+    names = _result_names(service.store, parent)
     if len(names) >= MAX_RESULTS:
         raise ResultError("result_limit")
     stored_payload = payload
@@ -204,7 +213,7 @@ def summary(jobs, job):
     input_loader = _summary_input_loader(jobs.store, jobs.job_root(job["job_id"]) / "inputs")
     values, saved = [], set()
     # values는 요청별 표시용 목록, saved는 중복을 제거한 (문서, 산출물 종류) 집합이다.
-    for request_id in source_files.entries(jobs.store, parent, maximum=MAX_RESULTS + 1):
+    for request_id in _result_names(jobs.store, parent):
         record, payload = load(service, job, request_id, input_loader=input_loader)
         current_run = payload["run_id"] == job["run_id"]
         key = (payload["bundle_id"], payload["bundle_revision"], payload["run_id"])
@@ -248,7 +257,7 @@ def wiki_receipt(service, job, document, revision, *, history_revision=None):
     """같은 작업 기준의 완료된 위키 영수증을 찾는다. 본문만으로 계보를 발명하지 않는다."""
     parent = service.jobs.job_root(job["job_id"]) / "results"
     current_basis = basis.active(job)
-    for request_id in source_files.entries(service.store, parent, maximum=MAX_RESULTS + 1):
+    for request_id in _result_names(service.store, parent):
         record, payload = load(service, job, request_id)
         if (record["state"] == "complete" and record["saved"] is True
                 and current_basis is not None and payload["stage"] == "prepare_wiki"

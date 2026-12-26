@@ -945,7 +945,7 @@ def _sheet(name, cells, info, version):
 
 
 def _workbook(units, parts, version):
-    structure, sheets, order, extras = {}, {}, [], []
+    structure, sheets, ranges, order, extras = {}, {}, {}, [], []
     for unit in units:
         where, text = unit["location"], parts[unit["unit_id"]]
         if version >= 4 and unit["unit_id"] == "workbook-notes":
@@ -965,10 +965,19 @@ def _workbook(units, parts, version):
             continue
         if where["sheet"] not in sheets:
             order.append(where["sheet"])
+        cells = sheets.setdefault(where["sheet"], {})
+        if ":" in where["cells"]:
+            # 범위 전체의 글을 개별 칸에 배분하거나 겹치는 칸의 값으로 덮어쓰지 않는다.
+            ranges.setdefault(where["sheet"], []).extend([f"### 범위 · {where['cells']}", close_fences(text)])
+            continue
         literal = _LITERAL_CELL.fullmatch(text)
-        sheets.setdefault(where["sheet"], {})[_address(where["cells"])] = literal[2] if literal else text
+        cells[_address(where["cells"])] = literal[2] if literal else text
     info = {sheet["name"]: sheet for sheet in structure.get("sheets", [])}
-    output = [_sheet(name, sheets[name], info.get(name, {}), version) for name in order]
+    output = []
+    for name in order:
+        blocks, title = _sheet(name, sheets[name], info.get(name, {}), version)
+        blocks.extend(ranges.get(name, []))
+        output.append((blocks, title))
     empty = [name for name in info if name not in sheets]
     if empty:
         output.append((["내용이 없는 시트: " + ", ".join(empty)], ""))

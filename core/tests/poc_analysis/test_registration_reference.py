@@ -21,6 +21,8 @@ class RegistrationReferenceTests(unittest.TestCase):
     query = fixtures.RegistrationTest.query
     claim = fixtures.RegistrationTest.claim
     prepare = fixtures.RegistrationTest.prepare
+    save_markdown = fixtures.RegistrationTest.save_markdown
+    graph_args = fixtures.RegistrationTest.graph_args
 
     def large(self):
         self.text = '한글🙂 원문을 그대로 보관합니다.\n' * (9 * 1024 * 1024 // 48)
@@ -71,6 +73,41 @@ class RegistrationReferenceTests(unittest.TestCase):
             self.prepare('prepare_wiki')
         self.assertEqual(self.query()['job_revision'], before)
         self.assertFalse(list((self.jobs.job_root(self.job_id) / 'inputs').glob('*')))
+
+    def check_history_boundary(self, document, fixed):
+        from core.modules.documents import history
+        original = self.store.read(document)
+        changed = self.store.save(document, original.content + '수정\n', expected_revision=original.revision)
+        # 실제 보존 판본 외에 이력 파일 수만 늘려 changes.json과 판본 1,001개가 함께 있는 경계를 만든다.
+        for index in range(1000):
+            (changed.history_path.parent / f'other-{index}.md').touch()
+        path = self.jobs.job_root(self.job_id) / 'inputs' / fixed['bundle_id']
+        with patch.object(history, 'MAX_HISTORY_ENTRIES', 1001):
+            _, _, parts = files.load(self.store, path, expected_revision=fixed['bundle_revision'])
+            rows = json.loads(parts['data/context.json'])['documents']
+            source = next(row['source'] for row in rows if row['document'] == document)
+            self.assertEqual(source['content'], original.content)
+            self.assertEqual(source['revision'], original.revision)
+
+    def test_selected_context_reference_after_1001_versions(self):
+        self.store.save('context.md', '참고 원문', expected_revision=None)
+        self.new()
+        job = self.claim()
+        self.inputs.prepare(self.job_id, **self.scope, run_id=job['run_id'],
+            expected_job_revision=job['job_revision'], stage='prepare_wiki', authorize=self.auth,
+            context_documents=[dict(document='context.md', required=True, reason='참고 자료')])
+        args, saved = self.save_markdown()
+        self.check_history_boundary('context.md', args)
+        self.assertEqual(self.query()['result_summary']['status'], 'partial')
+        receipt = self.results.query(self.job_id, **self.scope, request_id=args['request_id'], authorize=self.auth)
+        self.assertEqual(receipt['receipt'], saved['receipt'])
+
+    def test_graph_source_reference_after_1001_versions(self):
+        self.new(); self.claim(); self.save_markdown()
+        graph, _ = self.graph_args()
+        self.results.generate_ontology(self.job_id, **graph)
+        self.check_history_boundary('pump.md', graph)
+        self.assertEqual(self.query()['result_summary']['status'], 'complete')
 
     def test_large_reference_exact_save_and_old_history_read(self):
         self.large()

@@ -169,7 +169,7 @@ def write_json(store, path, value, *, maximum=None, staging_dir=None):
                     "error_type": type(error).__name__, "errno": error.errno}]
 
 
-def entries(store, directory, *, maximum=None):
+def entries(store, directory, *, maximum=None, exclude=None):
     # 항목 이름만 정렬해 반환한다. 폴더가 없으면 빈 목록이고, 링크가 있으면 오류다.
     # maximum은 한 작업의 범위를 정할 때만 준다. 사용자의 자료가 쌓이는 곳은 개수로 막지 않는다.
     checked(store, directory)
@@ -178,6 +178,9 @@ def entries(store, directory, *, maximum=None):
             result = []
             for entry in scan:
                 increment("scanned")
+                # 제외 대상도 링크 검사를 거치며, 실제 반환할 항목만 한도에 센다.
+                if exclude is not None and exclude(entry) and not entry.is_symlink():
+                    continue
                 if maximum is not None and len(result) >= maximum:
                     raise SourceLimitError("The metadata scan limit was reached.")
                 if entry.is_symlink():

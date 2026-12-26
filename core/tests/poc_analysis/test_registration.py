@@ -282,6 +282,63 @@ class RegistrationTest(unittest.TestCase):
             document='pump.md', content=self.text, expected_revision=None, authorize=self.auth)
         self.assertTrue(saved['saved'])
 
+    def test_artifact_cannot_reuse_extraction_after_rebase(self):
+        from core.modules.analysis_inputs import artifacts, contracts, files
+        context = self.store.save('context.md', '처음 기준', expected_revision=None)
+        created = self.jobs.create(**self.scope, request_id=uuid4().hex,
+            **{key: self.source[key] for key in ('source_id', 'source_version', 'source_sha256')},
+            expected_registration_revision=self.source['registration_revision'], targets=['pump.md'],
+            outputs=['wiki'], authorize=self.auth)
+        self.job_id = created['job_id']
+        job = self.claim()
+        run = dict(**self.scope, run_id=job['run_id'], authorize=self.auth)
+        first = self.inputs.prepare(self.job_id, **run, expected_job_revision=job['job_revision'],
+            stage='read_source', context_documents=[dict(document='context.md', required=True, reason='참고')])
+        source = dict(bundle_id=first['bundle_id'], bundle_revision=first['bundle_revision'])
+        reading = self.inputs.submit_extraction(self.job_id, **run, **source, expected_job_revision=first['job_revision'],
+            request_id=uuid4().hex, content=self.text, method='verbatim')
+        upload = dict(**run, **source, expected_job_revision=reading['job_revision'], request_id=uuid4().hex,
+            extraction_id=reading['extraction_id'], extraction_revision=reading['extraction_revision'],
+            filename='note.txt', media_type='text/plain', content_sha256=files.digest(b'note'))
+        saved = artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
+        self.store.save('context.md', '새 기준', expected_revision=context.revision)
+        second = self.inputs.prepare(self.job_id, **run, stage='read_source', rebase=True,
+            rebase_reason='참고 문서 변경', expected_job_revision=saved['job_revision'])
+        replay = artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
+        self.assertTrue(replay['replayed'])
+        self.assertEqual(replay['artifact_id'], saved['artifact_id'])
+        upload.update(request_id=uuid4().hex, expected_job_revision=second['job_revision'],
+                      bundle_id=second['bundle_id'], bundle_revision=second['bundle_revision'])
+        with self.assertRaises(contracts.InputConflictError) as conflict:
+            artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
+        self.assertEqual(conflict.exception.code, 'extraction_basis_changed')
+        self.assertEqual(self.query()['job_revision'], second['job_revision'])
+
+    def test_excel_range_and_overlapping_cell_survive_registration(self):
+        from openpyxl import Workbook
+        from core.api.v1.analysis_plans.schemas import CreateConversion
+        from core.modules.analysis_plans.store import PlanStore
+        workbook = Workbook()
+        workbook.active.title = '현황'
+        workbook.active['A1'] = '품목'
+        workbook.active['B2'] = '펌프'
+        data = BytesIO()
+        workbook.save(data)
+        data.seek(0)
+        staged = self.sources.stage(data, kind='file', title='현황', format='xlsx', filename='sample.xlsx')
+        registered = self.sources.commit(staged, **self.scope, request_id=uuid4().hex, authorize=self.auth)
+        source = {key: registered[key] for key in self.source}
+        body = CreateConversion(request_id=uuid4().hex, source_ref=source, method='xlsx_values', complete=True,
+            units=[dict(unit_id='cell', location=dict(kind='cells', sheet='현황', cells='A1'), content='품목'),
+                   dict(unit_id='area', location=dict(kind='cells', sheet='현황', cells='A1:B2'), content='품목과 펌프')])
+        converted = PlanStore(self.store, self.actor).conversion(body.model_dump(exclude={'profile'}), self.auth)
+        self.request.update(source_ref=source, conversion_ref=dict(conversion_id=converted['manifest']['id'],
+                                                                  conversion_revision=converted['revision']))
+        self.new(); self.claim(); self.save_markdown()
+        markdown = parse_document(self.store.read('pump.md').content).body
+        self.assertIn('## 시트 · 현황\n\n품목\n\n### 범위 · A1:B2\n\n품목과 펌프', markdown)
+        self.assertEqual(markdown.count('품목과 펌프'), 1)
+
     def test_binary_conversion_keeps_warnings_locations_without_new_source(self):
         from core.modules.analysis_plans.store import PlanStore
         from core.api.v1.analysis_plans.schemas import CreateConversion

@@ -2,6 +2,7 @@
 
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes
 from core.modules.analysis_inputs import contracts as limits, files
@@ -44,6 +45,32 @@ class ResultSummaryReuseTests(unittest.TestCase):
     def value(label="value"):
         manifest = {"label": label, "components": {}}
         return manifest, canonical_json_bytes(manifest).decode(), {"text": "Entire original.\r\n한글"}
+
+    def test_failed_result_sync_cleans_created_files_and_allows_retry(self):
+        fixture = self.fixture
+        args, _ = fixture.graph_args()
+        parent = self.parent.parent / "results"
+        for stage, calls in (("본문", [OSError("본문 동기화 실패")]), ("설명서", [None, OSError("설명서 동기화 실패")])):
+            with self.subTest(stage=stage), patch.object(files.os, "fsync", side_effect=calls):
+                with self.assertRaisesRegex(OSError, "동기화 실패"):
+                    fixture.results.generate_ontology(fixture.job_id, **args)
+                self.assertEqual(list(parent.glob(".pending-*")), [])
+        self.assertTrue(fixture.results.generate_ontology(fixture.job_id, **args)["saved"])
+
+    def test_abandoned_staging_is_neither_a_receipt_nor_a_published_result(self):
+        fixture = self.fixture
+        parent = self.parent.parent / "results"
+        with patch.object(repository, "MAX_RESULTS", 2):
+            for _ in range(3):
+                pending = parent / (".pending-" + uuid4().hex)
+                pending.mkdir()
+                (pending / "component-0.txt").write_text("미완성")
+            self.assertEqual(fixture.query()["result_summary"]["status"], "partial")
+            args, manifest = fixture.graph_args()
+            self.assertEqual(manifest["previous_result"]["request_id"], self.arguments["request_id"])
+            self.assertTrue(fixture.results.generate_ontology(fixture.job_id, **args)["saved"])
+            self.assertEqual(fixture.query()["result_summary"]["status"], "complete")
+            self.assertEqual(len(list(parent.glob(".pending-*"))), 3)
 
     def test_summary_matches_original_and_loads_the_preserved_input_once(self):
         before = self.snapshot()

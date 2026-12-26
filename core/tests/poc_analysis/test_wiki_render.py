@@ -174,6 +174,13 @@ class PdfTableTests(unittest.TestCase):
 
 
 class WorkbookTests(unittest.TestCase):
+    def test_ranges_keep_each_sheet_and_multiline_text_without_inventing_cells(self):
+        units = [{"unit_id": name, "location": {"kind": "cells", "sheet": name, "cells": "A1:B2"}}
+                 for name in ("현황", "계획")]
+        body = render(units, {"현황": "가동\n점검", "계획": "보류"}, method="xlsx_values")
+        self.assertEqual(body, "## 시트 · 현황\n\n### 범위 · A1:B2\n\n가동\n점검\n\n"
+                               "## 시트 · 계획\n\n### 범위 · A1:B2\n\n보류\n")
+
     def test_only_numeric_formula_noise_is_shortened(self):
         literal = "100000000000.5000000000"
         noise = "0.01999999999999602"
