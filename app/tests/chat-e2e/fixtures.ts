@@ -157,8 +157,19 @@ export const test = base.extend<
       const page = await application.firstWindow();
       return page;
     });
-    for (const application of apps)
+    for (const application of apps) {
+      // 변환이 진행 중이면 앱이 종료 확인 창을 띄우므로 정리할 때는 종료를 선택합니다.
+      await application
+        .evaluate(({ dialog }): void => {
+          dialog.showMessageBox =
+            async (): Promise<Electron.MessageBoxReturnValue> => ({
+              response: 1,
+              checkboxChecked: false,
+            });
+        })
+        .catch(() => undefined);
       await application.close().catch(() => undefined);
+    }
   },
   aiCalls: async ({ launch: _launch }, use, testInfo): Promise<void> => {
     await use(async (): Promise<FakeAiCall[]> => {
@@ -206,7 +217,9 @@ export const test = base.extend<
       expect(waiting.unassigned).toBe(true);
       await page.reload();
       await expect(
-        page.getByRole('heading', { name: '작업 공간 배정을 기다리고 있습니다' }),
+        page.getByRole('heading', {
+          name: '작업 공간 배정을 기다리고 있습니다',
+        }),
       ).toBeVisible();
       await assignTestWorkspace(
         projectRoot,

@@ -167,7 +167,9 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
         with patch.object(self.runs.personal, 'append_locked', busy_on_answer), patch.object(
                 self.runs, 'submit', wraps=self.runs.submit) as submit:
             result, calls = self.execute_question(question)
-            submit.assert_called_once()
+            # 바쁨 응답 뒤에는 같은 요청만 다시 보내며 거절 영수증을 받으면 멈춘다.
+            self.assertEqual(len({str(call.args) for call in submit.call_args_list}), 1)
+            self.assertLessEqual(submit.call_count, 2)
         self.assertEqual(len(calls), 1)
         self.assertEqual(result['error']['code'], 'question_answer_rejected')
         self.assertIs(result['saved'], False)
