@@ -367,10 +367,37 @@ async def read_pictures(original, conversion, result_path, pictures, ai, *, lang
     return conversion, summary
 
 
+async def convert_original(path, format, result_path, *, ocr, language, timeout, idle_timeout, cancel_file, emit,
+                           selected_page=None, ai=None):
+    """이 PC의 원본 파일을 읽어 가린 변환 보고를 만든다. 보고, 그림 읽기 결과, 보고를 쓴 파일을 함께 돌려준다."""
+    options = {"selected_page": selected_page} if selected_page is not None else {}
+    started, pictures, summary = time.monotonic(), None, None
+    if ai is not None and ocr != "never":
+        pictures = options["pictures"] = result_path.parent / "pictures"
+        private_directory(pictures, exist_ok=False)
+    conversion = await run_worker(path, format, result_path,
+                                  ocr="always" if selected_page is not None else ocr, language=language,
+                                  timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file, emit=emit, **options)
+    if conversion.pop("_checkpoint_unread", False):
+        # 마지막 조회에 실패한 경우 취소·후처리 오류도 작업자의 최신 파일과 분리한다.
+        result_path = result_path.parent / "attempt-conversion.json"
+    if pictures is not None:
+        conversion, summary = await read_pictures(path, conversion, result_path, pictures, ai,
+            language=language, ocr=ocr, timeout=timeout - (time.monotonic() - started),
+            idle_timeout=idle_timeout, cancel_file=cancel_file)
+    masked = mask_report(conversion)
+    if masked is not conversion:
+        # 읽은 글은 이 PC에서 먼저 가린다. 서버 저장·AI 입력·작업 폴더의 보고가 모두 가린 글을 쓴다(D-211).
+        atomic_json(result_path, masked)
+        # 값이 든 파일은 작업 폴더에도 남기지 않는다(D-212).
+        path.unlink(missing_ok=True)
+    return masked, summary, result_path
+
+
 async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profile=None, request_id=None,
                          cancel_file=None, submit=False, ocr="auto", ocr_language="eng", timeout=MAX_CONVERSION_SECONDS,
                          idle_timeout=MAX_IDLE_SECONDS, on_event=None, http=None, selected_page=None,
-                         ai=None):
+                         ai=None, checked=None):
     """원본 기준을 고정하고 다운로드→격리 변환→선택한 보고 저장을 실행한다."""
     base_url = server_url(base_url)
     check_ref(source_ref)
@@ -415,31 +442,30 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
         local["format"] = original["format"]
         if selected_page is not None and original["format"] != "pdf":
             raise AnalysisClientError("page_conversion_requires_pdf")
-        path = await download(http, base + f"/sources/{source_ref['source_id']}/versions/{source_ref['source_version']}/file" + query,
-                              directory, original, cancel_file, emit)
-        local["original_file"] = str(path)
-        options = {"selected_page": selected_page} if selected_page is not None else {}
-        started, pictures = time.monotonic(), None
-        if ai is not None and ocr != "never":
-            pictures = options["pictures"] = directory / "pictures"
-            private_directory(pictures, exist_ok=False)
-        conversion = await run_worker(path, original["format"], result_path,
-                                     ocr="always" if selected_page is not None else ocr, language=ocr_language,
-                                     timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file, emit=emit, **options)
-        # 마지막 조회에 실패한 경우 취소·후처리 오류도 작업자의 최신 파일과 분리한다.
-        checkpoint_unread = conversion.pop("_checkpoint_unread", False)
-        if checkpoint_unread:
-            result_path = directory / "attempt-conversion.json"
-            local["result_file"] = str(result_path)
-        if pictures is not None:
-            conversion, local["ai_pictures"] = await read_pictures(path, conversion, result_path, pictures, ai,
-                language=ocr_language, ocr=ocr, timeout=timeout - (time.monotonic() - started),
-                idle_timeout=idle_timeout, cancel_file=cancel_file)
-        masked = mask_report(conversion)
-        if masked is not conversion:
-            # 읽은 글은 이 PC에서 먼저 가린다. 서버 저장·AI 입력·작업 폴더의 보고가 모두 가린 글을 쓴다(D-211).
-            conversion = masked
+        reused, checkpoint_unread = None, False
+        if checked is not None and selected_page is None:
+            from .source_check import reuse
+            reused = reuse(checked, source_sha256=original["source_sha256"], format=original["format"], ocr=ocr,
+                           language=ocr_language)
+        if reused is not None:
+            # 올리기 전에 이 PC에서 같은 파일을 이미 읽었다. 내려받거나 다시 읽지 않는다(D-212).
+            conversion, local["ai_pictures"] = reused
             atomic_json(result_path, conversion)
+            emit("convert", completed=len(conversion["units"]), total=conversion.get("total_units"),
+                 unread=len(conversion["unread_ranges"]))
+        else:
+            path = await download(http, base + f"/sources/{source_ref['source_id']}/versions/{source_ref['source_version']}/file" + query,
+                                  directory, original, cancel_file, emit)
+            local["original_file"] = str(path)
+            conversion, local["ai_pictures"], written = await convert_original(path, original["format"], result_path, ocr=ocr,
+                language=ocr_language, timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file, emit=emit,
+                selected_page=selected_page, ai=ai)
+            local["original_file"] = str(path) if path.exists() else None
+            if checkpoint_unread := written != result_path:
+                result_path = written
+                local["result_file"] = str(result_path)
+        if local["ai_pictures"] is None:
+            del local["ai_pictures"]
         local["conversion"] = conversion
         if conversion.get("worker_failure"):
             # 시도 방식과 별개로 실제 worker 실패 코드를 유지한다.

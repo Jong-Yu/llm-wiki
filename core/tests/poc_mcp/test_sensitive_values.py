@@ -1,10 +1,15 @@
 """문서에 적힌 비밀번호·주민등록번호가 저장과 응답 어디에도 남지 않는지 실제 HTTP/MCP로 확인한다. 값은 모두 가짜다."""
 import json
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from core.common.sensitive import mask_report, masked_places
 from core.client.question_ai import answer_payload
+from core.client.source_check import check_source, reuse
 from core.client.source_conversion_parts import same_text
+from core.client.transport import AnalysisClientError
 from core.modules.knowledge.aggregation import prepare_question
 from core.modules.personal.question_grounding import mask_basis
 from core.modules.sources.store import SourceStore
@@ -110,7 +115,6 @@ class SensitiveValueTests(ServerFixture):
 
     def test_answer_is_masked_before_its_fingerprint(self):
         prompt = "질문"
-        from hashlib import sha256
         from unittest.mock import patch
         result = {"value": {"content": f"비밀번호는 {SECRET}입니다. 비밀번호: {SECRET} [1]"}, "evidence_ids": [],
                   "citation_uses": [{"citation": 1, "at": 3}],
@@ -122,3 +126,108 @@ class SensitiveValueTests(ServerFixture):
         self.clean(payload)
         self.assertNotIn("citation_uses", payload)
         self.assertEqual(payload["execution"]["output_sha256"], sha256(payload["content"].encode()).hexdigest())
+
+
+class SourceCheckTests(ServerFixture):
+    """서버로 보내기 전에 이 PC에서 파일을 확인하는 단계. 실제 변환기를 쓰고 AI는 부르지 않는다."""
+
+    def setUp(self):
+        super().setUp()
+        self.prefix = f"/api/v1/tenants/{self.tenant}"
+        self.temporary = TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.work = Path(self.temporary.name).resolve()
+        self.store = self.policy.authorize(self.token, self.tenant, "read").store
+
+    clean = SensitiveValueTests.clean
+
+    def file(self, *lines, rows=()):
+        from docx import Document
+        document = Document()
+        document.add_heading("접속 안내", 1)
+        for line in lines:
+            document.add_paragraph(line)
+        if rows:
+            table = document.add_table(rows=len(rows), cols=len(rows[0]))
+            for row, values in enumerate(rows):
+                for column, value in enumerate(values):
+                    table.cell(row, column).text = value
+        path = self.work / "original.docx"
+        document.save(path)
+        return path
+
+    def check(self, path, **options):
+        import asyncio
+        return asyncio.run(check_source(path=path, format="docx", filename="접속 안내.docx", ocr="never", **options))
+
+    def test_a_file_with_values_leaves_only_its_masked_text(self):
+        path = self.file("비밀번호 입력 화면은 로그인 뒤에 나온다.", rows=(("계정", "비밀번호"), ("admin", SECRET), ("주민등록번호", NUMBER)))
+        self.assertEqual(self.check(path), {"masked": True})
+        self.assertEqual([item.name for item in self.work.iterdir()], ["masked.md"])
+        text = (self.work / "masked.md").read_text(encoding="utf-8")
+        for value in (SECRET, NUMBER):
+            self.assertNotIn(value, text)
+        self.assertIn("[비밀번호 가림]", text)
+        self.assertIn("[주민등록번호 가림]", text)
+        self.assertIn("비밀번호 입력 화면은 로그인 뒤에 나온다.", text)
+        self.assertIn("접속 안내.docx에서 읽은 글입니다.", text)
+
+        # 가린 글은 보통의 Markdown 원본이다. 그대로 저장되고 내려받는 것도 같은 글이다.
+        response = self.client.post(self.prefix + "/sources", headers=self.headers(),
+            data={"request_id": uuid4().hex, "title": "접속 안내"}, files={"file": ("접속 안내.md", text.encode(), "text/markdown")})
+        self.assertEqual(response.status_code, 201, response.text)
+        data = response.json()["data"]
+        self.assertEqual(data["source_sha256"], sha256(text.encode()).hexdigest())
+        kept = self.client.get(f"{self.prefix}/sources/{data['source_id']}/versions/{data['source_version']}/file", headers=self.headers())
+        self.assertEqual(kept.content.decode(), text)
+
+        # Word로 등록한 문서의 다음 판본으로도 올릴 수 있고, 두 판본이 모두 남는다.
+        clean = self.file("이전 안내").read_bytes()
+        first = self.client.post(self.prefix + "/sources", headers=self.headers(), files={"file": ("안내.docx", clean, "application/octet-stream")},
+            data={"request_id": uuid4().hex, "title": "안내", "content_checked": "true"}).json()["data"]
+        second = self.client.post(f"{self.prefix}/sources/{first['source_id']}/versions", headers=self.headers(),
+            data={"request_id": uuid4().hex, "title": "안내", "expected_registration_revision": first["registration_revision"]},
+            files={"file": ("안내.md", text.encode(), "text/markdown")})
+        self.assertEqual(second.status_code, 201, second.text)
+        catalog = self.client.get(f"{self.prefix}/sources/{first['source_id']}", headers=self.headers()).json()["data"]
+        self.assertEqual([item["format"] for item in catalog["versions"]], ["docx", "md"])
+        for path in self.store.data_dir.rglob("*"):
+            if path.is_file():
+                self.clean(path.read_bytes().decode("utf-8", "replace"))
+
+    def test_a_clean_file_is_read_once_and_reused_only_for_the_same_file(self):
+        path = self.file("비밀번호 입력 화면은 로그인 뒤에 나온다.")
+        digest = sha256(path.read_bytes()).hexdigest()
+        self.assertEqual(self.check(path), {"masked": False})
+        self.assertEqual(sorted(item.name for item in self.work.iterdir()), ["check.json", "conversion.json"])
+        same = {"source_sha256": digest, "format": "docx", "ocr": "never", "language": "eng"}
+        conversion, pictures = reuse(self.work, **same)
+        self.assertEqual(conversion["state"], "complete")
+        self.assertIsNone(pictures)
+        for changed in ({"source_sha256": "0" * 64}, {"ocr": "auto"}, {"language": "kor+eng"}, {"format": "pdf"}):
+            self.assertIsNone(reuse(self.work, **{**same, **changed}))
+
+    def test_a_file_that_cannot_be_checked_is_refused_and_removed(self):
+        broken = self.work / "original.docx"
+        broken.write_bytes(b"not a document")
+        with self.assertRaises(AnalysisClientError):
+            self.check(broken)
+        self.assertEqual(list(self.work.iterdir()), [])
+        path = self.file("본문")
+        cancel = self.work.parent / (self.work.name + "-cancel")
+        cancel.touch()
+        self.addCleanup(cancel.unlink)
+        with self.assertRaises(AnalysisClientError):
+            self.check(path, cancel_file=cancel)
+        self.assertEqual(list(self.work.iterdir()), [])
+
+    def test_server_accepts_other_formats_only_after_the_check(self):
+        content = self.file("본문").read_bytes()
+        def send(**fields):
+            return self.client.post(self.prefix + "/sources", headers=self.headers(),
+                data={"request_id": uuid4().hex, "title": "안내", **fields}, files={"file": ("안내.docx", content, "application/octet-stream")})
+        for fields in ({}, {"content_checked": "false"}):
+            self.assertIn(send(**fields).status_code, {400, 422})
+        self.assertEqual(send().json()["error"]["code"], "content_check_required")
+        self.assertEqual(self.client.get(self.prefix + "/sources", headers=self.headers()).json()["data"]["items"], [])
+        self.assertEqual(send(content_checked="true").status_code, 201)

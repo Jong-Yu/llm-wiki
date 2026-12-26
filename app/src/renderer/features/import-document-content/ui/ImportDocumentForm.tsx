@@ -381,7 +381,9 @@ export function ImportDocumentForm({
       {state.busy && (
         <p role="status" className={styles.pending}>
           {state.requestId
-            ? '원본 보관 결과를 확인하고 있습니다…'
+            ? kind === 'file'
+              ? '비밀번호·주민등록번호가 있는지 파일을 읽으며 확인한 뒤 올립니다. 쪽이 많은 문서는 몇 분 걸릴 수 있습니다…'
+              : '원본 보관 결과를 확인하고 있습니다…'
             : '파일을 확인하고 있습니다…'}
         </p>
       )}
@@ -389,7 +391,7 @@ export function ImportDocumentForm({
         <span className="mr-auto text-sm text-muted-foreground">
           {replacement
             ? '이전 파일과 처리 기록은 보관됩니다. 새 파일로 등록을 이어갑니다.'
-            : '원본은 그대로 보관됩니다.'}
+            : '비밀번호·주민등록번호가 있으면 값을 가린 글을 원본으로 등록합니다.'}
         </span>
         {replacement && (
           <Link className={styles.button} to={returnTo}>

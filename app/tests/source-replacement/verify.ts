@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, basename, dirname } from 'node:path';
 import { z } from 'zod';
+import {
+  checkedReading,
+  createSourceContentCheck,
+} from '@main/backend/SourceContentCheck';
 import { SourceRegistrationService } from '@main/backend/SourceRegistrationService';
 import type { RegistrationSession } from '@main/backend/SourceRegistrationService';
 import { DocumentReadService } from '@main/backend/DocumentReadService';
@@ -59,6 +63,13 @@ const service = new SourceRegistrationService(
   async () => ({
     canceled: selected === null,
     filePaths: selected ? [selected] : [],
+  }),
+  createSourceContentCheck({
+    workRoot: join(root, 'source-checks'),
+    runtime: {
+      projectRoot: process.env.WIKI_REPLACEMENT_PROJECT ?? '',
+      python: process.env.WIKI_REPLACEMENT_PYTHON ?? '',
+    },
   }),
 );
 connectionGateway.getState = async () => ({ ok: true, data: connected });
@@ -340,4 +351,73 @@ assert.equal(
 assert.ok(original.ok && !('contentMasked' in original.data));
 console.log(
   'PASS text with a fake password is stored masked and confirmed by the app and its receipt',
+);
+
+/** 값이 든 Word 파일은 가린 글만 등록되고, 값이 없는 파일은 원래 바이트 그대로 등록되어야 합니다. */
+for (const [name, expected] of [
+  ['secret.docx', 'md'],
+  ['clean.docx', 'docx'],
+] as const) {
+  selected = join(root, name);
+  const chosen = await service.chooseFile({
+    connectionId: scope.connectionId,
+  });
+  assert.ok(chosen.ok && chosen.data);
+  const requestId = (expected === 'md' ? '4' : '5').repeat(32);
+  const registered = await service.register({
+    connectionId: scope.connectionId,
+    expectedScope: maskedRequest.expectedScope,
+    kind: 'file',
+    requestId,
+    title: name,
+    fileId: chosen.data.fileId,
+  });
+  assert.ok(
+    registered.ok && registered.data.state === 'complete',
+    JSON.stringify(registered),
+  );
+  const item = registered.data.item;
+  assert.equal(item.format, expected);
+  assert.equal(registered.data.contentMasked === true, expected === 'md');
+  const receipt = await service.receipt({
+    connectionId: scope.connectionId,
+    requestId,
+  });
+  assert.ok(receipt.ok && receipt.data.state === 'complete');
+  const kept = await documentReader.readSourceOriginal({
+    connectionId: scope.connectionId,
+    sourceId: item.sourceId,
+    sourceVersion: item.sourceVersion,
+    sourceSha256: item.sourceSha256,
+    sizeBytes: item.sizeBytes,
+    format: item.format,
+  });
+  assert.ok(kept.ok);
+  if (expected === 'md') {
+    assert.ok(kept.data.text?.includes('[비밀번호 가림]'));
+    assert.ok(!kept.data.text?.includes('Fake!pass77'));
+    assert.equal(checkedReading(item.sourceSha256), undefined);
+    assert.deepEqual(await readdir(join(root, 'source-checks')), []);
+  } else {
+    assert.deepEqual(
+      Buffer.from(kept.data.bytes),
+      await readFile(join(root, name)),
+    );
+    assert.ok(checkedReading(item.sourceSha256));
+  }
+}
+selected = join(root, 'broken.docx');
+const broken = await service.chooseFile({ connectionId: scope.connectionId });
+assert.ok(broken.ok && broken.data);
+const refused = await service.register({
+  connectionId: scope.connectionId,
+  expectedScope: maskedRequest.expectedScope,
+  kind: 'file',
+  requestId: '6'.repeat(32),
+  title: 'broken',
+  fileId: broken.data.fileId,
+});
+assert.ok(!refused.ok && refused.error.code === 'source_check_failed');
+console.log(
+  'PASS a file with a fake password is registered as masked text, a clean file keeps its bytes and an unreadable file is not sent',
 );

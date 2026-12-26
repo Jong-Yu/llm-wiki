@@ -454,8 +454,7 @@ export function ImportDocumentProgress({
         )}
         {state.contentMasked && (
           <p className={styles.notice} role="status">
-            문서에 적힌 비밀번호·인증키·주민등록번호 값을 가리고 등록했습니다.
-            가린 자리에는 ‘[비밀번호 가림]’처럼 표시됩니다.
+            비밀번호·인증키·주민등록번호 값을 가린 글을 원본으로 등록했습니다.
           </p>
         )}
         {state.cleanupWarningCount > 0 && (

@@ -44,6 +44,13 @@ p=AccessPolicy(s/'.local/tenancy/access.json', s/'data')
 u=grant_test_membership(p, initialize_auth(p).signup('교체 격리 검증'))
 f=r/'fixture.json'
 f.write_text(json.dumps(u),encoding='utf-8'); f.chmod(0o600)
+from docx import Document
+for name, line in (('secret', '관리자 비밀번호: Fake!pass77'), ('clean', '비밀번호 입력 화면 설명')):
+    d=Document(); d.add_paragraph('접속 안내'); d.add_paragraph(line); d.save(r/(name+'.docx'))
+from zipfile import ZipFile
+with ZipFile(r/'clean.docx') as source, ZipFile(r/'broken.docx', 'w') as target:
+    for item in source.infolist():
+        target.writestr(item, b'<broken' if item.filename == 'word/document.xml' else source.read(item))
 WikiStore(s/'data/sdv-platform').save('교체-문서.md', '기존 위키 보존', expected_revision=None)
 `,
       temporary,
@@ -79,6 +86,10 @@ WikiStore(s/'data/sdv-platform').save('교체-문서.md', '기존 위키 보존'
       ...process.env,
       WIKI_REPLACEMENT_ROOT: temporary,
       WIKI_REPLACEMENT_URL: url,
+      WIKI_REPLACEMENT_PROJECT: project,
+      WIKI_REPLACEMENT_PYTHON: python,
+      // 확인 단계의 AI 그림 읽기가 실제 구독을 쓰지 않게 없는 실행 파일을 가리킵니다.
+      WIKI_ANALYSIS_CODEX_CLI: '/nonexistent/codex',
     },
   });
   const code = await new Promise((accept, reject) => {

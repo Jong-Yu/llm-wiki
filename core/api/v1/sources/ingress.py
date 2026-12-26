@@ -131,7 +131,7 @@ async def upload_input(request, *, version):
     if media_type != "multipart/form-data":
         raise SourceHttpError(415, "unsupported_media_type", "Use application/json or multipart/form-data.")
     parser = SourceMultipartParser(request.headers, bounded_stream(request),
-                                    max_files=1, max_fields=3, max_part_size=4096)
+                                    max_files=1, max_fields=4, max_part_size=4096)
     form = None
     try:
         form = await parser.parse()
@@ -140,12 +140,16 @@ async def upload_input(request, *, version):
         items = form.multi_items()
         fields = {name for name, _ in items}
         expected = {"request_id", "title", "file"} | ({"expected_registration_revision"} if version else set())
+        # 글이 아닌 원본은 서버가 읽을 수 없다. 올리는 PC가 비밀번호·주민등록번호를 확인한 파일만 받는다(D-212).
+        checked = "content_checked" in fields and form["content_checked"] == "true"
+        if checked:
+            expected = expected | {"content_checked"}
         if fields != expected or len(items) != len(expected):
             raise invalid()
         upload = form["file"]
         if not isinstance(upload, UploadFile):
             raise invalid()
-        metadata = {name: form[name] for name in expected - {"file"}}
+        metadata = {name: form[name] for name in expected - {"file", "content_checked"}}
         if any(not isinstance(value, str) for value in metadata.values()):
             raise invalid()
         # 본문 모델의 필드 제약을 그대로 적용하되 파일 내용은 문자열로 읽지 않는다.
@@ -161,6 +165,9 @@ async def upload_input(request, *, version):
         suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if suffix not in SOURCE_MEDIA_TYPES:
             raise SourceHttpError(415, "unsupported_source", "Use .md, .txt, .pdf, .xlsx, .docx, .pptx, .ppt, .png, .jpg, .jpeg, .gif, .webp, .bmp, .tif or .tiff originals.")
+        if suffix not in {"md", "txt"} and not checked:
+            raise SourceHttpError(400, "content_check_required",
+                "This client did not check the file for passwords and resident numbers. Update the app and register it again.")
         yield validated.model_dump(exclude={"content", "format"}), upload.file, {
             "kind": "file", "format": suffix, "filename": filename}
     except MultiPartException:

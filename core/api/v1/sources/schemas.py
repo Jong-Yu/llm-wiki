@@ -57,6 +57,7 @@ class FileRegistration(Model):
     request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
     title: str = Field(min_length=1, max_length=200)
     file: str = Field(description="One original, at most 20 MiB: MD, TXT, PDF, XLSX, DOCX, PPTX, PPT, PNG, JPEG, GIF, WebP, BMP or TIFF. Filename suffix and file markers must match. Upload does not perform conversion or OCR.", json_schema_extra={"format": "binary"})
+    content_checked: Literal["true"] | None = Field(None, description="Required for every format except MD and TXT: the client read the file and found no password, key or resident number.")
 
 
 class FileVersion(FileRegistration):

@@ -184,7 +184,7 @@ class CatalogueLineageHttpTests(ServerFixture):
         registered = {}
         for format, content in originals.items():
             response = self.client.post(prefix + "/sources", headers=self.headers(),
-                data={"request_id": uuid4().hex, "title": f"Synthetic {format}"},
+                data={"request_id": uuid4().hex, "title": f"Synthetic {format}", "content_checked": "true"},
                 files={"file": (f"fixture.{format}", content, "application/octet-stream")})
             self.assertEqual(response.status_code, 201, response.text)
             registered[format] = response.json()["data"]

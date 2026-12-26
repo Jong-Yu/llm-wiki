@@ -66,6 +66,7 @@ import { registerAnalysisExecutionHandlers } from './registerAnalysisExecutionHa
 import { registerResultDraftHandlers } from './registerResultDraftHandlers';
 import { AnalysisService } from '@main/backend/AnalysisService';
 import { DocumentTaskService } from '@main/backend/DocumentTaskService';
+import { createSourceContentCheck } from '../backend/SourceContentCheck';
 import { SourceConversionService } from '@main/backend/SourceConversionService';
 import { SourcePageOcrService } from '@main/backend/SourcePageOcrService';
 import { SourceImageRecoveryService } from '@main/backend/SourceImageRecoveryService';
@@ -179,6 +180,9 @@ export async function registerConnectionHandlers(
     new AccountPreferencesStore(
       join(app.getPath('userData'), 'connection-protection'),
     ),
+    createSourceContentCheck({
+      workRoot: join(app.getPath('userData'), 'source-checks'),
+    }),
   );
   // 저장한 서버가 응답하지 않아도 창은 먼저 엽니다. 아래 요청은 계정 힌트와 로그아웃을 빼고 복원이 끝난 뒤 처리합니다.
   const restored = service.initialize().then(
