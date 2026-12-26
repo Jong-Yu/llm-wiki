@@ -102,6 +102,23 @@ class FailedAdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(receipt["token_usage"]["reports"][0]["tokens"],
                          {"input_tokens": 11, "output_tokens": 3})
 
+    async def test_usage_limits_are_distinguished_on_both_exit_paths(self):
+        limits = ({"code": "usage_limit_reached", "message": "failed"}, {"code": "rate_limit_exceeded"},
+                  {"message": "You've hit your usage limit. Try again later."},
+                  {"message": "exceeded retry limit, last status: 429 Too Many Requests"})
+        for returncode in (0, 1):
+            for error in limits:
+                with self.subTest(returncode=returncode, error=error), TemporaryDirectory() as root:
+                    output, receipt = await self.invoke(root, returncode=returncode,
+                                                        raw=events({"type": "turn.failed", "error": error}))
+                    self.assertEqual((output, receipt["error_code"]), ("ai_rate_limited", "ai_rate_limited"))
+        # 한도 때문에 다시 시도하다가 다른 이유로 끝난 실패는 한도로 보지 않는다.
+        raw = events({"type": "error", "message": "Reconnecting... 1/5 (last status: 429 Too Many Requests)"},
+                     {"type": "turn.failed", "error": {"message": "request timeout"}})
+        for returncode, code in ((0, "ai_execution_failed"), (1, "ai_login_or_execution_failed")):
+            with self.subTest(returncode=returncode), TemporaryDirectory() as root:
+                self.assertEqual((await self.invoke(root, returncode=returncode, raw=raw))[0], code)
+
     async def test_zero_exit_error_event_still_rejects_output(self):
         with TemporaryDirectory() as root:
             output, receipt = await self.invoke(root, returncode=0, result=b'{"answer":"not accepted"}')

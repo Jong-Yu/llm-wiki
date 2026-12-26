@@ -80,6 +80,23 @@ class AppServerConfigTests(unittest.TestCase):
         self.assertIn("mcp_servers.safe-name.enabled=false", args)
 
 
+class AppServerWireTests(unittest.IsolatedAsyncioTestCase):
+    async def read(self, method):
+        """스트림 두 개만 있는 가짜 프로세스로 1만 건이 넘는 알림을 읽힌다."""
+        class Process:
+            stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
+        line = canonical_json_bytes({"method": method, "params": {}}) + b"\n"
+        wire = _Wire(Process)
+        Process.stdout.feed_data(line * 10001)
+        Process.stdout.feed_eof(), Process.stderr.feed_eof()
+        await asyncio.gather(*wire.tasks)
+        return [wire.queue.get_nowait() for _ in range(wire.queue.qsize())][-1]
+
+    async def test_long_answers_are_not_cut_by_the_number_of_text_pieces(self):
+        self.assertEqual((await self.read("item/agentMessage/delta")).code, "ai_incomplete_turn")
+        self.assertEqual((await self.read("item/started")).code, "ai_output_limit")
+
+
 class AppServerTurnTests(unittest.TestCase):
     def setUp(self):
         self.events = []
@@ -114,6 +131,32 @@ class AppServerTurnTests(unittest.TestCase):
         self.state.accept(self.notice("item/started", item={"type": "reasoning", "id": "private", "text": "private"}))
         self.assertEqual(self.events, [])
 
+    def test_provider_retry_notice_waits_for_the_new_answer(self):
+        self.start()
+        self.state.accept(self.notice("item/agentMessage/delta", itemId="answer", delta="cut"))
+        self.state.accept(self.notice("error", error={"message": "stream disconnected"}, willRetry=True))
+        self.state.accept(self.notice("item/started", item={"type": "agentMessage", "id": "second", "text": "",
+                                                            "phase": "final_answer"}))
+        self.state.accept(self.notice("item/completed", item={"type": "agentMessage", "id": "second",
+                                                              "text": "{}", "phase": "final_answer"}))
+        self.state.accept(self.notice("turn/completed", turn={"id": "turn-1", "status": "completed"}))
+        self.assertEqual((self.state.completed, self.state.final, self.state.retries), (True, "{}", 1))
+        for params in ({"willRetry": False}, {}):
+            with self.subTest(params=params), self.assertRaises(AIAdapterError) as caught:
+                self.state.accept(self.notice("error", error={"message": "model failed"}, **params))
+            self.assertEqual(caught.exception.code, "ai_execution_failed")
+
+    def test_usage_limit_is_distinguished_from_other_failures(self):
+        for info, code in (("usageLimitExceeded", "ai_rate_limited"), ("rateLimitExceeded", "ai_rate_limited"),
+                           ("serverOverloaded", "ai_execution_failed"),
+                           ({"httpConnectionFailed": {"httpStatusCode": 500}}, "ai_execution_failed")):
+            error = {"message": "failed", "codexErrorInfo": info}
+            for notice in (self.notice("error", error=error, willRetry=False),
+                           self.notice("turn/completed", turn={"id": "turn-1", "status": "failed", "error": error})):
+                with self.subTest(info=info, method=notice["method"]), self.assertRaises(AIAdapterError) as caught:
+                    self.state.accept(notice)
+                self.assertEqual(caught.exception.code, code)
+
     def test_tools_and_unsolicited_server_activity_fail(self):
         for kind in ("commandExecution", "mcpToolCall", "webSearch", "fileChange"):
             with self.subTest(kind=kind), self.assertRaises(AIAdapterError) as caught:
@@ -147,7 +190,8 @@ class AppServerTurnTests(unittest.TestCase):
 
 
 class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
-    async def protocol_fixture(self, directory, *, changed_config=False, stall=False, callback=None, timeout=1):
+    async def protocol_fixture(self, directory, *, changed_config=False, stall=False, callback=None, timeout=1,
+                               cleaning=None):
         processes, cleaned = [], []
         class Process:
             pass
@@ -163,6 +207,8 @@ class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
             processes.append(process)
             return process
         async def cleanup(process, tasks):
+            if cleaning is not None:
+                await cleaning()
             cleaned.append(process.index)
         class Wire:
             def __init__(self, process):
@@ -241,6 +287,25 @@ class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
                     await self.protocol_fixture(directory, stall=True, callback=callback, timeout=.02)
                 self.assertEqual(caught.exception.fixture_cleaned, [0, 1])
                 self.assertTrue(received)
+                self.assertFalse((directory / "result.json").exists())
+
+    async def test_cancellation_and_timeout_during_discovery_cleanup_start_no_model_turn(self):
+        for cancel in (False, True):
+            entered = asyncio.Event()
+            async def cleaning():
+                entered.set()
+                await asyncio.sleep(.1)
+            with self.subTest(cancel=cancel), TemporaryDirectory() as root:
+                directory = Path(root).resolve()
+                task = asyncio.create_task(self.protocol_fixture(directory, cleaning=cleaning,
+                                                                 timeout=10 if cancel else .02))
+                await entered.wait()
+                if cancel:
+                    task.cancel()
+                with self.assertRaises(asyncio.CancelledError if cancel else TimeoutError) as caught:
+                    await task
+                self.assertEqual(caught.exception.fixture_cleaned, [0])
+                self.assertEqual(len(caught.exception.fixture_processes), 1)
                 self.assertFalse((directory / "result.json").exists())
 
     async def test_server_approval_is_declined_before_failure(self):

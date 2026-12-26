@@ -22,6 +22,12 @@ MAX_READ_LINES = 100
 RANKED_SEARCH_POLICY = "coverage-tiers-v1"
 # 요청한 원문 줄 창(최대 MAX_READ_LINES)을 단락 수가 아니라 응답 바이트 한도로만 나눠 한 번에 준다.
 WHOLE_WINDOW_READ_POLICY = "whole-window-v1"
+# 좁게 요청한 read도 그 줄이 속한 절의 제목부터 MIN_SECTION_LINES줄까지 넓혀 준다. 한두 줄씩 나눠 읽느라
+# 정해진 조회 횟수를 다 쓰고 바로 옆 단락의 답을 놓치지 않게 한다.
+SECTION_WINDOW_READ_POLICY = "section-window-v2"
+MIN_SECTION_LINES = 60
+_HEADING = re.compile(r" {0,3}(#{1,6})[ \t]")
+_FENCE = re.compile(r" {0,3}(```|~~~)")
 _MATERIAL = re.compile(r"([dow])([1-9][0-9]{0,2})\Z")
 _SPAN = re.compile(r"([sow])([1-9][0-9]{0,2}):([1-9][0-9]{0,6}):([1-9][0-9]{0,6})\Z")
 _RECORD = re.compile(r"([chp])([1-9][0-9]{0,2}):([1-9][0-9]{0,6})\Z")
@@ -316,6 +322,26 @@ def _passages(identifier, material, first, last):
     return items, skipped
 
 
+def _section_window(lines, first, count):
+    """요청한 줄을 모두 담은 채로, 가까운 상위 제목부터 시작하고 MIN_SECTION_LINES줄까지 넓힌 창을 돌려준다."""
+    if count >= MIN_SECTION_LINES or first > len(lines):
+        return first, count
+    last, start, level, fenced = first + count - 1, first, 7, False
+    headings = []
+    for number, line in enumerate(lines[:first], 1):
+        if _FENCE.match(line):
+            fenced = not fenced
+        heading = None if fenced else _HEADING.match(line)
+        if heading:
+            headings.append((number, len(heading[1])))
+    for number, depth in reversed(headings):
+        if last - number + 1 > MIN_SECTION_LINES:
+            break
+        if depth < level:
+            start, level = number, depth
+    return start, MIN_SECTION_LINES
+
+
 def _source_ranges(items):
     """이미 제공되었거나 남은 단락의 실제 줄 구간만 인접할 때 합친다."""
     ranges = []
@@ -447,16 +473,38 @@ def _compact_review(item):
     return {**item, "event": compact, "event_detail": "compact"}
 
 
-def read_evidence(basis, query, *, ranked_search=False, whole_window=False):
+def read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False):
+    """_read_evidence와 같다. 넓힌 read가 응답 한도에 걸려 요청한 줄을 다 담지 못하면 요청한 창 그대로 읽는다."""
+    def run(value, widen):
+        return _read_evidence(basis, value, ranked_search=ranked_search, whole_window=whole_window, section_window=widen)
+
+    result = run(query, section_window)
+    if section_window is True and query.get("action") == "read" and query.get("line_count") is not None:
+        # 넓힐지는 첫 쪽으로 정한다. offset으로 이어 읽는 쪽도 같은 창의 단락 번호를 쓰게 된다.
+        page = run({**query, "offset": 0}, True) if query.get("offset") else result
+        window = page["read_window"]
+        first = query.get("start_line") or 1
+        wanted = [first, first + query["line_count"] - 1]
+        remaining = window["remaining_ranges"]
+        if window["requested_range"] != wanted and remaining and remaining[0][0] <= wanted[1]:
+            # 넓힌 앞부분만 되풀이해 받아 이어 읽기가 멈추지 않게 한다.
+            return run(query, False)
+    return result
+
+
+def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False):
     """검색·원문 범위·현재 주장·검토 이력을 고정 근거 안에서만 제한해 제공한다.
 
     whole_window는 read의 요청 줄 창을 limit 단락에서 끊지 않는다. 응답 바이트 한도와
     next_offset 이어읽기는 그대로라서, 짧은 단락이 많은 원문을 여러 모델 왕복으로 나눠 받지 않는다.
+    section_window는 좁은 read 창을 그 절의 제목부터 넓힌다. 실제 범위는 read_window에 그대로 밝힌다.
     """
     if type(ranked_search) is not bool:
         raise ValueError("ranked_search must be a boolean")
     if type(whole_window) is not bool:
         raise ValueError("whole_window must be a boolean")
+    if type(section_window) is not bool:
+        raise ValueError("section_window must be a boolean")
     if not isinstance(query, dict) or set(query) - _QUERY_KEYS:
         raise ValueError("Invalid evidence query fields")
     action = query.get("action")
@@ -486,6 +534,8 @@ def read_evidence(basis, query, *, ranked_search=False, whole_window=False):
             first = _integer(query.get("start_line"), "start_line", 1, 1, max(1, len(lines))) if action == "read" else 1
             count = _integer(query.get("line_count"), "line_count", 60, 1, MAX_READ_LINES) if action == "read" else len(lines)
             if action == "read":
+                if section_window:
+                    first, count = _section_window(lines, first, count)
                 window = (material_id, first, count, len(lines))
             passages, omissions = _passages(material_id, material, first, min(len(lines), first + count - 1))
             skipped.extend(omissions)

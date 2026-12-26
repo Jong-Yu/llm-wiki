@@ -23,7 +23,7 @@ from .template_grounding import source_prefetch_contract, TEMPLATE_MAX_EVIDENCE_
 from .question_grounding import (QuestionGrounding, CONTRACT, PREFETCH_CONTRACT, GROUNDED_CONTRACTS,
     PREFETCH_INSTRUCTIONS, INSTRUCTIONS, MAX_EVIDENCE_READS,
                                  RANKED_SEARCH_POLICY, USER_DIALOGUE_INSTRUCTIONS, dialogue_context)
-from core.modules.knowledge.question_evidence import WHOLE_WINDOW_READ_POLICY
+from core.modules.knowledge.question_evidence import SECTION_WINDOW_READ_POLICY
 
 LEASE_SECONDS = 300
 INPUT_CONTRACT_VERSION = "personal-question-v3"
@@ -221,7 +221,7 @@ class QuestionRunStore(QuestionGrounding):
                 data["evidence_search_policy"] = RANKED_SEARCH_POLICY
             if self.whole_window_reads:
                 # 접수 때 고정해 배포가 바뀌어도 같은 작업의 조회 방식이 달라지지 않는다.
-                data["evidence_read_policy"] = WHOLE_WINDOW_READ_POLICY
+                data["evidence_read_policy"] = SECTION_WINDOW_READ_POLICY
             if "retrieval" in question["basis"]:
                 from core.modules.knowledge.question_evidence import initial_evidence
                 basis = self._full_basis(question["basis"])

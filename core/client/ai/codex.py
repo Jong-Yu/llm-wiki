@@ -212,12 +212,16 @@ async def _execute(arguments, *, directory, environment, prompt=b"", timeout=15,
     except BaseException:
         # asyncio 취소도 예외다. 종료/회수를 마치기 전에 호출자에게 제어를 돌려주지 않는다.
         cleanup = asyncio.create_task(_cleanup(process, tasks))
+        cancelled = None
         while not cleanup.done():
             try:
                 await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                continue
+            except asyncio.CancelledError as error:
+                cancelled = error
         cleanup.result()
+        if cancelled is not None:
+            # 다른 오류를 정리하던 중 받은 취소를 삼키면 호출자가 다음 AI 호출을 이어서 시작한다.
+            raise cancelled
         raise
     finally:
         if job is not None:
@@ -286,8 +290,14 @@ def _events(raw, trace, *, web_search=False):
                 usage = reported_usage(event.get("usage"))
                 if usage is not None:
                     trace[-1]["token_usage"] = usage
+            if (kind == "error" and isinstance(event.get("message"), str)
+                    and event["message"].startswith("Reconnecting...")):
+                # CLI가 스스로 다시 시도한다는 안내다. 끝내 실패하면 turn.failed가 따로 온다.
+                completed, trace[-1]["will_retry"] = False, True
+                continue
             if kind in {"error", "turn.failed"} or (kind.startswith("item.") and item_type == "error"):
-                raise AIAdapterError("ai_execution_failed")
+                from .codex_diagnostics import failure_code
+                raise AIAdapterError(failure_code(item if kind.startswith("item.") else event.get("error", event)))
             allowed_items = {"reasoning", "agent_message"} | ({"web_search"} if web_search else set())
             if kind.startswith("item.") and item_type not in allowed_items:
                 raise AIAdapterError("ai_unexpected_tool_activity")
@@ -557,7 +567,8 @@ class CodexAdapter:
                 metadata["stderr_sha256"] = stream_metadata.get("raw_stderr_sha256")
             if code != 0:
                 # 로그인은 사용자가 별도로 수행한다. 여기서 자격 증명을 읽거나 자동 로그인하지 않는다.
-                raise AIAdapterError("ai_login_or_execution_failed")
+                from .codex_diagnostics import exit_failure_code
+                raise AIAdapterError(exit_failure_code(output))
             trace = []
             try:
                 _, metadata["reported_model"] = _events(output, trace, web_search=web_search)

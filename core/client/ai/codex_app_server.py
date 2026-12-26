@@ -16,6 +16,7 @@ from uuid import UUID
 from core.common.json_codec import canonical_json_bytes
 from core.runtime.client_platform import is_windows, write_new
 from core.runtime.client_process import start_owned_process
+from .codex_diagnostics import failure_code
 from .contracts import AIAdapterError, MAX_EVENTS, MAX_RESULT_BYTES, MAX_TRACE_BYTES
 from .question_profile import FILENAME, INSTRUCTIONS, SETTINGS
 
@@ -115,15 +116,17 @@ class _Wire:
                     line, _, pending = pending.partition(b"\n")
                     if not line.strip():
                         continue
-                    self.count += 1
-                    if self.count > MAX_EVENTS:
-                        raise AIAdapterError("ai_output_limit")
                     try:
                         value = json.loads(line, object_pairs_hook=_object)
                     except (ValueError, UnicodeError):
                         raise AIAdapterError("ai_invalid_events") from None
                     if not isinstance(value, dict):
                         raise AIAdapterError("ai_invalid_events")
+                    # 긴 답은 글자 조각 알림만으로 1만 건을 넘는다. 조각의 양은 위 바이트 한도로 막는다.
+                    if not str(value.get("method", "")).lower().endswith("delta"):
+                        self.count += 1
+                        if self.count > MAX_EVENTS:
+                            raise AIAdapterError("ai_output_limit")
                     await self.queue.put(value)
             if pending.strip():
                 raise AIAdapterError("ai_invalid_events")
@@ -182,6 +185,7 @@ class _Turn:
         self.final = None
         self.usage = None
         self.completed = False
+        self.retries = 0
         self.events = [{"type": "thread.started", "thread_id": thread_id}, {"type": "turn.started"}]
 
     def _emit(self, item_id, item, event):
@@ -269,14 +273,19 @@ class _Turn:
             return
         if method == "turn/completed":
             if turn.get("status") != "completed":
-                raise AIAdapterError("ai_execution_failed")
+                raise AIAdapterError(failure_code(turn.get("error")))
             if self.final is None or any(not item["done"] for item in self.items.values()):
                 raise AIAdapterError("ai_incomplete_turn")
             self.events.append({"type": "turn.completed", "usage": self.usage})
             self.completed = True
             return
         if method == "error":
-            raise AIAdapterError("ai_execution_failed")
+            if params.get("willRetry") is not True:
+                raise AIAdapterError(failure_code(params.get("error")))
+            # 연결이 끊겨 CLI가 스스로 다시 시도한다. 끊긴 답 조각은 다시 오지 않으므로 버리고 새 답을 기다린다.
+            self.retries += 1
+            self.items = {key: item for key, item in self.items.items() if item["done"]}
+            return
         raise AIAdapterError("ai_unexpected_tool_activity")
 
 
@@ -345,6 +354,7 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
             state.events[-1]["model"] = thread["model"]
         return b"".join(canonical_json_bytes(event) for event in state.events), {
             "transport": "app-server", "config_verified": True, "mcp_disabled_count": len(servers),
+            "retry_notices": state.retries,
             "raw_stdout_sha256": wire.digest.hexdigest(), "raw_stderr_sha256": wire.stderr_digest.hexdigest()}
     except AIAdapterError as error:
         if not turn_requested and error.code == "ai_incomplete_turn":
@@ -352,16 +362,20 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
         raise
     finally:
         cleanup = asyncio.create_task(_cleanup(process, wire.tasks))
+        cancelled = None
         while not cleanup.done():
             try:
                 await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                continue
+            except asyncio.CancelledError as error:
+                # 정리는 끝까지 하되 취소·시간 초과를 삼키지 않는다. 삼키면 다음 세션이 새 AI 턴을 시작한다.
+                cancelled = error
         try:
             cleanup.result()
         finally:
             if job is not None:
                 job.close()
+        if cancelled is not None:
+            raise cancelled
 
 
 async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event):
