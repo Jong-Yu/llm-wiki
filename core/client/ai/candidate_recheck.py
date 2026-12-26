@@ -1,7 +1,8 @@
 """추출이 정하지 못한 관계 후보를 문서 전체와 다시 대조한다(D-205).
 
 묶음은 서로를 보지 못해 다른 절을 보면 풀릴 후보도 사람에게 넘긴다. 문서 전체를 한 번에 주고,
-원문 인용으로 확인된 후보는 관계로 옮기고 어긋난 후보는 뺀다. 나머지는 그대로 사람의 판단으로 남긴다.
+원문 인용으로 확인된 후보는 관계로 옮기고 근거 구절 없이 추측한 후보가 아님으로 확인되면 뺀다.
+제 근거 구절이 있는 후보는 다른 곳이 아니라고 적어도 버리지 않고, 나머지와 함께 사람의 판단으로 남긴다(D-210).
 사람 승인으로 기록하지 않는다. 이 단계의 AI 실패는 추출 결과를 막지 않고 후보를 모두 그대로 둔다.
 """
 
@@ -12,7 +13,7 @@ from core.client.transport import AnalysisClientError
 from core.modules.ontology import constants
 from .part_links import _DATA, _TEXT, _REASON, _object, gather
 
-POLICY = "whole_document_recheck_v1"
+POLICY = "whole_document_recheck_v2"
 BATCH = 40
 MAX_QUOTES = 3
 # 한 번에 읽힐 수 있는 문서만 대조한다. 더 긴 문서는 일부만 보고 '전체와 대조했다'고 하지 않는다.
@@ -48,13 +49,15 @@ def prompt(candidates, entities, source):
 
 def accept(value, candidates, source):
     """AI의 판정 이름만 믿지 않는다. 인용이 원문에 그대로 있고 엇갈리는 곳이 없는 판정만 받는다."""
-    wanted, accepted = {item["id"] for item in candidates}, {}
+    quoted, accepted = {item["id"]: bool(item.get("evidence")) for item in candidates}, {}
     for row in value["checks"]:
-        if row["id"] not in wanted or row["id"] in accepted:
+        if row["id"] not in quoted or row["id"] in accepted:
             continue
         exact = bool(row["quotes"]) and all(
             quote.strip() and len(quote) <= constants.MAX_EVIDENCE_CHARACTERS and quote in source for quote in row["quotes"])
-        settled = exact and (row["verdict"] == "rejected" or row["verdict"] == "confirmed" and not row["against"])
+        # 근거 구절이 있는 후보를 AI가 아님으로 골랐다면 문서가 서로 다르게 적은 것일 수 있다. 버리지 않고 사람에게 묻는다.
+        settled = exact and (row["verdict"] == "rejected" and not quoted[row["id"]]
+                             or row["verdict"] == "confirmed" and not row["against"])
         accepted[row["id"]] = {**{key: row[key] for key in ("against", "quotes", "why")},
                                "verdict": row["verdict"] if settled else "unresolved"}
     return accepted
@@ -69,13 +72,13 @@ def apply(graph, checks, check):
         relations, candidates, moved, places = list(graph["relations"]), [], {}, {}
         for at, item in enumerate(graph["relation_candidates"]):
             row = checks.get(item["id"])
-            places[at] = None
+            places["relation_candidates", at] = None
             if row is None or row["verdict"] == "confirmed" and len(relations) >= constants.MAX_RELATIONS:
-                places[at] = ("relation_candidates", len(candidates))
+                places["relation_candidates", at] = ("relation_candidates", len(candidates))
                 candidates.append(item)
             elif row["verdict"] == "confirmed":
                 moved[len(relations)] = item["id"]
-                places[at] = ("relations", len(relations))
+                places["relation_candidates", at] = ("relations", len(relations))
                 # 후보에 이미 붙은 인용은 조건·범위의 근거이기도 하므로 그대로 쓴다.
                 relations.append({**{key: value for key, value in item.items() if key not in ("id", "reason", "question")},
                                   "evidence": item.get("evidence") or row["quotes"][0]})
@@ -93,12 +96,12 @@ def apply(graph, checks, check):
 
 
 def retarget(diagnostics, places):
-    """후보를 가리키던 진단이 옮긴 뒤에도 같은 항목을 가리키게 한다. 빠진 후보를 가리키던 진단은 대상만 비운다."""
+    """옮긴 항목을 가리키던 진단이 계속 같은 항목을 가리키게 한다. 빠진 후보를 가리키던 진단은 대상만 비운다."""
     findings = []
     for finding in diagnostics["findings"]:
         target = finding["target"]
-        if target and target["collection"] == "relation_candidates" and target["index"] in places:
-            place = places[target["index"]]
+        if target and (at := (target["collection"], target["index"])) in places:
+            place = places[at]
             finding = {**finding, "target": place and {**target, "collection": place[0], "index": place[1]}}
         findings.append(finding)
     return {**diagnostics, "findings": findings}

@@ -13,7 +13,7 @@ from core.client.inputs import load_input
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
-from . import candidate_recheck, part_links, segmented_input, segmented_diagnostics
+from . import candidate_recheck, conflicts, part_links, segmented_input, segmented_diagnostics
 from .draft_validation import fixed_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
 from .segmented_workflow import (COLLECTIONS, _EXECUTION_FIELDS, _REJECT_CACHE, _write, _generation, _cache,
                                  _inspect, MAX_ARTIFACT_BYTES)
@@ -377,6 +377,35 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         return settled, candidate_recheck.retarget(diagnostics, places), {
             **candidate_recheck.counts(applied), "complete": not warnings}
 
+    async def separate(graph, diagnostics):
+        """문서가 서로 다르게 적은 관계를 사람이 승인할 후보로 옮긴다(D-210). (새 그래프, 진단, 요약)을 돌려준다."""
+        basis_sha256 = canonical_json_hash({"policy": conflicts.POLICY, "relations": graph["relations"],
+                                            "entities": graph["entities"], "source": basis["expected_revision"]})
+
+        def check(submission, places):
+            return inspect({"submission": submission, "document": document,
+                            "diagnostics": candidate_recheck.retarget(diagnostics, places)}, basis)
+
+        path = cache / f"conflicts-{basis_sha256}.json"
+        warnings = []
+        if path.exists():
+            value = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES))["found"]
+            found = {int(at): row for at, row in value.items()}
+        else:
+            root = private_directory(directory / "conflicts", exist_ok=False)
+            found, warnings = await conflicts.find(graph, source=basis["source"],
+                call=lambda name, prompt, schema: ask(root, name, prompt, schema, "conflicts"))
+            if not warnings:
+                _write(path, {"basis_sha256": basis_sha256, "found": {str(at): row for at, row in found.items()}})
+        separated, moved, places = conflicts.apply(graph, found, check)
+        if found and not moved:
+            warnings = ["문서에 서로 다르게 적힌 관계를 찾았지만 저장 전 검사나 개수 한도 때문에 승인 목록으로 옮기지 못했다."]
+        if warnings:
+            diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
+        _write(directory / "conflicting-relations.json", {"policy": conflicts.POLICY, "moved": moved,
+            "found": {str(at): row for at, row in found.items()}, "human_approval": False})
+        return separated, candidate_recheck.retarget(diagnostics, places), {"moved": len(moved), "complete": not warnings}
+
     async def connect(graph, diagnostics):
         """묶음 사이 연결을 붙인다(D-194). 같은 그래프로 끝낸 결과가 있으면 AI를 부르지 않는다."""
         basis_sha256 = canonical_json_hash({"policy": part_links.POLICY, "graph": graph})
@@ -426,6 +455,10 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     rechecked = None
     if graph["relation_candidates"] and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
         graph, diagnostics, rechecked = await recheck(graph, diagnostics)
+    # 재대조로 확인된 관계까지 포함해 마지막에 살핀다.
+    separated = None
+    if len(graph["relations"]) > 1 and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
+        graph, diagnostics, separated = await separate(graph, diagnostics)
     limits = dict(zip(COLLECTIONS, (constants.MAX_ENTITIES, constants.MAX_RELATIONS,
                                     constants.MAX_RELATION_CANDIDATES, constants.MAX_ATTRIBUTES)))
     if any(len(graph[name]) > limits[name] for name in COLLECTIONS):
@@ -445,7 +478,8 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         "payload_sha256": canonical_json_hash(payload),
         "item_counts": {name: len(graph[name]) for name in COLLECTIONS},
         "schema_limit_count": sum(item["verdict"] == "schema_limit" for item in payload["diagnostics"]["findings"]),
-        "cross_part_relations": found or "not_checked", "rechecked_candidates": rechecked or "not_checked", "semantic_completeness": "not_certified",
+        "cross_part_relations": found or "not_checked", "rechecked_candidates": rechecked or "not_checked",
+        "conflicting_relations": separated or "not_checked", "semantic_completeness": "not_certified",
         "semantic_validation": "ai_self_check", "human_approval": False})
     # 실행 영수증에는 이번에 실제로 부른 AI 호출을 우선 싣는다.
     called = sorted(set(last_execution) - {item["index"] for item in reused}) or sorted(last_execution)

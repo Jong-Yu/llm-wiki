@@ -8,6 +8,7 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-210 | `analysis` | [문서가 서로 다르게 적은 관계는 양쪽 모두 사람이 승인한다](domains/analysis/DECISIONS.md#d-210--문서가-서로-다르게-적은-관계는-양쪽-모두-사람이-승인한다-2026-12-26) |
 | D-209 | `platform` | [문서의 Mermaid 그림을 앱에서 그리기](domains/platform/DECISIONS.md#d-209--문서의-mermaid-그림을-앱에서-그리기-2026-12-26) |
 | D-208 | `platform` | [반복 표가 있는 Word 양식은 docxtpl로 채우기](domains/platform/DECISIONS.md#d-208--반복-표가-있는-word-양식은-docxtpl로-채우기-2026-12-26) |
 | D-207 | `access` | [이름 로그인에 팀 접속 코드와 시도 제한 더하기](domains/access/DECISIONS.md#d-207--이름-로그인에-팀-접속-코드와-시도-제한-더하기-2026-12-26) |
