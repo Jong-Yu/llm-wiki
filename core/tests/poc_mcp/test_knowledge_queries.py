@@ -1,10 +1,12 @@
 """격리된 실제 HTTP/MCP에서 지식 집계의 근거·범위·부분 결과를 비교한다."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import json
 from unittest.mock import patch
 from uuid import uuid4
 
 from core.modules.documents.store import WikiStore
+from core.modules.documents.history import list_versions
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.tests.poc_knowledge.test_storage import CANDIDATES, ENTITIES, RELATIONS
@@ -113,6 +115,28 @@ class KnowledgeQueryTransportTests(ServerFixture):
             partial = self.equal("ontology_review_queue", documents=["example.md", "missing.md"])
         self.assertFalse(partial["scope_complete"])
         self.assertEqual(partial["skipped"][0]["reference"], "missing.md")
+
+    def test_history_refreshes_on_save_even_if_original_content_is_restored(self):
+        def save(restore):
+            before = self.store.read("example.md")
+            changed = self.store.save("example.md", before.content + "수정\n", expected_revision=before.revision)
+            if restore:
+                self.store.save("example.md", before.content, expected_revision=changed.revision)
+
+        with ThreadPoolExecutor(1) as pool:
+            for fields in ({"documents": ["example.md"]}, {"coverage": "tenant"}):
+                for restore in (False, True):
+                    def race(*args, **kwargs):
+                        pool.submit(save, restore).result()
+                        return list_versions(*args, **kwargs)
+
+                    with self.subTest(fields=fields, restore=restore), patch(
+                            "core.modules.knowledge.aggregation.list_versions", side_effect=race):
+                        result = self.call("wiki_history_query", **fields)
+                        self.assertFalse(result["ok"])
+                        self.assertEqual(result["error"]["code"], "catalog_changed")
+                        self.assertTrue(result["error"]["requires_refresh"])
+                        self.assertNotIn("items", result)
 
     def test_history_discovers_only_owned_jobs_and_preserves_scan_limits(self):
         stranger = self.signup("다른 작업 소유자")

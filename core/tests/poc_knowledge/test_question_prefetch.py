@@ -5,6 +5,7 @@ import json
 import asyncio
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -22,6 +23,7 @@ from core.modules.knowledge.question_index import discover, NAMESPACE, _scope
 from core.modules.ontology.store import OntologyStore
 from core.modules.personal.workflow_io import observe_basis
 from core.modules.reviews.store import ReviewStore
+from core.modules.sources.store import SourceStore
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTITIES, RELATIONS
 from core.tests.poc_knowledge import test_question_grounding as grounding_tests
 from core.tests.poc_knowledge.test_question_grounding_client import FakeAdapter, FakeOwner, step
@@ -180,6 +182,48 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             prepare_question(self.wiki, ACTOR, documents=["a.md"], required_documents=[], claims=[], source_refs=[],
                 retrieval_scope="selected", lookup_question="A B", search_terms="A")
+
+    def test_lookup_reports_both_preparation_and_discovery_limits(self):
+        for n in range(9):
+            name = f"match-{n}.md"
+            self.document(name, body="A uses B.\n대시보드\n")
+            self.generate(name)
+            if n not in (1, 8):
+                continue
+            with self.subTest(limit=n):
+                result = lookup_question(self.wiki, ACTOR, question="대시보드", documents=[], max_documents=n)
+                retrieval = result["retrieval"]
+                self.assertEqual(retrieval["matched_documents"], n + 1)
+                self.assertEqual(retrieval["candidates_not_prepared"], ["match-1.md"] if n == 1 else [])
+                self.assertEqual(retrieval["left_out"], [])
+                for part in (retrieval, result["evidence"], result):
+                    self.assertFalse(part["complete"])
+                    self.assertTrue(part["truncated"])
+
+    def test_workspace_reserves_selected_original_before_extra_matches(self):
+        sources = SourceStore(self.wiki)
+        staged = sources.stage(BytesIO(b"x" * 20000), kind="file", title="원본", format="txt", filename="a.txt")
+        saved = sources.commit(staged, tenant="team", user_id="alice", request_id=uuid4().hex, authorize=lambda: ACTOR)
+        source = {key: saved[key] for key in ("source_id", "source_version", "source_sha256")}
+        for n in range(9):
+            name = f"match-{n}.md"
+            self.document(name, body="A uses B.\n대시보드\n" + "x" * 10000)
+            self.generate(name)
+        args = dict(documents=[], required_documents=["a.md"], claims=[], source_refs=[source],
+                    retrieval_scope="workspace", lookup_question="대시보드")
+        full = prepare_question(self.wiki, ACTOR, **args)
+        # 상위 8개와 원본만 정확히 들어가는 경계에서 확인한다.
+        limit = sum(len(canonical_json_bytes(item)) for item in full["documents"][:8] + full["originals"])
+        with patch("core.modules.knowledge.aggregation.MAX_AGGREGATE_BYTES", limit):
+            basis = prepare_question(self.wiki, ACTOR, **args)
+        self.assertTrue(basis["can_prepare"], basis["skipped"])
+        self.assertEqual(basis["originals"], full["originals"])
+        self.assertEqual(basis["documents"], full["documents"][:8])
+        self.assertEqual(basis["scope"]["documents"], full["scope"]["documents"][:8])
+        self.assertEqual(basis["retrieval"]["not_prepared_over_budget"], ["match-7.md", "match-8.md"])
+        self.assertEqual(basis["retrieval"]["left_out"], ["size_budget"])
+        with patch("core.modules.knowledge.aggregation.MAX_AGGREGATE_BYTES", limit - 1):
+            self.assertFalse(prepare_question(self.wiki, ACTOR, **args)["can_prepare"])
 
     def test_extra_candidates_over_size_budget_are_left_out_not_failed(self):
         from core.modules.knowledge import aggregation
