@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 from core.client.ai import segmented_input as inputs
 from core.client.ai.observations import ObservedAdapter
-from core.client.ai.part_reuse import scope
+from core.client.ai.part_reuse import PartStore, scope
 from core.client.ai.part_workflow import merge_parts, part_id, accept_reported, run
 from core.client.ai import segmented_diagnostics
 from core.client.ai.timings import StageTimings
@@ -176,8 +176,8 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
         self.enterContext(patch("core.client.ai.draft_validation.load_input", return_value=self.bundle))
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
 
-    async def extract(self, name, adapter):
-        return await run(fixed={"bundle_revision": "f" * 64}, directory=private_directory(self.root / name),
+    async def extract(self, name, adapter, *, reuse=None):
+        return await run(fixed={"bundle_revision": "f" * 64}, directory=private_directory(self.root / name), reuse=reuse,
             job_directory=self.root, document="target.md", adapter=ObservedAdapter(adapter), lease=Lease(),
             current=AsyncMock(), executions=[], execution_config_sha256=None, input_view="full", rules_view="full",
             semantic_check=False, timings=StageTimings(), part_characters=16)
@@ -300,6 +300,39 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(merged["rule_results"][-1]["status"], "error")
         self.assertEqual(merged["rule_results"][-1]["reason"], original)
         self.assertTrue(any("미독" in warning for warning in merged["warnings"]))
+
+    async def test_reused_links_follow_completed_rounds_only_while_the_quote_remains(self):
+        calls = []
+
+        class Adapter(SyntheticAdapter):
+            async def run(self, **kwargs):
+                stage = kwargs["directory"].parent.name
+                if stage.startswith("attempt-"):
+                    result = await super().run(**kwargs)
+                    entities = result["value"]["submission"]["entities"]
+                    if not entities:
+                        entities.append({"id": "motor", "type": "physical_object", "label": "Motor", "evidence": "Motor."})
+                    return result
+                calls.append(stage)
+                answers = {
+                    "links": {"links": [{"subject": "s00-pump", "predicate": "uses", "object": "s01-motor",
+                                         "reason": "연결 확인"}]},
+                    "same": {"same": [], "different": []},
+                    "check-00": {"checks": [{"number": 0, "verdict": "direct", "quotes": ["## 부록\nMotor."],
+                                             "qualifiers": QUALIFIERS, "why": "확인"}]}}
+                return {"value": answers[stage], "execution": {}}
+
+        for number, (intro, title) in enumerate((("소개", "부록"), ("개요", "부록"), ("서문", "부록"), ("서문", "별첨"))):
+            self.bundle.update(captured(f"{intro}\nPump. Valve.\n## {title}\nMotor.\n"))
+            store = PartStore(self.root, {"document": "target.md"})
+            result = await self.extract(str(number), Adapter(), reuse=store)
+            store.complete()
+            expected = 1 if title == "부록" else 0
+            self.assertEqual(len(result["payload"]["submission"]["relations"]), expected)
+            summary = json.loads((self.root / str(number) / "segmented-complete.json").read_bytes())
+            self.assertEqual(summary["cross_part_relations"]["direct"], expected)
+            self.assertCountEqual(calls, ["links", "same", "check-00"])
+            self.assertEqual(len(json.loads((store.round / "links.json").read_bytes())["items"]), expected)
 
     async def test_interrupted_and_damaged_auxiliary_caches_retry_only_that_stage(self):
         calls = []

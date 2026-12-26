@@ -69,18 +69,20 @@ def rebase(entry, *, identity, lines):
 
     def text(value):
         def shift(match):
-            # 단일 숫자는 표의 행 수일 수 있어 원문 표시나 줄 확인 문구가 있을 때만 옮긴다.
-            if re.match(r"\s*행\s*[×xX,]?\s*\d+\s*열", value[match.end():]):
-                return match[0]
-            if not match[3]:
-                marked = re.search(r"(?:원문|본문)\s*$", value[:match.start()])
-                review = match.start() == 0 and re.match(r"\s*행\s*(?:확인|검토|참조)", value[match.end():])
-                if not (marked or review):
-                    return match[0]
             numbers = [int(match[1])] + ([int(match[3])] if match[3] else [])
             # 이 묶음의 줄을 가리키는 번호만 옮긴다. 표의 '3000행' 같은 다른 수는 그대로 둔다.
             if not all(before["number"] <= number <= before["last"] for number in numbers):
                 return match[0]
+            prefix, suffix = value[:match.start()], value[match.end():]
+            # 표의 크기와 행 수는 범위로 적혀 있어도 그대로 둔다.
+            if (re.match(r"\s*행\s*(?:[×xX,]?\s*\d+\s*열|이\s*있|이다|입니다|으로\s*구성)", suffix)
+                    or re.search(r"\b(?:총|최대|최소|약)\s*$", prefix)):
+                return match[0]
+            marked = re.search(r"(?:원문|본문)\s*$", prefix)
+            review = not prefix and re.match(r"\s*행\s*(?:확인|검토|참조)", suffix)
+            span = not prefix and match[3] and re.match(r"\s*행의", suffix)
+            if not (marked or review or span):
+                raise ValueError("원문 줄 번호와 행 수를 구분할 수 없어 묶음을 다시 추출한다.")
             return (match[2] or "").join(str(number + moved) for number in numbers)
         return _LINES.sub(shift, value) if moved else value
 

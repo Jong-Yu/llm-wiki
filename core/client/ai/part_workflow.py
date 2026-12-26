@@ -442,9 +442,12 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         if done is None and previous and previous["basis_sha256"] == basis_sha256:
             done = previous
         if done is not None:
-            linked, _ = part_links.add(graph, part_links._carried(done["items"], graph, basis["source"]), check,
-                                       displaced=displaced)
-            return linked, {**part_links.counts(done["items"]), "reused": True}
+            linked, kept = part_links.add(graph, part_links._carried(done["items"], graph, basis["source"]), check,
+                                          displaced=displaced)
+            if reuse:
+                entities = {item["id"]: item for item in graph["entities"]}
+                reuse.save_links({"basis_sha256": basis_sha256, "items": part_links._portable(kept, entities)})
+            return linked, {**part_links.counts(kept), "reused": True}
         root = private_directory(directory / "links", exist_ok=False)
 
         async def call(name, prompt, schema):

@@ -170,6 +170,30 @@ class PartReuseTests(unittest.TestCase):
                          ["5~7행의 표는 2행 3열이다.", "표는 총 2행이다.", "원문 6행에 설명이 있다.", "원문 2행 × 3열 표"])
         self.assertEqual(moved["diagnostics"]["reviewed_ranges"], [{"start_line": 5, "end_line": 7}])
 
+    def test_row_counts_and_ambiguous_references_when_a_part_moves(self):
+        source = "본문\n" * 100
+        moved = "추가\n" * 5 + source
+        part = inputs.part_range(moved, 1, len(moved) - len(source), len(moved))
+        store = self.store(source)
+        value = payload(42)
+        value["diagnostics"]["warnings"] = ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
+                                            "원문 42행에 9000행 자료가 있다."]
+        store.save(self.plan(store, source)[0], source=source, coordinates=inputs.source_coordinates(source),
+                   payload=value, execution={})
+        store.complete()
+        current = self.store(moved)
+
+        def find():
+            return current.find(part, source=moved, coordinates=inputs.source_coordinates(moved),
+                                identity={"source_revision": revision(moved)})
+
+        report = find()["payload"]["diagnostics"]
+        self.assertEqual(report["warnings"], ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
+                                              "원문 47행에 9000행 자료가 있다."])
+        self.assertEqual(report["findings"][0]["source"]["start_line"], 47)
+        current.entries[part["sha256"]]["payload"]["diagnostics"]["warnings"] = ["42행에 설명이 있다."]
+        self.assertIsNone(find())
+
     def test_edit_after_a_failed_run_keeps_the_older_finished_parts(self):
         old = document()
         store = self.store(old)
