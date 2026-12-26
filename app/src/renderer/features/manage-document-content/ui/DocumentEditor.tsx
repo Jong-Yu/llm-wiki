@@ -147,7 +147,18 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
       )}
       {resolving ? (
         <>
-          {draft.phase === 'unknown' ? (
+          {draft.savedReceipt ? (
+            draft.latest ? (
+              <StatusNotice
+                tone="warning"
+                title="저장 이후 문서가 바뀌었습니다"
+              >
+                최신 본문과 저장한 내용을 비교해 주세요.
+              </StatusNotice>
+            ) : (
+              compareLatest
+            )
+          ) : draft.phase === 'unknown' ? (
             <Alert variant="warning">
               <CircleQuestionMarkIcon />
               <AlertTitle>저장 완료 여부를 확인하지 못했습니다</AlertTitle>
@@ -290,16 +301,12 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
         ): JSX.Element => (
           <details key={`${value.revision}-${index}`}>
             <summary>재반영 전 초안 {index + 1}</summary>
-            {draft.base.documentId && (
+            {value.header && (
               <pre className={styles.sourceText}>
-                {documentMetadataPreview(
-                  draftParts(draft.base, value.content).header,
-                )}
+                {documentMetadataPreview(value.header)}
               </pre>
             )}
-            <pre className={styles.sourceText}>
-              {draftParts(draft.base, value.content).body}
-            </pre>
+            <pre className={styles.sourceText}>{value.body}</pre>
             {value.metadata && (
               <dl className={styles.metadataList}>
                 <dt>제목</dt>

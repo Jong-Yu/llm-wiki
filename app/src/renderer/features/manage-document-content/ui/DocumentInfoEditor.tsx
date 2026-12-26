@@ -25,10 +25,12 @@ type DocumentInfoEditorProps = {
  * 읽은 판본(revision)을 기준으로 저장하며, 다른 곳에서 바뀌었으면 덮어쓰지 않고 다시 읽기를 안내합니다.
  */
 export function DocumentInfoEditor({
-  current,
+  current: initial,
   onSaved,
   onCancel,
 }: DocumentInfoEditorProps): JSX.Element {
+  // 배경 조회로 표시 문서가 바뀌어도 편집을 시작한 전체 파일과 판본을 함께 씁니다.
+  const [current] = useState(initial);
   const [fields, setFields] = useState<EditableMetadata>(
     draftMetadataFields(current, current.content),
   );

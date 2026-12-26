@@ -1006,6 +1006,49 @@ export async function verifyImportProcessing(
   assert.equal(calls.register, 0);
   assert.equal(calls.execute, 0);
 
+  // 복원·다시 읽기는 실행 조건만 검사하고, 재개를 눌렀을 때만 최신 판본으로 실행합니다.
+  const stopped = partialData.analysis;
+  assert.ok(stopped);
+  const resumed: string[] = [];
+  let blocked = false;
+  const resumable = new ImportProcessingSession(
+    scope,
+    { item: task.item, cleanupWarningCount: 0 },
+    savedTask.targetDocument,
+    true,
+    {
+      ...api,
+      inspectJob: async () => ({
+        ok: true,
+        data: {
+          detail: stopped,
+          mode: 'resume',
+          blockers: blocked ? ['다른 실행이 있습니다.'] : [],
+          checkedAt: new Date().toISOString(),
+        },
+      }),
+      executeJob: async (_scope, jobId, revision, mode) => {
+        assert.equal(jobId, stopped.job.job_id);
+        assert.equal(mode, 'resume');
+        resumed.push(revision);
+        return { ok: true, data: stopped };
+      },
+    },
+    partialData,
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(resumable.getSnapshot().canExecute, true);
+  blocked = true;
+  resumable.observeTask(partialData);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(resumable.getSnapshot().canExecute, false);
+  blocked = false;
+  await resumable.refresh();
+  assert.equal(resumable.getSnapshot().canExecute, true);
+  assert.deepEqual(resumed, []);
+  await resumable.execute();
+  assert.deepEqual(resumed, [stopped.job.job_revision]);
+
   current = { task, conversion: null, analysis: null, errors: [] };
   const fresh = new ImportProcessingSession(
     scope,

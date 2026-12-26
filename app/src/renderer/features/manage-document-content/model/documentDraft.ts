@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import type { SaveReceipt } from '../api/documentContent.api';
+import { draftParts } from './documentMetadata';
 import type { EditableMetadata } from './documentMetadata';
 import type { DocumentContent } from '@contracts/documents.contract';
 
@@ -11,12 +13,15 @@ export type DocumentDraft = {
   content: string;
   metadata?: EditableMetadata;
   mergedMetadata?: EditableMetadata;
+  /** 저장은 끝났으나 같은 판본의 전체 파일을 확인하지 못한 경우입니다. */
+  savedReceipt?: SaveReceipt;
   phase: 'edit' | 'compare' | 'conflict' | 'unknown';
   latest: DocumentContent | null;
   merged: string;
   preserved: {
     revision: string;
-    content: string;
+    header: string;
+    body: string;
     metadata?: EditableMetadata;
   }[];
 };
@@ -67,7 +72,7 @@ export function restoreContentDraft(current: DocumentContent): DocumentDraft {
               ...cached.preserved,
               {
                 revision: cached.latest.revision,
-                content: cached.merged,
+                ...draftParts(cached.latest, cached.merged),
                 metadata: cached.mergedMetadata,
               },
             ]
@@ -111,7 +116,7 @@ export function reconcileContentDraft(
       ...draft.preserved,
       {
         revision: draft.base.revision,
-        content: draft.content,
+        ...draftParts(draft.base, draft.content),
         metadata: draft.metadata,
       },
     ],

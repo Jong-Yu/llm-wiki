@@ -31,16 +31,25 @@ export function ErrorReportForm({
 }: ErrorReportFormProps): JSX.Element {
   const model = useErrorReport(connectionId);
   const info = useReportInfo(from);
-  // 화면 사진은 처음에 꺼 둡니다(시안 RP). 사용자가 켜야 보냅니다.
+  const screenshotId = from?.screenshot?.id;
+  const [consentedId, setConsentedId] = useState<string | null>(null);
   const [off, setOff] = useState<ReadonlySet<ReportInfoItem['key']>>(
-    (): ReadonlySet<ReportInfoItem['key']> => new Set(['screenshot']),
+    (): ReadonlySet<ReportInfoItem['key']> => new Set(),
   );
   const input = useRef<HTMLTextAreaElement>(null);
   const sending = model.state === 'sending';
+  // 초안을 보존해도 사진이 바뀌거나 보고가 끝나면 이전 사진의 첨부 동의는 지웁니다.
+  if (
+    consentedId !== null &&
+    (consentedId !== screenshotId || model.state === 'sent')
+  )
+    setConsentedId(null);
   const chosen = new Set(
     info.items
       .map((item: ReportInfoItem): ReportInfoItem['key'] => item.key)
-      .filter((key: ReportInfoItem['key']): boolean => !off.has(key)),
+      .filter((key: ReportInfoItem['key']): boolean =>
+        key === 'screenshot' ? consentedId === screenshotId : !off.has(key),
+      ),
   );
 
   if (model.state === 'sent')
@@ -96,8 +105,8 @@ export function ErrorReportForm({
           ),
           {
             ...(attachments ? { attachments } : {}),
-            ...(from?.screenshot && chosen.has('screenshot')
-              ? { screenshotId: from.screenshot.id }
+            ...(screenshotId && chosen.has('screenshot')
+              ? { screenshotId }
               : {}),
           },
         );
@@ -159,8 +168,14 @@ export function ErrorReportForm({
             >
               <Checkbox
                 className="mt-0.5"
-                checked={!off.has(item.key)}
-                onCheckedChange={(value: boolean | 'indeterminate'): void =>
+                checked={chosen.has(item.key)}
+                onCheckedChange={(value: boolean | 'indeterminate'): void => {
+                  if (item.key === 'screenshot') {
+                    setConsentedId(
+                      value === true && screenshotId ? screenshotId : null,
+                    );
+                    return;
+                  }
                   setOff(
                     (
                       previous: ReadonlySet<ReportInfoItem['key']>,
@@ -170,8 +185,8 @@ export function ErrorReportForm({
                       else next.add(item.key);
                       return next;
                     },
-                  )
-                }
+                  );
+                }}
               />
               <span className="grid min-w-0 gap-1">
                 <span>{item.label}</span>
@@ -179,7 +194,7 @@ export function ErrorReportForm({
                   {item.summary}
                 </span>
                 {/* 시안 RP-01: 화면 사진은 처음에 꺼져 있고, 켰을 때만 미리 보기를 보입니다. */}
-                {item.preview && !off.has(item.key) ? (
+                {item.preview && chosen.has(item.key) ? (
                   <img
                     src={item.preview}
                     alt="함께 보낼 화면 사진 미리 보기"

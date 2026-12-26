@@ -906,6 +906,233 @@ async function verifyReadOnlyRestore(fixture: RestoreFixture): Promise<void> {
     'PASS actual read-only account blocks historical restoration with no write',
   );
 }
+/** 실제 등록 세션과 편집 화면을 메모리 응답으로 검증합니다. */
+async function verifyDocumentDrafts(): Promise<void> {
+  await js(`(() => {
+    const f = window.__registrationFixture;
+    const { connectionId, access, item } = f.registered;
+    f.connectionGateway.getState = async () => ({ ok: true, data: {
+      ...f.scope, status: 'connected', selection: {tenant: access.tenant, profile: access.profileId},
+      workspaces: [{id: access.tenant, permissions: ['read','write','source_write','ontology_write'], profiles: [{id: access.profileId}]}],
+    }});
+    f.original = { connectionId, access, document: 'guide.md', revision: 'a'.repeat(64), content: '원문' };
+    f.current = { ...f.original, revision: 'b'.repeat(64), documentId: '1'.repeat(32),
+      metadata: {title:'안내', tags:['처음'], source:{id:item.sourceId}},
+      content: '---\\ntitle: "안내"\\ntags: ["처음"]\\n---\\n첫 수정', body:'첫 수정' };
+    f.missing = {ok:false, error:{code:'not_found'}};
+    f.documentsGateway.content = async ({document}) => document === 'guide.md' ? {ok:true,data:f.current} : f.missing;
+    f.sourcesGateway.versions = async () => ({ok:true,data:{
+      ...f.registered, ...item, currentVersion:item.sourceVersion, versions:[{sourceVersion:item.sourceVersion}],
+    }});
+    f.uploads = [];
+    f.sourcesGateway.register = async request => {
+      f.uploads.push(request);
+      return {ok:true, data:{...f.registered, requestId:request.requestId,
+        item:{...item, sourceId:request.target?.sourceId ?? request.fileId, sourceVersion:request.fileId}}};
+    };
+    f.choose = async names => {
+      f.sourcesGateway.chooseFile = async () => ({ok:true, files:names.map((filename,i) =>
+        ({filename,fileId:String(i+1).repeat(32),sizeBytes:20,format:'md'}))});
+      f.files = f.batch();
+      await f.files.choose();
+    };
+    f.targets = () => f.files.getSnapshot().completed.map(row => row.draft.targetDocument);
+    f.writes = [];
+    f.workspaceGateway.execute = async ({input}) => {
+      f.writes.push(input);
+      if (f.conflict) return {ok:false,error:{code:'conflict',status:409}};
+      return {ok:true,data:{data:{document:input.document, revision:'b'.repeat(64),
+        changed:true, history_id:'old', cleanup_failures:[], retry_policy:'read_and_reconcile'}}};
+    };
+  })()`);
+
+  // 새 판본도 빈 Wiki 경로를 쓰고 원본 교체 기준은 유지합니다.
+  assert.deepEqual(
+    await js(`(async f => {
+    await f.choose(['guide.md']);
+    await f.files.submitAll();
+    return [f.targets(), f.uploads[0].target];
+  })(window.__registrationFixture)`),
+    [
+      ['guide-2.md'],
+      {
+        sourceId: 'b'.repeat(32),
+        expectedRegistrationRevision: 'e'.repeat(64),
+      },
+    ],
+  );
+
+  assert.deepEqual(
+    await js(`(async f => {
+    const read = f.documentsGateway.content;
+    f.documentsGateway.content = async () => ({ok:true,data:f.current});
+    await f.choose(['guide.md']);
+    await f.files.submitAll();
+    f.documentsGateway.content = read;
+    return [f.files.ready(), f.uploads.length];
+  })(window.__registrationFixture)`),
+    [false, 1],
+  );
+
+  // 선택을 바꿔도 같은 묶음의 두 원본이 같은 Wiki를 예약할 수 없습니다.
+  assert.deepEqual(
+    await js(`(async f => {
+    await f.choose(['guide.md','guide.txt']);
+    f.files.setChoice('1'.repeat(32), 'rename');
+    await f.files.submitAll();
+    return f.targets();
+  })(window.__registrationFixture)`),
+    ['guide-2.md', 'guide-3.md'],
+  );
+
+  // 실패한 파일을 다시 올릴 때는 먼저 완료된 행의 번호가 계속 예약됩니다.
+  assert.deepEqual(
+    await js(`(async f => {
+    const register = f.sourcesGateway.register;
+    const second = '2'.repeat(32);
+    f.sourcesGateway.register = async request => request.fileId === second
+      ? {ok:false,error:{code:'unavailable',message:'등록 실패'}}
+      : register(request);
+    await f.choose(['guide.md','guide.txt']);
+    await f.files.submitAll();
+    f.sourcesGateway.register = register;
+    const before = f.targets();
+    await f.files.retry(second);
+    return [before, f.targets()];
+  })(window.__registrationFixture)`),
+    [['guide-2.md'], ['guide-2.md', 'guide-3.md']],
+  );
+
+  // 기본 이름과 번호 경로를 각각 기다리는 동안에는 수정할 수 없습니다.
+  await js(`(f => {
+    f.read = f.documentsGateway.content;
+    f.documentsGateway.content = ({document}) => new Promise(done => {
+      f.lookup = document;
+      f.release = () => done(f.read({document}));
+    });
+    f.paste();
+  })(window.__registrationFixture)`);
+  await input('#import-title', 'guide');
+  await input('#import-content', '등록할 본문');
+  await click('문서 등록');
+  for (const name of ['guide.md', 'guide-2.md']) {
+    await until(`window.__registrationFixture.lookup === '${name}'`);
+    assert.equal(
+      await js(
+        "document.querySelectorAll('#import-title:disabled,#import-content:disabled').length",
+      ),
+      2,
+    );
+    await js('window.__registrationFixture.release()');
+  }
+  await until("document.body.innerText.includes('번호를 붙여 등록')");
+  await js(
+    '(f => { f.documentsGateway.content = f.read; })(window.__registrationFixture)',
+  );
+
+  // 헤더 없는 파일을 두 번 저장할 때 두 번째 요청은 서버가 만든 헤더와 판본을 함께 사용합니다.
+  await js(
+    'window.__registrationFixture.edit(window.__registrationFixture.original)',
+  );
+  for (const body of ['첫 수정', '두 번째 수정']) {
+    await input('textarea[name=document-markdown]', body);
+    await click('변경 확인');
+    await click('저장');
+    await until(
+      "document.querySelector('output')?.textContent === 'b'.repeat(64)",
+    );
+  }
+  assert.equal(
+    await js('window.__registrationFixture.writes[1].expected_revision'),
+    'b'.repeat(64),
+  );
+  assert.equal(
+    await js('window.__registrationFixture.writes[1].content'),
+    '---\ntitle: "안내"\ntags: ["처음"]\n---\n두 번째 수정',
+  );
+
+  // 저장 직후 조회 실패와 후속 변경 모두 영수증을 유지하며 재저장을 막습니다.
+  for (const newer of [false, true]) {
+    const path = newer ? 'newer.md' : 'retry.md';
+    await js(`(f => {
+      const document = '${path}';
+      f.edit({...f.original, document});
+      f.documentsGateway.content = async () => ${newer}
+        ? {ok:true,data:{...f.current,document,revision:'c'.repeat(64)}}
+        : {ok:false,error:{code:'read_failed',message:'조회 실패'}};
+    })(window.__registrationFixture)`);
+    await until(
+      `document.querySelector('output')?.dataset.document === '${path}'`,
+    );
+    await input('textarea[name=document-markdown]', '첫 수정');
+    await click('변경 확인');
+    await click('저장');
+    await until(
+      "document.querySelector('output')?.textContent === 'b'.repeat(64)",
+    );
+    assert.equal(
+      await js("!!document.querySelector('textarea[name=document-markdown]')"),
+      false,
+    );
+    if (newer)
+      await until(
+        "!!document.querySelector('textarea[name=reconciled-document]')",
+      );
+    else {
+      await js(
+        `(f => { f.documentsGateway.content = async () => ({ok:true,data:{...f.current,document:'retry.md'}}); })(window.__registrationFixture)`,
+      );
+      await click('최신 내용과 비교');
+      await until(
+        "document.querySelector('textarea[name=document-markdown]')?.value === '첫 수정'",
+      );
+    }
+  }
+
+  // 충돌 전의 헤더 없는 초안을 최신 문서의 헤더로 해석하지 않습니다.
+  await js(`(f => {
+    f.conflict = true;
+    f.edit({...f.original, document:'merge.md'});
+    f.documentsGateway.content = async () => ({ok:true,data:{...f.current,document:'merge.md'}});
+  })(window.__registrationFixture)`);
+  await until(
+    `document.querySelector('output')?.dataset.document === 'merge.md'`,
+  );
+  await input('textarea[name=document-markdown]', '보존할 초안');
+  await click('변경 확인');
+  await click('저장');
+  await click('최신 내용과 비교');
+  await click('검토한 본문으로 비교 계속');
+  assert.equal(
+    await js(
+      "document.querySelector('details')?.textContent.includes('보존할 초안')",
+    ),
+    true,
+  );
+
+  // 포커스 갱신으로 같은 편집기에 새 props가 와도 원래 본문과 판본을 묶어 보냅니다.
+  await js(
+    '(f => { f.conflict = true; f.info(f.current); })(window.__registrationFixture)',
+  );
+  await input('input[name=title]', '내 제목');
+  await js(`(f => f.info({...f.current,revision:'c'.repeat(64),
+    content:f.current.content.replace('첫 수정','동료 수정'),metadata:{title:'안내',tags:['동료']}}))(window.__registrationFixture)`);
+  await js(
+    'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))',
+  );
+  await click('저장');
+  await until("document.body.innerText.includes('그사이 문서가 바뀌었습니다')");
+  const sent = z
+    .object({ expected_revision: z.string(), content: z.string() })
+    .parse(await js('window.__registrationFixture.writes.at(-1)'));
+  assert.equal(sent.expected_revision, 'b'.repeat(64));
+  assert.match(sent.content, /내 제목[\s\S]*첫 수정$/);
+  assert.equal(
+    await js("document.querySelector('input[name=title]').value"),
+    '내 제목',
+  );
+}
+
 /** 제품 등록 컴포넌트의 영수증별 상태를 별도 fixture 창에서 확인합니다. */
 async function verifyRegistrationFixtures(): Promise<void> {
   window.webContents.on('console-message', (details): void => {
@@ -955,6 +1182,7 @@ async function verifyRegistrationFixtures(): Promise<void> {
   }
   // 등록 직후 관계 추출은 자동으로 한 번만 시작되며, 이후 상태 변화나 새로고침이 다시 실행하지 않습니다.
   assert.equal(await js('window.__registrationFixture.executions()'), 1);
+  await verifyDocumentDrafts();
   console.log(
     'PASS receipt-schema fixtures: registration ready/running/partial/complete/error at wide/480/320px, saved-document actions and error visibility; exactly one automatic start (fixture API, no real AI)',
   );

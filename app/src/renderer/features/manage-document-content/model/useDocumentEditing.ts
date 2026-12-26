@@ -97,7 +97,9 @@ export function useDocumentEditing({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ContentFailure | null>(null);
-  const [receipt, setReceipt] = useState<SaveReceipt | null>(null);
+  const [receipt, setReceipt] = useState<SaveReceipt | null>(
+    draft.savedReceipt ?? null,
+  );
   const restorationRecord = useSyncExternalStore(
     subscribeDocumentRestoration,
     (): DocumentRestoration | null => readDocumentRestoration(initial),
@@ -336,6 +338,42 @@ export function useDocumentEditing({
     const pendingDraft: DocumentDraft = { ...sent, phase: 'unknown' };
     rememberContentDraft(pendingDraft);
     const result = await saveDocumentContent(sent.base, sent.content);
+    if (result.ok && !sent.base.documentId) {
+      // 첫 저장 때 서버가 붙인 문서 ID와 헤더까지 같은 판본으로 다시 읽습니다.
+      const read = await readDocumentContent(sent.base.document, sent.base);
+      pending.current = false;
+      const latest = read.ok ? read.data.current : null;
+      const matched = latest?.revision === result.data.revision;
+      const next: DocumentDraft = matched
+        ? {
+            base: latest,
+            content: latest.content,
+            phase: 'edit',
+            latest: null,
+            merged: '',
+            preserved: [],
+          }
+        : {
+            ...sent,
+            phase: 'conflict',
+            savedReceipt: result.data,
+            latest,
+            merged: latest?.content ?? '',
+          };
+      settleContentDraft(pendingDraft, matched ? null : next);
+      if (!alive.current) return;
+      setBusy(false);
+      setReceipt(result.data);
+      latestDraft.current = next;
+      setDraft(next);
+      if (latest) setCurrent(latest);
+      if (!read.ok)
+        fail({
+          ...read.error,
+          message: `본문은 저장했지만 현재 문서를 다시 읽지 못했습니다. 최신 내용과 비교해 주세요. ${read.error.message}`,
+        });
+      return;
+    }
     pending.current = false;
     const next: DocumentDraft = result.ok
       ? {
@@ -345,18 +383,16 @@ export function useDocumentEditing({
             content: sent.content,
             revision: result.data.revision,
             body: draftParts(sent.base, sent.content).body,
-            metadata: sent.base.documentId
-              ? {
-                  ...sent.base.metadata,
-                  title: draftMetadataFields(sent.base, sent.content).title,
-                  tags: draftMetadataFields(sent.base, sent.content)
-                    .tags.split(',')
-                    .map((tag: string): string => tag.trim())
-                    .filter(Boolean),
-                  description: draftMetadataFields(sent.base, sent.content)
-                    .description,
-                }
-              : sent.base.metadata,
+            metadata: {
+              ...sent.base.metadata,
+              title: draftMetadataFields(sent.base, sent.content).title,
+              tags: draftMetadataFields(sent.base, sent.content)
+                .tags.split(',')
+                .map((tag: string): string => tag.trim())
+                .filter(Boolean),
+              description: draftMetadataFields(sent.base, sent.content)
+                .description,
+            },
           },
           phase: 'edit',
           metadata: undefined,
@@ -500,7 +536,12 @@ export function useDocumentEditing({
     pending.current = false;
     if (!alive.current) return;
     setBusy(false);
-    if (result.ok)
+    if (
+      result.ok &&
+      draft.savedReceipt?.revision === result.data.current.revision
+    )
+      adoptRestoredContent(result.data.current);
+    else if (result.ok)
       update({
         ...draft,
         latest: result.data.current,

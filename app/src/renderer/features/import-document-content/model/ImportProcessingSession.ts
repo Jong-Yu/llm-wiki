@@ -76,25 +76,32 @@ export class ImportProcessingSession {
       document: null,
       cleanupWarningCount: registered.cleanupWarningCount,
     };
-    if (restored) this.#restore(restored);
+    if (restored) this.observeTask(restored);
   }
 
-  /** 저장된 식별자를 복원하되 조회로 새로운 변환·접수·AI 실행을 시작하지 않습니다. */
-  #restore(data: RestoredTask): void {
+  /** 저장된 식별자를 복원하고 미완료 작업의 실행 조건을 확인할지 반환합니다. */
+  #restore(data: RestoredTask): boolean {
     this.#restored = true;
     this.#autoExecuted = true;
     this.#registrationRequestId = data.task.registration.requestId;
     this.#registrationUnconfirmed =
       data.task.registration.state === 'unconfirmed';
     this.#jobId = data.task.registration.jobId;
-    this.#update({ taskId: data.task.taskId, canRefresh: true, error: null });
+    this.#mode = null;
+    this.#update({
+      taskId: data.task.taskId,
+      canRefresh: true,
+      canExecute: false,
+      error: null,
+    });
     if (data.conversion) {
       this.#conversionRequested = true;
       this.#applyConversion(data.conversion);
     }
-    if (this.#snapshot.scopeInvalid) return;
-    if (data.analysis) this.#applyDetail(data.analysis);
-    else if (this.#registrationUnconfirmed) {
+    if (this.#snapshot.scopeInvalid) return false;
+    if (data.analysis) {
+      if (!this.#applyDetail(data.analysis)) return false;
+    } else if (this.#registrationUnconfirmed) {
       this.#update({
         phase: 'planning_unconfirmed',
         canPrepare: false,
@@ -128,6 +135,11 @@ export class ImportProcessingSession {
           )
           .join(' · '),
       });
+    return (
+      failures.length === 0 &&
+      data.analysis !== null &&
+      ['ready', 'partial', 'stopped'].includes(this.#snapshot.phase)
+    );
   }
 
   /** 실행 요청 전에 보호 기록을 확정해 앱이 종료돼도 같은 접수만 확인합니다. */
@@ -165,13 +177,17 @@ export class ImportProcessingSession {
   /** 복원한 세션만 새 읽기 결과를 반영하고 진행 중인 등록 흐름은 덮지 않습니다. */
   observeTask = (detail: RestoredTask): void => {
     if (
-      !this.#snapshot.busy &&
-      (this.#restored ||
-        ['conversion_unconfirmed', 'planning_unconfirmed'].includes(
+      this.#snapshot.busy ||
+      (this.#snapshot.taskId !== null &&
+        !this.#restored &&
+        !['conversion_unconfirmed', 'planning_unconfirmed'].includes(
           this.#snapshot.phase,
         ))
     )
-      this.#restore(detail);
+      return;
+    // 복원 후에는 실행 조건만 읽고 사용자가 재개할 때까지 기다립니다.
+    if (this.#restore(detail))
+      void this.#run((): Promise<void> => this.#inspect());
   };
   /** 구독 해제는 서버 작업을 취소하거나 등록 기록을 지우지 않습니다. */
   subscribe = (listener: () => void): (() => void) => {
@@ -844,7 +860,7 @@ export class ImportProcessingSession {
         this.#snapshot.taskId,
       );
       if (!result.ok) this.#fail(result.error);
-      else this.#restore(result.data);
+      else if (this.#restore(result.data)) await this.#inspect();
       return;
     }
     if (this.#jobId) {

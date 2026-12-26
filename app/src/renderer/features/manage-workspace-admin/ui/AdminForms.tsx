@@ -44,6 +44,7 @@ import {
   PERMISSION_GROUPS,
   PERMISSION_LABELS,
   knownPermissions,
+  permissionLabel,
 } from '../model/permissions';
 
 type User = AdminOverview['users'][number];
@@ -463,12 +464,15 @@ function MembershipForm({
   const [userId, setUserId] = useState<string>(fixedUser?.id ?? '');
   const user = overview.users.find((item: User): boolean => item.id === userId);
   const current = user?.memberships[workspaceId];
-  const [draft, setDraft] = useState<AdminPermission[] | null>(null);
-  const permissions: AdminPermission[] =
-    draft ??
-    (current
-      ? knownPermissions(current.permissions)
-      : knownPermissions(overview.default_permissions));
+  const [draft, setDraft] = useState<{
+    revision: string;
+    original: string[] | null;
+    permissions: AdminPermission[];
+  } | null>(null);
+  const stale = draft !== null && draft.revision !== overview.revision;
+  const permissions =
+    draft?.permissions ??
+    knownPermissions(current?.permissions ?? overview.default_permissions);
   const [confirmRemove, setConfirmRemove] = useState<boolean>(false);
   const change = useAdminChange(onReload);
   const workspace = overview.tenants.find(
@@ -479,17 +483,22 @@ function MembershipForm({
     void navigate(closeTo, { replace: true });
   };
   const save = (): void => {
-    if (!user || !workspace) return;
+    if (!user || !workspace || stale) return;
     void change
       .run((): ReturnType<typeof setMembership> =>
-        setMembership(overview.revision, user.id, workspace.id, permissions),
+        setMembership(
+          draft?.revision ?? overview.revision,
+          user.id,
+          workspace.id,
+          permissions,
+        ),
       )
       .then((saved: boolean): void => {
         if (saved) close();
       });
   };
   const remove = (): void => {
-    if (!user || !workspace) return;
+    if (!user || !workspace || stale) return;
     void change
       .run((): ReturnType<typeof removeMembership> =>
         removeMembership(overview.revision, user.id, workspace.id),
@@ -521,6 +530,7 @@ function MembershipForm({
               else setWorkspaceId(next);
               setDraft(null);
               setConfirmRemove(false);
+              change.clear();
             }}
           >
             <SelectTrigger
@@ -556,11 +566,51 @@ function MembershipForm({
       </p>
       <PermissionPicker
         value={permissions}
-        onChange={setDraft}
-        disabled={!ready || change.pending}
+        onChange={(next: AdminPermission[]): void => {
+          if (stale) return;
+          setDraft({
+            revision: overview.revision,
+            original: current?.permissions ?? null,
+            permissions: next,
+          });
+        }}
+        disabled={!ready || change.pending || stale}
       />
-      <ChangeError error={change.error} onReload={onReload} />
-      {confirmRemove ? (
+      {stale ? (
+        <Alert variant="warning" role="alert">
+          <TriangleAlertIcon />
+          <AlertTitle>권한을 다시 확인해 주세요</AlertTitle>
+          <AlertDescription>
+            <p>
+              위 선택은 저장 전 초안입니다. 편집을 시작할 때의 권한은{' '}
+              {draft.original?.map(permissionLabel).join(', ') ?? '소속 없음'}
+              입니다.
+            </p>
+            <p>
+              최신 권한은{' '}
+              {current?.permissions.map(permissionLabel).join(', ') ??
+                '소속 없음'}
+              입니다.
+            </p>
+          </AlertDescription>
+          <AlertActions>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={(): void => {
+                setDraft(null);
+                setConfirmRemove(false);
+                change.clear();
+              }}
+            >
+              최신 권한에서 다시 선택
+            </Button>
+          </AlertActions>
+        </Alert>
+      ) : (
+        <ChangeError error={change.error} onReload={onReload} />
+      )}
+      {confirmRemove && !stale ? (
         <Alert variant="destructive" role="alert">
           <TriangleAlertIcon />
           <AlertTitle>공간에서 뺄까요?</AlertTitle>
@@ -588,7 +638,7 @@ function MembershipForm({
         </Alert>
       ) : null}
       <DialogFooter className="sm:justify-between">
-        {current && !confirmRemove ? (
+        {current && !confirmRemove && !stale ? (
           <Button
             variant="ghost"
             className="text-destructive hover:text-destructive"
@@ -603,7 +653,7 @@ function MembershipForm({
           <Button variant="outline" onClick={close}>
             취소
           </Button>
-          <Button disabled={!ready || change.pending} onClick={save}>
+          <Button disabled={!ready || change.pending || stale} onClick={save}>
             {change.pending ? '저장 중…' : current ? '권한 저장' : '넣기'}
           </Button>
         </span>

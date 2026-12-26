@@ -1,3 +1,19 @@
+import type { JSX } from 'react';
+import type { DocumentContent } from '@contracts/documents.contract';
+import { connectionGateway } from '@renderer/platform/connection';
+import { documentsGateway } from '@renderer/platform/documents';
+import { sourcesGateway } from '@renderer/platform/sources';
+import { workspaceGateway } from '@renderer/platform/workspace';
+import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
+import { ImportBatch } from '@renderer/features/import-document-content/model/ImportBatch';
+import { ImportRegistrationSession } from '@renderer/features/import-document-content/model/ImportRegistrationSession';
+import { ImportDocumentForm } from '@renderer/features/import-document-content/ui/ImportDocumentForm';
+import { useDocumentEditing } from '@renderer/features/manage-document-content/model/useDocumentEditing';
+import {
+  DocumentEditor,
+  DocumentEditorActions,
+} from '@renderer/features/manage-document-content/ui/DocumentEditor';
+import { DocumentInfoEditor } from '@renderer/features/manage-document-content/ui/DocumentInfoEditor';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Link } from 'react-router';
 import { documentTaskSchema } from '@contracts/documentTasks.contract';
@@ -225,8 +241,57 @@ importProcessingApi.conversionStart =
   async (): Promise<SourceConversionResult> => {
     throw new Error('TXT fixture must not convert');
   };
+// 본문 조회와 저장을 대역으로 바꿔도 편집 기준과 비교 화면은 제품 구현을 그대로 씁니다.
+function Editing({ initial }: { initial: DocumentContent }): JSX.Element {
+  const model = useDocumentEditing({
+    current: initial,
+    onInvalidated: () => {},
+  });
+  return (
+    <>
+      <output data-document={initial.document}>{model.receipt?.revision}</output>
+      <DocumentEditorActions model={model} onClose={() => {}} />
+      <DocumentEditor model={model} />
+    </>
+  );
+}
+
 const session = importProcessingSession(scope, registered, draft);
+const container = document.getElementById('root');
+if (!container) throw new Error('Fixture root missing');
+const root = createRoot(container);
 Reflect.set(window, '__registrationFixture', {
+  scope,
+  registered,
+  connectionGateway,
+  documentsGateway,
+  sourcesGateway,
+  workspaceGateway,
+  batch: () => new ImportBatch(scope),
+  paste: () =>
+    root.render(
+      <MemoryRouter>
+        <ImportDocumentForm
+          scope={scope}
+          session={new ImportRegistrationSession(scope)}
+          textOnly
+        />
+      </MemoryRouter>,
+    ),
+  edit: (initial: DocumentContent) =>
+    root.render(
+      <ReadQueriesProvider key={initial.document} identity={initial.document}>
+        <Editing initial={initial} />
+      </ReadQueriesProvider>,
+    ),
+  info: (current: DocumentContent) =>
+    root.render(
+      <DocumentInfoEditor
+        current={current}
+        onSaved={async () => {}}
+        onCancel={() => {}}
+      />,
+    ),
   change: async (next: Mode): Promise<void> => {
     mode = next;
     await session.refresh();
@@ -236,9 +301,7 @@ Reflect.set(window, '__registrationFixture', {
 /** 제품 컴포넌트를 준비된 격리 세션으로 표시합니다. */
 async function mount(): Promise<void> {
   await session.begin();
-  const root = document.getElementById('root');
-  if (!root) throw new Error('Fixture root missing');
-  createRoot(root).render(
+  root.render(
     <MemoryRouter>
       <main className={styles.page}>
         <header className={styles.header}>
