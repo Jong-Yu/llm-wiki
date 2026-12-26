@@ -181,6 +181,12 @@ class PublicReadTests(unittest.TestCase):
         _, content, _ = _text(raw.encode(), "text/html", "utf-8", "public.example")
         self.assertEqual(content, "수량 단가\n10 500원\n10원")
 
+    def test_html_preserves_trailing_text_with_an_ampersand(self):
+        raw = "<p>알림</p>AT&T".encode()
+        _, content, truncated = _text(raw, "text/html", "utf-8", "public.example")
+        self.assertEqual(content, "알림\nAT&T")
+        self.assertFalse(truncated)
+
     def fake_connection(self, responses):
         owner = self
         class Connection:

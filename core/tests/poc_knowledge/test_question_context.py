@@ -10,6 +10,7 @@ from uuid import uuid4
 import unittest
 
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR
+from core.modules.documents.store import StorageBusyError
 from core.modules.personal.store import PersonalStore, PersonalConflictError
 from core.modules.personal.question_runs import QuestionRunStore, _now
 from core.modules.knowledge.aggregation import prepare_question
@@ -63,9 +64,10 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
             question_turn_id=question, expected_conversation_revision=revision or self.conversation['revision'],
             before_commit=lambda:None)
 
-    def execute_question(self, question, *, lost_claim=False, reclaim=False, preview=None, lost_receipt=False):
+    def execute_question(self, question, *, lost_claim=False, reclaim=False, preview=None, lost_receipt=False,
+                         run=None):
         """통신 없이 임시 원장에 실행 명령을 전달한다."""
-        run = self.create(question)['record']['id']
+        run = run or self.create(question)['record']['id']
         conversation = self.conversation['record']['id']
         cancel = asyncio.Event()
         adapter = SessionAdapter()
@@ -94,6 +96,8 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
                         raise OSError('저장 응답 유실')
                 except PersonalConflictError:
                     return SimpleNamespace(status_code=409, content=b'', json=lambda: {'error': {'code': 'conflict'}})
+                except StorageBusyError:
+                    return SimpleNamespace(status_code=503, content=b'', json=lambda: {'error': {'code': 'storage_busy'}})
             elif '/answers/' in path:
                 if lost_receipt:
                     raise OSError('영수증 조회 실패')
@@ -150,6 +154,47 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
         self.assertNotEqual(events[0]['runtime']['run_id'], events[1]['runtime']['run_id'])
         self.assertEqual(result['error']['code'], 'question_lease_lost')
         self.assertEqual(calls, [])
+
+    def test_rejected_answer_ends_runner_and_later_checks_do_not_reclaim(self):
+        question = self.turn('user', '저장 거절')
+        append = self.runs.personal.append_locked
+
+        def busy_on_answer(kind, *args, **kwargs):
+            if kind == 'conversations':
+                raise StorageBusyError(1)
+            return append(kind, *args, **kwargs)
+
+        with patch.object(self.runs.personal, 'append_locked', busy_on_answer), patch.object(
+                self.runs, 'submit', wraps=self.runs.submit) as submit:
+            result, calls = self.execute_question(question)
+            submit.assert_called_once()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result['error']['code'], 'question_answer_rejected')
+        self.assertIs(result['saved'], False)
+        run = result['question_run_id']
+        state = self.runs.read(run)
+        self.assertEqual(state['runtime']['status'], 'failed')
+        self.assertEqual(state['lease_status'], 'none')
+        self.assertEqual(state['answer_requests'], [result['receipt']])
+        with patch.object(self.runs, 'command', wraps=self.runs.command) as command:
+            checked, calls = self.execute_question(question, run=run, reclaim=True)
+            command.assert_not_called()
+        self.assertEqual(calls, [])
+        self.assertEqual(checked['status'], 'failed')
+        self.assertEqual(checked['error'], result['error'])
+        self.assertEqual(checked['receipt'], result['receipt'])
+
+    def test_rejection_for_another_run_cannot_stop_the_active_runner(self):
+        def other_receipt(run, request_id):
+            return {'record_id': run, 'request_id': request_id, 'run_id': uuid4().hex,
+                    'state': 'rejected', 'saved': False}
+
+        with patch.object(self.runs, 'submit', side_effect=StorageBusyError(1)), patch.object(
+                self.runs, 'answer_receipt', other_receipt):
+            result, _ = self.execute_question(self.turn('user', '다른 실행의 영수증'))
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertEqual(result['error']['code'], 'question_receipt_mismatch')
+        self.assertEqual(self.runs.read(result['question_run_id'])['runtime']['status'], 'running')
 
     def test_failed_receipt_lookup_leaves_another_runner_active(self):
         for failure in ('not_found', 'connection_failed', 'question_cancelled'):

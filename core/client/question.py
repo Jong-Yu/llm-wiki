@@ -76,7 +76,10 @@ def _known_receipt(value, question_run_id, request_id, payload=None):
         if payload is not None and any(receipt.get("execution", {}).get(key) != payload["execution"][key]
                 for key in ("input_sha256", "output_sha256", "prompt_sha256")):
             raise QuestionClientError("question_receipt_mismatch")
-    elif value.get("saved") is not None and not (value.get("saved") is False and value.get("state") == "rejected"):
+    elif value.get("saved") is False and value.get("state") == "rejected":
+        if payload is not None and value.get("run_id") != payload["run_id"]:
+            raise QuestionClientError("question_receipt_mismatch")
+    elif value.get("saved") is not None:
         raise QuestionClientError("question_receipt_mismatch")
     return value
 
@@ -390,6 +393,9 @@ class _QuestionExecution:
                     raise original
                 raise QuestionClientError("question_answer_unconfirmed") from original
         self.receipt = _known_receipt(result, self.question_run_id, self.request_id, body)
+        if self.receipt.get("saved") is False:
+            self.submitted = False
+            await self.stop(cancelled=False)
         return self.finish_receipt()
 
     def finish_receipt(self):
@@ -488,8 +494,9 @@ class _QuestionExecution:
             self.profile = _profile(frozen_profile)
             self.state = await self.read()  # 최초 기본 관점 대신 고정 관점으로 현재 인가를 재확인한다.
             self.emit("phase", phase="prepared", saved=False)
-            # 저장되었거나 미확인인 기존 전송이 있으면 모델을 재실행하지 않는다.
-            existing = [item for item in self.state["answer_requests"] if item.get("saved") is not False]
+            # 저장·미확인 영수증을 우선하고, 거절만 있어도 다시 접수하지 않는다.
+            requests = self.state["answer_requests"]
+            existing = [item for item in requests if item.get("saved") is not False] or requests
             if existing:
                 self.receipt = _known_receipt(existing[-1], question_run_id, existing[-1]["request_id"])
                 self.request_id = self.receipt["request_id"]

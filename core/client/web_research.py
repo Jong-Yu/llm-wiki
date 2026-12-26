@@ -181,6 +181,7 @@ def _text(raw, content_type, charset, host):
     if content_type in {"text/html", "application/xhtml+xml"}:
         parser = _PageText()
         parser.feed(decoded)
+        parser.close()
         decoded = "".join(parser.parts)
         title = " ".join("".join(parser.title_parts).split()) or host
     content = "\n".join(line for line in (" ".join(line.split()) for line in decoded.splitlines()) if line)
