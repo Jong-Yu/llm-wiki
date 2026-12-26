@@ -5,6 +5,7 @@ import Markdown from 'react-markdown';
 import type { Components, ExtraProps } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { DocumentEvidenceMatch } from '@renderer/shared/lib/documentEvidence';
+import { MarkdownPre } from '@renderer/shared/ui';
 import styles from './ManageDocumentContent.module.scss';
 
 type DocumentMarkdownProps = {
@@ -64,7 +65,12 @@ function TextCode({ node, children, ...props }: TextCodeProps): JSX.Element {
 function textUrl(url: string): string {
   return url;
 }
-const components: Components = { a: TextLink, img: TextImage, code: TextCode };
+const components: Components = {
+  a: TextLink,
+  img: TextImage,
+  code: TextCode,
+  pre: MarkdownPre,
+};
 const plugins = [remarkGfm];
 const positionTags = new Set([
   'h1',
@@ -101,6 +107,12 @@ function sourcePositions(options: {
         node.properties.dataSourceEndLine =
           node.position.end.line + options.bodyStartLine - 1;
         if (node.tagName === 'pre') {
+          // 근거가 그림 원문 안에 있으면 그 행을 표시할 수 있게 그림으로 바꾸지 않습니다.
+          node.properties.dataKeepSource =
+            node.position.start.line + options.bodyStartLine - 1 <=
+              options.evidence.endLine &&
+            node.position.end.line + options.bodyStartLine - 1 >=
+              options.evidence.startLine;
           const code = node.children.find(
             (child: RootContent): boolean =>
               child.type === 'element' && child.tagName === 'code',

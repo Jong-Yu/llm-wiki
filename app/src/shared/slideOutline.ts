@@ -222,6 +222,7 @@ export function lineCount(block: OutlineBlock): number {
     case 'heading':
       return 1;
     case 'code':
+    case 'diagram':
       return block.text.split('\n').length;
     case 'table':
       return block.rows.length;
@@ -324,6 +325,12 @@ export function slidesFrom(
           page = [{ kind: 'table', rows: table.rows }];
           flush(table);
         }
+        continue;
+      }
+      if (block.kind === 'diagram') {
+        flush();
+        page = [block];
+        flush();
         continue;
       }
       const size = lineCount(block);

@@ -13,6 +13,7 @@ import type { OutlineBlock } from '../../shared/markdownOutline';
 export { outline } from '../../shared/markdownOutline';
 export type { OutlineBlock } from '../../shared/markdownOutline';
 import { ConversionFailed, parseMarkdown } from './DocumentConverter';
+import { diagramImages } from './diagramImages';
 
 const FONT = 'Malgun Gothic';
 const MONO = 'Courier New';
@@ -128,6 +129,7 @@ export async function markdownToXlsx(
           ]);
           break;
         case 'code':
+        case 'diagram':
           body.push(
             ...block.text
               .split('\n')
@@ -220,6 +222,7 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
         });
         break;
       case 'code':
+      case 'diagram':
         for (const line of block.text.split('\n'))
           output.push({
             text: line,
@@ -239,13 +242,15 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
   return output;
 }
 
-/** Markdown을 16:9 PowerPoint(.pptx)로 만듭니다. 그림·애니메이션·외부 파일은 쓰지 않습니다. */
+/** Markdown을 16:9 PowerPoint(.pptx)로 만듭니다. 그림은 Mermaid만 넣고 애니메이션·외부 파일은 쓰지 않습니다. */
 export async function markdownToPptx(
   content: string,
   title: string,
 ): Promise<Uint8Array> {
   try {
-    const deck = slidesFrom(outline(parseMarkdown(content)), title);
+    const tokens = parseMarkdown(content);
+    const deck = slidesFrom(outline(tokens), title);
+    const diagrams = await diagramImages(tokens);
     const presentation = new PptxGenJS();
     presentation.layout = 'LAYOUT_16x9';
     presentation.title = deck.title;
@@ -352,6 +357,24 @@ export async function markdownToPptx(
             autoPage: false,
           },
         );
+        continue;
+      }
+      const only = value.blocks[0];
+      const drawn =
+        only?.kind === 'diagram' ? diagrams.get(only.text) : undefined;
+      if (drawn) {
+        // 제목 아래 영역에 비율대로 맞추고 작은 그림은 지나치게 키우지 않습니다.
+        const scale = Math.min(8.8 / drawn.width, 3.9 / drawn.height, 1.5 / 96);
+        const w = drawn.width * scale;
+        const h = drawn.height * scale;
+        slide.addImage({
+          data: `image/png;base64,${Buffer.from(drawn.png).toString('base64')}`,
+          x: 0.6 + (8.8 - w) / 2,
+          y: 1.3 + (3.9 - h) / 2,
+          w,
+          h,
+          altText: '문서의 Mermaid 그림',
+        });
       } else if (value.blocks.length) {
         slide.addText(runs(value.blocks), {
           x: 0.6,
@@ -359,6 +382,8 @@ export async function markdownToPptx(
           w: 8.8,
           h: 3.9,
           valign: 'top',
+          // 그리지 못한 그림의 원문은 한 장에 남기므로 글자를 줄여 맞춥니다.
+          ...(only?.kind === 'diagram' ? { fit: 'shrink' as const } : {}),
           color: '222222',
           paraSpaceAfter: 6,
         });

@@ -2,6 +2,7 @@
 
 Office XML의 비대상 바이트와 ZIP 항목은 재직렬화하지 않는다. 모델에는 순번 ID만
 공개하고, 파일 경로·수식·마스터·관계 파일은 모델이 지정하거나 수정하지 못한다.
+반복 표시가 있는 Word 양식만 tagged.py에서 본문 XML을 새로 만든다.
 """
 
 from dataclasses import dataclass, field
@@ -16,6 +17,8 @@ from urllib.parse import unquote, urlsplit
 from xml.parsers import expat
 from zipfile import BadZipFile, ZIP_DEFLATED, ZIP_STORED, ZipFile
 from zlib import error as ZlibError
+
+from core.modules.templates import tagged
 
 MAX_FILE_BYTES = 20 * 1024 * 1024
 MAX_EXPANDED_BYTES = 64 * 1024 * 1024
@@ -89,6 +92,7 @@ class _Prepared:
     fields: list[_Field]
     parts: dict[str, bytes] = field(default_factory=dict)
     bom: bool = False
+    tags: list[tagged.TagField] | None = None
 
 
 def _tag_end(raw: bytes, start: int) -> int:
@@ -325,6 +329,19 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
                      "xlsx": SHEET + "workbook"}[extension]
     if required not in parts or _xml(parts[required]).tag != expected_root:
         raise _invalid()
+    if extension == "docx" and tagged.is_tagged(parts):
+        for name in parts:
+            if tagged.PARTS.fullmatch(name):
+                _xml(parts[name])
+        try:
+            tags = tagged.inspect(parts)
+        except tagged.TaggedTemplateError as error:
+            raise TemplateRenderError("template_unsupported", str(error)) from error
+        if len(tags) > MAX_FIELDS or sum(len(item.text) for item in tags) > MAX_SOURCE_CHARS:
+            raise _limit()
+        if tags:
+            return _Prepared(extension, original, [_Field(item.id, item.text, location=item.location) for item in tags],
+                             parts, tags=tags)
     fields: list[_Field] = []
     total = 0
 
@@ -640,6 +657,23 @@ def _apply(raw: bytes, edits: list[tuple[int, int, bytes]]) -> bytes:
     return raw
 
 
+def _render_tagged(prepared: _Prepared, replacements: dict[str, str]) -> dict[str, bytes]:
+    """채운 XML이 다시 읽히고 Word가 요구하는 행·문단을 갖췄는지 저장 전에 확인한다."""
+    try:
+        updated = tagged.render(prepared.parts, prepared.tags or [], replacements)
+    except tagged.TaggedTemplateError as error:
+        raise TemplateRenderError("template_result_invalid", str(error)) from error
+    for raw in updated.values():
+        try:
+            nodes = _walk(_xml(raw))
+        except TemplateRenderError as error:
+            raise TemplateRenderError("template_result_limit", "채운 문서가 너무 크거나 구조가 맞지 않습니다. 표의 행을 줄이거나 양식의 표시 위치를 확인해 주세요.") from error
+        required = {WORD + "tbl": WORD + "tr", WORD + "tr": WORD + "tc", WORD + "tc": WORD + "p"}
+        if any(node.tag in required and all(child.tag != required[node.tag] for child in _walk(node)[1:]) for node in nodes):
+            raise TemplateRenderError("template_result_invalid", "표에 남은 행이 없어 Word 파일을 만들지 않았습니다. 양식 표에 머리글 행을 넣어 주세요.")
+    return updated
+
+
 def render_template(filename: str, original: bytes, content: str) -> bytes:
     """고정된 템플릿과 검증한 작성 결과로 실제 파일 바이트를 만든다."""
     prepared = _prepare(filename, original)
@@ -650,12 +684,13 @@ def render_template(filename: str, original: bytes, content: str) -> bytes:
     else:
         changes: dict[str, list[tuple[int, int, bytes]]] = {}
         for item in prepared.fields:
-            if item.id not in replacements or replacements[item.id] == item.text:
+            if prepared.tags is not None or item.id not in replacements or replacements[item.id] == item.text:
                 continue
             raw = prepared.parts[item.part]
             edits = [_cell_edit(raw, item, replacements[item.id], prepared.parts)] if item.kind == "xlsx" else _paragraph_edits(raw, item, replacements[item.id])
             changes.setdefault(item.part, []).extend(edits)
-        updated = {name: _apply(prepared.parts[name], edits) for name, edits in changes.items()}
+        updated = ({name: _apply(prepared.parts[name], edits) for name, edits in changes.items()}
+                   if prepared.tags is None else _render_tagged(prepared, replacements))
         output = BytesIO()
         with ZipFile(BytesIO(original)) as source, ZipFile(output, "w") as target:
             target.comment = source.comment

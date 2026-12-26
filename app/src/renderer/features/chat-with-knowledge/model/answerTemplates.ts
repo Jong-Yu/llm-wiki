@@ -11,7 +11,11 @@ export type AnswerTemplate = {
 };
 
 const GROUNDING =
-  '위키 근거에 없는 내용은 지어내지 말고 해당 자리에 "근거 없음"이라고 쓰세요. 코드 블록으로 감싸지 말고 Markdown만 쓰세요.';
+  '위키 근거에 없는 내용은 지어내지 말고 해당 자리에 "근거 없음"이라고 쓰세요. 답 전체를 코드 블록으로 감싸지 말고 Markdown만 쓰세요.';
+
+/** 그림을 넣을 수 있는 Word·PowerPoint 양식에만 붙입니다. Excel에서는 그림 원문이 글자로 남습니다. */
+const DIAGRAM =
+  '업무 흐름이나 구성 관계를 그림으로 보이는 편이 나으면 ```mermaid 코드 블록(flowchart, sequenceDiagram, erDiagram)으로 그리되, 근거에 있는 단계와 관계만 넣고 근거 표시는 그림 밖의 문장에 쓰세요.';
 
 export const ANSWER_TEMPLATES: readonly AnswerTemplate[] = [
   {
@@ -27,6 +31,7 @@ export const ANSWER_TEMPLATES: readonly AnswerTemplate[] = [
       '## 충돌·차이점 — 서로 어긋나는 부분을 항목별로, 각각 어느 문서의 어떤 내용인지 함께.',
       '## 결론 및 권고',
       '## 근거 문서 — 사용한 위키 문서를 목록으로.',
+      DIAGRAM,
       GROUNDING,
     ].join('\n'),
   },
@@ -54,6 +59,7 @@ export const ANSWER_TEMPLATES: readonly AnswerTemplate[] = [
       '## 개요 — 한두 문장.',
       '## 단계 — Markdown 표로. 열은 "순서 | 단계 | 담당 | 선행 조건 | 근거 문서".',
       '## 주의사항 — 목록으로.',
+      DIAGRAM,
       GROUNDING,
     ].join('\n'),
   },
@@ -67,6 +73,7 @@ export const ANSWER_TEMPLATES: readonly AnswerTemplate[] = [
       '## 핵심 요약 — 글머리표 세 개.',
       '## (주제별 슬라이드 2~5장) — 각 슬라이드는 ## 제목과 글머리표 3~5개. 글머리표 한 줄은 40자 안팎으로 짧게.',
       '## 근거 문서 — 사용한 위키 문서를 목록으로.',
+      DIAGRAM,
       GROUNDING,
     ].join('\n'),
   },
