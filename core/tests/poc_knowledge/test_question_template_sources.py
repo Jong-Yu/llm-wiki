@@ -302,24 +302,103 @@ class TemplateQuestionSourcesTests(ServerFixture):
         self.post(url, {**raw, "template_ref": {key: foreign[key] for key in ("id", "revision")}}, 404)
         self.assertEqual(self.get(f"/conversations/{conversation['record']['id']}")["record"]["events"], [])
 
-    def test_judgments_block_before_query_or_model(self):
-        state = ReviewStore(self.store).query("source-0.md")
-        ReviewStore(self.store).review("source-0.md", action="reject", claim_id=state["claims"][0]["claim_id"],
-            expected_state_revision=state["state_revision"], reason="격리 검토", actor={
-                key: getattr(self.scope, key) for key in ("user_id", "tenant", "profile_id", "domain", "viewpoint", "policy_revision")})
+    def judge(self, decisions):
+        """source-0.md의 주장에 순서대로 사람의 판단을 남긴다."""
+        reviews = ReviewStore(self.store)
+        actor = {key: getattr(self.scope, key) for key in
+                 ("user_id", "tenant", "profile_id", "domain", "viewpoint", "policy_revision")}
+        claims = reviews.query("source-0.md")["claims"]
+        for claim, action in zip(claims, decisions):
+            reviews.review("source-0.md", action=action, claim_id=claim["claim_id"], reason=f"격리 검토 {action}",
+                           expected_state_revision=reviews.query("source-0.md")["state_revision"], actor=actor)
+        return claims
+
+    def test_every_judgment_is_read_before_writing_and_can_be_cited(self):
+        claims = self.judge(["reject", "defer"])
         execution = self.start()
-        self.assertEqual(execution["handoff"]["source_prefetch"]["status"], "blocked")
+        contract = execution["handoff"]["source_prefetch"]
+        # 이전 앱은 status만 보고 계속 멈춘다.
+        self.assertEqual(contract["status"], "blocked")
+        self.assertEqual(contract["judgments"]["records"], 2 * min(2, len(claims)))
         with TemporaryDirectory() as directory:
-            owner, adapter = self.owner(directory, execution), FakeAdapter([])
-            with self.assertRaisesRegex(AIAdapterError, "question_source_judgments_unread"):
-                asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
-            self.assertEqual(owner.queries, [])
-            self.assertEqual(adapter.calls, [])
-        empty = {"complete": True, "documents": [{"knowledge": {"claims": []}}]}
+            owner = self.owner(directory, execution)
+            adapter = FakeAdapter([step("answer", content="검토에서 반려된 관계입니다 [[h1:1]].", evidence_ids=["h1:1"])])
+            result, prompt = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+            self.assertEqual([q["action"] for q in owner.queries][-1], "judgments")
+            self.assertIn('"decision":"reject"', prompt)
+            self.assertIn("격리 검토 reject", prompt)
+            self.assertIn("never write that relation as fact", prompt)
+            self.assertNotIn("graph or judgment read", prompt)
+            payload = answer_payload(result, handoff=execution["handoff"], prompt=prompt)
+            self.submit(execution, {**payload, "request_id": uuid4().hex,
+                "expected_state_revision": execution["active"]["state_revision"],
+                "run_id": execution["active"]["runtime"]["run_id"],
+                "expected_conversation_revision": execution["conversation"]["revision"]})
+        stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+        self.assertEqual(stored["record"]["events"][-1]["citations"][0]["kind"], "review")
+
+    def test_replaced_judgment_is_counted_but_not_given_as_current(self):
+        self.judge(["reject"])
+        self.judge(["accept"])
+        execution = self.start()
+        self.assertEqual({key: execution["handoff"]["source_prefetch"]["judgments"][key]
+                          for key in ("records", "superseded_events")}, {"records": 2, "superseded_events": 1})
+        basis = QuestionBasisStore(self.scope).load(execution["handoff"]["basis"])
+        page = read_evidence(basis, {"action": "judgments"})
+        self.assertEqual([item["item_id"] for item in page["items"] if item["kind"] == "review"], ["h1:2"])
+
+    def test_large_document_keeps_the_judgment_when_repeated_fields_are_dropped(self):
+        old = self.store.read("source-0.md")
+        content = old.content + "\n".join(f"큰 문서 단락 {i}: " + "이 요구사항과 예외를 보존한다. " * 12 + "\n" for i in range(500))
+        saved = self.store.save("source-0.md", content, expected_revision=old.revision)
+        OntologyStore(self.store).generate("source-0.md", saved.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        self.judge(["reject"])
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        with TemporaryDirectory() as directory:
+            owner = self.owner(directory, execution)
+            adapter = FakeAdapter([step("answer", content="반려 [[h1:1]].", evidence_ids=["h1:1"])])
+            _, prompt = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+        self.assertGreater(len(prompt.encode()), MAX_CONTEXT_BYTES)
+        reads = json.loads(prompt[prompt.index('{"'):])["evidence_reads"]
+        judgments = [item for read in reads if read["query"]["action"] == "judgments" for item in read["result"]["items"]]
+        review = next(item for item in judgments if item["kind"] == "review")
+        self.assertEqual((review["evidence_id"], review["event"]["action"], review["event"]["reason"]),
+                         ("h1:1", "reject", "격리 검토 reject"))
+
+    def test_judgments_not_fully_read_stop_before_model(self):
+        self.judge(["reject", "defer"])
+        for mode in ("older_server", "skipped", "missing", "fewer"):
+            execution = self.start()
+            if mode == "older_server":
+                execution["handoff"]["source_prefetch"].pop("judgments")
+            def mutate(query, response):
+                if query["action"] == "judgments":
+                    if mode == "skipped":
+                        response["skipped"] = [{"code": "evidence_item_limit"}]
+                    elif mode == "missing":
+                        response["items"].pop()
+                    else:
+                        response["total_matches"] -= 1
+                return response
+            with self.subTest(mode=mode), TemporaryDirectory() as directory:
+                owner, adapter = self.owner(directory, execution, mutate), FakeAdapter([])
+                with self.assertRaisesRegex(AIAdapterError, "question_source_judgments_unread"):
+                    asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+                self.assertEqual(adapter.calls, [])
+                if mode == "older_server":
+                    self.assertEqual(owner.queries, [])
+
+    def test_each_kind_of_judgment_marks_the_document(self):
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        self.assertNotIn("judgments", execution["handoff"]["source_prefetch"])
+        clean = QuestionBasisStore(self.scope).load(execution["handoff"]["basis"])
         for key in ("policies", "history", "relation_history", "authored_relations", "pending_history", "current_pending_history"):
-            basis = deepcopy(empty)
-            basis["documents"][0]["knowledge"][key] = [{"status": "pending"}]
-            self.assertEqual(source_prefetch_contract(basis)["status"], "blocked", key)
+            basis = deepcopy(clean)
+            basis["documents"][0]["knowledge"][key] = (["3" * 32] if "pending" in key else
+                [{"id": "3" * 32, "event_id": "3" * 32, "status": "pending"}])
+            contract = source_prefetch_contract(basis)
+            self.assertEqual(contract["status"], "blocked", key)
+            self.assertIn("judgments", contract, key)
 
     def test_revoked_permissions_block_template_replay(self):
         conversation = self.conversation()

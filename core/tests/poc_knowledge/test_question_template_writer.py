@@ -277,6 +277,13 @@ class TemplateParts(unittest.TestCase):
             part_prompt(h,reads,d,partition(d['generation']['fields']),0,[],192*1024)
         self.assertEqual(reads,before)
 
+    def test_judgment_rules_are_added_only_when_judgments_were_read(self):
+        h,d,_,reads,_=fixture()
+        groups=partition(d['generation']['fields'])
+        self.assertNotIn('decision=reject',part_prompt(h,reads,d,groups,0,[],192*1024))
+        h['source_prefetch_result']['judgments']={'complete':True,'records':2}
+        self.assertIn('decision=reject: never write that relation as fact',part_prompt(h,reads,d,groups,0,[],192*1024))
+
     def test_template_revision_and_field_uniqueness_are_bound(self):
         h,d,*_=fixture();d['template']['revision']='c'*64
         with self.assertRaisesRegex(AIAdapterError,'question_input_invalid'):template_fields(d,h['template_ref'])

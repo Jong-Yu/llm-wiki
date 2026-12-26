@@ -11,7 +11,7 @@ from core.client.question_citations import MAX_CITATIONS, render_evidence_citati
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
 from core.client.question_source_prefetch import (
-    LARGE_SOURCE_CONTEXT_BYTES, compact_source_reads, evidence_read_limit, check_prefetch_eligibility,
+    JUDGMENT_CONTEXT_BYTES, LARGE_SOURCE_CONTEXT_BYTES, compact_source_reads, evidence_read_limit, check_prefetch_eligibility, judgment_guide,
     prefetch_selected_sources, source_answer_budget)
 
 MAX_READS = 6
@@ -412,8 +412,11 @@ def grounding_prompt(handoff, reads, draft=None, *, check_draft=False, coverage=
         instruction += (
             "The source prefetch completed every meaningful source passage for each selected material via paginated "
             "empty-query search. Blank lines and trailing line endings are not preserved byte-for-byte. "
-            "This is not a complete graph or judgment read: graph coverage is only the initial receipt and any explicit reads. "
-            "Unreviewed machine claims are not expert approval. Preserve source conditions and exceptions throughout the document.\n")
+            + ("This is not a complete graph read: " if judgment_guide(handoff)
+               else "This is not a complete graph or judgment read: ") +
+            "graph coverage is only the initial receipt and any explicit reads. "
+            "Unreviewed machine claims are not expert approval. Preserve source conditions and exceptions throughout the document.\n"
+            + judgment_guide(handoff))
     if source_budget is not None:
         value["source_answer_budget"] = source_budget
         instruction += (
@@ -556,6 +559,8 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
         if len(json.dumps(reads, ensure_ascii=False).encode()) > MAX_CONTEXT_BYTES * 2 // 3:
             # 큰 문서만 반복 필드를 빼고 입력 상한을 올린다. 작은 문서의 입력은 그대로다.
             reads, max_context = compact_source_reads(reads), LARGE_SOURCE_CONTEXT_BYTES
+            if "judgments" in source_prefetch:
+                max_context += JUDGMENT_CONTEXT_BYTES
         if not (check_draft or cover_question or batch_queries or compact_versions):
             if hasattr(owner, "read_registered_template"):
                 from .question_template_writer import template_fields, run_template_parts, PART_FIELDS
