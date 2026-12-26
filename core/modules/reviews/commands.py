@@ -9,7 +9,7 @@
 from copy import deepcopy
 from hashlib import sha256
 from core.common.cleanup import cleanup_details
-from core.common.json_codec import canonical_json_hash as _hash
+from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from . import contracts, events
 from .contracts import ReviewConflictError, ReviewValidationError
 from .values import _token, _reason, _actor, _input, _target_entities
@@ -70,6 +70,8 @@ def _mutate(self, document, *, action, claim_id, event_id, expected_state_revisi
                      "previous_hash": None if not ledger["events"] else ledger["events"][-1]["hash"]}
             event["hash"] = _hash(event)
             ledger["events"].append(event)
+            # 공개 전에 새 이벤트까지 포함한 원장을 실제 읽기 경로로 검증한다.
+            self._ledger(_encode(ledger), document)
             result = self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
             self._validate_all_layers(source, graph_raw, ledger, tokens)
             # 긴 검증이나 잠금 대기 사이에 바뀐 권한도 실제 파일 공개 직전에 다시 확인한다.

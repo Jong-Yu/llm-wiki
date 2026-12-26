@@ -67,7 +67,7 @@ def _stored_graph(raw: bytes, document: str) -> tuple:
                 return None
             _fields(value, {"quote", "start_line", "end_line"}, "stored evidence")
             start, end = value["start_line"], value["end_line"]
-            if type(start) is not int or type(end) is not int or not 1 <= start <= end <= constants.MAX_ONTOLOGY_BYTES:
+            if type(start) is not int or type(end) is not int or not 1 <= start <= end:
                 raise OntologyValidationError("stored evidence line numbers are invalid")
             return value["quote"]
 

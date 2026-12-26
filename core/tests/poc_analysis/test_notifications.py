@@ -250,6 +250,52 @@ class NotificationTest(unittest.TestCase):
         directory = self.service().root / 'outbox' / identity(*self.service().scope)
         self.assertEqual(list(directory.iterdir()), [])
 
+    def test_client_failure_before_delivery_keeps_report_and_recovers_review_once(self):
+        with patch.object(NotificationStore, 'database', side_effect=OSError('알림 저장 실패')):
+            self.conversion()
+        service = self.service()
+        failure = ReportedEvent(request_id=uuid4().hex, source_ref=self.source, conversion_ref=self.reference,
+            title='변환 실패', kind='failed', device_id='1' * 32, device_name='A')
+        service.reported_event(failure, self.auth)
+        self.assertEqual(service.list()['approval_count'], 1)
+        self.assertFalse(service.pending_path('conversion', self.workflow_id).exists())
+        self.assertTrue(service.reported_event(failure, self.auth)['replayed'])
+        detail = service.detail(self.workflow_id)
+        self.assertEqual([(event['kind'], event['origin']) for event in detail['events']],
+                         [('failed', 'client_reported'), ('approval_required', 'server')])
+        self.assertEqual([page['page'] for page in detail['workflow']['pages']], [1, 2])
+        self.assertEqual(self.approve()['state'], 'approved')
+        self.assertEqual(service.list()['total_count'], 2)
+
+    def test_settled_report_only_workflow_recovers_without_pending_delivery(self):
+        # 구버전에서 전달을 완료로 처리하고 실패 신고만 남긴 상태를 재현한다.
+        with patch.object(NotificationStore, 'ensure_locked'):
+            self.conversion()
+        service = self.service()
+        self.assertFalse(service.pending_path('conversion', self.workflow_id).exists())
+        service.reported_event(ReportedEvent(request_id=uuid4().hex, source_ref=self.source,
+            conversion_ref=self.reference, title='중단', kind='stopped', device_id='1' * 32, device_name='A'), self.auth)
+        self.assertEqual(service.list(filter='approval')['approval_count'], 1)
+        self.assertEqual(self.detail()['state'], 'review')
+        self.assertEqual(service.list()['total_count'], 2)
+
+    def test_explicit_review_of_report_only_workflow_is_atomic(self):
+        with patch('core.modules.notifications.store.review_targets', return_value=[]):
+            self.conversion()
+        service = self.service()
+        service.reported_event(ReportedEvent(request_id=uuid4().hex, source_ref=self.source,
+            conversion_ref=self.reference, title='중단', kind='stopped', device_id='1' * 32, device_name='A'), self.auth)
+        before = self.detail()
+        body = CreateWorkflow(request_id=uuid4().hex, source_ref=self.source, conversion_ref=self.reference,
+                              title='검토 문서', target_document='pump.md')
+        with patch.object(service, '_event', side_effect=OSError('알림 저장 실패')):
+            with self.assertRaises(OSError):
+                service.create(body, self.auth)
+        self.assertEqual(self.detail(), before)
+        self.assertEqual(service.create(body, self.auth)['workflow']['state'], 'review')
+        self.assertTrue(service.create(body, self.auth)['replayed'])
+        self.assertEqual(service.list()['approval_count'], 1)
+
     def test_failed_approval_transaction_keeps_draft_and_history(self):
         self.conversion()
         before = self.detail()
@@ -333,6 +379,53 @@ class NotificationTest(unittest.TestCase):
         notice = self.service().list()['items'][0]
         self.assertEqual(notice['origin'], 'client_reported')
         self.assertEqual(len(self.service().list()['items']), 1)
+
+    def complete_conversion(self):
+        self.conversion()
+        command = self.conversion_body.model_dump(exclude={'profile'})
+        command.update(request_id=uuid4().hex, complete=True, unread_ranges=[], warnings=[])
+        converted = PlanStore(self.store, self.actor, rulesets=self.rules).conversion(command, self.auth)
+        return dict(conversion_id=converted['manifest']['id'], conversion_revision=converted['revision'])
+
+    def test_independent_registrations_keep_separate_notifications_for_one_conversion(self):
+        reference = self.complete_conversion()
+        self.request.update(conversion_ref=reference, document='first.md', title='첫 문서')
+        first = self.new()
+        self.jobs.cancel(self.job_id, **self.scope, expected_job_revision=first['job_revision'], authorize=self.auth)
+        service = self.service()
+        notice = service.list()['items'][0]
+        self.request.update(request_id=uuid4().hex, document='second.md', title='둘째 문서')
+        second = self.new()
+        self.assertEqual(service.list()['items'][0], notice)
+        self.assertEqual(notice['state'], 'stopped')
+        self.jobs.cancel(self.job_id, **self.scope, expected_job_revision=second['job_revision'], authorize=self.auth)
+        for job, document, title in ((first, 'first.md', '첫 문서'), (second, 'second.md', '둘째 문서')):
+            workflow = service.detail(identity('job', job['job_id']))['workflow']
+            self.assertEqual(workflow['execution']['job_id'], job['job_id'])
+            self.assertEqual((workflow['target_document'], workflow['title']), (document, title))
+            self.assertEqual(workflow['conversion_ref'], reference)
+        self.assertEqual([item['title'] for item in service.list()['items'] if item['kind'] == 'stopped'],
+                         ['둘째 문서', '첫 문서'])
+
+    def test_legacy_conversion_notification_keeps_its_link_and_identity(self):
+        reference = self.complete_conversion()
+        self.request.update(conversion_ref=reference)
+        service = self.service()
+        # 구버전은 독립 등록도 변환 ID로 저장했다.
+        with patch.object(NotificationStore, 'sync_job_locked'):
+            first = self.new()
+        with service.database() as db:
+            legacy = service._new(reference['conversion_id'], self.source, reference, 'Pump', [], 'pump.md')
+            legacy['execution'] = dict(job_id=first['job_id'])
+            service._put(db, legacy)
+        self.jobs.cancel(self.job_id, **self.scope, expected_job_revision=first['job_revision'], authorize=self.auth)
+        notice = service.list()['items'][0]
+        self.assertEqual(notice['workflow_id'], reference['conversion_id'])
+        self.request.update(request_id=uuid4().hex, document='second.md', title='둘째 문서')
+        self.new()
+        saved = service.detail(notice['workflow_id'])['workflow']
+        self.assertEqual(saved['execution']['job_id'], first['job_id'])
+        self.assertEqual(service.list()['items'][0], notice)
 
     def test_failure_diagnostics_preserve_legacy_receipts_and_survive_new_reader(self):
         """진단 없는 옛 요청 지문을 유지하고 새 사건의 안전한 코드만 다른 기기에서 읽는다."""
@@ -593,6 +686,47 @@ class NotificationTest(unittest.TestCase):
             self.assertEqual(service.list(after_seq=listed['latest_sequence'])['items'], [])
         self.assertEqual(service.detail(self.workflow_id)['conversion']['manifest'], original['manifest'])
 
+
+    def test_expired_linked_claim_cannot_start_before_or_after_reconciliation(self):
+        from datetime import datetime, timedelta
+        self.conversion(); self.approve(); linked = self.link(self.grant())
+        grant = linked['execution']
+        expiry = datetime.fromisoformat(grant['claimed_at']) + timedelta(minutes=5)
+        self.jobs.clock = lambda: expiry
+        service = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=self.jobs.clock)
+        job = self.query()
+        args = dict(**self.scope, expected_job_revision=job['job_revision'], authorize=self.auth)
+        for reconciled in (False, True):
+            if reconciled:
+                self.assertEqual(service.detail(self.workflow_id)['workflow']['state'], 'stopped')
+                # 서버 시계가 되돌아가도 이미 중단된 실행권은 다시 쓸 수 없다.
+                self.jobs.clock = lambda: expiry - timedelta(seconds=1)
+            with self.assertRaises(JobConflictError) as error:
+                self.jobs.claim(self.job_id, **args, execution_claim_id=grant['claim_id'])
+            self.assertEqual(error.exception.code, 'execution_claim_required')
+            self.assertEqual(self.query()['job_revision'], job['job_revision'])
+        self.jobs.clock = service.clock
+        stopped = service.detail(self.workflow_id)['workflow']
+        fresh = service.mutate(self.workflow_id, 'claim', Claim(request_id=uuid4().hex,
+            expected_revision=stopped['revision'], reclaim=True, device_id='3' * 32, device_name='B'), self.auth)['workflow']
+        claimed = self.jobs.claim(self.job_id, **args, execution_claim_id=fresh['execution']['claim_id'])
+        self.assertEqual(claimed['state'], 'claimed')
+
+    def test_grant_expiring_between_validation_and_consumption_cannot_start(self):
+        from datetime import datetime, timedelta
+        from core.modules.analysis_jobs import records
+        self.conversion(); self.approve(); linked = self.link(self.grant())
+        grant = linked['execution']
+        now = datetime.fromisoformat(grant['claimed_at'])
+        service = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=lambda: now)
+        with service.sources._coordination_lock():
+            job = records.owned_state(self.jobs, self.job_id, **self.scope)
+            service.consume_claim_locked(job, grant['claim_id'])
+            now += timedelta(minutes=5)
+            with self.assertRaises(JobConflictError) as error:
+                service.consume_claim_locked(job, grant['claim_id'], uuid4().hex)
+            self.assertEqual(error.exception.code, 'execution_claim_required')
+        self.assertFalse(service.detail(self.workflow_id)['workflow']['execution']['consumed'])
 
     def test_expired_linked_but_unstarted_claim_is_also_recoverable(self):
         from datetime import timedelta
