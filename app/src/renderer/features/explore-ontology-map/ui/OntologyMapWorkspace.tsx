@@ -76,6 +76,7 @@ import type {
 import { reviewAssertion } from '../model/reviewTargets';
 import { valueObject } from '../model/buildOntologyGraph';
 import { useOntologyMap } from '../model/useOntologyMap';
+import type { DecisionTarget } from '../model/useOntologyDecision';
 import { OntologyMapLayout } from './OntologyMapLayout';
 import { OntologyGraphCanvas } from './OntologyGraphCanvas';
 import type { OntologyGraphView } from './OntologyGraphCanvas';
@@ -237,6 +238,7 @@ export function OntologyMapWorkspace({
   const selectedConceptKey =
     selection?.kind === 'concept' && inspectorOpen ? selection.value.key : null;
   const focusSelected = selectedConceptKey === focus?.key;
+  const overview = !!scopeDocument && !route.focusKey && !selectedAssertion;
   const activeDraft = drafts.find(
     (draft: OntologyDraft): boolean => draft.key === activeDraftKey,
   );
@@ -330,7 +332,7 @@ export function OntologyMapWorkspace({
       concept: concept.entity.id,
       claim: null,
       mode: null,
-      focus: focus?.key ?? concept.key,
+      focus: overview ? null : (focus?.key ?? concept.key),
       saved: null,
     });
   }
@@ -402,6 +404,7 @@ export function OntologyMapWorkspace({
   async function didSave(
     draft: OntologyDraft,
     receipt: CorrectionReceipt,
+    target: DecisionTarget,
   ): Promise<void> {
     const knowledge = await model.refreshDocument(
       draft.basis.assertion.document,
@@ -439,7 +442,7 @@ export function OntologyMapWorkspace({
     announceSaved(
       draft.basis,
       receipt,
-      draft.kind === 'relation-new' ? 'relation' : 'review',
+      target,
       draft.kind === 'relation-new'
         ? '새 관계를 저장했습니다'
         : draft.kind === 'edit'
@@ -451,7 +454,7 @@ export function OntologyMapWorkspace({
   async function undoSaved(
     basis: CorrectionBasis,
     receipt: CorrectionReceipt,
-    kind: 'review' | 'relation',
+    target: DecisionTarget,
   ): Promise<void> {
     const input = {
       document: basis.assertion.document,
@@ -463,7 +466,7 @@ export function OntologyMapWorkspace({
     const expectedScope = workspaceScopeForOntology(basis.scope);
     const result = await saveOntologyDecision(
       basis,
-      kind === 'relation'
+      target.relation
         ? {
             connectionId,
             expectedScope,
@@ -471,10 +474,14 @@ export function OntologyMapWorkspace({
             input: {
               ...input,
               request_id: crypto.randomUUID().replaceAll('-', ''),
-              kind: 'source',
+              kind: target.kind,
             },
           }
-        : { connectionId, operation: 'reviewUndo', input },
+        : {
+            connectionId,
+            operation: target.kind === 'policy' ? 'policyUndo' : 'reviewUndo',
+            input,
+          },
     );
     if (!mounted.current) return;
     if (!result.ok) {
@@ -490,25 +497,24 @@ export function OntologyMapWorkspace({
   function announceSaved(
     basis: CorrectionBasis,
     receipt: CorrectionReceipt,
-    kind: 'review' | 'relation',
+    target: DecisionTarget,
     title: string,
     description?: string,
   ): void {
-    const canUndo = basis.scope.permissions.includes('ontology_review');
+    const canUndo = basis.scope.permissions.includes(
+      target.kind === 'policy' ? 'ontology_policy' : 'ontology_review',
+    );
     // 저장 알림은 하나만 둡니다. ‘되돌리기’는 늘 마지막 저장을 가리킵니다.
     toast.success(title, {
       id: 'ontology-decision',
-      description:
-        kind === 'relation'
-          ? undefined
-          : (description ??
-            basis.assertion.description ??
-            basis.assertion.label),
+      description: target.relation
+        ? undefined
+        : (description ?? basis.assertion.description ?? basis.assertion.label),
       action: canUndo
         ? {
             label: '되돌리기',
             onClick: (): void => {
-              void undoSaved(basis, receipt, kind);
+              void undoSaved(basis, receipt, target);
             },
           }
         : undefined,
@@ -630,7 +636,7 @@ export function OntologyMapWorkspace({
     announceSaved(
       basis,
       receipt,
-      'review',
+      { relation: false, kind: 'source' },
       '판단을 저장했습니다',
       `${name(assertion.subject)} → ${assertion.label} → ${name(assertion.object)} · 승인`,
     );
@@ -768,7 +774,7 @@ export function OntologyMapWorkspace({
     basis: CorrectionBasis;
     open: boolean;
     onClose: () => void;
-    onSaved: (receipt: CorrectionReceipt) => void;
+    onSaved: (receipt: CorrectionReceipt, target?: DecisionTarget) => void;
     onInvalidate: () => void;
     onDiscard: () => void;
   } {
@@ -776,8 +782,10 @@ export function OntologyMapWorkspace({
       basis: draft.basis,
       open: draft.key === activeDraftKey && !scopeLost,
       onClose: closeTask,
-      onSaved: (receipt: CorrectionReceipt): void =>
-        void didSave(draft, receipt),
+      onSaved: (
+        receipt: CorrectionReceipt,
+        target: DecisionTarget = { relation: false, kind: 'source' },
+      ): void => void didSave(draft, receipt, target),
       onInvalidate: invalidate,
       onDiscard: (): void => discardDraft(draft.key),
     };
@@ -1442,7 +1450,7 @@ export function OntologyMapWorkspace({
                         if (assertion) selectAssertion(assertion);
                       }}
                       onMove={
-                        selection.value.key === focus.key
+                        !overview && selection.value.key === focus.key
                           ? undefined
                           : moveFocus
                       }
@@ -1494,8 +1502,7 @@ export function OntologyMapWorkspace({
                     documentMap={
                       scopeDocument
                         ? {
-                            // 시안 OD-01: 개념을 고르기 전에는 문서의 개념을 모두 펼칩니다.
-                            overview: !route.focusKey && !selectedAssertion,
+                            overview,
                             onLeaveFocus: (): void =>
                               navigateTo({ focus: null }),
                           }
@@ -1714,14 +1721,14 @@ export function OntologyMapWorkspace({
             onMap={closeTask}
           />
         )}
-        {/* 모든 관계에 판단 기록이 있으면 끝 화면만 둡니다(시안 OD-07). */}
+        {/* 현재 관계의 판단이 끝나도 과거 검토 기록은 열 수 있게 둡니다. */}
         {!reviewListHidden && (
           <p>
             원문 근거가 있는 관계는 승인 없이 쓰입니다. 잘못된 관계는 선택해
             수정하거나 반려할 수 있습니다.
           </p>
         )}
-        <div hidden={reviewListHidden}>
+        <div>
           {basisError && <p role="alert">{basisError.message}</p>}
           {reviewDocuments.map(
             ({
@@ -1730,8 +1737,10 @@ export function OntologyMapWorkspace({
               historical,
             }: OntologyReviewDocument): JSX.Element => (
               <section key={knowledge.document}>
-                <h3>{documentDisplayName(knowledge.document)}</h3>
-                {current.map(
+                <h3 hidden={reviewListHidden}>
+                  {documentDisplayName(knowledge.document)}
+                </h3>
+                {(reviewListHidden ? [] : current).map(
                   ({ claim, label }: OntologyReviewRow): JSX.Element => (
                     <button
                       className={styles.attribute}
@@ -1790,7 +1799,7 @@ export function OntologyMapWorkspace({
             ),
           )}
 
-          {model.snapshot?.nextCursor && (
+          {!reviewListHidden && model.snapshot?.nextCursor && (
             <KitButton
               variant="outline"
               size="sm"

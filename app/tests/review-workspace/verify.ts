@@ -669,6 +669,9 @@ async function review(): Promise<void> {
   await until(`${count}===3 && ${search}?.value===''`);
   await checkReviewTargets();
   await checkCompletion();
+  await checkOverview();
+  await checkPolicyUndo();
+  await checkExploration();
 }
 
 /** 실제 검색 입력 이벤트로 디바운스와 실패 후 수정을 검사합니다. */
@@ -719,10 +722,18 @@ async function checkReviewTargets(): Promise<void> {
       };
       const graph = {schema_version:6,status:'ready',entities:['a','b','c'].map(id=>({id,label:id==='a'?document:id,type:'component'})),
         relations:[value],attributes:[],relation_candidates:[]};
+      if (document==='empty.md') {
+        graph.entities=[];
+        graph.relations=[];
+      }
       if (claimId) state.focused = claimId;
+      const history = document === 'accepted.md' ? [{
+        id:'7'.repeat(32),claim_id:'c'.repeat(64),action:'accept',
+        target:{claim:{...value,object:'c'}}
+      }] : [];
       return {ok:true,data:{document,access,status:'ready',sourceRevision:'1'.repeat(64),
-        stateRevision:'2'.repeat(64),claims:[claim],history:[],pendingHistory:[],policies:[],
-        machineGraph:graph,effectiveGraph:{...graph,relations:[reviewed_value]}}};
+        stateRevision:'2'.repeat(64),claims:document==='empty.md'?[]:[claim],history,pendingHistory:history,policies:[],
+        machineGraph:graph,effectiveGraph:{...graph,relations:document==='empty.md'?[]:[reviewed_value]}}};
     }};
   })()`);
   // 목록에 남은 두 번째 항목은 다른 사람이 이미 승인했습니다.
@@ -870,6 +881,12 @@ async function checkCompletion(): Promise<void> {
   await until(
     "document.body.innerText.includes('이 문서의 관계를 모두 판단했습니다') && mapChecks.queries.length>0",
   );
+  // 현재 주장 판단이 끝나도 다시 볼 과거 판단은 열 수 있어야 합니다.
+  const history =
+    "[...document.querySelectorAll('summary')].find(s=>s.textContent.includes('과거·정리된 관계 기록'))";
+  assert.equal(await js(`${history}?.checkVisibility()`), true);
+  await js(`${history}.click()`);
+  await until("document.body.innerText.includes('기록 조회')");
   await js(
     'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
   );
@@ -925,6 +942,227 @@ async function checkCompletion(): Promise<void> {
     await js("!!document.querySelector('[data-review-done]')"),
     false,
   );
+}
+
+/** 연결이 없는 개념을 한 번 누르면 문서 전체를 유지하고 명시적으로 이동할 때만 중심을 정합니다. */
+async function checkOverview(): Promise<void> {
+  await js("location.hash='#/ontology?path=overview.md'");
+  const card =
+    'document.querySelector(\'button[data-distance][title="c · overview.md"]\')';
+  await until(`${card}?.checkVisibility()`);
+  await js(`${card}.click()`);
+  await until("location.hash.includes('concept=c')");
+  assert.equal(await js("location.hash.includes('focus=')"), false);
+  assert.equal(await js(`${card}?.checkVisibility()`), true);
+  await js(
+    `[...document.querySelectorAll('[role=tab]')].find(t=>t.innerText==='개요' && t.checkVisibility()).dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))`,
+  );
+  await click('이 개념 중심으로 보기');
+  await until(
+    "location.hash.includes('focus=') && !location.hash.includes('concept=')",
+  );
+  assert.equal(await js(`${card}?.dataset.topic`), 'true');
+}
+
+/** 전문가 판단 두 종류 모두 저장 알림에서 같은 종류와 영수증으로 되돌립니다. */
+async function checkPolicyUndo(): Promise<void> {
+  await js(`(async () => {
+    const connection = await wiki.connection.getState();
+    connection.data.workspaces[0].permissions.push('ontology_policy');
+    const read = wiki.knowledge.read;
+    wiki.knowledge.read = async request => {
+      const result = await read(request);
+      if (request.document === 'new.md' && mapChecks.created)
+        result.data.claims.push({...result.data.claims[0],claim_id:'d'.repeat(64),
+          authored_event_id:'8'.repeat(32),authored_kind:'policy',decision:'policy',
+          reviewed_value:mapChecks.created});
+      return result;
+    };
+    const execute = wiki.workspace.execute;
+    mapChecks.decisions = [];
+    wiki.workspace.execute = async request => {
+      const {operation,input} = request;
+      if (!['policy','relationCreate','policyUndo','reviewUndo','relationUndo'].includes(operation))
+        return execute(request);
+      mapChecks.decisions.push([operation,input.kind ?? null,input.event_id,input.expected_state_revision]);
+      if (operation==='relationCreate') mapChecks.created=input.replacement;
+      const {access} = (await read(input)).data;
+      return {ok:true,data:{operation,access,data:{
+        document:input.document,changed:true,event_id:'8'.repeat(32),
+        state_revision:'4'.repeat(64),cleanup_failures:[],
+        ...(input.request_id ? {request_id:input.request_id,saved:true,replayed:false} : {})
+      }}};
+    };
+  })()`);
+  for (const create of [true, false]) {
+    if (create) {
+      await js("location.hash='#/ontology?path=new.md&view=relation-new'");
+      await until(
+        "document.querySelector('select[name=predicate]')?.checkVisibility()",
+      );
+      await js(`(() => {
+        const select=document.querySelector('select[name=predicate]');
+        select.value='depends_on';
+        select.dispatchEvent(new Event('change',{bubbles:true}));
+      })()`);
+      for (const id of ['a', 'b']) {
+        await js(
+          "document.querySelector('[data-pane=details] input[role=combobox]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowDown',bubbles:true}))",
+        );
+        const option = `document.querySelector('[role=option][id$="-opt-${id}"]')`;
+        await until(`!!${option}`);
+        await js(
+          `${option}.dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))`,
+        );
+      }
+      await click('직접 쓰기');
+    } else {
+      // 원문 검토 권한이 없어도 자신의 업무 판단을 되돌릴 수 있습니다.
+      await js(
+        "(async()=>{(await wiki.connection.getState()).data.workspaces[0].permissions=['read','ontology_policy']})()",
+      );
+      await js(
+        "location.hash='#/ontology?path=existing.md&view=detail&mode=review&claim='+'a'.repeat(64)",
+      );
+      await click('전문가 업무 판단');
+    }
+    const reason =
+      "[...document.querySelectorAll('textarea[name=reason]')].find(t=>t.checkVisibility())";
+    await until(`!!${reason}`);
+    await js(`(() => {
+      const field=${reason};
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'격리 업무 판단');
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await click(create ? '관계 저장' : '업무 판단 기록');
+    await until("location.hash.includes('saved=')");
+    await click('되돌리기');
+    await until(`mapChecks.decisions.length===${create ? 2 : 4}`);
+    await until("document.body.innerText.includes('되돌렸습니다')");
+  }
+  assert.deepEqual(await js('mapChecks.decisions.filter((_,i)=>i%2===1)'), [
+    ['relationUndo', 'policy', '8'.repeat(32), '4'.repeat(64)],
+    ['policyUndo', null, '8'.repeat(32), '4'.repeat(64)],
+  ]);
+}
+
+/** 문서 필터와 지도를 보관한 채 검색하고, 지연 응답과 두 단계 확장을 실제 지도에서 확인합니다. */
+async function checkExploration(): Promise<void> {
+  await js(`(async () => {
+    const {access} = (await wiki.knowledge.read({document:'Old.md'})).data;
+    const ref = document => ({document,reference:document,kind:'document',status:'ready',
+      state_revision:'2'.repeat(64),source_revision:'1'.repeat(64),graph_revision:null,
+      history_revision:null,review_revision:null});
+    const concept = (name,document='Old.md') => ({name,entity_id:name,document,
+      ref:ref(document),type:'concept',attribute_count:0});
+    const page = {index_revision:'3'.repeat(64),next_cursor:null,
+      coverage:{complete:true,truncated:false,skipped:[]},
+      access:{user_id:access.userId,tenant:access.tenant,profile_id:access.profileId,
+        policy_revision:access.policyRevision,access_revision:access.accessRevision,domain:null,viewpoint:null}};
+    const execute = wiki.workspace.execute;
+    mapChecks.neighbors = [];
+    wiki.workspace.execute = async request => {
+      const {operation,input} = request;
+      const reply = data => ({ok:true,data:{operation,access,data:{...page,...data}}});
+      if (operation==='ontologySearch') {
+        mapChecks.search = input;
+        const concepts = input.document || input.text==='ABC' ? ['A','B','C'].map(id=>concept(id))
+          : input.text==='Orchid' ? [concept('Orchid','New.md')] : [];
+        const counts = {concept_count:1,relation_count:1,previews:[]};
+        const items = input.text==='Old' ? [{...counts,kind:'document',title:'Old',ref:ref('Old.md'),concepts:[]}]
+          : concepts.map(concept=>({...counts,kind:'concept',concept}));
+        return reply({items,total:items.length});
+      }
+      if (operation!=='ontologyNeighbors') return execute(request);
+      const {document,entity_id,depth=1} = input;
+      mapChecks.neighbors.push([entity_id,depth]);
+      if (mapChecks.holdNeighbor===entity_id)
+        await new Promise(resolve=>mapChecks.releaseNeighbor=resolve);
+      const names = ['A','B','C','D'].filter((id,i)=>Math.abs(i-'ABCD'.indexOf(entity_id))<=depth);
+      const edges = names.slice(1).map((id,i)=>({document,key:names[i]+id,
+        subject:{document,entity_id:names[i]},object:{document,entity_id:id},
+        label:'uses',origin:'machine',collection:'relations',original_collection:'relations',
+        claim_id:null,collection_index:i,polarity:null,modality:null,conditional:false,ref:ref(document)}));
+      return reply({document:ref(document),entity_id,depth,concepts:names.map(id=>concept(id)),edges,total:edges.length});
+    };
+    location.hash='#/ontology?q=Old';
+  })()`);
+  const panel =
+    'document.querySelector(\'[aria-label="전체 문서에서 개념 찾기"]\')';
+  const canvas = "document.querySelector('[data-search-open]')";
+  const orchid = `${panel}?.querySelector('[aria-label="Orchid 지도에 추가"]')?.checkVisibility()`;
+  /** 빈 문서 지도의 검색 양식에서 전체 검색 주소로 이동합니다. */
+  async function searchFromDocument(text: string): Promise<void> {
+    await js("location.hash='#/ontology?path=empty.md'");
+    const input =
+      'document.querySelector(\'input[aria-label="개념이나 문서 찾기"]\')';
+    await until(`${input}?.checkVisibility()`);
+    await js(`(() => {
+      const field=${input};
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,${JSON.stringify(text)});
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`);
+    await js(`${input}.form.requestSubmit()`);
+    await until(`location.hash==='#/ontology?q=${text}'`);
+  }
+  await until(`!!${panel}?.querySelector('button[title=Old]')`);
+  await js(`${panel}.querySelector('button[title=Old]').click()`);
+  await until("mapChecks.search.document==='Old.md'");
+  await searchFromDocument('Orchid');
+  await until(orchid);
+  assert.equal(
+    await js(
+      "mapChecks.search.text==='Orchid' && mapChecks.search.kind==='all' && !mapChecks.search.document",
+    ),
+    true,
+  );
+
+  // 두 번째 응답을 기다리는 사이 중심을 풀면 두 번째와 세 번째 모두 추가되지 않습니다.
+  await js("mapChecks.holdNeighbor='B'");
+  await searchFromDocument('ABC');
+  for (const name of ['A', 'B', 'C']) {
+    const pick = `${panel}.querySelector('[aria-label="${name} 함께 보기로 고르기"]')`;
+    await until(`!!${pick}`);
+    await js(`${pick}.click()`);
+  }
+  await click('함께 지도로 보기');
+  await until('!!mapChecks.releaseNeighbor');
+  await click('중심 풀기');
+  await until(`!${canvas}`);
+  await js(
+    'mapChecks.holdNeighbor=null; mapChecks.releaseNeighbor(); new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+  );
+  assert.deepEqual(await js('mapChecks.neighbors'), [
+    ['A', 1],
+    ['B', 1],
+  ]);
+  assert.equal(await js(`!!${canvas}`), false);
+
+  // 새 중심은 직접 이웃부터 다시 넓힐 수 있어야 합니다.
+  await js(`${panel}.querySelector('[aria-label="A 지도에 추가"]').click()`);
+  await click('한 단계 넓히기');
+  await until(`!!${canvas}?.querySelector('button[title^="C ·"]')`);
+  await js(
+    `${canvas}.querySelector('button[title^="B ·"]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`,
+  );
+  await until(`!!${canvas}.querySelector('button[data-topic][title^="B ·"]')`);
+  assert.equal(
+    await js(`${canvas}.querySelector('[aria-label="보이는 범위"]').innerText`),
+    '1단계',
+  );
+  await click('한 단계 넓히기');
+  await until(`!!${canvas}.querySelector('button[title^="D ·"]')`);
+  // 검색어 없이 돌아오거나 이미 넓힌 주제에 다시 초점을 맞춰도 단계는 그대로입니다.
+  await js("location.hash='#/ontology'");
+  await js(
+    `${canvas}.querySelector('button[data-topic]').dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))`,
+  );
+  assert.equal(
+    await js(`${canvas}.querySelector('[aria-label="보이는 범위"]').innerText`),
+    '2단계',
+  );
+  await searchFromDocument('Orchid');
+  await until(`${canvas}?.dataset.searchOpen==='true' && ${orchid}`);
 }
 
 /** 고립된 Electron 창에서 운영 연결 없이 기준 화면과 읽기 호출을 검증합니다. */

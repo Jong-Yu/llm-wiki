@@ -11,10 +11,8 @@ import {
 } from '@renderer/shared/ui/kit';
 import { CheckCircle2, TriangleAlert } from 'lucide-react';
 import { Tabs } from '@renderer/shared/ui/Tabs';
-import type {
-  CorrectionBasis,
-  CorrectionReceipt,
-} from '../model/ontologyMap.types';
+import type { CorrectionBasis } from '../model/ontologyMap.types';
+import type { DecisionSaved } from '../model/useOntologyDecision';
 import { useOntologyDecision } from '../model/useOntologyDecision';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
 import { OntologyReferencePane } from './OntologyReferencePane';
@@ -31,7 +29,7 @@ type OntologyReviewPageProps = {
   basis: CorrectionBasis;
   open: boolean;
   onClose: () => void;
-  onSaved: (receipt: CorrectionReceipt) => void;
+  onSaved: DecisionSaved;
   onInvalidate: () => void;
   onDiscard: () => void;
   initialAction?: 'accept' | 'reject';

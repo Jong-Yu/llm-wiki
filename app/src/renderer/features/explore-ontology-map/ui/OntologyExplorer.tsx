@@ -134,6 +134,8 @@ export function OntologyExplorer({
     const asked = params.get('q')?.trim();
     if (asked) {
       setView('map');
+      setDocumentFilter(null);
+      setSearchOpen(true);
       setInput(asked);
       setQuery(asked);
     }
@@ -287,6 +289,7 @@ export function OntologyExplorer({
     void (async (): Promise<void> => {
       let shown: OntologyMapConcept | null = null;
       for (const concept of [first, ...rest]) {
+        if (request !== focusRequest.current) return;
         if (await model.add(concept)) shown ??= concept;
       }
       if (!shown || request !== focusRequest.current) return;
@@ -413,8 +416,7 @@ export function OntologyExplorer({
   /** 시안 OE-02의 끝 ×(중심 풀기): 함께 보던 개념을 모두 빼고 처음 찾기 화면으로 돌아갑니다. */
   function clearFocus(): void {
     focusRequest.current += 1;
-    for (const seed of model.seeds)
-      model.remove(conceptKey(seed.concept.document, seed.concept.entity_id));
+    model.clear();
     setRemoved(null);
     setSelection(null);
     setSearchOpen(false);
@@ -825,6 +827,10 @@ export function OntologyExplorer({
                 seeds: seedKeys,
                 onExpand: model.expand,
                 loading: model.busy.length > 0,
+                canExpand: model.seeds.some(
+                  (seed: ExplorationSeed): boolean =>
+                    !seed.expansion && !seed.stale,
+                ),
                 incomplete: model.seeds.some(
                   (seed: ExplorationSeed): boolean =>
                     !!seed.expansion?.incomplete || seed.stale,

@@ -11,10 +11,8 @@ import {
 } from '@renderer/shared/lib/routeTitle';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import type { KnowledgeEntity } from '@contracts/knowledge.contract';
-import type {
-  CorrectionBasis,
-  CorrectionReceipt,
-} from '../model/ontologyMap.types';
+import type { CorrectionBasis } from '../model/ontologyMap.types';
+import type { DecisionSaved } from '../model/useOntologyDecision';
 import {
   relationSchema,
   relationDefaults,
@@ -110,7 +108,7 @@ type OntologyRelationPanelProps = {
   open: boolean;
   /** 열려 있는 동안 지도·목록에서 누른 개념을 빈 주체·대상 칸에 채우는 함수를 알립니다. */
   onPickerChange: (picker: ((entityId: string) => void) | null) => void;
-  onSaved: (receipt: CorrectionReceipt) => void;
+  onSaved: DecisionSaved;
   onInvalidate: () => void;
   onDiscard: () => void;
   onChooseDocument?: () => void;
