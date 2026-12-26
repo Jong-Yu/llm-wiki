@@ -93,17 +93,25 @@ def _judgments(owner, ledger, ctx, cid, stack=None, *, structural=False):
         deps = ctx.collect([snap["value"]], cid, stack)
         applicability, reasons = (owner._structural_applicability(snap, deps) if structural else owner._applicability(snap, deps, ctx, stack or [cid]))
         result.append({**deepcopy(snap), "event_id": event["id"], "judgment_id": event["judgment_id"], "lane": event["lane"], "applicability": applicability, "reasons": reasons, "conflict_refs": [], "provenance": {"kind": "action_log" if event["lane"] == "expert" else snap["value"]["basis"]["kind"], "event_id": snap["origin_event_id"], "state_revision": event["base_state_revision"]}})
-    # Explicit policies suppress the matching source only in their exact selected scope.
+    # 되돌림은 원래 판단을 복원한다. 같은 판단을 새로 수정한 이벤트까지 대체하지 않는다.
     by_id = {event["id"]: event for event in ledger["events"]}
+    by_origin = {item["origin_event_id"]: item for item in result if item["origin_event_id"] is not None}
     for policy in result:
-        target_id = policy["supersedes_event_id"]
-        if policy["lane"] != "expert" or policy["decision"] != "active" or policy["applicability"] != "applicable" or target_id is None:
+        if policy["lane"] != "expert" or policy["decision"] != "active" or policy["applicability"] != "applicable":
             continue
-        target_event = by_id[target_id]
-        for target in result:
-            if (target["lane"], target["judgment_id"]) == (target_event["lane"], target_event["judgment_id"]) and target is not policy:
-                target["applicability"] = "inactive"
-                target["reasons"] = ["explicitly superseded in this exact selected scope"]
+        # 수정은 자기 판단의 직전 이벤트를 가리키므로 최초의 외부 대체 대상까지 따라간다.
+        event = by_id.get(policy["supersedes_event_id"])
+        while event is not None and event["lane"] == "expert" and event["judgment_id"] == policy["judgment_id"]:
+            event = by_id.get(event["after"]["supersedes_event_id"])
+        if event is None:
+            continue
+        target = by_origin.get(event["after"]["origin_event_id"])
+        if target is None or target["value"]["business_scope"] != policy["value"]["business_scope"]:
+            continue
+        if target["lane"] == "expert" and target["policy_scope"] != policy["policy_scope"]:
+            continue
+        target["applicability"] = "inactive"
+        target["reasons"] = ["explicitly superseded in this exact selected scope"]
     active = [item for item in result if item["lane"] == "expert" and item["decision"] == "active" and item["applicability"] == "applicable"]
     for left in active:
         for right in active:

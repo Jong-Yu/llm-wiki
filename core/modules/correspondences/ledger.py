@@ -174,6 +174,7 @@ def _finish(owner, cid, ledger, event, ctx, existing, cleanup):
     owner._ledger(encoded, cid)
     # Receipt is fully built/encoded before the only publication operation.
     result = owner._result(cid, encoded, ledger, ctx, receipt=True)
+    ctx.check_publication_budget(encoded, result["dependencies"])
     result.update(changed=True, event_id=event["id"], sequence=event["sequence"], event_hash=event["hash"], cleanup_failures=[])
     if len(_encode(result)) > limits.MAX_RECEIPT_BYTES:
         raise CorrespondenceLimitError("Successful-save receipt would exceed its size limit")

@@ -91,6 +91,7 @@ class _Capture:
             from core.modules.reviews.contracts import ReviewCorruptError, MAX_REVIEW_BYTES
             graph_raw = self.read(owner.ontology._path(document), ontology_limits.MAX_ONTOLOGY_BYTES, corrupt=OntologyCorruptError)
             review_raw = self.read(owner.reviews._path(document), MAX_REVIEW_BYTES, corrupt=ReviewCorruptError)
+            result["graph_review_bytes"] = len(graph_raw or b"") + len(review_raw or b"")
             # Parse even stale dependencies; malformed histories are never missing.
             if graph_raw is not None:
                 _stored_graph(graph_raw, document)
@@ -108,6 +109,20 @@ class _Capture:
             status = "missing" if graph_raw is None else "stale" if snapshot is None else snapshot["status"]
             result.update(full={**base, **{k: tokens[k] for k in ("graph_revision", "review_revision", "state_revision")}, "graph_status": status, "references": []}, snapshot=snapshot)
         return result
+
+    def check_publication_budget(self, encoded, dependencies):
+        # 변경 준비에만 쓴 옛 원장·근거는 빼고, 새 원장과 중복 제거된 현재 의존 목록으로 다음 조회 비용을 계산한다.
+        size = len(encoded)
+        for row in dependencies["documents"]:
+            captured = self.docs[row["document"]]
+            size += len(captured["raw"] or b"")
+            if "graph_revision" in row:
+                size += captured["graph_review_bytes"]
+        for row in dependencies["correspondences"]:
+            raw, _ = self.ledgers[row["correspondence_id"]]
+            size += len(raw or b"")
+        if size > self.byte_limit:
+            raise CorrespondenceLimitError("저장 후 대응 조회에 필요한 자료가 읽기 한도를 초과합니다.")
 
     def collect(self, values, root, stack=None, reached=None):
         # 대응이 실제로 참조한 문서/대응을 따라가 의존 manifest를 만든다. 순환 경로와 누락을 확인한다.

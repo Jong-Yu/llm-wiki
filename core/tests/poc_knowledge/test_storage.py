@@ -33,7 +33,7 @@ from core.modules.knowledge.impact_history import _review_prefix
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.aggregation import review_queue
 from core.modules.correspondences.store import CorrespondenceStore
-from core.modules.correspondences.contracts import CorrespondenceConflictError, CorrespondenceValidationError
+from core.modules.correspondences.contracts import CorrespondenceConflictError, CorrespondenceLimitError, CorrespondenceValidationError
 from core.modules.sources.store import SourceStore
 
 
@@ -497,12 +497,121 @@ class CorrespondenceStorageTests(KnowledgeFixture, unittest.TestCase):
             business_scope=dict(axes=[dict(name="domain", status="unrestricted", value=None, source="test")], validity=dict(status="unrestricted", source="test")),
             basis=dict(kind="candidate", reason="test candidate", link_evidence=[]), references=[], questions=["Same meaning?"], related_to=[])
 
-    def propose(self):
-        owner = CorrespondenceStore(self.wiki, ACTOR)
+    def source_draft(self):
         draft = self.draft()
+        draft.update(questions=[], basis=dict(kind="source", reason="원문 연결", link_evidence=[draft["condition"]]))
+        draft["qualifiers"]["quantity"] = dict(status="specified", expression="1~5개", subject="재고", unit="개",
+            lower="1", upper="5", lower_inclusive=True, upper_inclusive=True)
+        return draft
+
+    def propose(self, draft=None):
+        owner = CorrespondenceStore(self.wiki, ACTOR)
+        if draft is None:
+            draft = self.draft()
         prepared = owner.query(draft=draft)
         saved = owner.propose(prepared["correspondence_id"], draft, prepared["state_revision"], "test proposal")
         return owner, saved
+
+    def change(self, owner, cid, operation, **change):
+        change["reason"] = "판단 변경"
+        prepared = owner.prepare(cid, operation, change)
+        return getattr(owner, operation)(cid, expected_state_revision=prepared["state_revision"], **change)
+
+    def policy_value(self, draft, upper):
+        value = deepcopy(draft)
+        value["basis"] = dict(kind="expert", reason="전문가 기준", link_evidence=[])
+        value["qualifiers"]["quantity"].update(upper=upper, expression=f"1~{upper}개")
+        return value
+
+    def expanded_events(self, draft):
+        anchor = draft["condition"]
+        target = dict(kind="anchor", anchor=anchor, observation=dict(source_revision=anchor["source_revision"],
+            history_revision=self.reviews._history_revision(anchor["document"])))
+        result = ConceptStore(self.wiki, actor=ACTOR).query(target, expansion="direct_confirmed")
+        return [item["event_id"] for item in result["scope"]["expanded_via"]]
+
+    def test_policy_update_and_undo_keep_source_superseded(self):
+        draft = self.source_draft()
+        owner, saved = self.propose(draft)
+        cid = saved["correspondence_id"]
+        source = self.change(owner, cid, "review", action="accept")
+        first = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "3"),
+                            supersedes_event_id=source["event_id"])
+        judgment = first["policies"][0]["judgment_id"]
+        edited = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "4"),
+                             judgment_id=judgment, supersedes_event_id=first["event_id"])
+        self.assertEqual(self.expanded_events(draft), [edited["event_id"]])
+        undone = self.change(owner, cid, "policy_undo", event_id=edited["event_id"])
+        self.assertEqual(undone["policies"][0]["origin_event_id"], first["event_id"])
+        self.assertEqual(self.expanded_events(draft), [undone["event_id"]])
+        revised = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "2"),
+                              judgment_id=judgment, supersedes_event_id=undone["event_id"])
+        self.assertEqual(self.expanded_events(draft), [revised["event_id"]])
+
+    def test_edit_of_superseded_expert_conflicts_until_undo(self):
+        draft = self.source_draft()
+        owner, saved = self.propose(draft)
+        cid = saved["correspondence_id"]
+        first = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "3"))
+        second = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "6"),
+                             supersedes_event_id=first["event_id"])
+        edited = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "4"),
+                             judgment_id=first["policies"][0]["judgment_id"], supersedes_event_id=first["event_id"])
+        left, right = owner.query(cid)["policies"]
+        self.assertEqual([left["applicability"], right["applicability"]], ["conflicting", "conflicting"])
+        self.assertEqual(left["conflict_refs"], [second["event_id"]])
+        self.assertEqual(right["conflict_refs"], [edited["event_id"]])
+        self.assertEqual(self.expanded_events(draft), [])
+        self.change(owner, cid, "policy_undo", event_id=edited["event_id"])
+        self.assertEqual(self.expanded_events(draft), [second["event_id"]])
+
+    def test_supersession_only_hides_original_source_event_and_its_restoration(self):
+        draft = self.source_draft()
+        owner, saved = self.propose(draft)
+        cid = saved["correspondence_id"]
+        source = self.change(owner, cid, "review", action="accept")
+        self.change(owner, cid, "policy", replacement=self.policy_value(draft, "3"),
+                    supersedes_event_id=source["event_id"])
+        draft["business_scope"]["axes"] = [dict(name="region", status="specified", value="KR", source="업무 범위")]
+        edited = self.change(owner, cid, "review", action="edit", decision="accepted", replacement=draft)
+        for region, expected in (("KR", "applicable"), ("US", "other_scope")):
+            detail = owner.query(cid, application_context={"region": region})
+            self.assertEqual(detail["source_proposal"]["applicability"], expected)
+        restored = self.change(owner, cid, "review_undo", event_id=edited["event_id"])
+        self.assertEqual(restored["source_proposal"]["applicability"], "inactive")
+        accepted = self.change(owner, cid, "review", action="accept")
+        self.assertEqual(accepted["source_proposal"]["applicability"], "applicable")
+
+    def test_capture_budget_includes_new_ledger_before_publication(self):
+        owner = CorrespondenceStore(self.wiki, ACTOR)
+        draft = self.source_draft()
+        prepared = owner.query(draft=draft)
+        cid = prepared["correspondence_id"]
+        size = sum(len(self.wiki.read(name).content.encode()) for name in ("left.md", "right.md"))
+        with patch("core.modules.correspondences.contracts.MAX_CAPTURE_BYTES", size):
+            with self.assertRaises(CorrespondenceLimitError):
+                owner.propose(cid, draft, prepared["state_revision"], "제안")
+            self.assertFalse(owner._path(cid).exists())
+        saved = owner.propose(cid, draft, prepared["state_revision"], "제안")
+        before = owner._path(cid).read_bytes()
+        with patch("core.modules.correspondences.contracts.MAX_CAPTURE_BYTES", size + len(before)):
+            with self.assertRaises(CorrespondenceLimitError):
+                owner.review(cid, "accept", saved["state_revision"], "수용")
+            self.assertEqual(owner._path(cid).read_bytes(), before)
+            self.assertEqual(owner.query(cid)["state_revision"], saved["state_revision"])
+
+    def test_capture_budget_excludes_replaced_evidence_and_old_ledger(self):
+        draft = self.source_draft()
+        extra = self.document("extra.md", body=BODY + "x" * 32768, plain=True)
+        draft["basis"]["link_evidence"].append(dict(document="extra.md", source_revision=extra.revision,
+            quote=BODY.strip(), start_line=1, end_line=1))
+        owner, saved = self.propose(draft)
+        cid = saved["correspondence_id"]
+        size = sum(len(self.wiki.read(name).content.encode()) for name in ("left.md", "right.md", "extra.md"))
+        draft["basis"]["link_evidence"].pop()
+        with patch("core.modules.correspondences.contracts.MAX_CAPTURE_BYTES", size + owner._path(cid).stat().st_size):
+            edited = self.change(owner, cid, "review", action="edit", decision="accepted", replacement=draft)
+            self.assertEqual(owner.query(cid)["state_revision"], edited["state_revision"])
 
     def test_correspondence_new_old_layouts_and_dual_conflict(self):
         owner, saved = self.propose()
