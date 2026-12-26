@@ -338,6 +338,18 @@ class OntologyExplorationTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(InvalidCursorError):
             changed_access.explore_search(kind="concept", limit=1, cursor=first["next_cursor"])
 
+    def test_corrupt_title_cannot_hide_or_invent_a_document_match(self):
+        self.assertEqual(self.search(kind="document", text="Second")["total"], 1)
+        before = self.canonical()
+        with sqlite3.connect(self.root / "_index" / "read.sqlite3") as connection:
+            changed = connection.execute("UPDATE read_index_rows SET title=replace(title,'second','sebond') "
+                                         "WHERE state='document' AND owner='b.md'")
+            self.assertEqual(changed.rowcount, 1)
+        for text in ("Second", "Sebond"):
+            with self.subTest(text=text), self.assertRaises(CanonicalIndexUnavailable):
+                self.search(kind="document", text=text)
+        self.assertEqual(before, self.canonical())
+
     def test_corrupt_projection_and_missing_rows_fail_explicitly_preserving_canonical(self):
         self.search()
         before = self.canonical()

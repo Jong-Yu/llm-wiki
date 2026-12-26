@@ -19,7 +19,9 @@ export type QuoteRange = { start: number; end: number };
 const USE_LINK = /^#chat-use-(\d+)$/;
 // 서버(core/common/excerpt_match.py)와 같은 글자 차이만 무시합니다.
 // 모두 한 글자 단위(BMP) 기호라 split('')로 나눠도 됩니다.
-const IGNORED = new Set('"\'“”‘’「」『』《》〈〉`*_|~'.split(''));
+const IGNORED = new Set('"\'“”‘’「」『』《》〈〉`*_|'.split(''));
+const STRIKE =
+  /(?<![~\\])~~(?![\s~])((?:[^~\r\n]|~(?!~))+)(?<![\s\\])~~(?!~)/gu;
 const ELLIPSIS = /\.{3,}|…/u;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
@@ -98,7 +100,8 @@ function normalizedWithOrigins(text: string): {
   let value = '';
   const origins: QuoteRange[] = [];
   let index = 0;
-  for (const character of text.normalize('NFKC')) {
+  // 취소선 양끝만 같은 길이의 공백으로 바꿔 범위 기호와 원문 위치를 보존합니다.
+  for (const character of text.replace(STRIKE, '  $1  ').normalize('NFKC')) {
     const start = decomposed[index].start;
     index += character.normalize('NFD').length;
     const range = { start, end: decomposed[index - 1].end };

@@ -232,11 +232,13 @@ function verifyAttachmentBoundary(): void {
 /** 취소선 안에서도 기간의 범위 기호를 뺀 구절은 칠하지 않습니다. */
 function verifyRangeExcerpts(): void {
   const exact = '검토 기간은 10~20일입니다';
+  const changed = '검토 기간은 1020일입니다';
+  assert.deepEqual(excerptRanges(changed, exact), []);
   for (const quote of [exact, '검토 기간은 ~~10~20일~~입니다']) {
     assert.deepEqual(excerptRanges(quote, exact), [
       { start: 0, end: quote.length },
     ]);
-    assert.deepEqual(excerptRanges(quote, '검토 기간은 1020일입니다'), []);
+    assert.deepEqual(excerptRanges(quote, changed), []);
   }
 }
 

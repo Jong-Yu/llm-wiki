@@ -264,7 +264,10 @@ def save_content(store, document, content, expected_revision, *, before_commit=N
                  origin=None, reason=None, prepare_metadata=False):
     """직접 파일을 덮지 않고 공통 저장기로 수정 전 전체 파일과 CAS를 보존한다."""
     if prepare_metadata:
-        previous = store.read(document) if expected_revision is not None else None
+        try:
+            previous = store.read(document) if expected_revision is not None else None
+        except FileNotFoundError as error:
+            raise RevisionConflictError(document, expected_revision, None) from error
         if previous is not None and previous.revision != expected_revision:
             raise RevisionConflictError(document, expected_revision, previous.revision)
         content = prepare_edit(document, content, previous.content if previous else None)

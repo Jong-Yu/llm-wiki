@@ -11,6 +11,8 @@ from core.common.read_metrics import collect
 from core.modules.documents.search import search_documents
 from core.modules.documents import changes, history, listing
 from core.modules.documents.store import WikiStore, RevisionConflictError
+from core.modules.ontology.store import OntologyStore
+from core.tests.poc_knowledge.test_storage import ENTITIES, RELATIONS
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
@@ -97,6 +99,16 @@ class DocumentReadTrackingTests(unittest.TestCase):
             current = self.page(store)
             self.assertEqual([item["document"] for item in current["items"]], ["a.md"])
             self.assertEqual((store.data_dir / ".storage.lock").read_bytes(), b"")
+
+    def test_graph_write_after_lost_first_journal_does_not_hide_document(self):
+        with TemporaryDirectory() as directory:
+            store = WikiStore(Path(directory).resolve(), tracked_reads=True)
+            self.assertEqual(self.page(store)["items"], [])
+            saved = store.save("a.md", "A uses B.\r\n", expected_revision=None)
+            with store._write_lock():
+                (store.data_dir / ".storage.lock").write_bytes(b"")
+            OntologyStore(store).generate("a.md", saved.revision, ENTITIES, RELATIONS)
+            self.assertEqual(self.page(store), self.page(WikiStore(store.data_dir)))
 
     def test_retention_gap_and_periodic_reconciliation(self):
         self.page()

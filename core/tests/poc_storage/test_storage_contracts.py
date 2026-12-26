@@ -323,6 +323,42 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(changes.load(self.store, 'a.md')['entries'][0]['status'], 'committed')
         self.assertEqual(list((self.root / '_history/a.md').glob('*.md')), [])
 
+    def test_authorship_reserves_the_exact_committed_size_before_publication(self):
+        # 같은 길이의 경로와 고정 시각으로 실제 pending 크기를 재고 한도만 옮긴다.
+        with patch.object(changes, 'datetime', wraps=changes.datetime) as clock:
+            clock.now.return_value = changes.datetime.fromisoformat('2026-01-01T00:00:00.123456+00:00')
+            with patch.object(changes, 'finish', side_effect=OSError()):
+                self.store.save('a.md', '본문', expected_revision=None, reason='작성')
+            size = (self.root / '_history/a.md/changes.json').stat().st_size
+            for name, offset in [('b.md', -2), ('c.md', -1), ('d.md', 0), ('e.md', 1)]:
+                with self.subTest(offset=offset), patch.object(changes, 'MAX_LEDGER_BYTES', size - offset):
+                    path = self.store.history_dir / name / 'changes.json'
+                    if offset == -2:
+                        saved = self.store.save(name, '본문', expected_revision=None, reason='작성')
+                        self.assertEqual(saved.audit_status, 'recorded')
+                        self.assertEqual(path.stat().st_size, changes.MAX_LEDGER_BYTES)
+                    else:
+                        with self.assertRaises(changes.AuthorshipCorruptError):
+                            self.store.save(name, '본문', expected_revision=None, reason='작성')
+                        self.assertFalse(path.exists())
+                        self.assertFalse((self.store.wiki_dir / name).exists())
+
+    def test_published_boundary_intent_recovers_with_matching_history(self):
+        for name, spare in [('a.md', 0), ('b.md', 1)]:
+            first = self.store.save(name, '이전', expected_revision=None)
+            with patch.object(changes, 'finish', side_effect=OSError()):
+                saved = self.store.save(name, '최신', expected_revision=first.revision)
+            path = self.store.history_dir / name / 'changes.json'
+            size = path.stat().st_size
+            with self.subTest(spare=spare), patch.object(changes, 'MAX_LEDGER_BYTES', size + spare):
+                reopened = WikiStore(self.root)
+                self.assertFalse(reopened.save(name, '최신', expected_revision=saved.revision).changed)
+                self.assertEqual(path.stat().st_size, size + 2)
+                self.assertEqual([e['status'] for e in changes.load(reopened, name)['entries']],
+                                 ['committed', 'committed'])
+                trash.move_to_trash(reopened, name, saved.revision)
+                self.assertEqual(saved.history_path.read_text(), '이전')
+
     def test_unknown_pending_revision_and_corrupt_ledger_block_writes(self):
         with patch.object(changes, 'finish', side_effect=OSError()):
             self.store.save('a.md', 'one', expected_revision=None)

@@ -49,7 +49,9 @@ def observation(store, kind, scope, load, *, update=None, cacheable=None):
     if previous is not None and now - previous[1] < RECONCILE_SECONDS and current is not None:
         full_at = previous[1]
         same_inode = stamp is not None and previous[3] is not None and stamp[:2] == previous[3][:2]
-        same_baseline = current != EMPTY_TOKEN or stamp == previous[3]
+        # 빈 원장은 유실 뒤에도 같은 토큰으로 다시 시작하므로 첫 변경의 연속성을 증명할 수 없다.
+        same_baseline = (old_token != EMPTY_TOKEN and current != EMPTY_TOKEN) or (
+            current == old_token and stamp == previous[3])
         if paths == [] and same_inode and same_baseline:
             increment("snapshot_hits")
             return previous[2]
