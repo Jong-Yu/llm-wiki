@@ -244,7 +244,8 @@ class QuestionGrounding:
                 raise ValueError("Legacy questions do not accept evidence IDs")
             return payload["citations"]
         ids = payload.get("evidence_ids")
-        if not isinstance(ids, list) or len(ids) > 64 or len(ids) != len(set(ids)):
+        maximum = record["data"]["output_contract"].get("max_citations", 64)
+        if not isinstance(ids, list) or len(ids) > maximum or len(ids) != len(set(ids)):
             raise ValueError("Use unique evidence IDs returned by this question's reads")
         initial_citation_encoding(record["data"])
         for event in record["events"]:

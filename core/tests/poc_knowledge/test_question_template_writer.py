@@ -253,6 +253,23 @@ class TemplateParts(unittest.TestCase):
                 asyncio.run(run_template_parts(owner,FakeAdapter(values),h,reads,r,[],d,max_bytes=192*1024))
             self.assertFalse((owner.directory/'template-assembly.json').exists())
 
+    def test_server_announced_citation_limit_keeps_a_slightly_larger_document(self):
+        for count, accepted in ((65, True), (101, False)):
+            h,d,_,reads,values=fixture(count)
+            h['output']={**h.get('output',{}),'max_citations':100}
+            r={f's1:{i}:1':{"kind":"document","document":"signing.md","source_revision":"a"*64,"quote":f"q{i}"} for i in range(count)}
+            for number,replacement in enumerate(x for value in values for x in value['replacements']):
+                replacement['text']=f'조건 [[s1:{number}:1]]'
+            with self.subTest(count=count), TemporaryDirectory() as directory:
+                adapter=FakeAdapter(values)
+                run=run_template_parts(FakeOwner(directory),adapter,h,reads,r,[],d,max_bytes=192*1024)
+                if accepted:
+                    self.assertEqual(len(asyncio.run(run)[0]['value']['citations']),count)
+                    remaining=[part_data(c['prompt'])['part']['remaining_distinct_evidence_ids'] for c in adapter.calls]
+                    self.assertEqual(remaining,[64,32,0])
+                else:
+                    with self.assertRaises(AIAdapterError):asyncio.run(run)
+
     def test_prompt_budget_fails_without_source_truncation(self):
         h,d,r,reads,values=fixture(); reads[0]['result']['items'][0]['text']='가'*70000
         before=deepcopy(reads)
