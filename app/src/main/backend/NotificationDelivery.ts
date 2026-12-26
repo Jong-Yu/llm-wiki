@@ -111,32 +111,42 @@ export class NotificationDelivery {
         ? checkpoint.parse(JSON.parse(entry.payload)).sequence
         : 0;
       const session = this.#session(context);
-      const result = await this.#notifications.list({
-        ...session,
-        filter: 'all',
-        afterSequence,
-        limit: 100,
-      });
-      if (
-        !result.ok ||
-        !this.#current(context) ||
-        result.data.latest_sequence <= afterSequence
-      )
-        return;
+      const items: NotificationItem[] = [];
+      const visited = new Set<string>();
+      let cursor: string | null = null;
+      let latest: number | undefined;
+      for (;;) {
+        if (!this.#current(context)) return;
+        const result = await this.#notifications.list({
+          ...session,
+          filter: 'all',
+          afterSequence,
+          cursor,
+          limit: 100,
+        });
+        if (!result.ok || !this.#current(context)) return;
+        // 조회 도중 도착한 사건은 다음 수집에서 읽도록 첫 페이지의 순번을 고정합니다.
+        latest ??= result.data.latest_sequence;
+        if (latest <= afterSequence) return;
+        for (const item of result.data.items) {
+          if (item.read_at === null && !item.blocked_reason) items.push(item);
+          if (items.length === 2) break;
+        }
+        cursor = result.data.next_cursor;
+        if (cursor === null || items.length === 2) break;
+        if (!cursor || visited.has(cursor)) return;
+        visited.add(cursor);
+      }
       // OS 배너는 부가 안내다. 선기록으로 재시작 중복을 줄이고 서버의 읽음·승인은 변경하지 않는다.
       await writeProcessJournal(
         this.#recovery,
         context,
         'notification-delivery',
         'os-cursor',
-        { sequence: result.data.latest_sequence },
+        { sequence: latest },
         entry?.revision ?? null,
       );
       if (!this.#current(context)) return;
-      const items = result.data.items.filter(
-        (item: NotificationItem): boolean =>
-          item.read_at === null && !item.blocked_reason,
-      );
       const first = items[0];
       if (!first) return;
       const labels = {

@@ -183,8 +183,17 @@ async function verifyProposalRecovery(): Promise<void> {
       .ok,
   );
   // 이미 가득 찬 저장소도 과거 후보를 대조한 후 새 요청을 보호할 수 있습니다.
+  await writeFile(
+    join(temp, 'tools', 'proposal_cli.py'),
+    'import sys\nsys.stdin.readline()\n',
+  );
   const next = await restarted.start({ ...request, requestId: three });
   assert.ok(next.ok && next.data.server?.state === 'candidate_ready');
+  // 서버 결과가 먼저 확정되더라도 실행기가 종료될 때까지 현재 요청은 보존합니다.
+  assert.deepEqual(
+    (await pending()).map((item): string => item.key),
+    [`proposal-${three}`],
+  );
   await restarted.shutdown();
   assert.deepEqual(await pending(), []);
   assert.ok(

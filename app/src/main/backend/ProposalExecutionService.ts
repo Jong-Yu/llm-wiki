@@ -50,6 +50,7 @@ type ProposalRecovery = Pick<RecoveryService, 'capture'> &
 type Running = {
   child: ChildProcess;
   closed: Promise<void>;
+  confirmedRevision?: string;
   key: string;
   stopping: boolean;
   activity: AiActivity;
@@ -281,6 +282,27 @@ export class ProposalExecutionService {
     return undefined;
   }
 
+  /** 서버 결과와 로컬 종료가 모두 확인된 실행의 관측 판본만 정리합니다. */
+  async #removeJournal(
+    context: AnalysisContext,
+    key: string,
+    executionId: string,
+    revision: string,
+  ): Promise<boolean> {
+    const removed = await this.#recovery
+      ?.removeContext?.(
+        context,
+        'pending-analysis',
+        `proposal-${executionId}`,
+        revision,
+      )
+      .catch((): null => null);
+    if (!removed?.ok) return false;
+    if (this.#journalRevisions.get(key) === revision)
+      this.#journalRevisions.delete(key);
+    return !removed.data.cleanupWarningCount;
+  }
+
   /** 읽기만으로 종료 후 실행과 후보 영수증을 재발견합니다. */
   async read(value: ProposalExecutionRead): Promise<ProposalExecutionResult> {
     const parsed = proposalExecutionReadSchema.safeParse(value);
@@ -349,18 +371,13 @@ export class ProposalExecutionService {
       journal !== undefined &&
       this.#recovery?.removeContext
     ) {
-      const removed =
-        journal &&
-        (await this.#recovery
-          .removeContext(
-            context,
-            'pending-analysis',
-            `proposal-${request.executionId}`,
-            journal,
-          )
-          .catch((): null => null));
-      if (removed && removed.ok) this.#journalRevisions.delete(keyFor(request));
-      if (!removed || !removed.ok || removed.data.cleanupWarningCount)
+      const key = keyFor(request);
+      const running = this.#running.get(key);
+      if (running && journal) running.confirmedRevision = journal;
+      else if (
+        !journal ||
+        !(await this.#removeJournal(context, key, request.executionId, journal))
+      )
         local = { ...local, cleanupWarning: true };
       if (!this.#connection.isAnalysisCurrent(context))
         return failure(
@@ -683,7 +700,20 @@ export class ProposalExecutionService {
             status: code === 0 || running.stopping ? 'exited' : 'failed',
           });
       },
-      cleanup: (): Promise<void> => execution.cleanupAuth(),
+      cleanup: async (): Promise<void> => {
+        await execution.cleanupAuth();
+        if (
+          running.confirmedRevision &&
+          this.#connection.isAnalysisCurrent(context) &&
+          !(await this.#removeJournal(
+            context,
+            key,
+            request.requestId,
+            running.confirmedRevision,
+          ))
+        )
+          throw new Error('process_recovery_cleanup_failed');
+      },
       onCleanupError: (): void => {
         const latest = this.#local.get(key);
         if (latest) this.#local.set(key, { ...latest, cleanupWarning: true });

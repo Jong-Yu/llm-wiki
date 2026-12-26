@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mock } from 'node:test';
+import type { FileHandle } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import {
   mkdir,
+  open,
   readFile,
   readdir,
   stat,
@@ -10,10 +14,11 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import type { SaveDialogReturnValue } from 'electron';
-import type {
-  AnalysisContext,
+import { ArtifactService } from '../../src/main/backend/ArtifactService';
+import {
+  type AnalysisContext,
   ConnectionService,
 } from '../../src/main/backend/ConnectionService';
 import { apiFailure } from '../../src/main/backend/readApi';
@@ -31,6 +36,112 @@ import type {
   MarkdownExportResult,
 } from '../../src/shared/contracts/fileExports.contract';
 import { verifyFileUi } from '../web-test/fileUi';
+
+/** 산출물 일부만 쓴 뒤 실패해도 같은 이름으로 다시 내려받을 수 있어야 합니다. */
+async function verifyArtifactDownload(
+  context: AnalysisContext,
+  output: string,
+): Promise<void> {
+  const connection = new ConnectionService();
+  connection.analysisContext = async (): Promise<AnalysisContext> => ({
+    ...context,
+    active: { ...context.active, serverUrl: 'https://fixture.invalid/api/v1/' },
+  });
+  connection.isAnalysisCurrent = (): boolean => true;
+  const service = new ArtifactService(connection);
+  const bytes = Buffer.from('검증한 산출물');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const { userId, connectionId, policyRevision } = context.active;
+  const { tenant, profile } = context.selection;
+  const id = '1'.repeat(32);
+  const request = {
+    connectionId,
+    expectedScope: { userId, tenant, profileId: profile, policyRevision },
+    jobId: id,
+    extractionId: id,
+    artifactId: id,
+    expectedSha256: sha256,
+    sizeBytes: bytes.length,
+    filename: '산출물.bin',
+  };
+  const filePath = join(output, request.filename);
+  const file = await open(import.meta.filename, 'r');
+  const prototype: FileHandle = Object.getPrototypeOf(file);
+  await file.close();
+  const choose = mock.method(
+    dialog,
+    'showSaveDialog',
+    async (): Promise<SaveDialogReturnValue> => ({ canceled: false, filePath }),
+  );
+  const fetch = mock.method(
+    globalThis,
+    'fetch',
+    async (url: unknown): Promise<Response> =>
+      String(url).includes('/artifacts/')
+        ? new Response(bytes, {
+            headers: {
+              'content-type': 'application/octet-stream',
+              'content-length': String(bytes.length),
+              'x-artifact-sha256': sha256,
+            },
+          })
+        : Response.json({
+            meta: { trace_id: id },
+            data: {
+              access: {
+                user_id: userId,
+                tenant,
+                profile_id: profile,
+                policy_revision: policyRevision,
+                domain: null,
+                viewpoint: null,
+              },
+              manifest: {
+                job_id: id,
+                extraction_id: id,
+                extraction_revision: sha256,
+                run_id: id,
+                tenant,
+                user_id: userId,
+                read_source_bundle: { bundle_id: id, bundle_revision: sha256 },
+              },
+              artifacts: [
+                {
+                  artifact_id: id,
+                  artifact_revision: sha256,
+                  sha256,
+                  size_bytes: bytes.length,
+                },
+              ],
+            },
+          }),
+  );
+  const partial = mock.method(
+    prototype,
+    'writeFile',
+    async function (this: FileHandle): Promise<never> {
+      await this.write(bytes.subarray(0, 4));
+      throw Object.assign(new Error('공간 부족'), { code: 'ENOSPC' });
+    },
+  );
+  try {
+    const failed = await service.download(request);
+    assert.equal(partial.mock.callCount(), 1);
+    assert.ok(!failed.ok && failed.error.code === 'file_transfer_failed');
+    assert.deepEqual(await readdir(output), []);
+    partial.mock.restore();
+    assert.ok((await service.download(request)).ok);
+    assert.deepEqual(await readFile(filePath), bytes);
+    await writeFile(filePath, '기존 파일');
+    assert.equal((await service.download(request)).ok, false);
+    assert.equal(await readFile(filePath, 'utf8'), '기존 파일');
+    assert.deepEqual(await readdir(output), [request.filename]);
+  } finally {
+    partial.mock.restore();
+    fetch.mock.restore();
+    choose.mock.restore();
+  }
+}
 
 /** ESM 모듈 평가를 완료한 다음 Electron ready와 실제 IPC를 검증합니다. */
 async function run(): Promise<void> {
@@ -152,6 +263,7 @@ async function run(): Promise<void> {
   }
 
   try {
+    await verifyArtifactDownload(context, output);
     await Promise.all([window.loadURL(renderer), other.loadURL(renderer)]);
     let checks = 0;
     assert.deepEqual(await invoke([request], window, true), {

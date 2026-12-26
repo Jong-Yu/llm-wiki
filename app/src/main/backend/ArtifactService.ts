@@ -2,7 +2,7 @@ import { fetchServerApi } from './serverFetch';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, writeFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { basename } from 'node:path';
 import type { BrowserWindow, OpenDialogOptions } from 'electron';
 import { z } from 'zod';
@@ -25,6 +25,7 @@ import {
   workspaceHttpFailure,
 } from './WorkspaceApiService';
 import { apiFailure, readApiJson, matchesExpectedScope } from './readApi';
+import { saveMarkdownExport } from './MarkdownExportService';
 
 const MAX_BYTES = 20 * 1024 * 1024;
 const id = z.string().regex(/^[a-f0-9]{32}$/);
@@ -774,7 +775,9 @@ export class ArtifactService {
           'invalid_filename',
           '경로 문자가 없는 255자 이내 파일 이름을 선택해 주세요.',
         );
-      await writeFile(destination.filePath, bytes, { flag: 'wx', mode: 0o600 });
+      await saveMarkdownExport(destination.filePath, bytes, (): boolean =>
+        this.#connection.isAnalysisCurrent(context),
+      );
       return {
         ok: true,
         data: {
@@ -784,6 +787,7 @@ export class ArtifactService {
         },
       };
     } catch {
+      if (!this.#connection.isAnalysisCurrent(context)) return changed();
       return apiFailure(
         'file_transfer_failed',
         '파일을 받거나 새 파일로 저장하지 못했습니다. 기존 파일과 다른 이름을 선택해 주세요.',
