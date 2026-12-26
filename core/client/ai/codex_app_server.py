@@ -16,6 +16,7 @@ from uuid import UUID
 from core.common.json_codec import canonical_json_bytes
 from core.runtime.client_platform import is_windows, write_new
 from core.runtime.client_process import start_owned_process
+from .codex_diagnostics import failure_code
 from .contracts import AIAdapterError, MAX_EVENTS, MAX_RESULT_BYTES, MAX_TRACE_BYTES
 from .question_profile import FILENAME, INSTRUCTIONS, SETTINGS
 
@@ -272,7 +273,7 @@ class _Turn:
             return
         if method == "turn/completed":
             if turn.get("status") != "completed":
-                raise AIAdapterError("ai_execution_failed")
+                raise AIAdapterError(failure_code(turn.get("error")))
             if self.final is None or any(not item["done"] for item in self.items.values()):
                 raise AIAdapterError("ai_incomplete_turn")
             self.events.append({"type": "turn.completed", "usage": self.usage})
@@ -280,7 +281,7 @@ class _Turn:
             return
         if method == "error":
             if params.get("willRetry") is not True:
-                raise AIAdapterError("ai_execution_failed")
+                raise AIAdapterError(failure_code(params.get("error")))
             # 연결이 끊겨 CLI가 스스로 다시 시도한다. 끊긴 답 조각은 다시 오지 않으므로 버리고 새 답을 기다린다.
             self.retries += 1
             self.items = {key: item for key, item in self.items.items() if item["done"]}
@@ -361,16 +362,20 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
         raise
     finally:
         cleanup = asyncio.create_task(_cleanup(process, wire.tasks))
+        cancelled = None
         while not cleanup.done():
             try:
                 await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                continue
+            except asyncio.CancelledError as error:
+                # 정리는 끝까지 하되 취소·시간 초과를 삼키지 않는다. 삼키면 다음 세션이 새 AI 턴을 시작한다.
+                cancelled = error
         try:
             cleanup.result()
         finally:
             if job is not None:
                 job.close()
+        if cancelled is not None:
+            raise cancelled
 
 
 async def execute(executable, *, directory, environment, prompt, schema, model, timeout, on_event):

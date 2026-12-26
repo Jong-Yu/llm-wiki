@@ -167,7 +167,7 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(trace[1]["will_retry"])
         for lines, code in (([done, retry], "ai_incomplete_turn"),
                             ([retry, b'{"type":"turn.failed","error":{"message":"failed"}}'], "ai_execution_failed"),
-                            ([b'{"type":"error","message":"usage limit"}', done], "ai_execution_failed")):
+                            ([b'{"type":"error","message":"usage limit"}', done], "ai_rate_limited")):
             with self.subTest(code=code), self.assertRaises(AIAdapterError) as caught:
                 _events(b"\n".join(lines), [])
             self.assertEqual(caught.exception.code, code)

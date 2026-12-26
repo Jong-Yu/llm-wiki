@@ -52,6 +52,41 @@ def _error_fact(value, *, origin):
             "message_sha256": sha256(raw).hexdigest()}
 
 
+# 사용량이 찼거나 요청이 막힌 상태를 뜻하는 구조화 코드. exec 이벤트와 app-server의 codexErrorInfo 이름을 함께 둔다.
+_LIMIT_CODES = frozenset(("rate_limit_exceeded", "insufficient_quota", "usage_limit_reached", "usageLimitExceeded",
+                          "rateLimitExceeded", "sessionBudgetExceeded", "apiKeySpendLimitExceeded",
+                          "projectSpendLimitExceeded", "organizationSpendLimitExceeded", "gatewaySpendLimitExceeded"))
+
+
+def failure_code(error):
+    """끝난 실패가 사용 한도 때문이면 ai_rate_limited, 아니면 ai_execution_failed를 돌려준다.
+
+    한도 실패는 다시 불러도 계속 실패하므로, 호출자가 빠진 결과를 완료로 저장하지 않고 멈추게 구분한다.
+    """
+    codes = [error.get(key) for key in ("code", "type", "codexErrorInfo")] if isinstance(error, dict) else []
+    if any(isinstance(code, str) and code in _LIMIT_CODES for code in codes):
+        return "ai_rate_limited"
+    signals = _error_fact(error, origin="error")["signals"]
+    return "ai_rate_limited" if {"rate_limit", "quota_limit"} & set(signals) else "ai_execution_failed"
+
+
+def exit_failure_code(stdout):
+    """0이 아닌 종료 코드에서 마지막으로 보고된 오류로 한도 실패를 구분한다. 재시도 안내는 실패가 아니다."""
+    found = None
+    for line in stdout.splitlines()[:MAX_EVENTS]:
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError, RecursionError):
+            continue
+        if not isinstance(event, dict) or event.get("type") not in {"error", "turn.failed"}:
+            continue
+        error = event.get("error", event)
+        message = error.get("message") if isinstance(error, dict) else None
+        if not (isinstance(message, str) and message.startswith("Reconnecting...")):
+            found = failure_code(error)
+    return found if found == "ai_rate_limited" else "ai_login_or_execution_failed"
+
+
 def failure_observation(stdout, stderr):
     """Best-effort observation never changes acceptance or the original adapter error.
 
