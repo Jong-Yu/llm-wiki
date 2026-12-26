@@ -80,6 +80,23 @@ class AppServerConfigTests(unittest.TestCase):
         self.assertIn("mcp_servers.safe-name.enabled=false", args)
 
 
+class AppServerWireTests(unittest.IsolatedAsyncioTestCase):
+    async def read(self, method):
+        """스트림 두 개만 있는 가짜 프로세스로 1만 건이 넘는 알림을 읽힌다."""
+        class Process:
+            stdout, stderr = asyncio.StreamReader(), asyncio.StreamReader()
+        line = canonical_json_bytes({"method": method, "params": {}}) + b"\n"
+        wire = _Wire(Process)
+        Process.stdout.feed_data(line * 10001)
+        Process.stdout.feed_eof(), Process.stderr.feed_eof()
+        await asyncio.gather(*wire.tasks)
+        return [wire.queue.get_nowait() for _ in range(wire.queue.qsize())][-1]
+
+    async def test_long_answers_are_not_cut_by_the_number_of_text_pieces(self):
+        self.assertEqual((await self.read("item/agentMessage/delta")).code, "ai_incomplete_turn")
+        self.assertEqual((await self.read("item/started")).code, "ai_output_limit")
+
+
 class AppServerTurnTests(unittest.TestCase):
     def setUp(self):
         self.events = []
