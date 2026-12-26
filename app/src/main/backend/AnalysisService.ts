@@ -1,7 +1,6 @@
 import { ExecutionStarts } from './ExecutionStarts';
 import type { DocumentTaskService } from './DocumentTaskService';
 import type { AiActivity } from '@contracts/aiSessions.contract';
-import { sameAccessRevision } from '@contracts/connection.contract';
 import type { WorkspaceMembership } from '@contracts/connection.contract';
 import { aiArguments, personalAi, discoverAiExecutable } from './personalAi';
 import type { ChildProcess } from 'node:child_process';
@@ -95,10 +94,15 @@ type Running = {
   activity: AiActivity;
 };
 type Creation = {
-  context: AnalysisContext;
+  key: string;
   requestId: string;
   journal: RecoveryEntry | null;
 };
+
+/** 등록은 고정 요청 ID로 구분하고, ID를 내부에서 만드는 일반 분석은 기존 키를 씁니다. */
+function creationKey(requestId?: string): string {
+  return requestId ? `creation:${requestId}` : 'creation';
+}
 
 /** 사용자 입력·원격 본문 대신 고정 안내만 공개합니다. */
 function changed(): ApiFailure {
@@ -181,7 +185,8 @@ export class AnalysisService {
   #starts = new ExecutionStarts();
   #epoch = 0;
   #local = new Map<string, AnalysisLocal>();
-  #creation: Creation | null = null;
+  // 보호 저장소가 없는 경우에만 현재 연결의 미확인 요청을 기억합니다.
+  #localCreations = new Map<string, string>();
   #requests = new Set<AbortController>();
   readonly #privateRoot: string | undefined;
   readonly #tasks: DocumentTaskService | undefined;
@@ -205,6 +210,7 @@ export class AnalysisService {
     this.#privateRoot = privateRoot;
     this.#tasks = tasks;
     connection.onScopeChanged((): void => {
+      this.#localCreations.clear();
       for (const controller of this.#requests) controller.abort();
       void this.stop();
     });
@@ -474,12 +480,11 @@ export class AnalysisService {
     if ('ok' in context) return context;
     const detail = await this.#detail(context, request.jobId);
     if (detail.ok) {
-      await this.#restoreCreation(context);
-      const creation = this.#creation;
-      if (creation?.requestId === detail.data.job.request_id) {
-        await removeProcessJournal(this.#recovery, context, creation.journal);
-        this.#creation = null;
-      }
+      const creation = await this.#restoreCreation(
+        context,
+        detail.data.job.request_id,
+      );
+      if (creation) await this.#removeCreation(context, creation);
     }
     return detail;
   }
@@ -729,22 +734,44 @@ export class AnalysisService {
     return this.#detail(context, request.jobId);
   }
 
-  /** 종료 전 미확인 접수는 동일 범위의 ID만 복원하고 조회로 확인합니다. */
-  async #restoreCreation(context: AnalysisContext): Promise<void> {
+  /** 현재 범위의 요청만 복원합니다. 구버전의 단일 키도 본문 ID가 같을 때만 사용합니다. */
+  async #restoreCreation(
+    context: AnalysisContext,
+    requestId?: string,
+  ): Promise<Creation | null> {
     const entries = await readProcessJournal(
       this.#recovery,
       context,
       'pending-analysis',
     );
-    const entry = entries.find(
-      (value: RecoveryEntry): boolean => value.key === 'creation',
-    );
-    if (entry) {
-      const value = z
-        .object({ requestId: identifier })
-        .parse(JSON.parse(entry.payload));
-      this.#creation = { context, requestId: value.requestId, journal: entry };
+    const keys = requestId
+      ? [creationKey(requestId), 'creation']
+      : ['creation'];
+    for (const key of keys) {
+      const journal = entries.find(
+        (entry: RecoveryEntry): boolean => entry.key === key,
+      );
+      const pendingId = journal
+        ? z.object({ requestId: identifier }).parse(JSON.parse(journal.payload))
+            .requestId
+        : this.#localCreations.get(runKey(context, key));
+      if (!pendingId) continue;
+      if (requestId && pendingId !== requestId) return null;
+      return { key, requestId: pendingId, journal: journal ?? null };
     }
+    return null;
+  }
+
+  /** 확인한 접수만 해당 판본에서 제거하고 다른 문서의 미확인 기록은 유지합니다. */
+  async #removeCreation(
+    context: AnalysisContext,
+    creation: Creation,
+  ): Promise<void> {
+    if (creation.journal)
+      return removeProcessJournal(this.#recovery, context, creation.journal);
+    const key = runKey(context, creation.key);
+    if (this.#localCreations.get(key) === creation.requestId)
+      this.#localCreations.delete(key);
   }
 
   /** 명시된 원본·단일 문서로 한 번 접수한 뒤 기존 개인 AI 어댑터를 실행합니다. */
@@ -782,21 +809,12 @@ export class AnalysisService {
           'registration_profile_mismatch',
           '작업 공간의 기본 조회 설정이 변경되었습니다. 설정에서 작업 공간을 다시 적용한 뒤 진행해 주세요.',
         );
-      await this.#restoreCreation(context);
+      const previous = await this.#restoreCreation(
+        context,
+        request.registration?.requestId,
+      );
       let created: z.infer<typeof createdSchema>;
-      if (this.#creation) {
-        const previous = this.#creation;
-        if (
-          previous.context.active.serverUrl !== context.active.serverUrl ||
-          previous.context.active.userId !== context.active.userId ||
-          previous.context.selection.tenant !== context.selection.tenant ||
-          previous.context.selection.profile !== context.selection.profile ||
-          !sameAccessRevision(previous.context.active, context.active)
-        )
-          return apiFailure(
-            'creation_unconfirmed',
-            '이전 분석 접수 결과를 확인하지 못했습니다. 이전 연결에서 작업 목록을 확인해 주세요.',
-          );
+      if (previous) {
         const recovered = await this.#api(
           context,
           `requests/${previous.requestId}`,
@@ -811,6 +829,7 @@ export class AnalysisService {
                 })
                 .parse(JSON.parse(previous.journal.payload))
             : null;
+          // 승인 흐름에서 명시적으로 계속할 때만 최초 본문·ID로 재전송합니다.
           if (
             !retryConfirmedMissingRegistration ||
             recovered.error.status !== 404 ||
@@ -823,9 +842,6 @@ export class AnalysisService {
               'creation_unconfirmed',
               '분석 접수 결과를 확인하지 못했습니다. 기존 요청의 저장 여부를 다시 확인해 주세요.',
             );
-          // 새 작업을 만들지 않고 승인 흐름의 명시 계속에서만 최초 본문·ID로 재전송한다.
-          await removeProcessJournal(this.#recovery, context, previous.journal);
-          this.#creation = null;
         } else {
           created = createdSchema.parse(recovered.value);
           // 이전 클릭의 접수 확인은 조회에서 끝냅니다. 새로운 분석이나 자동 재실행을 만들지 않습니다.
@@ -838,27 +854,16 @@ export class AnalysisService {
               '같은 분석 접수의 영수증을 아직 확인하지 못했습니다.',
             );
           const detail = await this.#detail(context, created.job_id);
-          if (detail.ok) {
-            await removeProcessJournal(
-              this.#recovery,
-              context,
-              previous.journal,
-            );
-            this.#creation = null;
-          }
-          // 다른 문서의 명시 접수에 이전 작업을 응답하지 않습니다.
-          if (
-            !detail.ok ||
-            !request.taskId ||
-            previous.requestId === request.registration?.requestId
-          )
-            return detail;
+          if (detail.ok) await this.#removeCreation(context, previous);
+          return detail;
         }
       }
       const runtime = request.registration ? null : await this.#runtime();
       if (runtime && 'ok' in runtime) return runtime;
       const requestId =
         request.registration?.requestId ?? randomUUID().replaceAll('-', '');
+      // 명시 재시도는 이전 기록을 먼저 지우지 않고 같은 키와 판본으로 갱신합니다.
+      const key = previous?.key ?? creationKey(request.registration?.requestId);
       await this.#tasks?.prepareAnalysis(context, request);
       let journal: RecoveryEntry | null;
       try {
@@ -866,7 +871,7 @@ export class AnalysisService {
           this.#recovery,
           context,
           'pending-analysis',
-          'creation',
+          key,
           {
             requestId,
             sourceId: request.sourceId,
@@ -877,6 +882,7 @@ export class AnalysisService {
               ? { registrationPayload: registrationPayload(request) }
               : {}),
           },
+          previous?.journal?.revision,
         );
       } catch (error: unknown) {
         if (request.taskId)
@@ -887,7 +893,9 @@ export class AnalysisService {
           );
         throw error;
       }
-      this.#creation = { context, requestId, journal };
+      if (!this.#connection.isAnalysisCurrent(context)) return changed();
+      if (!journal) this.#localCreations.set(runKey(context, key), requestId);
+      const creation = { key, requestId, journal };
       const response = await this.#api(
         context,
         request.registration ? 'analysis-jobs/registrations' : 'analysis-jobs',
@@ -908,8 +916,7 @@ export class AnalysisService {
           response.error.status >= 400 &&
           response.error.status < 500
         ) {
-          await removeProcessJournal(this.#recovery, context, journal);
-          this.#creation = null;
+          await this.#removeCreation(context, creation);
           if (request.taskId)
             await this.#tasks?.rejectAnalysis(
               context,
@@ -923,8 +930,7 @@ export class AnalysisService {
       if (created.request_id !== requestId) throw new Error('invalid_response');
       const detail = await this.#detail(context, created.job_id);
       if (created.state === 'complete' && detail.ok) {
-        await removeProcessJournal(this.#recovery, context, journal);
-        this.#creation = null;
+        await this.#removeCreation(context, creation);
       }
       if (!detail.ok || created.state !== 'complete' || !runtime) return detail;
       if (detail.data.job.source_ref.size_bytes > 4 * 1024 * 1024)
