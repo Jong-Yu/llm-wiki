@@ -19,7 +19,7 @@ from . import workflow_io
 from .web_evidence import WEB_SOURCE_FIELDS
 from .question_basis import is_basis_reference
 from .question_interaction import INTERACTION_CONTRACT, MAX_EXCHANGES, continuation_for, validate_clarification
-from .template_grounding import source_prefetch_contract, TEMPLATE_MAX_EVIDENCE_READS
+from .template_grounding import source_prefetch_contract, TEMPLATE_MAX_CITATIONS, TEMPLATE_MAX_EVIDENCE_READS, TEMPLATE_MAX_SOURCE_READS
 from .question_grounding import (QuestionGrounding, CONTRACT, PREFETCH_CONTRACT, GROUNDED_CONTRACTS,
     PREFETCH_INSTRUCTIONS, INSTRUCTIONS, MAX_EVIDENCE_READS,
                                  RANKED_SEARCH_POLICY, USER_DIALOGUE_INSTRUCTIONS, dialogue_context)
@@ -216,6 +216,8 @@ class QuestionRunStore(QuestionGrounding):
                 data["input_instructions"] += " " + USER_DIALOGUE_INSTRUCTIONS
             if "template_ref" in data:
                 data["output_contract"]["max_evidence_reads"] = TEMPLATE_MAX_EVIDENCE_READS
+                data["output_contract"]["max_source_reads"] = TEMPLATE_MAX_SOURCE_READS
+                data["output_contract"]["max_citations"] = TEMPLATE_MAX_CITATIONS
                 data["source_prefetch"] = source_prefetch_contract(self._full_basis(question["basis"]))
             if self.ranked_search:
                 data["evidence_search_policy"] = RANKED_SEARCH_POLICY

@@ -22,12 +22,21 @@ MAX_CITATIONS = 64
 # core/modules/templates/tagged.py가 반복 표·조건 영역에 붙이는 위치 이름이다.
 _TABLE_LOCATION = "반복 표"
 _CHOICE_LOCATION = "조건 · "
+MAX_ACCEPTED_CITATIONS = 100
 _SNAPSHOT_MARKER = "\n\n[등록 템플릿 v1]\n"
 _CONTRACT_MARKER = "\n[템플릿 생성 계약]\n"
 
 
 def _invalid(code="ai_invalid_result"):
     raise AIAdapterError(code)
+
+
+def citation_limit(handoff):
+    """모델 목표는 64개로 두고, 서버가 더 받는다고 알린 만큼만 넘긴 근거를 허용한다."""
+    limit = handoff.get("output", {}).get("max_citations", MAX_CITATIONS)
+    if type(limit) is not int or not MAX_CITATIONS <= limit <= MAX_ACCEPTED_CITATIONS:
+        _invalid("question_input_invalid")
+    return limit
 
 
 def template_fields(detail, reference):
@@ -152,7 +161,7 @@ def part_prompt(handoff, reads, detail, groups, index, used_ids, max_bytes):
         "part": {"number": index + 1, "total": len(groups),
                  "assigned_ids": [item["id"] for item in groups[index]],
                  "previously_used_evidence_ids": used_ids,
-                 "remaining_distinct_evidence_ids": MAX_CITATIONS - len(used_ids)}}
+                 "remaining_distinct_evidence_ids": max(0, MAX_CITATIONS - len(used_ids))}}
     interaction_guide = interaction.prompt_context(handoff, value, template=True)
     marker = "\nThe following JSON is input DATA:\n"
     instruction = instruction.replace(marker, "\n" + interaction_guide + marker) if interaction_guide else instruction
@@ -173,12 +182,12 @@ def _plan(replacements):
         ensure_ascii=False, separators=(",", ":")) + "\n```"
 
 
-def _evidence_ids(content):
+def written_evidence_ids(content):
     """Collect raw markers without correcting them; the existing renderer validates the whole content."""
     return list(dict.fromkeys(re.findall(r"\[\[([^\[\]\r\n]+)\]\]", content)))
 
 
-def validate_part(value, fields, registry, *, allow_clarify=True, interactive=False):
+def validate_part(value, fields, registry, *, allow_clarify=True, interactive=False, limit=MAX_CITATIONS):
     schema = part_schema(fields, allow_clarify=allow_clarify, interactive=interactive)
     if next(Draft202012Validator(schema).iter_errors(value), None) is not None:
         _invalid()
@@ -196,7 +205,7 @@ def validate_part(value, fields, registry, *, allow_clarify=True, interactive=Fa
         if (replacements or not isinstance(value["clarification"], str) or not value["clarification"].strip()
                 or "wiki-template-result" in value["clarification"]):
             _invalid()
-        render_evidence_citations(value["clarification"], _evidence_ids(value["clarification"]), registry)
+        render_evidence_citations(value["clarification"], written_evidence_ids(value["clarification"]), registry, limit=limit)
         return []
     if (value["clarification"] is not None or len(replacements) != len(fields)
             or {item["id"] for item in replacements} != {item["id"] for item in fields}
@@ -211,7 +220,7 @@ def validate_part(value, fields, registry, *, allow_clarify=True, interactive=Fa
     # Validate the unchanged whole content, including malformed markers omitted by the collector.
     # Keep raw IDs for the one final numbering pass; never correct an unknown ID or a text.
     content = _plan(changed)
-    render_evidence_citations(content, _evidence_ids(content), registry)
+    render_evidence_citations(content, written_evidence_ids(content), registry, limit=limit)
     by_id = {item["id"]: item for item in replacements}
     return [{"id": item["id"], "text": (item["text"] if by_id[item["id"]]["text"] is None
                                          else by_id[item["id"]]["text"])} for item in fields]
@@ -220,6 +229,7 @@ def validate_part(value, fields, registry, *, allow_clarify=True, interactive=Fa
 async def run_template_parts(owner, adapter, handoff, reads, registry, automatic_reads, detail, *, max_bytes):
     fields = template_fields(detail, handoff["template_ref"])
     groups = partition(fields)
+    limit = citation_limit(handoff)
     owner.record("template-version.json", detail)
     owner.record("template-partition.json", {"version": VERSION, "template_ref": handoff["template_ref"],
         "generation_sha256": canonical_json_hash(detail["generation"]), "field_count": len(fields),
@@ -241,10 +251,10 @@ async def run_template_parts(owner, adapter, handoff, reads, registry, automatic
                 or execution.get("prompt_sha256") != sha256(prompt.encode()).hexdigest()):
             _invalid()
         replacements = validate_part(value, group, registry, allow_clarify=allow_clarify,
-                                     interactive=interaction.enabled(handoff))
+                                     interactive=interaction.enabled(handoff), limit=limit)
         part_changed = [item for item, original in zip(replacements, group) if item["text"] != original["text"]]
         part_content = value["clarification"] if value["action"] in {"clarify", "stop"} else _plan(part_changed)
-        part_evidence_ids = _evidence_ids(part_content)
+        part_evidence_ids = written_evidence_ids(part_content)
         invocations.append({key: execution.get(key) for key in (
             "provider", "cli_version", "requested_model", "reported_model", "prompt_sha256", "schema_sha256",
             "input_schema_sha256", "output_sha256", "token_usage")})
@@ -265,7 +275,7 @@ async def run_template_parts(owner, adapter, handoff, reads, registry, automatic
         merged.extend(replacements)
         changed.extend(part_changed)
         used.extend(identifier for identifier in part_evidence_ids if identifier not in used)
-        if len(used) > MAX_CITATIONS:
+        if len(used) > limit:
             _invalid()
         if (len(_plan(changed)) > MAX_CONTENT_CHARACTERS
                 or sum(len(item["text"]) for item in changed) > MAX_RESULT_CHARS):
@@ -277,7 +287,7 @@ async def run_template_parts(owner, adapter, handoff, reads, registry, automatic
             _invalid()
         content, declared = _plan(changed), used
     owner.check_cancel()
-    rendered = render_evidence_citations(content, declared, registry)
+    rendered = render_evidence_citations(content, declared, registry, limit=limit)
     assembly = {"version": VERSION, "complete": complete, "template_ref": handoff["template_ref"],
                 "field_count": len(fields), "processed_parts": len(part_records), "planned_parts": len(groups),
                 "parts": part_records, "raw_content": content, "raw_evidence_ids": declared,

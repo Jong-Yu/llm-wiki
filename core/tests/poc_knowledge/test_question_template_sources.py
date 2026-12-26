@@ -14,7 +14,8 @@ from core.client.question import QuestionClientError
 from core.client.question_ai import assemble_question, answer_payload
 from core.client.transport import AnalysisClientError
 from core.client.question_grounding import run_grounded_model, grounding_prompt, MAX_CONTEXT_BYTES
-from core.client.question_source_prefetch import source_answer_budget, EVIDENCE_PAGE_BYTES, EVIDENCE_ENVELOPE_BYTES
+from core.client.question_source_prefetch import (
+    EVIDENCE_ENVELOPE_BYTES, EVIDENCE_PAGE_BYTES, LARGE_SOURCE_CONTEXT_BYTES, source_answer_budget)
 from core.common.json_codec import canonical_json_hash
 from core.modules.knowledge.question_evidence import read_evidence, MAX_RESPONSE_BYTES
 from core.modules.documents.store import WikiStore
@@ -348,7 +349,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
                     asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
                 self.assertEqual(adapter.calls, [])
 
-    def test_read_budget_is_sixteen_but_model_budget_remains_seven(self):
+    def test_read_budget_is_sixty_four_but_model_budget_remains_seven(self):
         execution = self.start(context={**self.context, "documents": ["source-0.md"]})
         initial = execution["active"]["record"]["data"]["initial_evidence"]
         identifier = initial["evidence_ids"][0]
@@ -360,7 +361,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
             self.assertEqual(len(adapter.calls), 7)
             self.assertEqual(adapter.calls[-1]["schema"]["properties"]["action"]["enum"], ["answer"])
             self.assertEqual(result["execution"]["question_evidence_reads"], 9)
-        for _ in range(7):
+        for _ in range(55):
             self.evidence(execution, action="claims", material_id="d1", limit=1)
         self.post(f"/question-runs/{execution['run_id']}/evidence", self.evidence_payload(execution), 413)
 
@@ -377,7 +378,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
             self.assertEqual([q["action"] for q in owner.queries], ["initial", "search"])
             self.assertEqual(adapter.calls, [])
 
-    def test_actual_large_prompt_and_sixteen_read_budget_stop_before_model(self):
+    def test_actual_large_prompt_and_older_server_read_budget_stop_before_model(self):
         for mode in ("prompt", "reads"):
             if mode == "reads":
                 for document in self.context["documents"]:
@@ -387,6 +388,9 @@ class TemplateQuestionSourcesTests(ServerFixture):
                     saved = self.store.save(document, content, expected_revision=old.revision)
                     OntologyStore(self.store).generate(document, saved.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
             execution = self.start(text="조건 " * 20000 if mode == "prompt" else "자료 전체를 작성하세요.")
+            if mode == "reads":
+                # 큰 문서용 상한을 알리지 않는 이전 서버에서는 기존 16회에서 멈춘다.
+                execution["handoff"]["output"].pop("max_source_reads")
             with TemporaryDirectory() as directory:
                 owner, adapter = self.owner(directory, execution), FakeAdapter([])
                 with self.assertRaises(AIAdapterError) as failed:
@@ -394,6 +398,64 @@ class TemplateQuestionSourcesTests(ServerFixture):
                 self.assertEqual(failed.exception.code, "ai_input_limit" if mode == "prompt" else "question_source_incomplete")
                 self.assertEqual(adapter.calls, [])
                 self.assertEqual(len(owner.queries), 11 if mode == "prompt" else 16)
+
+    def test_large_document_is_read_whole_and_sent_without_repeated_fields(self):
+        old = self.store.read("source-0.md")
+        content = "A uses B.\nB is a pump.\n\n" + "\n\n".join(
+            f"큰 문서 단락 {i}: " + "이 요구사항과 예외를 보존한다. " * 12 for i in range(500)) + "\n"
+        saved = self.store.save("source-0.md", content, expected_revision=old.revision)
+        OntologyStore(self.store).generate("source-0.md", saved.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        basis = QuestionBasisStore(self.scope).load(execution["handoff"]["basis"])
+        identifier = read_evidence(basis, {"action": "search", "material_id": "d1", "query": "", "offset": 499,
+                                           "limit": 20})["evidence_ids"][-1]
+        with TemporaryDirectory() as directory:
+            owner = self.owner(directory, execution)
+            adapter = FakeAdapter([step("answer", content=f"끝까지 읽었습니다 [[{identifier}]].", evidence_ids=[identifier])])
+            result, prompt = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+        self.assertGreater(len(owner.queries), 16)
+        self.assertTrue(all(f"큰 문서 단락 {i}: " in prompt for i in range(500)))
+        self.assertGreater(len(prompt.encode()), MAX_CONTEXT_BYTES)
+        self.assertLessEqual(len(prompt.encode()), LARGE_SOURCE_CONTEXT_BYTES)
+        self.assertIn("material:start_line:end_line", prompt)
+        self.assertEqual(result["value"]["citations"][0]["document"], "source-0.md")
+
+    def test_answer_over_sixty_four_citations_uses_body_markers_and_is_saved(self):
+        old = self.store.read("source-0.md")
+        content = "A uses B.\nB is a pump.\n\n" + "\n\n".join(f"요구사항 {i}을 보존한다." for i in range(80)) + "\n"
+        saved = self.store.save("source-0.md", content, expected_revision=old.revision)
+        OntologyStore(self.store).generate("source-0.md", saved.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        cited = [f"s1:{line}:{line}" for line in range(4, 144, 2)]
+        with TemporaryDirectory() as directory:
+            owner = self.owner(directory, execution)
+            text = "\n".join(f"조건 [[{identifier}]]" for identifier in cited)
+            # 모델이 따로 적는 목록은 64개에서 잘리고 끝 항목이 깨질 수 있다.
+            adapter = FakeAdapter([step("answer", content=text, evidence_ids=[*cited[:63], "s1:9:9 broken"])])
+            result, prompt = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+            self.assertEqual(result["evidence_ids"], cited)
+            payload = answer_payload(result, handoff=execution["handoff"], prompt=prompt)
+            self.submit(execution, {**payload, "request_id": uuid4().hex,
+                "expected_state_revision": execution["active"]["state_revision"],
+                "run_id": execution["active"]["runtime"]["run_id"],
+                "expected_conversation_revision": execution["conversation"]["revision"]})
+            stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+            self.assertEqual(len(stored["record"]["events"][-1]["citations"]), 70)
+        unserved = FakeAdapter([step("answer", content="조건 [[s1:9999:9999]]", evidence_ids=["s1:9999:9999"])])
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        with TemporaryDirectory() as directory, self.assertRaises(AIAdapterError):
+            asyncio.run(run_grounded_model(self.owner(directory, execution), unserved, execution["handoff"]))
+
+    def test_read_without_a_material_uses_the_only_document(self):
+        self.template_ref = None
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        identifier = execution["active"]["record"]["data"]["initial_evidence"]["evidence_ids"][0]
+        with TemporaryDirectory() as directory:
+            owner = self.owner(directory, execution)
+            adapter = FakeAdapter([step("read", material_id=None, start_line=1, line_count=2),
+                step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier])])
+            asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+        self.assertEqual(owner.queries[1]["material_id"], "d1")
 
     def test_cancel_and_changed_basis_stop_before_model(self):
         for mode in ("cancel", "changed"):

@@ -92,14 +92,14 @@ def _masked(content, ranges):
     return "".join(characters)
 
 
-def render_evidence_citations(content, declared_ids, registry):
+def render_evidence_citations(content, declared_ids, registry, *, limit=MAX_CITATIONS):
     """[[근거ID]]의 첫 등장 순서로 content/citations/evidence_ids를 함께 만든다.
 
     코드 안의 숫자 배열·첨자는 그대로 두지만 근거 ID 표식은 코드에서도 같은
     계약으로 처리한다. 들여쓰기 코드·HTML은 숫자 검사 예외로 추정하지 않는다.
     """
     if (not isinstance(content, str) or not 1 <= len(content) <= MAX_CONTENT_CHARACTERS
-            or not isinstance(declared_ids, list) or len(declared_ids) > MAX_CITATIONS
+            or not isinstance(declared_ids, list) or len(declared_ids) > limit
             or not isinstance(registry, dict) or any(not _identifier(value) for value in declared_ids)):
         _invalid()
     declared = set(declared_ids)

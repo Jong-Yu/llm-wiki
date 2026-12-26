@@ -182,7 +182,9 @@ class QuestionGrounding:
             if payload["expected_state_revision"] != self._state_version(runtime):
                 raise PersonalConflictError()
             events = [e for e in record["events"] if e.get("operation") == "evidence" and e.get("run_id") == payload["run_id"]]
-            maximum = TEMPLATE_MAX_EVIDENCE_READS if record["data"].get("template_ref") else MAX_EVIDENCE_READS
+            # 접수 때 고정한 상한을 쓴다. 이 필드가 없는 이전 작업은 기존 16회를 유지한다.
+            maximum = (record["data"]["output_contract"].get("max_source_reads", TEMPLATE_MAX_EVIDENCE_READS)
+                       if record["data"].get("template_ref") else MAX_EVIDENCE_READS)
             if len(events) >= maximum:
                 raise PersonalLimitError("The question evidence read limit was reached")
             query = payload["query"]
@@ -243,7 +245,8 @@ class QuestionGrounding:
                 raise ValueError("Legacy questions do not accept evidence IDs")
             return payload["citations"]
         ids = payload.get("evidence_ids")
-        if not isinstance(ids, list) or len(ids) > 64 or len(ids) != len(set(ids)):
+        maximum = record["data"]["output_contract"].get("max_citations", 64)
+        if not isinstance(ids, list) or len(ids) > maximum or len(ids) != len(set(ids)):
             raise ValueError("Use unique evidence IDs returned by this question's reads")
         initial_citation_encoding(record["data"])
         for event in record["events"]:

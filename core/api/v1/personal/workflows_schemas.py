@@ -213,7 +213,7 @@ class RunAnswer(RunCommand):
     content: str = Field(min_length=1, max_length=65536)
     citations: list[AnswerCitation] = Field(default_factory=list, max_length=100)
     execution: AnswerExecution
-    evidence_ids: list[str] | None = Field(None, max_length=64)
+    evidence_ids: list[str] | None = Field(None, max_length=100)
     clarification: Clarification | None = None
     citation_uses: list[CitationUse] | None = Field(None, max_length=1024)
     support: AnswerSupport | None = None

@@ -4,6 +4,9 @@ from core.client.ai.contracts import AIAdapterError
 
 SOURCE_PREFETCH_MODE = "all_source_passages_v1"
 TEMPLATE_MAX_READS = 16
+# 서버가 알린 큰 문서용 조회 상한과, 그때만 쓰는 모델 입력 상한이다.
+TEMPLATE_MAX_SOURCE_READS = 64
+LARGE_SOURCE_CONTEXT_BYTES = 512 * 1024
 # 서버의 한 응답 상한과 다음 query/JSON wrapper/action 안내를 위한 보수적 여유다.
 EVIDENCE_PAGE_BYTES = 24 * 1024
 EVIDENCE_ENVELOPE_BYTES = 4 * 1024
@@ -43,7 +46,24 @@ def evidence_read_limit(handoff):
             or handoff.get("output", {}).get("max_evidence_reads") != TEMPLATE_MAX_READS
             or handoff.get("source_prefetch", {}).get("mode") != SOURCE_PREFETCH_MODE):
         raise AIAdapterError("question_input_invalid")
-    return TEMPLATE_MAX_READS
+    maximum = handoff["output"].get("max_source_reads", TEMPLATE_MAX_READS)
+    if type(maximum) is not int or not TEMPLATE_MAX_READS <= maximum <= TEMPLATE_MAX_SOURCE_READS:
+        raise AIAdapterError("question_input_invalid")
+    return maximum
+
+
+def compact_source_reads(reads):
+    """전체 원문 페이지의 반복 필드만 뺀다. 본문과 줄 범위가 든 근거 ID는 그대로 둔다."""
+    compacted = []
+    for read in reads:
+        query, result = read["query"], read["result"]
+        if query["action"] != "search" or query["query"]:
+            compacted.append(read)
+            continue
+        compacted.append({"query": {key: query[key] for key in ("action", "material_id", "offset")},
+            "result": {"evidence_id_format": "material:start_line:end_line",
+                       "items": [{"evidence_id": item["evidence_id"], "text": item["text"]} for item in result["items"]]}})
+    return compacted
 
 
 def check_prefetch_eligibility(handoff):

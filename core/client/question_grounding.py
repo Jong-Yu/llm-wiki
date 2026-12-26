@@ -7,11 +7,12 @@ from jsonschema import Draft202012Validator
 from core.common.json_codec import canonical_json_hash
 from core.common.evidence_transport import expand_initial_citations
 from core.client.ai.contracts import AIAdapterError
-from core.client.question_citations import render_evidence_citations
+from core.client.question_citations import MAX_CITATIONS, render_evidence_citations
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
 from core.client.question_source_prefetch import (
-    evidence_read_limit, check_prefetch_eligibility, prefetch_selected_sources, source_answer_budget)
+    LARGE_SOURCE_CONTEXT_BYTES, compact_source_reads, evidence_read_limit, check_prefetch_eligibility,
+    prefetch_selected_sources, source_answer_budget)
 
 MAX_READS = 6
 MAX_CONTEXT_BYTES = 192 * 1024
@@ -298,7 +299,7 @@ def _cache_layout_prompt(handoff, instruction, value, reads, compact, available,
 
 def grounding_prompt(handoff, reads, draft=None, *, check_draft=False, coverage=None, select_tools=False,
                      precise_search=False, versions=None, version_disclosure=True, source_budget=None,
-                     check_quotes=False, report_support=False, cache_layout=False):
+                     check_quotes=False, report_support=False, cache_layout=False, max_bytes=None):
     """원문 전체 대신 실제 읽은 항목만 누적하고 부족한 근거의 추가 읽기를 허용한다.
 
     cache_layout이면 단계마다 같은 지침·질문·자료 목록을 앞에 두고, 읽은 근거와 남은 횟수는
@@ -448,7 +449,7 @@ def grounding_prompt(handoff, reads, draft=None, *, check_draft=False, coverage=
         if not isinstance(versions, VersionAliases):
             raise AIAdapterError("ai_invalid_result")
         return versions.prompt(prompt, MAX_CONTEXT_BYTES, allow_disclosure=version_disclosure)
-    if len(prompt.encode()) > MAX_CONTEXT_BYTES:
+    if len(prompt.encode()) > (max_bytes or MAX_CONTEXT_BYTES):
         raise AIAdapterError("ai_input_limit")
     return prompt
 
@@ -526,9 +527,12 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
         versions = VersionAliases()
     materials = handoff["basis"]
     has_materials = any((materials.get("documents"), materials.get("originals"), materials.get("web", {}).get("sources")))
+    registered = [item["id"] for item in (*materials.get("documents", []), *materials.get("originals", []),
+                                          *materials.get("web", {}).get("sources", []))]
     reads, registry, usage, invocations, automatic_reads, batches, context_limits = [], {}, [], [], [], [], []
     template_prefetch = check_prefetch_eligibility(handoff)
     max_reads = evidence_read_limit(handoff)
+    max_context = MAX_CONTEXT_BYTES
     draft, draft_step = None, None
     if hasattr(adapter, "persist_session"):
         adapter.persist_session = False
@@ -549,13 +553,16 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
         source_prefetch = await prefetch_selected_sources(owner, handoff, registry, reads, _append_evidence)
         handoff = {**handoff, "source_prefetch_result": source_prefetch}
         automatic_reads.append({"reason": "registered_template_all_selected_sources", **source_prefetch})
+        if len(json.dumps(reads, ensure_ascii=False).encode()) > MAX_CONTEXT_BYTES * 2 // 3:
+            # 큰 문서만 반복 필드를 빼고 입력 상한을 올린다. 작은 문서의 입력은 그대로다.
+            reads, max_context = compact_source_reads(reads), LARGE_SOURCE_CONTEXT_BYTES
         if not (check_draft or cover_question or batch_queries or compact_versions):
             if hasattr(owner, "read_registered_template"):
                 from .question_template_writer import template_fields, run_template_parts, PART_FIELDS
                 detail = await owner.read_registered_template(handoff["template_ref"])
                 if len(template_fields(detail, handoff["template_ref"])) > PART_FIELDS:
                     return await run_template_parts(owner, adapter, handoff, reads, registry, automatic_reads,
-                                                    detail, max_bytes=MAX_CONTEXT_BYTES)
+                                                    detail, max_bytes=max_context)
             # 제공자 출력 한도에 도달한 대형 양식의 반복 설명을 줄인다.
             # 원문·필드/근거를 자르거나 모델 출력을 사후 축약하지 않는다.
             handoff = {**handoff, "template_output_budget": {
@@ -575,18 +582,18 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                                   select_tools=select_tools, precise_search=precise_search, versions=versions,
                                   version_disclosure=not final_model_step and len(reads) < max_reads,
                                   check_quotes=check_quotes, report_support=report_support,
-                                  cache_layout=cache_layout)
+                                  cache_layout=cache_layout, max_bytes=max_context)
         if batching is not None:
             prompt = batching.batch_grounding_prompt(prompt, MAX_CONTEXT_BYTES)
         # 실험용 초안 검사/coverage/batch/판본 공개 계약은 그대로 둔다.
-        source_budget = (source_answer_budget(handoff, len(prompt.encode()), MAX_CONTEXT_BYTES, len(reads))
+        source_budget = (source_answer_budget(handoff, len(prompt.encode()), max_context, len(reads))
                          if template_prefetch and not (check_draft or cover_question or batch_queries or compact_versions)
                          else None)
         if source_budget is not None:
             prompt = grounding_prompt(prompt_handoff, reads, select_tools=select_tools,
                                       precise_search=precise_search, source_budget=source_budget,
                                       check_quotes=check_quotes, report_support=report_support,
-                                      cache_layout=cache_layout)
+                                      cache_layout=cache_layout, max_bytes=max_context)
         allow_not_checked = not has_materials or len(reads) == max_reads
         schema = coverage.schema(STEP_SCHEMA, allow_not_checked=allow_not_checked) if coverage is not None else deepcopy(STEP_SCHEMA)
         if batching is not None:
@@ -675,9 +682,15 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                 checked, quote_report = quote_check.check_excerpts(step["content"], registry)
                 owner.record(f"evidence-quote-check-{step_index:02d}.json", quote_report)
                 step = {**step, "content": checked}
+            limit = MAX_CITATIONS
+            if handoff.get("template_ref") and clarification is None and coverage is None:
+                # 긴 산출물은 따로 적은 근거 목록이 본문과 자주 어긋난다. 본문 표식을 정본으로 쓰고 제공 여부는 그대로 검사한다.
+                from .question_template_writer import citation_limit, written_evidence_ids
+                limit = citation_limit(handoff)
+                step = {**step, "evidence_ids": written_evidence_ids(step["content"])}
             rendered = (coverage.render(step, registry, allow_not_checked=allow_not_checked)
                         if coverage is not None and clarification is None
-                        else render_evidence_citations(step["content"], step["evidence_ids"], registry))
+                        else render_evidence_citations(step["content"], step["evidence_ids"], registry, limit=limit))
             if check_draft and draft is None and clarification is None:
                 draft = {"content": step["content"], "evidence_ids": step["evidence_ids"]}
                 draft_step = step_index
@@ -736,6 +749,9 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
         first_read = len(reads) + 1
         for query_step in planned:
             query = _evidence_query(query_step)
+            if query["action"] == "read" and query["material_id"] is None and len(registered) == 1:
+                # 자료가 하나뿐이면 모델이 비워 둔 자료 번호가 분명하다. 비운 채 보내면 질문 전체가 실패한다.
+                query["material_id"] = registered[0]
             for query_index in range(2):
                 owner.check_cancel()
                 response = await owner.query_evidence(query)
