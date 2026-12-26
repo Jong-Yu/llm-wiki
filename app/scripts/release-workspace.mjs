@@ -9,13 +9,15 @@ import {
   realpath,
   rename,
   rm,
+  rmdir,
   unlink,
   writeFile,
 } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import semver from 'semver';
 import yaml from 'js-yaml';
 
@@ -135,20 +137,21 @@ export async function collectReleaseFiles(
 }
 
 /** 이전 폴더가 검증 가능한 배포 파일만 담은 버전 폴더인지 확인합니다. */
-async function isPreviousRelease(root, name) {
-  if (!versionName(name)) return false;
-  const info = await inspect(join(root, name));
-  if (!info?.isDirectory() || info.isSymbolicLink()) return false;
+async function previousReleaseFiles(path, name, before) {
+  if (!versionName(name) || !before.children) return null;
+  const info = await inspect(path);
+  if (!info?.isDirectory() || info.isSymbolicLink()) return null;
   try {
-    const files = await collectReleaseFiles(join(root, name), name);
-    const entries = await readdir(join(root, name));
-    return (
-      entries.length === files.length &&
-      entries.every((file) => files.includes(file))
-    );
+    const files = await collectReleaseFiles(path, name);
+    if (
+      files.length === before.children.size &&
+      files.every((file) => before.children.has(file))
+    )
+      return files;
   } catch {
-    return false;
+    // 메타정보를 검증할 수 없는 이전 폴더는 통째로 보존합니다.
   }
+  return null;
 }
 
 /** Finder가 새로 만드는 폴더 표시 캐시는 다른 패키징 출력으로 보지 않습니다. */
@@ -160,9 +163,29 @@ async function releaseEntries(root) {
     : entries;
 }
 
-/** 한 실행의 임시 작업·진단·출력 교체를 묶고 다른 실행의 자료는 건드리지 않습니다. */
-export async function createReleaseWorkspace(appRoot) {
-  const releaseRoot = await plainDirectory(appRoot, 'release');
+/** 링크는 대상 대신 링크 자체만 기록하고 폴더 안의 변경까지 추적합니다. */
+async function inventory(path) {
+  const info = await lstat(path, { bigint: true });
+  const { dev, ino, ctimeNs, mtimeNs, mode } = info;
+  const entry = { dev, ino, ctimeNs, mtimeNs, mode };
+  if (info.isDirectory() && !info.isSymbolicLink()) {
+    entry.children = new Map();
+    for (const name of await readdir(path))
+      entry.children.set(name, await inventory(join(path, name)));
+  }
+  return entry;
+}
+
+/** 검증 후 교체된 파일이나 다른 작업이 추가한 출력은 그대로 둡니다. */
+function assertSame(before, now) {
+  if (!isDeepStrictEqual(before, now))
+    throw new Error(
+      '릴리스 출력에 다른 작업의 변경이 있습니다. 기존 자료를 보존했습니다.',
+    );
+}
+
+/** 일반 패키징과 릴리스가 같은 출력 트리를 동시에 변경하지 못하게 합니다. */
+async function lockRelease(appRoot) {
   const localRoot = await plainDirectory(dirname(appRoot), '.local');
   const recordsRoot = await plainDirectory(localRoot, 'releases');
   const lockPath = join(recordsRoot, 'release.lock');
@@ -174,6 +197,38 @@ export async function createReleaseWorkspace(appRoot) {
       throw new Error(`다른 릴리스가 실행 중입니다: ${lockPath}`);
     throw error;
   }
+  const identity = await lock.stat();
+  return {
+    recordsRoot,
+    lock,
+    async close() {
+      try {
+        const current = await inspect(lockPath);
+        if (
+          current &&
+          (current.ino !== identity.ino || current.dev !== identity.dev)
+        )
+          throw new Error('다른 실행의 릴리스 잠금을 보존했습니다.');
+        if (current) await unlink(lockPath);
+      } finally {
+        await lock.close();
+      }
+    },
+  };
+}
+
+/** 릴리스가 별도의 임시 폴더에서 실행하는 하위 빌드는 잠금을 다시 잡지 않습니다. */
+export async function lockPackageOutput(appRoot, output) {
+  const path = relative(join(appRoot, 'release'), output);
+  if (isAbsolute(path) || path === '..' || path.startsWith(`..${sep}`)) return;
+  return lockRelease(appRoot);
+}
+
+/** 한 실행의 임시 작업·진단·출력 교체를 묶고 다른 실행의 자료는 건드리지 않습니다. */
+export async function createReleaseWorkspace(appRoot) {
+  const releaseRoot = await plainDirectory(appRoot, 'release');
+  const owner = await lockRelease(appRoot);
+  const { recordsRoot, lock } = owner;
   let temporary;
   let pending;
   let recordDirectory;
@@ -184,7 +239,6 @@ export async function createReleaseWorkspace(appRoot) {
     removed: [],
     retained: [],
   };
-  const lockIdentity = await lock.stat();
   try {
     const runs = await plainDirectory(recordsRoot, 'runs');
     recordDirectory = await plainDirectory(
@@ -196,11 +250,16 @@ export async function createReleaseWorkspace(appRoot) {
     );
     const output = await plainDirectory(temporary, 'output');
     const cache = await plainDirectory(temporary, 'cache');
-    const initialEntries = new Map();
-    for (const name of await releaseEntries(releaseRoot)) {
-      const info = await lstat(join(releaseRoot, name));
-      initialEntries.set(name, { ino: info.ino, dev: info.dev });
+    /** 이번 실행이 준비 중인 폴더만 제외합니다. */
+    async function snapshot() {
+      const entries = new Map();
+      for (const name of await releaseEntries(releaseRoot)) {
+        const path = join(releaseRoot, name);
+        if (path !== pending) entries.set(name, await inventory(path));
+      }
+      return entries;
     }
+    const initialEntries = await snapshot();
     await lock.writeFile(JSON.stringify({ pid: process.pid, recordDirectory }));
 
     /** 기존 같은 버전의 로컬 파일도 덮어쓰지 않습니다. */
@@ -213,21 +272,7 @@ export async function createReleaseWorkspace(appRoot) {
 
     /** 다른 패키징/사용자가 새로 만든 출력은 옮기거나 삭제하지 않습니다. */
     async function assertUnchanged() {
-      const entries = (await releaseEntries(releaseRoot)).filter(
-        (name) => !pending || name !== basename(pending),
-      );
-      if (entries.length !== initialEntries.size)
-        throw new Error(
-          '릴리스 출력에 다른 작업의 변경이 있습니다. 기존 자료를 보존했습니다.',
-        );
-      for (const name of entries) {
-        const before = initialEntries.get(name);
-        const now = await lstat(join(releaseRoot, name));
-        if (!before || before.ino !== now.ino || before.dev !== now.dev)
-          throw new Error(
-            '릴리스 출력에 다른 작업의 변경이 있습니다. 기존 자료를 보존했습니다.',
-          );
-      }
+      assertSame(initialEntries, await snapshot());
     }
 
     return {
@@ -273,14 +318,27 @@ export async function createReleaseWorkspace(appRoot) {
         await rename(pending, join(releaseRoot, state.version));
         pending = null;
         state.installed = true;
-        for (const entry of initialEntries.keys()) {
-          if (await isPreviousRelease(releaseRoot, entry)) {
-            await rm(join(releaseRoot, entry), { recursive: true });
+        for (const [entry, before] of initialEntries) {
+          const path = join(releaseRoot, entry);
+          const files = await previousReleaseFiles(path, entry, before);
+          if (files) {
+            assertSame(before, await inventory(path));
+            // 마지막 목록 조회 뒤 생긴 파일은 건드리지 않고 빈 폴더만 지웁니다.
+            for (const name of files) {
+              const current = await lstat(path, { bigint: true });
+              if (current.dev !== before.dev || current.ino !== before.ino)
+                throw new Error('정리 중 배포 폴더가 바뀌었습니다.');
+              const artifact = join(path, name);
+              assertSame(before.children.get(name), await inventory(artifact));
+              await unlink(artifact);
+            }
+            await rmdir(path);
             state.removed.push(entry);
           } else {
             // 알 수 없는 기존 기록·사용자 파일은 삭제하지 않고 별도로 보존합니다.
             const retained = await plainDirectory(recordDirectory, 'retained');
-            await rename(join(releaseRoot, entry), join(retained, entry));
+            assertSame(before, await inventory(path));
+            await rename(path, join(retained, entry));
             state.retained.push({ name: entry, path: join(retained, entry) });
           }
         }
@@ -325,17 +383,7 @@ export async function createReleaseWorkspace(appRoot) {
         await attempt(() =>
           rm(temporary, { recursive: true, force: true, maxRetries: 3 }),
         );
-        await attempt(async () => {
-          const current = await inspect(lockPath);
-          if (
-            current &&
-            (current.ino !== lockIdentity.ino ||
-              current.dev !== lockIdentity.dev)
-          )
-            throw new Error('다른 실행의 릴리스 잠금을 보존했습니다.');
-          if (current) await unlink(lockPath);
-        });
-        await attempt(() => lock.close());
+        await attempt(() => owner.close());
         await attempt(() =>
           writeFile(
             join(recordDirectory, 'RUN.json'),
@@ -364,16 +412,7 @@ export async function createReleaseWorkspace(appRoot) {
         if (temporary)
           await rm(temporary, { recursive: true, force: true, maxRetries: 3 });
       },
-      async () => {
-        const current = await inspect(lockPath);
-        if (
-          current &&
-          current.ino === lockIdentity.ino &&
-          current.dev === lockIdentity.dev
-        )
-          await unlink(lockPath);
-      },
-      () => lock.close(),
+      () => owner.close(),
     ]) {
       try {
         await action();
