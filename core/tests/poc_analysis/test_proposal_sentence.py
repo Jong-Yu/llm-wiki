@@ -456,6 +456,79 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             schema = (directory / fixed["components"]["rules/submission.schema.json"]).read_bytes()
             self.assertEqual(request["execution"]["published_schema_sha256"], sha256(schema).hexdigest())
 
+    async def recover_parts(self, interrupt):
+        class Adapter(SyntheticAdapter):
+            async def preflight(self):
+                return {"provider": "codex", "cli_version": "synthetic-test"}
+
+        self.enterContext(patch("core.client.ai.segmented_input.PART_TRIGGER_CHARACTERS", 10))
+        self.enterContext(patch("core.client.proposal.part_characters_for", return_value=16))
+        self.store.save("parts.md", "## 첫 절\nPump.\n## 둘째 절\nFilter.\n", expected_revision=None)
+        cache = self.root / "parts"
+        options = dict(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                       work_dir=self.root / "private", part_cache=cache)
+
+        async def extract():
+            response = await self.http.post(f"/api/v1/tenants/{self.tenant}/analysis-proposals", json=dict(
+                request_id=uuid4().hex, document="parts.md", expected_source_revision=self.store.read("parts.md").revision,
+                expected_state_revision=ReviewStore(self.store).query("parts.md")["state_revision"], context_documents=[]))
+            self.assertEqual(response.status_code, 201, response.text[:300])
+            proposal, adapter = response.json()["data"], Adapter()
+            result = await run_proposal(**options, adapter=adapter, proposal_id=proposal["proposal_id"],
+                                        expected_proposal_revision=proposal["state_revision"])
+            return result, adapter.calls
+
+        async def lose_result(client, name, arguments):
+            if interrupt == "result" and name == "analysis_job_result_query":
+                raise OSError()
+            return await tool_call(client, name, arguments)
+
+        confirmed = False
+
+        async def lose_confirmation(http, method, path, body=None):
+            nonlocal confirmed
+            if confirmed and interrupt == "proposal":
+                raise AnalysisClientError("connection_failed")
+            if method == "GET" and "/requests/" in path:
+                if interrupt in {"link", "receipt"}:
+                    raise AnalysisClientError("connection_failed")
+                confirmed = True
+            return await _call(http, method, path, body)
+
+        async with self.app.router.lifespan_context(self.app):
+            with patch("core.client.proposal.tool_call", lose_result), patch("core.client.proposal._call", lose_confirmation):
+                first, calls = await extract()
+            self.assertEqual(calls, 2, first["error"])
+            [original] = cache.glob("documents/*/round-*/round.json")
+            marker = original.parent / "complete.json"
+            self.assertEqual(first["status"], "partial" if interrupt == "proposal" else "unconfirmed")
+            self.assertEqual(marker.exists(), interrupt == "proposal")
+            resume = dict(options, proposal_id=first["proposal_id"], resume_dir=first["work_dir"])
+            if interrupt == "receipt":
+                receipt = await run_proposal(**resume, receipt_request_id=first["link_request_id"])
+                self.assertEqual(receipt["status"], "receipt")
+                self.assertTrue(marker.exists())
+            adapter = Adapter()
+            recovered = await run_proposal(**resume, adapter=adapter if interrupt == "result" else None)
+            self.assertEqual(recovered["status"], "candidate_ready", recovered["error"])
+            self.assertTrue(recovered["candidate_saved"])
+            self.assertEqual(adapter.calls, 0)
+            self.assertTrue(marker.exists())
+            fresh, calls = await extract()
+            self.assertEqual((fresh["status"], calls), ("candidate_ready", 2))
+
+    async def test_recovered_result_then_link_seals_parts_without_rerunning_adapter(self):
+        await self.recover_parts("result")
+
+    async def test_recovered_link_without_adapter_seals_parts(self):
+        await self.recover_parts("link")
+
+    async def test_explicit_receipt_recovery_seals_parts(self):
+        await self.recover_parts("receipt")
+
+    async def test_confirmed_link_seals_parts_before_proposal_refresh(self):
+        await self.recover_parts("proposal")
+
     async def test_large_document_reruns_only_the_edited_part(self):
         """큰 문서의 전체 다시 추출은 나눠 추출을 쓰고, 고치지 않은 묶음은 AI를 다시 부르지 않는다(D-193)."""
         body = "".join(f"## 절 {n}\n장비{n}는 부품{n}를 사용한다.\n" for n in range(1, 4))

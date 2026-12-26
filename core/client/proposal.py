@@ -22,7 +22,7 @@ from core.client.ai.conflicts import separate
 from core.client.ai.draft_validation import fixed_basis, inspect
 from core.client.ai.lease import LeaseKeeper
 from core.client.ai.observations import execution_configuration
-from core.client.ai.part_reuse import PartStore, scope
+from core.client.ai.part_reuse import PartStore, complete_bound, scope
 from core.client.ai.part_workflow import run as run_parts
 from core.client.ai.segmented_input import needs_parts, part_characters_for
 from core.client.ai.timings import StageTimings
@@ -210,6 +210,12 @@ class ProposalExecution:
             raise AnalysisClientError("proposal_link_unconfirmed")
         return value
 
+    def complete_parts(self):
+        if self.part_cache and self.receipt["mode"] == "candidate" and self.receipt.get("candidate_ref"):
+            ref = self.receipt["result_ref"]
+            complete_bound(self.part_cache, self.directory / "part-round.json", ref.get("source_revision"),
+                [ref.get(key) for key in ("job_id", "run_id", "bundle_revision", "submission_sha256")])
+
     async def link(self, name, arguments, *, read_only=False):
         filename = name + "-link-request.json"
         body = read_record(self.directory, filename)
@@ -249,6 +255,7 @@ class ProposalExecution:
         self.pending = None
         if name == "candidate":
             self.candidate_saved = True
+            self.complete_parts()
         else:
             self.diagnostics_saved = True
         # 현재 상태와 저장 증거는 별개다. 자기 후보가 아닌 변경은 자동 승계하지 않는다.
@@ -316,6 +323,15 @@ class ProposalExecution:
                 self.receipt = self.checked_link(await _call(self.http, "GET", self.endpoint("/requests/" + receipt_request_id)))
                 self.candidate_saved = bool(self.receipt.get("candidate_ref"))
                 self.diagnostics_saved = self.receipt["mode"] == "diagnostics"
+                if resume and self.part_cache and not self.diagnostics_saved:
+                    # 영수증 단독 조회는 이 작업에서 보낸 연결 요청과도 일치할 때만 회차를 닫는다.
+                    try:
+                        body = read_record(self.directory, "candidate-link-request.json")
+                        if body and body["request_id"] == receipt_request_id and isinstance(body.get("result_ref"), dict):
+                            self.checked_link(self.receipt, body)
+                            self.complete_parts()
+                    except (AnalysisClientError, OSError, KeyError, TypeError, ValueError, RecursionError):
+                        pass
                 return self.finish("receipt")
             previous = read_record(self.directory, "execution.json") if resume else None
             start_body = read_record(self.directory, "start-request.json") if resume else None
@@ -494,13 +510,17 @@ class ProposalExecution:
             if parts and self.semantic_check:
                 # 별도 의미 검사는 전체 문서를 한 번에 읽어야 한다. AI를 부르기 전에 알린다.
                 raise AnalysisClientError("segmented_semantic_check_unavailable")
-            store = self.part_store(basis, document, adapter) if parts else None
             draft = read_record(self.directory, "draft.json")
             if draft is None:
                 await self.current()
                 self.emit("progress", phase="extracting")
             if draft is None and parts:
+                store = self.part_store(basis, document, adapter)
                 draft = await self.guarded(self.extract_parts(adapter, document, lease, store), lease)
+                if store:
+                    submission_hash = canonical_json_hash(draft["value"]["submission"])
+                    store.bind(self.directory / "part-round.json", target["source_revision"],
+                               [self.job_id, self.run_id, self.fixed["bundle_revision"], submission_hash])
                 record(self.directory, "draft.json", draft)
             elif draft is None:
                 cache = ({"cache_prefix_characters": assembled["cache_prefix_characters"]}
@@ -552,8 +572,6 @@ class ProposalExecution:
                 arguments = await self.submit_result(name, arguments)
                 await self.link(name, arguments)
             await submit("candidate", draft["value"]["diagnostics"])
-            if store:
-                store.complete()
             if self.semantic_check:
                 from core.client.semantic_check import run_semantic_check
                 report = read_record(self.directory, "semantic-report.json")

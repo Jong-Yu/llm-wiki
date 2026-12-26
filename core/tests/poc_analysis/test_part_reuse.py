@@ -5,9 +5,10 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from core.client.ai import segmented_input as inputs
-from core.client.ai.part_reuse import PartStore, rebase, scope
+from core.client.ai.part_reuse import PartStore, complete_bound, rebase, scope
 
 SIZE = 600
 
@@ -159,6 +160,49 @@ class PartReuseTests(unittest.TestCase):
         again.complete()
         # 저장까지 끝난 같은 판본을 다시 추출하면 사용자가 새 결과를 원한 것이다.
         self.assertFalse(any(self.reusable(self.store(source), source)))
+
+    def test_recovered_draft_seals_only_its_original_round(self):
+        source = document()
+        first = self.store(source)
+        path = self.root / "part-round.json"
+        first.bind(path, revision(source), "draft")
+        self.store(source + "수정")
+        latest = self.store(source)
+        self.assertNotEqual(first.round, latest.round)
+        self.assertFalse((first.round / "complete.json").exists())
+        for _ in range(2):
+            complete_bound(self.root, path, revision(source), "draft")
+        self.assertTrue((first.round / "complete.json").exists())
+        self.assertFalse((latest.round / "complete.json").exists())
+        self.assertEqual(self.store(source).round, latest.round)
+
+    def test_missing_moved_or_invalid_binding_never_seals_a_round(self):
+        source = document()
+        store = self.store(source)
+        path = self.root / "part-round.json"
+        args = revision(source), "draft"
+        store.bind(path, *args)
+        raw = path.read_bytes()
+        other = self.store(source, key="other")
+        moved = path.rename(self.root / "moved.json")
+        complete_bound(self.root, path, *args)
+        complete_bound(self.root, moved, *args)
+        moved.rename(path)
+        complete_bound(self.root, path, revision("수정"), "draft")
+        complete_bound(self.root, path, revision(source), "other")
+        with patch("core.client.ai.part_reuse.save_auxiliary", side_effect=OSError()):
+            complete_bound(self.root, path, *args)
+        for change in ({"scope_sha256": other.round.parent.name}, {"round": "../round-0000"},
+                       {"scope_sha256": "../other"}, {"source_revision": revision("수정")}, {"round": None}):
+            path.write_text(json.dumps({**json.loads(raw), **change}))
+            complete_bound(self.root, path, *args)
+        path.write_bytes(b"{")
+        complete_bound(self.root, path, *args)
+        path.write_bytes(raw)
+        outside = store.round.rename(self.root.parent / "outside")
+        store.round.symlink_to(outside, target_is_directory=True)
+        complete_bound(self.root, path, *args)
+        self.assertFalse(list(self.root.parent.rglob("complete.json")))
 
     def test_table_dimensions_within_the_part_are_not_line_numbers(self):
         value = payload(1)

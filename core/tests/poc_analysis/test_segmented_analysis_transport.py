@@ -119,6 +119,34 @@ class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(OntologyStore(store).query("large.md")["status"], "ready")
 
     @isolated_server
+    async def test_saved_graph_recovered_in_new_work_directory_seals_its_round(self):
+        from core.client.ai import workflow
+        self.large_registration(filler=8000)
+        cache = self.root / "part-cache"
+        original = workflow.tool_call
+
+        async def lose_confirmation(client, tool, arguments):
+            value = await original(client, tool, arguments)
+            if tool in {"analysis_job_ontology_generate", "analysis_job_result_query"}:
+                raise OSError()
+            return value
+
+        adapter = LargeAdapter()
+        adapter.part_characters = 4096
+        with patch.object(workflow, "tool_call", lose_confirmation), self.assertRaises(Exception) as stopped:
+            await self.execute(adapter, part_cache=cache)
+        self.assertEqual(client_error_code(stopped.exception), "analysis_result_unconfirmed")
+        [state] = cache.glob("documents/*/round-*/round.json")
+        marker = state.parent / "complete.json"
+        self.assertFalse(marker.exists())
+        self.assertEqual(adapter.calls, 2)
+        resumed = await prepare(base_url=self.base, tenant=self.tenant, job_id=self.job_id, token=self.user["token"],
+            work_dir=self.root / "work-second", adapter=adapter, reclaim=True, part_cache=cache)
+        self.assertTrue(resumed["ai_execution"]["resumed"])
+        self.assertEqual((adapter.calls, len(self.graph_writes())), (2, 1))
+        self.assertTrue(marker.exists())
+
+    @isolated_server
     async def test_large_reference_failure_resume_and_one_final_graph_over_real_mcp(self):
         store, jobs, text, original_conversion = self.large_registration()
         with patch.object(segmented_input, "ENABLED", True):

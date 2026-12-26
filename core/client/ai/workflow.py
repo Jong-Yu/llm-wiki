@@ -13,7 +13,7 @@ import os
 import stat
 from uuid import uuid4
 
-from core.common.json_codec import canonical_json_bytes
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.runtime.client_platform import open_new, is_windows, read_private, private_directory
 from core.client.inputs import receive_input, load_input
 from core.client.transport import AnalysisClientError, tool_call
@@ -212,16 +212,16 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                         await timings.wait("currentness", _current_input(client, common, selected, fixed, revision),
                                            operation="input", stage=stage)
 
-                    from .part_reuse import PartStore, scope
+                    from .part_reuse import PartStore, complete_registration, scope
                     part_characters = part_characters_for(underlying_adapter)
                     reuse = PartStore(part_cache, scope(captured["manifest"], document=document,
                         adapter=underlying_adapter, part_characters=part_characters, input_view=input_view,
                         rules_view=rules_view, components=captured["components"],
                         execution_config_sha256=execution_config_sha256)) if part_cache else None
+                    # 앱은 실행마다 새 작업 폴더를 쓴다. 묶음과 저장 요청의 회차는 작업별 고정 위치에 둔다.
+                    job_directory = private_directory(private_directory(part_cache) / job_id) if part_cache else directory.parent
                     result = await run_parts(fixed=fixed, directory=stage_directory, reuse=reuse,
-                        # 앱은 실행마다 새 작업 폴더를 쓴다. 고정 보관 위치가 있으면 끝난 묶음을 다음 실행이 재사용한다.
-                        job_directory=(private_directory(private_directory(part_cache) / job_id) if part_cache else directory.parent),
-                        document=document, adapter=adapter, lease=lease,
+                        job_directory=job_directory, document=document, adapter=adapter, lease=lease,
                         current=segment_current, executions=executions,
                         execution_config_sha256=execution_config_sha256, input_view=input_view,
                         rules_view=rules_view, semantic_check=semantic_check, timings=timings,
@@ -236,10 +236,14 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                         "execution": result["execution"], **result["payload"]}
                     await segment_current()
                     lease.check()
+                    if reuse:
+                        from core.client.proposal_records import result_payload
+                        reuse.bind(job_directory / f"part-round-{arguments['request_id']}.json", target["source_revision"],
+                                   [fixed["bundle_revision"], canonical_json_hash(result_payload(arguments))])
                     receipt = await timings.wait("storage", _store_result(client, "analysis_job_ontology_generate",
                         arguments, stage_directory), stage=stage, operation="save_complete_segmented_graph")
-                    if reuse and receipt.get("saved") is True:
-                        reuse.complete()
+                    if reuse and receipt.get("request_id") == arguments["request_id"]:
+                        complete_registration(part_cache, job_id, receipt)
                     receipts.append(receipt)
                     revision = receipt["job_revision"]
                     _record(stage_directory / "finished.json", {"status": "stored",

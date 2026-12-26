@@ -220,6 +220,10 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                     adapter, info, input_view=input_view, semantic_check=semantic_check, rules_view=rules_view)
             completed, prior_receipts = await timings.wait("preparation", completed_results(mcp, tenant=tenant,
                 job=job, profile=profile, execution_config_sha256=execution_config_hash), operation="verify_reuse")
+            if part_cache and prior_receipts:
+                from .ai.part_reuse import complete_registration
+                for result in prior_receipts:
+                    complete_registration(part_cache, job_id, result)
             required = {(target["document"], "prepare_wiki" if kind == "wiki" else "extract_ontology")
                         for target in job["targets"] for kind in job["outputs"]}
             if adapter is not None and required <= completed:

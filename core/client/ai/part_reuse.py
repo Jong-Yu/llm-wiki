@@ -9,6 +9,7 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 import os
+from pathlib import Path
 import re
 from uuid import uuid4
 
@@ -151,6 +152,50 @@ def read_auxiliary(path, valid, *, basis_sha256=None):
     return None
 
 
+def _round_binding(path, directory, source_revision, reference):
+    """초안과 회차가 모두 원래 위치에 있고 같은 판본일 때만 저장 영수증과 대조할 수 있게 한다."""
+    state = _read(directory, "round.json")
+    if not state or state["source_revision"] != source_revision:
+        raise ValueError()
+    info = directory.stat()
+    return {"scope_sha256": directory.parent.name, "round": directory.name, "source_revision": source_revision,
+            "binding_sha256": canonical_json_hash([str(path.absolute()), str(directory), info.st_dev, info.st_ino,
+                                                   state, reference])}
+
+
+def _complete(directory):
+    if not (directory / "complete.json").exists():
+        save_auxiliary(directory / "complete.json", {})
+
+
+def complete_bound(root, path, source_revision, reference):
+    """재개할 때 최신 회차를 열지 않는다. 옛 초안이나 보관함 오류는 저장 결과에 영향을 주지 않는다."""
+    try:
+        if root is None or not path.is_file():
+            return
+        binding = _read(path.parent, path.name)
+        if (not binding or not re.fullmatch(r"[0-9a-f]{64}", binding["scope_sha256"])
+                or not re.fullmatch(r"round-[0-9]{4}", binding["round"])):
+            return
+        directory = Path(root).absolute() / "documents" / binding["scope_sha256"] / binding["round"]
+        if directory.is_dir() and binding == _round_binding(path, directory, source_revision, reference):
+            _complete(directory)
+    except _FAILURES + (RecursionError,):
+        pass
+
+
+def complete_registration(root, job_id, result):
+    """등록은 실행 폴더가 달라져도 같은 작업의 저장 요청과 영수증을 대조한다."""
+    receipt = result.get("receipt") or {}
+    request_id = result.get("request_id")
+    if (root and result.get("job_id") == job_id and result.get("state") == "complete" and result.get("saved") is True
+            and isinstance(receipt, dict) and receipt.get("stage") == "extract_ontology"
+            and re.fullmatch(r"[0-9a-f]{32}", job_id) and isinstance(request_id, str)
+            and re.fullmatch(r"[0-9a-f]{32}", request_id)):
+        complete_bound(root, Path(root) / job_id / f"part-round-{request_id}.json", receipt.get("source_revision"),
+                       [receipt.get("bundle_revision"), receipt.get("payload_hash")])
+
+
 class PartStore:
     """문서별 회차 보관함. 한 회차는 한 원문 판본의 추출이며, 저장까지 끝나면 완료로 표시한다.
 
@@ -273,11 +318,20 @@ class PartStore:
         except _FAILURES:
             pass  # 이미 있거나 보관할 수 없다. 이번 추출 결과에는 영향이 없다.
 
+    def bind(self, path, source_revision, reference):
+        """서버에 보내기 전에 이 초안을 만든 문서별 회차를 고정한다."""
+        if self.round is None:
+            return
+        try:
+            save_auxiliary(path, _round_binding(path, self.round, source_revision, reference))
+        except _FAILURES + (RecursionError,):
+            pass
+
     def complete(self):
         """서버 저장을 확인한 뒤에만 부른다. 그 전에 실패하면 다음 실행이 이 회차를 이어 쓴다."""
         if self.round is None:
             return
         try:
-            write_new(self.round / "complete.json", b"{}")
+            _complete(self.round)
         except _FAILURES:
             pass
