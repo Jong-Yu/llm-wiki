@@ -549,6 +549,40 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
             with self.assertRaises(DocumentMetadataError):
                 capture.document("broken.md", root=True)
 
+    def test_find_by_path_skips_blank_lines_and_unusable_bounded_quotes(self):
+        self.document(plain=True, body="   \n본문\n" + " " * 1000 + "끝\n")
+        concepts = ConceptStore(self.wiki, ACTOR)
+        found = concepts.find("a.md", limit=1)
+        target = found["matches"][0]["target_ref"]
+        self.assertEqual(target["anchor"]["quote"], "본문")
+        self.assertEqual(concepts.query(target)["target"]["status"], "current")
+        self.assertIn("match_exceeds_anchor_limit", [item["reason"] for item in found["skipped"]])
+
+    def test_find_omits_lines_beyond_the_query_anchor_limit(self):
+        last = 1024 * 1024
+        self.document(plain=True, body="\n" * (last - 1) + "경계 안\n경계 밖\n")
+        concepts = ConceptStore(self.wiki, ACTOR)
+        found = concepts.find("경계")
+        self.assertEqual([item["original_text"] for item in found["matches"]], ["경계 안"])
+        self.assertEqual(concepts.query(found["matches"][0]["target_ref"])["target"]["status"], "current")
+        self.assertTrue(found["truncated"])
+        self.assertFalse(found["completeness"]["output"]["complete"])
+        self.assertIn("match_exceeds_anchor_limit", [item["reason"] for item in found["skipped"]])
+
+    def test_impact_limits_documents_by_best_candidate_after_explicit_links(self):
+        for name, kind in (("root.md", "system"), ("a.md", "concept"), ("z.md", "system")):
+            source = self.document(name, body="대시보드\n")
+            self.ontology.generate(name, source.revision, [
+                {"id": "board", "label": "대시보드", "type": kind, "evidence": "대시보드"}], [])
+        impact = ImpactStore(self.wiki)
+        result = impact.query("root.md", limit=1)
+        self.assertEqual([item["document"] for item in result["documents"]], ["z.md"])
+        self.assertEqual(result["candidates"][0]["reason"], "same_type_and_normalized_label")
+        self.assertIn("document_limit", [item["code"] for item in result["skipped"]])
+        self.document("link.md", body="[직접 연결](root.md)\n")
+        linked = impact.query("root.md", limit=1)
+        self.assertEqual([item["document"] for item in linked["documents"]], ["link.md"])
+
     def test_candidates_include_other_types_and_separator_spelling_after_exact_matches(self):
         # D-197: 유형이나 구분 기호만 다른 이름도 후보로 보이되, 이름·유형이 같은 후보가 먼저다.
         def add(name, *labels):

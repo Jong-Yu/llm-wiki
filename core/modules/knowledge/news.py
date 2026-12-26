@@ -83,9 +83,17 @@ class NewsStore:
                 continue
             latest, count = None, 0
             for entry in ledger["entries"]:
+                status = entry["status"]
+                if status == "pending":
+                    # 공개 뒤 기록 확정만 실패했을 수 있다. 원장을 고치지 않고 현재 판본과 이력을 대조한다.
+                    try:
+                        status = changes._status(self.store, document, entry, self.store.read(document).revision)
+                    except (OSError, ValueError):
+                        skipped.append({"kind": "document_saved", "reference": document, "code": "unreadable"})
+                        continue
                 moment = _instant(entry["recorded_at"])
                 actor = entry["actor"] or {}
-                if (entry["status"] != "committed" or moment is None or moment < since
+                if (status != "committed" or moment is None or moment < since
                         or actor.get("user_id") == self.actor["user_id"]):
                     continue
                 count += 1
@@ -131,13 +139,14 @@ class NewsStore:
         skipped = []
         with self.store._write_lock():
             entries, unavailable, _, truncated = _scan(self.store)
-        documents = [entry[0] for entry in entries[:MAX_TENANT_RESOURCES]]
-        if truncated or len(entries) > MAX_TENANT_RESOURCES:
-            skipped.append({"kind": "document", "reference": "tenant", "code": "resource_scan_limit"})
-        skipped.extend({"kind": "document", "reference": item["document"], "code": item["code"]} for item in unavailable)
+            documents = [entry[0] for entry in entries[:MAX_TENANT_RESOURCES]]
+            if truncated or len(entries) > MAX_TENANT_RESOURCES:
+                skipped.append({"kind": "document", "reference": "tenant", "code": "resource_scan_limit"})
+            skipped.extend({"kind": "document", "reference": item["document"], "code": item["code"]} for item in unavailable)
+            items = self._saved(documents, since, skipped)
         with files.coordination(self.store, create=True):
             state = self._read_state()
-        items = self._saved(documents, since, skipped) + self._relations(since, skipped)
+        items.extend(self._relations(since, skipped))
         seen = _instant(state["seen_until"])
         visible = sorted((item for item in items if item["key"] not in state["dismissed"]),
                          key=lambda item: (item["time"], item["key"]), reverse=True)[:MAX_NEWS_ITEMS]

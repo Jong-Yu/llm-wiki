@@ -149,6 +149,32 @@ class GlossaryTests(KnowledgeFixture, unittest.TestCase):
                 expected_state_revision=current["state_revision"], reason="isolated", actor=ACTOR)
             self.assertNotIn(candidate_claim["claim_id"], [claim["claim_id"] for claim in self.card("qualified.md")["relations"]])
 
+    def test_comments_follow_entity_snapshots_when_local_ids_are_reused(self):
+        source = self.document("reuse.md", body="A uses B.\nC uses D.\n")
+        self.generate("reuse.md")
+        accepted = self.accept("reuse.md")
+        entities = [dict(item, label=label, evidence="C uses D.") for item, label in zip(ENTITIES, "CD")]
+        entities.append(dict(ENTITIES[0], id="original"))
+        self.ontology.generate("reuse.md", source.revision, entities, [dict(RELATIONS[0], evidence="C uses D.")],
+                               expected_state_revision=accepted["state_revision"])
+        for key in ("a", "b"):
+            self.assertEqual(self.card("reuse.md", key)["comments"], [])
+        self.assertEqual([item["reason"] for item in self.card("reuse.md", "original")["comments"]],
+                         ["isolated contract test"])
+
+    def test_comments_include_corrected_endpoints_before_and_after_edits(self):
+        source = self.document("edit.md", body="A uses B.\nA uses C.\n")
+        entities = [*ENTITIES, dict(ENTITIES[1], id="c", label="C", evidence="A uses C.")]
+        self.ontology.generate("edit.md", source.revision, entities, deepcopy(RELATIONS))
+        for key, reason in (("c", "대상 수정"), ("b", "대상 복원")):
+            current = self.reviews.query("edit.md")
+            claim = current["claims"][0]
+            replacement = dict(_input(claim["value"]), object=key, evidence=f"A uses {key.upper()}.")
+            self.reviews.review("edit.md", action="edit", claim_id=claim["claim_id"], replacement=replacement,
+                                expected_state_revision=current["state_revision"], reason=reason, actor=ACTOR)
+        self.assertEqual([item["reason"] for item in self.card("edit.md", "c")["comments"]],
+                         ["대상 복원", "대상 수정"])
+
     def test_policy_entity_has_no_invented_quote_and_real_event_scope(self):
         current = self.reviews.query("a.md")
         replacement = _input(current["claims"][0]["value"])
@@ -161,6 +187,7 @@ class GlossaryTests(KnowledgeFixture, unittest.TestCase):
         entity = self.reviews.query("a.md")["effective_graph"]["entities"][-1]
         card = self.card(entity_id=entity["id"])
         self.assertEqual(card["entity"], entity)
+        self.assertEqual([item["reason"] for item in card["comments"]], ["isolated policy"])
         self.assertIsNone(card["source_passage"])
         self.assertEqual(card["source_passage_status"], "no_source_evidence")
         self.assertEqual(card["relations"][0]["origin"], "policy")
