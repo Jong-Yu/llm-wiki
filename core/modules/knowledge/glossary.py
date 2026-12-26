@@ -13,7 +13,7 @@ from core.common.json_codec import canonical_json_hash
 from core.modules.documents.listing import CatalogChangedError
 from .ontology_exploration import _ref
 from .schema import ConceptValidationError, documents, text, token
-from .values import _display_collection
+from .values import _claim_origin, _display_collection
 
 
 MAX_PASSAGE_CHARACTERS = 4000
@@ -82,9 +82,7 @@ def _source_passage(entry, entity):
 
 
 def _claim(owner, entry, claim, collection, value):
-    origin = ("policy" if claim.get("authored_kind") == "policy" or claim.get("policy_event_id")
-              or claim.get("latest_policy_event_id") else "independent" if claim.get("authored_event_id")
-              else "reviewed" if claim.get("review_event_id") else "machine")
+    origin = _claim_origin(claim)
     provenance = owner._claim_provenance(entry, claim)
     if claim.get("authored_event_id"):
         provenance["authored_event_id"] = claim["authored_event_id"]

@@ -12,6 +12,7 @@ import unicodedata
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.personal.web_evidence import WEB_SOURCE_FIELDS
+from .values import _authored_entities, _claim_origin, _relation_creations
 
 
 MAX_RESPONSE_BYTES = 24 * 1024
@@ -347,26 +348,25 @@ def _read_window(identifier, first, count, total_lines, candidates, cursor, item
                                 last + 1 if last < total_lines else None)}
 
 
-def _entity_context(knowledge, value):
+def _entity_context(entities, value):
     wanted = {value[key] for key in ("subject", "object") if isinstance(value.get(key), str)}
     provenance = value.get("provenance") or {}
     wanted.update(v for v in provenance.values() if isinstance(v, str))
-    graph = knowledge.get("effective_graph", {})
-    entities = {e["id"]: e for e in knowledge.get("machine_graph", {}).get("entities", [])}
-    entities.update({e["id"]: e for e in graph.get("entities", [])})
     return [{key: deepcopy(entity[key]) for key in ("id", "type", "label", "context", "identifiers") if key in entity}
             for key, entity in entities.items() if key in wanted]
 
 
 def _claim_items(identifier, material):
     knowledge, items = material["knowledge"], []
+    entities = {e["id"]: e for e in knowledge.get("machine_graph", {}).get("entities", [])}
+    entities.update({e["id"]: e for e in (knowledge.get("effective_graph") or {}).get("entities", [])})
     events = {event["id"]: index for index, event in enumerate(knowledge.get("history", []), 1)}
     for index, claim in enumerate(knowledge.get("claims", []), 1):
         value = claim.get("value", {})
         item = {"kind": "claim", "material_id": identifier, "item_id": f"c{identifier[1:]}:{index}",
             "claim_id": claim["claim_id"], "collection": claim.get("collection"),
             "decision": claim.get("decision", "unreviewed"), "needs_review": claim.get("needs_review", True),
-            "source_value": deepcopy(value), "entities": _entity_context(knowledge, value),
+            "source_value": deepcopy(value), "entities": _entity_context(entities, value),
             "source_revision": material["source_revision"], "state_revision": knowledge["state_revision"]}
         if claim.get("reviewed_value") != value:
             item["reviewed_value"] = deepcopy(claim.get("reviewed_value"))
@@ -375,20 +375,21 @@ def _claim_items(identifier, material):
                 item[key] = deepcopy(claim[key])
         if claim.get("review_event_id") in events:
             item["review_evidence_id"] = f"h{identifier[1:]}:{events[claim['review_event_id']]}"
-        item["origin"] = ("expert_policy" if claim.get("authored_kind") == "policy" or claim.get("policy_event_id") or claim.get("latest_policy_event_id")
-                          else "independent_relation" if claim.get("authored_event_id")
-                          else "source_review" if claim.get("review_event_id") else "machine")
+        item["origin"] = {"policy": "expert_policy", "independent": "independent_relation",
+                          "reviewed": "source_review", "machine": "machine"}[_claim_origin(claim)]
         items.append(item)
     for index, policy in enumerate(knowledge.get("policies", []), 1):
         items.append({"kind": "policy", "material_id": identifier, "item_id": f"p{identifier[1:]}:{index}",
                       "value": deepcopy(policy), "state_revision": knowledge["state_revision"],
                       "applicability_not_automatically_proven": True})
     relation_events = {event["id"]: index for index, event in enumerate(knowledge.get("relation_history", []), 1)}
+    creations = _relation_creations(knowledge)
     history_length = len(knowledge.get("history", []))
     for index, relation in enumerate(knowledge.get("authored_relations", []), 1):
         value = relation.get("value", {})
+        context = _authored_entities(relation, creations, entities)
         item = {"kind": "authored_relation", "material_id": identifier, "item_id": f"a{identifier[1:]}:{index}",
-                "value": deepcopy(relation), "entities": _entity_context(knowledge, value),
+                "value": deepcopy(relation), "entities": _entity_context(context, value),
                 "origin": "independent_relation", "state_revision": knowledge["state_revision"],
                 "applicability_not_automatically_proven": relation.get("kind") == "policy"}
         if relation.get("event_id") in relation_events:
@@ -597,6 +598,11 @@ def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None
         max_bytes = MAX_RESPONSE_BYTES
     elif type(max_bytes) is not int or not 8 * 1024 <= max_bytes <= MAX_RESPONSE_BYTES:
         raise ValueError("max_bytes must be from 8 KiB to the response limit")
+
+    def matching(context):
+        return {key for key, entity in context.items() if mentions(entity["label"], question)
+                or any(mentions(i["value"], question) for i in entity.get("identifiers", []))}
+
     wanted = terms(question)
     overlap = overlap_counter(wanted)
     groups = {}
@@ -610,11 +616,10 @@ def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None
         knowledge = material["knowledge"]
         entities = {e["id"]: e for e in knowledge.get("machine_graph", {}).get("entities", [])}
         entities.update({e["id"]: e for e in (knowledge.get("effective_graph") or {}).get("entities", [])})
-        matched = {key for key, value in entities.items()
-                   if mentions(value["label"], question)
-                   or any(mentions(i["value"], question) for i in value.get("identifiers", []))}
+        matched = matching(entities)
         history = _history_items(material_id, material)
         histories = {h["event"]["id"]: h for h in history}
+        creations = _relation_creations(knowledge)
         records = _claim_items(material_id, material)
         claim_values = {i["claim_id"]: i["source_value"] for i in records if i["kind"] == "claim"}
         local = defaultdict(list)
@@ -634,11 +639,20 @@ def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None
                          if isinstance(v, str)}
             if not endpoints:
                 continue
-            labels = tuple(sorted(folded(entities[e]["label"]) if e in entities else e for e in endpoints))
+            context, matches = entities, matched
+            historical = item["kind"] == "authored_relation" and item["value"].get("status") != "active"
+            if historical:
+                context = {e["id"]: e for e in item["entities"]}
+                matches = matching(context)
+            labels = tuple(sorted(folded(context[e]["label"]) if e in context else e for e in endpoints))
             # 동일 표면 이름은 함께 포장하되 문서별 ID/맥락은 유지하며 동일성으로 승격하지 않는다.
             key = ("relation", labels) if "object" in value else ("attribute", labels, value.get("property"))
+            if historical and not endpoints.issubset(context):
+                key = ("unresolved", item["item_id"])
             local[key].append(item)
-            score = 10 * len(endpoints & matched) + overlap(searchable(item))
+            # 옛 그래프 안에서만 유효한 ID 자체는 질문의 개체명으로 세지 않는다.
+            text = searchable(item, exclude=("id", "subject", "object") if historical else ())
+            score = 10 * len(endpoints & matches) + overlap(text)
             local_scores[key] = max(local_scores[key], score)
         for key, items in local.items():
             if not local_scores[key]:
@@ -651,23 +665,31 @@ def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None
                 if claim_id in knowledge.get("cleanup", {}).get("archived_claim_ids", []):
                     item["archived"] = True
                 item["source_evidence_ids"] = []
+                revision = knowledge.get("machine_graph", {}).get("source_revision", knowledge.get("source_revision"))
+                if raw["kind"] == "authored_relation":
+                    event = creations.get((raw["value"].get("event_id"), claim_id), {})
+                    revision = event.get("source_revision")
                 values = [raw.get("source_value"), raw.get("reviewed_value"), raw.get("value", {}).get("value")]
                 for value in values:
                     evidence = value.get("evidence") if isinstance(value, dict) else None
                     quote = evidence.get("quote") if isinstance(evidence, dict) else None
-                    if not quote or quote not in material["content"]:
+                    if not quote:
                         continue
-                    offset = material["content"].find(quote)
-                    first = _line_number(material["content"], offset)
-                    # 인용문은 한 번만 쓰는 문자열이라 줄 캐시에 넣지 않는다.
-                    last = first + len(_split_lines(quote)) - 1
+                    # 본문과 옛 전체 파일 근거 모두 검증 당시의 전체 파일 줄 번호를 쓴다.
+                    first, last = evidence.get("start_line"), evidence.get("end_line")
+                    if revision != material["source_revision"] or type(first) is not int or type(last) is not int:
+                        omissions.append({"material_id": material_id, "code": "initial_quote_unavailable"})
+                        continue
                     try:
-                        passage = _span_item(material_id, material, first, last)
-                        # 같은 인용문이 여러 번 등장해도 실제 제공한 전체파일 위치만 사용한다.
                         _span_quote(material, first, last)
                     except ValueError:
                         omissions.append({"material_id": material_id, "code": "initial_quote_limit"})
                         continue
+                    lines = _lines(material["content"])
+                    if quote not in "".join(lines[first - 1:last]):
+                        omissions.append({"material_id": material_id, "code": "initial_quote_unavailable"})
+                        continue
+                    passage = _span_item(material_id, material, first, last, lines=lines)
                     group["items"].append(passage)
                     item["source_evidence_ids"].append(passage["evidence_id"])
                 group["items"].append(item)

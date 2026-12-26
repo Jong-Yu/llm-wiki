@@ -16,8 +16,8 @@ from core.client.question_grounding import run_grounded_model
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.read_index import read_index, CanonicalIndexUnavailable
 from core.modules.documents.store import StorageBusyError, WikiStore
-from core.modules.knowledge.aggregation import prepare_question
-from core.modules.knowledge.question_evidence import initial_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
+from core.modules.knowledge.aggregation import lookup_question, prepare_question
+from core.modules.knowledge.question_evidence import initial_evidence, read_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
 from core.modules.knowledge.question_index import discover, NAMESPACE, _scope
 from core.modules.ontology.store import OntologyStore
 from core.modules.personal.workflow_io import observe_basis
@@ -46,6 +46,17 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         entities = [{**e, "evidence": quote} for e in ENTITIES]
         OntologyStore(self.wiki).generate("exception.md", source.revision, entities,
             [{**RELATIONS[0], "evidence": quote, "qualifiers": {"polarity": "negative", "condition": "during drydock"}}])
+
+    def test_initial_and_lookup_use_validated_body_lines_when_title_repeats_quote(self):
+        question = "Does A use B?"
+        basis = self.basis(question)
+        evidence = basis["documents"][0]["knowledge"]["claims"][0]["value"]["evidence"]
+        expected = f"s1:{evidence['start_line']}:{evidence['end_line']}"
+        lookup = lookup_question(self.wiki, ACTOR, question=question, documents=["a.md"], max_documents=1)
+        for result in (initial_evidence(basis, question), lookup["evidence"]["knowledge"]):
+            claim = next(item for item in result["items"] if item["kind"] == "claim")
+            self.assertEqual(claim["source_evidence_ids"], [expected])
+            self.assertEqual(resolve_evidence_ids(basis, [expected])[0]["quote"], "A uses B.")
 
     def test_other_document_negative_and_condition_are_served_with_exact_citations(self):
         self.exception()
@@ -271,6 +282,40 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         result = initial_evidence(self.basis(), "Does A use B?")
         self.assertTrue(any(i.get("value", {}).get("status") == "pending" for i in result["items"]))
         self.assertFalse(any(c["citation"]["kind"] == "policy" for c in result["citations"]))
+
+    def test_pending_additions_keep_original_entities_when_ids_are_reused(self):
+        from core.modules.reviews.relations import RelationStore
+        from core.modules.reviews.values import _input
+        source = self.document("cities.md", body="A uses B.\nB depends on A.\n")
+        self.generate("cities.md")
+        for kind in ("source", "policy"):
+            state = self.reviews.query("cities.md")
+            replacement = _input(state["machine_graph"]["relations"][0])
+            replacement.update(subject="b", object="a", predicate="depends_on", evidence="B depends on A.")
+            if kind == "policy":
+                replacement.pop("evidence")
+                replacement.pop("provenance")
+            RelationStore(self.wiki, ACTOR).create("cities.md", kind=kind, replacement=replacement,
+                request_id=uuid4().hex, expected_state_revision=state["state_revision"], reason="관계 추가")
+        updated = source.content.replace("A uses B.\nB depends on A.", "서울과 부산")
+        saved = self.wiki.save("cities.md", updated, expected_revision=source.revision)
+        entities = [dict(id=key, label=name, type="place", evidence="서울과 부산")
+                    for key, name in (("a", "서울"), ("b", "부산"))]
+        self.ontology.generate("cities.md", saved.revision, entities, [],
+            expected_state_revision=self.reviews.query("cities.md")["state_revision"])
+        basis = self.basis("서울", ["cities.md"])
+        additions = [row for row in read_evidence(basis, {"action": "claims"})["items"]
+                     if row["kind"] == "authored_relation"]
+        self.assertEqual({row["value"]["kind"] for row in additions}, {"source", "policy"})
+        for row in additions:
+            self.assertEqual(row["value"]["status"], "pending")
+            self.assertEqual({e["id"]: e["label"] for e in row["entities"]}, {"a": "A", "b": "B"})
+        self.assertEqual(basis["retrieval"]["relation_lookup_rows"], 0)
+        self.assertFalse(any(i["kind"] == "authored_relation" for i in initial_evidence(basis, "서울")["items"]))
+        # a.md의 현재 관계 하나와 cities.md의 과거 추가 두 건 모두 A에 연결된다.
+        self.assertEqual(discover(self.wiki, ACTOR, "A", [], [])["relation_lookup_rows"], 3)
+        old = initial_evidence(basis, "A")
+        self.assertEqual(sum(i["kind"] == "authored_relation" for i in old["items"]), 2)
 
     def test_independent_source_relation_and_undo_keep_ledger_and_applicability(self):
         from core.modules.reviews.relations import RelationStore

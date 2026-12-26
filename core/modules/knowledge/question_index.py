@@ -11,6 +11,7 @@ from core.common.read_index import read_index, CanonicalIndexUnavailable
 from core.modules.reviews.values import actor_basis, _actor
 from .concepts import ConceptStore
 from .ontology_exploration_index import observations, signature
+from .values import _authored_entities, _relation_creations
 
 NAMESPACE = "question_grounding_v1"
 # 큰 문서의 본문 단어가 가나다순으로 잘리지 않게 문서당 단어·질문당 색인 행 상한을 넉넉히 둔다.
@@ -20,7 +21,7 @@ MAX_QUERY_TERMS = 128
 GRAPH_NOT_READY = {"ontology_missing", "ontology_stale", "needs_reextraction"}
 # 그래프 점수 순위와 본문 드문 단어 순위를 번갈아 고른다(온톨로지가 없는 문서도 본문으로 찾는다).
 RANKING_POLICY = "graph_and_body_bm25_interleaved_v1"
-PROJECTION_VERSION = 2
+PROJECTION_VERSION = 3
 STOP_WORDS = frozenset("an the is are of to in for and or what how does do can this that please 알려줘 무엇 어떻게 그리고 대한 대해 설명 해줘".split())
 
 
@@ -78,14 +79,14 @@ def without_evidence(value, *, strip_quotes=False):
     return deepcopy(value)
 
 
-def searchable(value):
+def searchable(value, *, exclude=()):
     if isinstance(value, str):
         return value
     if isinstance(value, dict):
-        return " ".join(searchable(v) for k, v in value.items() if k not in {
+        return " ".join(searchable(v, exclude=exclude) for k, v in value.items() if k not in exclude and k not in {
             "evidence", "claim_id", "event_id", "review_event_id", "source_revision", "state_revision"})
     if isinstance(value, list):
-        return " ".join(searchable(v) for v in value)
+        return " ".join(searchable(v, exclude=exclude) for v in value)
     return ""
 
 
@@ -123,14 +124,16 @@ def _project(owner, document):
     records = [("claim", c) for c in snapshot.get("claims", [])]
     records += [("policy", p) for p in snapshot.get("policies", [])]
     records += [("authored", r) for r in snapshot.get("authored_relations", [])]
+    creations = _relation_creations(snapshot)
     for position, (kind, record) in enumerate(records):
         item = without_evidence(record, strip_quotes=True)
         item["archived"] = record.get("claim_id") in archived
         endpoints = set()
+        context = _authored_entities(record, creations, entities) if kind == "authored" else entities
         for value in (record.get("value"), record.get("reviewed_value")):
             if not isinstance(value, dict):
                 continue
-            pair = tuple(canonical_json_hash(folded(entities[e]["label"])) if isinstance(e, str) and e in entities else None
+            pair = tuple(canonical_json_hash(folded(context[e]["label"])) if isinstance(e, str) and e in context else None
                          for e in (value.get("subject"), value.get("object")))
             endpoints.add(pair)
         for variant, (subject, object_id) in enumerate(sorted(endpoints or {(None, None)}, key=str)):

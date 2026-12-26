@@ -35,6 +35,25 @@ def _display_collection(claim):
     original = claim.get("original_collection", claim.get("collection"))
     return "relations" if original == "relation_candidates" and claim.get("decision") in {"accept", "edit"} else original
 
+def _claim_origin(claim):
+    # 되돌림 이벤트는 감사용으로 남더라도 출처는 복원된 판단을 따른다.
+    if claim.get("authored_kind") == "policy" or claim.get("policy_event_id") or claim.get("latest_policy_event_id"):
+        return "policy"
+    if claim.get("authored_event_id"):
+        return "independent"
+    return "reviewed" if claim.get("decision") in {"accept", "edit", "reject", "defer"} else "machine"
+
+def _relation_creations(knowledge):
+    return {(event["id"], event["claim_id"]): event for event in knowledge.get("relation_history", [])
+            if event.get("action") == "relation_create"}
+
+def _authored_entities(relation, creations, current):
+    if relation.get("status") == "active":
+        return current
+    # 재추출하면 같은 ID가 다른 개체를 가리킬 수 있어 추가 당시의 개체만 쓴다.
+    event = creations.get((relation.get("event_id"), relation.get("claim_id")), {})
+    return {entity["id"]: entity for entity in event.get("entities", [])}
+
 def _value_selector(collection, value, field):
     if collection == "attributes" and field.startswith("value"):
         return "value"

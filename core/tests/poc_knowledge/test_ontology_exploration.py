@@ -11,7 +11,9 @@ from core.common.read_index import CanonicalIndexUnavailable
 from core.common.read_metrics import collect
 from core.modules.documents.listing import CatalogChangedError, InvalidCursorError
 from core.modules.documents.store import WikiStore
+from core.modules.knowledge.aggregation import prepare_question
 from core.modules.knowledge.concepts import ConceptStore
+from core.modules.knowledge.question_evidence import read_evidence
 from core.modules.knowledge import ontology_exploration as exploration
 from core.modules.knowledge import ontology_exploration_index as observations
 from core.modules.reviews.relations import RelationStore
@@ -278,6 +280,22 @@ class OntologyExplorationTests(KnowledgeFixture, unittest.TestCase):
             current = self.search(kind="document", document="a.md")["items"][0]
         self.assertEqual(projected.call_count, 1)
         self.assertEqual(current["relation_count"], 0)
+
+    def test_undo_accept_restores_machine_origin_and_keeps_audit_event(self):
+        accepted = self.accept()
+        self.assertEqual(self.neighbors()["edges"][0]["origin"], "reviewed")
+        undone = self.reviews.undo("a.md", event_id=accepted["event_id"], actor=ACTOR,
+            expected_state_revision=accepted["state_revision"], reason="승인 취소")
+        row = self.search(kind="concept", document="a.md")["items"][0]
+        edge = self.neighbors()["edges"][0]
+        relation = self.service.glossary("a.md", "a", undone["state_revision"])["relations"][0]
+        basis = prepare_question(self.wiki, ACTOR, documents=["a.md"], required_documents=[], claims=[], source_refs=[])
+        claim = read_evidence(basis, {"action": "claims"})["items"][0]
+        self.assertEqual(claim["decision"], "unreviewed")
+        self.assertEqual(relation["provenance"]["review_event_id"], undone["event_id"])
+        self.assertEqual(claim["review_evidence_id"], "h1:2")
+        self.assertEqual([item["origin"] for item in (row["previews"][0], edge, relation, claim)], ["machine"] * 4)
+        self.assertEqual(self.service.explore_types(document="a.md")["relations"][0]["machine"], 1)
 
     def test_history_only_publication_changes_state_and_prevents_aba(self):
         previous = self.search(kind="document", document="a.md")["items"][0]["ref"]

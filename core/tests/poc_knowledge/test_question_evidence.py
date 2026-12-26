@@ -5,7 +5,7 @@ from hashlib import sha256
 import unittest
 
 from core.common.json_codec import canonical_json_bytes
-from core.modules.knowledge.question_evidence import read_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
+from core.modules.knowledge.question_evidence import initial_evidence, read_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
 from core.modules.personal.question_runs import QuestionRunStore
 
 
@@ -220,6 +220,30 @@ class QuestionEvidenceTests(unittest.TestCase):
         citation = resolve_evidence_ids(self.basis, [item["evidence_id"]])[0]
         self.assertEqual((citation["kind"], citation["ledger"]), ("review", "relation"))
         self.assertNotIn("quote", citation)
+
+    def test_missing_historical_entities_do_not_fall_back_to_current_ids(self):
+        self.relation(status="pending")
+        result = read_evidence(self.basis, {"action": "claims"})
+        relation = next(item for item in result["items"] if item["kind"] == "authored_relation")
+        self.assertEqual(relation["entities"], [])
+        initial = initial_evidence(self.basis, "Mender Client")
+        self.assertFalse(any(item["kind"] == "authored_relation" for item in initial["items"]))
+
+    def test_historical_quote_needs_matching_revision_and_exact_lines(self):
+        knowledge = self.relation(status="pending")
+        event = knowledge["relation_history"][0]
+        event["entities"] = deepcopy(knowledge["machine_graph"]["entities"])
+        knowledge["claims"] = []
+        for revision, line in (("0" * 64, 2), (knowledge["source_revision"], 3), (knowledge["source_revision"], 2)):
+            with self.subTest(revision=revision, line=line):
+                event["source_revision"] = revision
+                event["value"]["evidence"].update(start_line=line, end_line=line)
+                result = initial_evidence(self.basis, "Mender Client", body_passages=False)
+                relation = next(item for item in result["items"] if item["kind"] == "authored_relation")
+                available = revision == knowledge["source_revision"] and line == 2
+                self.assertEqual(relation["source_evidence_ids"], ["s1:2:2"] if available else [])
+                self.assertEqual(bool(result["skipped"]), not available)
+                self.assertIn("h1:6", result["evidence_ids"])
 
     def test_pending_and_undone_independent_relations_remain_distinct(self):
         knowledge = self.relation(status="pending")
