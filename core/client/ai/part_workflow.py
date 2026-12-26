@@ -416,7 +416,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 save_auxiliary(path, {"basis_sha256": basis_sha256, "found": {str(at): row for at, row in found.items()}})
         separated, moved, places = conflicts.apply(graph, found, check)
         if found and not moved:
-            warnings = ["문서에 서로 다르게 적힌 관계를 찾았지만 저장 전 검사나 개수 한도 때문에 승인 목록으로 옮기지 못했다."]
+            warnings = [conflicts.NOT_MOVED]
         if warnings:
             diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
         _write(directory / "conflicting-relations.json", {"policy": conflicts.POLICY, "moved": moved,

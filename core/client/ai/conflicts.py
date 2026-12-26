@@ -3,6 +3,7 @@
 묶음은 서로를 보지 못해 양쪽 모두 원문 인용이 있으면 어긋나도 그대로 확정된다. 문서 전체와 확정될 관계를 한 번에 주고
 어긋나는 쌍만 찾는다. 앱은 어느 쪽이 맞는지 정하지 않는다. 해당 관계를 모두 양쪽 구절과 함께 후보로 옮긴다.
 조건·예외가 빠졌거나 한쪽이 더 자세한 것은 어긋남으로 보지 않는다. AI 실패는 추출 결과를 막지 않고 경고로 남긴다.
+나누지 않고 한 번에 추출한 문서는 AI가 이미 문서 전체를 봤으므로, 진단이나 관계에 어긋남의 흔적이 있을 때만 같은 일을 한다.
 """
 
 import json
@@ -10,10 +11,11 @@ import re
 
 from core.client.transport import AnalysisClientError
 from core.modules.ontology import constants
-from .candidate_recheck import MAX_SOURCE_CHARACTERS
+from .candidate_recheck import MAX_SOURCE_CHARACTERS, retarget
 from .part_links import _DATA, _REASON, _TEXT, _object
 
 POLICY = "whole_document_conflicts_v1"
+NOT_MOVED = "문서에 서로 다르게 적힌 관계를 찾았지만 저장 전 검사나 개수 한도 때문에 승인 목록으로 옮기지 못했다."
 SCHEMA = _object(conflicts={"type": "array", "items": _object(
     relations={"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
     quotes={"type": "array", "minItems": 2, "maxItems": 2, "items": _TEXT}, why=_REASON)})
@@ -80,10 +82,57 @@ def apply(graph, found, check):
                            for value in (item["subject"], item["object"]))
         candidates.append({**item, "id": f"conflict-{at:04}",
             "reason": reason[:constants.MAX_CANDIDATE_REASON_CHARACTERS],
-            "question": f"문서에 서로 다르게 적혀 있습니다. '{subject}'와 '{target}'의 이 관계를 쓸까요?"
+            "question": f"문서에 서로 다르게 적혀 있습니다. '{subject}', '{target}' 사이의 이 관계를 쓸까요?"
                         [:constants.MAX_CANDIDATE_QUESTION_CHARACTERS]})
     merged = {**graph, "relations": relations, "relation_candidates": candidates}
     return (merged, sorted(found), places) if check(merged, places)["passed"] else (graph, [], {})
+
+
+def _facing(item, other):
+    """같은 두 대상을 같은 관계로 이었지만 앞뒤나 긍정·부정이 반대인지 본다."""
+    if item["predicate"] != other["predicate"] or item["evidence"] == other["evidence"]:
+        return False
+    ends, others = (item["subject"], item["object"]), (other["subject"], other["object"])
+    return (ends == others[::-1] and ends[0] != ends[1]
+            or ends == others and item["qualifiers"]["polarity"] != other["qualifiers"]["polarity"])
+
+
+def suspected(graph, diagnostics):
+    """어긋난 관계가 있을 만한 결과인지 값만으로 본다. 어긋남인지는 여기서 정하지 않는다."""
+    relations = graph["relations"]
+    if any(_facing(item, other) for at, item in enumerate(relations) for other in relations[at + 1:]):
+        return True
+    for finding in diagnostics["findings"]:
+        place = finding["target"]
+        if not place or place["collection"] not in ("relations", "relation_candidates"):
+            continue
+        if finding["verdict"] == "contradicted":
+            return True
+        # 같은 어긋남을 AI가 ambiguous로 적을 때도 있다. 이유에 다른 관계의 근거를 옮겨 적었을 때만 본다.
+        if finding["verdict"] == "ambiguous" and place["index"] < len(graph[place["collection"]]):
+            target = graph[place["collection"]][place["index"]]
+            if any(item["evidence"] != target["evidence"] and item["evidence"].strip().rstrip(".") in finding["reason"]
+                   and {item["subject"], item["object"]} & {target["subject"], target["object"]}
+                   for item in relations if isinstance(item["object"], str) and isinstance(target["object"], str)):
+                return True
+    return False
+
+
+async def separate(value, *, source, inspect, call):
+    """한 번에 추출한 결과의 어긋난 관계를 승인할 후보로 옮긴다. inspect는 바꾼 결과를 저장 전 검사로 확인한다."""
+    graph, diagnostics = value["submission"], value["diagnostics"]
+    if not graph["relations"] or not suspected(graph, diagnostics):
+        return value
+
+    def check(submission, places):
+        return inspect({"submission": submission, "diagnostics": retarget(diagnostics, places)})
+
+    found, warnings = await find(graph, source=source, call=call)
+    separated, moved, places = apply(graph, found, check)
+    if found and not moved:
+        warnings = [NOT_MOVED]
+    return {**value, "submission": separated, "diagnostics": {**retarget(diagnostics, places),
+            "warnings": (diagnostics["warnings"] + warnings)[-100:]}}
 
 
 async def find(graph, *, source, call):
