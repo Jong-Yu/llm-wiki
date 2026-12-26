@@ -7,7 +7,7 @@ from jsonschema import Draft202012Validator
 from core.common.json_codec import canonical_json_hash
 from core.common.evidence_transport import expand_initial_citations
 from core.client.ai.contracts import AIAdapterError
-from core.client.question_citations import render_evidence_citations
+from core.client.question_citations import MAX_CITATIONS, render_evidence_citations
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
 from core.client.question_source_prefetch import (
@@ -682,9 +682,15 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                 checked, quote_report = quote_check.check_excerpts(step["content"], registry)
                 owner.record(f"evidence-quote-check-{step_index:02d}.json", quote_report)
                 step = {**step, "content": checked}
+            limit = MAX_CITATIONS
+            if handoff.get("template_ref") and clarification is None and coverage is None:
+                # 긴 산출물은 따로 적은 근거 목록이 본문과 자주 어긋난다. 본문 표식을 정본으로 쓰고 제공 여부는 그대로 검사한다.
+                from .question_template_writer import citation_limit, written_evidence_ids
+                limit = citation_limit(handoff)
+                step = {**step, "evidence_ids": written_evidence_ids(step["content"])}
             rendered = (coverage.render(step, registry, allow_not_checked=allow_not_checked)
                         if coverage is not None and clarification is None
-                        else render_evidence_citations(step["content"], step["evidence_ids"], registry))
+                        else render_evidence_citations(step["content"], step["evidence_ids"], registry, limit=limit))
             if check_draft and draft is None and clarification is None:
                 draft = {"content": step["content"], "evidence_ids": step["evidence_ids"]}
                 draft_step = step_index

@@ -420,6 +420,32 @@ class TemplateQuestionSourcesTests(ServerFixture):
         self.assertIn("material:start_line:end_line", prompt)
         self.assertEqual(result["value"]["citations"][0]["document"], "source-0.md")
 
+    def test_answer_over_sixty_four_citations_uses_body_markers_and_is_saved(self):
+        old = self.store.read("source-0.md")
+        content = "A uses B.\nB is a pump.\n\n" + "\n\n".join(f"요구사항 {i}을 보존한다." for i in range(80)) + "\n"
+        saved = self.store.save("source-0.md", content, expected_revision=old.revision)
+        OntologyStore(self.store).generate("source-0.md", saved.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        cited = [f"s1:{line}:{line}" for line in range(4, 144, 2)]
+        with TemporaryDirectory() as directory:
+            owner = self.owner(directory, execution)
+            text = "\n".join(f"조건 [[{identifier}]]" for identifier in cited)
+            # 모델이 따로 적는 목록은 64개에서 잘리고 끝 항목이 깨질 수 있다.
+            adapter = FakeAdapter([step("answer", content=text, evidence_ids=[*cited[:63], "s1:9:9 broken"])])
+            result, prompt = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+            self.assertEqual(result["evidence_ids"], cited)
+            payload = answer_payload(result, handoff=execution["handoff"], prompt=prompt)
+            self.submit(execution, {**payload, "request_id": uuid4().hex,
+                "expected_state_revision": execution["active"]["state_revision"],
+                "run_id": execution["active"]["runtime"]["run_id"],
+                "expected_conversation_revision": execution["conversation"]["revision"]})
+            stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+            self.assertEqual(len(stored["record"]["events"][-1]["citations"]), 70)
+        unserved = FakeAdapter([step("answer", content="조건 [[s1:9999:9999]]", evidence_ids=["s1:9999:9999"])])
+        execution = self.start(context={**self.context, "documents": ["source-0.md"]})
+        with TemporaryDirectory() as directory, self.assertRaises(AIAdapterError):
+            asyncio.run(run_grounded_model(self.owner(directory, execution), unserved, execution["handoff"]))
+
     def test_read_without_a_material_uses_the_only_document(self):
         self.template_ref = None
         execution = self.start(context={**self.context, "documents": ["source-0.md"]})
