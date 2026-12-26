@@ -810,12 +810,17 @@ class ProposalStore:
                     needed.add(resolved_id)
             if any(identifier not in rows or rows[identifier]["decision"] not in {"accept", "edit"} for identifier in needed):
                 raise ValueError("Recovered and selected claims require an actual new-generation review")
-            before_commit()
-            # 다른 주장·문서의 전체 승인으로 확대하지 않는 별도 비교 완료 기록이다.
-            self._event(state, "comparison_completed", request_id=request_id, reason=reason,
-                reviewed_claim_ids=sorted(needed), review_state_revision=current["state_revision"],
-                recovery_bindings=recoveries,
-                coverage="explicit_missing_and_selected_claims_only", other_claims_approved=False)
-            state["requests"][request_id] = fingerprint
-            self._write(path, state)
+            # 비교 중 승인이 취소될 수 있으므로 최종 대조부터 완료 기록까지 같은 잠금을 유지한다.
+            with self.store._write_lock():
+                before_commit()
+                _, _, _, latest = ReviewStore(self.store)._snapshot_locked(basis["target_document"])
+                if any(latest[key] != current[key] for key in ("source_revision", "graph_revision", "state_revision")):
+                    raise limits.InputConflictError("proposal_applied_basis_changed")
+                # 다른 주장·문서의 전체 승인으로 확대하지 않는 별도 비교 완료 기록이다.
+                self._event(state, "comparison_completed", request_id=request_id, reason=reason,
+                    reviewed_claim_ids=sorted(needed), review_state_revision=current["state_revision"],
+                    recovery_bindings=recoveries,
+                    coverage="explicit_missing_and_selected_claims_only", other_claims_approved=False)
+                state["requests"][request_id] = fingerprint
+                self._write(path, state)
             return self._view(proposal_id)

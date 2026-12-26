@@ -32,6 +32,7 @@ def observe(service, job, actor):
             _, dependencies, _ = capture.documents_locked(service.store, fixed["context_documents"], actor)
             basis.validate_captured(service.inputs, job, fixed, fixed["context_documents"],
                                     dependencies, basis.targets_locked(service.inputs, job))
+            basis.validate_plan_source_locked(service.inputs, job, fixed)
         return {"status": "current", "analysis_basis_revision": fixed["revision"],
                 "ruleset_ref": fixed["ruleset_ref"], "scope": "job_and_confirmed_saves"}
     except (InputConflictError, JobConflictError, RulesetError) as error:

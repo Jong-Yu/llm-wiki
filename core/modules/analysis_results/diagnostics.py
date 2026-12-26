@@ -198,6 +198,11 @@ def _validate_finding(finding, source, lines, payload, path="/diagnostics/findin
                 "The target collection and index must identify an item in this exact submission.")
 
 
+def check_size(value):
+    if len(canonical_json_bytes(value)) > MAX_DIAGNOSTIC_BYTES:
+        raise ResultError("diagnostic_limit")
+
+
 def validate(value, manifest, components, payload):
     """고정한 실제 위키/추출 문자에서 인용 위치와 초안 배열 대상을 확인한다."""
     if value is None:
@@ -206,8 +211,7 @@ def validate(value, manifest, components, payload):
         if type(value) is not dict or type(value.get("schema_version")) is not int:
             raise _diagnostic_error("invalid_diagnostics", "/diagnostics/schema_version",
                 "The diagnostic report must be an object with an integer schema_version.")
-        if len(canonical_json_bytes(value)) > MAX_DIAGNOSTIC_BYTES:
-            raise ResultError("diagnostic_limit")
+        check_size(value)
         if "rules/diagnostics.schema.json" in components:
             from jsonschema import Draft202012Validator
             published = json.loads(components["rules/diagnostics.schema.json"])
@@ -360,21 +364,26 @@ def semantic_summary(value):
                 "reason": "no_per_rule_assessment_reported", "finding_indices": []} for rule in SEMANTIC_RULES]}
 
 
-def observation(payload, manifest=None, *, validated=False):
+def observation(payload, manifest=None, *, validated=False, submission_hash=None):
     """불변 제출의 진단과 기준을 읽기용으로 묶는다. 그래프 claim/승인으로 변환하지 않는다."""
     value = payload.get("diagnostics")
     if value is None:
         return None
     basis = {key: payload[key] for key in ("job_id", "run_id", "bundle_id", "bundle_revision", "document", "stage")}
     basis.update(source_revision=payload["expected_revision"],
-                 submission_hash=canonical_json_hash(payload.get("submission", payload.get("content"))))
+                 submission_hash=submission_hash or canonical_json_hash(payload.get("submission", payload.get("content"))))
     if manifest is not None:
         basis.update(ruleset_ref=manifest["ruleset_ref"], extraction_ref=manifest["dependency"]["extraction"],
                      analysis_basis_revision=manifest.get("analysis_basis_revision"))
-        basis["evidence_source"] = ({"kind": "extraction", **manifest["dependency"]["extraction"]}
-                                    if manifest["stage"] == "prepare_wiki" else
-                                    {"kind": "wiki", "document": payload["document"],
-                                     "source_revision": payload["expected_revision"]})
+        if manifest["stage"] != "prepare_wiki":
+            basis["evidence_source"] = {"kind": "wiki", "document": payload["document"],
+                                        "source_revision": payload["expected_revision"]}
+        elif basis["extraction_ref"] is not None:
+            basis["evidence_source"] = {"kind": "extraction", **basis["extraction_ref"]}
+        else:
+            component = "data/registration.md"
+            basis["evidence_source"] = {"kind": "registration", "component": component,
+                                        "sha256": manifest["components"][component]["sha256"]}
     return {"report_id": payload["request_id"], "report_hash": canonical_json_hash(value),
             "origin": "client_reported", "human_approval": False,
             "validation": "structure_and_source_checked" if validated else "not_validated",

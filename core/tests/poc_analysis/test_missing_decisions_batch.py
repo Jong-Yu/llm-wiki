@@ -8,6 +8,7 @@ from core.api.dependencies import access_value
 from core.common.json_codec import canonical_json_hash
 from core.modules.analysis_inputs.contracts import InputConflictError, InputCorruptError, InputLimitError
 from core.modules.analysis_proposals.store import ProposalStore
+from core.modules.documents.store import StorageBusyError, WikiStore
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources import files as source_files
@@ -208,6 +209,48 @@ class MissingDecisionBatchTests(ServerFixture):
             completed = self.proposals.complete(proposal_id, uuid4().hex, result["state_revision"],
                 result["current_output"]["state_revision"], [], "확인", before_commit=lambda: None)
         self.assertEqual(completed["events"][-1]["kind"], "comparison_completed")
+
+    def test_completion_rechecks_review_after_concurrent_undo(self):
+        proposal_id = self.proposal["proposal_id"]
+        qualifiers = dict(polarity="positive", modality="asserted", condition=None, scope=None, time=None)
+        submission = dict(self.proposal["submission"], relations=[dict(row, qualifiers=qualifiers) for row in RELATIONS])
+        submitted = self.proposals.submit(proposal_id, uuid4().hex, self.proposal["state_revision"],
+            submission, [], before_commit=lambda: None)
+        applied = self.proposals.apply(proposal_id, uuid4().hex, submitted["state_revision"],
+            submitted["candidate_ref"]["candidate_revision"], before_commit=lambda: None)
+        reviews = ReviewStore(WikiStore(self.proposals.store.data_dir, lock_timeout_seconds=0))
+        claim = submitted["preview_claims"][0]["claim_id"]
+        accepted = reviews.review("example.md", action="accept", claim_id=claim,
+            expected_state_revision=applied["current_output"]["state_revision"], reason="확인", actor=self.proposals.actor)
+        bindings = self.proposals._recovery_bindings
+
+        def undo_during_comparison(*args):
+            reviews.undo("example.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"],
+                         reason="승인 취소", actor=self.proposals.actor)
+            return bindings(*args)
+
+        with patch.object(self.proposals, "_recovery_bindings", side_effect=undo_during_comparison):
+            with self.assertRaises(InputConflictError) as conflict:
+                self.proposals.complete(proposal_id, uuid4().hex, applied["state_revision"],
+                    accepted["state_revision"], [claim], "확인", before_commit=lambda: None)
+        self.assertEqual(conflict.exception.code, "proposal_applied_basis_changed")
+        self.assertEqual(self.proposals.read(proposal_id)["state_revision"], applied["state_revision"])
+
+        # 재승인 후에는 마지막 대조와 상태 파일 쓰기 사이에도 취소가 끼어들 수 없다.
+        accepted = reviews.review("example.md", action="accept", claim_id=claim,
+            expected_state_revision=reviews.query("example.md")["state_revision"], reason="재확인", actor=self.proposals.actor)
+        write = self.proposals._write
+
+        def check_lock(path, state):
+            with self.assertRaises(StorageBusyError):
+                reviews.undo("example.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"],
+                             reason="승인 취소", actor=self.proposals.actor)
+            write(path, state)
+
+        with patch.object(self.proposals, "_write", side_effect=check_lock):
+            completed = self.proposals.complete(proposal_id, uuid4().hex, applied["state_revision"],
+                accepted["state_revision"], [claim], "확인", before_commit=lambda: None)
+        self.assertEqual(completed["events"][-1]["review_state_revision"], accepted["state_revision"])
 
     def body(self, items, **changes):
         return {"request_id": uuid4().hex, "expected_state_revision": self.proposal["state_revision"],

@@ -82,7 +82,7 @@ def graph_checks(report, submission, source, document, revision, schema_check):
         raise
     entities, relations = submission["entities"], submission["relations"]
     candidates, attributes = submission["relation_candidates"], submission["attributes"]
-    validation = graph._ExtractionValidation(submission["schema_version"], source, document, revision)
+    validation = graph._ExtractionValidation(submission["schema_version"], source, document, revision, body_only=True)
     claims = [*relations, *candidates, *attributes]
 
     def quotes():
@@ -96,7 +96,7 @@ def graph_checks(report, submission, source, document, revision, schema_check):
                 if isinstance(item[field], dict):
                     try:
                         normalize_anchor(item[field], document=document, source_revision=revision,
-                                         source=source, evidence=item["evidence"])
+                                         source=source, evidence=item["evidence"], source_offset=validation.source_offset)
                     except (ValueError, UnicodeError) as error:
                         # canonical 검증기의 기존 invalid_ontology 오류 계약을 유지한다.
                         raise OntologyValidationError(str(error)) from error
