@@ -11,7 +11,7 @@ import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { isDocumentPath } from '@contracts/documents.contract';
 import { createChatRecovery } from '../api/chatRecovery';
 import { composeQuestion } from './externalMaterial';
-import { webBasisSummary } from './chatCitations';
+import { partialSearch, webBasisSummary } from './chatCitations';
 import {
   fitAttachment,
   nextPastedName,
@@ -119,12 +119,34 @@ export type KnowledgeChatModel = {
   clearDocumentScope: (document?: string) => void;
   setDocumentScope: (documents: readonly string[]) => void;
   /** 입력창 ‘@문서’로 고른 문서를 질문 범위에 더합니다(최대 8개). */
-  addDocumentScope: (document: string) => void;
+  addDocumentScope: (document: string) => 'added' | 'full' | 'rejected';
   diagnose: () => Promise<void>;
   acknowledgeConversation: () => void;
   retryRecovery: () => void;
   ensureAnswerArtifact: (turn: ChatTurn) => Promise<AnswerArtifact | null>;
 };
+
+/** 초안·설정·실행 기록이 전혀 없는 새 대화만 다시 쓸 수 있습니다. */
+function pristineChat(item: ChatThread): boolean {
+  return (
+    item.conversationId === null &&
+    item.title === '새 대화' &&
+    !item.draft &&
+    !item.attachments.length &&
+    !item.template &&
+    !item.webEnabled &&
+    !item.webQuery &&
+    item.retrievalScope === 'workspace' &&
+    !item.documents.length &&
+    item.draftRevision === null &&
+    item.questionTurnId === null &&
+    item.runId === null &&
+    !item.runNotices.length &&
+    !item.startUnconfirmed &&
+    item.noEvidenceQuestion === null &&
+    !item.searchNotice
+  );
+}
 
 /** 질문·접수 요청을 보호 저장하고 조회만으로 CLI를 재실행하지 않습니다. */
 export function useKnowledgeChat(
@@ -562,16 +584,7 @@ export function useKnowledgeChat(
       const preparedCount = Array.isArray(basis.documents)
         ? basis.documents.length
         : 0;
-      const retrieval = basis.retrieval;
-      // 관련 문서가 많아 순위로 고른 것은 알리지 않고, 읽지 못했거나 한도로 빠진 것이 있을 때만 알립니다(D-196).
-      // left_out이 없는 이전 서버에서는 둘을 나눌 수 없어 기존 complete 기준을 씁니다.
-      const partialRetrieval =
-        retrieval != null &&
-        typeof retrieval === 'object' &&
-        !Array.isArray(retrieval) &&
-        (Array.isArray(retrieval.left_out)
-          ? retrieval.left_out.length > 0
-          : retrieval.complete !== true);
+      const partialRetrieval = partialSearch(basis);
       setFoundCount(preparedCount);
       patchThread({
         searchNotice: `${partialRetrieval ? '검색 범위 일부만 확인했습니다. ' : ''}${restricted ? '선택한 문서에서' : '허용된 공간에서'} 관련 문서 ${preparedCount}개와 검토 근거를 준비했습니다.${web ? ` ${webBasisSummary({ web }) ?? ''}` : ''}`,
@@ -885,15 +898,27 @@ export function useKnowledgeChat(
       setError('질문에 사용할 문서 참조가 올바르지 않습니다.');
       return null;
     }
-    if (stateRef.current.threads.length >= 100) {
+    const current = stateRef.current;
+    const threads = current.threads.filter(
+      (item: ChatThread): boolean => !pristineChat(item),
+    );
+    if (threads.length >= 100) {
       setError('보존된 대화 100개에 도달했습니다. 기존 대화를 사용해 주세요.');
       return null;
     }
-    const next = { ...emptyChat(), documents: document ? [document] : [] };
+    const reusable =
+      current.threads.find(
+        (item: ChatThread): boolean =>
+          item.id === current.activeId && pristineChat(item),
+      ) ?? current.threads.find(pristineChat);
+    const next = {
+      ...(reusable ?? emptyChat()),
+      documents: document ? [document] : [],
+    };
     update({
-      ...stateRef.current,
+      ...current,
       activeId: next.id,
-      threads: [...stateRef.current.threads, next],
+      threads: [...threads, next],
     });
     acceptConversation(null);
     acceptRun(null);
@@ -935,7 +960,8 @@ export function useKnowledgeChat(
     if (locked.current || stateRef.current.pending) return null;
     let restored: ChatThread | null = null;
     await perform(async (): Promise<void> => {
-      if (!previous && stateRef.current.threads.length >= 100)
+      const reclaim = !previous && stateRef.current.threads.length >= 100;
+      if (reclaim && !stateRef.current.threads.some(pristineChat))
         throw new Error(
           '보존된 대화 100개에 도달했습니다. 기존 대화를 사용해 주세요.',
         );
@@ -963,14 +989,20 @@ export function useKnowledgeChat(
             ? current.record.data.title
             : '저장된 대화',
       };
+      // 조회에 성공한 뒤에만 빈 대화를 회수합니다.
+      const threads = reclaim
+        ? stateRef.current.threads.filter(
+            (item: ChatThread): boolean => !pristineChat(item),
+          )
+        : stateRef.current.threads;
       update({
         ...stateRef.current,
         activeId: restored.id,
         threads: previous
-          ? stateRef.current.threads.map((item: ChatThread): ChatThread =>
+          ? threads.map((item: ChatThread): ChatThread =>
               item.id === restored?.id ? restored : item,
             )
-          : [...stateRef.current.threads, restored],
+          : [...threads, restored],
       });
       acceptConversation(current);
       acceptRun(detail);
@@ -1342,7 +1374,7 @@ export function useKnowledgeChat(
           searchNotice: '',
         });
     },
-    addDocumentScope: (document: string): void => {
+    addDocumentScope: (document: string): 'added' | 'full' | 'rejected' => {
       const current = stateRef.current.threads.find(
         (item: ChatThread): boolean => item.id === stateRef.current.activeId,
       );
@@ -1350,18 +1382,19 @@ export function useKnowledgeChat(
         !current ||
         !isDocumentPath(document) ||
         current.documents.includes(document) ||
-        current.documents.length >= 8 ||
         locked.current ||
         stateRef.current.pending ||
         chatRunActive(run) ||
         chatAwaitingClarification(conversationRef.current)
       )
-        return;
+        return 'rejected';
+      if (current.documents.length >= 8) return 'full';
       patchThread({
         documents: [...current.documents, document],
         noEvidenceQuestion: null,
         searchNotice: '',
       });
+      return 'added';
     },
     diagnose,
   };

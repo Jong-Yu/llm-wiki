@@ -1,5 +1,6 @@
 /** 질문에 붙는 첨부 자료(붙여넣은 글·파일에서 읽은 글)의 모양과 질문 본문 안의 표기 방식입니다. */
 
+export type AddResult = 'added' | 'truncated' | 'full';
 export type ChatAttachment = {
   id: string;
   kind: 'text' | 'file';

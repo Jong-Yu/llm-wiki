@@ -22,7 +22,7 @@ import {
   shouldBecomeChip,
   totalCharacters,
 } from '../model/attachments';
-import type { ChatAttachment } from '../model/attachments';
+import type { AddResult, ChatAttachment } from '../model/attachments';
 import { AttachmentChips } from './AttachmentChips';
 import { ComposerMenu } from './ComposerMenu';
 import { ComposerWebSearch } from './ComposerWebSearch';
@@ -141,7 +141,6 @@ function ComposerModel({
   );
 }
 
-type AddResult = 'added' | 'truncated' | 'full';
 type ChatComposerProps = {
   draft: string;
   answeringClarification?: boolean;
@@ -183,7 +182,7 @@ type ChatComposerProps = {
   /** 입력창의 ‘@문서이름’으로 질문 범위에 문서를 더합니다(시안 CH-03). 없으면 @를 글자로만 씁니다. */
   mention?: {
     find: (query: string) => Promise<MentionSearch>;
-    onPick: (document: string) => void;
+    onPick: (document: string) => 'added' | 'full' | 'rejected';
     disabled: boolean;
   };
   /** 입력을 막는 이유(연결 필요·준비 중 등)입니다. 막혀 있으면 문구를 바꾸고 옵션을 숨깁니다. */
@@ -253,6 +252,7 @@ export function ChatComposer({
   const [results, setResults] = useState<MentionSearch | null>(null);
   const mentionOptions = results?.paths ?? [];
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [mentionFull, setMentionFull] = useState(false);
   // 고를 문서는 글자가 멈춘 뒤(0.2초) 한 번 찾고, 늦게 온 이전 응답은 버립니다.
   const findMention = useEffectEvent((query: string): Promise<MentionSearch> =>
     mention
@@ -291,16 +291,19 @@ export function ChatComposer({
     if (!mention || mention.disabled) return;
     const match = /(?:^|\s)@([^\s@]{0,40})$/.exec(value.slice(0, caret));
     const next = match ? match[1] : null;
+    setMentionFull(false);
     setMentionQuery(next);
     if (next !== mentionQuery) setResults(null);
   }
-  /** 고른 문서를 범위에 더하고 입력한 ‘@이름’은 지웁니다. */
+  /** 문서가 범위에 추가됐을 때만 입력한 ‘@이름’을 지웁니다. */
   function pickMention(document: string): void {
+    const result = mention?.onPick(document);
+    setMentionFull(result === 'full');
+    if (result !== 'added') return;
     const element = textareaRef.current;
     const caret = element?.selectionStart ?? draft.length;
     const before = draft.slice(0, caret).replace(/(^|\s)@[^\s@]{0,40}$/, '$1');
     onDraft(before + draft.slice(caret));
-    mention?.onPick(document);
     setMentionQuery(null);
     setResults(null);
     requestAnimationFrame((): void => {
@@ -390,7 +393,7 @@ export function ChatComposer({
   }
 
   /** 붙여넣은 자료의 한도를 확인한 결과를 같은 위치에 표시합니다. */
-  function addText(text: string, name?: string): void {
+  function addText(text: string, name?: string): AddResult {
     const result = onAddAttachment(text, name);
     setNotice(
       result === 'full'
@@ -399,6 +402,7 @@ export function ChatComposer({
           ? `너무 길어 앞부분만 담았어요 (한 번에 최대 ${ATTACHMENT_ITEM_LIMIT.toLocaleString()}자).`
           : null,
     );
+    return result;
   }
   /** 짧은 텍스트는 기본 붙여넣기를 사용해 커서 위치와 선택 범위를 보존합니다. */
   function paste(event: ClipboardEvent<HTMLTextAreaElement>): void {
@@ -554,6 +558,11 @@ export function ChatComposer({
         {reading && (
           <p className={styles.reading} role="status">
             <Spinner size={13} /> 파일을 읽는 중이에요…
+          </p>
+        )}
+        {mentionFull && scope?.names.length === 8 && (
+          <p className={styles.notice} role="status">
+            질문 범위에는 문서를 최대 8개까지 추가할 수 있어요.
           </p>
         )}
         {notice && !reading && (

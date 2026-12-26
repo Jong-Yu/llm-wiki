@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ChatAccess } from '../api/knowledgeChat.api';
 import { requestChat } from '../api/knowledgeChat.api';
 import type { ChatThread } from './chatState';
+import type { ChatMessage } from './chatTranscript';
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const summarySchema = z.object({
@@ -77,6 +78,7 @@ export function useConversationStatus(
   /** 고른 대화의 기록이 바뀌면(새 답) 다시 읽습니다. */
   revision: string,
   historyOpen: boolean,
+  visibleMessages: readonly ChatMessage[],
 ): ConversationStatus {
   const [summaries, setSummaries] = useState<
     ReadonlyMap<string, ConversationSummary>
@@ -146,8 +148,13 @@ export function useConversationStatus(
   const current = selected?.conversationId
     ? summaries.get(selected.conversationId)
     : undefined;
+  // 목록이 본문보다 먼저 갱신되거나 이전 답변 판본을 보고 있으면 읽음 처리를 미룹니다.
+  const displayed = visibleMessages.some(
+    (message: ChatMessage): boolean =>
+      message.kind === 'answer' && message.turn.id === current?.last_answer_id,
+  );
   useEffect((): void => {
-    if (!current?.unread || !current.last_answer_id) return;
+    if (!displayed || !current?.unread || !current.last_answer_id) return;
     const key = `${current.id}:${current.last_answer_id}`;
     if (marking.current.has(key)) return;
     marking.current.add(key);
@@ -169,7 +176,7 @@ export function useConversationStatus(
       .catch((): void => {
         marking.current.delete(key);
       });
-  }, [access.session, current]);
+  }, [access.session, current, displayed]);
   const mark = useCallback(
     (thread: ChatThread): ThreadMark =>
       threadMark(

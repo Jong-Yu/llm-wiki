@@ -130,6 +130,19 @@ export function citationWebUrl(value: KnowledgeValue): string | null {
   }
 }
 
+/** 실제 누락만 알리고, left_out이 없는 이전 서버는 complete로 판단합니다(D-196). */
+export function partialSearch(basis: KnowledgeValue | undefined): boolean {
+  const retrieval = basis?.retrieval;
+  return (
+    retrieval != null &&
+    typeof retrieval === 'object' &&
+    !Array.isArray(retrieval) &&
+    (Array.isArray(retrieval.left_out)
+      ? retrieval.left_out.length > 0
+      : retrieval.complete !== true)
+  );
+}
+
 /** 답변 당시 보관된 웹 조회 상태만 읽으며 이전 답변의 웹 결과를 대신 쓰지 않습니다. */
 export function webBasisSummary(
   basis: KnowledgeValue | undefined,

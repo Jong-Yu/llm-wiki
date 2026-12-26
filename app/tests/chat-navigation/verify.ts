@@ -137,12 +137,40 @@ async function verifyFollowUp(
       ),
       'failed',
     );
+    await js(
+      "document.documentElement.dataset.active='false'; window.dispatchEvent(new Event('fixture-activity'))",
+    );
     await js('window.__chatChecks.holdRetry=false');
   }
   await until('window.__chatChecks.replyFinal');
   await until(
     "document.body.innerText.includes('하한 미달 조건을 원래 자료에서 확인했습니다.')",
   );
+  if (mode === 'retry') {
+    // 보관된 화면에서 답변과 목록이 모두 도착해도 복귀하기 전에는 읽지 않았습니다.
+    const reads =
+      "window.__chatChecks.calls.filter(x=>x.operation==='conversationRead')";
+    await until(
+      `!!document.querySelector('#chat-history [aria-label="새 답 확인 필요"]')`,
+    );
+    assert.equal(await js(`${reads}.length`), 0);
+    // 좁은 화면에서는 복귀한 뒤에도 목록이 본문을 가리고 있습니다.
+    window.setSize(480, 800);
+    await until("!!document.querySelector('[role=log]')?.closest('[inert]')");
+    await js(
+      "document.documentElement.dataset.active='true'; window.dispatchEvent(new Event('fixture-activity'))",
+    );
+    await js(
+      'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+    );
+    assert.equal(await js(`${reads}.length`), 0);
+    window.setSize(1400, 900);
+    await until(`${reads}.length===1`);
+    assert.deepEqual(await js(`${reads}[0].input`), {
+      record_id: conversation,
+      answer_id: 'd'.repeat(32),
+    });
+  }
   assert.equal(
     await js("document.querySelector('textarea')?.value"),
     '다음에 보낼 질문',
@@ -266,6 +294,169 @@ async function verifyBackgroundStatus(): Promise<void> {
   assert.equal(await js(reads), before);
   await click('대화 목록 열기');
   await until(`${reads} > ${before}`);
+  // 목록에만 도착한 답변은 이전 본문을 열어도 읽음 처리하지 않습니다.
+  await js("location.hash='/chat?conversationId='+'a'.repeat(32)");
+  await until("document.body.innerText.includes('자료에서 확인되지 않음')");
+  assert.equal(
+    await js(
+      "window.__chatChecks.calls.some(x=>x.operation==='conversationRead')",
+    ),
+    false,
+  );
+}
+
+/** 빈 대화만 회수하고 새 대화와 처음 여는 저장 대화 모두에 자리를 만듭니다. */
+async function verifyEmptyRecovery(): Promise<void> {
+  const url =
+    pathToFileURL(join(root, 'renderer/index.html')).href + '?full-recovery';
+  const threads = 'JSON.parse(window.__chatChecks.recovery()).threads';
+  await window.loadURL(url + '#/chat?threadId=' + '1'.repeat(32));
+  await click('새 대화');
+  await until(`${threads}.length===7`);
+  await click('새 대화');
+  assert.equal(await js(`${threads}.length`), 7);
+  assert.equal(
+    await js('JSON.parse(window.__chatChecks.recovery()).activeId'),
+    '1'.repeat(32),
+  );
+  await window.loadURL(url + '&saved#/chat?conversationId=' + 'a'.repeat(32));
+  await until("document.body.innerText.includes('보존된 답변의 본문입니다.')");
+  await until(`${threads}.some(t=>t.conversationId==='a'.repeat(32))`);
+  for (const condition of [
+    "t.draft==='보존할 질문'",
+    "t.documents.includes('자료.md')",
+    "t.template==='tpl-'+'b'.repeat(32)",
+    't.webEnabled',
+    "t.attachments[0]?.text==='보존할 첨부'",
+    "t.conversationId==='b'.repeat(32)",
+  ])
+    assert.equal(await js(`${threads}.some(t=>${condition})`), true);
+}
+
+/** 저장된 답변과 범위를 복원한 뒤 입력할 수 있을 때까지 기다립니다. */
+async function openScopedChat(scenario: string): Promise<void> {
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      `?follow-up=scope&scenario=${scenario}#/chat?conversationId=` +
+      'a'.repeat(32),
+  );
+  await until(
+    "!!document.querySelector('[role=log] code') && !document.querySelector('textarea').disabled",
+  );
+}
+
+/** 인용 위치가 없는 답변의 코드와 링크는 원문대로 두고 본문의 번호만 숨깁니다. */
+async function verifyFallbackCitations(): Promise<void> {
+  await openScopedChat('code');
+  assert.deepEqual(
+    await js(
+      "[...document.querySelectorAll('[role=log] code')].map(x=>x.textContent.trim())",
+    ),
+    ['items[1]', 'items[1]'],
+  );
+  assert.equal(
+    await js("document.querySelector('code').closest('p').textContent"),
+    '확인한 값은 items[1]입니다.',
+  );
+  assert.equal(await js("document.body.innerText.includes('목록[1]')"), true);
+}
+
+/** 아홉 번째 문서는 거절 이유와 입력을 남기고, 자리가 생기면 같은 문서를 받습니다. */
+async function verifyMentionLimit(): Promise<void> {
+  await openScopedChat('mention');
+  const enter =
+    "document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))";
+  const option =
+    "document.querySelector('#knowledge-chat-mention-0')?.textContent.includes('mention-target')";
+  await setDraft('질문 @men');
+  await until(option);
+  await js(enter);
+  assert.equal(
+    await js("document.querySelector('textarea').value"),
+    '질문 @men',
+  );
+  await until(
+    "document.querySelector('form [role=status]')?.innerText.includes('8개')",
+  );
+  await click('doc0 범위에서 빼기');
+  await setDraft('질문 @ment');
+  await until(option);
+  await js(enter);
+  await until(
+    "document.querySelector('textarea').value==='질문 ' && document.body.innerText.includes('mention-target')",
+  );
+}
+
+/** 다음 질문에서 범위를 바꿔도 답변 당시 일부 검색 안내가 남습니다. */
+async function verifySearchNotice(): Promise<void> {
+  await openScopedChat('notice');
+  const warnings = `[...document.querySelectorAll('[role=log] article')]
+    .filter(x=>x.innerText.includes('검색 범위 일부만 확인했어요.'))
+    .map(x=>x.innerText.includes('확인한 값은') ? '현재' : x.innerText.includes('일부 자료를 검색했습니다.') ? '이전' : '순위')`;
+  const expected = ['이전', '현재'];
+  assert.deepEqual(await js(warnings), expected);
+  await click('doc1 범위에서 빼기');
+  await until(
+    "JSON.parse(window.__chatChecks.recovery()).threads[0].searchNotice===''",
+  );
+  assert.deepEqual(await js(warnings), expected);
+}
+
+/** 글자 수 또는 개수가 가득 차도 붙이지 못한 이름과 본문은 대화상자에 남습니다. */
+async function verifyPasteLimit(count: number): Promise<void> {
+  await openScopedChat(`paste-${count}`);
+  await click('새 대화');
+  await until(
+    "location.hash.includes('threadId=') && document.querySelector('textarea')?.value===''",
+  );
+  await js(`(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain','가'.repeat(${count === 2 ? 20000 : 320}));
+    for(let i=0;i<${count};i++) document.querySelector('textarea').dispatchEvent(
+      new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  })()`);
+  await until(
+    `document.querySelectorAll('form strong[title]').length===${count}`,
+  );
+  /** 첨부를 취소한 뒤에도 같은 입력을 다시 열 수 있습니다. */
+  async function openPaste(): Promise<void> {
+    await click('옵션 열기');
+    await js(
+      "[...document.querySelectorAll('[role=menuitem]')].find(x=>x.textContent.includes('자료 붙여넣기')).click()",
+    );
+    await until("!!document.querySelector('[role=dialog] textarea')");
+  }
+  await openPaste();
+  await js(`(() => {
+    for (const [tag,value] of [['input','추가 자료'],['textarea','보존할 메모']]) {
+      const field=document.querySelector('[role=dialog] '+tag);
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field),'value').set.call(field,value);
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    }
+  })()`);
+  await click('질문에 붙이기');
+  await until(
+    "document.querySelector('[role=dialog]')?.innerText.includes('첨부는 최대')",
+  );
+  assert.equal(
+    await js("document.querySelector('[role=dialog] input').value"),
+    '추가 자료',
+  );
+  assert.equal(
+    await js("document.querySelector('[role=dialog] textarea').value"),
+    '보존할 메모',
+  );
+  await click('취소');
+  await click('붙여넣은 텍스트 #1 지우기');
+  await openPaste();
+  await click('질문에 붙이기');
+  await until(
+    `!document.querySelector('[role=dialog]') && !!document.querySelector('form strong[title="추가 자료"]')`,
+  );
+  assert.equal(
+    await js("document.querySelectorAll('form strong[title]').length"),
+    count,
+  );
 }
 
 /** 등록 템플릿 전송 응답을 잃어도 영수증 확인 뒤 첨부와 초안만 비웁니다. */
@@ -457,6 +648,12 @@ async function verify(): Promise<void> {
     },
   );
   try {
+    await verifyEmptyRecovery();
+    await verifyFallbackCitations();
+    await verifySearchNotice();
+    await verifyMentionLimit();
+    await verifyPasteLimit(2);
+    await verifyPasteLimit(20);
     await verifyCitations();
     await verifyTemplateReceipt(false);
     await verifyTemplateReceipt(true);

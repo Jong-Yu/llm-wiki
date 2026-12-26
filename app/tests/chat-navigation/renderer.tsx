@@ -100,6 +100,16 @@ let entry: RecoveryEntry = {
             }
           : {}),
         questionTurnId: followUp ? '4'.repeat(32) : null,
+        ...(followUp === 'scope'
+          ? {
+              retrievalScope: 'selected',
+              documents: Array.from(
+                { length: 8 },
+                (_: unknown, i: number): string => `doc${i}.md`,
+              ),
+              searchNotice: '검색 범위 일부만 확인했습니다.',
+            }
+          : {}),
       },
       {
         ...emptyChat(),
@@ -111,6 +121,22 @@ let entry: RecoveryEntry = {
     ],
   }),
 };
+// 이전 버전에서 빈 대화로 가득 찬 복구함에도 초안과 질문 설정은 남아 있어야 합니다.
+if (new URLSearchParams(location.search).has('full-recovery'))
+  entry.payload = JSON.stringify({
+    activeId: t1,
+    pending: null,
+    threads: [
+      { ...emptyChat(), id: t1 },
+      { ...emptyChat(), draft: '보존할 질문' },
+      { ...emptyChat(), documents: ['자료.md'] },
+      { ...emptyChat(), template: 'tpl-' + b },
+      { ...emptyChat(), webEnabled: true },
+      { ...emptyChat(), material: '보존할 첨부' },
+      { ...emptyChat(), conversationId: b },
+      ...Array.from({ length: 93 }, emptyChat),
+    ],
+  });
 const connection = {
   ok: true,
   data: {
@@ -246,7 +272,32 @@ function clarificationRecord(): ChatEnvelope {
         },
       ],
     };
-  else if (followUp)
+  else if (followUp === 'scope') {
+    events[1] = {
+      id: 'e'.repeat(32),
+      role: 'assistant',
+      reply_to: '4'.repeat(32),
+      content: '확인한 값은 `items[1]`입니다. [1]\n\n```js\nitems[1]\n```\n\n[목록[1]](#list)',
+      citations: [{ kind: 'document', document: 'doc0.md', quote: '값' }],
+      basis: { retrieval: { complete: true, left_out: ['size_budget'] } },
+    };
+    events.unshift(
+      { id: '5'.repeat(32), role: 'user', content: '이전 서버의 검색' },
+      {
+        id: '6'.repeat(32),
+        role: 'assistant',
+        content: '일부 자료를 검색했습니다.',
+        basis: { retrieval: { complete: false } },
+      },
+      { id: '7'.repeat(32), role: 'user', content: '순위로 고른 자료' },
+      {
+        id: '8'.repeat(32),
+        role: 'assistant',
+        content: '순위로 고른 자료입니다.',
+        basis: { retrieval: { complete: false, left_out: [] } },
+      },
+    );
+  } else if (followUp)
     events[1] = {
       id: 'e'.repeat(32),
       role: 'assistant',
@@ -618,7 +669,9 @@ Object.defineProperty(window, 'wiki', {
                     id: a,
                     status: answered ? 'answered' : 'waiting',
                     updated_at: '2026-10-29T00:00:00.000Z',
-                    last_answer_id: answered ? answer : null,
+                    last_answer_id: checks.replyFinal
+                      ? 'd'.repeat(32)
+                      : answered ? answer : null,
                     unread: answered,
                   },
                 ],

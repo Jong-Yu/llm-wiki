@@ -40,6 +40,7 @@ import {
 } from '../api/knowledgeChat.api';
 import type { ChatAccess, MentionSearch } from '../api/knowledgeChat.api';
 import { useKnowledgeChat } from '../model/useKnowledgeChat';
+import { partialSearch } from '../model/chatCitations';
 import { answerFileTitle } from '../model/fileSummary';
 import {
   buildChatTranscript,
@@ -270,7 +271,7 @@ function ConnectedKnowledgeChat({
   const mention = useMemo(
     (): {
       find: (query: string) => Promise<MentionSearch>;
-      onPick: (document: string) => void;
+      onPick: typeof addDocumentScope;
       disabled: boolean;
     } => ({
       find: (query: string): Promise<MentionSearch> => {
@@ -319,6 +320,12 @@ function ConnectedKnowledgeChat({
       }
     return [...paths];
   }, [model.thread.documents, transcript]);
+  const panes = useChatPanes(
+    location,
+    !!location.answer,
+    navigationError,
+    onNavigate,
+  );
   // 아직 보내지 않은 빈 대화는 목록에 쌓지 않습니다.
   const listedThreads = model.threads.filter(
     (item: ChatThread): boolean => !!item.conversationId || !!item.draft,
@@ -329,6 +336,13 @@ function ConnectedKnowledgeChat({
     navigationError ? null : model.thread,
     model.conversation?.revision ?? '',
     location.panel === 'history',
+    active &&
+      locationMatches &&
+      panes.conversationVisible &&
+      !loading &&
+      model.conversation?.record.id === model.thread.conversationId
+      ? visibleMessages
+      : [],
   );
   const savedThreads = sortThreads(listedThreads, status.mark);
   // 주소가 사라진 경우 실제 저장한 대화만 서버의 마지막 변경 시각 순으로 안내합니다.
@@ -409,7 +423,7 @@ function ConnectedKnowledgeChat({
     closeEvidence,
     openEvidence,
     rememberFocus,
-  } = useChatPanes(location, !!evidence, navigationError, onNavigate);
+  } = panes;
   const historyDrawer = historyVisible && layout === 'narrow';
   useLayoutEffect((): void => {
     const panel = messages.current;
@@ -932,10 +946,7 @@ function ConnectedKnowledgeChat({
                       }}
                       citations={message.citations}
                       noWiki={question?.noEvidence ?? false}
-                      partialSearch={
-                        latest?.id === turn.id &&
-                        latestSearch.startsWith('검색 범위 일부만')
-                      }
+                      partialSearch={partialSearch(turn.basis)}
                       title={downloadTitle(model.thread.title)}
                       suggested={
                         templateById(question?.template?.id ?? '')
