@@ -25,6 +25,10 @@ def source_basis(content):
     return basis
 
 
+def basis_id(basis):
+    return read_evidence(basis, read(basis))["evidence_ids"][0].split(":")[0]
+
+
 def read(basis, **query):
     return {"action": "read", "material_id": "d1", "start_line": 1, "line_count": 79, "limit": 10, **query}
 
@@ -80,6 +84,24 @@ class WholeWindowReadTests(unittest.TestCase):
         wide = read(basis, start_line=last, line_count=60)
         self.assertEqual(read_evidence(basis, wide, whole_window=True, section_window=True),
                          read_evidence(basis, wide, whole_window=True))
+
+    def test_widened_read_never_loses_the_requested_lines_to_the_byte_limit(self):
+        # 단락 하나가 약 3 KB라 제목부터 넓히면 요청한 뒤쪽 줄이 응답 한도 밖으로 밀린다.
+        content = "## Topic\n\n" + "".join(f"Clause {index} " + "x" * 2500 + "\n\n" for index in range(1, 21))
+        basis = source_basis(content)
+        query = read(basis, start_line=39, line_count=3)
+        narrow = read_evidence(basis, query, whole_window=True)
+        self.assertEqual(read_evidence(basis, query, whole_window=True, section_window=True), narrow)
+        self.assertIn("Clause 19 ", narrow["items"][0]["text"])
+        # 좁은 창도 한도를 넘으면 offset 이어 읽기가 같은 창의 단락을 한 번씩만 준다.
+        ids, offset = [], 0
+        while offset is not None:
+            page = read_evidence(basis, read(basis, start_line=3, line_count=38, offset=offset, limit=20),
+                                 whole_window=True, section_window=True)
+            ids.extend(page["evidence_ids"])
+            offset = page["next_offset"]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue({f"{basis_id(basis)}:{line}:{line}" for line in range(3, 41, 2)} <= set(ids))
 
     def test_byte_budget_still_pages_and_offset_recovers_every_passage_once(self):
         content = "".join(f"Clause {index} " + "x" * 2500 + "\n\n" for index in range(1, 21))

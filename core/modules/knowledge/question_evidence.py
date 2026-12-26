@@ -474,6 +474,25 @@ def _compact_review(item):
 
 
 def read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False):
+    """_read_evidence와 같다. 넓힌 read가 응답 한도에 걸려 요청한 줄을 다 담지 못하면 요청한 창 그대로 읽는다."""
+    def run(value, widen):
+        return _read_evidence(basis, value, ranked_search=ranked_search, whole_window=whole_window, section_window=widen)
+
+    result = run(query, section_window)
+    if section_window is True and query.get("action") == "read" and query.get("line_count") is not None:
+        # 넓힐지는 첫 쪽으로 정한다. offset으로 이어 읽는 쪽도 같은 창의 단락 번호를 쓰게 된다.
+        page = run({**query, "offset": 0}, True) if query.get("offset") else result
+        window = page["read_window"]
+        first = query.get("start_line") or 1
+        wanted = [first, first + query["line_count"] - 1]
+        remaining = window["remaining_ranges"]
+        if window["requested_range"] != wanted and remaining and remaining[0][0] <= wanted[1]:
+            # 넓힌 앞부분만 되풀이해 받아 이어 읽기가 멈추지 않게 한다.
+            return run(query, False)
+    return result
+
+
+def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False):
     """검색·원문 범위·현재 주장·검토 이력을 고정 근거 안에서만 제한해 제공한다.
 
     whole_window는 read의 요청 줄 창을 limit 단락에서 끊지 않는다. 응답 바이트 한도와
