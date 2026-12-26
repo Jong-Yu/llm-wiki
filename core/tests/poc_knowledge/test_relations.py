@@ -15,9 +15,12 @@ from core.modules.reviews.values import _input
 from core.modules.reviews.contracts import ReviewConflictError, ReviewCorruptError, ReviewLimitError
 from core.modules.reviews.cleanup import CleanupStore
 from core.modules.documents.store import CleanupFailure
+from core.modules.knowledge.aggregation import review_queue
 from core.modules.knowledge.concepts import ConceptStore
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.impact_history import _review_prefix
+from core.modules.knowledge.todo import todo_query
+from core.modules.notifications.store import NotificationStore
 from core.modules.access.policy import AccessDenied
 
 
@@ -152,6 +155,31 @@ class RelationTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(len(state['relation_history']), 1)
         payload['expected_state_revision'] = state['state_revision']
         with self.assertRaises(ValueError): self.relations.create('a.md', **payload)
+
+    def test_reextraction_queues_pending_addition_once_and_excludes_undone_relation(self):
+        undone = self.relations.create('a.md', **self.payload())
+        self.relations.undo('a.md', kind='source', event_id=undone['event_id'], request_id=uuid4().hex,
+                            expected_state_revision=undone['state_revision'], reason='추가 취소')
+        added = self.relations.create('a.md', **self.payload())
+        accepted = self.accept()
+        notices = NotificationStore(self.wiki, ACTOR)
+        self.assertEqual(todo_query(self.wiki, ACTOR, notices)['total_items'], 0)
+
+        self.generate(force_generation=True, expected_state_revision=accepted['state_revision'])
+        state = self.reviews.query('a.md')
+        self.assertEqual(state['current_pending_history'], [accepted['event_id']])
+        expected = [accepted['event_id'], added['event_id']]
+        for coverage, documents in (('selected', ['a.md']), ('tenant', [])):
+            page = review_queue(self.wiki, ACTOR, documents=documents, correspondence_ids=[],
+                                coverage=coverage, states=['pending'])
+            self.assertTrue(page['complete'])
+            self.assertCountEqual([(item['kind'], item['event_id']) for item in page['items']],
+                                  [('pending_document_event', event_id) for event_id in expected])
+        for states in (['pending'], None):
+            page = todo_query(self.wiki, ACTOR, notices, states=states)
+            self.assertEqual(page['kind_counts']['relation'], 2)
+            self.assertCountEqual([item['event_id'] for item in page['items']], expected)
+        self.assertEqual(todo_query(self.wiki, ACTOR, notices, states=['defer'])['total_items'], 0)
 
     def test_concurrent_cas_only_one_creation_and_changed_replay_rejected(self):
         payload = self.payload(); barrier = Barrier(2)

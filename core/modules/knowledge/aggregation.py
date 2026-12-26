@@ -118,8 +118,11 @@ def _queue_items(resources, skipped, states):
                 if decision in states and claim["needs_review"]:
                     items.append({"key": f"document:{reference}:claim:{claim['claim_id']}",
                         "kind": "document_claim", "status": decision, "ref": ref, "claim": claim})
-            for event_id in value.get("current_pending_history", value["pending_history"]):
-                if "pending" in states:
+            if "pending" in states:
+                pending = list(value.get("current_pending_history", value["pending_history"]))
+                pending.extend(item["event_id"] for item in value.get("authored_relations", [])
+                               if item["status"] == "pending")
+                for event_id in dict.fromkeys(pending):
                     items.append({"key": f"document:{reference}:pending:{event_id}",
                         "kind": "pending_document_event", "status": "pending", "ref": ref, "event_id": event_id})
             if value["status"] != "ready" and "pending" in states:

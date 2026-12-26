@@ -420,6 +420,22 @@ class NotificationTest(unittest.TestCase):
         self.assertEqual(notice['origin'], 'client_reported')
         self.assertEqual(len(self.service().list()['items']), 1)
 
+    def test_failure_receipt_survives_source_update(self):
+        event = ReportedEvent(request_id=uuid4().hex, source_ref=self.source, title='등록 실패',
+                              kind='failed', device_id='1' * 32, device_name='A')
+        self.assertFalse(self.service().reported_event(event, self.auth)['replayed'])
+        staged = self.sources.stage(BytesIO(b'Updated text.\n'), kind='text', title='Pump', format='txt')
+        self.sources.commit(staged, **self.scope, request_id=uuid4().hex, source_id=self.source['source_id'],
+            expected_registration_revision=self.source['registration_revision'], authorize=self.auth)
+
+        self.assertTrue(self.service().reported_event(event, self.auth)['replayed'])
+        for change, code in (({'title': '다른 신고'}, 'request_conflict'),
+                             ({'request_id': uuid4().hex}, 'source_basis_changed')):
+            with self.assertRaises(JobConflictError) as error:
+                self.service().reported_event(event.model_copy(update=change), self.auth)
+            self.assertEqual(error.exception.code, code)
+        self.assertEqual(len(self.service().list()['items']), 1)
+
     def test_standalone_failure_reports_cannot_be_reclaimed(self):
         for kind in ('failed', 'stopped'):
             with self.subTest(kind=kind):

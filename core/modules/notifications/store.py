@@ -1108,16 +1108,6 @@ class NotificationStore:
             payload.pop('diagnostic_codes', None)
         with self.sources._coordination_lock(create=True):
             self.actor = records.authorized(authorize, *self.scope[:2])
-            self._source(payload['source_ref'])
-            if payload.get('job_id'):
-                from core.modules.analysis_jobs.store import JobStore
-                job = records.owned_state(JobStore(self.store), payload['job_id'], *self.scope[:2])
-                if {key: job['source_ref'][key] for key in SOURCE_KEYS} != payload['source_ref']:
-                    raise JobConflictError('execution_basis_changed')
-            if payload.get('conversion_ref'):
-                report = self._conversion(payload['conversion_ref'])
-                if report['manifest']['source_ref'] != payload['source_ref']:
-                    raise JobConflictError('conversion_basis_changed')
             with self.database() as db:
                 digest = canonical_json_hash(payload)
                 previous = db.execute('SELECT payload_hash FROM requests WHERE tenant=? AND user_id=? AND profile=? AND request_id=?',
@@ -1126,6 +1116,17 @@ class NotificationStore:
                     if previous['payload_hash'] != digest:
                         raise JobConflictError('request_conflict')
                     return dict(replayed=True)
+                # 새 신고에만 현재 원본·작업·변환 기준을 적용한다.
+                self._source(payload['source_ref'])
+                if payload.get('job_id'):
+                    from core.modules.analysis_jobs.store import JobStore
+                    job = records.owned_state(JobStore(self.store), payload['job_id'], *self.scope[:2])
+                    if {key: job['source_ref'][key] for key in SOURCE_KEYS} != payload['source_ref']:
+                        raise JobConflictError('execution_basis_changed')
+                if payload.get('conversion_ref'):
+                    report = self._conversion(payload['conversion_ref'])
+                    if report['manifest']['source_ref'] != payload['source_ref']:
+                        raise JobConflictError('conversion_basis_changed')
                 workflow_id = payload['conversion_ref']['conversion_id'] if payload.get('conversion_ref') else identity('reported', body.request_id)
                 try:
                     value = self._get(db, workflow_id)
