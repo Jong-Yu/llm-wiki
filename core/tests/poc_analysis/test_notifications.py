@@ -710,6 +710,69 @@ class NotificationTest(unittest.TestCase):
         self.assertEqual(stale.exception.code, 'conversion_basis_changed')
 
 
+    def publish_fresh(self, *, delivery=True, publication=True):
+        fresh = self.conversion_body.model_copy(update={'request_id': uuid4().hex})
+        plans = PlanStore(self.store, self.actor, rulesets=self.rules)
+        outage = nullcontext() if delivery else patch.object(
+            NotificationStore, 'database', side_effect=OSError('simulated delivery outage'))
+        interrupted = nullcontext() if publication else patch(
+            'core.modules.analysis_plans.store.inputs_files.publish', side_effect=OSError('simulated publication failure'))
+        with outage, interrupted:
+            return plans.conversion(fresh.model_dump(exclude={'profile'}), self.auth)['manifest']['id']
+
+    def fail_publication(self):
+        with self.assertRaisesRegex(OSError, 'simulated publication failure'):
+            self.publish_fresh(publication=False)
+
+    def test_failed_publications_do_not_hide_an_undelivered_newer_report(self):
+        for failures in (1, 2):
+            with self.subTest(failures=failures):
+                self.conversion()
+                self.link(self.grant_after_approval())
+                newer = self.publish_fresh(delivery=False)
+                for _ in range(failures):
+                    self.fail_publication()
+                with self.assertRaises(JobConflictError) as stale:
+                    self.claim_with_grant()
+                self.assertEqual(stale.exception.code, 'conversion_basis_changed')
+                self.assertEqual(self.query()['state'], 'awaiting_cli')
+                old = self.detail()
+                self.assertEqual((old['state'], old['blocked_reason']), ('stopped', 'report_changed'))
+                self.workflow_id = newer
+                self.assertEqual(self.approve()['state'], 'approved')
+
+    def test_failed_publication_alone_keeps_the_existing_approval(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                self.conversion()
+                if legacy:  # 0.10.0까지의 포인터에는 변환 ID만 있다.
+                    service = self.service()
+                    path = service._head_path(self.source)
+                    path.write_text(json.dumps(dict(conversion_id=self.workflow_id)))
+                self.link(self.grant_after_approval())
+                self.fail_publication()
+                self.fail_publication()
+                self.service().list()
+                self.assertEqual(self.claim_with_grant()['lease_status'], 'active')
+
+    def test_legacy_unpublished_pointer_keeps_the_existing_approval(self):
+        self.conversion()
+        self.link(self.grant_after_approval())
+        self.service()._head_path(self.source).write_text(json.dumps(dict(conversion_id='f' * 32)))
+        self.fail_publication()
+        self.assertEqual(self.claim_with_grant()['lease_status'], 'active')
+
+    def grant_after_approval(self):
+        self.approve()
+        return self.grant()
+
+    def claim_with_grant(self):
+        job = self.query()
+        claim_id = self.detail()['execution']['claim_id']
+        with patch.object(NotificationStore, 'reconcile_locked', return_value=None):
+            return self.jobs.claim(self.job_id, **self.scope, expected_job_revision=job['job_revision'],
+                                   authorize=self.auth, execution_claim_id=claim_id)
+
     def test_new_report_settles_old_review_and_preserves_approval_history(self):
         original = self.conversion(); approved = self.approve()
         before = self.service().list()['latest_sequence']

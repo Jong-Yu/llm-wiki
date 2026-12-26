@@ -226,7 +226,8 @@ class NotificationStore:
         if value['conversion_ref']:
             # This tiny publication pointer is written before the report. Even if
             # SQLite delivery is down/backlogged, a newer published report blocks
-            # approval of an older report. An unpublished intent changes nothing.
+            # approval of an older report. An unpublished intent changes nothing: the
+            # last report known to be published before it is checked instead.
             head_path = self._head_path(value['source_ref'])
             key = ('head', str(head_path))
             if key not in cache:
@@ -234,19 +235,20 @@ class NotificationStore:
                     cache[key] = files.read_json(self.store, head_path)
                 except FileNotFoundError:
                     cache[key] = None
-            hint = cache[key]
-            if hint and hint['conversion_id'] != value['conversion_ref']['conversion_id']:
-                from core.modules.analysis_plans.store import PlanStore
-                key = ('manifest', hint['conversion_id'])
+            for conversion_id in self._head_candidates(cache[key]):
+                if conversion_id == value['conversion_ref']['conversion_id']:
+                    break
+                key = ('manifest', conversion_id)
                 if key not in cache:
-                    path = PlanStore(self.store, self.actor)._path('conversions', hint['conversion_id']) / 'manifest.json'
                     try:
-                        cache[key] = files.read_json(self.store, path)
+                        cache[key] = files.read_json(self.store, self._conversion_manifest_path(conversion_id))
                     except FileNotFoundError:
                         cache[key] = None
                 newer = cache[key]
-                if newer and newer['source_ref'] == value['source_ref']:
-                    return 'report_changed'
+                if newer:
+                    if newer['source_ref'] == value['source_ref']:
+                        return 'report_changed'
+                    break
             if db is not None:
                 head = db.execute('SELECT conversion_id FROM conversion_heads WHERE tenant=? AND user_id=? AND profile=? '
                     'AND source_id=? AND source_version=?', (*self.scope, value['source_ref']['source_id'], value['source_ref']['source_version'])).fetchone()
@@ -887,8 +889,29 @@ class NotificationStore:
     def _head_path(self, source_ref):
         return self.root / 'heads' / identity(*self.scope, source_ref['source_id'])
 
+    def _conversion_manifest_path(self, conversion_id):
+        from core.modules.analysis_plans.store import PlanStore
+        return PlanStore(self.store, self.actor)._path('conversions', conversion_id) / 'manifest.json'
+
+    @staticmethod
+    def _head_candidates(head):
+        """최근 변환부터 돌려준다. 예전 포인터에는 직전에 발행된 변환이 없다."""
+        return [head[key] for key in ('conversion_id', 'published_conversion_id') if head and head.get(key)]
+
+    def _published_head(self, head):
+        """실제로 발행된 가장 최근 변환. 발행 전에 끊긴 변환은 건너뛴다."""
+        return next((value for value in self._head_candidates(head)
+                     if files.checked(self.store, self._conversion_manifest_path(value)).is_file()), None)
+
     def stage_conversion_head_locked(self, source_ref, conversion_id):
-        files.write_json(self.store, self._head_path(source_ref), dict(conversion_id=conversion_id))
+        """발행 직전에 새 변환을 가리킨다. 발행이 끊겨도 직전에 발행된 변환을 잃지 않게 함께 남긴다."""
+        path = self._head_path(source_ref)
+        try:
+            published = self._published_head(files.read_json(self.store, path))
+        except (FileNotFoundError, SourceCorruptError):
+            published = None  # 손상된 포인터는 전처럼 새 포인터로 바꾼다.
+        files.write_json(self.store, path, dict(conversion_id=conversion_id,
+            **({'published_conversion_id': published} if published else {})))
 
     def pending_path(self, kind, identifier, event_id=None):
         key = identity(*self.scope, kind, identifier, event_id or '')
@@ -1003,7 +1026,7 @@ class NotificationStore:
                 head = files.read_json(self.store, self._head_path(manifest['source_ref']))
             except FileNotFoundError:
                 head = None
-            if head and head['conversion_id'] == manifest['id']:
+            if self._published_head(head) == manifest['id']:
                 with self.database() as db:
                     db.execute('INSERT INTO conversion_heads VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant,user_id,profile,source_id,source_version) '
                                'DO UPDATE SET conversion_id=excluded.conversion_id,created_at=excluded.created_at',
