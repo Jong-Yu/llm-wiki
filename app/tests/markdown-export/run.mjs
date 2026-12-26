@@ -47,12 +47,13 @@ try {
   const only = process.argv[2];
   for (const entry of ['verify.mjs', 'diagrams.mjs']) {
     if (only && entry !== `${only}.mjs`) continue;
+    // Windows는 빈 값도 Node 모드로 읽으므로 변수를 지웁니다.
+    const { ELECTRON_RUN_AS_NODE: _nodeMode, ...environment } = process.env;
     const child = spawn(electron, [join(temporary, entry)], {
       cwd: appRoot,
       env: {
-        ...process.env,
+        ...environment,
         WIKI_EXPORT_TEST_ROOT: temporary,
-        ELECTRON_RUN_AS_NODE: '',
       },
       stdio: 'inherit',
     });

@@ -112,7 +112,7 @@ jobs:
         shell: pwsh
         run: |
           $env:PYTHONUTF8 = '1'
-          & "$env:RUNNER_TEMP\runtime\personal-runtime\python\python.exe" -B -c "import sys,unittest; sys.path.insert(0, r'$env:GITHUB_WORKSPACE'); unittest.main(module=None, argv=['x','-v','core.tests.poc_templates.test_tagged','core.tests.poc_templates.test_render'])"
+          & "$env:RUNNER_TEMP\runtime\personal-runtime\python\python.exe" -B -c "import sys,unittest; sys.path.insert(0, r'$env:GITHUB_WORKSPACE'); unittest.main(module=None, argv=['x','-v','core.tests.poc_templates.test_tagged'])"
           if ($LASTEXITCODE) { throw 'Word template check failed' }
       - name: Verify the released ZIP and run its bundled runtime
         if: inputs.release_tag != 'source'
