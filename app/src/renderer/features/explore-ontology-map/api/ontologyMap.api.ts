@@ -94,7 +94,10 @@ export async function readOntologyScope(): Promise<
 }
 
 /** 연결 ID 외에 사용자·정책·관점 변경도 다른 조회 범위로 취급합니다. */
-function sameScope(left: OntologyScope, right: OntologyScope | null): boolean {
+export function sameScope(
+  left: OntologyScope,
+  right: OntologyScope | null,
+): boolean {
   return (
     !!right &&
     left.connectionId === right.connectionId &&

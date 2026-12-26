@@ -59,6 +59,10 @@ export function useOntologyCleanup(
   });
   const live = useRef(false);
   const locked = useRef(false);
+  // 알림은 이전 렌더의 함수를 오래 보관하므로 잠금과 함께 현재 요청·영수증을 확인합니다.
+  const pendingId = useRef<string | null>(null);
+  const undoable = useRef<CleanupReceipt | null>(null);
+  const afterRead = useRef<(() => void) | null>(null);
   const callbacks = useRef({ onChanged, onInvalidate });
   useEffect((): void => {
     callbacks.current = { onChanged, onInvalidate };
@@ -67,12 +71,16 @@ export function useOntologyCleanup(
     live.current = true;
     return (): void => {
       live.current = false;
+      undoable.current = null;
+      release();
     };
   }, []);
 
   /** 동기 잠금으로 이중 클릭을 막고 다른 범위의 늦은 응답을 버립니다. */
   function begin(phase: CleanupState['phase']): boolean {
     if (locked.current || !live.current || !state.document) return false;
+    if (pendingId.current && phase !== 'receipt' && phase !== 'history')
+      return false;
     locked.current = true;
     setState((previous: CleanupState): CleanupState => ({
       ...previous,
@@ -81,17 +89,38 @@ export function useOntologyCleanup(
     }));
     return true;
   }
-  /** 조회 실패는 빈 결과와 구분하고 권한을 잃은 자료는 숨깁니다. */
-  function fail(error: OntologyFailure, mutation: boolean = false): void {
+  /** 진행 중인 조회가 끝나면 알림에서 요청한 한 건만 깨웁니다. */
+  function release(): void {
     locked.current = false;
+    afterRead.current?.();
+    afterRead.current = null;
+  }
+  /** 잠금을 얻은 요청만 미확인 상태를 소유하고 이전 알림을 만료시킵니다. */
+  function startMutation(action: PendingRequest['action']): string {
+    const requestId = crypto.randomUUID().replaceAll('-', '');
+    pendingId.current = requestId;
+    undoable.current = null;
+    setState((previous: CleanupState): CleanupState => ({
+      ...previous,
+      pending: { requestId, action },
+    }));
+    return requestId;
+  }
+  /** 조회 실패는 빈 결과와 구분하고 권한을 잃은 자료는 숨깁니다. */
+  function fail(error: OntologyFailure, requestId?: string): void {
+    const mutation = requestId !== undefined;
+    if (mutation && pendingId.current !== requestId) return;
+    release();
     if (!live.current) return;
     if (invalidatesScope(error)) {
+      undoable.current = null;
       callbacks.current.onInvalidate();
       return;
     }
     const uncertain =
       error.code === 'outcome_unknown' ||
       (mutation && error.retry === 'read_again');
+    if (mutation && !uncertain) pendingId.current = null;
     setState((previous: CleanupState): CleanupState => ({
       ...previous,
       phase: 'idle',
@@ -104,8 +133,11 @@ export function useOntologyCleanup(
   }
   /** 확인된 저장만 완료로 표시하며 다음 변경에는 새 조회 기준을 요구합니다. */
   function saved(receipt: CleanupReceipt): void {
-    locked.current = false;
-    if (!live.current) return;
+    if (!live.current || pendingId.current !== receipt.request_id) return;
+    pendingId.current = null;
+    undoable.current =
+      receipt.event.action === 'cleanup_apply' ? receipt : null;
+    release();
     setState((previous: CleanupState): CleanupState => ({
       ...previous,
       phase: 'idle',
@@ -120,7 +152,8 @@ export function useOntologyCleanup(
   }
   /** 미확인 저장 중에는 대상을 바꾸지 않고 원래 요청의 조회 경로를 유지합니다. */
   function setDocument(document: string): void {
-    if (locked.current || state.pending) return;
+    if (locked.current || pendingId.current) return;
+    undoable.current = null;
     setState({
       document,
       phase: 'idle',
@@ -187,7 +220,7 @@ export function useOntologyCleanup(
       });
       return;
     }
-    locked.current = false;
+    release();
     if (!live.current) return;
     setState((previous: CleanupState): CleanupState => ({
       ...previous,
@@ -231,7 +264,7 @@ export function useOntologyCleanup(
       });
       return;
     }
-    locked.current = false;
+    release();
     if (!live.current) return;
     setState((previous: CleanupState): CleanupState => ({
       ...previous,
@@ -258,11 +291,7 @@ export function useOntologyCleanup(
       !begin('apply')
     )
       return;
-    const requestId = crypto.randomUUID().replaceAll('-', '');
-    setState((previous: CleanupState): CleanupState => ({
-      ...previous,
-      pending: { requestId, action: 'apply' },
-    }));
+    const requestId = startMutation('apply');
     const result = await executeCleanup(
       scope,
       {
@@ -280,7 +309,7 @@ export function useOntologyCleanup(
       cleanupReceiptSchema,
     );
     if (!result.ok) {
-      fail(result.error, true);
+      fail(result.error, requestId);
       return;
     }
     saved(result.data);
@@ -296,11 +325,7 @@ export function useOntologyCleanup(
       !begin('undo')
     )
       return;
-    const requestId = crypto.randomUUID().replaceAll('-', '');
-    setState((previous: CleanupState): CleanupState => ({
-      ...previous,
-      pending: { requestId, action: 'undo' },
-    }));
+    const requestId = startMutation('undo');
     const result = await executeCleanup(
       scope,
       {
@@ -318,7 +343,7 @@ export function useOntologyCleanup(
       cleanupReceiptSchema,
     );
     if (!result.ok) {
-      fail(result.error, true);
+      fail(result.error, requestId);
       return;
     }
     saved(result.data);
@@ -328,23 +353,26 @@ export function useOntologyCleanup(
     receipt: CleanupReceipt,
     reason: string,
   ): Promise<void> {
-    // 반영 직후에는 새 미리보기를 읽는 중일 수 있어, 끝날 때까지 잠깐 기다렸다가 되돌립니다.
-    for (let waited = 0; locked.current && waited < 50; waited += 1)
-      await new Promise((resolve: (value: unknown) => void): void => {
-        setTimeout(resolve, 100);
+    if (!reason.trim() || !live.current || afterRead.current) return;
+    // 미리보기의 응답 시간에 제한을 두지 않습니다. 새 저장과 겹친 이전 알림은 대기시키지 않습니다.
+    if (locked.current && !pendingId.current && undoable.current === receipt)
+      await new Promise<void>((resolve: () => void): void => {
+        afterRead.current = resolve;
       });
-    if (
-      state.pending ||
-      receipt.event.action !== 'cleanup_apply' ||
-      !reason.trim() ||
-      !begin('undo')
-    )
+    if (!live.current) return;
+    if (pendingId.current || undoable.current !== receipt || !begin('undo')) {
+      if (!pendingId.current)
+        setState((previous: CleanupState): CleanupState => ({
+          ...previous,
+          error: {
+            code: 'undo_unavailable',
+            message:
+              '이전 정리를 되돌릴 수 없습니다. 현재 정리 결과를 다시 확인해 주세요.',
+          },
+        }));
       return;
-    const requestId = crypto.randomUUID().replaceAll('-', '');
-    setState((previous: CleanupState): CleanupState => ({
-      ...previous,
-      pending: { requestId, action: 'undo' },
-    }));
+    }
+    const requestId = startMutation('undo');
     const result = await executeCleanup(
       scope,
       {
@@ -362,14 +390,19 @@ export function useOntologyCleanup(
       cleanupReceiptSchema,
     );
     if (!result.ok) {
-      fail(result.error, true);
+      fail(result.error, requestId);
       return;
     }
     saved(result.data);
   }
   /** 영수증이 아직 없다는 응답은 미저장 확정이 아니므로 조회 경로를 유지합니다. */
   async function checkReceipt(): Promise<void> {
-    if (!state.pending || !begin('receipt')) return;
+    if (
+      !state.pending ||
+      pendingId.current !== state.pending.requestId ||
+      !begin('receipt')
+    )
+      return;
     const result = await executeCleanup(
       scope,
       {

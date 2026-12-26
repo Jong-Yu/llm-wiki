@@ -668,6 +668,9 @@ async function review(): Promise<void> {
   await click('검색어 지우기');
   await until(`${count}===3 && ${search}?.value===''`);
   await checkReviewTargets();
+  await checkQueueDrafts();
+  await checkMapRefresh();
+  await checkCleanupUndo();
   await checkCompletion();
   await checkOverview();
   await checkPolicyUndo();
@@ -903,6 +906,261 @@ async function checkReviewTargets(): Promise<void> {
     '새 근거',
   );
   await click('검토 초안 버리기');
+}
+
+/** 첫 쪽과 다음 쪽, 원문 복귀와 행 이동 중 저장 응답의 순서를 바꿔 봅니다. */
+async function checkQueueDrafts(): Promise<void> {
+  await js(`(() => {
+    const execute = wiki.workspace.execute, read = wiki.knowledge.read;
+    const state = window.queueRace = {saved:[], reads:0, revision:'2', outcome:'storage_busy'};
+    state.restore = () => { wiki.workspace.execute=execute; wiki.knowledge.read=read; };
+    wiki.knowledge.read = async request => {
+      const result = await read(request);
+      if (request.claimId) {
+        const claim=result.data.claims[0];
+        claim.needs_review=true;
+        claim.decision='defer';
+        result.data.stateRevision=state.revision.repeat(64);
+      }
+      return result;
+    };
+    wiki.workspace.execute = async request => {
+      const {operation,input}=request;
+      if (operation==='review') {
+        if (state.hold) await new Promise(resolve=>state.release=resolve);
+        if (state.outcome) return {ok:false,error:{code:state.outcome,message:state.outcome}};
+        state.saved.push(input.claim_id);
+        const {access}=(await read({document:input.document})).data;
+        return {ok:true,data:{operation,access,data:{document:input.document,changed:true,
+          event_id:'9'.repeat(32),state_revision:'3'.repeat(64),cleanup_failures:[]}}};
+      }
+      const result=await execute(request);
+      if (operation!=='todo' || input.kind!=='all') return result;
+      const data=result.data.data;
+      if (!input.cursor) state.reads++;
+      for (const row of data.items) if(row.claim) {
+        row.document=row.ref.reference='조건 정의.md';
+        if(state.third && row.key==='claim-one') row.claim.claim_id='c'.repeat(64);
+      }
+      data.items=data.items.filter(row=>!state.saved.includes(row.claim?.claim_id));
+      data.total_items-=state.saved.length;
+      data.kind_counts.all-=state.saved.length;
+      data.kind_counts.relation-=state.saved.length;
+      data.snapshot_revision=String(6+state.saved.length).repeat(64);
+      if (input.cursor && state.holdPage) await new Promise(resolve=>state.releasePage=resolve);
+      return result;
+    };
+    location.hash='#/review';
+  })()`);
+  const detail = "document.querySelector('[data-review-detail]')";
+  const reason = `${detail}?.querySelector('textarea[name=reason]')`;
+  const button = `${detail}?.querySelector('button[type=submit]')`;
+  const selected =
+    "document.querySelector('[data-review-select][aria-pressed=true]')";
+  await until('queueRace.reads>0 && !!' + button);
+  await selectReview('document_claim', 1);
+  await until("mapChecks.focused==='b'.repeat(64) && !!" + button);
+  await click('반려');
+  await js(`(() => {
+    const input=${reason};
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'원문 대조 중');
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
+  // 원문에서 돌아오면 같은 판본에서 작성한 두 번째 행의 초안을 다시 엽니다.
+  await js(`${detail}.querySelector('a').click()`);
+  await until('location.hash.startsWith("#/document?")');
+  await js('queueRace.before=queueRace.reads; history.back()');
+  await until(`queueRace.reads>queueRace.before && !!${button}`);
+  assert.equal(await js(`${reason}?.value`), '원문 대조 중');
+  assert.equal(
+    await js(`${detail}.querySelector('[data-action=reject]').dataset.state`),
+    'on',
+  );
+
+  // 실패한 판단의 이유와 재시도 가능 여부는 응답 시점의 다른 행으로 옮겨가지 않습니다.
+  for (const outcome of ['storage_busy', 'outcome_unknown']) {
+    await js(
+      `queueRace.hold=true; queueRace.release=null; queueRace.outcome='${outcome}'`,
+    );
+    await click('판단 저장 · 다음');
+    await until('!!queueRace.release');
+    await selectReview('document_claim');
+    await until("mapChecks.focused==='a'.repeat(64) && !!" + button);
+    await js('queueRace.release()');
+    await until(
+      "!document.querySelector('[data-review-page] [data-slot=save-unknown]')",
+    );
+    assert.equal(await js(`${reason}?.value`), undefined);
+    await selectReview('document_claim', 1);
+    await until(`${detail}?.innerText.includes('${outcome}')`);
+    assert.equal(await js(`${reason}?.value`), '원문 대조 중');
+    assert.equal(await js(`${button}.disabled`), outcome === 'outcome_unknown');
+  }
+
+  // 미확인 판단은 다른 판본에서 열어도 새 기준으로 전송할 수 없습니다.
+  await js('queueRace.revision="3"');
+  await selectReview('document_claim');
+  await selectReview('document_claim', 1);
+  await until(`${detail}?.innerText.includes('이전 판본')`);
+  assert.equal(await js(`${reason}?.value`), '원문 대조 중');
+  assert.equal(await js(`${button}.disabled`), true);
+
+  // 더 불러오기 응답보다 먼저 저장을 마쳐도 첫 쪽을 다시 읽고 다음 주장을 엽니다.
+  await selectReview('document_claim');
+  await js(
+    'queueRace.holdPage=true; queueRace.hold=false; queueRace.outcome=null',
+  );
+  await click('더 불러오기');
+  await until('!!queueRace.releasePage');
+  await js('queueRace.before=queueRace.reads');
+  await click('승인');
+  await click('판단 저장 · 다음');
+  await until('queueRace.saved.length===1 && queueRace.reads>queueRace.before');
+  await js('queueRace.releasePage()');
+  await until("document.querySelectorAll('[data-review-select]').length===2");
+  await until(
+    `${selected}?.innerText.includes('보류') && ${reason}?.value==='원문 대조 중'`,
+  );
+  assert.equal(await js(`${button}.disabled`), true);
+
+  // 늦은 성공은 현재 선택을 바꾸지 않고 저장한 항목만 목록에서 제거합니다.
+  await js(
+    'queueRace.third=true; queueRace.saved=[]; queueRace.hold=true; queueRace.release=null',
+  );
+  await reload('ok');
+  await selectReview('document_claim');
+  await until("mapChecks.focused==='c'.repeat(64) && !!" + button);
+  await click('승인');
+  await click('판단 저장 · 다음');
+  await until('!!queueRace.release');
+  await selectReview('pending_document_event');
+  await js('queueRace.release()');
+  await until("document.querySelectorAll('[data-review-select]').length===2");
+  assert.equal(
+    await js(`${selected}?.closest('li').dataset.reviewKind`),
+    'pending_document_event',
+  );
+  await js('queueRace.restore()');
+}
+
+/** 보관된 문서 지도에서 복귀·자료 변경·창 포커스마다 새 유효 관계를 읽습니다. */
+async function checkMapRefresh(): Promise<void> {
+  await js(`(() => {
+    const read=wiki.knowledge.read;
+    const state=window.mapRefresh={visible:false};
+    state.restore=()=>{wiki.knowledge.read=read};
+    wiki.knowledge.read=async request=>{
+      const result=await read(request);
+      if(request.document==='refresh.md') result.data.stateRevision=(state.visible?'4':'2').repeat(64);
+      if(request.document==='refresh.md' && !state.visible) {
+        result.data.claims[0].decision='defer';
+        result.data.effectiveGraph.relations=[];
+      }
+      if(request.document==='refresh.md' && state.hold) {
+        state.hold=false;
+        await new Promise(resolve=>state.release=resolve);
+      }
+      return result;
+    };
+    location.hash='#/ontology?path=refresh.md';
+  })()`);
+  const edge = "document.querySelector('[data-slot=edge-pill]')";
+  await until(`document.body.innerText.includes('refresh.md') && !${edge}`);
+  await js('location.hash="#/review"');
+  await until("document.querySelector('[data-review-page]').checkVisibility()");
+  await js('mapRefresh.visible=true; history.back()');
+  await until(`${edge}?.checkVisibility()`);
+  await js(
+    "mapRefresh.visible=false; window.dispatchEvent(new Event('wiki-data-changed'))",
+  );
+  await until('!' + edge);
+  await js("mapRefresh.visible=true; window.dispatchEvent(new Event('focus'))");
+  await until(`${edge}?.checkVisibility()`);
+  // 이전 포커스 조회가 늦게 끝나도 그 사이 확인된 변경을 놓치지 않습니다.
+  await js("mapRefresh.hold=true; window.dispatchEvent(new Event('focus'))");
+  await until('!!mapRefresh.release');
+  await js(
+    "mapRefresh.visible=false; window.dispatchEvent(new Event('wiki-data-changed')); mapRefresh.release()",
+  );
+  await until('!' + edge);
+  await js('mapRefresh.restore()');
+}
+
+/** 실제 알림에서 누른 되돌리기를 느린 미리보기와 다음 반영의 응답 유실에 각각 겹칩니다. */
+async function checkCleanupUndo(): Promise<void> {
+  await js(`(async () => {
+    const execute=wiki.workspace.execute;
+    const {access}=(await wiki.knowledge.read({document:'cleanup.md'})).data;
+    const state=window.cleanupRace={writes:[],revision:1,holdPreview:true};
+    state.restore=()=>{wiki.workspace.execute=execute};
+    const scope={domain:null,viewpoint:null};
+    const hash=n=>String(n).repeat(64);
+    const item={item_id:hash(2),kind:'archive_rejected',available:true,reason:'반려',
+      claim_id:hash(1),event_id:'1'.repeat(32),collection:'relations',decision:'reject',target:{}};
+    wiki.workspace.execute=async request=>{
+      const {operation,connectionId,input}=request;
+      if(!operation.startsWith('cleanup')) return execute(request);
+      const document=input.document;
+      const reply=data=>({ok:true,data:{operation,access,connectionId,data}});
+      if(operation==='cleanupPreview') {
+        if(state.revision===2 && state.holdPreview)
+          await new Promise(resolve=>state.releasePreview=resolve);
+        return reply({document,scope,state_revision:hash(state.revision),preview_revision:hash(5),
+          total_items:1,complete:true,truncated:false,next_cursor:null,skipped:[],
+          requires_refresh:false,capabilities:[],status:'ready',items:[item]});
+      }
+      if(operation==='cleanupRequest') {
+        state.checked=input.request_id;
+        return reply(state.last);
+      }
+      state.writes.push(request);
+      const id=String(++state.revision).repeat(32);
+      const event={id,action:operation==='cleanupApply'?'cleanup_apply':'cleanup_undo',
+        request_id:input.request_id,request_hash:hash(3),actor:{},scope,timestamp:'',reason:input.reason,
+        base_state_revision:hash(1),source_revision:hash(2),graph_revision:null,history_revision:hash(3),
+        items:[item],undo_of:input.event_id??null,previous_hash:null,hash:hash(4)};
+      state.last={document,request_id:input.request_id,event_id:id,event,saved:true,changed:true,
+        replayed:false,state_revision:hash(state.revision),cleanup_failures:[],retry_policy:'read_receipt'};
+      if(state.lose && operation==='cleanupApply'){
+        await new Promise(resolve=>state.releaseSave=resolve);
+        throw new Error('합성 응답 유실');
+      }
+      return reply(state.last);
+    };
+    location.hash='#/ontology?path=cleanup.md&view=cleanup';
+  })()`);
+  await click('반영');
+  await until('!!cleanupRace.releasePreview');
+  await click('되돌리기');
+  // 기존 5초 대기 한도를 넘긴 뒤에도 클릭한 영수증으로 한 번만 요청합니다.
+  await js('new Promise(resolve=>setTimeout(resolve,5500))');
+  assert.equal(await js('cleanupRace.writes.length'), 1);
+  await js('cleanupRace.releasePreview()');
+  await until('cleanupRace.writes.length===2');
+  assert.deepEqual(
+    await js(
+      'cleanupRace.writes.slice(1).map(r=>[r.operation,r.input.event_id,r.input.expected_state_revision])',
+    ),
+    [['cleanupUndo', '2'.repeat(32), '2'.repeat(64)]],
+  );
+  await until("document.body.innerText.includes('정리를 되돌렸습니다')");
+  await click('반영');
+  await until('cleanupRace.writes.length===3');
+  await js('cleanupRace.lose=true');
+  await click('반영');
+  await until('!!cleanupRace.releaseSave');
+  await click('되돌리기');
+  await js('cleanupRace.releaseSave()');
+  await until("document.body.innerText.includes('저장 결과 확인 필요')");
+  await js('new Promise(resolve=>setTimeout(resolve,250))');
+  await click('저장 결과 확인');
+  await until('!!cleanupRace.checked');
+  assert.equal(
+    await js('cleanupRace.checked===cleanupRace.writes[3].input.request_id'),
+    true,
+  );
+  assert.equal(await js('cleanupRace.writes.length'), 4);
+  await js('cleanupRace.restore()');
 }
 
 /** 추출 작업만 남은 문서와 검색에서 빠진 판단을 완료 안내에 섞지 않습니다. */
