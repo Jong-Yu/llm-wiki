@@ -321,6 +321,19 @@ class DiagnosticTests(unittest.TestCase):
             for path in captured:
                 actual_rmtree(path)
 
+    def test_desktop_profile_accepts_only_supported_effort_values(self):
+        profile = self.profile()
+        value = json.loads(profile.read_bytes())
+        for effort in (None, "low", "medium", "high", "default", 1, True, []):
+            with self.subTest(effort=effort):
+                value["settings"]["effort"] = effort
+                profile.write_text(json.dumps(value))
+                expected = "selected" if effort in (None, "low", "medium", "high") else "invalid"
+                self.assertEqual(diagnostic.select_settings(self.runtime, self.environment)[1], expected)
+        value["settings"].update(effort=None, unknown=True)
+        profile.write_text(json.dumps(value))
+        self.assertEqual(diagnostic.select_settings(self.runtime, self.environment)[1], "invalid")
+
     def test_profile_shape_size_and_links_match_app_rejections(self):
         profile = self.profile()
         original = profile.read_bytes()

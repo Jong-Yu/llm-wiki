@@ -157,6 +157,7 @@ class CompactAnalysisTransport(ServerFixture):
         self.client = self.enterContext(TestClient(self.app, base_url="http://127.0.0.1:8766"))
         source = self.client.post(f"/api/v1/tenants/{self.tenant}/sources", headers=self.headers(), json=dict(
             request_id=uuid4().hex, title="Example", format="txt", content="A uses B.\n")).json()["data"]
+        self.source = source
         created = self.mcp("analysis_registration_create", dict(tenant=self.tenant, request_id=uuid4().hex,
             document="example.md", title="Example", source_ref={key: source[key] for key in (
                 "source_id", "source_version", "source_sha256", "registration_revision")}))
@@ -168,10 +169,20 @@ class CompactAnalysisTransport(ServerFixture):
     def call(self, tool, **arguments):
         return self.mcp(tool, dict(tenant=self.tenant, job_id=self.job_id, **arguments))
 
-    def input(self, stage):
+    def new_analysis(self, document):
+        response = self.client.post(f"/api/v1/tenants/{self.tenant}/analysis-jobs", headers=self.headers(), json={
+            "request_id": uuid4().hex, "targets": [document], "outputs": ["wiki"],
+            **{key: self.source[key] for key in ("source_id", "source_version", "source_sha256")},
+            "expected_registration_revision": self.source["registration_revision"]})
+        self.assertEqual(response.status_code, 201, response.text)
+        self.job_id = response.json()["data"]["job_id"]
+        job = self.call("analysis_job_query")
+        self.run_id = self.call("analysis_job_claim", expected_job_revision=job["job_revision"])["run_id"]
+
+    def input(self, stage, **options):
         job = self.call("analysis_job_query")
         prepared = self.call("analysis_job_input_prepare", run_id=self.run_id,
-                             expected_job_revision=job["job_revision"], stage=stage)
+                             expected_job_revision=job["job_revision"], stage=stage, **options)
         self.assertTrue(prepared["ok"], prepared)
         common = dict(run_id=self.run_id, bundle_id=prepared["bundle_id"], bundle_revision=prepared["bundle_revision"])
         fixed = self.call("analysis_job_input_read", **common)
@@ -183,6 +194,49 @@ class CompactAnalysisTransport(ServerFixture):
         content = self.call("analysis_job_input_read", **read_args, component="data/registration.md")["content"]
         arguments.update(expected_revision=None, content=content)
         return arguments, self.call("analysis_job_wiki_write", **arguments, response_mode="compact")
+
+    def test_wiki_write_preserves_json_like_markdown_and_receipt(self):
+        for index, content in enumerate(("null", "[]", '{"a":1}')):
+            with self.subTest(content=content):
+                document = f"literal-{index}.md"
+                self.new_analysis(document)
+                source, _ = self.input("read_source")
+                source.pop("document")
+                extracted = self.call("source_extraction_submit", **source, method="verbatim", content="A uses B.\n")
+                args, _ = self.input("prepare_wiki", extraction_id=extracted["extraction_id"])
+                args.update(document=document, expected_revision=None, content=content)
+                saved = self.call("analysis_job_wiki_write", **args)
+                self.assertTrue(saved["ok"], saved)
+                self.assertEqual(self.read(document)["body"], content)
+                queried = self.call("analysis_job_result_query", request_id=args["request_id"])
+                self.assertEqual(queried["receipt"], saved["receipt"])
+
+    def test_wiki_write_accepts_null_content_with_registration_reference(self):
+        args, manifest = self.input("prepare_wiki")
+        component = "data/registration.md"
+        saved = self.call("analysis_job_wiki_write", **args, expected_revision=None, content=None,
+                          content_ref=dict(component=component, sha256=manifest["components"][component]["sha256"]))
+        self.assertTrue(saved["saved"], saved)
+        self.assertEqual(self.read()["body"], "A uses B.\n")
+
+    def test_ruleset_read_and_first_input_distinguish_literal_null_from_default(self):
+        literal = dict(ruleset_id="null", ruleset_version="null")
+        default = dict(ruleset_id="common", ruleset_version="v1")
+        schema = build_submission_schema()
+        publish(self.base / "rules", tenant_root=self.root, **literal,
+                reason="문자열 식별자 확인", schema=schema, expected_schema=schema)
+        policy = json.loads(self.rules.policy_path.read_text())
+        policy["tenants"][self.tenant]["allowed"].append(literal)
+        self.rules.policy_path.write_text(json.dumps(policy))
+        for index, options in enumerate((literal, dict(ruleset_id=None, ruleset_version=None), {}, default)):
+            with self.subTest(options=options):
+                expected = literal if options == literal else default
+                release = self.mcp("extraction_rules_read", dict(tenant=self.tenant, **options))
+                self.new_analysis(f"rules-{index}.md")
+                _, manifest = self.input("read_source", **options)
+                for source, result in (("read", release), ("manifest", manifest["ruleset_ref"])):
+                    with self.subTest(source=source):
+                        self.assertEqual({key: result[key] for key in expected}, expected)
 
     def test_saved_full_compact_replay_query_preserve_receipts_and_diagnostics(self):
         arguments, compact = self.wiki()

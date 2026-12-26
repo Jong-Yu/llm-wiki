@@ -4,7 +4,7 @@
 # 실제 인용·버전·저장 검사는 각 업무 모듈에서 수행한다.
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr
+from pydantic import BaseModel, ConfigDict, Field, GetPydanticSchema, StrictStr
 
 from core.modules.ontology.submission import (
     REVISION_PATTERN, SourceRevisionInput, EntityId, EvidenceInput, PredicateInput, ViewpointInput,
@@ -12,6 +12,10 @@ from core.modules.ontology.submission import (
     SourceAnchorInput, MappingInput, RelationInput, RelationCandidateInput, AttributeInput,
 )
 
+
+# SDK는 str 이외의 인자에 담긴 "null"·"[]" 등을 JSON으로 다시 해석한다.
+# SDK에는 str로 보이게 하고 실제 검증과 공개 스키마에는 JSON null도 허용한다.
+NullableTextInput = Annotated[str, GetPydanticSchema(lambda _, handler: handler(StrictStr | None))]
 
 # revision은 내용에서 계산한 지문이다. | None은 값이 없을 수 있다는 뜻이며
 # None을 허용하지 않는 SourceRevisionInput은 반드시 실제 원문 버전을 받아야 한다.

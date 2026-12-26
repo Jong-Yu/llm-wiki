@@ -96,6 +96,25 @@ class WindowsConstantsTests(unittest.TestCase):
         self.assertTrue(self.handles[0].closed)
         self.assertFalse(hasattr(self.con, 'FILE_FLAG_OPEN_REPARSE_POINT'))
 
+    def test_concurrent_directory_creation_rechecks_only_shared_root(self):
+        self.attributes = self.con.FILE_ATTRIBUTE_DIRECTORY
+        error = WindowsApiError()
+        error.winerror = 183  # 다른 실행이 먼저 루트를 만들었다.
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(platform, 'is_windows', return_value=True), \
+                patch.object(platform, '_win', return_value=self.modules), \
+                patch.object(platform, '_attributes', return_value=object()), \
+                patch.object(self.files, 'CreateDirectory', create=True, side_effect=error), \
+                patch.object(platform, '_check_acl') as check:
+            root = Path(directory).resolve() / 'private'
+            self.assertEqual(platform.private_directory(root), root)
+            check.assert_called_once_with(self.handles[-1])
+            with self.assertRaisesRegex(platform.ClientPlatformError, 'windows_directory_unavailable'):
+                platform.private_directory(root, exist_ok=False)
+            error.winerror = 5
+            with self.assertRaisesRegex(platform.ClientPlatformError, 'windows_directory_unavailable'):
+                platform.private_directory(root)
+
     def test_parent_handles_keep_directory_and_reparse_flags_without_delete_sharing(self):
         self.attributes = self.con.FILE_ATTRIBUTE_DIRECTORY
         path = PureWindowsPath('C:/Users/example/work/invocation')
