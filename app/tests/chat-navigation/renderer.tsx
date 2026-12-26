@@ -199,6 +199,8 @@ const checks = {
   externalQuestion: false,
   recovery: (): string => entry.payload,
   failSave: false,
+  /** 서버보다 먼저 로컬 조회가 알리는 실패입니다. */
+  localFailure: null as string | null,
   failDraftRead: true,
   draftRequests: [] as ResultDraftRequest[],
   exportResult: { started: true },
@@ -299,7 +301,8 @@ function clarificationRecord(): ChatEnvelope {
       id: 'e'.repeat(32),
       role: 'assistant',
       reply_to: '4'.repeat(32),
-      content: '확인한 값은 `items[1]`입니다. [1]\n\n```js\nitems[1]\n```\n\n[목록[1]](#list)',
+      content:
+        '확인한 값은 `items[1]`입니다. [1]\n\n```js\nitems[1]\n```\n\n[목록[1]](#list)',
       citations: [{ kind: 'document', document: 'doc0.md', quote: '값' }],
       basis: { retrieval: { complete: true, left_out: ['size_budget'] } },
     };
@@ -389,7 +392,10 @@ function clarificationDetail(runId: string): QuestionDetail {
           ? 'running'
           : 'queued',
     progress: '',
-    leaseStatus: !complete && checks.replyStarted ? 'active' : 'none',
+    leaseStatus:
+      !complete && checks.replyStarted && !checks.localFailure
+        ? 'active'
+        : 'none',
     receipts:
       followUp && continued && complete
         ? [
@@ -645,6 +651,22 @@ Object.defineProperty(window, 'wiki', {
         questionRunId: string;
       }): Promise<unknown> => {
         checks.localReads += 1;
+        if (checks.localFailure)
+          return {
+            ok: true,
+            data: {
+              runId: request.questionRunId,
+              local: {
+                status: 'failed',
+                phase: '',
+                preview: '',
+                requestId: null,
+                errorCode: checks.localFailure,
+                cleanupWarning: false,
+                sequence: 1,
+              },
+            },
+          };
         if (clarificationMode || followUp) return { ok: true, data: null };
         const result = {
           ok: true,
@@ -659,7 +681,10 @@ Object.defineProperty(window, 'wiki', {
           checks.run.localStatus = 'exited';
           checks.run.status = 'complete';
           checks.run.savedAnswer = true;
-          result.data.local = { ...localFor(request.questionRunId),requestId:'8'.repeat(32) };
+          result.data.local = {
+            ...localFor(request.questionRunId),
+            requestId: '8'.repeat(32),
+          };
         }
         if (checks.delayLocal) {
           checks.localDelayed = true;
@@ -837,7 +862,9 @@ Object.defineProperty(window, 'wiki', {
                     updated_at: '2026-10-29T00:00:00.000Z',
                     last_answer_id: checks.replyFinal
                       ? 'd'.repeat(32)
-                      : answered ? answer : null,
+                      : answered
+                        ? answer
+                        : null,
                     unread: answered,
                   },
                 ],

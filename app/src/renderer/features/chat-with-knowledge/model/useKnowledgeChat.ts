@@ -217,12 +217,15 @@ export function useKnowledgeChat(
     conversationRef.current = value;
     setConversation(value);
   }
-  /** 같은 질문의 종료 상태를 보호 저장에 남겨 다음 질문 뒤에도 확인할 수 있게 합니다. */
+  /** 서버에서 읽은 실행을 표시하고 종료 상태를 기록합니다. */
   function acceptRun(detail: QuestionDetail | null): void {
     setRun((previous: QuestionDetail | null): QuestionDetail | null =>
       mergeChatRunLocal(detail, previous?.id, previous?.local),
     );
-    if (!detail) return;
+    if (detail) rememberRun(detail);
+  }
+  /** 같은 질문의 종료 상태를 보호 저장에 남겨 다음 질문 뒤에도 확인할 수 있게 합니다. */
+  function rememberRun(detail: QuestionDetail): void {
     const current = stateRef.current.threads.find(
       (item: ChatThread): boolean => item.id === stateRef.current.activeId,
     );
@@ -1093,6 +1096,10 @@ export function useKnowledgeChat(
   }, [state.activeId, ready]);
   const activeRunId = run?.id;
   const activeRun = chatRunActive(run);
+  // 빠른 로컬 조회가 실패를 먼저 알리면 서버 조회가 없으므로 여기서도 기록합니다.
+  useEffect((): void => {
+    if (run && ready && !invalidScope) rememberRun(run);
+  }, [run, ready, invalidScope]);
   // 서버가 아직 대기 중인 것으로 보일 때 로컬 제출이 먼저 끝나면 주기 조회가 끊어집니다.
   // 같은 제출의 영수증과 대화만 한 번 더 읽고, 실제 저장 미확인은 수동 확인으로 남깁니다.
   const finishedRequest =

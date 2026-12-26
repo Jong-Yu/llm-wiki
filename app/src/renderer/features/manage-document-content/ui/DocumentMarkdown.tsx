@@ -2,7 +2,7 @@ import { Children, useEffect, useRef } from 'react';
 import type { ComponentPropsWithoutRef, JSX, ReactNode } from 'react';
 import type { ElementContent, Root, RootContent } from 'hast';
 import Markdown from 'react-markdown';
-import type { Components, ExtraProps } from 'react-markdown';
+import type { Components, ExtraProps, Options } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import type { DocumentEvidenceMatch } from '@renderer/shared/lib/documentEvidence';
 import { MarkdownPre } from '@renderer/shared/ui';
@@ -72,7 +72,8 @@ const components: Components = {
   code: TextCode,
   pre: MarkdownPre,
 };
-const plugins = [remarkGfm];
+// ‘-20~110°C’ 같은 범위 표기가 취소선으로 바뀌지 않게 물결 두 개만 취소선으로 읽습니다.
+const plugins: Options['remarkPlugins'] = [[remarkGfm, { singleTilde: false }]];
 const positionTags = new Set([
   'h1',
   'h2',

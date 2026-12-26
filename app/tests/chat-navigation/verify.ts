@@ -732,6 +732,18 @@ async function verifyAppendRefusal(): Promise<void> {
   }
 }
 
+/** 로컬 조회가 서버보다 먼저 알린 실패도 질문 기록에 남겨 다음 질문 뒤에 보이게 합니다. */
+async function verifyLocalFailure(): Promise<void> {
+  await prepareDraft('local-failure');
+  await js('window.__chatChecks.holdRetry=true');
+  await click('질문 보내기');
+  await until('window.__chatChecks.starts.length===1');
+  await js("window.__chatChecks.localFailure='ai_web_search_failed'");
+  await until(
+    "JSON.parse(window.__chatChecks.recovery()).threads[0].runNotices.some(x=>x.errorCode==='ai_web_search_failed')",
+  );
+}
+
 /** 실행 접수 전 보호 저장 거절과 접수 응답 유실을 구분합니다. */
 async function verifyRunRefusal(): Promise<void> {
   for (const code of ['recovery_unavailable', 'outcome_unknown']) {
@@ -990,6 +1002,7 @@ async function verify(): Promise<void> {
     await verifyTemplateReceipt(true);
     await verifyAppendRefusal();
     await verifyRunRefusal();
+    await verifyLocalFailure();
     await verifyFailedPreparation();
     console.log(
       'PASS 질문 저장·실행 접수 거절 복구와 후속 질문 준비 실패 후 명시 전송',

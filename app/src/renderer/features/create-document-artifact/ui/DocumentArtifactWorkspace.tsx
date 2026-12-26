@@ -410,7 +410,7 @@ export function DocumentArtifactWorkspace({
                     <article className={styles.paper}>
                       {form.content.trim() ? (
                         <ReactMarkdown
-                          remarkPlugins={[remarkGfm]}
+                          remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
                           skipHtml
                           components={{
                             p: ({

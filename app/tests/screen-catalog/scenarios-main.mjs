@@ -1132,7 +1132,7 @@ export const scenarios = [
     act:async(page,context)=>{await pickBatch(page,context,'');await page.getByRole('button',{name:/버전 .* 올리기/}).first().waitFor();} },
   { id:'D-25B',group:'문서',screen:'문서 등록',state:'여러 파일 등록 중',route:'/register',data:'altered',settle:0,
     rules:{'sources:register':{mode:'replace',fn:"const count=globalThis.__catalogState.count=(globalThis.__catalogState.count??0)+1; if(count<3) return next(); return hold();"}},
-    act:async(page,context)=>{await pickBatch(page,context,'검사-');await button(page,'3개 등록').click();await page.getByText(/올리는 중 · 2 \/ 3/).first().waitFor({timeout:30000});} },
+    act:async(page,context)=>{await pickBatch(page,context,'검사-');await button(page,'3개 등록').click();await page.getByText(/올립니다 · 2 \/ 3/).first().waitFor({timeout:30000});} },
   { id:'D-26B',group:'문서',screen:'문서 등록',state:'마지막 파일만 저장 실패',route:'/register',data:'altered',settle:300,
     rules:{'sources:register':{mode:'replace',fn:"const count=globalThis.__catalogState.count=(globalThis.__catalogState.count??0)+1; if(count<3) return next(); return {ok:false,error:{code:'storage_failed',message:'서버에 저장하지 못했습니다.'}};"}},
     act:async(page,context)=>{await pickBatch(page,context,'시험-');await button(page,'3개 등록').click();await page.getByRole('button',{name:'이 파일만 다시'}).first().waitFor({timeout:30000});} },

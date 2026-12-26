@@ -206,8 +206,11 @@ export function ChatAnswer({
           skipHtml
           remarkPlugins={
             !clickable && hideCitationNumbers > 0
-              ? [remarkGfm, [hideProseCitations, hideCitationNumbers]]
-              : [remarkGfm]
+              ? [
+                  [remarkGfm, { singleTilde: false }],
+                  [hideProseCitations, hideCitationNumbers],
+                ]
+              : [[remarkGfm, { singleTilde: false }]]
           }
           components={clickable ? linkedComponents : components}
         >
