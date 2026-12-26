@@ -17,6 +17,7 @@ import {
   sourceAnalysisKind,
 } from '../../src/renderer/features/browse-document-library/api/sourceAnalysis.api';
 import {
+  type FinishedActivity,
   dismissFinished,
   finishedScopeKey,
   readFinished,
@@ -24,6 +25,7 @@ import {
   restoreFinished,
 } from '../../src/renderer/features/browse-ai-sessions/model/finishedActivities';
 import type { AnalysisJob } from '@contracts/analysis.contract';
+import type { AiActivity } from '@contracts/aiSessions.contract';
 import type {
   QuestionDetail,
   QuestionError,
@@ -237,6 +239,12 @@ try {
   assert.equal(filtered.items.length, 0);
   assert.equal(questionCalls, previousQuestions);
   assert.equal(filtered.cursors.analysis, 'next-analysis');
+  const otherSource = await readSessionPage(
+    session,
+    { sourceId: 'f'.repeat(32), sourceVersion: version, document: null },
+    null,
+  );
+  assert.equal(otherSource.items.length, 0);
   console.log(
     'PASS source version filter never substitutes the current version and retains pagination',
   );
@@ -599,6 +607,33 @@ try {
   console.log(
     'PASS finished work is restored from server records and stays dismissed',
   );
+
+  // 지난 기록에서 직접 재개하면 이전 실패를 열어 보거나 지우지 않은 상태다.
+  const resumed = finishedScopeKey('resumed', 'fixture');
+  restoreFinished(resumed, [], '2026-04-01T00:00:00Z', true);
+  restoreFinished(resumed, [failedJob, doneJob], '2026-06-01T00:00:00Z', true);
+  const running: AiActivity = {
+    kind: 'analysis',
+    id: failedJob.job_id,
+    connectionId: 'fixture',
+    startedAt: '2026-06-02T00:00:00Z',
+    status: 'running',
+  };
+  recordFinished(resumed, [], [running]);
+  assert.deepEqual(
+    readFinished(resumed).map((item: FinishedActivity): string => item.id),
+    [doneJob.job_id],
+  );
+  recordFinished(resumed, [running], []);
+  const completed = jobAt(running.id, '2026-06-02T00:01:00Z');
+  restoreFinished(resumed, [completed], '2026-06-03T00:00:00Z', true);
+  const latest = readFinished(resumed).filter(
+    (item: FinishedActivity): boolean => item.id === running.id,
+  );
+  assert.equal(latest.length, 1);
+  assert.notEqual(latest[0].result, '실패');
+  assert.notEqual(latest[0].endedAt, '2026-05-02T00:00:00+00:00');
+  console.log('PASS resuming clears a restored failure before the next finish');
 
   assert.notEqual(
     workspacePageKey('/document', '?path=a.md'),

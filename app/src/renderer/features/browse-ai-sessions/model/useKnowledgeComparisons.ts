@@ -50,10 +50,17 @@ export function useKnowledgeComparisons(
   const [incomplete, setIncomplete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [operationError, setOperationError] = useState<string | null>(null);
   const selected = useRef(initialComparisonId ?? null);
   const generation = useRef(0);
   const pending = useRef(false);
-  const operation = useRef(false);
+  // 화면 전환은 조회만 무효화합니다. 실행 요청은 대상과 연결이 유지되는 동안 계속 추적합니다.
+  const operation = useRef<{ refresh: boolean } | null>(null);
+  useEffect((): (() => void) => {
+    return (): void => {
+      operation.current = null;
+    };
+  }, [jobId, documentPath]);
   const read = useCallback(
     async (quiet: boolean = false): Promise<void> => {
       if (!active || pending.current || operation.current) return;
@@ -83,6 +90,7 @@ export function useKnowledgeComparisons(
       } catch (cause: unknown) {
         if (serial !== generation.current) return;
         if (cause instanceof SessionScopeError) {
+          setOperationError(null);
           setItems([]);
           setDetail(null);
           setLocal(null);
@@ -104,6 +112,7 @@ export function useKnowledgeComparisons(
   useEffect((): (() => void) => {
     generation.current += 1;
     pending.current = false;
+    if (operation.current) operation.current.refresh = active;
     const serial = generation.current;
     queueMicrotask((): void => {
       if (serial === generation.current) void read();
@@ -111,6 +120,8 @@ export function useKnowledgeComparisons(
     const changed = (): void => {
       generation.current += 1;
       pending.current = false;
+      operation.current = null;
+      setOperationError(null);
       selected.current = null;
       setSelectedId(null);
       setItems([]);
@@ -125,7 +136,7 @@ export function useKnowledgeComparisons(
       pending.current = false;
       window.removeEventListener('wiki-connection-changed', changed);
     };
-  }, [read]);
+  }, [active, read]);
   const poll = useEffectEvent((): void => {
     void read(true);
   });
@@ -154,13 +165,15 @@ export function useKnowledgeComparisons(
   }, [active, detail?.status, local?.status, watch]);
   /** 조회·시작·중단 요청이 선택 전환과 섞이지 않도록 대상과 판본을 고정합니다. */
   async function act(kind: 'restart' | 'stop'): Promise<void> {
-    if (!detail || pending.current || operation.current) return;
-    const serial = ++generation.current;
-    operation.current = true;
+    if (!active || !detail || pending.current || operation.current) return;
+    const owner = { refresh: false };
+    operation.current = owner;
     setBusy(true);
     setError(null);
+    setOperationError(null);
     try {
       const scope = await readSessionScope();
+      if (operation.current !== owner) return;
       const request = { ...scope, comparisonId: detail.record.id };
       const result =
         kind === 'restart'
@@ -169,25 +182,30 @@ export function useKnowledgeComparisons(
               expectedRevision: detail.revision,
             })
           : await stopComparison(request);
-      if (serial !== generation.current) return;
+      if (operation.current !== owner) return;
       setDetail(result.comparison);
       setLocal(result.local);
     } catch (cause: unknown) {
-      if (serial === generation.current) {
+      if (operation.current === owner) {
         if (cause instanceof SessionScopeError) {
+          owner.refresh = false;
           setItems([]);
           setDetail(null);
           setLocal(null);
         }
-        setError(
+        setOperationError(
           cause instanceof Error
             ? cause.message
             : '대조 요청 결과를 확인하지 못했습니다.',
         );
       }
     } finally {
-      operation.current = false;
-      if (serial === generation.current) setBusy(false);
+      if (operation.current === owner) {
+        operation.current = null;
+        setBusy(false);
+        // 복귀 시 건너뛴 조회만 다시 하며 실행 오류는 명시적으로 확인할 때까지 유지합니다.
+        if (owner.refresh) void read();
+      }
     }
   }
   return {
@@ -197,12 +215,14 @@ export function useKnowledgeComparisons(
     local,
     incomplete,
     busy,
-    error,
+    error: error ?? operationError,
     reload: (): void => {
+      setOperationError(null);
       void read();
     },
     select: (id: string): void => {
       if (pending.current || operation.current) return;
+      setOperationError(null);
       selected.current = id;
       setSelectedId(id);
       setDetail(null);

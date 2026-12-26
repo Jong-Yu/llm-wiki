@@ -138,6 +138,105 @@ async function verify(directory: string): Promise<void> {
       'PASS scope change clears hidden cached rows before any reactivation',
     );
 
+    const openScenario = async (name: string): Promise<void> => {
+      await window.loadURL(
+        pathToFileURL(join(directory, 'renderer/index.html')).href +
+          '?scenario=' +
+          name,
+      );
+    };
+    await openScenario('paged');
+    await until("document.body.innerText.includes('더 불러오기')");
+    assert.equal(await js("document.querySelectorAll('li').length"), 0);
+    assert.equal(
+      await js("document.body.innerText.includes('돌고 있는 작업이 없습니다')"),
+      false,
+    );
+    await click('더 불러오기');
+    await until("document.body.innerText.includes('이전 분석 자료')");
+    console.log('PASS an empty filtered page retains its continuation');
+
+    await openScenario('source');
+    await until(
+      "document.body.innerText.includes('최근 끝난 작업') && document.body.innerText.includes('이전 분석 자료')",
+    );
+    assert.equal(await js("document.querySelectorAll('li').length"), 1);
+    assert.equal(await js('window.__sessionChecks.finishedCount()'), 3);
+    console.log(
+      'PASS source history shows only verified finished jobs without dismissing other work',
+    );
+
+    await openScenario('older');
+    await until("!!document.querySelector('select:not(:disabled)')");
+    assert.equal(
+      await js("document.querySelector('select').value"),
+      '9'.repeat(32),
+    );
+    assert.match(
+      String(await js("document.querySelector('option:checked').textContent")),
+      /^이전/,
+    );
+    assert.match(
+      String(await js("document.querySelector('option').textContent")),
+      /^최신/,
+    );
+    await click('대조 결과 새로고침');
+    await until("!document.querySelector('select').disabled");
+    assert.equal(await js("document.querySelectorAll('option').length"), 2);
+    console.log(
+      'PASS an older selected comparison stays distinct from the latest record',
+    );
+
+    for (const [name, message] of [
+      ['restart', '대조 판본 충돌'],
+      ['recovery', '확인 기록 조회 실패'],
+    ]) {
+      await openScenario(name);
+      await until("!!document.querySelector('select:not(:disabled)')");
+      assert.equal(await js("document.querySelectorAll('option').length"), 1);
+      await click('최신 자료로 검색·대조 다시 실행');
+      await until('window.__sessionChecks.waiting');
+      const before = await js('window.__sessionChecks.reads');
+      await click('화면 전환');
+      await until("document.querySelector('[data-catalog]').hidden");
+      await click('화면 전환');
+      await until("!document.querySelector('[data-catalog]').hidden");
+      await js('window.__sessionChecks.release()');
+      await until(
+        `window.__sessionChecks.reads > ${before} && !document.querySelector('select').disabled`,
+      );
+      assert.equal(
+        await js("document.querySelector('[role=alert]')?.textContent"),
+        message,
+      );
+      assert.equal(
+        await js(
+          "document.querySelectorAll('[data-catalog] button:disabled').length",
+        ),
+        0,
+      );
+    }
+    console.log(
+      'PASS returning during a restart refreshes the view and preserves actionable errors',
+    );
+
+    for (const [name, expected] of [
+      ['partial', '현재 반영 여부 확인 필요'],
+      ['oldBasis', '현재 반영 여부 확인 필요'],
+      ['current', '지금 문서에 반영된 결과'],
+      ['changed', '저장 후 문서가 바뀌었습니다'],
+    ]) {
+      await openScenario(name);
+      await until("document.body.innerText.includes('분석 당시 원본 열기')");
+      assert.ok(
+        String(await js('document.body.innerText')).includes(expected),
+        name,
+      );
+    }
+    console.log(
+      'PASS reflection requires current receipts for both requested outputs',
+    );
+
     window.setContentSize(1440, 1000);
     await window.loadURL(
       pathToFileURL(join(directory, 'renderer/index.html')).href + '?visual=1',

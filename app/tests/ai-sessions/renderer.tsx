@@ -3,6 +3,17 @@ import type { JSX } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { AiSessions } from '../../src/renderer/features/browse-ai-sessions/ui/AiSessions';
+import { AnalysisJobWorkspace } from '@renderer/features/browse-ai-sessions/ui/AnalysisJobWorkspace';
+import { KnowledgeComparisons } from '@renderer/features/browse-ai-sessions/ui/KnowledgeComparisons';
+import {
+  finishedScopeKey,
+  readFinished,
+  recordFinished,
+} from '@renderer/features/browse-ai-sessions/model/finishedActivities';
+import {
+  analysisDetailSchema,
+  type AnalysisDetail,
+} from '@contracts/analysis.contract';
 import { WorkspaceActivity } from '../../src/renderer/shared/lib/workspaceActivity';
 import '../../src/renderer/shared/theme/tokens.css';
 import '../../src/renderer/shared/theme/controls.scss';
@@ -12,6 +23,8 @@ import {
   visualConnection,
   visualActivity,
   visualJob,
+  visualJobId,
+  visualComparisonId,
   visualComparisonList,
   visualComparisonDetail,
 } from './visualFixtures';
@@ -29,18 +42,78 @@ const conversionFailure = new URLSearchParams(location.search).has(
   'conversionFailure',
 );
 const visual = new URLSearchParams(location.search).has('visual');
+const scenario = new URLSearchParams(location.search).get('scenario');
+const olderId = '9'.repeat(32);
+const owner = finishedScopeKey('fixture-user', 'fixture');
+
+// 같은 문서의 두 결과 중 한 쪽만 읽거나, 이전 기준의 영수증만 남은 경우를 만든다.
+function jobWithReceipts(): AnalysisDetail {
+  const detail = visualJob();
+  const summary = detail.job.result_summary;
+  const requestId = '6'.repeat(32);
+  detail.job.outputs.push('ontology');
+  summary.saved_count = summary.required_count = 2;
+  summary.results.push({
+    ...summary.results[0],
+    request_id: requestId,
+    stage: 'extract_ontology',
+  });
+  if (scenario === 'partial' || scenario === 'oldBasis') {
+    detail.receiptErrors.push({ requestId, message: '온톨로지 조회 실패' });
+    if (scenario === 'partial') return analysisDetailSchema.parse(detail);
+    // 이전 기준의 같은 산출물은 누락된 현재 요청을 대신할 수 없다.
+    summary.results.push({
+      ...summary.results[1],
+      request_id: olderId,
+      current_scope: false,
+      basis_current: false,
+    });
+  }
+  const receipt = structuredClone(detail.receipts[0]);
+  receipt.request_id = scenario === 'oldBasis' ? olderId : requestId;
+  if (receipt.receipt) receipt.receipt.stage = 'extract_ontology';
+  if (scenario === 'changed') receipt.current_output = { status: 'changed' };
+  detail.receipts.push(receipt);
+  return analysisDetailSchema.parse(detail);
+}
+
+if (scenario === 'source') {
+  const activity = {
+    connectionId: 'fixture',
+    startedAt: '2026-01-01T00:00:00Z',
+    status: 'running',
+  } as const;
+  recordFinished(
+    owner,
+    [
+      {
+        ...activity,
+        kind: 'analysis',
+        id: visualJobId,
+        document: 'fixture.md',
+      },
+      { ...activity, kind: 'analysis', id: olderId, document: 'other.md' },
+      { ...activity, kind: 'question', id: visualJobId },
+    ],
+    [],
+  );
+}
 
 type Checks = {
   mode: 'ok' | 'forbidden' | 'network';
   hold: boolean;
   waiting: boolean;
   release: () => void;
+  reads: number;
+  finishedCount: () => number;
 };
 const checks: Checks = {
   mode: 'ok',
   hold: false,
   waiting: false,
   release: (): void => {},
+  reads: 0,
+  finishedCount: (): number => readFinished(owner).length,
 };
 Reflect.set(window, '__sessionChecks', checks);
 Object.defineProperty(window, 'wiki', {
@@ -63,6 +136,10 @@ Object.defineProperty(window, 'wiki', {
             },
     },
     analysis: {
+      read: async (): Promise<unknown> => ({
+        ok: true,
+        data: jobWithReceipts(),
+      }),
       list: async (request: { cursor: string | null }): Promise<unknown> => {
         if (visual)
           return {
@@ -120,7 +197,14 @@ Object.defineProperty(window, 'wiki', {
                   source_id: 'b'.repeat(32),
                   source_version: 'c'.repeat(32),
                 },
-                targets: [{ document: 'fixture.md' }],
+                targets: [
+                  {
+                    document:
+                      scenario === 'paged' && !request.cursor
+                        ? 'other.md'
+                        : 'fixture.md',
+                  },
+                ],
                 result_summary: { status: 'complete' },
                 state: 'claimed',
                 reported_status: 'complete',
@@ -133,6 +217,33 @@ Object.defineProperty(window, 'wiki', {
             skippedCount: 0,
             requiresRefresh: false,
           },
+        };
+      },
+    },
+    knowledgeComparisons: {
+      list: async (): Promise<unknown> => visualComparisonList,
+      read: async ({
+        comparisonId,
+      }: {
+        comparisonId: string;
+      }): Promise<unknown> => {
+        checks.reads += 1;
+        const response = structuredClone(visualComparisonDetail);
+        if (response.ok) response.data.comparison.record.id = comparisonId;
+        return response;
+      },
+      restart: async (): Promise<unknown> => {
+        checks.waiting = true;
+        await new Promise<void>((resolve: () => void): void => {
+          checks.release = resolve;
+        });
+        checks.waiting = false;
+        return {
+          ok: false,
+          error:
+            scenario === 'recovery'
+              ? { code: 'recovery_unavailable', message: '확인 기록 조회 실패' }
+              : { code: 'conflict', message: '대조 판본 충돌' },
         };
       },
     },
@@ -302,14 +413,34 @@ function Fixture(): JSX.Element {
           data-workspace-container
           style={{ containerName: 'workspace', containerType: 'inline-size' }}
         >
-          {/* 저장된 작업 목록은 문서·원본에서 들어온 대상 기준으로만 보여 줍니다. */}
-          <AiSessions
-            filter={{
-              sourceId: null,
-              sourceVersion: null,
-              document: 'fixture.md',
-            }}
-          />
+          {scenario === 'older' ||
+          scenario === 'restart' ||
+          scenario === 'recovery' ? (
+            <KnowledgeComparisons
+              jobId={null}
+              documentPath={null}
+              comparisonId={scenario === 'older' ? olderId : visualComparisonId}
+            />
+          ) : scenario === 'source' ? (
+            <AiSessions
+              filter={{
+                sourceId: 'b'.repeat(32),
+                sourceVersion: 'c'.repeat(32),
+                document: null,
+              }}
+            />
+          ) : scenario &&
+            ['partial', 'current', 'changed', 'oldBasis'].includes(scenario) ? (
+            <AnalysisJobWorkspace jobId={visualJobId} />
+          ) : (
+            <AiSessions
+              filter={{
+                sourceId: null,
+                sourceVersion: null,
+                document: 'fixture.md',
+              }}
+            />
+          )}
         </div>
       </WorkspaceActivity>
     </MemoryRouter>

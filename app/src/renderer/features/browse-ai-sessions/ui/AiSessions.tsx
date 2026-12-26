@@ -68,6 +68,7 @@ export function AiSessions({
     : finished.items.filter(
         (item: FinishedActivity): boolean =>
           !activeKeys.has(activityKey(item)) &&
+          (!filter.sourceId || savedOf(item)?.kind === 'analysis') &&
           (!filter.document || item.document === filter.document),
       );
   const finishedKeys = new Set(finishedRows.map(activityKey));
@@ -81,19 +82,23 @@ export function AiSessions({
         !notStarted(item),
     ) ?? [];
   const targetItems = targeted ? savedItems : [];
-  const hasMore = !!(
-    model.page?.cursors.analysis ||
-    model.page?.cursors.question ||
-    model.page?.cursors.comparison
-  );
-  const savedOf = (item: {
+  const hasMore =
+    targeted &&
+    !!(
+      model.page?.cursors.analysis ||
+      model.page?.cursors.question ||
+      model.page?.cursors.comparison
+    );
+  /** 원본과 판본을 확인한 목록에서 같은 종류와 ID의 작업만 연결합니다. */
+  function savedOf(item: {
     kind: string;
     id: string;
-  }): SessionItem | undefined =>
-    model.page?.items.find(
+  }): SessionItem | undefined {
+    return model.page?.items.find(
       (candidate: SessionItem): boolean =>
         candidate.kind === item.kind && candidate.id === item.id,
     );
+  }
   const back = filter.document
     ? `/document?path=${encodeURIComponent(filter.document)}`
     : filter.sourceId
@@ -106,6 +111,7 @@ export function AiSessions({
   const nothing =
     !model.error &&
     !loading &&
+    !hasMore &&
     activities.length === 0 &&
     finishedRows.length === 0 &&
     targetItems.length === 0;
@@ -241,7 +247,7 @@ export function AiSessions({
             </ul>
           </WorkspaceSection>
         )}
-        {targetItems.length > 0 && (
+        {(targetItems.length > 0 || hasMore) && (
           <WorkspaceSection title="이 대상의 작업">
             {filter.document && (
               <p>대상 문서: {documentDisplayName(filter.document)}</p>
