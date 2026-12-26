@@ -206,6 +206,9 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     binding = segmented_input.cache_binding(captured["manifest"], source_revision=basis["expected_revision"],
         execution_config_sha256=execution_config_sha256, input_view=input_view, rules_view=rules_view,
         policy=segmented_input.part_configuration(part_characters))
+    # 이전 재사용 기준으로 만든 분할 계획과 묶음 결과를 이어 쓰지 않는다.
+    if reuse:
+        binding["document_reuse_sha256"] = canonical_json_hash(reuse.key)
     parent = private_directory(job_directory / "segmented")
     await current()
     lease.check()

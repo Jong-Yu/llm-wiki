@@ -20,6 +20,7 @@ from core.client.analysis import _identifier, _private_directory, server_url, _s
 from core.client.ai.assembly import assemble_input
 from core.client.ai.draft_validation import fixed_basis
 from core.client.ai.lease import LeaseKeeper
+from core.client.ai.observations import execution_configuration
 from core.client.ai.part_reuse import PartStore, scope
 from core.client.ai.part_workflow import run as run_parts
 from core.client.ai.segmented_input import needs_parts, part_characters_for
@@ -62,6 +63,7 @@ class ProposalExecution:
     def __init__(self, http, *, base, tenant, proposal_id, profile, directory, on_event, cancel_event,
                  part_cache=None):
         self.part_cache = part_cache
+        self.preflight = None
         self.http, self.base, self.tenant = http, base, tenant
         self.proposal_id, self.profile, self.directory = proposal_id, profile, directory
         self.on_event, self.cancel_event = on_event, cancel_event or asyncio.Event()
@@ -381,7 +383,7 @@ class ProposalExecution:
                 if self.execution["state"] != "ready":
                     raise AnalysisClientError("proposal_new_execution_required")
                 await self.current(exact_job=False)
-                await adapter.preflight()
+                self.preflight = await adapter.preflight()
                 self.check_cancel()
                 claimed = await tool_call(client, "analysis_job_claim", {"tenant": self.tenant, "job_id": self.job_id,
                     "expected_job_revision": job["job_revision"], "reclaim": False})
@@ -431,11 +433,13 @@ class ProposalExecution:
             raise AnalysisClientError("proposal_new_execution_required")
         return await self.run_stages(adapter, job["lease_revision"])
 
-    def part_store(self, manifest, document, adapter):
+    def part_store(self, basis, document, adapter):
         if self.part_cache is None:
             return None
-        return PartStore(self.part_cache, scope(manifest, document=document, adapter=adapter,
-            part_characters=part_characters_for(adapter), input_view="full", rules_view="full"))
+        _, config_hash = execution_configuration(adapter, self.preflight, input_view="full", semantic_check=False)
+        return PartStore(self.part_cache, scope(basis["manifest"], document=document, adapter=adapter,
+            part_characters=part_characters_for(adapter), input_view="full", rules_view="full",
+            components=basis["components"], execution_config_sha256=config_hash))
 
     async def extract_parts(self, adapter, document, lease, store):
         """큰 문서는 처음 등록과 같은 나눠 추출을 쓰고, 글이 그대로인 묶음은 이전 결과를 쓴다(D-193)."""
@@ -458,12 +462,12 @@ class ProposalExecution:
             sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
         record(self.directory, "assembly.json", assembled["assembly"])
         target = next(item for item in assembled["manifest"]["dependency"]["documents"] if item["document"] == document)
-        parts = sentence is None and needs_parts(assembled["prompt"],
-            fixed_basis(self.fixed, self.directory, document)["source"], adapter)
+        basis = fixed_basis(self.fixed, self.directory, document) if sentence is None else None
+        parts = sentence is None and needs_parts(assembled["prompt"], basis["source"], adapter)
         if parts and self.semantic_check:
             # 별도 의미 검사는 전체 문서를 한 번에 읽어야 한다. AI를 부르기 전에 알린다.
             raise AnalysisClientError("segmented_semantic_check_unavailable")
-        store = self.part_store(assembled["manifest"], document, adapter) if parts else None
+        store = self.part_store(basis, document, adapter) if parts else None
         async with LeaseKeeper(self.http, tenant=self.tenant, job_id=self.job_id, run_id=self.run_id,
                                lease_revision=lease_revision) as lease:
             draft = read_record(self.directory, "draft.json")

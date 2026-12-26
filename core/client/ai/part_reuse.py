@@ -1,6 +1,6 @@
 """문서를 고친 뒤 다시 추출할 때 글이 그대로인 묶음의 결과를 다시 쓴다(D-193).
 
-묶음은 자기 범위만 읽고 따로 추출한다(D-190). 그래서 글·규약·사용자 관점·AI 설정이 같은 묶음은 문서의 다른 곳이
+묶음은 자기 범위만 읽고 따로 추출한다(D-190). 글·맥락·검토·규약·사용자 관점·AI 설정이 같은 묶음은 문서의 다른 곳이
 바뀌어도 입력이 같다. 여기서는 묶음 결과를 작업이 아닌 문서별로 보관하고, 밀린 줄 번호만 현재 판본으로 옮긴다.
 옮긴 결과도 현재 원문으로 전체 검사를 다시 통과해야 쓰며, 하나라도 맞지 않으면 그 묶음은 AI가 다시 추출한다.
 """
@@ -21,11 +21,26 @@ _FAILURES = (OSError, KeyError, TypeError, ValueError, AnalysisClientError)
 _LINES = re.compile(r"(?<![\d.,])(\d{1,7})(?:(\s*[~\-–—]\s*)(\d{1,7}))?(?=\s*행)")
 
 
-def scope(manifest, *, document, adapter, part_characters, input_view, rules_view):
+def scope(manifest, *, document, adapter, part_characters, input_view, rules_view, components=None,
+          execution_config_sha256=None):
     """결과를 바꿀 수 있는 조건. 하나라도 다르면 다른 보관함을 쓴다."""
     actor = manifest["actor"]
+    # 대상의 전체 판본과 이전 기계 그래프는 빼고, 검토 원장과 묶음에 남는 판단을 비교한다(D-195).
+    dependencies = [row if row["document"] != document else {"review_revision": row.get("review_revision")}
+                    for row in manifest["dependency"]["documents"]]
+    retained = None
+    if components is not None:
+        context = json.loads(components["data/context.json"])
+        target = next(row for row in context["documents"] if row["document"] == document)
+        review = segmented_input._reviewed_only(target.get("review") or {})
+        retained = {key: review.get(key) for key in ("claims", "policies", "history", "pending_history",
+            "current_pending_history", "cleanup", "authored_relations", "relation_history")}
     return {"policy": segmented_input.PART_POLICY, "part_characters": part_characters, "document": document,
             "tenant": manifest["tenant"], "ruleset_ref": manifest["ruleset_ref"],
+            "ruleset_policy_revision": manifest.get("ruleset_policy_revision"),
+            "context_sha256": canonical_json_hash({"selection": manifest["selection"],
+                                                   "documents": dependencies, "review": retained}),
+            "execution_config_sha256": execution_config_sha256,
             "actor": {key: actor.get(key) for key in ("user_id", "profile_id", "domain", "viewpoint")},
             "adapter": type(adapter).__qualname__, "requested_model": getattr(adapter, "model", None),
             "input_view": input_view, "rules_view": rules_view}
@@ -143,16 +158,20 @@ class PartStore:
         if not self.entries:
             return whole
         body = whole[0]["start"]
+        fresh_ends = {part["end"] for part in whole}
         starts = [body] + [match.start() + 1 for match in re.finditer(r"\n## ", source) if match.start() + 1 > body]
         sizes = sorted({entry["characters"] for entry in self.entries.values()}, reverse=True)
         kept, at = [], body
 
         def match(start):
             for size in sizes:
-                if start + size <= len(source):
-                    digest = sha256(source[start:start + size].encode("utf-8")).hexdigest()
-                    if digest in self.entries:
-                        return start + size
+                end = start + size
+                # 새로 나눠도 필요한 경계 외에는 이어 쓴 줄을 예전 끝에서 자르지 않는다.
+                if not start < end <= len(source) or (end not in fresh_ends and source[end - 1] != "\n"):
+                    continue
+                digest = sha256(source[start:end].encode("utf-8")).hexdigest()
+                if digest in self.entries:
+                    return end
             return None
 
         pending = iter(starts)

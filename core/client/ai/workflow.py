@@ -215,7 +215,8 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                     part_characters = part_characters_for(underlying_adapter)
                     reuse = PartStore(part_cache, scope(captured["manifest"], document=document,
                         adapter=underlying_adapter, part_characters=part_characters, input_view=input_view,
-                        rules_view=rules_view)) if part_cache else None
+                        rules_view=rules_view, components=captured["components"],
+                        execution_config_sha256=execution_config_sha256)) if part_cache else None
                     result = await run_parts(fixed=fixed, directory=stage_directory, reuse=reuse,
                         # 앱은 실행마다 새 작업 폴더를 쓴다. 고정 보관 위치가 있으면 끝난 묶음을 다음 실행이 재사용한다.
                         job_directory=(private_directory(private_directory(part_cache) / job_id) if part_cache else directory.parent),
