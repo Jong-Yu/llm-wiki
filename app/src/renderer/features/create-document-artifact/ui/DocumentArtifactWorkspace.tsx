@@ -26,6 +26,7 @@ import {
   availableExportFormats,
 } from '@renderer/platform/fileExports';
 import { LineComparison } from '@renderer/shared/ui/LineComparison';
+import { MarkdownPre } from '@renderer/shared/ui/MarkdownPre';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import { ReadingProperties } from '@renderer/shared/ui/ReadingProperties';
 import { Children, useMemo } from 'react';
@@ -454,6 +455,7 @@ export function DocumentArtifactWorkspace({
                                 {children}
                               </span>
                             ),
+                            pre: MarkdownPre,
                             table: ({
                               children,
                             }: {

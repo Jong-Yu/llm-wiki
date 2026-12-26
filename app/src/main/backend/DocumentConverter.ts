@@ -7,6 +7,7 @@ import {
   Document,
   ExternalHyperlink,
   HeadingLevel,
+  ImageRun,
   LevelFormat,
   Packer,
   Paragraph,
@@ -17,6 +18,8 @@ import {
   WidthType,
 } from 'docx';
 import type { ILevelsOptions, ParagraphChild } from 'docx';
+import { diagramImages, diagramSvgs } from './diagramImages';
+import type { DiagramImage, DiagramImages, DiagramSvgs } from './diagramImages';
 
 /** 변환 실행 실패입니다. 본문·경로·도구 오류 원문은 담지 않습니다. */
 export class ConversionFailed extends Error {}
@@ -26,6 +29,7 @@ body{font-family:-apple-system,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans 
 table{border-collapse:collapse}th,td{border:1px solid #888;padding:4px 8px}
 pre,code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:10pt}
 pre{white-space:pre-wrap;background:#f4f4f4;padding:8px}
+figure{margin:12px 0;text-align:center;break-inside:avoid}figure svg{max-width:100%;max-height:230mm;height:auto}
 blockquote{margin:0 0 0 0;padding-left:12px;border-left:3px solid #bbb;color:#444}
 </style>`;
 const DOCUMENT_FONT = 'Malgun Gothic';
@@ -57,8 +61,20 @@ export function parseMarkdown(content: string): Token[] {
 }
 
 /** Markdown을 독립 HTML 문서 문자열로 바꿉니다. 스크립트·외부 요청을 허용하지 않습니다. */
-export function markdownToHtml(content: string, title: string): string {
+export function markdownToHtml(
+  content: string,
+  title: string,
+  diagrams: DiagramSvgs = new Map(),
+): string {
   const parser = createParser();
+  const fence = parser.renderer.rules.fence;
+  type FenceRule = NonNullable<typeof fence>;
+  parser.renderer.rules.fence = (...args: Parameters<FenceRule>): string => {
+    const [tokens, index] = args;
+    const drawn = diagrams.get(tokens[index]?.content ?? '');
+    if (drawn) return `<figure>${drawn.svg}</figure>`;
+    return fence ? fence(...args) : '';
+  };
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${parser.utils.escapeHtml(
     title,
   )}</title>${PDF_STYLE}</head><body>${parser.render(content)}</body></html>`;
@@ -71,7 +87,8 @@ export async function markdownToHtmlFile(
   directory: string,
 ): Promise<string> {
   const output = join(directory, 'out.html');
-  await writeFile(output, markdownToHtml(content, title), 'utf8');
+  const diagrams = await diagramSvgs(parseMarkdown(content));
+  await writeFile(output, markdownToHtml(content, title, diagrams), 'utf8');
   return output;
 }
 
@@ -224,11 +241,39 @@ function table(tokens: Token[]): Table {
   });
 }
 
+/** 그림은 본문 너비(약 600px)와 한 쪽 높이를 넘지 않게 비율대로 줄입니다. */
+function diagramParagraph(image: DiagramImage, indent: number): Paragraph {
+  const scale = Math.min(
+    1,
+    (600 - (indent * 96) / 1440) / image.width,
+    800 / image.height,
+  );
+  return new Paragraph({
+    indent: { left: indent },
+    children: [
+      new ImageRun({
+        type: 'png',
+        data: image.png,
+        transformation: {
+          width: Math.round(image.width * scale),
+          height: Math.round(image.height * scale),
+        },
+        altText: {
+          name: '그림',
+          title: '그림',
+          description: '문서의 Mermaid 그림',
+        },
+      }),
+    ],
+  });
+}
+
 /** 같은 수준의 블록들을 문단·표 목록으로 바꿉니다. */
 function blocks(
   tokens: Token[],
   context: Context,
   numbering: { next: () => number },
+  diagrams: DiagramImages,
 ): Block[] {
   const output: Block[] = [];
   let index = 0;
@@ -296,6 +341,7 @@ function blocks(
                 list: { ordered, level, instance, markerUsed: false },
               },
               numbering,
+              diagrams,
             ),
           );
           item = itemEnd;
@@ -303,7 +349,9 @@ function blocks(
         break;
       }
       case 'blockquote_open':
-        output.push(...blocks(inner, { ...context, quote: true }, numbering));
+        output.push(
+          ...blocks(inner, { ...context, quote: true }, numbering, diagrams),
+        );
         break;
       case 'table_open':
         output.push(table(inner));
@@ -324,6 +372,11 @@ function blocks(
         break;
       case 'fence':
       case 'code_block': {
+        const image = diagrams.get(token.content);
+        if (image) {
+          output.push(diagramParagraph(image, indentFor(context)));
+          break;
+        }
         const lines = token.content.replace(/\n$/, '').split('\n');
         for (const line of lines)
           output.push(
@@ -350,10 +403,12 @@ export async function markdownToDocx(
 ): Promise<Uint8Array> {
   try {
     let instance = 0;
+    const tokens = parseMarkdown(content);
     const children = blocks(
-      createParser().parse(content, {}),
+      tokens,
       { list: null, quote: false },
       { next: (): number => (instance += 1) },
+      await diagramImages(tokens),
     );
     const levels = (
       format: (typeof LevelFormat)[keyof typeof LevelFormat],

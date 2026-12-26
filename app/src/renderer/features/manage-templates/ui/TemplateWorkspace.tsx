@@ -37,8 +37,8 @@ import { TemplateList } from './TemplateList';
 import { TemplateThumb } from './TemplateThumb';
 import { useTemplateStar } from '../model/useTemplateStar';
 import { TemplateEditor } from './TemplateEditor';
-import { templateBlanks } from '../model/templateBlanks';
-import type { TemplateBlank } from '../model/templateBlanks';
+import { templateBlanks, templateTags } from '../model/templateBlanks';
+import type { TemplateBlank, TemplateTag } from '../model/templateBlanks';
 import styles from './TemplateWorkspace.module.scss';
 
 export type TemplateLocation = {
@@ -270,6 +270,10 @@ function TemplateReader({
 }: TemplateReaderProps): JSX.Element {
   const { template, generation } = detail;
   const blanks = templateBlanks(generation, template.instructions);
+  const tags = templateTags(generation);
+  const tables = tags.filter(
+    (tag: TemplateTag): boolean => tag.kind === 'table',
+  ).length;
   const star = useTemplateStar(session);
   return (
     <section className={styles.root} aria-label="템플릿 등록 및 관리">
@@ -353,13 +357,18 @@ function TemplateReader({
             session={session}
             template={template}
             fields={generation.fields}
-            highlightBlanks={blanks.length > 0}
+            highlightBlanks={blanks.length > 0 || tags.length > 0}
             large
           />
           <p className="text-center text-xs text-muted-foreground">
             {template.filename} ·{' '}
-            {blanks.length
-              ? `빈칸 ${blanks.length}`
+            {blanks.length || tables
+              ? [
+                  blanks.length ? `빈칸 ${blanks.length}` : '',
+                  tables ? `반복 표 ${tables}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')
               : template.thumbnail
                 ? '첫 장'
                 : generation.fields.length
@@ -433,6 +442,23 @@ function TemplateReader({
                     })()}
                   </KitButton>
                 )}
+            </section>
+          )}
+          {tags.length > 0 && (
+            <section className={styles.blanks} aria-label="반복 표와 조건">
+              <h2>반복 표와 조건</h2>
+              <ul>
+                {tags.map((tag: TemplateTag): JSX.Element => (
+                  <li key={`${tag.kind}-${tag.name}`}>
+                    <strong className="text-sm font-medium">{tag.name}</strong>
+                    <span>
+                      {tag.kind === 'table'
+                        ? `행마다 ${tag.columns.join(', ')}`
+                        : '예일 때만 내용 포함'}
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </section>
           )}
           {blanks.length > 0 && (

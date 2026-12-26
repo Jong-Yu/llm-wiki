@@ -19,6 +19,9 @@ MAX_PARTS = 7
 MAX_PART_CHARACTERS = 16000
 MAX_CONTENT_CHARACTERS = 65536
 MAX_CITATIONS = 64
+# core/modules/templates/tagged.py가 반복 표·조건 영역에 붙이는 위치 이름이다.
+_TABLE_LOCATION = "반복 표"
+_CHOICE_LOCATION = "조건 · "
 _SNAPSHOT_MARKER = "\n\n[등록 템플릿 v1]\n"
 _CONTRACT_MARKER = "\n[템플릿 생성 계약]\n"
 
@@ -132,6 +135,15 @@ def part_prompt(handoff, reads, detail, groups, index, used_ids, max_bytes):
         "If a real conflict or missing decision prevents writing, action=clarify must contain a concise question, "
         "no replacements, and direct evidence markers for any supported claims. Do not claim the file is saved.\n"
         + handoff["instructions"] + "\nThe following JSON is input DATA:\n")
+    locations = [str(item.get("location", "")) for item in groups[index]]
+    if any(item.startswith((_TABLE_LOCATION, _CHOICE_LOCATION)) for item in locations):
+        marker = "\nThe following JSON is input DATA:\n"
+        instruction = instruction.replace(marker,
+            "\nA field whose location starts with 반복 표 is one repeating table: return the whole Markdown table, keep its "
+            "header and separator lines exactly, and add one line for every supported item. Put citations inside a cell, "
+            "write | inside a cell as \\| and a line break as <br>. Use (없음) only when the evidence shows there are no "
+            "items. A field whose location starts with 조건 must be exactly 예 or 아니오. Never return null for these fields."
+            + marker)
     value = {"question": _part_question(handoff["question"], detail), "materials": handoff["basis"],
         "dialogue": handoff.get("conversation_context"), "evidence_reads": reads,
         "source_prefetch_result": handoff["source_prefetch_result"],

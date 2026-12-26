@@ -107,6 +107,13 @@ jobs:
           if ($LASTEXITCODE) { throw 'Runtime assembly failed' }
           python -B app/tests/windows-runtime-smoke.py --prepared-runtime "$env:RUNNER_TEMP\runtime\personal-runtime" --output "$env:GITHUB_WORKSPACE\artifacts\windows-runtime-smoke"
           if ($LASTEXITCODE) { throw 'Bundled runtime check failed' }
+      - name: Fill a repeating Word table with the bundled Python
+        if: inputs.release_tag == 'source'
+        shell: pwsh
+        run: |
+          $env:PYTHONUTF8 = '1'
+          & "$env:RUNNER_TEMP\runtime\personal-runtime\python\python.exe" -B -c "import sys,unittest; sys.path.insert(0, r'$env:GITHUB_WORKSPACE'); unittest.main(module=None, argv=['x','-v','core.tests.poc_templates.test_tagged'])"
+          if ($LASTEXITCODE) { throw 'Word template check failed' }
       - name: Verify the released ZIP and run its bundled runtime
         if: inputs.release_tag != 'source'
         shell: pwsh
@@ -134,4 +141,35 @@ jobs:
             artifacts/windows-runtime-smoke/*.json
             artifacts/windows-runtime-smoke/*.png
           if-no-files-found: error
+          retention-days: 14
+  diagrams:
+    if: inputs.startup_from == '' && inputs.release_tag == 'source'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Draw Korean Mermaid diagrams and export them from Electron
+        working-directory: app
+        shell: pwsh
+        env:
+          WIKI_TEST_PYTHON: python
+          WIKI_DIAGRAM_OUTPUT: ${{ github.workspace }}/artifacts/diagrams
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'Install failed' }
+          npm run electron:install
+          if ($LASTEXITCODE) { throw 'Electron install failed' }
+          "Malgun Gothic installed: $(Test-Path "$env:SystemRoot/Fonts/malgun.ttf")"
+          node tests/markdown-export/run.mjs diagrams
+          if ($LASTEXITCODE) { throw 'Diagram check failed' }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: windows-diagrams-${{ github.run_id }}
+          path: artifacts/diagrams/
           retention-days: 14

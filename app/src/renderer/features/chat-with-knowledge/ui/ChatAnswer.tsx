@@ -3,6 +3,7 @@ import type { ComponentPropsWithoutRef, JSX } from 'react';
 import Markdown from 'react-markdown';
 import type { Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { MarkdownPre } from '@renderer/shared/ui';
 import styles from './ChatAnswer.module.scss';
 import { ArrowUpRight, FileText } from 'lucide-react';
 import {
@@ -131,6 +132,7 @@ function CitationLink(props: ComponentPropsWithoutRef<'a'>): JSX.Element {
 const components: Components = {
   a: AnswerLink,
   img: AnswerImage,
+  pre: MarkdownPre,
   table: AnswerTable,
 };
 const linkedComponents: Components = { ...components, a: CitationLink };

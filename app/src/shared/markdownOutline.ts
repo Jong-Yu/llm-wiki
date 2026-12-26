@@ -7,7 +7,13 @@ export type OutlineBlock =
   | { kind: 'item'; level: number; ordered: boolean; text: string }
   | { kind: 'table'; rows: string[][] }
   | { kind: 'code'; text: string }
+  | { kind: 'diagram'; text: string }
   | { kind: 'quote'; text: string };
+
+/** 코드 블록의 언어 표시가 mermaid인지 확인합니다. */
+export function isDiagramLanguage(info: string | null | undefined): boolean {
+  return /^mermaid(?:\s|$)/i.test(info?.trim() ?? '');
+}
 
 /** 줄 안의 서식을 벗기고 읽는 글자만 남깁니다. 연결은 주소를 괄호로 덧붙입니다. */
 function plainText(children: Token[] | null): string {
@@ -132,7 +138,12 @@ export function outline(tokens: Token[], level: number = 0): OutlineBlock[] {
         break;
       case 'fence':
       case 'code_block':
-        output.push({ kind: 'code', text: token.content.replace(/\n$/, '') });
+        // 그림은 그린 결과를 찾을 수 있게 코드 블록 원문을 그대로 둡니다.
+        output.push(
+          isDiagramLanguage(token.info)
+            ? { kind: 'diagram', text: token.content }
+            : { kind: 'code', text: token.content.replace(/\n$/, '') },
+        );
         break;
       default:
         break;

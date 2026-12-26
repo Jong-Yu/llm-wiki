@@ -23,3 +23,5 @@ Pillow==12.3.0
 rapidocr==3.10.1
 onnxruntime==1.32.0
 opencv-python-headless==5.1.0.95
+# Repeating tables in tagged Word templates (server; untagged templates do not use it).
+docxtpl==0.20.2

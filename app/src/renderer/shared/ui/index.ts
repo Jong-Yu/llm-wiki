@@ -30,6 +30,7 @@ export { TextField } from './TextField';
 export { TextareaField } from './TextareaField';
 export { Tooltip } from './Tooltip';
 
+export { MarkdownPre } from './MarkdownPre';
 export { LineComparison } from './LineComparison';
 export { ReadingProperties } from './ReadingProperties';
 export { WorkspacePage } from './WorkspacePage';

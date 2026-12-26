@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "requirements_sha256": "c8b1d7c9c5a82c6d4462808069b253514ad811860b188a7a3841fe4035711e9c",
+  "requirements_sha256": "a77b593cf74777c18c22b9acb9006d4a9f117a06ace24558d0ae2c8ae4a3b08c",
   "python": {
     "version": "3.13.17",
     "filename": "python-3.13.17-embeddable-amd64.zip",
@@ -87,6 +87,11 @@
       "sha256": "7afa5a6602a9f29af1f3a2965f831bae7c9d5d597b7cbb716d41ab3b7d89879c"
     },
     {
+      "filename": "docxtpl-0.20.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/a4/ad/e07939d8e020e513d3860400413ba1e0e06102c469639b440d921337efef/docxtpl-0.20.2-py3-none-any.whl",
+      "sha256": "626d5c570a46a62b2ca73b4d08f1c240fa031a5bc45371e1466a4fe184923d10"
+    },
+    {
       "filename": "et_xmlfile-2.0.0-py3-none-any.whl",
       "url": "https://files.pythonhosted.org/packages/c1/8b/5fe2cc11fee489817272089c4203e679c63b570a5aaeb18d852ae3cbba6a/et_xmlfile-2.0.0-py3-none-any.whl",
       "sha256": "7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa"
@@ -122,6 +127,11 @@
       "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c"
     },
     {
+      "filename": "jinja2-3.1.6-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/62/a1/3d680cbfd5f4b8f15abc1d571870c5fc3e594bb582bc3b64ea099db13e56/jinja2-3.1.6-py3-none-any.whl",
+      "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67"
+    },
+    {
       "filename": "jsonschema-4.26.0-py3-none-any.whl",
       "url": "https://files.pythonhosted.org/packages/69/90/f63fb5873511e014207a475e2bb4e8b2e570d655b00ac19a9a0ca0a385ee/jsonschema-4.26.0-py3-none-any.whl",
       "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce"
@@ -140,6 +150,11 @@
       "filename": "markdown_it_py-4.2.0-py3-none-any.whl",
       "url": "https://files.pythonhosted.org/packages/b3/81/4da04ced5a082363ecfa159c010d200ecbd959ae410c10c0264a38cac0f5/markdown_it_py-4.2.0-py3-none-any.whl",
       "sha256": "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a"
+    },
+    {
+      "filename": "markupsafe-3.0.4-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/6f/36/163da64de88a13db79214ef75fa041be7fa13bdb42261cf5b7484de14bfb/markupsafe-3.0.4-cp313-cp313-win_amd64.whl",
+      "sha256": "1f1f9477e174582b0a1b583d60b66e1f2cf5d3fe12cee985e4aedf44766600e5"
     },
     {
       "filename": "mcp-2.3.0-py3-none-any.whl",
