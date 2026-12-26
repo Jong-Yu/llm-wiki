@@ -26,7 +26,10 @@ def listing(request: Request, query: Annotated[Listing, Query()], scope=Depends(
 
 @router.get('/notification-workflows/{workflow_id}', response_model=Response)
 def detail(workflow_id: Identifier, request: Request, query: Annotated[DetailQuery, Query()], scope=Depends(authorized)):
-    return envelope({**service(scope, request).detail(workflow_id, include_content=query.include_content), 'access': access_value(scope)})
+    # 부분 참조로 단위를 복원할 수 있는 앱만 축약한 요약을 요청한다.
+    compact = any(token.strip().lower() == 'conversion-parts' for token in request.headers.get('prefer', '').split(','))
+    result = service(scope, request).detail(workflow_id, include_content=query.include_content, compact=compact)
+    return envelope({**result, 'access': access_value(scope)})
 
 
 @router.get('/notification-workflows/{workflow_id}/content', response_model=Response)

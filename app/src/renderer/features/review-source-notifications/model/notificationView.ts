@@ -16,6 +16,9 @@ type ConversionUnit = NonNullable<
 >['manifest']['units'][number];
 export type ReviewPage = NotificationWorkflow['pages'][number];
 
+// 전체 입력·제출 때 매 셀마다 보고를 다시 훑지 않도록 불변 단위 목록별로 ID만 색인합니다.
+const unitIds = new WeakMap<ConversionUnit[], Set<string>>();
+
 /** 현재 사용자와 정책 판본을 모든 보호된 알림 요청에 고정합니다. */
 export function notificationSession(
   scope: SourceConversionScope,
@@ -175,6 +178,19 @@ export function originalContentText(
 ): string | null {
   const conversion = detail.conversion;
   if (!conversion) return null;
+  if (location.unit_id !== undefined && !location.whole_document) {
+    const list = conversion.manifest.units;
+    let ids = unitIds.get(list);
+    if (!ids) {
+      ids = new Set(list.map((unit: ConversionUnit): string => unit.unit_id));
+      unitIds.set(list, ids);
+    }
+    if (!ids.has(location.unit_id)) return null;
+    if (ids.size === list.length) {
+      const content = conversion.components[location.unit_id];
+      return typeof content === 'string' ? content : null;
+    }
+  }
   const units = conversion.manifest.units.filter(
     (unit: ConversionUnit): boolean =>
       location.whole_document

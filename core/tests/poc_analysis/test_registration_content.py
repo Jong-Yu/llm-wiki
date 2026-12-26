@@ -540,6 +540,44 @@ class RegistrationContentAPITests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = previous.PageCorrectionAPITests.asyncSetUp
     fixture = previous.PageCorrectionAPITests.fixture
 
+    async def test_multipart_summary_and_correction_fit_without_expanded_units(self):
+        base = f'/api/v1/tenants/{self.tenant}'
+        source = {key: self.source[key] for key in ('source_id', 'source_version', 'source_sha256')}
+        source['registration_revision'] = self.query['registration_revision']
+        report = dict(source_ref=source, method='ocr', complete=False, unread_ranges=['whole: no_text'])
+        request_id, parts = uuid4().hex, []
+        for index in range(2):
+            units = [RegistrationContentTests.page(number, '원문') for number in range(100 * index + 1, 100 * index + 101)]
+            response = await self.http.post(base + '/analysis-conversion-parts', json=dict(report, units=units,
+                request_id=uuid4().hex, conversion_request_id=request_id, part_index=index))
+            self.assertEqual(response.status_code, 201, response.text)
+            part = response.json()['data']
+            parts.append(dict(part_id=part['manifest']['id'], part_revision=part['revision']))
+        response = await self.http.post(base + '/analysis-conversions/complete-parts',
+                                        json=dict(report, request_id=request_id, parts=parts))
+        self.assertEqual(response.status_code, 201, response.text)
+        stored = response.json()['data']
+        endpoint = base + '/notification-workflows/' + stored['manifest']['id']
+        summary = endpoint + '?include_content=false'
+        legacy = (await self.http.get(summary)).json()['data']
+        self.assertEqual(len(legacy['conversion']['manifest']['units']), 200)
+        headers = {'Prefer': 'conversion-parts'}
+        compact = (await self.http.get(summary, headers=headers)).json()['data']
+        self.assertEqual(compact['conversion']['manifest'], stored['manifest'])
+        self.assertEqual(compact['conversion']['revision'], stored['revision'])
+        self.assertEqual(compact['workflow'], legacy['workflow'])
+        # 작은 실제 보고로도 단위 목록만으로 응답 한도를 넘는 경우를 재현한다.
+        with patch('core.modules.notifications.store.MAX_DETAIL_BYTES', 16384):
+            for path in (endpoint, summary):
+                self.assertEqual((await self.http.get(path)).status_code, 413)
+            response = await self.http.post(endpoint + '/corrections', json=dict(request_id=uuid4().hex,
+                expected_revision=compact['workflow']['revision'], whole_document=True, method='manual', content='전체 수정'))
+            self.assertEqual(response.status_code, 200, response.text)
+            updated = (await self.http.get(summary, headers=headers)).json()['data']
+            self.assertEqual(updated['conversion'], compact['conversion'])
+            self.assertEqual(updated['corrections'][0]['content_sha256'], sha256('전체 수정'.encode()).hexdigest())
+            self.assertNotIn('content', updated['corrections'][0])
+
     async def test_plan_api_passes_normalized_command_without_profile(self):
         workflow, _ = self.fixture()
         scope = self.policy.authorize(self.user['token'], self.tenant, 'source_write')

@@ -15,7 +15,10 @@ import type { ConnectionCipher } from '@main/backend/ProtectedConnectionStore';
 import { DocumentTaskService } from '@main/backend/DocumentTaskService';
 import { SourceConversionService } from '@main/backend/SourceConversionService';
 import { AnalysisService } from '@main/backend/AnalysisService';
-import { writeProcessJournal } from '@main/backend/processRecovery';
+import {
+  readProcessJournal,
+  writeProcessJournal,
+} from '@main/backend/processRecovery';
 import { verifyImportProcessing } from './import-processing';
 import { verifyNotificationDelivery } from './notification-delivery';
 import { verifyPageCorrections } from './page-corrections';
@@ -579,6 +582,85 @@ async function verifyConversionRoundTrip(
     legacyReportVisible = false;
     connection.analysisContext = originalContext;
     connection.isAnalysisCurrent = originalCurrent;
+  }
+}
+
+/** 응답이 유실된 등록은 같은 공간의 같은 요청만 막고, 확인한 건만 정리합니다. */
+async function verifyRegistrationIsolation(): Promise<void> {
+  const { tasks, recovery } = services('registration-isolation');
+  const created = await tasks.create({
+    ...session(),
+    item,
+    targetDocument: 'second.md',
+  });
+  assert.ok(created.ok);
+  const { taskId, source, registration, targetDocument } = created.data;
+  const first: AnalysisStartRequest = {
+    connectionId: context.active.connectionId,
+    ...source,
+    targetDocument: 'first.md',
+    registration: { requestId: one, title: item.title },
+    outputs: ['wiki', 'ontology'],
+  };
+  const second = {
+    ...first,
+    taskId,
+    targetDocument,
+    registration: { requestId: registration.requestId, title: item.title },
+  };
+  const other = structuredClone(context);
+  other.selection.tenant = 'other';
+  other.active.selection = other.selection;
+  other.active.workspaces[0].id = other.selection.tenant;
+  other.generation += 1;
+  const originalContext = connection.analysisContext;
+  const analysis = new AnalysisService(connection, recovery, undefined, tasks);
+  const posts = postCount;
+  const gets = receiptGets;
+  receiptVisible = false;
+  try {
+    const lost = await analysis.start(first);
+    assert.ok(!lost.ok && lost.error.code === 'network_error');
+    const original = await readProcessJournal(
+      recovery,
+      context,
+      'pending-analysis',
+    );
+    assert.equal(original.length, 1);
+    const next = await analysis.start(second);
+    assert.equal(next.ok ? null : next.error.code, 'network_error');
+    assert.equal(postCount, posts + 2);
+    assert.equal(receiptGets, gets);
+    assert.equal(
+      (await readProcessJournal(recovery, context, 'pending-analysis')).length,
+      2,
+    );
+    const restored = new AnalysisService(connection, recovery);
+    const detail = await restored.read({
+      connectionId: first.connectionId,
+      jobId: three,
+    });
+    assert.ok(
+      detail.ok && detail.data.job.request_id === registration.requestId,
+    );
+    assert.deepEqual(
+      await readProcessJournal(recovery, context, 'pending-analysis'),
+      original,
+    );
+
+    connection.analysisContext = async () => other;
+    const switched = await analysis.start(first);
+    assert.ok(!switched.ok && switched.error.code === 'network_error');
+    assert.equal(postCount, posts + 3);
+    assert.equal(receiptGets, gets);
+    connection.analysisContext = originalContext;
+    const duplicate = await restored.start(first);
+    assert.ok(!duplicate.ok && duplicate.error.code === 'creation_unconfirmed');
+    assert.equal(receiptGets, gets + 1);
+    assert.equal(postCount, posts + 3);
+  } finally {
+    connection.analysisContext = originalContext;
+    receiptVisible = true;
   }
 }
 
@@ -1418,6 +1500,7 @@ try {
     reconciled.data.analysis,
     first,
   );
+  await verifyRegistrationIsolation();
   await verifyRegistrationContent(root, python, cipher, fetchOriginal);
   console.log('Backend and processing workflow checks passed');
 } finally {

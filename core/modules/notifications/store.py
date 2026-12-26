@@ -26,6 +26,7 @@ LOW = 'ocr_low_or_missing_confidence_text_retained_manual_review_required'
 PAGE = re.compile(r'^page ([1-9][0-9]*): ' + LOW + r'$')
 READ_RETENTION_DAYS = 7
 MAX_TIDY_PER_LIST = 500
+MAX_DETAIL_BYTES = 8 * 1024 * 1024 - 16384
 SOURCE_KEYS = ('source_id', 'source_version', 'source_sha256', 'registration_revision')
 
 
@@ -413,7 +414,7 @@ class NotificationStore:
                 db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?)', (*self.scope, body.request_id, digest, '{}'))
             return dict(workflow=value, replayed=False)
 
-    def detail(self, workflow_id, *, include_content=True):
+    def detail(self, workflow_id, *, include_content=True, compact=False):
         with self.sources._coordination_lock(create=True):
             self.reconcile_locked()
             with self.database() as db:
@@ -438,15 +439,19 @@ class NotificationStore:
                           corrections_revision=selection_revision(value['pages']), content_included=include_content,
                           source_format=source_format)
             if not include_content:
-                result = self._summary(result)
+                result = self._summary(result, compact=compact)
             self._check_detail_size(result)
             return result
 
-    def _summary(self, result):
+    def _summary(self, result, *, compact):
         from hashlib import sha256
         result = dict(result, content_included=False)
         if result.get('conversion'):
             result['conversion'] = dict(result['conversion'], components={})
+            manifest = result['conversion']['manifest']
+            if compact and 'parts' in manifest:
+                # 부분 조회 때 합성한 단위만 빼면 판본 해시의 대상인 원래 manifest가 된다.
+                result['conversion']['manifest'] = {key: value for key, value in manifest.items() if key != 'units'}
         result['corrections'] = [dict(**{key: value for key, value in item.items() if key != 'content'},
             content_sha256=sha256(item['content'].encode()).hexdigest(), size_bytes=len(item['content'].encode()),
             total_characters=len(item['content'])) for item in result['corrections']]
@@ -505,7 +510,7 @@ class NotificationStore:
     def _check_detail_size(self, result):
         """앱의 응답 경계를 넘는 본문은 자르지 않고 명시 거부한다."""
         from core.modules.analysis_inputs.contracts import InputLimitError
-        if len(canonical_json_bytes(result)) > 8 * 1024 * 1024 - 16384:
+        if len(canonical_json_bytes(result)) > MAX_DETAIL_BYTES:
             raise InputLimitError('The page review response exceeds its byte limit; no text was truncated.')
 
     def _correct(self, db, value, body, authorize):
@@ -545,7 +550,7 @@ class NotificationStore:
                  details=dict(**selected_target, method=body.method, warnings=body.warnings,
                               correction_ref=candidate['correction_ref'], source_ref=value['source_ref'],
                               conversion_ref=value['conversion_ref'], resulting_revision='0' * 64,
-                              request_id=body.request_id, expected_revision=body.expected_revision))])))
+                              request_id=body.request_id, expected_revision=body.expected_revision))]), compact=True))
 
         def reauthorize():
             current = records.authorized(authorize, *self.scope[:2])
