@@ -264,6 +264,7 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                 _record(stage_directory / "assembly.json", assembled["assembly"])
                 _record(stage_directory / "pending.json", {"status": "running", "stage": stage,
                                                            "bundle_id": fixed["bundle_id"]})
+                from .conflicts import separate
                 from .draft_validation import MAX_DRAFT_REPAIRS, fixed_basis, inspect, repair_prompt
                 with timings.measure("preparation", operation="validation_basis", stage=stage):
                     basis = fixed_basis(fixed, stage_directory, document) if stage == "extract_ontology" else None
@@ -329,6 +330,19 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                         private_directory(invocation, exist_ok=True)
                         _record(invocation / "draft-validation.json", validation)
                     if validation["passed"]:
+                        # 문서가 서로 다르게 적은 관계는 확정하지 않고 사람이 승인할 후보로 옮긴다(D-210).
+                        async def ask(name, prompt, schema):
+                            await timings.wait("currentness", _current(client, common, revision), operation="job", stage=stage)
+                            lease.check()
+                            answer = await timings.wait("ai_initial", lease.guard(adapter.run(prompt=prompt, schema=schema,
+                                output_schema=schema, directory=attempt_directory / name)), stage=stage, segment_phase="conflicts")
+                            executions.append({key: answer["execution"].get(key) for key in _EXECUTION_FIELDS})
+                            return answer["value"]
+
+                        payload = await separate(payload, source=basis["source"], call=ask,
+                            inspect=lambda value: inspect({**arguments, **value}, basis))
+                        diagnostics = payload["diagnostics"]
+                        arguments.update(submission=payload["submission"], diagnostics=diagnostics)
                         break
                     if not validation["repairable"]:
                         raise AnalysisClientError("analysis_draft_invalid")

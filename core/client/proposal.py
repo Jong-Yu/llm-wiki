@@ -18,7 +18,8 @@ from mcp.client.streamable_http import streamable_http_client
 
 from core.client.analysis import _identifier, _private_directory, server_url, _same_job
 from core.client.ai.assembly import assemble_input
-from core.client.ai.draft_validation import fixed_basis
+from core.client.ai.conflicts import separate
+from core.client.ai.draft_validation import fixed_basis, inspect
 from core.client.ai.lease import LeaseKeeper
 from core.client.ai.part_reuse import PartStore, scope
 from core.client.ai.part_workflow import run as run_parts
@@ -479,6 +480,18 @@ class ProposalExecution:
                 draft = await self.guarded(adapter.run(prompt=assembled["prompt"], schema=assembled["schema"],
                     output_schema=assembled["cli_schema"], directory=self.directory / "invocation",
                     on_event=CandidatePreview(self.emit), **cache), lease)
+                if sentence is None:
+                    # 문서가 서로 다르게 적은 관계는 확정하지 않고 사람이 승인할 후보로 옮긴다(D-210).
+                    basis = fixed_basis(self.fixed, self.directory, document)
+
+                    async def ask(name, prompt, schema):
+                        await self.current()
+                        result = await self.guarded(adapter.run(prompt=prompt, schema=schema, output_schema=schema,
+                            directory=self.directory / name), lease)
+                        return result["value"]
+
+                    draft = {**draft, "value": await separate(draft["value"], source=basis["source"], call=ask,
+                        inspect=lambda value: inspect({**value, "document": document}, basis))}
                 record(self.directory, "draft.json", draft)
                 text = json.dumps(draft["value"]["submission"], ensure_ascii=False)
                 raw = text.encode("utf-8")
