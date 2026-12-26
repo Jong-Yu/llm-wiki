@@ -197,6 +197,112 @@ try {
   assert.equal(await page.evaluate(() => window.changes.length), 3);
   checks.push('권한 적용 뒤 기록 누락 경고 유지와 중복 저장 방지');
 
+  // 이름 충돌 뒤 다시 읽어도 내 입력은 최신 이름과 별도로 보존합니다.
+  await page.evaluate(() => {
+    const call = window.wiki.admin.call;
+    window.renames = [];
+    window.wiki.admin.call = async (request) => {
+      if (request.operation === 'renameWorkspace') {
+        window.renames.push(request.input);
+        return window.renames.length === 1
+          ? {
+              ok: false,
+              error: { code: 'conflict', status: 409, message: '이름 변경' },
+            }
+          : {
+              ok: true,
+              data: { revision: 'd'.repeat(64), history_recorded: true },
+            };
+      }
+      const result = await call(request);
+      if (request.operation === 'overview' && window.renames.length) {
+        result.data.revision = 'c'.repeat(64);
+        result.data.tenants[0].display_name = '동료가 정한 이름';
+      }
+      return result;
+    };
+  });
+  await page.getByRole('button', { name: '이름 바꾸기' }).click();
+  const rename = dialog.getByRole('textbox', { name: '새 이름' });
+  const renameSave = dialog.getByRole('button', { name: '저장', exact: true });
+  await rename.fill('내가 제안한 이름');
+  await renameSave.click();
+  await dialog.getByRole('button', { name: '새로 불러오기' }).click();
+  await expect(dialog).toContainText('동료가 정한 이름');
+  await expect(rename).toHaveValue('내가 제안한 이름');
+  await expect(renameSave).toBeDisabled();
+  await rename.press('Enter');
+  await dialog
+    .getByRole('button', { name: '최신 이름을 확인했습니다' })
+    .click();
+  assert.equal(await page.evaluate(() => window.renames.length), 1);
+  await renameSave.click();
+  await expect(dialog).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => window.renames), [
+    {
+      expectedRevision: 'b'.repeat(64),
+      workspaceId: 'team',
+      displayName: '내가 제안한 이름',
+    },
+    {
+      expectedRevision: 'c'.repeat(64),
+      workspaceId: 'team',
+      displayName: '내가 제안한 이름',
+    },
+  ]);
+  checks.push('이름 충돌 뒤 초안 보존과 최신 이름 확인 후 저장');
+
+  // 다음 변경의 기록이 남아도 이전 누락 경고는 직접 확인해야 사라집니다.
+  await expect(warning).toBeVisible();
+  await page.getByRole('button', { name: '기록 누락 확인' }).click();
+  await expect(warning).toHaveCount(0);
+  assert.equal(await page.evaluate(() => window.changes.length), 3);
+  assert.equal(await page.evaluate(() => window.renames.length), 2);
+  checks.push('이후 저장과 무관하게 기록 누락 경고 유지·확인');
+
+  // 먼저 연 창의 완료가 새 창을 닫거나 입력 중인 값을 바꾸지 않습니다.
+  await page.getByRole('button', { name: '관리자 목록' }).click();
+  await page.evaluate(() => {
+    const call = window.wiki.admin.call;
+    window.creations = [];
+    window.wiki.admin.call = async (request) => {
+      if (request.operation !== 'createWorkspace') return call(request);
+      window.creations.push(request.input);
+      await new Promise((resolve) => {
+        window.finishCreation = resolve;
+      });
+      return {
+        ok: true,
+        data: { revision: 'e'.repeat(64), history_recorded: true },
+      };
+    };
+  });
+  const create = page.getByRole('button', { name: '새 공간', exact: true });
+  const name = dialog.locator('#admin-workspace-name');
+  const id = dialog.locator('#admin-workspace-id');
+  await create.click();
+  await name.fill('첫 공간');
+  await id.fill('alpha');
+  await dialog.getByRole('button', { name: '공간 만들기' }).click();
+  await expect(name).toBeDisabled();
+  await expect(id).toBeDisabled();
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await create.click();
+  await name.fill('다음 공간');
+  await id.fill('beta');
+  await page.evaluate(() => window.finishCreation());
+  await expect(page.locator('[data-admin-area]')).toContainText(
+    '새 공간을 만들었습니다. 첫 공간(alpha)',
+  );
+  await expect(name).toHaveValue('다음 공간');
+  await expect(id).toHaveValue('beta');
+  await dialog.getByRole('button', { name: '취소' }).click();
+  await expect(
+    page.getByText('새 공간을 만들었습니다. 첫 공간(alpha)'),
+  ).toBeVisible();
+  assert.equal(await page.evaluate(() => window.creations.length), 1);
+  checks.push('생성 중 입력 잠금과 취소 후 새 창 보존·완료 안내');
+
   // 1분마다 스스로 다시 확인합니다(시간을 앞당겨 확인).
   await page.clock.install();
   await page.goto('file:///private/tmp/wiki-assignment-current.html');

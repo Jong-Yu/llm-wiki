@@ -595,6 +595,14 @@ function NotificationWorkflowContent({
   const confirming =
     phase === 'confirming' || (uncertain && phase === 'loading');
   const showConflict = changed && !!detail && !!selected;
+  const canRewrite =
+    showConflict &&
+    compareConflict &&
+    model.conflict &&
+    reviewing &&
+    scope.canPrepare &&
+    !uncertain &&
+    !error;
   // 저장 상태는 위쪽 배너에서 알립니다. 아래쪽에는 대조 안내와 입력 오류만 남깁니다.
   const showGuide =
     (confirming || showConflict) && !inputError && !workflow?.blocked_reason;
@@ -931,6 +939,13 @@ function NotificationWorkflowContent({
                   <AlertDescription>
                     {error ?? '편집 중 다른 변경이 저장되었습니다.'} 내 입력은
                     그대로 남아 있습니다.
+                    {canRewrite && (
+                      <p>
+                        다시 작성하면 이 문서의 모든 구간 초안을 이 기기에서
+                        지우고 최신 내용을 엽니다. 필요한 입력은 먼저 복사해
+                        주세요.
+                      </p>
+                    )}
                   </AlertDescription>
                   <AlertActions>
                     <Button
@@ -1185,7 +1200,7 @@ function NotificationWorkflowContent({
             ) : (
               <span>{draft.status}</span>
             )}
-            {dirty && !submitted && !resuming && (
+            {dirty && ((!submitted && !resuming) || canRewrite) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1194,6 +1209,8 @@ function NotificationWorkflowContent({
                   void model
                     .clearDraft('discarded')
                     .then((): void => {
+                      setCompareConflict(false);
+                      setInputError(null);
                       form.reset({
                         contents: {},
                         blanks: [],
@@ -1210,7 +1227,7 @@ function NotificationWorkflowContent({
                     );
                 }}
               >
-                수정 취소
+                {canRewrite ? '초안 버리고 다시 작성' : '수정 취소'}
               </Button>
             )}
             <Hint label={uncertain ? '저장 결과 확인' : '상태 다시 확인'}>

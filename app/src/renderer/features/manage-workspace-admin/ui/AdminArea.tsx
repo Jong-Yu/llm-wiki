@@ -99,6 +99,7 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const admin = useAdminOverview();
+  const [created, setCreated] = useState<string | null>(null);
   const { overview } = admin;
   if (!overview) {
     if (admin.error)
@@ -168,12 +169,13 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
         overview={overview}
         closeTo="/admin?tab=workspaces"
         onReload={admin.reload}
+        onBackgroundCreated={setCreated}
       />
     );
   else if (workspace && params.has('rename'))
     dialog = (
       <RenameWorkspaceDialog
-        key={workspace.display_name}
+        key={workspace.id}
         overview={overview}
         workspace={workspace}
         closeTo={`/admin?workspace=${encodeURIComponent(workspace.id)}`}
@@ -242,7 +244,26 @@ export function AdminArea({ standalone = false }: AdminAreaProps): JSX.Element {
         </div>
       ) : null}
       {admin.historyMissing && (
-        <ChangeError error={null} historyMissing onReload={admin.reload} />
+        <ChangeError
+          error={null}
+          onAcknowledgeHistory={admin.acknowledgeHistory}
+          onReload={admin.reload}
+        />
+      )}
+      {created && (
+        <div
+          role="status"
+          className="mx-auto flex w-full max-w-page items-center gap-2 text-sm"
+        >
+          <span>새 공간을 만들었습니다. {created}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={(): void => setCreated(null)}
+          >
+            확인
+          </Button>
+        </div>
       )}
       {admin.error ? (
         <p

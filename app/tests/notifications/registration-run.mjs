@@ -673,6 +673,59 @@ try {
   assert.equal((await snapshot()).calls.correct, 1);
   pass('다른 변경과 충돌하면 입력 보존하고 등록 중단');
 
+  // 보정 성공 직후 다른 기기에서 판본 또는 같은 위치의 내용을 바꿉니다.
+  for (const mismatch of ['revision', 'content']) {
+    await reset();
+    await available();
+    const basis = (await snapshot()).detail.workflow.revision;
+    await editor().fill('내가 제출한 내용');
+    await page.evaluate((mismatch) => {
+      const bridge = window.wiki.notifications;
+      const correct = bridge.correct;
+      const read = bridge.read;
+      bridge.correct = async (request) => {
+        const result = await correct(request);
+        bridge.correct = correct;
+        if (mismatch === 'revision') window.__notifications.otherEdit();
+        else
+          bridge.read = async (request) => {
+            const latest = await read(request);
+            latest.data.corrections[0].content = '다른 기기의 내용';
+            return latest;
+          };
+        return result;
+      };
+    }, mismatch);
+    await action('이 내용으로 등록 계속').click();
+    await action('최신 내용과 비교').click({ timeout: 5000 });
+    await expect(action('이 내용으로 등록 계속')).toBeDisabled();
+    await expect(editor()).toHaveValue('내가 제출한 내용');
+    if (mismatch === 'content')
+      await expect(work()).toContainText('다른 기기의 내용');
+    state = await snapshot();
+    assert.equal(
+      Object.values(state.drafts)[0].data.draft.basisRevision,
+      basis,
+    );
+    assert.equal(state.calls.correct, 1);
+    for (const step of ['decide', 'approve', 'continue'])
+      assert.equal(state.calls[step] ?? 0, 0);
+    await action('초안 버리고 다시 작성').click();
+    await expect(editor()).toBeEditable();
+    if (mismatch === 'content')
+      await expect(editor()).toHaveValue('다른 기기의 내용');
+    await editor().fill('비교 후 다시 작성한 내용');
+    assert.equal((await snapshot()).calls.correct, 1);
+    if (mismatch === 'revision') {
+      await action('이 내용으로 등록 계속').click();
+      await continued();
+      state = await snapshot();
+      assert.equal(state.calls.correct, 2);
+      assert.equal(state.detail.corrections[0].content, '비교 후 다시 작성한 내용');
+    }
+    pass(`보정 확인 중 ${mismatch} 불일치 시 최초 입력·판본 보존과 비교`);
+  }
+
   await reset();
   await available();
   await control('changeAfterDecision');

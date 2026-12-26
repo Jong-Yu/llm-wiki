@@ -209,6 +209,10 @@ export function useNotificationWorkflow(
       window.clearTimeout(autoSaveTimer.current);
     await clearSavedDraft(reason);
     if (reason === 'discarded') {
+      // 충돌을 비교하고 초안을 취소한 뒤에는 이전 제출을 이어서 보내지 않습니다.
+      submission.current = null;
+      savedSubmission.current = null;
+      setSubmissionState('editing');
       setBasis(null);
       setConflict(false);
       currentDraft.current = null;

@@ -9,6 +9,7 @@ export type AdminOverviewState = {
   error: AdminError | null;
   /** 저장 창을 닫고 목록을 다시 읽은 뒤에도 기록 누락을 알립니다. */
   historyMissing: boolean;
+  acknowledgeHistory: () => void;
   reload: (change?: AdminChange) => void;
 };
 
@@ -48,8 +49,7 @@ export function useAdminOverview(): AdminOverviewState {
   }, []);
   const reload = useCallback(
     (change?: AdminChange): void => {
-      if (change?.history_recorded !== undefined)
-        setHistoryMissing(!change.history_recorded);
+      if (change?.history_recorded === false) setHistoryMissing(true);
       setLoading(true);
       load();
     },
@@ -62,7 +62,14 @@ export function useAdminOverview(): AdminOverviewState {
     return (): void =>
       window.removeEventListener('wiki-connection-changed', load);
   }, [load]);
-  return { overview, loading, error, historyMissing, reload };
+  return {
+    overview,
+    loading,
+    error,
+    historyMissing,
+    acknowledgeHistory: (): void => setHistoryMissing(false),
+    reload,
+  };
 }
 
 export type AdminChangeState = {

@@ -117,7 +117,7 @@ function submissionMetadata(detail: NotificationDetail): NotificationDetail {
   });
 }
 
-/** 서버가 판본 충돌을 명시적으로 거절한 경우만 별도 표시합니다. 응답 유실은 포함하지 않습니다. */
+/** 서버가 알린 충돌과 저장 후 다시 읽어 확인한 불일치입니다. 응답 유실은 포함하지 않습니다. */
 export class RegistrationRevisionConflict extends Error {}
 
 /** 한 번 선택한 내용과 요청을 고정하고 저장 확인을 받은 단계 다음부터만 이어갑니다. */
@@ -422,7 +422,7 @@ export class RegistrationContentSubmission {
           confirmed.workflow.revision !== this.#detail.workflow.revision ||
           contentText(confirmed, draft) !== draft.content
         )
-          throw new Error(
+          throw new RegistrationRevisionConflict(
             '저장된 내용이 변경되었습니다. 입력을 보존했으니 최신 내용과 비교해 주세요.',
           );
         this.#accept(confirmed.workflow);
