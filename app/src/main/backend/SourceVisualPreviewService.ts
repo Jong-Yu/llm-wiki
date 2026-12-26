@@ -17,11 +17,11 @@ import { apiFailure, matchesExpectedScope } from './readApi';
 import type { ApiFailure } from './readApi';
 import {
   assertPersonalRuntime,
-  createPrivateExecution,
+  createLocalExecution,
   personalRuntimePaths,
   runPersonalCommand,
 } from './personalProcess';
-import type { PersonalRuntime, PrivateExecution } from './personalProcess';
+import type { LocalExecution, PersonalRuntime } from './personalProcess';
 
 const metadataSchema = z.object({
   pageCount: z.number().int().min(1).max(100000),
@@ -47,7 +47,7 @@ type PreviewSession = {
   source: SourcePreviewRequest;
   /** 등록 작업은 현재 판본·등록 기준에 묶이고, 원본 상세의 지난 판본 읽기는 묶이지 않습니다. */
   registrationRevision: string | null;
-  execution: PrivateExecution;
+  execution: LocalExecution;
   metadata: z.infer<typeof metadataSchema>;
 };
 type PreviewTarget = Pick<PreviewSession, 'source' | 'registrationRevision'>;
@@ -336,13 +336,11 @@ export class SourceVisualPreviewService {
       )
         throw new Error('scope_changed');
       await assertPersonalRuntime(runtime);
-      const execution = await createPrivateExecution(
+      const execution = await createLocalExecution(
         runtime,
         this.#options.workRoot,
-        '',
       );
       try {
-        await execution.cleanupAuth();
         await writeFile(
           join(execution.workDirectory, `source.${source.format}`),
           original.data.bytes,

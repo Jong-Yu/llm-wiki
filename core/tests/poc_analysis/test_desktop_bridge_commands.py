@@ -1,6 +1,7 @@
 """앱의 고정 CLI가 보호 실행기를 통과하며 임의 명령은 거부되는지 확인한다."""
 
 import asyncio
+import io
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,29 @@ from core.runtime import desktop_bridge
 
 class DesktopBridgeCommandTests(unittest.TestCase):
     """운영 자료나 외부 AI 없이 실제 bridge→CLI→PNG 경계를 검사한다."""
+
+    def test_local_prepare_checks_job_and_private_file_without_creating_token(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / "private"
+            args = ["prepare", "--root", str(root), "--name", "exec-local-test", "--local"]
+            with (patch.object(desktop_bridge, "_probe_job") as job,
+                  patch.object(desktop_bridge, "read_private", wraps=desktop_bridge.read_private) as read,
+                  patch("sys.stdin", io.TextIOWrapper(io.BytesIO())),
+                  patch("sys.stdout", new_callable=io.StringIO) as output):
+                self.assertEqual(desktop_bridge.main(args), 0)
+            job.assert_called_once_with()
+            read.assert_called_once()
+            result = json.loads(output.getvalue())
+            self.assertIsNone(result["token_file"])
+            work = root / "exec-local-test/work"
+            self.assertEqual(Path(result["work_directory"]), work)
+            self.assertEqual(list(work.parent.iterdir()), [work])
+            self.assertEqual(list(work.iterdir()), [])
+            for token in (b"", b"unused"):
+                with self.assertRaisesRegex(ValueError, "invalid_token_input"):
+                    desktop_bridge.prepare(root, "exec-auth-test", token)
+            authenticated = desktop_bridge.prepare(root, "exec-auth-test", b"a" * 32)
+            self.assertEqual(Path(authenticated["token_file"]).read_bytes(), b"a" * 32)
 
     def test_every_app_cli_is_allowed_without_enabling_arbitrary_modules(self):
         root = Path(__file__).resolve().parents[3]

@@ -19,6 +19,7 @@ import type { ProcessRecovery } from './processRecovery';
 import type { RecoveryEntry } from '@contracts/recovery.contract';
 import {
   assertPersonalRuntime,
+  createLocalExecution,
   createPrivateExecution,
   spawnPersonalProcess,
   personalRuntimePaths,
@@ -27,7 +28,7 @@ import {
   stopPersonalProcess,
   runningActivities,
 } from './personalProcess';
-import type { PrivateExecution } from './personalProcess';
+import type { LocalExecution } from './personalProcess';
 import type {
   QuestionSession,
   QuestionCreateRequest,
@@ -640,19 +641,14 @@ export class QuestionRunService {
     const none: QuestionSearchTermsResult = { terms: [] };
     const abort = new AbortController();
     this.#requests.add(abort);
-    let execution: PrivateExecution | null = null;
+    let execution: LocalExecution | null = null;
     try {
       const context = await this.#context(request);
       if ('ok' in context) return none;
       const runtime = await this.#runtime();
       await assertPersonalRuntime(runtime);
       await access(join(runtime.projectRoot, 'tools/search_terms_cli.py'));
-      // 이 실행은 서버에 접속하지 않으므로 실제 토큰 대신 자리표시 값을 둡니다.
-      execution = await createPrivateExecution(
-        runtime,
-        runtime.privateRoot,
-        'unused',
-      );
+      execution = await createLocalExecution(runtime, runtime.privateRoot);
       const questionFile = join(execution.workDirectory, 'question.txt');
       await writeFile(questionFile, request.question, {
         encoding: 'utf8',
@@ -692,7 +688,6 @@ export class QuestionRunService {
     } finally {
       this.#requests.delete(abort);
       if (execution) {
-        await execution.cleanupAuth().catch((): void => {});
         await rm(execution.directory, { recursive: true, force: true }).catch(
           (): void => {},
         );

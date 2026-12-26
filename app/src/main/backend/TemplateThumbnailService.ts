@@ -3,7 +3,7 @@ import { extname, join } from 'node:path';
 import { z } from 'zod';
 import {
   assertPersonalRuntime,
-  createPrivateExecution,
+  createLocalExecution,
   personalRuntimePaths,
   runPersonalCommand,
 } from './personalProcess';
@@ -62,13 +62,11 @@ export class TemplateThumbnailService {
     } catch {
       return null;
     }
-    const execution = await createPrivateExecution(
+    const execution = await createLocalExecution(
       runtime,
       this.#options.workRoot,
-      '',
     );
     try {
-      await execution.cleanupAuth();
       await writeFile(
         join(execution.workDirectory, `source.${format}`),
         bytes,

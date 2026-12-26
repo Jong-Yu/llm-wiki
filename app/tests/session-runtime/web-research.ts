@@ -20,6 +20,8 @@ from pathlib import Path
 p=argparse.ArgumentParser()
 p.add_argument('--query-file'); p.add_argument('--question-file'); args, _=p.parse_known_args()
 if bool(args.query_file)==bool(args.question_file): raise ValueError('one input required')
+if (Path(args.question_file or args.query_file).parent.parent / 'auth').exists():
+ raise ValueError('로컬 검색에 인증 폴더가 생성되었습니다')
 text=Path(args.question_file or args.query_file).read_text(encoding='utf-8')
 if args.question_file and text=='question-fail': sys.exit(1)
 if args.question_file and text.startswith('long-question:') and not text.endswith(':last-condition'):

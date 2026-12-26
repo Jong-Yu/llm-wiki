@@ -36,6 +36,7 @@ from core.modules.knowledge.question_index import discover
 from core.modules.correspondences.store import CorrespondenceStore
 from core.modules.correspondences.contracts import CorrespondenceConflictError, CorrespondenceLimitError, CorrespondenceValidationError
 from core.modules.sources.store import SourceStore
+from tools.transition_check import check_transition
 
 
 ACTOR = dict(user_id="alice", tenant="team", profile_id="all", domain=None,
@@ -81,6 +82,51 @@ class KnowledgeFixture:
 
 
 class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
+    def test_transition_counts_markdown_and_history_within_capture_budget(self):
+        original = self.document(plain=True)
+        self.wiki.save("a.md", "수정한 본문", expected_revision=original.revision)
+        size = sum(path.stat().st_size for path in self.root.rglob("*") if path.is_file())
+        report = check_transition(self.root, tenant="team", limits={"capture_bytes": size})
+        self.assertTrue(report["inspection_passed"], report["blockers"])
+        self.assertEqual(report["source"]["documents"], 1)
+        # 전체 보관본과 변경 기록(changes.json)을 모두 보존 대상으로 센다.
+        self.assertEqual(report["source"]["history_files"], 2)
+        self.assertEqual(report["source"]["bytes"], size)
+        blocked = check_transition(self.root, tenant="team", limits={"capture_bytes": size - 1})
+        self.assertIn("source:byte_limit", blocked["blockers"])
+        self.assertFalse(blocked["inspection_passed"])
+
+    def test_transition_checks_current_graphs_reviews_and_legacy_conflicts(self):
+        for name, plain in (("a.md", False), ("b.md", True)):
+            self.document(name, plain=plain)
+            self.generate(name)
+            self.accept(name)
+        report = check_transition(self.root, tenant="team")
+        self.assertTrue(report["inspection_passed"], report["blockers"])
+        self.assertEqual(report["source"]["graphs"], 2)
+        self.assertEqual(report["source"]["reviews"], 2)
+        self.assertEqual(report["source"]["reader_states"], {"document_ready": 2})
+        self.assertEqual(report["source"]["actor_events"], 2)
+        self.assertIn("source:tenant_mismatch", check_transition(self.root, tenant="other")["blockers"])
+        for owner, folder in ((self.ontology, "_ontology"), (self.reviews, "_reviews")):
+            with self.subTest(folder=folder):
+                current = owner._path("a.md")
+                old = self.root / folder / (sha256(b"a.md").hexdigest() + ".json")
+                old.parent.mkdir()
+                old.write_bytes(current.read_bytes())
+                self.assertIn("source:storage_identity_mismatch",
+                              check_transition(self.root, tenant="team")["blockers"])
+                current.unlink()
+                self.assertTrue(check_transition(self.root, tenant="team")["inspection_passed"])
+
+    def test_transition_rejects_misbound_document_id(self):
+        self.document()
+        self.generate()
+        path = self.ontology._path("a.md")
+        path.rename(path.with_name(uuid4().hex + ".json"))
+        self.assertIn("source:storage_identity_mismatch",
+                      check_transition(self.root, tenant="team")["blockers"])
+
     @patch("core.modules.ontology.constants.MAX_ONTOLOGY_BYTES", 4096)
     def test_generated_evidence_at_and_beyond_graph_byte_limit_reopens_for_review(self):
         from core.modules.ontology.constants import MAX_ONTOLOGY_BYTES
@@ -532,6 +578,57 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
 
 
 class CorrespondenceStorageTests(KnowledgeFixture, unittest.TestCase):
+    def test_transition_rejects_corrupt_current_ledger_even_without_documents(self):
+        path = self.root / "_knowledge/correspondences" / (uuid4().hex + ".json")
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"{")
+        report = check_transition(self.root, tenant="team")
+        self.assertEqual(report["source"]["correspondences"], 1)
+        self.assertIn("source:correspondence_reader_invalid", report["blockers"])
+        self.assertFalse(report["source"]["reader_valid"])
+        self.assertEqual(report["data_reuse_verified"], "unverified")
+
+    def test_transition_rejects_foreign_correspondence_without_other_records(self):
+        owner, saved = self.propose()
+        ledger = owner._path(saved["correspondence_id"])
+        with TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            copy = root / ledger.relative_to(self.root)
+            copy.parent.mkdir(parents=True)
+            copy.write_bytes(ledger.read_bytes())
+            report = check_transition(root, tenant="other")
+        self.assertIn("source:tenant_mismatch", report["blockers"])
+        self.assertFalse(report["source"]["tenant_match"])
+        self.assertEqual(report["source"]["actor_events"], 1)
+        self.assertEqual(report["source"]["unknown_files"], 0)
+        self.assertEqual(report["data_reuse_verified"], "unverified")
+
+    def test_transition_resolves_captured_dependencies_and_checks_closure_budget(self):
+        draft = self.draft()
+        self.generate("left.md")
+        accepted = self.accept("left.md")
+        draft["references"].append(dict(kind="review", document="left.md", scope=None,
+            event_id=accepted["event_id"], state_revision=accepted["state_revision"],
+            snapshot=accepted["history"][0]["after"]))
+        owner, saved = self.propose(draft)
+        path = owner._path(saved["correspondence_id"])
+        before = self.tree()
+        with patch("core.modules.ontology.storage._envelope", side_effect=AssertionError("원장 재조회")):
+            report = check_transition(self.root, tenant="team")
+        self.assertTrue(report["inspection_passed"], report["blockers"])
+        self.assertEqual(report["source"]["correspondences"], 1)
+        self.assertEqual(report["source"]["actor_events"], 2)
+        self.assertEqual(self.tree(), before)
+        with patch("core.modules.correspondences.contracts.MAX_CAPTURE_BYTES", path.stat().st_size):
+            blocked = check_transition(self.root, tenant="team")
+        self.assertIn("source:closure_byte_limit", blocked["blockers"])
+        old = self.root / "_reviews/correspondences" / path.name
+        old.parent.mkdir(parents=True)
+        old.write_bytes(path.read_bytes())
+        self.assertIn("source:storage_identity_mismatch", check_transition(self.root, tenant="team")["blockers"])
+        path.unlink()
+        self.assertTrue(check_transition(self.root, tenant="team")["inspection_passed"])
+
     def draft(self):
         anchors = []
         for name in ("left.md", "right.md"):

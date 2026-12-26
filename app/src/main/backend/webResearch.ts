@@ -5,10 +5,10 @@ import { z } from 'zod';
 import { aiArguments } from './personalAi';
 import {
   assertPersonalRuntime,
-  createPrivateExecution,
+  createLocalExecution,
   runPersonalCommand,
 } from './personalProcess';
-import type { PrivateExecution } from './personalProcess';
+import type { LocalExecution } from './personalProcess';
 import type { QuestionRuntime } from './QuestionRunService';
 import { parseQuestionWebSearchResult } from '@contracts/questionRuns.contract';
 import type {
@@ -77,14 +77,10 @@ export async function researchPublicWeb(
   const text = request.question ?? request.query;
   const query = request.query ?? null;
   const fallbackQuery = query ?? '질문 기반 웹 검색 (검색어 미확인)';
-  let execution: PrivateExecution | null = null;
+  let execution: LocalExecution | null = null;
   try {
     await assertPersonalRuntime(runtime);
-    execution = await createPrivateExecution(
-      runtime,
-      runtime.privateRoot,
-      'unused',
-    );
+    execution = await createLocalExecution(runtime, runtime.privateRoot);
     const inputFile = join(
       execution.workDirectory,
       questionBased ? 'question.txt' : 'query.txt',
@@ -119,7 +115,6 @@ export async function researchPublicWeb(
     return unavailable(fallbackQuery, questionBased);
   } finally {
     if (execution) {
-      await execution.cleanupAuth().catch((): void => {});
       await rm(execution.directory, { recursive: true, force: true }).catch(
         (): void => {},
       );

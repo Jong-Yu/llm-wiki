@@ -16,10 +16,12 @@ import { AI_NETWORK_ENVIRONMENT } from '../settings/aiNetworkEnvironment';
 import type { AiActivity } from '@contracts/aiSessions.contract';
 
 export type PersonalRuntime = { projectRoot: string; python: string };
-export type PrivateExecution = {
+export type LocalExecution = {
   directory: string;
-  tokenFile: string;
   workDirectory: string;
+};
+export type PrivateExecution = LocalExecution & {
+  tokenFile: string;
   cleanupAuth: () => Promise<void>;
 };
 
@@ -213,71 +215,80 @@ async function privatePosixRoot(path: string): Promise<string> {
   return realpath(absolute);
 }
 
-/** 실행별 작업 자료는 보존하고 이번 생성한 인증 디렉터리만 삭제합니다. */
-export async function createPrivateExecution(
+/** 인증이 필요 없는 도구도 동일한 폴더 보호와 프로세스 감독을 거칩니다. */
+export function createLocalExecution(
   runtime: PersonalRuntime,
   privateRoot: string,
-  token: string,
-): Promise<PrivateExecution> {
+): Promise<LocalExecution> {
+  return prepareExecution(runtime, privateRoot, null);
+}
+
+/** 로컬 실행은 인증 파일을 만들지 않고 보호된 작업 경로만 반환합니다. */
+async function prepareExecution(
+  runtime: PersonalRuntime,
+  privateRoot: string,
+  token: string | null,
+): Promise<LocalExecution> {
   if (process.platform === 'win32') {
     await assertPersonalRuntime(runtime);
     const name = `exec-${randomUUID()}`;
     const directory = resolve(privateRoot, name);
     const auth = join(directory, 'auth');
+    const args = ['prepare', '--root', privateRoot, '--name', name];
+    if (token === null) args.push('--local');
     try {
       const result = z
         .object({
           ok: z.literal(true),
           directory: z.string(),
-          token_file: z.string(),
+          token_file: token === null ? z.null() : z.string(),
           work_directory: z.string(),
           capabilities: preparationSchema,
         })
-        .parse(
-          await bridgeJson(
-            runtime,
-            ['prepare', '--root', privateRoot, '--name', name],
-            token,
-          ),
-        );
+        .parse(await bridgeJson(runtime, args, token ?? undefined));
       if (
         resolve(result.directory) !== directory ||
-        resolve(result.token_file) !== join(auth, 'token') ||
+        (result.token_file !== null &&
+          resolve(result.token_file) !== join(auth, 'token')) ||
         resolve(result.work_directory) !== join(directory, 'work')
       )
         throw new Error('private_runtime_path_mismatch');
       readyRuntimes.add(JSON.stringify(runtime));
-      return {
-        directory,
-        tokenFile: result.token_file,
-        workDirectory: result.work_directory,
-        cleanupAuth: async (): Promise<void> => {
-          await rm(auth, { recursive: true, force: true });
-        },
-      };
+      return { directory, workDirectory: result.work_directory };
     } catch (error: unknown) {
       // 실패해도 이번 요청의 인증 경로만 정리하며 작업 자료나 기존 디렉터리를 지우지 않습니다.
-      await rm(auth, { recursive: true, force: true }).catch((): void => {});
+      if (token !== null)
+        await rm(auth, { recursive: true, force: true }).catch((): void => {});
       throw error;
     }
   }
   const root = await privatePosixRoot(privateRoot);
   const directory = await mkdtemp(join(root, 'exec-'));
   const auth = join(directory, 'auth');
-  const tokenFile = join(auth, 'token');
   const workDirectory = join(directory, 'work');
   try {
-    await mkdir(auth, { mode: 0o700 });
     await mkdir(workDirectory, { mode: 0o700 });
-    await writeFile(tokenFile, token, { mode: 0o600, flag: 'wx' });
+    if (token === null) return { directory, workDirectory };
+    await mkdir(auth, { mode: 0o700 });
+    await writeFile(join(auth, 'token'), token, { mode: 0o600, flag: 'wx' });
   } catch (error: unknown) {
     await rm(auth, { recursive: true, force: true }).catch((): void => {});
     throw error;
   }
+  return { directory, workDirectory };
+}
+
+/** 실행별 작업 자료는 보존하고 이번에 생성한 인증 디렉터리만 삭제합니다. */
+export async function createPrivateExecution(
+  runtime: PersonalRuntime,
+  privateRoot: string,
+  token: string,
+): Promise<PrivateExecution> {
+  const execution = await prepareExecution(runtime, privateRoot, token);
+  const auth = join(execution.directory, 'auth');
   return {
-    directory,
-    tokenFile,
-    workDirectory,
+    ...execution,
+    tokenFile: join(auth, 'token'),
     cleanupAuth: async (): Promise<void> => {
       await rm(auth, { recursive: true, force: true });
     },

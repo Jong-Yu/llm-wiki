@@ -26,10 +26,13 @@ from core.modules.access.policy import AccessPolicy, PolicyError, _id
 from core.modules.documents.store import WikiStore, DocumentSnapshot, MAX_DOCUMENT_BYTES
 from core.modules.ontology.constants import MAX_ONTOLOGY_BYTES
 from core.modules.ontology.snapshots import _stored_graph, _unique_object, _reject_constant
+from core.modules.ontology.storage import document_identity, legacy_key
+from core.modules.ontology.store import OntologyStore
 from core.common.json_codec import canonical_json_hash as _hash
 from core.modules.reviews.store import ReviewStore
 from core.modules.reviews.contracts import MAX_REVIEW_BYTES, MAX_HISTORY_ENTRIES
 from core.modules.correspondences.store import CorrespondenceStore
+from core.modules.correspondences.schema import identifier
 from core.modules.correspondences.capture import _Capture
 from core.modules.correspondences.contracts import MAX_CORRESPONDENCE_BYTES
 
@@ -121,6 +124,9 @@ def _kind(name):
         return "source"
     if parts[0] == "_history":
         return "history"
+    if len(parts) == 3 and parts[0] == "_knowledge" and name.endswith(".json"):
+        return {"graphs": "graph", "reviews": "review",
+                "correspondences": "correspondence"}.get(parts[1], "unknown")
     if len(parts) == 2 and parts[0] == "_ontology" and name.endswith(".json"):
         return "graph"
     if len(parts) == 2 and parts[0] == "_reviews" and name.endswith(".json"):
@@ -191,7 +197,9 @@ class _Tree:
                             maximum = {"source": MAX_DOCUMENT_BYTES, "history": MAX_DOCUMENT_BYTES,
                                        "graph": MAX_ONTOLOGY_BYTES, "review": MAX_REVIEW_BYTES,
                                        "correspondence": MAX_CORRESPONDENCE_BYTES}.get(kind, MAX_REVIEW_BYTES)
-                            raw, info = _read_regular(name, min(maximum, self.limits["capture_bytes"] - self.bytes), directory_fd=directory_fd)
+                            remaining = self.limits["capture_bytes"] - self.bytes
+                            budget = remaining if maximum is None else min(maximum, remaining)
+                            raw, info = _read_regular(name, budget, directory_fd=directory_fd)
                             self.bytes += len(raw)
                             self.raw[key] = raw
                             self.stamps[key] = _identity(info)
@@ -279,6 +287,8 @@ class _FrozenStore(WikiStore):
         self.history_dir = tree.root / "_history"
         self.lock_timeout_seconds = 0
         self.children = {}
+        self.document_ids = {}
+        self.id_owners = {}
         for name, row in tree.rows.items():
             self.children.setdefault(Path(name).parent.as_posix(), []).append(row)
 
@@ -296,6 +306,34 @@ class _FrozenStore(WikiStore):
             raise FileNotFoundError("Captured source unavailable")
         return DocumentSnapshot(raw.decode("utf-8"), sha256(raw).hexdigest())
 
+    def document_id(self, document):
+        if document not in self.document_ids:
+            value = document_identity(self, document)
+            if value is not None and self.id_owners.setdefault(value, document) != document:
+                raise TransitionCheckError("storage_identity_mismatch")
+            self.document_ids[document] = value
+        return self.document_ids[document]
+
+    def captured_path(self, *paths):
+        # 실제 파일을 다시 조회하지 않고 같은 시점에 수집한 새·옛 경로만 비교한다.
+        present = None
+        for path in paths:
+            self._check_path(path)
+            row = self.tree.rows.get(path.relative_to(self.data_dir).as_posix())
+            if row is not None:
+                if present is not None or row["type"] != "file":
+                    raise TransitionCheckError("storage_identity_mismatch")
+                present = path
+        return present if present is not None else paths[0]
+
+    def knowledge_path(self, document, directory, old_directory):
+        document_id = self.document_id(document)
+        legacy = legacy_key(document)
+        paths = [directory / (legacy + ".json"), old_directory / (legacy.removeprefix("legacy-") + ".json")]
+        if document_id is not None:
+            paths.insert(0, directory / (document_id + ".json"))
+        return self.captured_path(*paths)
+
     def _write_lock(self):
         raise TransitionCheckError("read_only_check")
 
@@ -303,7 +341,21 @@ class _FrozenStore(WikiStore):
         raise TransitionCheckError("read_only_check")
 
 
+class _FrozenOntology(OntologyStore):
+    def _path(self, document):
+        return self.store.knowledge_path(document, self.ontology_dir, self.legacy_ontology_dir)
+
+
+class _FrozenCorrespondences(CorrespondenceStore):
+    def _path(self, correspondence_id):
+        name = identifier(correspondence_id, "correspondence_id") + ".json"
+        return self.store.captured_path(*(directory / name for directory in self.correspondence_dirs))
+
+
 class _FrozenReviews(ReviewStore):
+    def _path(self, document):
+        return self.store.knowledge_path(document, self.review_dir, self.legacy_review_dir)
+
     def _history_revision(self, document):
         path = self.store._document_path(self.store.history_dir, document)
         key = path.relative_to(self.store.data_dir).as_posix()
@@ -323,7 +375,7 @@ class _FrozenCapture(_Capture):
         self.owner.store._check_path(path)
         raw = self.owner.store.tree.raw.get(key)
         if raw is not None:
-            if len(raw) > limit:
+            if limit is not None and len(raw) > limit:
                 raise corrupt("Captured component exceeds byte limit")
             if self.total_bytes + len(raw) > self.byte_limit:
                 raise TransitionCheckError("closure_byte_limit")
@@ -335,11 +387,14 @@ class _FrozenCapture(_Capture):
 # 읽어 둔 자료 묶음을 기존 원문/그래프/검토/대응 검증기에 전달한다. 저장용 경로는 열지 않는다.
 def _inspect(tree, tenant):
     store = _FrozenStore(tree)
+    ontology = _FrozenOntology(store)
     reviews = _FrozenReviews(store)
+    reviews.ontology = ontology
     actor = {"user_id": "transition_checker", "tenant": tenant,
              "profile_id": "transition_check", "domain": None, "viewpoint": None,
              "policy_revision": "0" * 64}
-    correspondences = CorrespondenceStore(store, actor)
+    correspondences = _FrozenCorrespondences(store, actor)
+    correspondences.ontology = ontology
     correspondences.reviews = reviews
     documents, actor_tenants, ledger_tenants = set(), Counter(), Counter()
     states = Counter()
@@ -349,8 +404,7 @@ def _inspect(tree, tenant):
         try:
             if kind == "source":
                 document = key[len("wiki/"):]
-                store._document_path(store.wiki_dir, document)
-                raw.decode("utf-8")
+                store.document_id(document)
                 documents.add(document)
             elif kind == "history":
                 # The history document is a directory ending in .md, followed by
@@ -363,16 +417,22 @@ def _inspect(tree, tenant):
             elif kind in {"graph", "review"}:
                 envelope = _json(raw)
                 document = envelope["document"]
-                expected = sha256(document.encode("utf-8")).hexdigest() + ".json"
-                if Path(key).name != expected:
-                    raise TransitionCheckError("storage_identity_mismatch")
                 store._document_path(store.wiki_dir, document)
                 documents.add(document)
                 if kind == "graph":
                     _stored_graph(raw, document)
                 else:
                     ledger = reviews._ledger(raw, document)
-                    actor_tenants.update(event["actor"]["tenant"] for event in ledger["events"])
+                    for events in ("events", "cleanup_events", "relation_events"):
+                        actor_tenants.update(event["actor"]["tenant"] for event in ledger.get(events, []))
+                # 옛 경로는 ID 없는 기록도 허용하지만 ID 파일명은 원문과 기록 양쪽에 일치해야 한다.
+                expected = (ontology if kind == "graph" else reviews)._path(document)
+                stored_id = envelope.get("document_id")
+                document_id = store.document_id(document)
+                if (expected != tree.root / key
+                        or (stored_id is not None and document_id is not None and stored_id != document_id)
+                        or (expected.stem == document_id and stored_id is None)):
+                    raise TransitionCheckError("storage_identity_mismatch")
             elif kind == "correspondence":
                 # Distribution remains visible in the private report even if the
                 # strict current-tenant reader correctly rejects this ledger.
@@ -384,8 +444,8 @@ def _inspect(tree, tenant):
                     if isinstance(value, str):
                         actor_tenants.update([value])
                 cid = Path(key).stem
-                ledger = correspondences._ledger(raw, cid)
                 ctx = _FrozenCapture(correspondences)
+                raw, ledger = ctx.ledger(cid)
                 result = correspondences._result(cid, raw, ledger, ctx)
                 if not result["complete"]:
                     raise TransitionCheckError("missing_dependency")
@@ -397,11 +457,13 @@ def _inspect(tree, tenant):
     for document in sorted(documents):
         try:
             source = store.read(document)
-            graph_raw = tree.raw.get("_ontology/" + sha256(document.encode()).hexdigest() + ".json")
-            review_raw = tree.raw.get("_reviews/" + sha256(document.encode()).hexdigest() + ".json")
+            graph_raw = tree.raw.get(ontology._path(document).relative_to(tree.root).as_posix())
+            review_raw = tree.raw.get(reviews._path(document).relative_to(tree.root).as_posix())
             history = reviews._history_revision(document)
             snapshot = reviews._query_captured(document, source, graph_raw, review_raw, history)
             states.update(["document_" + snapshot["status"]])
+            if snapshot["status"] == "unavailable":
+                raise TransitionCheckError("graph_reader_invalid")
             ledger, tokens = reviews._captured_state(document, source, graph_raw, review_raw, history)
             if snapshot["status"] == "ready" and snapshot["machine_graph"].get("schema_version") in (3, 4, 5, 6):
                 reviews._validate_all_layers(source, graph_raw, ledger, tokens)
