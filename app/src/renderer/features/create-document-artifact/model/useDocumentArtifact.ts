@@ -250,6 +250,11 @@ export function useDocumentArtifact(
             readArtifactDraft(active, selectedDraftId, artifact),
           );
           if (!loaded.ok) {
+            // 주소로 고른 초안을 읽기 전에는 이전 편집본이나 새 초안으로 저장할 수 없습니다.
+            if (draftId) {
+              update({ status: 'error', error: loaded.error });
+              return;
+            }
             warning = loaded.error;
           } else if (!cached)
             edit = { ...edit, draft: loaded.data, form: loaded.data.draft };

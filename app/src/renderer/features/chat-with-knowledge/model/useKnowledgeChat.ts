@@ -835,7 +835,10 @@ export function useKnowledgeChat(
       }
       patchThread(patch);
       acceptConversation(saved);
-      if (pending.step === 'question') setSubmitted(null);
+      if (pending.step === 'question') {
+        acceptRun(null);
+        setSubmitted(null);
+      }
       await preservePending(null);
     });
   }

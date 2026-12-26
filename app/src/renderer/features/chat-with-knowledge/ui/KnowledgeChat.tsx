@@ -541,11 +541,19 @@ function ConnectedKnowledgeChat({
         answer.body,
         format,
       );
-      if (!result.ok) setDownloadError(result.error.message);
-      else if (!saved && canSave)
-        setDownloadError(
-          '파일은 저장했지만 내 폴더의 결과물 저장 확인이 필요합니다.',
+      const notices: string[] = [];
+      if (!result.ok) notices.push(result.error.message);
+      else {
+        if (!result.data.started) notices.push('파일 저장을 취소했습니다.');
+        if (result.data.warning) notices.push(result.data.warning);
+      }
+      if (!saved && canSave)
+        notices.push(
+          notices.length
+            ? '내 폴더의 결과물 저장 확인이 필요합니다.'
+            : '파일은 저장했지만 내 폴더의 결과물 저장 확인이 필요합니다.',
         );
+      setDownloadError(notices.join(' '));
     } catch {
       setDownloadError('답변을 내려받지 못했습니다.');
     } finally {

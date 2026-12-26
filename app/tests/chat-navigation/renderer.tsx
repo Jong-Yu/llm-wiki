@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client';
 import { HashRouter, Route, Routes } from 'react-router';
 import type { Location } from 'react-router';
 import type { TemplateSaveRequest } from '@contracts/templates.contract';
+import type { ResultDraftRequest } from '@contracts/resultDrafts.contract';
 import { RetainedWorkspace } from '@renderer/app/RetainedWorkspace';
 import { TemplatesPage } from '@renderer/pages/templates/TemplatesPage';
 import { ArtifactPreviewPage } from '@renderer/pages/artifact/ArtifactPreviewPage';
@@ -196,6 +197,9 @@ const checks = {
   externalQuestion: false,
   recovery: (): string => entry.payload,
   failSave: false,
+  failDraftRead: true,
+  draftRequests: [] as ResultDraftRequest[],
+  exportResult: { started: true },
   answerMode: 'ordinary' as 'ordinary' | 'file' | 'empty' | 'failed',
   forgetSaved: (): void => savedResults.clear(),
   calls,
@@ -549,7 +553,46 @@ Object.defineProperty(window, 'wiki', {
             checks.releaseExport = done;
           });
         checks.exports.push({ title: request.title, content: request.content });
-        return { ok: true, data: { started: true } };
+        return { ok: true, data: checks.exportResult };
+      },
+    },
+    resultDrafts: {
+      execute: async (request: ResultDraftRequest): Promise<unknown> => {
+        checks.draftRequests.push(request);
+        if (
+          request.operation !== 'read' ||
+          (request.input.draft_id === t2 && checks.failDraftRead)
+        )
+          return {
+            ok: false,
+            error: { code: 'unavailable', message: '초안 조회 실패' },
+          };
+        const id = request.input.draft_id;
+        return {
+          ok: true,
+          data: {
+            connectionId: 'fixture',
+            access: scope,
+            operation: request.operation,
+            traceId: a,
+            data: {
+              revision: rev,
+              record: {
+                id,
+                kind: 'result-drafts',
+                tenant: scope.tenant,
+                user_id: scope.userId,
+                created_at: '',
+                requests: {},
+                data: { source_result_id: a, source_result_revision: rev },
+              },
+              draft: {
+                title: '온도 기준',
+                content: id === t1 ? '초안 A' : '초안 B',
+              },
+            },
+          },
+        };
       },
     },
     recovery: {

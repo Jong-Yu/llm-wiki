@@ -528,6 +528,50 @@ async function verifyArtifactHighlights(): Promise<void> {
   }
 }
 
+/** 주소의 초안을 읽지 못하면 기존 편집본이나 새 초안으로 저장하지 않고 같은 주소를 다시 읽습니다. */
+async function verifyDraftReadFailure(cached: boolean): Promise<void> {
+  const route = '/artifact?artifactId=' + 'a'.repeat(32) + '&draftId=';
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      `?preview&cached=${cached}#` + route + (cached ? '1' : '2').repeat(32),
+  );
+  if (cached) {
+    await until(
+      "document.querySelector('article')?.innerText.includes('초안 A')",
+    );
+    await click('본문 편집');
+    await setDraft('보존할 A 편집본');
+    await js(`location.hash=${JSON.stringify(route + '2'.repeat(32))}`);
+  }
+  await until("document.body.innerText.includes('결과물을 읽지 못했습니다')");
+  assert.equal(
+    await js(
+      "[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='개인 초안 저장'&&!x.disabled)",
+    ),
+    false,
+  );
+  await js('window.__chatChecks.failDraftRead=false');
+  await click('다시 불러오기');
+  if (cached) {
+    await click('최신 초안으로 병합 편집 시작');
+    await until(
+      "document.querySelector('#artifact-markdown')?.value==='초안 B'",
+    );
+    assert.equal(
+      await js("document.querySelector('details pre')?.textContent"),
+      '보존할 A 편집본',
+    );
+  } else {
+    await until(
+      "document.querySelector('article')?.innerText.includes('초안 B')",
+    );
+  }
+  assert.equal(
+    await js("window.__chatChecks.draftRequests.every(x=>x.operation==='read')"),
+    true,
+  );
+}
+
 /** 충돌 비교 후 최신 판본으로 재제출하는 지침과 예시 질문을 확인합니다. */
 async function verifyTemplateMerge(): Promise<void> {
   for (const mode of ['local', 'remote', 'both']) {
@@ -623,6 +667,13 @@ async function verifyTemplateReceipt(edited: boolean): Promise<void> {
     edited ? ['다음에 보낼 질문', 'f'.repeat(64), 1] : ['', null, 0],
   );
   assert.equal(await js(`${thread}.template`), 'tpl-' + 'b'.repeat(32));
+  // 이전 실행이 완료됐어도 확인한 후속 질문은 사용자가 직접 답변을 요청할 수 있어야 합니다.
+  if (!edited) {
+    await until(
+      "[...document.querySelectorAll('button')].some(x=>x.textContent.trim()==='답변 요청'&&!x.disabled&&x.getBoundingClientRect().width>0)",
+    );
+    assert.equal(await js('window.__chatChecks.creates.length'), 0);
+  }
   assert.equal(
     await js(
       "window.__chatChecks.calls.filter(x=>x.operation==='appendTurn').length",
@@ -916,6 +967,8 @@ async function verify(): Promise<void> {
     await verifyBackgroundTemplateSave();
     await verifyTemplateMerge();
     await verifyArtifactHighlights();
+    await verifyDraftReadFailure(true);
+    await verifyDraftReadFailure(false);
     console.log('PASS AI 로그인·호출 표시, 템플릿 저장·충돌 병합, 산출물 초안 수치 강조');
     await verifyEmptyRecovery();
     await verifyFallbackCitations();
@@ -1454,7 +1507,6 @@ async function verify(): Promise<void> {
     await until(
       "document.body.innerText.includes('내 폴더의 결과물 저장 확인이 필요합니다')",
     );
-    await js('window.__chatChecks.failSave=false');
     console.log('PASS 결과물 저장 실패에도 내려받기 진행·저장 확인 필요 안내');
     assert.equal(
       await js(
@@ -1466,6 +1518,26 @@ async function verify(): Promise<void> {
       "document.documentElement.dataset.active='true'; window.dispatchEvent(new Event('fixture-activity'))",
     );
     console.log('PASS 비활성 채팅의 내려받기 완료가 현재 주소를 바꾸지 않음');
+    // 파일 저장 취소와 개인 복사본의 저장 불확실성은 각각 안내합니다.
+    const personalWarning =
+      "document.body.innerText.includes('내 폴더의 결과물 저장 확인이 필요합니다')";
+    await js(
+      'window.__chatChecks.delayExport=false; window.__chatChecks.exportResult={started:false}',
+    );
+    await downloadMarkdown();
+    await until("document.body.innerText.includes('파일 저장을 취소했습니다')");
+    assert.equal(
+      await js("document.body.innerText.includes('파일은 저장했지만')"),
+      false,
+    );
+    assert.equal(await js(personalWarning), true);
+    await js(
+      "window.__chatChecks.exportResult={started:true,warning:'파일 정리 확인 필요'}",
+    );
+    await downloadMarkdown();
+    await until("document.body.innerText.includes('파일 정리 확인 필요')");
+    assert.equal(await js(personalWarning), true);
+    await js('window.__chatChecks.failSave=false');
     // 좁은 화면에서는 목록이 숨겨지므로 넓은 배치로 돌아가 새 대화를 시작합니다.
     window.setSize(1400, 900);
     await until(
