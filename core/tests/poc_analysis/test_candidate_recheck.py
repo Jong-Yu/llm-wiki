@@ -43,19 +43,43 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
         before = deepcopy(START)
         checks = recheck.accept({"checks": [row("link-000", "confirmed", SAME), row("link-001", "confirmed", SAME),
                                             row("link-002", "rejected", SAME)]}, CANDIDATES, SOURCE)
-        graph, applied = recheck.apply(START, checks, check)
+        graph, applied, places = recheck.apply(START, checks, lambda value, places: check(value))
         self.assertEqual(START, before)
         self.assertEqual(graph["relation_candidates"], [])
         self.assertEqual([(item["predicate"], item["evidence"]) for item in graph["relations"]],
                          [("same_as", SAME), ("uses", USES)])
         self.assertEqual(graph["relations"][1]["qualifiers"]["condition"], "장애가 나면")
         self.assertEqual(recheck.counts(applied), {"confirmed": 2, "rejected": 1})
+        self.assertEqual(places, {0: ("relations", 0), 1: ("relations", 1), 2: None})
+
+    def test_diagnostics_follow_the_candidates_they_point_at(self):
+        """후보가 빠지면 번호가 밀린다. 진단이 없는 번호나 다른 후보를 가리키면 재대조 전체가 버려지거나 뜻이 바뀐다."""
+        def target(index, collection="relation_candidates"):
+            return {"collection": collection, "index": index}
+
+        diagnostics = {"warnings": [], "findings": [{"target": value} for value in
+                       (target(0), target(1), target(2), target(2, "entities"), None)]}
+        seen = []
+        checks = recheck.accept({"checks": [row("link-000", "confirmed", SAME), row("link-001", "rejected", SAME)]},
+                                CANDIDATES, SOURCE)
+
+        def inspect(value, places):
+            seen.append(recheck.retarget(diagnostics, places))
+            return check(value)
+
+        graph, _, places = recheck.apply(START, checks, inspect)
+        moved = recheck.retarget(diagnostics, places)
+        self.assertEqual(seen, [moved])
+        self.assertEqual([item["target"] for item in moved["findings"]],
+                         [target(0, "relations"), None, target(0), target(2, "entities"), None])
+        self.assertEqual(graph["relation_candidates"][0]["id"], "link-002")
+        self.assertEqual(diagnostics["findings"][2]["target"], target(2))
 
     def test_an_item_the_server_would_refuse_stays_a_candidate(self):
         start = {**START, "relation_candidates": [CANDIDATES[0], {**CANDIDATES[1], "evidence": "없는 문장"}]}
         checks = recheck.accept({"checks": [row("link-000", "confirmed", SAME), row("link-001", "confirmed", SAME)]},
                                 start["relation_candidates"], SOURCE)
-        graph, applied = recheck.apply(start, checks, lambda value: check({**value, "relation_candidates": []}))
+        graph, applied, _ = recheck.apply(start, checks, lambda value, places: check({**value, "relation_candidates": []}))
         self.assertEqual([item["id"] for item in graph["relation_candidates"]], ["link-001"])
         self.assertEqual(list(applied), ["link-000"])
 
@@ -68,11 +92,13 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
         checks, warnings = await recheck.find(START, source="가" * (recheck.MAX_SOURCE_CHARACTERS + 1), call=None)
         self.assertEqual((checks, len(warnings)), ({}, 1))
 
-        async def cancelled(name, prompt, schema):
-            raise AnalysisClientError("ai_cancelled")
+        # 사용량이 다 되면 후보를 모두 사람에게 넘기지 않고 멈춘다. 끝난 묶음은 남아 있어 이 단계부터 잇는다.
+        for code in ("ai_cancelled", "ai_rate_limited"):
+            async def stopped(name, prompt, schema):
+                raise AnalysisClientError(code)
 
-        with self.assertRaises(AnalysisClientError):
-            await recheck.find(START, source=SOURCE, call=cancelled)
+            with self.assertRaisesRegex(AnalysisClientError, code):
+                await recheck.find(START, source=SOURCE, call=stopped)
 
     async def test_whole_document_goes_with_every_batch(self):
         seen = []

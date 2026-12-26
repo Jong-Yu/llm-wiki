@@ -94,7 +94,7 @@ class PartLinksTests(unittest.IsolatedAsyncioTestCase):
         self.answers["links"] = AnalysisClientError("ai_timeout")
         graph, _, warnings = await self.find()
         self.assertEqual((len(graph["relation_candidates"]), len(warnings)), (1, 1))
-        for code in ("analysis_lease_lost", "ai_cancelled"):
+        for code in ("analysis_lease_lost", "ai_cancelled", "ai_rate_limited"):
             self.answers["links"] = AnalysisClientError(code)
             with self.assertRaisesRegex(AnalysisClientError, code):
                 await self.find()

@@ -345,12 +345,15 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             return result["value"]
 
     async def recheck(graph, diagnostics):
-        """정하지 못한 후보를 문서 전체와 다시 대조한다(D-205). 같은 그래프로 끝낸 판정이 있으면 AI를 부르지 않는다."""
+        """정하지 못한 후보를 문서 전체와 다시 대조한다(D-205). 같은 그래프로 끝낸 판정이 있으면 AI를 부르지 않는다.
+
+        (새 그래프, 항목 번호를 맞춘 진단, 요약)을 돌려준다."""
         basis_sha256 = canonical_json_hash({"policy": candidate_recheck.POLICY, "graph": graph,
                                             "source": basis["expected_revision"]})
 
-        def check(submission):
-            return inspect({"submission": submission, "diagnostics": diagnostics, "document": document}, basis)
+        def check(submission, places):
+            return inspect({"submission": submission, "document": document,
+                            "diagnostics": candidate_recheck.retarget(diagnostics, places)}, basis)
 
         path = cache / f"recheck-{basis_sha256}.json"
         done = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES)) if path.exists() else None
@@ -364,11 +367,15 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
             else:
                 _write(path, done)
-        settled, applied = candidate_recheck.apply(graph, done["checks"], check)
+        settled, applied, places = candidate_recheck.apply(graph, done["checks"], check)
+        if not applied and any(row["verdict"] != "unresolved" for row in done["checks"].values()):
+            warnings = ["문서 전체와 다시 대조한 판정이 저장 전 검사를 통과하지 못해 반영하지 않았다. 남은 관계는 직접 확인할 목록에 둔다."]
+            diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
         # 뺀 후보와 확인 이유는 실행 기록에 남긴다.
         _write(directory / "rechecked-candidates.json", {"policy": candidate_recheck.POLICY, "applied": applied,
             "candidates": [item for item in graph["relation_candidates"] if item["id"] in applied], "human_approval": False})
-        return settled, {**candidate_recheck.counts(applied), "complete": not warnings}
+        return settled, candidate_recheck.retarget(diagnostics, places), {
+            **candidate_recheck.counts(applied), "complete": not warnings}
 
     async def connect(graph, diagnostics):
         """묶음 사이 연결을 붙인다(D-194). 같은 그래프로 끝낸 결과가 있으면 AI를 부르지 않는다."""
@@ -418,7 +425,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         graph, found = await connect(graph, diagnostics)
     rechecked = None
     if graph["relation_candidates"] and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
-        graph, rechecked = await recheck(graph, diagnostics)
+        graph, diagnostics, rechecked = await recheck(graph, diagnostics)
     limits = dict(zip(COLLECTIONS, (constants.MAX_ENTITIES, constants.MAX_RELATIONS,
                                     constants.MAX_RELATION_CANDIDATES, constants.MAX_ATTRIBUTES)))
     if any(len(graph[name]) > limits[name] for name in COLLECTIONS):

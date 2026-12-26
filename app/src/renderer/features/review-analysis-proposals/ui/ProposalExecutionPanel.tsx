@@ -99,6 +99,9 @@ export function ProposalExecutionPanel({
     !state.detail.local.cleanupWarning &&
     record.active_execution_id === state.executionId;
   const failureMessage =
+    (state.detail?.local.errorCode === 'ai_rate_limited'
+      ? 'AI 사용 한도에 도달해 멈췄습니다. 기존 추출안은 그대로입니다. 사용량이 회복된 뒤 다시 실행해 주세요.'
+      : undefined) ??
     (focused && state.detail?.local.errorCode
       ? sentenceErrors[state.detail.local.errorCode]
       : undefined) ??
