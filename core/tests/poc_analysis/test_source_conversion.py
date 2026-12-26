@@ -88,7 +88,7 @@ def docx_bytes(*, extras=False, image=False, header=False):
     return output.getvalue()
 
 
-def xlsx_bytes(*, missing_cache=False, relative=False):
+def xlsx_bytes(*, missing_cache=False, relative=False, dimension=None, far_cell=False):
     from openpyxl import Workbook
     from openpyxl.worksheet.formula import ArrayFormula
     workbook = Workbook(); sheet = workbook.active; sheet.title = '계산 표'
@@ -97,6 +97,8 @@ def xlsx_bytes(*, missing_cache=False, relative=False):
     sheet['D7'] = '="저장 문자열"'; sheet['E9'] = '=0'; sheet['F10'] = '=1/0'; sheet['G11'] = '=""'
     sheet['H12'] = '=NOW()'; sheet['H12'].number_format = 'yyyy-mm-dd hh:mm:ss'
     sheet['I13'] = '=1/7'; sheet['K15'] = ArrayFormula(ref='K15:K16', text='=SUM(B4:B5)')
+    if far_cell:
+        sheet['XFD100'] = 250
     if missing_cache:
         sheet['J14'] = '=1+2'
     second = workbook.create_sheet('보조 자료'); second['B2'] = '한글 끝'; second.merge_cells('B2:C2')
@@ -105,6 +107,8 @@ def xlsx_bytes(*, missing_cache=False, relative=False):
         entries = {name: archive.read(name) for name in archive.namelist()}
     ns = '{' + xlsx_view.NS + '}'
     root = ET.fromstring(entries['xl/worksheets/sheet1.xml'])
+    if dimension:
+        root.find(ns + 'dimension').set('ref', dimension)
     caches = {'C3': ('n', '0.30000000000000004'), 'D7': ('str', '저장 문자열'), 'E9': ('b', '0'),
               'F10': ('e', '#DIV/0!'), 'G11': ('str', ''), 'H12': ('n', '46000.5'),
               'I13': ('n', '0.142857142857142857142857142857'), 'K15': ('n', '0.3')}
@@ -218,6 +222,20 @@ class XlsxConversionTest(unittest.TestCase):
     def setUp(self):
         temporary = TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / 'original'
+
+    def test_understated_dimensions_keep_values_formulas_and_caches_within_budget(self):
+        for dimension in ('A1', 'A1:A1'):
+            with self.subTest(dimension=dimension):
+                self.path.write_bytes(xlsx_bytes(dimension=dimension))
+                result = formats.convert_file(self.path, 'xlsx')
+                cells = {unit['unit_id']: unit['content'] for unit in result['units']}
+                self.assertTrue(result['complete'], result['unread_ranges'])
+                self.assertIn('0.2', cells['sheet-1-B5'])
+                self.assertIn('cached_value: 0.3', cells['sheet-1-K15'])
+        self.path.write_bytes(xlsx_bytes(dimension='A1', far_cell=True))
+        result = formats.convert_file(self.path, 'xlsx')
+        self.assertIn('sheet 1: worksheet_dimension_limit', result['unread_ranges'])
+        self.assertIn('sheet-2-B2', [unit['unit_id'] for unit in result['units']])
 
     def test_structure_then_exact_cell_records_without_source_mutation(self):
         raw = xlsx_bytes(); self.path.write_bytes(raw)

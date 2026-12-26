@@ -77,28 +77,29 @@ def _error_code(response):
     return code if isinstance(code, str) and re.fullmatch(r'[a-z0-9_]{1,80}', code) else 'report_rejected'
 
 
-async def _write_then_read(http, post, get, body, check):
+async def _write_then_read(http, post, get, body, check, *, check_cancel=None):
     """기존 영수증을 먼저 읽고 없을 때 한 번 보내며 응답 유실 뒤에는 조회만 한다."""
-    existing = await request_when_free(http, 'GET', get)
+    existing = await request_when_free(http, 'GET', get, check_cancel=check_cancel)
     if existing.status_code == 200:
         return check(existing.json()['data'])
     if existing.status_code != 404:
         raise AnalysisClientError('report_save_unconfirmed')
     try:
-        response = await request_when_free(http, 'POST', post, body)
+        response = await request_when_free(http, 'POST', post, body, check_cancel=check_cancel)
         if response.status_code in {200, 201}:
             return check(response.json()['data'])
         if response.status_code < 500:
             raise ReportRejected(_error_code(response))
     except httpx2.HTTPError:
         pass
+    # 이미 보낸 요청의 응답을 잃었으면 취소 뒤에도 영수증은 확인한다.
     response = await request_when_free(http, 'GET', get)
     if response.status_code == 200:
         return check(response.json()['data'])
     raise AnalysisClientError('report_save_unconfirmed')
 
 
-async def submit(http, base, query, body, user, emit):
+async def submit(http, base, query, body, user, emit, *, check_cancel=None):
     """부분 저장은 남기되 모든 참조를 확정하기 전에는 전체 변환 저장으로 표시하지 않는다."""
     tenant = base.rsplit('/', 1)[-1]
     conversion_id = _id('conversions', tenant, user, body['request_id'])
@@ -114,7 +115,7 @@ async def submit(http, base, query, body, user, emit):
             part_id = _id('conversion_parts', tenant, user, request_id)
             reference = await _write_then_read(http, base + '/analysis-conversion-parts',
                 base + '/analysis-conversion-parts/' + part_id + query, value,
-                lambda result: _part_receipt(result, value, part_id))
+                lambda result: _part_receipt(result, value, part_id), check_cancel=check_cancel)
             references.append(reference)
             emit('submit', completed=index + 1, total=len(selected) + 1)
         final = {key: value for key, value in body.items() if key != 'units'} | {'parts': references}
@@ -132,7 +133,7 @@ async def submit(http, base, query, body, user, emit):
                     'manifest': manifest, 'replayed': result.get('replayed', False)}
 
         receipt = await _write_then_read(http, base + '/analysis-conversions/complete-parts',
-            base + '/analysis-conversions/' + conversion_id + query, final, checked)
+            base + '/analysis-conversions/' + conversion_id + query, final, checked, check_cancel=check_cancel)
         emit('submit', completed=len(selected) + 1, total=len(selected) + 1)
         return receipt
     except ReportRejected as error:
