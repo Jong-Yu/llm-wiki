@@ -203,7 +203,11 @@ def incoming_usage(store):
                 if count > limits.MAX_SCAN_ENTRIES:
                     raise SourceLimitError("The source scan limit was reached.")
                 path = directory / name
-                info = path.stat(follow_symlinks=False)
+                try:
+                    info = path.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    # 다른 요청이 목록 조회 직후 수신 파일을 정리할 수 있다.
+                    continue
                 if stat.S_ISDIR(info.st_mode):
                     stack.append((path, depth + 1))
                 elif stat.S_ISREG(info.st_mode):

@@ -99,6 +99,21 @@ class LocalSourcePreviewTest(unittest.TestCase):
             self.assertIn(b"<v>7</v>", result.read("xl/worksheets/sheet1.xml"))
         self.assertEqual(sha256(source.read_bytes()).hexdigest(), before)
 
+    def test_docx_xml_comments_and_processing_instructions_keep_paragraphs(self):
+        from lxml import etree
+        source = self.root / "source.docx"
+        document = Document()
+        first = document.add_paragraph("첫 문단")
+        first._p.addnext(etree.Comment("ok"))
+        first._p.addnext(etree.ProcessingInstruction("test", "ok"))
+        document.add_paragraph("다음 문단")
+        document.save(source)
+        original = source.read_bytes()
+        target = self.root / "static.docx"
+        sanitize_package(source, target)
+        self.assertEqual([p.text for p in Document(target).paragraphs], ["첫 문단", "다음 문단"])
+        self.assertEqual(source.read_bytes(), original)
+
     def test_rejects_entities_paths_and_legacy_without_network_guard(self):
         for index, (name, content) in enumerate((("../bad.xml", b"<a/>"), ("a.xml", b'<!DOCTYPE a [<!ENTITY v SYSTEM "file:///private/secret">]><a>&v;</a>'))):
             source = self.root / f"invalid-{index}.docx"

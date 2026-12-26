@@ -4,24 +4,72 @@
 # 읽은 바이트를 그대로 쓰면서 크기·문자 형식·내용 지문을 함께 계산한다.
 
 import codecs
+import fcntl
 from hashlib import sha256
 import os
+import stat
 from uuid import uuid4
+from weakref import finalize
 
 from . import contracts as limits
 from .contracts import StagedSource, SourceCorruptError, SourceLimitError, SourceTooLargeError, metadata
 from . import files
 from .formats import validate_binary
 
+_LOCKED_PREFIX = "stage-"
+
+
+def _reclaim_abandoned(store, root):
+    """조정 잠금 안에서 새 수신기가 잠금을 놓고 남긴 공개 전 원본만 회수한다."""
+    for name in files.entries(store, root, maximum=limits.MAX_SCAN_ENTRIES):
+        # 구버전 수신기는 폴더를 잠그지 않으므로 사용 중인지 판별할 수 없다.
+        if not name.startswith(_LOCKED_PREFIX) or not limits.ID.fullmatch(name.removeprefix(_LOCKED_PREFIX)):
+            continue
+        directory = root / name
+        try:
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            names = files.entries(store, directory, maximum=limits.MAX_SCAN_ENTRIES)
+            if names == ["original"]:
+                original = directory / "original"
+                info = original.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size > limits.MAX_SOURCE_BYTES:
+                    continue
+                original.unlink()
+            elif names:
+                # manifest나 다른 자료가 있으면 공개 여부를 추측하지 않는다.
+                continue
+            directory.rmdir()
+        except FileNotFoundError:
+            # 폴더를 연 직후 소유자가 정리를 마친 경우다.
+            continue
+        finally:
+            os.close(fd)
+
 
 def discard(self, staged):
     """이 호출이 만든 staging만 지운다. 정리 실패는 원래 저장 결과와 구분한다."""
+    try:
+        return _discard(self, staged)
+    finally:
+        if release := getattr(staged, "_release_lock", None):
+            release()
+
+
+def _discard(self, staged):
     failures = []
     if staged.consumed:
         # 이미 공개된 원본은 더 이상 임시 파일이 아니다. 이번 정리 대상에서 제외한다.
         return failures
     directory = staged.directory
-    if directory.parent != self.store.data_dir / "_incoming" or not limits.ID.fullmatch(directory.name):
+    if (directory.parent != self.store.data_dir / "_incoming"
+            or not limits.ID.fullmatch(directory.name.removeprefix(_LOCKED_PREFIX))):
         raise SourceCorruptError("The staging reference is invalid.")
     files.checked(self.store, directory)
     for path in (directory / "original", directory / "manifest.json", directory):
@@ -44,12 +92,19 @@ def stage(self, stream, *, kind, title, format, filename=None):
     values = metadata(kind=kind, title=title, format=format, filename=filename)
     if not hasattr(stream, "read"):
         raise limits.SourceValidationError("A binary input stream is required.")
-    directory = self.store.data_dir / "_incoming" / uuid4().hex
+    directory = self.store.data_dir / "_incoming" / (_LOCKED_PREFIX + uuid4().hex)
     staged = StagedSource(directory, values, 0, "")
+    created = False
     try:
         with self._coordination_lock(create=True):
+            _reclaim_abandoned(self.store, directory.parent)
             used = files.incoming_usage(self.store)
-            files.mkdir(self.store, directory)
+            files.checked(self.store, directory).mkdir(mode=0o700, parents=True)
+            created = True
+            # stage와 commit 사이에도 폴더를 점유한다. 공개 시 별도 잠금 파일은 남지 않는다.
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            staged._release_lock = finalize(staged, os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             descriptor = os.open(directory / "original", os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
             # 텍스트만 UTF-8로 검사한다. 바이너리는 아래에서 형식 표식을 확인한다.
             decoder = codecs.getincrementaldecoder("utf-8")("strict") if format in {"md", "txt"} else None
@@ -82,7 +137,7 @@ def stage(self, stream, *, kind, title, format, filename=None):
         return staged
     except BaseException as error:
         # 취소를 포함해 수신이 중단돼도 이번 임시 파일만 정리하고 원래 오류를 다시 전달한다.
-        failures = discard(self, staged)
+        failures = discard(self, staged) if created else []
         if failures:
             error.cleanup_failures = [*getattr(error, "cleanup_failures", []), *failures]
         raise

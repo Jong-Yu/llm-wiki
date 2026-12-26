@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -419,6 +421,46 @@ class StoreCase(unittest.TestCase):
         self.assertNotIn('access_revision',catalog['versions'][0]['actor'])
         self.assertIn('access_revision',catalog['versions'][1]['actor'])
         self.assertEqual(old_path.read_bytes(),before)
+
+    def test_staging_scan_tolerates_discard_after_enumeration(self):
+        staged = self.sources.stage(io.BytesIO(b'old'), kind='text', title='Title', format='txt')
+        entries = files.entries
+
+        def discard_after_scan(store, directory, **kwargs):
+            names = entries(store, directory, **kwargs)
+            if directory == staged.directory and 'original' in names:
+                self.assertEqual(self.sources.discard(staged), [])
+            return names
+
+        with patch.object(files, 'entries', side_effect=discard_after_scan):
+            self.assertEqual(self.source(b'new')['state'], 'complete')
+        self.assertFalse(staged.directory.exists())
+
+    def test_staging_reclaims_crashed_upload_but_counts_live_and_legacy_uploads(self):
+        live = self.sources.stage(io.BytesIO(b'ab'), kind='text', title='Title', format='txt')
+        self.addCleanup(self.sources.discard, live)
+        legacy = live.directory.parent / uuid4().hex
+        legacy.mkdir()
+        (legacy / 'original').write_bytes(b'cd')
+        # 정리 코드를 실행하지 않고 수신 직후 종료한다.
+        subprocess.run([sys.executable, '-B', '-c', """
+import io, os, sys
+from pathlib import Path
+from core.modules.documents.store import WikiStore
+from core.modules.sources.store import SourceStore
+store = SourceStore(WikiStore(Path(sys.argv[1])))
+staged = store.stage(io.BytesIO(b'ef'), kind='text', title='Title', format='txt')
+os._exit(0)
+""", str(self.root)], check=True, timeout=20)
+        self.assertEqual(files.incoming_usage(self.store), 6)
+        self.sources = SourceStore(WikiStore(self.root))
+        with patch.object(files.limits, 'MAX_STAGING_BYTES', 5):
+            self.assertEqual(self.source(b'x')['state'], 'complete')
+            with self.assertRaises(SourceLimitError):
+                self.source(b'xx')
+        self.assertEqual((live.directory / 'original').read_bytes(), b'ab')
+        self.assertEqual((legacy / 'original').read_bytes(), b'cd')
+        self.assertEqual(files.incoming_usage(self.store), 4)
 
     def test_source_concurrent_versions_keep_one_winner_and_both_originals(self):
         one = self.source()

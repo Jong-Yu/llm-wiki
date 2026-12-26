@@ -160,6 +160,18 @@ class ConversionTest(unittest.TestCase):
         self.assertFalse(result['complete'])
         self.assertTrue(any('revision_markup' in item for item in result['unread_ranges']))
 
+    def test_numeric_annotations_are_not_page_numbers(self):
+        with ZipFile(BytesIO(docx_bytes(extras=True, header=True))) as source, ZipFile(self.path, 'w') as output:
+            for name in source.namelist():
+                content = source.read(name).replace(b'Unread header condition.', b'Page 1 of 2')
+                content = content.replace(b'Footnote exception.', b'150000').replace(b'Endnote exception.', b'2026-12-26')
+                output.writestr(name, content.replace(b'Reviewer comment.', b'12.5'))
+        result = formats.convert_file(self.path, 'docx')
+        text = '\n'.join(unit['content'] for unit in result['units'])
+        self.assertNotIn('Page 1 of 2', text)
+        for title, value in (('각주', '150000'), ('미주', '2026-12-26'), ('메모', '12.5')):
+            self.assertIn(f'### {title}\n\n- {value}', text)
+
     def test_unread_image_remains_partial_while_header_text_is_kept(self):
         self.path.write_bytes(docx_bytes(image=True, header=True))
         result = formats.convert_file(self.path, 'docx', ocr='never')

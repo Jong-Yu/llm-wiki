@@ -132,7 +132,7 @@ def block_extras(block, part, page_area, result, scope, picture_text):
 
 
 def package_notes(document, result):
-    """머리글·바닥글·각주·미주·메모의 글. 쪽 번호만 있거나 빈 것은 적지 않는다."""
+    """머리글·바닥글에서만 쪽 번호를 제외하고 각주·미주·메모의 숫자는 보존한다."""
     found = {kind: [] for kind, _ in SECTIONS}
     for part in document.part.package.iter_parts():
         match = re.fullmatch(r"/word/(header|footer|footnotes|endnotes|comments)\d*\.xml", str(part.partname))
@@ -143,14 +143,15 @@ def package_notes(document, result):
             root = etree.fromstring(part.blob, etree.XMLParser(resolve_entities=False, no_network=True))
         kind = match[1]
         if kind in {"header", "footer"}:
-            values = [_text(root, excluded=_pagination_results(root))]
+            text = _text(root, excluded=_pagination_results(root))
+            values = [] if _PAGE_NUMBER.fullmatch(text) else [text]
             if any(item.tag in {A + "blip", VML + "imagedata"} for item in _walk(root)):
                 result.note("header_or_footer_picture_not_ocr", kind, unread=False)
         else:
             # 구분선처럼 Word가 만든 항목에는 type이 있다.
             values = [_text(item) for item in root if item.get(W + "type") in {None, "normal"}]
         for value in values:
-            if value and not _PAGE_NUMBER.fullmatch(value) and value not in found[kind]:
+            if value and value not in found[kind]:
                 found[kind].append(value)
     return "\n\n".join(f"### {title}\n\n" + "\n".join("- " + value.replace("\n", " / ") for value in found[kind])
                        for kind, title in SECTIONS if found[kind])
