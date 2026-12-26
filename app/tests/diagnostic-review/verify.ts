@@ -8,6 +8,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ProposalComparison } from '../../src/renderer/features/review-analysis-proposals/ui/ProposalComparison';
 import { auditAccessibility } from '../accessibility/audit';
 import { proposalRelations } from '../../src/renderer/features/review-analysis-proposals/model/proposalRelations';
+import { ProposalExecutionSession } from '../../src/renderer/features/review-analysis-proposals/model/ProposalExecutionSession';
+import type {
+  ProposalExecutionDetail,
+  ProposalExecutionResult,
+  ProposalExecutionStart,
+} from '@contracts/proposalExecution.contract';
 import type { ProposalClaim } from '../../src/renderer/features/review-analysis-proposals/model/analysisProposal.schema';
 import { fixture } from './fixtures';
 import type { WebContentsConsoleMessageEventParams, Event } from 'electron';
@@ -83,6 +89,119 @@ async function editEnabled(): Promise<unknown> {
     "[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='진단을 보며 전체 추출 결과 편집' && !button.disabled)",
   );
 }
+/** 제출 전 한도 초과만 같은 실행과 갱신된 제안 판본을 확인한 뒤 다시 시작합니다. */
+async function checkDocumentQuotaRetry(): Promise<void> {
+  const record = await fixture('v2');
+  const revision = '9'.repeat(64);
+  const starts: ProposalExecutionStart[] = [];
+  let detail: ProposalExecutionDetail;
+  const session = new ProposalExecutionSession(
+    {
+      connectionId: 'fixture',
+      userId: 'tester',
+      tenant: 'fixture',
+      profileId: 'default',
+      permissions: [],
+      policyRevision: revision,
+    },
+    {
+      start: async (
+        request: ProposalExecutionStart,
+      ): Promise<ProposalExecutionResult> => {
+        starts.push(request);
+        detail = {
+          proposalId: request.proposalId,
+          executionId: request.requestId,
+          local: {
+            status: 'failed',
+            phase: 'failed',
+            errorCode: 'ai_rate_limited',
+            requestId: null,
+            preview: '',
+            previewTruncated: false,
+            cleanupWarning: false,
+          },
+          server: {
+            proposal_id: request.proposalId,
+            execution_id: request.requestId,
+            proposal_state_revision: request.expectedStateRevision,
+            state_revision: revision,
+            state: 'ready',
+            job: {
+              state: 'claimed',
+              lease_status: 'active',
+              reported_status: null,
+            },
+          },
+        };
+        return { ok: true, data: detail };
+      },
+      read: async (): Promise<ProposalExecutionResult> => ({
+        ok: true,
+        data: detail,
+      }),
+      cancel: async (): Promise<never> => {
+        throw new Error('취소 없이 다시 실행해야 합니다.');
+      },
+    },
+  );
+  await session.start(record, false);
+  const first = session.snapshot().detail;
+  assert(first?.server);
+  const current = {
+    ...record,
+    active_execution_id: first.executionId,
+    state_revision: revision,
+    events: [{ kind: 'execution_requested', execution_id: first.executionId }],
+  };
+  assert(!session.canPrepareNext());
+  const expired = {
+    ...first.server,
+    job: { state: 'claimed', lease_status: 'expired', reported_status: null },
+  };
+  for (const patch of [
+    { local: { ...first.local, phase: 'unconfirmed' }, server: expired },
+    { local: { ...first.local, requestId: '8'.repeat(32) }, server: expired },
+    { server: { ...expired, execution_id: '7'.repeat(32) } },
+    { server: { ...expired, state: 'pending_reconcile' } },
+  ]) {
+    detail = { ...first, ...patch };
+    await session.read();
+    assert(!session.canPrepareNext());
+  }
+  detail = { ...first, server: expired };
+  await session.read();
+  assert(session.canPrepareNext());
+  await session.start(record, false);
+  assert.equal(starts.length, 1);
+  session.restore(session.snapshot());
+  assert(!session.canPrepareNext());
+  detail = {
+    ...first,
+    local: {
+      ...first.local,
+      status: 'idle',
+      phase: 'not_started',
+      errorCode: null,
+    },
+    server: {
+      ...expired,
+      job: {
+        state: 'claimed',
+        lease_status: 'active',
+        reported_status: 'stopped',
+      },
+    },
+  };
+  await session.read();
+  assert(session.canPrepareNext());
+  await session.start(current, false);
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].expectedStateRevision, revision);
+  assert.notEqual(starts[1].requestId, starts[0].requestId);
+  assert.equal(session.snapshot().previous[0].executionId, first.executionId);
+}
+
 /** 다른 관계 복구로 후보가 바뀌면 제외만 다시 판단하고 남아 있는 복구·대응은 유지합니다. */
 async function checkCandidateDecisions(): Promise<void> {
   const record = await fixture('v2');
@@ -173,6 +292,7 @@ async function checkProposalComparison(): Promise<void> {
 /** 실제 Electron 모듈 평가를 완료한 후 ready와 React 비동기 표시를 확인합니다. */
 async function run(directory: string): Promise<void> {
   await app.whenReady();
+  await checkDocumentQuotaRetry();
   await checkCandidateDecisions();
   await checkProposalComparison();
   window = new BrowserWindow({

@@ -12,6 +12,8 @@ from core.client.ai.part_workflow import merge_parts, part_id, accept_reported, 
 from core.client.ai import segmented_diagnostics
 from core.client.ai.timings import StageTimings
 from core.client.transport import AnalysisClientError
+from core.common.json_codec import canonical_json_bytes
+from core.modules.analysis_results.diagnostics import MAX_DIAGNOSTIC_BYTES
 from core.modules.documents.metadata import render_document
 from core.runtime.client_platform import private_directory, write_new
 from core.tests.poc_analysis.test_segmented_analysis_client import Lease, SyntheticAdapter, captured
@@ -333,6 +335,51 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(summary["cross_part_relations"]["direct"], expected)
             self.assertCountEqual(calls, ["links", "same", "check-00"])
             self.assertEqual(len(json.loads((store.round / "links.json").read_bytes())["items"]), expected)
+
+    async def test_recheck_warning_respects_existing_diagnostic_limits_on_replay(self):
+        calls = []
+
+        class Adapter(SyntheticAdapter):
+            async def run(self, **kwargs):
+                stage = kwargs["directory"].parent.name
+                calls.append(stage)
+                if stage.startswith("attempt-"):
+                    result = await super().run(**kwargs)
+                    graph = result["value"]["submission"]
+                    if graph["entities"]:
+                        result["value"]["diagnostics"]["warnings"] = warnings.copy()
+                    else:
+                        graph["entities"].append({"id": "motor", "type": "physical_object",
+                                                  "label": "Motor", "evidence": "Motor."})
+                    return result
+                # 재대조 인용에 조건이 없어 관계로 옮길 수 없는 후보다.
+                answers = {
+                    "links": {"links": [{"subject": "s00-pump", "predicate": "uses", "object": "s01-motor",
+                                         "reason": "연결 확인"}]},
+                    "same": {"same": [], "different": []},
+                    "check-00": {"checks": [{"number": 0, "verdict": "combined", "quotes": ["Pump.", "Motor."],
+                                             "qualifiers": {**QUALIFIERS, "condition": "Motor."}, "why": "조건 확인"}]},
+                    "recheck-00": {"checks": [{"id": "link-000", "verdict": "confirmed", "against": [],
+                                               "quotes": ["Pump."], "why": "확인"}]}}
+                return {"value": answers[stage], "execution": {}}
+
+        full = [f"경고 {i}" for i in range(100)]
+        large = [str(i) + "가" * 1998 for i in range(43)] + ["끝"]
+        room = MAX_DIAGNOSTIC_BYTES - len(canonical_json_bytes({**report(), "warnings": large}))
+        large[-1] += "나" * (room // 3)
+        for index, warnings in enumerate((full[:-1], full, large)):
+            with self.subTest(index=index):
+                self.bundle.update(captured(f"절{index}\nPump. Valve.\n## 부록\nMotor.\n"))
+                original = await self.extract(f"first-{index}", Adapter())
+                calls.clear()
+                replay = await self.extract(f"again-{index}", Adapter())
+                self.assertEqual(calls, [])
+                self.assertEqual(replay["payload"], original["payload"])
+                summary = json.loads((self.root / f"again-{index}" / "segmented-complete.json").read_bytes())
+                self.assertFalse(summary["rechecked_candidates"]["complete"])
+                actual = replay["payload"]["diagnostics"]["warnings"]
+                self.assertEqual(actual[:len(warnings)], warnings)
+                self.assertEqual(len(actual), len(warnings) + (index == 0))
 
     async def test_interrupted_and_damaged_auxiliary_caches_retry_only_that_stage(self):
         calls = []

@@ -280,14 +280,16 @@ class ProposalExecution:
 
     @asynccontextmanager
     async def _running_client(self):
-        """문장 실행이 제출 전에 실패하면 연결이 닫히기 전에 기존 실행의 중단을 보고한다."""
+        """문장 추출 실패나 제출 전 사용 한도 초과는 연결이 닫히기 전에 중단을 보고한다."""
         async with Client(streamable_http_client(self.base + "/mcp", http_client=self.http), mode="legacy") as client:
             self.client = client
             try:
                 yield client
             except Exception as error:
-                if (self.execution.get("sentence_target") and self.job_revision and not self.pending
-                        and client_error_code(error) not in {"proposal_cancelled", "proposal_execution_cancelled"}):
+                code = client_error_code(error)
+                limited = code == "ai_rate_limited" and self.candidate_saved is False and self.result_ref is None
+                if ((self.execution.get("sentence_target") or limited) and self.job_revision and not self.pending
+                        and code not in {"proposal_cancelled", "proposal_execution_cancelled"}):
                     await self.stop()
                 raise
             finally:

@@ -1,6 +1,7 @@
 import type {
   ProposalExecutionBridge,
   ProposalExecutionDetail,
+  ProposalExecutionLocal,
   ProposalExecutionResult,
   ProposalExecutionStart,
 } from '@contracts/proposalExecution.contract';
@@ -35,6 +36,15 @@ export type ProposalExecutionState = {
   busy: boolean;
   error: string | null;
 };
+/** 결과 제출 요청 ID가 생기기 전에 한도 초과로 끝난 실행만 구분합니다. */
+function quotaFailure(local: ProposalExecutionLocal): boolean {
+  return (
+    local.status === 'failed' &&
+    local.phase === 'failed' &&
+    local.errorCode === 'ai_rate_limited' &&
+    local.requestId === null
+  );
+}
 /** AI 실행 요청과 후보 확인 기록 확인을 분리하고 화면 이동 뒤에도 미확인 ID를 유지합니다. */
 export class ProposalExecutionSession {
   #state: ProposalExecutionState = {
@@ -72,8 +82,9 @@ export class ProposalExecutionSession {
             ...value.detail,
             local: {
               ...value.detail.local,
-              status: 'idle',
-              phase: 'restored_receipt_check',
+              ...(!value.request?.sentence && quotaFailure(value.detail.local)
+                ? {}
+                : { status: 'idle', phase: 'restored_receipt_check' }),
               preview: '',
             },
           }
@@ -84,9 +95,11 @@ export class ProposalExecutionSession {
     });
   }
   /** 새 실행은 앞선 서버 상태를 확인한 명시 동작이며 이전 요청·확인 기록을 보존합니다. */
-  prepareNext(): void {
-    if (!this.canPrepareNext()) return;
+  prepareNext(record?: ProposalRecord): void {
     const { request, detail, executionId, previous } = this.#state;
+    if (!request?.sentence && detail?.server?.state === 'ready') {
+      if (!record || !this.canRetryDocument(record)) return;
+    } else if (!this.canPrepareNext()) return;
     this.#set({
       request: null,
       detail: null,
@@ -97,7 +110,7 @@ export class ProposalExecutionSession {
   }
   /** 서버가 종료한 실행과 로컬 종료가 모두 확인돼야 다음 실행을 준비합니다. */
   canPrepareNext(): boolean {
-    const { detail, busy } = this.#state;
+    const { detail, busy, request, error } = this.#state;
     if (
       !detail ||
       busy ||
@@ -106,11 +119,32 @@ export class ProposalExecutionSession {
     )
       return false;
     const job = z
-      .object({ state: z.string(), reported_status: z.string().nullish() })
+      .object({
+        state: z.string(),
+        reported_status: z.string().nullish(),
+        lease_status: z.string().nullish(),
+      })
       .safeParse(detail.server?.job);
+    // 중단 보고가 없던 이전 실행은 제출 전 실패와 사용권 만료가 모두 확인돼야 합니다.
+    if (request && !request.sentence && detail.server?.state === 'ready') {
+      return (
+        !error &&
+        quotaFailure(detail.local) &&
+        detail.executionId === request.requestId &&
+        detail.server.proposal_id === request.proposalId &&
+        detail.server.execution_id === request.requestId &&
+        detail.server.proposal_state_revision ===
+          request.expectedStateRevision &&
+        job.success &&
+        job.data.state === 'claimed' &&
+        (job.data.reported_status === 'stopped' ||
+          (job.data.reported_status === null &&
+            job.data.lease_status === 'expired'))
+      );
+    }
     // 서버의 claimed 상태는 CLI가 중단을 보고한 뒤에도 유지됩니다. 저장 미확인에는 새 실행을 열지 않습니다.
     if (
-      this.#state.request?.sentence &&
+      request?.sentence &&
       detail.local.status === 'failed' &&
       detail.local.phase === 'failed' &&
       detail.server?.state === 'ready' &&
@@ -126,6 +160,25 @@ export class ProposalExecutionSession {
       ) ||
       (job.success &&
         ['stopped', 'failed', 'cancelled'].includes(job.data.state))
+    );
+  }
+  /** 접수로 판본만 바뀌고 같은 후보가 남은 문서에서 재실행을 허용합니다. */
+  canRetryDocument(record: ProposalRecord): boolean {
+    const { request, detail } = this.#state;
+    const latest = record.events.at(-1);
+    return (
+      !!request &&
+      !request.sentence &&
+      detail?.server?.state === 'ready' &&
+      this.canPrepareNext() &&
+      record.proposal_id === request.proposalId &&
+      record.active_execution_id === request.requestId &&
+      record.state_revision === detail.server.state_revision &&
+      record.basis_status === 'current' &&
+      (record.candidate_ref?.candidate_revision ?? null) ===
+        request.candidateRevision &&
+      latest?.kind === 'execution_requested' &&
+      latest.execution_id === request.requestId
     );
   }
   /** 시작·조회·취소 결과를 한 번에 공개합니다. */
@@ -166,9 +219,21 @@ export class ProposalExecutionSession {
       });
       return;
     }
+    // 앱 재시작 뒤 서버 조회에는 로컬 실행 기록이 없으므로 같은 실행의 확정된 실패를 유지합니다.
+    const previous = this.#state.detail;
+    const local =
+      result.data.local.status === 'idle' &&
+      result.data.local.phase === 'not_started' &&
+      result.data.local.requestId === null &&
+      !this.#state.request?.sentence &&
+      previous?.executionId === result.data.executionId &&
+      previous.proposalId === result.data.proposalId &&
+      quotaFailure(previous.local)
+        ? previous.local
+        : result.data.local;
     this.#set({
       busy: false,
-      detail: result.data,
+      detail: { ...result.data, local },
       executionId: result.data.executionId,
       error: null,
     });
@@ -185,8 +250,8 @@ export class ProposalExecutionSession {
         this.canPrepareNext() &&
         record.active_execution_id === this.#state.executionId
       )
-        this.prepareNext();
-    }
+        this.prepareNext(record);
+    } else if (this.canRetryDocument(record)) this.prepareNext(record);
     if (this.#state.busy || this.#state.request) return;
     const request: ProposalExecutionStart = {
       connectionId: this.scope.connectionId,

@@ -78,7 +78,13 @@ export function ProposalExecutionPanel({
 }: ProposalExecutionPanelProps): JSX.Element {
   const state = useSyncExternalStore(execution.subscribe, execution.snapshot);
   const focused = !!state.request?.sentence;
-  const completed = execution.canPrepareNext();
+  const canRetryDocument = execution.canRetryDocument(record);
+  const completed =
+    !focused && state.detail?.server?.state === 'ready'
+      ? canRetryDocument
+      : execution.canPrepareNext();
+  const startDisabled =
+    disabled || state.busy || (!!state.request && !canRetryDocument);
   const [semanticCheck, setSemanticCheck] = useState(false);
   const running =
     state.detail?.local.status === 'running' ||
@@ -143,7 +149,7 @@ export function ProposalExecutionPanel({
               <input
                 type="checkbox"
                 checked={semanticCheck}
-                disabled={disabled || !!state.request}
+                disabled={startDisabled}
                 onChange={(event: ChangeEvent<HTMLInputElement>): void =>
                   setSemanticCheck(event.target.checked)
                 }
@@ -151,7 +157,7 @@ export function ProposalExecutionPanel({
               <span>새 후보의 별도 AI 의미 검사도 실행</span>
             </label>
             <Button
-              disabled={disabled || state.busy || !!state.request}
+              disabled={startDisabled}
               onClick={(): void => {
                 void execution.start(record, semanticCheck);
               }}
@@ -172,7 +178,7 @@ export function ProposalExecutionPanel({
           state.detail?.server?.state === 'superseded') && (
           <Button
             variant="secondary"
-            onClick={(): void => execution.prepareNext()}
+            onClick={(): void => execution.prepareNext(record)}
           >
             기록 보존 후 새 실행 준비
           </Button>

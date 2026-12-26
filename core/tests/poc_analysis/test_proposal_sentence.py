@@ -401,6 +401,25 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(submissions, [result["request_id"]])
             self.assertEqual((await self.current())["result_links"], [])
 
+    async def test_whole_document_quota_before_submission_reports_stopped(self):
+        class Limited(SentenceAdapter):
+            async def run(self, **kwargs):
+                raise AnalysisClientError("ai_rate_limited")
+
+        async with self.app.router.lifespan_context(self.app):
+            del self.body["sentence_target"]
+            execution = await self.start()
+            result = await run_proposal(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=self.p["proposal_id"], execution_id=execution["execution_id"],
+                adapter=Limited(None))
+            self.assertEqual((result["status"], result["error"]["code"]), ("failed", "ai_rate_limited"))
+            self.assertIs(result["candidate_saved"], False)
+            stopped = (await self.http.get(self.path + "/executions/" + execution["execution_id"])).json()["data"]
+            self.assertEqual((stopped["state"], stopped["job"]["reported_status"]), ("ready", "stopped"))
+            self.assertEqual((await self.current())["candidate_ref"], self.p["candidate_ref"])
+            self.body.update(request_id=uuid4().hex, expected_state_revision=stopped["state_revision"])
+            self.assertEqual((await self.start())["state"], "ready")
+
     async def test_whole_prompt_overflows_after_json_escaping(self):
         """고정 입력은 한도 안이지만 따옴표를 다시 이스케이프한 전체 프롬프트가 넘으면 나눠 추출한다."""
         class Adapter(SyntheticAdapter):

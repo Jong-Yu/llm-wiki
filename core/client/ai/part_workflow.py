@@ -11,7 +11,8 @@ from hashlib import sha256
 
 from core.client.inputs import load_input
 from core.client.transport import AnalysisClientError
-from core.common.json_codec import canonical_json_hash
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.modules.analysis_results.diagnostics import MAX_DIAGNOSTIC_BYTES
 from core.runtime.client_platform import private_directory
 from . import candidate_recheck, conflicts, part_links, segmented_input, segmented_diagnostics
 from .draft_validation import fixed_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
@@ -146,6 +147,15 @@ def merge_parts(payloads):
 
 def accept_reported(report, *, submission=None):
     """한 번에 추출할 때와 같은 기준(D-191): 누락·미독·애매함은 막지 않고 진단으로 저장한다."""
+
+
+def _add_warnings(diagnostics, warnings):
+    """기존 진단을 보존한다. 추가 경고가 들어가지 않아도 실행 요약에는 미완료로 남긴다."""
+    if not warnings or len(diagnostics["warnings"]) + len(warnings) > 100:
+        return
+    combined = diagnostics["warnings"] + warnings
+    if len(canonical_json_bytes({**diagnostics, "warnings": combined})) <= MAX_DIAGNOSTIC_BYTES:
+        diagnostics["warnings"] = combined
 
 
 def _part_review(payload, basis, part):
@@ -370,18 +380,17 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             checks, warnings = await candidate_recheck.find(graph, source=source,
                 call=lambda name, prompt, schema: ask(root, name, prompt, schema, "recheck"))
             done = {"basis_sha256": basis_sha256, "checks": checks}
-            if warnings:
-                diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
-            else:
+            if not warnings:
                 save_auxiliary(path, done)
         settled, applied, places = candidate_recheck.apply(graph, done["checks"], check, displaced=displaced)
         if not applied and any(row["verdict"] != "unresolved" for row in done["checks"].values()):
-            warnings = ["문서 전체와 다시 대조한 판정이 저장 전 검사를 통과하지 못해 반영하지 않았다. 남은 관계는 직접 확인할 목록에 둔다."]
-            diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
+            warnings.append("문서 전체와 다시 대조한 판정이 저장 전 검사를 통과하지 못해 반영하지 않았다. 남은 관계는 직접 확인할 목록에 둔다.")
+        diagnostics = candidate_recheck.retarget(diagnostics, places)
+        _add_warnings(diagnostics, warnings)
         # 뺀 후보와 확인 이유는 실행 기록에 남긴다.
         _write(directory / "rechecked-candidates.json", {"policy": candidate_recheck.POLICY, "applied": applied,
             "candidates": [item for item in graph["relation_candidates"] if item["id"] in applied], "human_approval": False})
-        return settled, candidate_recheck.retarget(diagnostics, places), {
+        return settled, diagnostics, {
             **candidate_recheck.counts(applied), "complete": not warnings}
 
     async def separate(graph, diagnostics):
@@ -417,11 +426,11 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         separated, moved, places = conflicts.apply(graph, found, check)
         if found and not moved:
             warnings = [conflicts.NOT_MOVED]
-        if warnings:
-            diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
+        diagnostics = candidate_recheck.retarget(diagnostics, places)
+        _add_warnings(diagnostics, warnings)
         _write(directory / "conflicting-relations.json", {"policy": conflicts.POLICY, "moved": moved,
             "found": {str(at): row for at, row in found.items()}, "human_approval": False})
-        return separated, candidate_recheck.retarget(diagnostics, places), {"moved": len(moved), "complete": not warnings}
+        return separated, diagnostics, {"moved": len(moved), "complete": not warnings}
 
     async def connect(graph, diagnostics):
         """묶음 사이 연결을 붙인다(D-194). 같은 그래프로 끝낸 결과가 있으면 AI를 부르지 않는다."""
@@ -456,7 +465,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         linked, items, warnings = await part_links.find(graph, source=basis["source"], parts=parts, call=call, check=check,
                                                         saved=previous["items"] if previous else None, displaced=displaced)
         if warnings:
-            diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
+            _add_warnings(diagnostics, warnings)
         else:
             value = {"basis_sha256": basis_sha256, "items": items}
             save_auxiliary(path, value)
