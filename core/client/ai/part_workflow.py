@@ -90,7 +90,7 @@ def _rename(item, names, fields):
 
 def merge_parts(payloads):
     """묶음 결과를 순서대로 합친다. 서버 기준으로 같은 개체·주장은 하나만 남기고,
-    진단의 대상 번호도 합친 목록 기준으로 옮긴다."""
+    진단의 대상 목록과 번호도 먼저 남긴 항목으로 옮긴다."""
     versions = {payload["submission"]["schema_version"] for payload in payloads}
     if not versions <= {3, 4, 5, 6}:
         raise AnalysisClientError("segmented_schema_mismatch")
@@ -101,54 +101,45 @@ def merge_parts(payloads):
     reports = []
     for index, payload in enumerate(payloads):
         submission = deepcopy(payload["submission"])
-        positions = {name: {} for name in COLLECTIONS}
+        positions = {}
         names = {}
         for at, item in enumerate(submission["entities"]):
             key = _entity_key(item)
             if key in entity_at:
                 names[item["id"]] = merged["entities"][entity_at[key]]["id"]
-                positions["entities"][at] = entity_at[key]
+                positions["entities", at] = ("entities", entity_at[key])
                 continue
             names[item["id"]] = part_id(index, item["id"])
             item["id"] = names[item["id"]]
-            entity_at[key] = positions["entities"][at] = len(merged["entities"])
+            entity_at[key] = len(merged["entities"])
+            positions["entities", at] = ("entities", entity_at[key])
             merged["entities"].append(item)
         for at, item in enumerate(submission["relations"]):
             _rename(item, names, ("subject", "object"))
             key = _claim_key(item)
-            if key in claim_at:
-                positions["relations"][at] = claim_at[key][1]
-                continue
-            claim_at[key] = ("relations", len(merged["relations"]))
-            positions["relations"][at] = len(merged["relations"])
-            merged["relations"].append(item)
+            if key not in claim_at:
+                claim_at[key] = ("relations", len(merged["relations"]))
+                merged["relations"].append(item)
+            positions["relations", at] = claim_at[key]
         for at, item in enumerate(submission["relation_candidates"]):
             _rename(item, names, ("subject", "object"))
             key = _claim_key(item)
-            if key in claim_at:
-                positions["relation_candidates"][at] = None
-                continue
-            item["id"] = part_id(index, item["id"])
-            claim_at[key] = ("relation_candidates", len(merged["relation_candidates"]))
-            positions["relation_candidates"][at] = len(merged["relation_candidates"])
-            merged["relation_candidates"].append(item)
+            if key not in claim_at:
+                item["id"] = part_id(index, item["id"])
+                claim_at[key] = ("relation_candidates", len(merged["relation_candidates"]))
+                merged["relation_candidates"].append(item)
+            positions["relation_candidates", at] = claim_at[key]
         for at, item in enumerate(submission["attributes"]):
             _rename(item, names, ("subject",))
             key = _attribute_key(item)
             if key in attribute_at:
-                positions["attributes"][at] = attribute_at[key]
+                positions["attributes", at] = ("attributes", attribute_at[key])
                 continue
             item["id"] = part_id(index, item["id"])
-            attribute_at[key] = positions["attributes"][at] = len(merged["attributes"])
+            attribute_at[key] = len(merged["attributes"])
+            positions["attributes", at] = ("attributes", attribute_at[key])
             merged["attributes"].append(item)
-        report = deepcopy(payload["diagnostics"])
-        for finding in report["findings"]:
-            target = finding.get("target")
-            if type(target) is dict and target.get("collection") in positions:
-                moved = positions[target["collection"]].get(target["index"])
-                # 합치며 빠진 중복 후보를 가리키면 대상 없이 판정만 남긴다.
-                finding["target"] = None if moved is None else {**target, "index": moved}
-        reports.append(report)
+        reports.append(candidate_recheck.retarget(deepcopy(payload["diagnostics"]), positions))
     return merged, reports
 
 
@@ -363,7 +354,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         warnings = []
         if done is None:
             root = private_directory(directory / "recheck", exist_ok=False)
-            checks, warnings = await candidate_recheck.find(graph, source=basis["source"],
+            checks, warnings = await candidate_recheck.find(graph, source=parse_document(basis["source"]).body,
                 call=lambda name, prompt, schema: ask(root, name, prompt, schema, "recheck"))
             done = {"basis_sha256": basis_sha256, "checks": checks}
             if warnings:

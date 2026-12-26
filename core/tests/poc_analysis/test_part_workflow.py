@@ -1,10 +1,17 @@
 """주제별 나눠 추출: 제목 경계 묶음, 묶음 번호 ID, 진단 대상 번호 이동을 확인한다(D-190)."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import AsyncMock, patch
 
 from core.client.ai import segmented_input as inputs
-from core.client.ai.part_workflow import merge_parts, part_id, accept_reported
+from core.client.ai.part_workflow import merge_parts, part_id, accept_reported, run
 from core.client.ai import segmented_diagnostics
+from core.client.ai.timings import StageTimings
 from core.client.transport import AnalysisClientError
+from core.modules.documents.metadata import render_document
+from core.runtime.client_platform import private_directory
+from core.tests.poc_analysis.test_segmented_analysis_client import Lease, SyntheticAdapter, captured
 
 
 def report(findings=()):
@@ -106,6 +113,26 @@ class MergePartsTests(unittest.TestCase):
         self.assertEqual([f["target"] for f in reports[1]["findings"]],
                          [{"collection": "attributes", "index": 0}, {"collection": "relations", "index": 0}])
 
+    def test_duplicate_claim_diagnostics_follow_the_first_collection_and_index(self):
+        def as_candidate(payload):
+            submission = payload["submission"]
+            submission["relation_candidates"].append({**submission["relations"].pop(), "id": "c",
+                                                       "reason": "근거 부족", "question": "사용하나요?"})
+
+        for kept, duplicate in (("relation_candidates", "relations"), ("relations", "relation_candidates"),
+                                ("relation_candidates", "relation_candidates")):
+            with self.subTest(kept=kept, duplicate=duplicate):
+                other, first, second = self.payload("펌프 B"), self.payload("펌프 A"), self.payload("펌프 A")
+                if kept == "relation_candidates":
+                    as_candidate(other)
+                    as_candidate(first)
+                if duplicate == "relation_candidates":
+                    as_candidate(second)
+                second["diagnostics"]["findings"][0]["target"] = {"collection": duplicate, "index": 0}
+                graph, reports = merge_parts([other, first, second])
+                self.assertEqual(reports[2]["findings"][0]["target"], {"collection": kept, "index": 1})
+                self.assertEqual(graph[kept][1]["subject"], "s01-pump")
+
     def test_omissions_unread_and_open_findings_are_kept_for_review(self):
         first, second = self.payload("펌프 A", "밸브 A"), self.payload("펌프 B", "밸브 B")
         second["diagnostics"]["omissions"] = ["모듈 도식의 연결 21개를 도형별 항목으로 옮기지 못했다."]
@@ -137,6 +164,54 @@ class MergePartsTests(unittest.TestCase):
         second["submission"]["schema_version"] = 7
         with self.assertRaises(AnalysisClientError):
             merge_parts([self.payload("펌프 A"), second])
+
+
+class PartRecheckTests(unittest.IsolatedAsyncioTestCase):
+    async def test_title_alone_cannot_reject_a_candidate(self):
+        title = "펌프는 밸브를 사용하지 않는다."
+        body = "Pump. Valve.\n## 부록\n설명.\n"
+        bundle = captured(render_document(body, title=title))
+        prompts = []
+
+        class Adapter(SyntheticAdapter):
+            async def run(self, **kwargs):
+                if "checks" in kwargs["schema"]["properties"]:
+                    prompts.append(kwargs["prompt"])
+                    return {"value": {"checks": [{"id": "s00-c", "against": [], "verdict": "rejected",
+                        "quotes": [quote], "why": "사용하지 않는다고 적혀 있다."}]}, "execution": {}}
+                result = await super().run(**kwargs)
+                graph = result["value"]["submission"]
+                if graph["entities"]:
+                    graph["entities"].append({"id": "valve", "type": "physical_object",
+                                              "label": "Valve", "evidence": "Valve."})
+                    graph["relation_candidates"].append({"id": "c", "subject": "pump", "predicate": "uses",
+                        "object": "valve", "qualifiers": QUALIFIERS, "reason": "근거 부족", "question": "사용하나요?"})
+                return result
+
+        self.enterContext(patch("core.client.ai.part_workflow.load_input", return_value=bundle))
+        self.enterContext(patch("core.client.ai.draft_validation.load_input", return_value=bundle))
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+
+        async def extract(name):
+            return await run(fixed={"bundle_revision": "f" * 64}, directory=private_directory(root / name),
+                job_directory=root, document="target.md", adapter=Adapter(), lease=Lease(), current=AsyncMock(),
+                executions=[], execution_config_sha256=None, input_view="full", rules_view="full",
+                semantic_check=False, timings=StageTimings(), part_characters=16)
+
+        # 이전 기준으로 끝낸 거절 판정은 재사용하지 않고, 검사를 통과한 묶음만 이어 쓴다.
+        with patch("core.client.ai.candidate_recheck.POLICY", "whole_document_recheck_v2"):
+            quote = "Valve."
+            previous = await extract("previous")
+            self.assertEqual(previous["payload"]["submission"]["relation_candidates"], [])
+        prompts.clear()
+        quote = title
+        result = await extract("current")
+        self.assertEqual(result["reused_count"], 2)
+        self.assertEqual([item["id"] for item in result["payload"]["submission"]["relation_candidates"]], ["s00-c"])
+        self.assertEqual(len(prompts), 1)
+        self.assertIn(body, prompts[0])
+        self.assertNotIn(title, prompts[0])
+
 
 if __name__ == "__main__":
     unittest.main()

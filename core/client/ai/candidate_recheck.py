@@ -13,7 +13,7 @@ from core.client.transport import AnalysisClientError
 from core.modules.ontology import constants
 from .part_links import _DATA, _TEXT, _REASON, _object, gather
 
-POLICY = "whole_document_recheck_v2"
+POLICY = "whole_document_recheck_v3"
 BATCH = 40
 MAX_QUOTES = 3
 # 한 번에 읽힐 수 있는 문서만 대조한다. 더 긴 문서는 일부만 보고 '전체와 대조했다'고 하지 않는다.
