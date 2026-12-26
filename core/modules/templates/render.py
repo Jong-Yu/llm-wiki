@@ -225,7 +225,10 @@ def _part_labels(parts: dict[str, bytes], extension: str) -> tuple[list[str], di
         expected_kind = "/worksheet" if extension == "xlsx" else "/slide"
         if not relation.attrs.get("Type", "").endswith(expected_kind):
             continue
-        parsed = urlsplit(target)
+        try:
+            parsed = urlsplit(target)
+        except ValueError as error:
+            raise _invalid() from error
         if (relation.attrs.get("TargetMode") == "External" or parsed.scheme or parsed.netloc
                 or parsed.query or parsed.fragment or "\\" in target):
             continue
@@ -250,6 +253,31 @@ def _part_labels(parts: dict[str, bytes], extension: str) -> tuple[list[str], di
     return order, names
 
 
+def _word_field_paragraphs(root: _Node) -> set[int]:
+    """여러 문단에 걸친 자동 필드의 깊이를 본문·각주·미주·텍스트 상자별로 추적한다."""
+    protected: set[int] = set()
+    stories = {WORD + "footnote", WORD + "endnote", WORD + "txbxContent"}
+
+    def visit(node: _Node, depth: int) -> int:
+        if node.tag == WORD + "p" and depth:
+            protected.add(node.start)
+        if node.tag == WORD + "fldChar":
+            kind = node.attrs.get(WORD + "fldCharType")
+            if kind == "begin":
+                depth += 1
+            elif kind == "end" and depth:
+                depth -= 1
+        for child in node.children:
+            if child.tag in stories:
+                visit(child, 0)
+            else:
+                depth = visit(child, depth)
+        return depth
+
+    visit(root, 0)
+    return protected
+
+
 def _paragraph_runs(paragraph: _Node, namespace: str) -> list[_Node]:
     """중첩 텍스트 상자의 문단과 자동 필드 내용을 현재 문단에서 제외한다."""
     nodes: list[_Node] = []
@@ -265,8 +293,13 @@ def _paragraph_runs(paragraph: _Node, namespace: str) -> list[_Node]:
     protected = {WORD + "instrText", WORD + "fldChar", WORD + "fldSimple", DRAW + "fld"}
     if any(node.tag in protected for node in nodes):
         return []
-    return [node for node in nodes if node.tag == namespace + "t"
-            and (namespace != DRAW or (node.parent and node.parent.tag == DRAW + "r"))]
+    if namespace == WORD:
+        # 줄바꿈만 있는 문단에는 새 순번을 부여하지 않는다.
+        if not any(node.tag == WORD + "t" for node in nodes):
+            return []
+        return [node for node in nodes if node.tag in {WORD + "t", WORD + "cr"}
+                or (node.tag == WORD + "br" and node.attrs.get(WORD + "type", "textWrapping") == "textWrapping")]
+    return [node for node in nodes if node.tag == DRAW + "t" and node.parent and node.parent.tag == DRAW + "r"]
 
 
 def _empty_paragraph(node: _Node, namespace: str) -> bool:
@@ -298,6 +331,35 @@ def _paragraph_location(node: _Node, label: str, index: int) -> str:
     return f"{label} · 문단 {index}"
 
 
+def _cell_position(address: str) -> tuple[int, int]:
+    match = re.fullmatch(r"([A-Z]{1,3})([1-9][0-9]{0,6})", address)
+    if not match:
+        raise _invalid()
+    column = 0
+    for letter in match[1]:
+        column = column * 26 + ord(letter) - ord("A") + 1
+    return column, int(match[2])
+
+
+def _sheet_ranges(nodes: list[_Node]) -> list[tuple[int, int, int, int, bool]]:
+    """범위를 셀별로 펼치지 않고 병합 영역과 배열 수식의 경계만 보관한다."""
+    ranges = []
+    for node in nodes:
+        merged = node.tag == SHEET + "mergeCell"
+        if not merged and not (node.tag == SHEET + "f" and node.attrs.get("t") == "array"):
+            continue
+        reference = node.attrs.get("ref", "")
+        if not reference and not merged:
+            continue
+        start, separator, end = reference.upper().replace("$", "").partition(":")
+        left, top = _cell_position(start)
+        right, bottom = _cell_position(end if separator else start)
+        if left > right or top > bottom:
+            raise _invalid()
+        ranges.append((left, top, right, bottom, merged))
+    return ranges
+
+
 def _prepare(filename: str, original: bytes) -> _Prepared:
     """지원 여부와 모든 작성 영역을 한 번의 동일한 해석으로 결정한다."""
     if not isinstance(filename, str) or not isinstance(original, bytes) or len(original) > MAX_FILE_BYTES:
@@ -327,17 +389,26 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
         raise _invalid()
     fields: list[_Field] = []
     total = 0
+    ordinal = 0
 
-    def add(text: str, part: str, kind: str, node: _Node, runs: list[_Node] | None = None,
+    def next_id() -> str:
+        # 과거 질문에 고정된 ID가 다른 위치를 가리키지 않도록 제외할 영역도 순번을 남긴다.
+        nonlocal ordinal
+        ordinal += 1
+        if ordinal > MAX_FIELDS:
+            raise _limit()
+        return f"f{ordinal:04d}"
+
+    def add(identifier: str, text: str, part: str, kind: str, node: _Node, runs: list[_Node] | None = None,
             rich_part: str | None = None, rich_node: _Node | None = None,
             location: str = "문서 전체") -> None:
         nonlocal total
         total += len(text)
         if len(location) > 200:
             raise _invalid()
-        if len(fields) >= MAX_FIELDS or total > MAX_SOURCE_CHARS:
+        if total > MAX_SOURCE_CHARS:
             raise _limit()
-        fields.append(_Field(f"f{len(fields) + 1:04d}", text, part, kind, node, runs or [], rich_part, rich_node, location))
+        fields.append(_Field(identifier, text, part, kind, node, runs or [], rich_part, rich_node, location))
 
     if extension in {"docx", "pptx"}:
         expression = (r"word/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml"
@@ -349,18 +420,24 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
             if name not in order and not re.fullmatch(expression, name):
                 continue
             paragraph_index = 0
-            for node in _walk(_xml(parts[name])):
+            root = _xml(parts[name])
+            protected = _word_field_paragraphs(root) if namespace == WORD else set()
+            for node in _walk(root):
                 if node.tag != namespace + "p":
                     continue
                 runs = _paragraph_runs(node, namespace)
                 if runs or _empty_paragraph(node, namespace):
                     paragraph_index += 1
+                    identifier = next_id()
+                    if node.start in protected:
+                        continue
                     stem = name.rsplit("/", 1)[-1].removesuffix(".xml")
                     label = labels.get(name)
                     if label is None:
                         label = ("본문" if stem == "document" else "각주" if stem == "footnotes"
                                  else "미주" if stem == "endnotes" else stem.replace("header", "머리말 ").replace("footer", "꼬리말 ").replace("slide", "슬라이드 "))
-                    add("".join(item.text for item in runs), name, extension, node, runs,
+                    text = "".join(item.text if item.tag == namespace + "t" else "\n" for item in runs)
+                    add(identifier, text, name, extension, node, runs,
                         location=_paragraph_location(node, label, paragraph_index))
     else:
         strings: list[tuple[str, _Node]] = []
@@ -379,8 +456,28 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
             root = _xml(parts[name])
             if root.tag != SHEET + "worksheet":
                 raise _invalid()
-            for node in _walk(root):
-                if node.tag != SHEET + "c" or any(child.tag == SHEET + "f" for child in node.children):
+            nodes = _walk(root)
+            ranges = _sheet_ranges(nodes)
+            column = row = 0
+            for node in nodes:
+                if ranges and node.tag == SHEET + "row":
+                    number = node.attrs.get("r", str(row + 1))
+                    if not re.fullmatch(r"[1-9][0-9]{0,6}", number):
+                        raise _invalid()
+                    column, row = 0, int(number)
+                if node.tag != SHEET + "c":
+                    continue
+                # 주소가 생략된 셀도 앞 셀(수식 포함)의 다음 열로 판정한다.
+                if "r" in node.attrs:
+                    column, row = _cell_position(node.attrs["r"])
+                else:
+                    column += 1
+                if any(child.tag == SHEET + "f" for child in node.children):
+                    continue
+                identifier = next_id()
+                if any(left <= column <= right and top <= row <= bottom
+                       and not (merged and column == left and row == top)
+                       for left, top, right, bottom, merged in ranges):
                     continue
                 value = next((child.text for child in node.children if child.tag == SHEET + "v"), "")
                 rich_part, rich_node = None, None
@@ -398,9 +495,7 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
                     rich_part = name
                 sheet_label = labels.get(name, name.rsplit("/", 1)[-1].removesuffix(".xml").replace("sheet", "시트 "))
                 address = node.attrs.get("r", "입력 셀")
-                if "r" in node.attrs and not re.fullmatch(r"[A-Z]{1,3}[1-9][0-9]{0,6}", address):
-                    raise _invalid()
-                add(value, name, "xlsx", node, rich_part=rich_part, rich_node=rich_node,
+                add(identifier, value, name, "xlsx", node, rich_part=rich_part, rich_node=rich_node,
                     location=f"{sheet_label} · {address}")
     if not fields:
         raise TemplateRenderError("template_empty", "수정할 텍스트 영역이 없는 양식입니다. 텍스트나 입력 셀이 포함된 파일을 선택해 주세요.")
@@ -538,12 +633,14 @@ def _paragraph_edits(raw: bytes, item: _Field, value: str) -> list[tuple[int, in
     """원래 run 경계와 서식을 남기고 텍스트를 같은 순서의 run에 나눈다."""
     if not item.runs:
         return [_empty_paragraph_edit(raw, item, value)]
-    edits: list[tuple[int, int, bytes]] = []
+    namespace = WORD if item.kind == "docx" else DRAW
+    # 기존 수동 줄바꿈은 지우고 최종 텍스트의 줄바꿈만 다시 만든다.
+    edits = [(node.start, node.end, b"") for node in item.runs if node.tag != namespace + "t"]
+    runs = [node for node in item.runs if node.tag == namespace + "t"]
     remaining = value
-    for index, node in enumerate(item.runs):
-        chunk = remaining if index == len(item.runs) - 1 else remaining[:len(node.text)]
+    for index, node in enumerate(runs):
+        chunk = remaining if index == len(runs) - 1 else remaining[:len(node.text)]
         remaining = remaining[len(chunk):]
-        namespace = WORD if item.kind == "docx" else DRAW
         if namespace == DRAW and "\n" in chunk:
             run = node.parent
             if run is None or run.tag != DRAW + "r" or len([child for child in run.children if child.tag == DRAW + "t"]) != 1:
