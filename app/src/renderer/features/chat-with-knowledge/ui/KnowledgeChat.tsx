@@ -214,7 +214,13 @@ function ConnectedKnowledgeChat({
   function artifactSaved(id: string): void {
     if (activity.current) onArtifact(id);
   }
-  const model = useKnowledgeChat(access, artifactSaved, clearRunSelection);
+  const chat = useKnowledgeChat(access, artifactSaved, clearRunSelection);
+  // 저장된 답변의 인용은 남기고, 새 질문 아래에는 같은 질문의 실행 상태만 표시합니다.
+  const model =
+    chat.submittedQuestion &&
+    chat.submittedQuestion.id !== chat.run?.questionTurnId
+      ? { ...chat, run: null }
+      : chat;
   const templates = useTemplateCatalogQuery(access.session, templatesGateway);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const { navigationError, locationMatches } = useChatNavigation({
@@ -288,15 +294,24 @@ function ConnectedKnowledgeChat({
   const ai = useAiConnection();
   const aiUnavailable = ai.status === 'required';
   const canWrite = access.permissions.includes('conversation_write');
+  const draftChanged =
+    model.thread.draft &&
+    model.thread.draftRevision &&
+    model.conversation &&
+    model.thread.draftRevision !== model.conversation.revision;
   const canSend =
-    !scopeDisabled && !!model.thread.draft.trim() && !aiUnavailable && canWrite;
+    !scopeDisabled &&
+    !draftChanged &&
+    !!model.thread.draft.trim() &&
+    !aiUnavailable &&
+    canWrite;
   const turns = useMemo(
     (): ChatTurn[] => (model.invalidScope ? [] : chatTurns(model.conversation)),
     [model.invalidScope, model.conversation],
   );
   const transcript = useMemo(
-    (): ChatMessage[] => buildChatTranscript(turns, model.run?.answers ?? []),
-    [turns, model.run?.answers],
+    (): ChatMessage[] => buildChatTranscript(turns, chat.run?.answers ?? []),
+    [turns, chat.run?.answers],
   );
   const [pickedAnswers, setPickedAnswers] = useState<Record<string, string>>(
     {},
@@ -480,6 +495,7 @@ function ConnectedKnowledgeChat({
   const showStart =
     !disabled && idle && turns.length === 0 && !model.submittedQuestion;
   const showRetry =
+    !model.submittedQuestion &&
     !!model.thread.questionTurnId &&
     !running &&
     !uncertainRun &&
@@ -1038,31 +1054,27 @@ function ConnectedKnowledgeChat({
                 저장된 질문을 이어서 실행할 수 있어요.
               </StatusNotice>
             )}
-            {model.thread.draft &&
-              model.thread.draftRevision &&
-              model.conversation &&
-              model.thread.draftRevision !== model.conversation.revision && (
-                <StatusNotice
-                  variant="box"
-                  tone="info"
-                  className={styles.footerNotice}
-                  action={
-                    <KitButton
-                      variant="outline"
-                      size="sm"
+            {draftChanged && (
+              <StatusNotice
+                variant="box"
+                tone="info"
+                className={styles.footerNotice}
+                action={
+                  <KitButton
+                    variant="outline"
+                    size="sm"
 
-                      type="button"
-                      disabled={disabled}
-                      onClick={model.acknowledgeConversation}
-                    >
-                      갱신된 대화 확인 · 질문 유지
-                    </KitButton>
-                  }
-                >
-                  질문 작성 중 대화가 갱신되었어요. 위 대화를 먼저 확인해
-                  주세요.
-                </StatusNotice>
-              )}
+                    type="button"
+                    disabled={disabled}
+                    onClick={model.acknowledgeConversation}
+                  >
+                    갱신된 대화 확인 · 질문 유지
+                  </KitButton>
+                }
+              >
+                질문 작성 중 대화가 갱신되었어요. 위 대화를 먼저 확인해 주세요.
+              </StatusNotice>
+            )}
             {!model.ready && model.recoveryNotice && (
               <KitButton
                 variant="outline"

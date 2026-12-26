@@ -199,6 +199,17 @@ function matchesScope(left: WorkspaceScope, right: WorkspaceScope): boolean {
   );
 }
 
+/** 대화 판본 충돌과 잠금 시간 초과는 질문을 추가하기 전에 거절된 응답입니다. */
+export function appendRefused(error: {
+  code: string;
+  status?: number;
+}): boolean {
+  return (
+    (error.status === 409 && error.code === 'conflict') ||
+    (error.status === 503 && error.code === 'storage_busy')
+  );
+}
+
 /** main의 업무 API를 사용하고 응답 유실 때 쓰기를 다시 보내지 않습니다. */
 export async function requestChat(
   request: WorkspaceRequest,
@@ -227,6 +238,9 @@ export async function requestChat(
         result.error.message,
         result.error.status,
         mutation &&
+          !(
+            request.operation === 'appendTurn' && appendRefused(result.error)
+          ) &&
           (result.error.retry === 'reconcile' ||
             result.error.code === 'outcome_unknown' ||
             result.error.code === 'invalid_response' ||

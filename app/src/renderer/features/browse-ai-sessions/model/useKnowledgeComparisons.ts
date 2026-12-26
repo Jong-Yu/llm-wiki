@@ -53,7 +53,7 @@ export function useKnowledgeComparisons(
   const [operationError, setOperationError] = useState<string | null>(null);
   const selected = useRef(initialComparisonId ?? null);
   const generation = useRef(0);
-  const pending = useRef(false);
+  const pending = useRef<'poll' | 'read' | null>(null);
   // 화면 전환은 조회만 무효화합니다. 실행 요청은 대상과 연결이 유지되는 동안 계속 추적합니다.
   const operation = useRef<{ refresh: boolean } | null>(null);
   useEffect((): (() => void) => {
@@ -63,9 +63,16 @@ export function useKnowledgeComparisons(
   }, [jobId, documentPath]);
   const read = useCallback(
     async (quiet: boolean = false): Promise<void> => {
-      if (!active || pending.current || operation.current) return;
+      // 사용자가 요청한 조회는 진행 중인 자동 조회를 대체합니다.
+      if (
+        !active ||
+        operation.current ||
+        pending.current === 'read' ||
+        (quiet && pending.current)
+      )
+        return;
       const serial = ++generation.current;
-      pending.current = true;
+      pending.current = quiet ? 'poll' : 'read';
       if (!quiet) setBusy(true);
       try {
         const scope = await readSessionScope();
@@ -75,6 +82,7 @@ export function useKnowledgeComparisons(
           document: documentPath,
           cursor: null,
         });
+        if (serial !== generation.current) return;
         const id = selected.current ?? page.latestId;
         const result = id
           ? await readComparison({ ...scope, comparisonId: id })
@@ -102,7 +110,7 @@ export function useKnowledgeComparisons(
         );
       } finally {
         if (serial === generation.current) {
-          pending.current = false;
+          pending.current = null;
           setBusy(false);
         }
       }
@@ -111,7 +119,7 @@ export function useKnowledgeComparisons(
   );
   useEffect((): (() => void) => {
     generation.current += 1;
-    pending.current = false;
+    pending.current = null;
     if (operation.current) operation.current.refresh = active;
     const serial = generation.current;
     queueMicrotask((): void => {
@@ -119,7 +127,7 @@ export function useKnowledgeComparisons(
     });
     const changed = (): void => {
       generation.current += 1;
-      pending.current = false;
+      pending.current = null;
       operation.current = null;
       setOperationError(null);
       selected.current = null;
@@ -133,7 +141,7 @@ export function useKnowledgeComparisons(
     window.addEventListener('wiki-connection-changed', changed);
     return (): void => {
       generation.current += 1;
-      pending.current = false;
+      pending.current = null;
       window.removeEventListener('wiki-connection-changed', changed);
     };
   }, [active, read]);
@@ -165,7 +173,10 @@ export function useKnowledgeComparisons(
   }, [active, detail?.status, local?.status, watch]);
   /** 조회·시작·중단 요청이 선택 전환과 섞이지 않도록 대상과 판본을 고정합니다. */
   async function act(kind: 'restart' | 'stop'): Promise<void> {
-    if (!active || !detail || pending.current || operation.current) return;
+    if (!active || !detail || pending.current === 'read' || operation.current)
+      return;
+    generation.current += 1;
+    pending.current = null;
     const owner = { refresh: false };
     operation.current = owner;
     setBusy(true);
@@ -221,7 +232,7 @@ export function useKnowledgeComparisons(
       void read();
     },
     select: (id: string): void => {
-      if (pending.current || operation.current) return;
+      if (!active || pending.current === 'read' || operation.current) return;
       setOperationError(null);
       selected.current = id;
       setSelectedId(id);

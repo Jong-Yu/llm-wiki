@@ -187,6 +187,38 @@ async function verify(directory: string): Promise<void> {
       'PASS an older selected comparison stays distinct from the latest record',
     );
 
+    for (const stage of ['read', 'list']) {
+      await openScenario('poll');
+      await until("document.body.innerText.includes('이 대조 중단')");
+      await js(`window.__sessionChecks.pause='${stage}'`);
+      await until('window.__sessionChecks.waiting');
+      if (stage === 'read') {
+        await click('이 대조 중단');
+        await until("!document.body.innerText.includes('이 대조 중단')");
+        assert.deepEqual(await js('window.__sessionChecks.stops'), [
+          '9'.repeat(32),
+        ]);
+      } else {
+        await js(
+          "(() => {const s=document.querySelector('select'); s.selectedIndex=0; s.dispatchEvent(new Event('change',{bubbles:true}));})()",
+        );
+        await until(
+          "document.querySelector('select').value==='f'.repeat(32) && !document.querySelector('select').disabled",
+        );
+      }
+      await js('window.__sessionChecks.release()');
+      await until('!window.__sessionChecks.waiting');
+      assert.equal(
+        await js("document.querySelector('select').value"),
+        (stage === 'read' ? '9' : 'f').repeat(32),
+      );
+      assert.equal(
+        await js("document.body.innerText.includes('이 대조 중단')"),
+        false,
+      );
+    }
+    console.log('PASS 대조 자동 조회 중 중단과 선택을 적용하고 늦은 응답 무시');
+
     for (const [name, message] of [
       ['restart', '대조 판본 충돌'],
       ['recovery', '확인 기록 조회 실패'],

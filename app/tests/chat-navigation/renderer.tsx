@@ -217,6 +217,8 @@ const checks = {
   releaseExport: (): void => {},
   delayContext: false,
   releaseContext: (): void => {},
+  appendError: '',
+  creationError: '',
   clarificationOptions: ['상한 초과', '하한 미달'],
   clarificationOptionDetails: optionDetails,
   clarificationRevision: rev,
@@ -430,9 +432,9 @@ function clarificationDetail(runId: string): QuestionDetail {
     local: {
       status: !complete && checks.replyStarted ? 'running' : 'exited',
       phase: '',
-      preview: '',
+      preview: failed ? '이전 질문의 미완성 답변' : '',
       requestId: null,
-      errorCode: null,
+      errorCode: failed ? 'ai_timeout' : null,
       cleanupWarning: false,
     },
   };
@@ -579,6 +581,14 @@ Object.defineProperty(window, 'wiki', {
       searchTerms: async (): Promise<unknown> => ({ terms: [] }),
       create: async (request: QuestionCreateRequest): Promise<unknown> => {
         checks.creates.push(request);
+        if (checks.creationError)
+          return {
+            ok: false,
+            error: {
+              code: checks.creationError,
+              message: '질문 접수 기록 저장 실패',
+            },
+          };
         return { ok: true, data: clarificationDetail('8'.repeat(32)) };
       },
       start: async (request: QuestionStartRequest): Promise<unknown> => {
@@ -791,7 +801,11 @@ Object.defineProperty(window, 'wiki', {
             },
           };
         }
-        if (followUp && request.operation === 'questionContext')
+        if (
+          followUp &&
+          !checks.delayContext &&
+          request.operation === 'questionContext'
+        )
           return {
             ok: true,
             data: {
@@ -810,6 +824,19 @@ Object.defineProperty(window, 'wiki', {
           (clarificationMode || followUp) &&
           request.operation === 'appendTurn'
         ) {
+          if (checks.appendError) {
+            const conflict = checks.appendError === 'conflict';
+            checks.externalQuestion = conflict;
+            return {
+              ok: false,
+              error: {
+                code: checks.appendError,
+                status: conflict ? 409 : 503,
+                retry: conflict ? 'reconcile' : 'same_basis',
+                message: '질문 저장 거절',
+              },
+            };
+          }
           if (checks.delayReply) {
             checks.replyDelayed = true;
             await new Promise<void>((done: () => void): void => {

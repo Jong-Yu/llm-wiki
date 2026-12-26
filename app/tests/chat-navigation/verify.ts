@@ -631,6 +631,131 @@ async function verifyTemplateReceipt(edited: boolean): Promise<void> {
   );
   assert.equal(await js('window.__chatChecks.starts.length'), 0);
 }
+/** 이전 질문이 저장된 대화에서 같은 후속 질문을 준비합니다. */
+async function prepareDraft(scenario: string): Promise<void> {
+  const mode = scenario === 'prepare' ? 'retry' : 'web';
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      `?follow-up=${mode}&scenario=${scenario}#/chat?conversationId=${'a'.repeat(32)}`,
+  );
+  await until("document.querySelector('textarea')?.value==='A의 초안'");
+  await setDraft('새 질문');
+}
+
+/** 저장을 거절한 경우에만 미확인 표시를 지우고 초안 기준은 그대로 둡니다. */
+async function verifyAppendRefusal(): Promise<void> {
+  for (const code of ['conflict', 'storage_busy']) {
+    await prepareDraft(code);
+    await js(`window.__chatChecks.appendError='${code}'`);
+    await click('질문 보내기');
+    await until("document.body.innerText.includes('질문 저장 거절')");
+    const saved = 'JSON.parse(window.__chatChecks.recovery())';
+    assert.deepEqual(
+      await js(
+        `[${saved}.pending, ${saved}.threads[0].draft, ${saved}.threads[0].draftRevision]`,
+      ),
+      [null, '새 질문', 'f'.repeat(64)],
+    );
+    if (code === 'conflict') {
+      await until(
+        "document.body.innerText.includes('다른 기기에서 보낸 질문')",
+      );
+      assert.equal(
+        await js(
+          'document.querySelector(\'[aria-label="질문 보내기"]\')?.disabled',
+        ),
+        true,
+      );
+      await click('갱신된 대화 확인 · 질문 유지');
+    }
+    await until(
+      '!!document.querySelector(\'button[aria-label="질문 보내기"]:enabled\')',
+    );
+    assert.equal(await js('window.__chatChecks.creates.length'), 0);
+    await click('새 대화');
+    await until("document.querySelector('textarea')?.value===''");
+  }
+}
+
+/** 실행 접수 전 보호 저장 거절과 접수 응답 유실을 구분합니다. */
+async function verifyRunRefusal(): Promise<void> {
+  for (const code of ['recovery_unavailable', 'outcome_unknown']) {
+    await prepareDraft(code);
+    await js(`window.__chatChecks.creationError='${code}'`);
+    await click('질문 보내기');
+    await until("document.body.innerText.includes('질문 접수 기록 저장 실패')");
+    const pending = 'JSON.parse(window.__chatChecks.recovery()).pending';
+    assert.equal(await js('window.__chatChecks.starts.length'), 0);
+    if (code === 'outcome_unknown') {
+      assert.equal(await js(`${pending}.step`), 'run');
+      continue;
+    }
+    assert.equal(await js(pending), null);
+    await js("window.__chatChecks.creationError=''");
+    await click('답변 다시 시도');
+    await until('window.__chatChecks.starts.length===1');
+    assert.equal(
+      await js(
+        'window.__chatChecks.creates[1].questionTurnId===window.__chatChecks.replyId',
+      ),
+      true,
+    );
+    assert.equal(
+      await js(
+        "window.__chatChecks.calls.filter(x=>x.operation==='appendTurn').length",
+      ),
+      1,
+    );
+  }
+}
+
+/** 준비 중이거나 저장하지 못한 후속 질문에는 앞선 실행의 본문과 재시도를 붙이지 않습니다. */
+async function verifyFailedPreparation(): Promise<void> {
+  await prepareDraft('prepare');
+  await until("document.body.innerText.includes('이전 질문의 미완성 답변')");
+  await js('window.__chatChecks.delayContext=true');
+  await click('질문 보내기');
+  await until(
+    "document.querySelector('[data-chat-progress]')?.innerText.includes('관련 문서와 연결된 근거를 찾고 있어요')",
+  );
+  assert.equal(
+    await js(
+      "document.body.innerText.includes('이전 질문의 미완성 답변') || !!document.querySelector('[data-chat-streaming]')",
+    ),
+    false,
+  );
+  await js('window.__chatChecks.releaseContext()');
+  await until(
+    "document.querySelector('[data-chat-run-failure]')?.innerText.includes('범위 확인 후 AI 실행 전 중단')",
+  );
+  assert.equal(
+    await js("document.body.innerText.includes('응답 대기 시간이 지났어요')"),
+    true,
+  );
+  assert.equal(
+    await js(
+      "document.body.innerText.includes('다시 묻기') || document.body.innerText.includes('답변 다시 시도')",
+    ),
+    false,
+  );
+  assert.equal(
+    await js("window.__chatChecks.calls.some(x=>x.operation==='appendTurn')"),
+    false,
+  );
+  await js('window.__chatChecks.delayContext=false');
+  await click('질문 보내기');
+  await until('window.__chatChecks.starts.length===1');
+  assert.equal(
+    splitQuestion(String(await js('window.__chatChecks.replyContent')))
+      .question,
+    '새 질문',
+  );
+  assert.deepEqual(
+    await js('window.__chatChecks.creates.map(x=>x.questionTurnId)'),
+    [await js('window.__chatChecks.replyId')],
+  );
+}
+
 async function verify(): Promise<void> {
   verifyAttachmentBoundary();
   const legacyClarification = { options: ['상한 초과', '하한 미달'] };
@@ -801,6 +926,12 @@ async function verify(): Promise<void> {
     await verifyCitations();
     await verifyTemplateReceipt(false);
     await verifyTemplateReceipt(true);
+    await verifyAppendRefusal();
+    await verifyRunRefusal();
+    await verifyFailedPreparation();
+    console.log(
+      'PASS 질문 저장·실행 접수 거절 복구와 후속 질문 준비 실패 후 명시 전송',
+    );
     await verifyBackgroundStatus();
     await verifyFollowUp('web', false);
     await verifyFollowUp('retry', true);

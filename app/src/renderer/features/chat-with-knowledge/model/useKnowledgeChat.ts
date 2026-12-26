@@ -25,6 +25,7 @@ import { templatesGateway } from '@renderer/platform/templates';
 import { freezeTemplate, registeredTemplateId } from './templateSnapshot';
 import { splitQuestion } from './externalMaterial';
 import {
+  appendRefused,
   ChatRequestError,
   chatRunsApi,
   readChatRuntime,
@@ -338,15 +339,25 @@ export function useKnowledgeChat(
     try {
       return await operation();
     } catch (reason: unknown) {
+      if (!(reason instanceof ChatRequestError) || reason.unknownOutcome)
+        throw reason;
+      const rejected = pending.step === 'question' && appendRefused(reason);
+      // 실행 접수 전 기기 기록 저장에 실패하면 서버에 보낸 요청이 없습니다.
+      const notDispatched =
+        pending.step === 'run' &&
+        reason.status === undefined &&
+        reason.code === 'recovery_unavailable';
       if (
-        reason instanceof ChatRequestError &&
-        !reason.unknownOutcome &&
-        reason.status !== undefined &&
-        reason.status >= 400 &&
-        reason.status < 500 &&
-        reason.code !== 'invalid_response'
+        rejected ||
+        notDispatched ||
+        (reason.status !== undefined &&
+          reason.status >= 400 &&
+          reason.status < 500 &&
+          reason.code !== 'invalid_response')
       )
         await preservePending(null);
+      if (rejected && pending.recordId && alive.current)
+        acceptConversation(await readConversation(pending.recordId));
       throw reason;
     }
   }
@@ -355,6 +366,13 @@ export function useKnowledgeChat(
     request: WorkspaceRequest,
     pending: ChatPending,
   ): Promise<ChatEnvelope> {
+    // 첫 질문도 거절 뒤 새 판본으로 자동 전송하지 않도록 실제 요청 기준을 보존합니다.
+    if (
+      request.operation === 'appendTurn' &&
+      thread.draft &&
+      !thread.draftRevision
+    )
+      patchThread({ draftRevision: request.input.expected_revision });
     return requestPending(pending, async (): Promise<ChatEnvelope> =>
       record(
         await requestChat(request),
@@ -826,7 +844,7 @@ export function useKnowledgeChat(
     await perform(async (): Promise<void> => {
       if (stateRef.current.pending)
         throw new Error('같은 요청 확인으로 저장 여부를 먼저 확인해 주세요.');
-      if (!thread.conversationId || !thread.questionTurnId)
+      if (submittedQuestion || !thread.conversationId || !thread.questionTurnId)
         throw new Error('질문을 입력창에서 다시 보내 주세요.');
       const current = await readConversation(thread.conversationId);
       const detail = thread.runId
@@ -1187,6 +1205,14 @@ export function useKnowledgeChat(
     )?.attachments;
   }
 
+  const submittedQuestion = invalidScope
+    ? null
+    : visibleSubmittedQuestion(
+        submitted,
+        state.pending,
+        thread.id,
+        chatTurns(conversation),
+      );
   return {
     resumable,
     thread,
@@ -1196,14 +1222,7 @@ export function useKnowledgeChat(
     clarification: invalidScope
       ? null
       : chatAwaitingClarification(conversation),
-    submittedQuestion: invalidScope
-      ? null
-      : visibleSubmittedQuestion(
-          submitted,
-          state.pending,
-          thread.id,
-          chatTurns(conversation),
-        ),
+    submittedQuestion,
     busy,
     loading,
     ready,

@@ -43,6 +43,7 @@ const conversionFailure = new URLSearchParams(location.search).has(
 );
 const visual = new URLSearchParams(location.search).has('visual');
 const scenario = new URLSearchParams(location.search).get('scenario');
+const polling = scenario === 'poll';
 const olderId = '9'.repeat(32);
 const owner = finishedScopeKey('fixture-user', 'fixture');
 
@@ -105,6 +106,8 @@ type Checks = {
   waiting: boolean;
   release: () => void;
   reads: number;
+  pause: 'list' | 'read' | null;
+  stops: string[];
   finishedCount: () => number;
 };
 const checks: Checks = {
@@ -113,9 +116,21 @@ const checks: Checks = {
   waiting: false,
   release: (): void => {},
   reads: 0,
+  pause: null,
+  stops: [],
   finishedCount: (): number => readFinished(owner).length,
 };
 Reflect.set(window, '__sessionChecks', checks);
+/** 지정한 자동 조회 한 건만 붙잡아 다음 사용자 요청이 먼저 끝나게 합니다. */
+async function pausePoll(stage: 'list' | 'read'): Promise<void> {
+  if (checks.pause !== stage) return;
+  checks.pause = null;
+  checks.waiting = true;
+  await new Promise<void>((resolve: () => void): void => {
+    checks.release = resolve;
+  });
+  checks.waiting = false;
+}
 Object.defineProperty(window, 'wiki', {
   configurable: true,
   value: {
@@ -221,13 +236,31 @@ Object.defineProperty(window, 'wiki', {
       },
     },
     knowledgeComparisons: {
-      list: async (): Promise<unknown> => visualComparisonList,
+      list: async (): Promise<unknown> => {
+        await pausePoll('list');
+        return visualComparisonList;
+      },
       read: async ({
         comparisonId,
       }: {
         comparisonId: string;
       }): Promise<unknown> => {
         checks.reads += 1;
+        const response = structuredClone(visualComparisonDetail);
+        if (response.ok) {
+          response.data.comparison.record.id = comparisonId;
+          if (polling && comparisonId === olderId && !checks.stops.length)
+            response.data.local.status = 'running';
+        }
+        await pausePoll('read');
+        return response;
+      },
+      stopLocal: async ({
+        comparisonId,
+      }: {
+        comparisonId: string;
+      }): Promise<unknown> => {
+        checks.stops.push(comparisonId);
         const response = structuredClone(visualComparisonDetail);
         if (response.ok) response.data.comparison.record.id = comparisonId;
         return response;
@@ -413,13 +446,16 @@ function Fixture(): JSX.Element {
           data-workspace-container
           style={{ containerName: 'workspace', containerType: 'inline-size' }}
         >
-          {scenario === 'older' ||
+          {polling ||
+          scenario === 'older' ||
           scenario === 'restart' ||
           scenario === 'recovery' ? (
             <KnowledgeComparisons
               jobId={null}
               documentPath={null}
-              comparisonId={scenario === 'older' ? olderId : visualComparisonId}
+              comparisonId={
+                polling || scenario === 'older' ? olderId : visualComparisonId
+              }
             />
           ) : scenario === 'source' ? (
             <AiSessions
