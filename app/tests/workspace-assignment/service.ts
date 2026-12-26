@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ConnectionService } from '../../src/main/backend/ConnectionService';
+import { AccountPreferencesStore } from '../../src/main/backend/AccountPreferencesStore';
+import { ProtectedRecoveryStore } from '../../src/main/backend/ProtectedRecoveryStore';
+import {
+  RecoveryService,
+  logoutWithRecovery,
+} from '../../src/main/backend/RecoveryService';
 import { ProtectedConnectionStore } from '../../src/main/backend/ProtectedConnectionStore';
 import { ADMIN_PERMISSIONS } from '../../src/shared/contracts/admin.contract';
 import type { AdminOverview } from '../../src/shared/contracts/admin.contract';
@@ -12,6 +18,7 @@ import type {
 import type {
   ConnectionResult,
   ConnectionSnapshot,
+  RememberedAccount,
 } from '../../src/shared/contracts/connection.contract';
 import { verifyDocumentReads } from './readChecks';
 const originalFetch = globalThis.fetch;
@@ -97,6 +104,34 @@ try {
     name: '대기 사용자',
     mode: 'signup' as const,
   };
+  // 현재 계정과 최근 다섯 계정이 한 파일에 들어가도 다시 열고 갱신할 수 있어야 합니다.
+  const recent = Array.from(
+    { length: 5 },
+    (_: unknown, index: number): RememberedAccount => ({
+      name: '한"'.repeat(80),
+      serverUrl: `https://example.org/${index}/${'a'.repeat(2000)}`,
+      lastLoginAt: new Date().toISOString(),
+    }),
+  );
+  const preferences = new AccountPreferencesStore(join(root, 'recent'));
+  const entry = {
+    version: 1 as const,
+    name: recent[0].name,
+    serverUrl: recent[0].serverUrl,
+    autoRestore: true,
+    recent,
+  };
+  assert(await preferences.save(entry, (): boolean => true));
+  assert.deepEqual(await preferences.load(), entry);
+  assert(
+    await preferences.save(
+      { ...entry, autoRestore: false },
+      (): boolean => true,
+    ),
+  );
+  assert.equal((await preferences.load())?.autoRestore, false);
+  checks.push('긴 주소의 최근 계정 5개 저장·재조회·자동 로그인 해제');
+
   const signup = connected(await service.authenticate(account));
   assert.deepEqual(signup.workspaces, []);
   assert.equal(signup.selection, null);
@@ -199,6 +234,66 @@ try {
   assert.equal(updated.entry.awaitingWorkspaceAssignment, undefined);
   checks.push(
     '재확인 오류 시 대기/토큰 유지, null default·읽기 없음·비중립 profile 거부, 정상 서버 기본 배정만 진입',
+  );
+
+  // 전환 실패로 선택이 사라져도 명시 로그아웃은 같은 신원의 결과·채팅 초안을 지웁니다.
+  const switching = new ConnectionService();
+  const loginRequest = { ...account, mode: 'login' as const };
+  const login = connected(await switching.authenticate(loginRequest));
+  const recovery = new RecoveryService(
+    switching,
+    new ProtectedRecoveryStore(join(root, 'recovery'), cipher),
+  );
+  const drafts = [
+    { kind: 'result-drafts', key: 'result' },
+    { kind: 'question-runs', key: 'renewal-chat' },
+  ] as const;
+  const expectedScope = {
+    userId,
+    tenant: 'research',
+    profileId: 'default',
+    policyRevision: login.policyRevision,
+    accessRevision: login.accessRevision,
+  };
+  for (const draft of drafts) {
+    const savedDraft = await recovery.execute({
+      ...draft,
+      operation: 'put',
+      connectionId: login.connectionId,
+      expectedScope,
+      payload: JSON.stringify({ text: '보내지 않은 초안' }),
+      expectedRevision: null,
+    });
+    assert(savedDraft.ok && savedDraft.data.entries.length === 1);
+  }
+  networkError = true;
+  const failed = await switching.selectWorkspace({
+    connectionId: login.connectionId,
+    tenant: 'other',
+    profile: 'default',
+  });
+  assert(!failed.ok && failed.error.code === 'network_error');
+  assert.equal(connected(switching.getState()).selection, null);
+  const beforeLogout = requests.length;
+  const logout = await logoutWithRecovery(switching, recovery);
+  assert(
+    logout.ok && logout.data.status === 'disconnected' && !logout.data.warning,
+  );
+  assert.equal(requests.length, beforeLogout);
+  networkError = false;
+  const fresh = connected(await switching.authenticate(loginRequest));
+  for (const { kind } of drafts) {
+    const restored = await recovery.execute({
+      operation: 'list',
+      connectionId: fresh.connectionId,
+      expectedScope,
+      kind,
+    });
+    assert(restored.ok);
+    assert.deepEqual(restored.data.entries, [], kind);
+  }
+  checks.push(
+    '작업 공간 전환 실패 후 오프라인 로그아웃으로 결과·채팅 초안 삭제',
   );
 
   // 실제 대기 상태에서 저장한 암호문을 다른 프로세스의 저장 파일처럼 복원합니다.

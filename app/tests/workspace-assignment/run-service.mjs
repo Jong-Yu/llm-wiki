@@ -10,7 +10,12 @@ try {
     configFile: false,
     root: app,
     logLevel: 'error',
-    resolve: { alias: { '@contracts': resolve(app, 'src/shared/contracts') } },
+    resolve: {
+      alias: {
+        '@contracts': resolve(app, 'src/shared/contracts'),
+        '@renderer': resolve(app, 'src/renderer'),
+      },
+    },
     ssr: { noExternal: true },
     build: {
       ssr: resolve(here, 'service.ts'),

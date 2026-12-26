@@ -90,6 +90,7 @@ export type NewsModel = {
   page: NewsPage | null;
   error: string | null;
   busy: boolean;
+  needsRefresh: boolean;
   reload: () => Promise<void>;
   markSeen: () => Promise<void>;
   dismiss: (key: string) => Promise<void>;
@@ -100,17 +101,23 @@ export function useNews(scope: SourceConversionScope): NewsModel {
   const active = useWorkspaceActivity();
   const [page, setPage] = useState<NewsPage | null>(null);
   const [busy, setBusy] = useState(false);
+  const [needsRefresh, setNeedsRefresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unsupported, setUnsupported] = useState(false);
   const live = useRef(true);
+  const generation = useRef(0);
+  const changing = useRef(false);
   const load = useCallback(async (): Promise<void> => {
+    if (changing.current) return;
+    const request = ++generation.current;
     try {
       const value = await readNews(scope);
-      if (!live.current) return;
+      if (!live.current || request !== generation.current) return;
       setPage(value);
+      setNeedsRefresh(false);
       setError(null);
     } catch (cause: unknown) {
-      if (!live.current) return;
+      if (!live.current || request !== generation.current) return;
       if (cause instanceof NewsError && cause.unsupported) {
         setUnsupported(true);
         return;
@@ -127,6 +134,7 @@ export function useNews(scope: SourceConversionScope): NewsModel {
     });
     return (): void => {
       live.current = false;
+      generation.current += 1;
     };
   }, [load]);
   useEffect((): (() => void) | undefined => {
@@ -137,25 +145,42 @@ export function useNews(scope: SourceConversionScope): NewsModel {
     return (): void => window.clearInterval(timer);
   }, [active, load]);
 
+  /** 읽음 범위가 달라질 수 있어 응답이 유실되면 새 목록을 받기 전까지 재전송을 막습니다. */
   async function act(run: () => Promise<void>): Promise<void> {
+    if (changing.current || needsRefresh) return;
+    changing.current = true;
+    generation.current += 1;
     setBusy(true);
     try {
       await run();
-      await load();
     } catch (cause: unknown) {
-      if (live.current)
-        setError(
-          cause instanceof Error ? cause.message : '소식을 바꾸지 못했습니다.',
-        );
+      if (!(cause instanceof NewsError && cause.code === 'outcome_unknown')) {
+        if (live.current)
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : '소식을 바꾸지 못했습니다.',
+          );
+        return;
+      }
     } finally {
+      changing.current = false;
       if (live.current) setBusy(false);
     }
+    if (!live.current) return;
+    setNeedsRefresh(true);
+    await load();
   }
 
   return {
     page: unsupported ? null : page,
-    error: unsupported ? null : error,
+    error: unsupported
+      ? null
+      : needsRefresh && error
+        ? '소식 변경 결과를 확인하려면 새로고침해 주세요.'
+        : error,
     busy,
+    needsRefresh: !unsupported && needsRefresh,
     reload: load,
     markSeen: (): Promise<void> =>
       act((): Promise<void> => markNewsSeen(scope)),

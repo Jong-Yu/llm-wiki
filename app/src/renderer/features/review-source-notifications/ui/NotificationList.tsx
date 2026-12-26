@@ -353,7 +353,7 @@ export function NotificationList({
             size="icon-sm"
             aria-label="표시된 알림 읽음"
             title="표시된 알림 읽음"
-            disabled={working || !anyUnread}
+            disabled={working || news.needsRefresh || !anyUnread}
             onClick={(): void => {
               if (data) void markRead(data.items);
               if (news.page?.unread_count) void news.markSeen();
@@ -463,7 +463,9 @@ export function NotificationList({
                   <IconButton
                     icon="trash-2"
                     variant="ghost"
-                    disabled={working}
+                    disabled={
+                      working || (row.source === 'news' && news.needsRefresh)
+                    }
                     label={row.deleteLabel}
                     onClick={row.remove}
                   />

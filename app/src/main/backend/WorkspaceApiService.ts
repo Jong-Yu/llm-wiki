@@ -240,8 +240,8 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   reviewQueue: ['POST', 'review-queue/query'],
   todo: ['POST', 'todo/query'],
   newsQuery: ['POST', 'news/query'],
-  newsSeen: ['POST', 'news/seen'],
-  newsDismiss: ['POST', 'news/dismiss'],
+  newsSeen: ['POST', 'news/seen', 'read'],
+  newsDismiss: ['POST', 'news/dismiss', 'read'],
   history: ['POST', 'history/query'],
   questionContext: ['POST', 'question-context/prepare'],
   saveDocument: ['PUT', 'documents/content', 'write'],
@@ -528,7 +528,9 @@ export class WorkspaceApiService {
       for (const [key, value] of Object.entries(request.input)) {
         if (
           selectedRoute.query?.includes(key) &&
-          (typeof value === 'string' || typeof value === 'number')
+          (typeof value === 'string' ||
+            typeof value === 'number' ||
+            typeof value === 'boolean')
         )
           url.searchParams.set(key, String(value));
       }

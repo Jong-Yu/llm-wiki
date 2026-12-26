@@ -21,6 +21,7 @@ export type RecoveryScope = {
   domain: string | null;
   viewpoint: string | null;
 };
+type RecoveryIdentity = Pick<RecoveryScope, 'serverUrl' | 'userId'>;
 const fileSchema = z.strictObject({
   version: z.literal(1),
   scope: z.strictObject({
@@ -130,22 +131,24 @@ export class ProtectedRecoveryStore {
     )
       throw new RecoveryError('recovery_unsafe_path');
   }
-  /** 인증 주체별 디렉터리 안에서 정책·공간별 파일을 분리합니다. */
-  async #paths(
-    scope: RecoveryScope,
-    requireProtection: boolean = true,
-  ): Promise<{ directory: string; path: string }> {
-    if (requireProtection) {
-      const availability = await this.cipher.availability();
-      if (availability.availability !== 'protected')
-        throw new RecoveryError('recovery_unavailable');
-    }
+  /** 로그아웃 시 작업 공간 선택 없이도 인증 주체의 디렉터리를 찾습니다. */
+  async #identityDirectory(scope: RecoveryIdentity): Promise<string> {
     await this.#directory(this.directory);
     const directory = join(
       this.directory,
       hash(JSON.stringify([scope.serverUrl, scope.userId])),
     );
     await this.#directory(directory);
+    return directory;
+  }
+  /** 인증 주체별 디렉터리 안에서 정책·공간별 파일을 분리합니다. */
+  async #paths(
+    scope: RecoveryScope,
+  ): Promise<{ directory: string; path: string }> {
+    const availability = await this.cipher.availability();
+    if (availability.availability !== 'protected')
+      throw new RecoveryError('recovery_unavailable');
+    const directory = await this.#identityDirectory(scope);
     return { directory, path: join(directory, `${hash(scopeKey(scope))}.bin`) };
   }
   /** 손상·치환·링크·과도한 크기를 거부하고 원본 암호문은 그대로 둡니다. */
@@ -382,11 +385,11 @@ export class ProtectedRecoveryStore {
   }
   /** 명시 로그아웃만 현재 서버·주체의 모든 로컬 복구 파일을 삭제합니다. */
   forgetIdentity(
-    scope: RecoveryScope,
+    scope: RecoveryIdentity,
     current: () => boolean,
   ): Promise<RecoveryResult> {
     return this.#serial(async (): Promise<RecoveryResult> => {
-      const { directory } = await this.#paths(scope, false);
+      const directory = await this.#identityDirectory(scope);
       return this.#locked(directory, async (): Promise<RecoveryResult> => {
         if (!current()) throw new RecoveryError('scope_changed');
         const files = await readdir(directory);

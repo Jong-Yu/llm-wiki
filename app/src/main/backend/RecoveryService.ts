@@ -178,9 +178,14 @@ export class RecoveryService {
     );
   }
   /** 로그아웃 전 신원을 고정하고 네트워크 없이 복구 파일을 정리합니다. */
-  async forgetLocal(context: AnalysisContext): Promise<RecoveryResult> {
-    this.#forgottenConnections.add(context.active.connectionId);
-    return this.store.forgetIdentity(recoveryScope(context), (): boolean => {
+  async forgetLocal(
+    identity: Pick<
+      AnalysisContext['active'],
+      'connectionId' | 'serverUrl' | 'userId'
+    >,
+  ): Promise<RecoveryResult> {
+    this.#forgottenConnections.add(identity.connectionId);
+    return this.store.forgetIdentity(identity, (): boolean => {
       const state = this.connection.getState();
       return state.ok && state.data.status === 'disconnected';
     });
@@ -192,12 +197,16 @@ export async function logoutWithRecovery(
   connection: ConnectionService,
   recovery: RecoveryService,
 ): Promise<ConnectionResult> {
-  const local = connection.localContext();
+  const before = connection.getState();
+  const local =
+    before.ok && before.data.status === 'connected' ? before.data : null;
   const result = await connection.logout();
   if (!result.ok || !local) return result;
   let cleaned = false;
   try {
-    cleaned = (await recovery.forgetLocal(local)).ok;
+    const { connectionId, serverUrl, userId } = local;
+    cleaned = (await recovery.forgetLocal({ connectionId, serverUrl, userId }))
+      .ok;
   } catch {
     /* 로그아웃은 이미 완료되었습니다. */
   }
