@@ -97,7 +97,7 @@ def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, au
 # 위키 정리본 v2: PPTX 변환의 원자료 줄(도형 번호·좌표·종류, 연결선 참조, 표시 여부를 모르는 공통 문자)을
 # 빼고 슬라이드 제목·글·표·발표자 노트와 변환 단계가 만든 '도식 관계'·'포함 관계' 문장만 남긴다.
 # 원래 변환 보고와 사용자 보정은 따로 보관되므로 지운 줄은 그쪽에서 다시 볼 수 있다(D-188).
-WIKI_CLEANUP_VERSION = 5
+WIKI_CLEANUP_VERSION = 6
 MAX_LISTED_UNITS = 1000
 _RAW_LINE = re.compile(
     r"원본 좌표·변환 \(좌표는 EMU, rot·flip은 원본 속성값, 슬라이드 또는 상위 그룹 기준\): [^\n]*"
@@ -135,11 +135,11 @@ def wiki_body_v2(body):
                      "original_body_sha256": sha256(body.encode()).hexdigest()}
 
 
-def wiki_body(units, parts, *, method, warnings=(), corrected=(), version=WIKI_CLEANUP_VERSION):
+def wiki_body(units, parts, *, method, warnings=(), corrected=(), recovered=(), version=WIKI_CLEANUP_VERSION):
     """변환 단위를 읽기 좋은 위키 본문으로 조립한다. 원래 변환 보고와 사용자 보정은 바꾸지 않는다."""
     from .wiki_render import render
     original = "\n\n".join(parts[unit["unit_id"]] for unit in units)
-    body = render(units, parts, method=method, warnings=warnings, corrected=corrected, version=version)
+    body = render(units, parts, method=method, warnings=warnings, corrected=corrected, recovered=recovered, version=version)
     return body, {"version": version, "original_characters": len(original), "characters": len(body),
                   "original_body_sha256": sha256(original.encode()).hexdigest()}
 
@@ -159,7 +159,7 @@ def _cleanup_version(jobs, job):
     version = records.read(jobs, path).get("wiki_cleanup", {}).get("version", 2)
     if version == 1:
         version = 2
-    if version not in {2, 3, 4, WIKI_CLEANUP_VERSION}:
+    if version not in {2, 3, 4, 5, WIKI_CLEANUP_VERSION}:
         raise JobCorruptError("The registration used an unsupported wiki text version.")
     return version
 
@@ -212,8 +212,19 @@ def materialize(jobs, job, actor, *, historical=False):
             body, report['wiki_cleanup'] = wiki_body_v2("\n\n".join(parts[unit["unit_id"]] for unit in units))
         else:
             changed = {unit["unit_id"] for unit in units if raw_parts.get(unit["unit_id"]) != parts[unit["unit_id"]]}
+            recovered = set()
+            if version >= 6:
+                # 원문과 같은 글도 승인된 보정이다. 그림 문자 자동 복구만 변환기의 도형 형식을 유지한다.
+                for item in corrected:
+                    if "unit_id" not in item:
+                        continue
+                    changed.add(item["unit_id"])
+                    if item["method"] == "ocr" and any(
+                            note == "ai_image_recovery_candidate_manual_review_required"
+                            or note.startswith("ai_image_recovery_candidate_v1;") for note in item["warnings"]):
+                        recovered.add(item["unit_id"])
             body, report['wiki_cleanup'] = wiki_body(units, parts, method=manifest["method"],
-                                                     warnings=manifest["warnings"], corrected=changed, version=version)
+                warnings=manifest["warnings"], corrected=changed, recovered=recovered, version=version)
         if version >= 4:
             # 칸·문단마다 한 줄씩인 위치 목록은 불변 변환 보고에 그대로 있다. 작업 기록과 AI 입력에는 개수만 둔다.
             # 엑셀·긴 워드에서는 이 목록이 본문의 몇 배가 되어 기록 상한을 넘거나 AI 입력을 낭비한다.

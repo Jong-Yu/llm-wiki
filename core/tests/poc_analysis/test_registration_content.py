@@ -203,6 +203,28 @@ class RegistrationContentTests(unittest.TestCase):
         self.assertEqual(self.query()['result_summary']['status'], 'complete')
         self.assertEqual(self.original_bytes(), before)
 
+    def test_manual_slide_shape_heading_survives_registration_and_replay(self):
+        text = '## 화면\n### 도형: 상자\n- 확인 절차\n```\n코드'
+        shape = '## 화면\n### 도형: 상자\n- 확인 절차'
+        self.slide_report(units=[dict(unit_id=f'slide-{n}', location=dict(kind='slides', start=n, end=n),
+                                      content=shape if n == 2 else '원본') for n in (1, 2, 3)],
+                          unread=[f'slide {n}: {LOW}' for n in (1, 2, 3)])
+        self.correct(unit_id='slide-1', content=text)
+        self.correct(unit_id='slide-2', content=shape)
+        self.correct(unit_id='slide-3', content=shape, method='ocr',
+                     warnings=['ai_image_recovery_candidate_manual_review_required'])
+        markdown, report = self.frozen()
+        self.assertIn(text + '\n```\n', markdown)
+        self.assertEqual(markdown.count(shape), 2)
+        self.assertIn('## 슬라이드 3 · 화면', markdown)
+        self.assertEqual(report['wiki_cleanup']['version'], 6)
+        self.jobs.claim(self.job_id, **self.scope, expected_job_revision=self.query()['job_revision'],
+                        authorize=self.auth, execution_claim_id=self.detail()['execution']['claim_id'])
+        args, _, parts = self.prepare('prepare_wiki')
+        self.assertEqual(parts['data/registration.md'], markdown)
+        self.results.write_wiki(self.job_id, **args, content=markdown, expected_revision=None)
+        self.assertEqual(self.store.read('pump.md').content, markdown)
+
     def test_slide_correction_resolves_only_its_original_range(self):
         original = self.slide_report()
         before = self.original_bytes()

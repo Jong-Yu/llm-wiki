@@ -127,6 +127,16 @@ class SlideTests(unittest.TestCase):
         body = pages([text], corrected={"slide-1"})
         self.assertEqual(body, text + "\n```\n")
 
+    def test_shape_heading_in_a_correction_is_parsed_only_for_recovery_or_legacy_replay(self):
+        units = [{"unit_id": "slide-1", "location": {"kind": "slides", "start": 1, "end": 1}}]
+        text = "## 화면\n### 도형: 상자\n- 확인 절차"
+        parts = {"slide-1": text}
+        args = dict(method="pptx_text", corrected={"slide-1"})
+        self.assertEqual(render(units, parts, **args), text + "\n")
+        legacy = "## 슬라이드 1 · 화면\n\n\\## 화면\n\n- 확인 절차\n"
+        self.assertEqual(render(units, parts, version=5, **args), legacy)
+        self.assertEqual(render(units, parts, recovered={"slide-1"}, **args), legacy)
+
     def test_close_fences_keeps_closed_text(self):
         for text in ("앞\n```\ncode\n```\n뒤", "````\n```\n````"):
             self.assertEqual(close_fences(text), text)
@@ -208,10 +218,11 @@ class CleanupVersionTests(unittest.TestCase):
             target = root / "job"
             target.mkdir()
             jobs = SimpleNamespace(job_root=lambda _: target, store=SimpleNamespace(data_dir=root))
-            self.assertEqual(registration._cleanup_version(jobs, job), 5)
+            self.assertEqual(registration._cleanup_version(jobs, job), 6)
             for saved, expected in (({}, 2), ({"wiki_cleanup": {"version": 1}}, 2),
                                     ({"wiki_cleanup": {"version": 2}}, 2), ({"wiki_cleanup": {"version": 3}}, 3),
-                                    ({"wiki_cleanup": {"version": 4}}, 4), ({"wiki_cleanup": {"version": 5}}, 5)):
+                                    ({"wiki_cleanup": {"version": 4}}, 4), ({"wiki_cleanup": {"version": 5}}, 5),
+                                    ({"wiki_cleanup": {"version": 6}}, 6)):
                 with unittest.mock.patch("core.modules.analysis_jobs.records.read", return_value=saved):
                     (target / "conversion.json").write_text(json.dumps(saved), encoding="utf-8")
                     self.assertEqual(registration._cleanup_version(jobs, job), expected)

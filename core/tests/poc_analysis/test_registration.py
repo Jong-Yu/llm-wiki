@@ -143,6 +143,38 @@ class RegistrationTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             self.jobs.create_registration(**{**self.request, 'request_id': uuid4().hex, 'document': 'other.md'})
 
+    def test_handoff_receipt_keeps_pending_job_intent_without_published_state(self):
+        from core.api.v1.analysis_plans.schemas import CreatePlan
+        from core.modules.analysis_plans.store import PlanStore
+
+        plans = PlanStore(self.store, self.actor, rulesets=self.rules)
+        body = CreatePlan(request_id=uuid4().hex, source_ref=self.source, outputs=[
+            dict(document='pump.md', title='펌프', purpose='인계 확인', outputs=['wiki'])])
+        plan = plans.create(body.model_dump(exclude={'profile'}), self.auth)
+        plan_id = plan['manifest']['id']
+        self.assertEqual(plans.handoff_receipt(plan_id, uuid4().hex)['jobs'][0]['state'], 'not_received')
+        write = records.write
+        for filename in ('owner.json', 'job.json'):
+            def interrupt(jobs, path, value):
+                if path.name == filename:
+                    raise OSError('작업 공개 중단')
+                return write(jobs, path, value)
+
+            request = uuid4().hex
+            with self.subTest(filename=filename), patch.object(records, 'write', side_effect=interrupt):
+                created = plans.handoff(plan_id, plan['revision'], request, self.auth)['jobs'][0]
+                self.assertEqual(created['state'], 'pending_reconcile')
+                receipt = plans.handoff_receipt(plan_id, request)['jobs'][0]
+                self.assertEqual(receipt['state'], 'pending_reconcile')
+                self.assertEqual(receipt['job_id'], created['job_id'])
+                self.assertEqual(receipt['request_id'], created['request_id'])
+        request = uuid4().hex
+        created = plans.handoff(plan_id, plan['revision'], request, self.auth)['jobs'][0]
+        self.assertEqual(plans.handoff_receipt(plan_id, request)['jobs'][0]['job_id'], created['job_id'])
+        with patch.object(JobStore, 'query', side_effect=FileNotFoundError):
+            with self.assertRaises(FileNotFoundError):
+                plans.handoff_receipt(plan_id, request)
+
     def test_proposal_execution_creates_plan_and_replays_same_job(self):
         self.new(); self.claim()
         self.save_markdown()

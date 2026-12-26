@@ -87,19 +87,24 @@ def request_record(self, tenant, user_id, request_id):
 
 def request_receipt(self, *, tenant, user_id, request_id):
     # 마지막 영수증 기록에 실패해도 같은 intent·소유 인덱스·상태의 증거를 조회할 수 있다.
-    from .commands import result
     with self.sources._coordination_lock():
         record = request_record(self, tenant, user_id, request_id)
-        if record["state"] == "complete":
-            return result(record, replayed=True)
-        try:
-            job = records.owned_state(self, record["job_id"], tenant, user_id)
-        except FileNotFoundError:
-            return result(record, replayed=True)
-        immutable = {"job_id", "tenant", "user_id", "request_id", "payload_hash", "actor", "created_at", "source_ref", "targets", "outputs"}
-        confirmed = (all(job[name] == record["job"][name] for name in immutable)
-                     and job["events"][0] == record["job"]["events"][0])
-        return result(record, replayed=True, confirmed=confirmed)
+        return request_receipt_locked(self, record)
+
+
+def request_receipt_locked(self, record):
+    """같은 잠금에서 검증한 접수 기록을 기준으로 작업 공개 여부를 확인한다."""
+    from .commands import result
+    if record["state"] == "complete":
+        return result(record, replayed=True)
+    try:
+        job = records.owned_state(self, record["job_id"], record["tenant"], record["user_id"])
+    except FileNotFoundError:
+        return result(record, replayed=True)
+    immutable = {"job_id", "tenant", "user_id", "request_id", "payload_hash", "actor", "created_at", "source_ref", "targets", "outputs"}
+    confirmed = (all(job[name] == record["job"][name] for name in immutable)
+                 and job["events"][0] == record["job"]["events"][0])
+    return result(record, replayed=True, confirmed=confirmed)
 
 
 def _owner_jobs(self, tenant, user_id):
