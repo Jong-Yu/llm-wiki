@@ -484,12 +484,41 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(links[0][0], "b.md")
         self.assertEqual(links[0][1]["start_line"], parse_document(text).body_start_line)
 
+    def test_oversized_link_filename_does_not_hide_a_valid_incoming_link(self):
+        self.document()
+        target = "x" * 300 + ".md"
+        self.document("b.md", body=f"[긴 이름]({target}) [정상](a.md)\n")
+        for query in (self.ontology.connections, ImpactStore(self.wiki).query):
+            with self.subTest(query=query.__qualname__):
+                result = query("a.md")
+                self.assertTrue(result["truncated"])
+                self.assertIn(("b.md", "storage_error"),
+                              [(item["document"], item["code"]) for item in result["skipped"]])
+                self.assertEqual([(link["source_document"], link["target_document"], link["target_status"])
+                                  for link in result["explicit_links"]], [("b.md", "a.md", "resolved")])
+
     def test_other_document_bad_metadata_is_reported_as_incomplete(self):
         self.document()
         self.generate()
         (self.wiki.wiki_dir / "broken.md").write_text("---\nbroken metadata\n")
         result = self.ontology.connections("a.md")
         self.assertTrue(any(item["document"] == "broken.md" for item in result["skipped"]))
+
+    def test_context_skips_only_the_source_with_bad_metadata_in_either_order(self):
+        self.document()
+        self.generate()
+        (self.wiki.wiki_dir / "broken.md").write_text("---\nbroken metadata\n")
+        valid = self.ontology.context(["a.md"])
+        self.assertTrue(valid["complete"])
+        for names in (["broken.md", "a.md"], ["a.md", "broken.md"]):
+            with self.subTest(names=names):
+                result = self.ontology.context(names)
+                self.assertEqual(result["documents"], valid["documents"])
+                self.assertEqual(result["requested_documents"], names)
+                self.assertFalse(result["complete"])
+                self.assertTrue(result["truncated"])
+                self.assertEqual(result["skipped"], [
+                    {"document": "broken.md", "component": "source", "code": "invalid_document_metadata"}])
 
     def test_bad_metadata_only_excludes_the_unreadable_source_from_workspace_queries(self):
         self.document()
@@ -544,6 +573,21 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
         impact = ImpactStore(self.wiki).query("a.md")
         self.assertEqual(found(impact["candidates"]), expected)
         self.assertTrue(all(c["identity_confirmed"] is False for c in impact["candidates"]))
+
+    def test_numeric_separator_runs_do_not_match_a_joined_number(self):
+        for name, labels in (("a.md", ["Rule 12", "access-context"]),
+                             ("b.md", ["Rule 1 - 2", "Rule 1--2", "Rule 1_– 2", "access_context"])):
+            source = self.document(name, body=", ".join(labels))
+            self.ontology.generate(name, source.revision, [
+                {"id": f"e{index}", "label": label, "type": "concept", "evidence": label}
+                for index, label in enumerate(labels)], [])
+        for query in (self.ontology.connections, ImpactStore(self.wiki).query):
+            with self.subTest(query=query.__qualname__):
+                result = query("a.md")
+                self.assertFalse(result["truncated"])
+                self.assertEqual([(item["target_entity"]["label"], item["reason"])
+                                  for item in result["candidates"]],
+                                 [("access_context", "same_label_except_separators")])
 
     def test_catalogue_matches_document_metadata_and_authorship(self):
         source = SourceStore(self.wiki)

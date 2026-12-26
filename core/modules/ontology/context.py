@@ -12,6 +12,7 @@ from hashlib import sha256
 import json
 import re
 
+from core.modules.documents.metadata import DocumentMetadataError
 from core.modules.documents.store import DocumentSnapshot
 from . import constants
 from .errors import OntologyValidationError, _ContextBudgetError, _connection_error
@@ -109,6 +110,10 @@ def selected_context(ontology, documents: list[str], *, domain=None, viewpoint=N
             try:
                 raw_source = ontology._context_bytes(path, remaining, document, "source")
                 source = DocumentSnapshot(raw_source.decode("utf-8"), ontology.store._revision(raw_source))
+                fields = source_fields(source.content, include_body=True)
+            except DocumentMetadataError:
+                skip(document, "invalid_document_metadata", "source")
+                continue
             except (OSError, ValueError, TypeError) as error:
                 code = "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
                 skip(document, code, "source")
@@ -120,14 +125,14 @@ def selected_context(ontology, documents: list[str], *, domain=None, viewpoint=N
             except (OSError, ValueError, TypeError) as error:
                 graph_error = "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
                 skip(document, graph_error, "ontology")
-            captured.append((document, source, raw, graph_error))
+            captured.append((document, source, fields, raw, graph_error))
 
     entries = []
     # This budget covers the complete JSON document array, including its
     # brackets and commas. The small, bounded response metadata is separate.
     output_bytes = 2
     complete = len(captured) == len(documents)
-    for document, source, raw, graph_error in captured:
+    for document, source, fields, raw, graph_error in captured:
         if graph_error is None:
             try:
                 graph = _query_snapshot(document, source, raw)
@@ -148,7 +153,7 @@ def selected_context(ontology, documents: list[str], *, domain=None, viewpoint=N
                 skip(document, code, "ontology", omitted=False)
         entry = {"document": document,
                  "source": {"content": source.content, "revision": source.revision,
-                            **source_fields(source.content, include_body=True),
+                            **fields,
                             "line_start": 1 if source.content else 0,
                             "line_end": (len(re.findall(r"\r\n|\r|\n", source.content))
                                          + (not source.content.endswith(("\r", "\n")))) if source.content else 0},

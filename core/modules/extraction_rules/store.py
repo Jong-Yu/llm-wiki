@@ -91,10 +91,14 @@ def reference(release):
     return {name: release[name] for name in ("ruleset_id", "ruleset_version", "ruleset_revision")}
 
 
-def _verified_release(root, ruleset_id, ruleset_version):
-    # 발행 당시의 manifest와 구성 파일만 대조한다. 현재 서버의 실행 호환성은 별도로 검사한다.
+def _release_directory(root, ruleset_id, ruleset_version):
     limits.release_key({"ruleset_id": ruleset_id, "ruleset_version": ruleset_version})
-    directory = files.safe(Path(root) / ruleset_id / ruleset_version)
+    return Path(root) / ruleset_id / ruleset_version
+
+
+def _verified_release(directory, ruleset_id, ruleset_version):
+    # 발행 당시의 manifest와 구성 파일만 대조한다. 현재 서버의 실행 호환성은 별도로 검사한다.
+    directory = files.safe(directory)
     names = []
     with os.scandir(directory) as entries:
         for entry in entries:
@@ -147,7 +151,8 @@ def _verified_release(root, ruleset_id, ruleset_version):
 
 def retained_reference(root, ruleset_id, ruleset_version):
     """기존 허용을 유지할 때도 계획과 적용 사이에 바뀐 릴리스를 감지한다."""
-    release = _verified_release(root, ruleset_id, ruleset_version)
+    directory = _release_directory(root, ruleset_id, ruleset_version)
+    release = _verified_release(directory, ruleset_id, ruleset_version)
     manifest = release["manifest"]
     if (type(manifest["validator_revision"]) is not str or not limits.HEX.fullmatch(manifest["validator_revision"])
             or manifest["schema_sha256"] != release["components"]["submission.schema.json"]["sha256"]):
@@ -156,7 +161,14 @@ def retained_reference(root, ruleset_id, ruleset_version):
 
 
 def read_release(root, ruleset_id, ruleset_version, *, expected_schema, validator_revision):
-    release = _verified_release(root, ruleset_id, ruleset_version)
+    directory = _release_directory(root, ruleset_id, ruleset_version)
+    return read_release_directory(directory, ruleset_id, ruleset_version, expected_schema=expected_schema,
+                                  validator_revision=validator_revision)
+
+
+def read_release_directory(directory, ruleset_id, ruleset_version, *, expected_schema, validator_revision):
+    """발행 전 임시 폴더와 발행된 버전에 같은 무결성·호환성 검사를 적용한다."""
+    release = _verified_release(directory, ruleset_id, ruleset_version)
     manifest, components = release["manifest"], release["components"]
     try:
         if (manifest["validator_revision"] != validator_revision

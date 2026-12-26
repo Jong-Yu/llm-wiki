@@ -98,14 +98,22 @@ def _normalized_label(label: str) -> str:
 
 
 # 숫자 사이의 구분 기호는 남긴다. ‘1-2’와 ‘12’는 다른 번호다.
-_LABEL_SEPARATORS = re.compile(r"(?<!\d)[\s_\-\u2010-\u2015]+|[\s_\-\u2010-\u2015]+(?!\d)")
+_LABEL_SEPARATORS = re.compile(r"[\s_\-\u2010-\u2015]+")
 # 이름과 종류가 모두 같은 후보를 먼저 두어, 한도에 걸려도 넓힌 후보가 밀어내지 않게 한다(D-197).
 CANDIDATE_REASONS = ("same_type_and_normalized_label", "same_normalized_label", "same_label_except_separators")
 
 
 def _candidate_key(label: str) -> str:
     normalized = _normalized_label(label)
-    return _LABEL_SEPARATORS.sub("", normalized) or normalized
+
+    def keep_numeric_separators(match):
+        start, end = match.span()
+        if (start > 0 and end < len(normalized)
+                and normalized[start - 1].isdecimal() and normalized[end].isdecimal()):
+            return match.group()
+        return ""
+
+    return _LABEL_SEPARATORS.sub(keep_numeric_separators, normalized) or normalized
 
 
 def _candidate_rank(entity: dict, other: dict) -> int:
@@ -294,6 +302,9 @@ def connections_snapshot_locked(ontology, document: str, limit: int = 20, *, cap
             target, fragment = destination
             try:
                 target_path = ontology.store._document_path(ontology.store.wiki_dir, target)
+            except OSError as error:
+                skip(name, _connection_error(error))
+                continue
             except (ValueError, TypeError):
                 # Includes symlinks and paths outside the wiki.
                 continue

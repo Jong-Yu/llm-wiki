@@ -84,6 +84,26 @@ class ExtractionPolicyContracts(unittest.TestCase):
                 self.assertEqual(len(normalized["relations"]), len(example["submission"]["relations"]))
                 self.assertEqual(len(normalized["relation_candidates"]), len(example["submission"]["relation_candidates"]))
 
+    def test_invalid_semantics_does_not_consume_the_release_version(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            rules, tenants, prompt = root / "rules", root / "tenants", root / "semantics.md"
+            tenants.mkdir()
+            schema = build_submission_schema()
+            arguments = dict(tenant_root=tenants, ruleset_id="common", ruleset_version="v1",
+                             reason="인코딩 수정", schema=schema, expected_schema=schema)
+            with patch.object(content, "SEMANTICS", prompt):
+                prompt.write_bytes(b"\xff")
+                with self.assertRaises(RulesetCorruptError):
+                    publish(rules, **arguments)
+                self.assertFalse((rules / "common/v1").exists())
+                self.assertEqual(list(rules.glob(".ruleset-*")), [])
+                prompt.write_text("수정한 규약", encoding="utf-8")
+                release = publish(rules, **arguments)
+            self.assertEqual(release["components"]["ontology.md"]["content"], "수정한 규약")
+            self.assertEqual(release, read_release(rules, "common", "v1", expected_schema=schema,
+                                                   validator_revision=content.validator_fingerprint()))
+
     def test_prompt_edit_requires_new_immutable_release(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve()
