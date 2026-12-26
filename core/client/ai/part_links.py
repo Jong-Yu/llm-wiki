@@ -188,7 +188,7 @@ def accept_same(value, entities):
     return accepted
 
 
-def _item(found, entities, identifier):
+def _item(found, entities):
     base = {key: found[key] for key in ("subject", "predicate", "object")}
     # 저장 규칙은 조건·범위·시점이 근거 칸의 인용에 그대로 있기를 요구한다. 그렇지 않은 조건은 지우지 않고
     # 이유에 적어, 관계로 확정하지 않고 사람이 확인하게 한다.
@@ -196,7 +196,7 @@ def _item(found, entities, identifier):
                if found["qualifiers"][key] and found["qualifiers"][key] not in "".join(found["quotes"][:1])}
     base["qualifiers"] = {**found["qualifiers"], **dict.fromkeys(outside)}
     if found["kind"] == "direct" and not outside:
-        return "relations", {**base, "evidence": found["quotes"][0]}
+        return "relations", {**base, "evidence": found["quotes"][0]}, outside
     left, right = (entities[found[key]]["label"] for key in ("subject", "object"))
     if found["kind"] == "same":
         reason, question = found["why"], f"'{left}'와 '{right}'는 이 문서에서 같은 대상인가요?"
@@ -207,30 +207,42 @@ def _item(found, entities, identifier):
                            *(f"함께 본 다른 곳: “{quote}”" for quote in found["quotes"][1:])])
         question = f"원문을 보면 '{left}'와 '{right}'의 이 관계가 맞나요?"
         base["evidence"] = found["quotes"][0]
-    return "relation_candidates", {**base, "id": identifier,
+    return "relation_candidates", {**base,
         "reason": reason[:constants.MAX_CANDIDATE_REASON_CHARACTERS],
-        "question": question[:constants.MAX_CANDIDATE_QUESTION_CHARACTERS]}
+        "question": question[:constants.MAX_CANDIDATE_QUESTION_CHARACTERS]}, outside
 
 
-def add(graph, found, check):
+def add(graph, found, check, *, displaced=None):
     """찾은 것을 끝에만 붙인다. 전체 검사에 걸린 항목은 뺀다. (새 그래프, 실제로 넣은 것)을 돌려준다."""
     from .part_workflow import _claim_key
     entities = {item["id"]: item for item in graph["entities"]}
+    used = {item["id"] for item in graph["relation_candidates"]}
     pending, base = list(found), {name: len(graph[name]) for name in ("relations", "relation_candidates")}
     limits = {"relations": constants.MAX_RELATIONS, "relation_candidates": constants.MAX_RELATION_CANDIDATES}
     while pending:
         merged, placed = {**graph, **{name: list(graph[name]) for name in base}}, {}
         seen = {_claim_key(item) for name in base for item in graph[name]}
-        for number, item in enumerate(pending):
-            name, value = _item(item, entities, f"link-{number:03d}")
+        number, missing = 0, {}
+        for item in pending:
+            name, value, outside = _item(item, entities)
             key = _claim_key(value)
             if key in seen or len(merged[name]) >= limits[name]:
                 continue
+            if name == "relation_candidates":
+                while f"link-{number:03d}" in used:
+                    number += 1
+                value["id"] = f"link-{number:03d}"
+                number += 1
+                if outside:
+                    missing[value["id"]] = outside
             seen.add(key)
             placed[name, len(merged[name])] = item
             merged[name].append(value)
         report = check(merged)
         if report["passed"]:
+            # 검사에서 빠진 후보의 조건이 다음 시도에서 같은 ID를 받은 후보에 붙지 않게 한다.
+            if displaced is not None:
+                displaced.update(missing)
             return merged, list(placed.values())
         wrong = [placed[place] for error in report.get("errors", [])
                  if (match := re.match(r"/(relations|relation_candidates)/(\d+)", error.get("path", "")))
@@ -241,11 +253,11 @@ def add(graph, found, check):
     return graph, []
 
 
-async def find(graph, *, source, parts, call, check, saved=None):
+async def find(graph, *, source, parts, call, check, saved=None, displaced=None):
     """(새 그래프, 다음 판본에 넘길 연결, 경고)를 돌려준다. call은 이름·프롬프트·스키마로 AI를 한 번 부른다."""
     where = Source(source, parts)
     entities = {item["id"]: item for item in graph["entities"]}
-    graph, kept = add(graph, _carried(saved or [], graph, source), check)
+    graph, kept = add(graph, _carried(saved or [], graph, source), check, displaced=displaced)
     failed = []
 
     async def ask(name, prompt, schema):
@@ -271,7 +283,7 @@ async def find(graph, *, source, parts, call, check, saved=None):
         return accept_same(value, entities) if value else []
 
     found = [item for items in await gather(links(), same()) for item in items]
-    graph, added = add(graph, found, check)
+    graph, added = add(graph, found, check, displaced=displaced)
     warnings = (["묶음 사이 연결 확인을 끝내지 못했다. 다른 묶음과 이어지는 관계나 같은 대상이 빠져 있을 수 있다."] if failed else [])
     return graph, _portable(kept + added, entities), warnings
 

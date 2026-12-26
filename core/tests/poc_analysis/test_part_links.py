@@ -21,9 +21,9 @@ GRAPH = {"schema_version": 3, "relations": [], "relation_candidates": [], "attri
     entity("s02-notification", "Notification", "Notification은 알림 서비스이다.")]}
 
 
-def check(graph):
+def check(graph, source=SOURCE):
     try:
-        _graph("a.md", "0" * 64, source=SOURCE, **graph)
+        _graph("a.md", "0" * 64, source=source, **graph)
         return {"passed": True}
     except Exception as error:
         return {"passed": False, "errors": [{"path": f"/relations/{len(graph['relations']) - 1}", "message": str(error)}]}
@@ -112,6 +112,20 @@ class PartLinksTests(unittest.IsolatedAsyncioTestCase):
         renamed["entities"][0]["label"] = "새 알림 서비스"
         _, again, _ = await self.find(graph=renamed, saved=saved)
         self.assertEqual(again, [])
+
+    async def test_new_candidates_do_not_reuse_carried_ids(self):
+        self.answers["links"] = {"links": []}
+        _, saved, _ = await self.find()
+        self.answers["same"]["same"] = [{"ids": ["s00-notify", "s01-kafka", "s02-notification"], "reason": "확인"},
+                                        {"ids": ["s01-kafka", "s02-notification"], "reason": "확인"}]
+        graph, again, warnings = await self.find(saved=saved)
+        candidates = graph["relation_candidates"]
+        self.assertEqual([(item["subject"], item["object"]) for item in candidates],
+                         [("s00-notify", "s02-notification"), ("s00-notify", "s01-kafka"),
+                          ("s01-kafka", "s02-notification")])
+        self.assertEqual((len({item["id"] for item in candidates}), len(again), warnings), (3, 3, []))
+        replay, _ = links.add(GRAPH, links._carried(again, GRAPH, SOURCE), check)
+        self.assertEqual(replay, graph)
 
     async def test_item_failing_the_full_check_does_not_remove_the_others(self):
         found = [{"subject": "s00-notify", "predicate": "uses", "object": "s01-kafka", "kind": "direct",

@@ -63,25 +63,43 @@ def accept(value, candidates, source):
     return accepted
 
 
-def apply(graph, checks, check):
+def _confirmed(item, quotes, outside):
+    relation = {key: value for key, value in item.items() if key not in ("id", "reason", "question")}
+    if not outside:
+        # 후보에 이미 붙은 인용은 조건·범위의 근거이기도 하므로 그대로 쓴다.
+        return {**relation, "evidence": item.get("evidence") or quotes[0]}
+    # 관계에는 인용 하나만 저장하므로 기존 조건과 복원할 조건을 모두 담은 구절이 필요하다.
+    qualifiers = {**item["qualifiers"], **outside}
+    required = [qualifiers[key] for key in ("condition", "scope", "time") if qualifiers[key]]
+    for quote in quotes:
+        if all(value in quote for value in required):
+            return {**relation, "qualifiers": qualifiers, "evidence": quote}
+    return None
+
+
+def apply(graph, checks, check, *, displaced=None):
     """(새 그래프, 실제로 적용한 후보 id별 판정, 후보의 새 자리)를 돌려준다. 전체 검사에 걸린 항목은 후보로 되돌린다.
 
     check는 새 그래프와 함께 후보의 새 자리를 받는다. 진단은 항목을 번호로 가리키므로 같이 옮겨야 한다."""
+    displaced = displaced or {}
     checks = {identifier: row for identifier, row in checks.items() if row["verdict"] != "unresolved"}
     while checks:
         relations, candidates, moved, places = list(graph["relations"]), [], {}, {}
         for at, item in enumerate(graph["relation_candidates"]):
             row = checks.get(item["id"])
             places["relation_candidates", at] = None
-            if row is None or row["verdict"] == "confirmed" and len(relations) >= constants.MAX_RELATIONS:
+            if row and row["verdict"] == "rejected":
+                continue
+            relation = None
+            if row and row["verdict"] == "confirmed" and len(relations) < constants.MAX_RELATIONS:
+                relation = _confirmed(item, row["quotes"], displaced.get(item["id"]))
+            if relation is None:
                 places["relation_candidates", at] = ("relation_candidates", len(candidates))
                 candidates.append(item)
-            elif row["verdict"] == "confirmed":
+            else:
                 moved[len(relations)] = item["id"]
                 places["relation_candidates", at] = ("relations", len(relations))
-                # 후보에 이미 붙은 인용은 조건·범위의 근거이기도 하므로 그대로 쓴다.
-                relations.append({**{key: value for key, value in item.items() if key not in ("id", "reason", "question")},
-                                  "evidence": item.get("evidence") or row["quotes"][0]})
+                relations.append(relation)
         merged = {**graph, "relations": relations, "relation_candidates": candidates}
         report = check(merged, places)
         if report["passed"]:
@@ -127,8 +145,9 @@ async def find(graph, *, source, call):
         return accept(value, batch, source)
 
     found = await gather(*(one(number, items[at:at + BATCH]) for number, at in enumerate(range(0, len(items), BATCH))))
-    return ({identifier: row for rows in found for identifier, row in rows.items()},
-            ["정하지 못한 관계를 문서 전체와 다시 대조하는 일을 끝내지 못했다. 남은 관계는 직접 확인할 목록에 둔다."] if failed else [])
+    if failed:
+        return {}, ["정하지 못한 관계를 문서 전체와 다시 대조하는 일을 끝내지 못했다. 남은 관계는 직접 확인할 목록에 둔다."]
+    return {identifier: row for rows in found for identifier, row in rows.items()}, []
 
 
 def counts(applied):

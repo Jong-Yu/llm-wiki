@@ -367,7 +367,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
             else:
                 _write(path, done)
-        settled, applied, places = candidate_recheck.apply(graph, done["checks"], check)
+        settled, applied, places = candidate_recheck.apply(graph, done["checks"], check, displaced=displaced)
         if not applied and any(row["verdict"] != "unresolved" for row in done["checks"].values()):
             warnings = ["문서 전체와 다시 대조한 판정이 저장 전 검사를 통과하지 못해 반영하지 않았다. 남은 관계는 직접 확인할 목록에 둔다."]
             diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
@@ -408,7 +408,8 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
 
     async def connect(graph, diagnostics):
         """묶음 사이 연결을 붙인다(D-194). 같은 그래프로 끝낸 결과가 있으면 AI를 부르지 않는다."""
-        basis_sha256 = canonical_json_hash({"policy": part_links.POLICY, "graph": graph})
+        # ID가 겹쳐 일부 후보가 빠졌을 수 있는 이전 결과는 이어 쓰되 완료로 보지 않는다.
+        basis_sha256 = canonical_json_hash({"policy": part_links.POLICY, "graph": graph, "candidate_ids": "unique"})
 
         def check(submission):
             return inspect({"submission": submission, "diagnostics": diagnostics, "document": document}, basis)
@@ -419,7 +420,8 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         if done is None and previous and previous["basis_sha256"] == basis_sha256:
             done = previous
         if done is not None:
-            linked, _ = part_links.add(graph, part_links._carried(done["items"], graph, basis["source"]), check)
+            linked, _ = part_links.add(graph, part_links._carried(done["items"], graph, basis["source"]), check,
+                                       displaced=displaced)
             return linked, {**part_links.counts(done["items"]), "reused": True}
         root = private_directory(directory / "links", exist_ok=False)
 
@@ -427,7 +429,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             return await ask(root, name, prompt, schema, "links")
 
         linked, items, warnings = await part_links.find(graph, source=basis["source"], parts=parts, call=call, check=check,
-                                                        saved=previous["items"] if previous else None)
+                                                        saved=previous["items"] if previous else None, displaced=displaced)
         if warnings:
             diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
         else:
@@ -449,6 +451,8 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     state["merging"] = True
     graph, reports = merge_parts(payloads)
     diagnostics = segmented_diagnostics.merge(reports, submission=graph, check=accept_reported)
+    # 첫 인용 밖에 있어 후보의 이유에만 적은 조건·범위·시점을 재대조까지 ID별로 보존한다.
+    displaced = {}
     found = None
     if part_links.crosses(graph) and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
         graph, found = await connect(graph, diagnostics)
