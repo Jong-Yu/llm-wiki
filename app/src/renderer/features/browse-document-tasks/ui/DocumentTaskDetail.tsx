@@ -44,6 +44,8 @@ export type DocumentTaskDetailProps = {
   /** 문서 상세의 ‘등록 진행’ 탭 안: 제목·탭 없이 파일 한 줄부터 보입니다(시안 DH-13). */
   embedded?: boolean;
   sourceName?: ReactNode;
+  /** 보관한 원본을 읽어야 알 수 있는 안내입니다. */
+  sourceNotice?: ReactNode;
   showSavedResult?: boolean;
 };
 const stepLabels: Record<DocumentTaskStepState, string> = {
@@ -57,6 +59,8 @@ const stepLabels: Record<DocumentTaskStepState, string> = {
   stopped: '중단',
   unavailable: '기존 입력',
 };
+
+const sensitiveNotice = 'm-0 rounded-md bg-warning-soft/60 px-3 py-2 text-sm';
 
 /** 결과 열람은 저장이나 재실행을 호출하지 않습니다. */
 function documentPath(document: string): string {
@@ -86,6 +90,7 @@ export function DocumentTaskDetail({
   textReviewPath,
   embedded = false,
   sourceName,
+  sourceNotice,
   showSavedResult,
 }: DocumentTaskDetailProps): JSX.Element {
   const navigate = useNavigate();
@@ -128,7 +133,7 @@ export function DocumentTaskDetail({
           </span>
           {task.format === 'docx' && !review && (
             <span className="text-sm text-muted-foreground">
-              Word는 내용 확인 없음
+              Word는 변환한 글을 원본과 직접 대조하는 단계가 없습니다
             </span>
           )}
           <Link
@@ -176,6 +181,19 @@ export function DocumentTaskDetail({
             state={resultReturnState}
           />
         </>
+      )}
+      {sourceNotice}
+      {task.maskedInConversion && (
+        <p className={sensitiveNotice} role="status">
+          변환한 글에서 비밀번호·인증키·주민등록번호 값을 가렸습니다. 보관한
+          원본 파일에는 값이 남아 있을 수 있습니다.
+        </p>
+      )}
+      {task.hasUnreadParts && (
+        <p className={sensitiveNotice} role="status">
+          읽지 못한 부분에는 비밀번호·인증키·주민등록번호 값이 있는지 확인하지
+          못했습니다. 원본에서 직접 확인해 주세요.
+        </p>
       )}
       {done ? (
         // 시안 JB-01 ‘현재 작업’: 끝난 작업은 결과·저장한 문서·분석한 원본·반영을 한 표로 보입니다.

@@ -26,6 +26,7 @@ import type {
   LinkedSourceDocuments,
 } from '../api/sourceDetail.api';
 import { SourceVisualPreview } from './SourceVisualPreview';
+import { hasMaskMark } from '../model/maskMark';
 import { useLibrarySourcePreview } from '../model/useLibrarySourcePreview';
 import { useSourceAnalysis } from '../model/useSourceAnalysis';
 import type { SourceAnalysisStarter } from '../model/documentLibrary.types';
@@ -495,9 +496,7 @@ export function SourceDetail({
                 </div>
               ) : state.result.data.previewStatus === 'text' ? (
                 <>
-                  {/\[(?:비밀번호|인증키|주민등록번호) 가림\]/.test(
-                    state.result.data.content ?? '',
-                  ) && (
+                  {hasMaskMark(state.result.data.content) && (
                     <p className={styles.notice} role="status">
                       비밀번호·인증키·주민등록번호 값을 가려서 등록한
                       원본입니다.

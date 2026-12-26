@@ -24,7 +24,7 @@ export type ImportRegistration = Extract<
 /** 처리 세션이 쓰는 등록 원본의 최소 입력입니다. 이미 등록된 원본도 같은 후처리를 재사용합니다. */
 export type ImportRegisteredSource = Pick<
   ImportRegistration,
-  'item' | 'cleanupWarningCount' | 'contentMasked'
+  'item' | 'cleanupWarningCount'
 >;
 export type ImportProcessingError = {
   code: string;
@@ -65,7 +65,6 @@ export type ImportProcessingSnapshot = {
   scopeInvalid: boolean;
   document: string | null;
   cleanupWarningCount: number;
-  contentMasked: boolean;
 };
 
 /** 테스트는 이 제한된 동작 계약만 주입하며 제품에서는 기존 gateway 구현을 사용합니다. */

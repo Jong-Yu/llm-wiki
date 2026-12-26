@@ -343,11 +343,6 @@ assert.equal(
   Buffer.from(maskedBytes.data.bytes).toString('utf8'),
   '관리자 비밀번호: [비밀번호 가림]\n비밀번호 입력 화면 설명\n',
 );
-assert.equal(
-  importProcessingSession(scope, masked.data, draft).getSnapshot()
-    .contentMasked,
-  true,
-);
 assert.ok(original.ok && !('contentMasked' in original.data));
 console.log(
   'PASS text with a fake password is stored masked and confirmed by the app and its receipt',
