@@ -69,6 +69,7 @@ import {
   chatLocationSearch,
 } from '../model/chatNavigation';
 import type { ChatLocation } from '../model/chatNavigation';
+import { useServerUnreachable } from '@renderer/shared/lib/serverReachability';
 import { shortAgo } from '@renderer/shared/lib/shortAgo';
 import {
   ChatRunFeedback,
@@ -284,6 +285,7 @@ function ConnectedKnowledgeChat({
   );
   // 연결 여부는 다른 화면과 같은 공통 훅으로 판단합니다. 진단 점검 항목은 실패 사유 안내에만 씁니다.
   const ai = useAiConnection();
+  const serverUnreachable = useServerUnreachable();
   const aiUnavailable = ai.status === 'required';
   const canWrite = access.permissions.includes('conversation_write');
   const canSend =
@@ -446,8 +448,13 @@ function ConnectedKnowledgeChat({
   const failedRun =
     model.run?.status === 'failed' || model.run?.local.status === 'failed';
   const answerCount = model.run?.answers.length ?? 0;
-  const working = running || (model.busy && Boolean(model.phase));
-  const problem = chatProblem(model, uncertain, failedRun, aiUnavailable);
+  const working =
+    running || model.settling || (model.busy && Boolean(model.phase));
+  // 답변 중과 자동 재조회 중에는 저장이 아직 끝나지 않은 것이 정상이므로 미확인으로 알리지 않습니다.
+  const unconfirmed =
+    model.thread.startUnconfirmed ||
+    (uncertainRun && !running && !model.settling);
+  const problem = chatProblem(model, unconfirmed, failedRun, aiUnavailable);
   const idle = !working && !aiUnavailable && !problem;
   // 시안 CH: 앱 머리글이 ‘AI 채팅 › 대화 제목’을 보입니다.
   useRouteTitle(
@@ -775,13 +782,6 @@ function ConnectedKnowledgeChat({
                 <Plus />새 대화
               </KitButton>
             </HeaderActions>
-            {(problem === 'pending' || problem === 'uncertain') && (
-              <ChatSaveStatus
-                model={model}
-                disabled={disabled}
-                problem={problem}
-              />
-            )}
             <div
               className={styles.messages}
               ref={messages}
@@ -1085,6 +1085,41 @@ function ConnectedKnowledgeChat({
                   </KitButton>
                 }
               />
+            )}
+            {/* 채팅 맨 위에는 안내를 두지 않습니다. 보내기를 막는 상태만 입력칸 바로 위에서 알립니다. */}
+            {serverUnreachable ? (
+              <StatusNotice
+                variant="box"
+                tone="error"
+                className={styles.footerNotice}
+                data-chat-disconnected
+                action={
+                  <KitButton
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    onClick={(): void => {
+                      window.dispatchEvent(
+                        new Event('wiki-connection-changed'),
+                      );
+                    }}
+                  >
+                    다시 연결
+                  </KitButton>
+                }
+              >
+                서버와 연결이 끊겼습니다. 입력한 내용은 그대로 남아 있고, 연결은
+                자동으로 다시 확인합니다.
+              </StatusNotice>
+            ) : (
+              (problem === 'pending' || problem === 'uncertain') && (
+                <ChatSaveStatus
+                  key={`${model.thread.id}:${problem}`}
+                  model={model}
+                  disabled={disabled}
+                  problem={problem}
+                />
+              )
             )}
             {model.clarification ? (
               <ChatClarification

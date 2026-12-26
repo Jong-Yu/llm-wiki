@@ -487,6 +487,12 @@ async function verify(): Promise<void> {
     await until("document.querySelector('textarea')?.value==='B의 초안'");
     await js("Object.assign(window.__chatChecks.run,{status:'queued',localStatus:'running',errorCode:null,savedAnswer:false,preview:'빠른 실행 확인 중'});location.hash='/chat?conversationId='+'a'.repeat(32)");
     await until("document.body.innerText.includes('빠른 실행 확인 중')");
+    // 답변 전송 뒤 영수증을 읽기 전은 정상 저장 과정이므로 저장 미확인으로 알리지 않습니다.
+    await js("window.__chatChecks.delayLocal=false;Object.assign(window.__chatChecks.run,{requestId:'8'.repeat(32),preview:'저장하고 있는 답변'})");
+    await until("document.body.innerText.includes('저장하고 있는 답변')");
+    assert.equal(await js("!!document.querySelector('[data-chat-save-status]')"),false);
+    console.log('PASS 답변 저장 중에는 저장 미확인 안내를 띄우지 않음');
+    await js("window.__chatChecks.run.requestId=null");
     await js('window.__chatChecks.delayLocal=false;window.__chatChecks.fastEnd=true');
     await until("document.body.innerText.includes('완성된 최종 답변입니다.')");
     assert.equal(await js("!!document.querySelector('[data-chat-save-status]')"),false);
@@ -1024,7 +1030,7 @@ async function verify(): Promise<void> {
     await js('window.__chatChecks.loseReplyResponse=true');
     await click('답변 보내기');
     await until(
-      "document.body.innerText.includes('저장 결과를 확인해야 해요')",
+      "document.body.innerText.includes('저장됐는지 확인하지 못했어요')",
     );
     assert.equal(
       await js(
@@ -1033,9 +1039,16 @@ async function verify(): Promise<void> {
       true,
     );
     assert.equal(await js('window.__chatChecks.creates.length'), 0);
-    await click('같은 요청 확인');
+    // 안내는 채팅 맨 위가 아니라 대화 영역 아래, 입력칸 위에 있어야 합니다.
+    assert.equal(
+      await js(
+        "!!(document.querySelector('[role=log]').compareDocumentPosition(document.querySelector('[data-chat-save-status]')) & Node.DOCUMENT_POSITION_FOLLOWING)",
+      ),
+      true,
+    );
+    await click('다시 확인');
     await until(
-      "!document.body.innerText.includes('저장 결과를 확인해야 해요') && !document.querySelector('[data-chat-awaiting-input]')",
+      "!document.body.innerText.includes('저장됐는지 확인하지 못했어요') && !document.querySelector('[data-chat-awaiting-input]')",
     );
     assert.equal(
       await js(

@@ -40,7 +40,6 @@ import {
   Search,
   ChevronDown,
   LoaderCircle,
-  Clock,
 } from 'lucide-react';
 import {
   Alert,
@@ -131,16 +130,20 @@ type SaveStatusProps = Pick<FeedbackProps, 'model' | 'disabled'> & {
   problem: 'pending' | 'uncertain';
 };
 
-/** 응답이 끊긴 접수는 같은 요청의 수신 기록만 읽습니다. 작업이나 답변을 다시 보내지 않습니다. */
+/**
+ * 질문이나 답변이 저장됐는지 끝내 확인하지 못해 다음 질문이 잠긴 때에만 입력칸 위에서 알립니다.
+ * 같은 요청의 수신 기록만 읽으며 작업이나 답변을 다시 보내지 않습니다.
+ */
 export function ChatSaveStatus({
   model,
   disabled,
   problem,
 }: SaveStatusProps): JSX.Element | null {
   const [checking, setChecking] = useState(false);
+  const [missed, setMissed] = useState(false);
   const pending = problem === 'pending';
   if (model.busy && !checking) return null;
-  /** 버튼으로 조회한 시간에만 확인 중 표시를 켭니다. */
+  /** 버튼으로 조회한 시간에만 확인 중 표시를 켭니다. 확인되면 이 안내는 사라집니다. */
   async function check(): Promise<void> {
     if (checking || disabled) return;
     setChecking(true);
@@ -149,30 +152,22 @@ export function ChatSaveStatus({
       else await model.refresh();
     } finally {
       setChecking(false);
+      setMissed(true);
     }
   }
+  const target =
+    model.pending?.step === 'artifact'
+      ? '파일이'
+      : pending || model.thread.startUnconfirmed
+        ? '질문이'
+        : '답변이';
   return (
-    <Alert
-      variant="warning"
-      role="status"
-      className="mt-3 !max-w-none"
+    <StatusNotice
+      variant="box"
+      tone="warning"
+      className={styles.footerNotice}
       data-chat-save-status
-    >
-      <Clock />
-      <AlertTitle>
-        {checking
-          ? '대화 저장 결과를 서버에서 확인하고 있습니다'
-          : model.pending?.step === 'artifact'
-            ? '파일 저장 결과를 확인해야 해요'
-            : '대화 저장 결과를 확인해야 해요'}
-      </AlertTitle>
-      {!checking && (
-        <AlertDescription>
-          {model.error ||
-            '같은 요청의 저장 기록을 확인한 뒤 계속할 수 있습니다.'}
-        </AlertDescription>
-      )}
-      <AlertActions>
+      action={
         <Button
           size="sm"
           variant="outline"
@@ -181,19 +176,15 @@ export function ChatSaveStatus({
             void check();
           }}
         >
-          {checking ? (
-            <>
-              <LoaderCircle className="animate-spin" />
-              확인하는 중
-            </>
-          ) : pending ? (
-            '같은 요청 확인'
-          ) : (
-            '저장 상태 다시 확인'
-          )}
+          {checking && <LoaderCircle className="animate-spin" />}
+          {checking ? '확인하는 중' : '다시 확인'}
         </Button>
-      </AlertActions>
-    </Alert>
+      }
+    >
+      {missed && !checking
+        ? model.error || '아직 확인하지 못했어요. 잠시 뒤 다시 확인해 주세요.'
+        : `${target} 저장됐는지 확인하지 못했어요. 확인하면 이어서 질문할 수 있어요.`}
+    </StatusNotice>
   );
 }
 
