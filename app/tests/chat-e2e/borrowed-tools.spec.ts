@@ -63,6 +63,14 @@ test('반복 표시가 있는 Word 양식을 등록해 40행 산출물로 내려
     page.getByRole('button', { name: '편집', exact: true }),
     // Word 양식의 첫 장 미리보기를 LibreOffice로 만드는 시간입니다.
   ).toBeVisible({ timeout: 60_000 });
+  const preview = page.getByRole('region', { name: '양식에서 읽은 내용' });
+  await expect(
+    preview.getByRole('columnheader', { name: '요건', exact: true }),
+  ).toBeVisible();
+  await expect(preview).not.toContainText('---');
+  await expect(
+    page.getByRole('region', { name: '반복 표와 조건' }),
+  ).toContainText('행마다 번호, 요건');
   await shot(page, '반복표-양식');
   await page.getByRole('button', { name: 'AI 채팅에서 사용' }).click();
   await ask(page, '센서 경고 요건서를 작성해 주세요. #반복표');

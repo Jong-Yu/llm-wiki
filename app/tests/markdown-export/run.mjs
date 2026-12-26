@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6,7 +7,9 @@ import { build } from 'vite';
 import electron from 'electron';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const temporary = await mkdtemp('/private/tmp/wiki-markdown-export-');
+const temporary = await mkdtemp(
+  join(await realpath(tmpdir()), 'wiki-markdown-export-'),
+);
 try {
   await writeFile(
     join(temporary, 'index.html'),

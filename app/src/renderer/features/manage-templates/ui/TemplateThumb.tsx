@@ -14,7 +14,8 @@ import {
 import { templatesGateway } from '@renderer/platform/templates';
 import { cn } from '@renderer/shared/lib/cn';
 import { Button, Skeleton } from '@renderer/shared/ui/kit';
-import { PLACEHOLDER } from '../model/templateBlanks';
+import { PLACEHOLDER, templateTag } from '../model/templateBlanks';
+import type { TemplateTag } from '../model/templateBlanks';
 
 /** 양식에서 읽은 원문 순서를 지키며 실제 자리표시만 강조합니다. */
 function highlightFields(text: string): ReactNode {
@@ -35,6 +36,49 @@ function highlightFields(text: string): ReactNode {
   }
   parts.push(text.slice(position));
   return parts;
+}
+
+/** 조건과 반복 표는 내부 표기 대신 채워질 모양과 뜻을 보여 줍니다. */
+function TagPreview({ tag }: { tag: TemplateTag }): JSX.Element {
+  if (tag.kind === 'choice')
+    return (
+      <p className="my-3 text-muted-foreground">
+        ‘{tag.name}’ 조건이 ‘예’일 때만 들어가는 내용이 있습니다.
+      </p>
+    );
+  return (
+    <figure className="mx-0 my-4 grid gap-2" data-slot="template-table">
+      <figcaption className="text-xs text-muted-foreground">
+        반복 표 · {tag.name} · 찾은 항목 수만큼 행이 늘어납니다
+      </figcaption>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse">
+          <thead>
+            <tr>
+              {tag.columns.map((column: string): JSX.Element => (
+                <th
+                  key={column}
+                  scope="col"
+                  className="border bg-muted px-3 py-2 text-left font-medium"
+                >
+                  {column}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              {tag.columns.map((column: string): JSX.Element => (
+                <td key={column} className="border px-3 py-2">
+                  <span aria-hidden="true">…</span>
+                </td>
+              ))}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </figure>
+  );
 }
 
 type TemplateThumbProps = {
@@ -119,20 +163,24 @@ export function TemplateThumb({
             (
               field: TemplateDetail['generation']['fields'][number],
               index: number,
-            ): JSX.Element => (
-              <p
-                className={cn(
-                  'my-3 break-words whitespace-pre-wrap',
-                  index === 0 && 'text-lg font-semibold',
-                  index > 0 &&
-                    /^\d+[.)]\s/u.test(field.text) &&
-                    'mt-5 font-semibold',
-                )}
-                key={field.id}
-              >
-                {annotated ? highlightFields(field.text) : field.text}
-              </p>
-            ),
+            ): JSX.Element => {
+              const tag = templateTag(field);
+              if (tag) return <TagPreview key={field.id} tag={tag} />;
+              return (
+                <p
+                  className={cn(
+                    'my-3 break-words whitespace-pre-wrap',
+                    index === 0 && 'text-lg font-semibold',
+                    index > 0 &&
+                      /^\d+[.)]\s/u.test(field.text) &&
+                      'mt-5 font-semibold',
+                  )}
+                  key={field.id}
+                >
+                  {annotated ? highlightFields(field.text) : field.text}
+                </p>
+              );
+            },
           )}
         </div>
       </>

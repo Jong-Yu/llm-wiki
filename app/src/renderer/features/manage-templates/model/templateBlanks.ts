@@ -44,3 +44,33 @@ export function templateBlanks(
     }
   return [...found.values()];
 }
+
+type TemplateField = TemplateDetail['generation']['fields'][number];
+
+/** 반복 표시가 있는 Word 양식에서 서버가 돌려준 조건·반복 표 한 곳입니다. */
+export type TemplateTag =
+  | { kind: 'table'; name: string; columns: string[] }
+  | { kind: 'choice'; name: string };
+
+/**
+ * 서버(core/modules/templates/tagged.py)가 붙인 위치 이름으로만 구별합니다.
+ * 일반 양식의 칸이나 읽을 수 없는 머리글은 null이며 원래 글자를 그대로 보여 줍니다.
+ */
+export function templateTag(field: TemplateField): TemplateTag | null {
+  const found = /^(반복 표|조건) · (.+)$/u.exec(field.location ?? '');
+  const name = found?.[2];
+  if (!name) return null;
+  if (found[1] === '조건') return { kind: 'choice', name };
+  const header = /^\| (.+) \|\n\|(?: --- \|)+$/u.exec(field.text)?.[1];
+  return header ? { kind: 'table', name, columns: header.split(' | ') } : null;
+}
+
+/** 양식 순서대로 모은 조건과 반복 표입니다. */
+export function templateTags(
+  generation: TemplateDetail['generation'],
+): TemplateTag[] {
+  return generation.fields.flatMap((field: TemplateField): TemplateTag[] => {
+    const tag = templateTag(field);
+    return tag ? [tag] : [];
+  });
+}

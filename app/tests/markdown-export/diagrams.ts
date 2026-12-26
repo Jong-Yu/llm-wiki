@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app } from 'electron';
+import { app, BrowserWindow } from 'electron';
 import { parseMarkdown } from '../../src/main/backend/DocumentConverter';
 import { markdownToDocx } from '../../src/main/backend/DocumentConverter';
 import { markdownToHtml } from '../../src/main/backend/DocumentConverter';
@@ -49,7 +49,7 @@ const CONTENT = [
 function inspect(path: string): { images: number; text: string } {
   const found: unknown = JSON.parse(
     execFileSync(
-      'python3',
+      process.env.WIKI_TEST_PYTHON ?? 'python3',
       [
         '-c',
         `import json,re,sys,zipfile
@@ -57,12 +57,49 @@ z=zipfile.ZipFile(sys.argv[1]);n=z.namelist()
 print(json.dumps({'images':sum(x.endswith('.png') and z.read(x)[:4]==b'\\x89PNG' for x in n),'text':' '.join(re.sub('<[^>]+>','',z.read(x).decode()) for x in n if re.search(r'(document|slide\\d+|sheet\\d+|sharedStrings)\\.xml$',x))}))`,
         path,
       ],
-      { encoding: 'utf8' },
+      { encoding: 'utf8', env: { ...process.env, PYTHONUTF8: '1' } },
     ),
   );
   assert.ok(found && typeof found === 'object');
   assert.ok('images' in found && 'text' in found);
   return { images: Number(found.images), text: String(found.text) };
+}
+
+/** 이 PC의 글꼴로 그렸을 때 상자 밖으로 나간 글자를 찾습니다. 화살표 위의 설명은 상자가 없어 제외합니다. */
+async function overflowing(svg: string): Promise<{
+  labels: number;
+  outside: string[];
+}> {
+  const window = new BrowserWindow({
+    show: false,
+    webPreferences: { sandbox: true, contextIsolation: true },
+  });
+  try {
+    await window.loadURL('data:text/html;charset=utf-8,<body></body>');
+    const result: unknown = await window.webContents
+      .executeJavaScript(`(async (svg) => {
+        document.body.innerHTML = svg;
+        await document.fonts.ready;
+        const boxes = [...document.querySelectorAll('g')].flatMap((group) => {
+          const shape = group.querySelector(':scope > rect, :scope > polygon, :scope > path');
+          const text = group.querySelector(':scope > text:not(.messageText)');
+          return shape && text ? [[shape.getBoundingClientRect(), text.getBoundingClientRect(), text.textContent]] : [];
+        });
+        return {
+          labels: boxes.length,
+          outside: boxes.filter(([box, text]) => text.left < box.left - 0.5 || text.right > box.right + 0.5).map((item) => item[2]),
+        };
+      })(${JSON.stringify(svg)})`);
+    assert.ok(result && typeof result === 'object');
+    assert.ok('labels' in result && 'outside' in result);
+    assert.ok(Array.isArray(result.outside));
+    return {
+      labels: Number(result.labels),
+      outside: result.outside.map(String),
+    };
+  } finally {
+    window.destroy();
+  }
 }
 
 /** 실제 Electron에서 네 형식을 만들고 그리지 못한 그림의 원문 보존을 확인합니다. */
@@ -80,6 +117,13 @@ async function run(): Promise<void> {
   assert.deepEqual([...drawn.keys()], [FLOW, SEQUENCE]);
   for (const label of ['요청 접수', '승인 필요?', '담당자 검토'])
     assert.ok(drawn.get(FLOW)?.svg.includes(label), label);
+
+  for (const { svg: drawing } of drawn.values()) {
+    const fit = await overflowing(drawing);
+    console.log('diagram labels', JSON.stringify(fit));
+    assert.ok(fit.labels >= 4);
+    assert.deepEqual(fit.outside, []);
+  }
 
   const hostile = await diagramSvgs(parseMarkdown(fence(HOSTILE)));
   const svg = [...hostile.values()].map((item): string => item.svg).join('');
