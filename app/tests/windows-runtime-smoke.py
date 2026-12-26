@@ -116,10 +116,12 @@ def picture_reading(runtime, work):
             return {"value": {"images": [{"id": path.stem, "text": "AI const page = 1;", "unread": []} for path in images]}}
 
     async def convert():
-        options = dict(ocr="auto", language="kor+eng", timeout=120, cancel_file=None)
-        first = await run_worker(source, "png", work / "conversion.json", emit=lambda *a, **k: None, pictures=pictures, **options)
+        options = dict(ocr="auto", language="kor+eng", cancel_file=None)
+        first = await run_worker(source, "png", work / "conversion.json", emit=lambda *a, **k: None, pictures=pictures,
+            timeout=120, **options)
         second, summary = await read_pictures(source, json.loads(json.dumps(first)), work / "conversion.json", pictures,
-            {"provider": "codex", "adapter": Adapter()}, idle_timeout=120, **options)
+            {"provider": "codex", "adapter": Adapter()}, deadline=time.monotonic() + 120,
+            idle_timeout=120, **options)
         return first, second, summary
     started = time.monotonic()
     first, second, summary = asyncio.run(convert())
