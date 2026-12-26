@@ -84,6 +84,10 @@ export type DocumentTaskView = {
   hasPreviousResults: boolean;
   attempts: readonly DocumentTaskAttemptView[];
   warnings: readonly string[];
+  /** 읽지 못했거나 확인이 필요한 부분이 있어 가릴 값이 있는지 모릅니다. */
+  hasUnreadParts: boolean;
+  /** 보관한 원본은 그대로이고 변환한 글에서만 값을 가렸습니다. */
+  maskedInConversion: boolean;
   textReviewScopes: readonly string[];
   textReviewUnits: readonly { label: string; content: string }[];
   primaryAction: { id: DocumentTaskAction; label: string } | null;

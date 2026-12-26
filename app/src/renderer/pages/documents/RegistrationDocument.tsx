@@ -1,6 +1,7 @@
 import type { JSX } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
+  MaskedSourceNotice,
   SourceDetail,
   SourceFileName,
 } from '@renderer/features/browse-document-library';
@@ -58,6 +59,13 @@ export function RegistrationDocument(
           version={task.sourceVersion}
           fallback={task.fileName}
           prefix=""
+        />
+      }
+      sourceNotice={
+        <MaskedSourceNotice
+          key={task.sourceVersion}
+          sourceId={task.sourceId}
+          version={task.sourceVersion}
         />
       }
     />

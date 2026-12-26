@@ -4,7 +4,10 @@ import type {
   DocumentTask,
 } from '@contracts/documentTasks.contract';
 import type { SourceConversionRun } from '@contracts/sourceConversion.contract';
-import { conversionNeedsTextReview } from '@contracts/sourceConversion.contract';
+import {
+  conversionNeedsTextReview,
+  isMaskedWarning,
+} from '@contracts/sourceConversion.contract';
 import { documentTaskPath } from '@renderer/shared/lib/workflowNavigation';
 import { conversionFailureExplanation } from '@renderer/shared/lib/sourceConversionFailure';
 import type { SourceConversionFailureExplanation } from '@renderer/shared/lib/sourceConversionFailure';
@@ -359,6 +362,21 @@ function unreadRanges(conversion: ConversionView | null): readonly string[] {
     : (conversion?.report?.unread_ranges ?? []);
 }
 
+/** 내용을 확인한 뒤 이어진 작업도 처음 변환 보고의 미확인 부분을 계속 알립니다. */
+function sensitiveNotes(
+  unread: readonly string[],
+  warnings: readonly string[],
+  conversion: AnalysisJob['conversion'] | null,
+): Pick<DocumentTaskView, 'hasUnreadParts' | 'maskedInConversion'> {
+  return {
+    hasUnreadParts:
+      unread.length > 0 || (conversion?.unread_ranges.length ?? 0) > 0,
+    maskedInConversion: [...warnings, ...(conversion?.warnings ?? [])].some(
+      isMaskedWarning,
+    ),
+  };
+}
+
 /** 실행 실패를 먼저 설명하고 부분 변환에서만 실제 미변환 사유를 안내합니다. */
 function failureExplanation(
   conversion: ConversionView | null,
@@ -643,6 +661,11 @@ export function buildDocumentTaskView(
     warnings: conversion?.historyWarning
       ? [...warnings, conversion.historyWarning]
       : warnings,
+    ...sensitiveNotes(
+      unreadRanges(conversion),
+      warnings,
+      job?.conversion ?? null,
+    ),
     textReviewScopes: reviewScopes,
     textReviewUnits: textReviewUnits(conversion, reviewScopes),
     primaryAction,
@@ -736,6 +759,7 @@ export function buildAnalysisProgressView(
     ),
     attempts: [],
     warnings: [],
+    ...sensitiveNotes([], [], job.conversion ?? null),
     textReviewScopes: [],
     textReviewUnits: [],
     // 쓰기 권한만으로 실행 준비를 추정하지 않습니다. 조회는 항상 새 실행과 분리합니다.

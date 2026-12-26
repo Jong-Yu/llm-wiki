@@ -12,6 +12,9 @@ const python = join(projectRoot, '.venv/bin/python');
 // 모두 이 검사에서 지어낸 값입니다.
 const SECRET = 'Zx9!synthetic-7Qk';
 const RESIDENT = '900101-1234568';
+const MASKED_NOTICE =
+  '비밀번호·인증키·주민등록번호 값을 가린 글을 원본으로 등록했습니다.';
+const UNREAD_NOTICE = /읽지 못한 부분에는 .* 값이 있는지 확인하지 못했습니다/;
 
 /** 표와 본문에 지정한 값을 넣은 Word 파일을 만듭니다. */
 function writeDocx(path: string, password: string, resident: string): void {
@@ -95,7 +98,11 @@ test('비밀번호가 든 Word 파일은 가린 글만 서버에 올린다', asy
       { timeout: 60_000 },
     )
     .not.toEqual([]);
+  // 가렸다는 사실을 실제로 열리는 등록 진행 화면에서 알립니다. 화면을 다시 열어도 남아 있어야 합니다.
+  await expect(page.getByText(MASKED_NOTICE)).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('masked.png') });
+  await page.reload();
+  await expect(page.getByText(MASKED_NOTICE)).toBeVisible();
   // 서버와 이 PC의 앱 폴더 어디에도 값이 남지 않습니다.
   expect(filesWith(workRoot, [SECRET, RESIDENT])).toEqual([]);
 });
@@ -118,5 +125,34 @@ test('값이 없는 Word 파일은 원본 그대로 올린다', async ({
       { timeout: 60_000 },
     )
     .not.toEqual([]);
+  await expect(
+    page.getByText('Word는 변환한 글을 원본과 직접 대조하는 단계가 없습니다'),
+  ).toBeVisible();
+  await expect(page.getByText(MASKED_NOTICE)).toHaveCount(0);
+  await expect(page.getByText(UNREAD_NOTICE)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('clean.png') });
+});
+
+test('읽지 못한 부분은 값이 있는지 확인하지 못했다고 알린다', async ({
+  launch,
+  openChat,
+  app,
+}, testInfo) => {
+  const page = await launch();
+  await openChat(page);
+  const path = testInfo.outputPath('도면.png');
+  // 글자가 없는 도형 그림은 등록되지만 읽은 글이 없습니다.
+  execFileSync(python, [
+    '-c',
+    `import sys
+from PIL import Image, ImageDraw
+image = Image.new("RGB", (900, 600), "white"); draw = ImageDraw.Draw(image)
+draw.rectangle((80, 80, 400, 300), outline="black", width=5); draw.ellipse((500, 200, 800, 500), fill="gray")
+image.save(sys.argv[1])`,
+    path,
+  ]);
+  await register(app(), page, path);
+  await expect(page.getByText(UNREAD_NOTICE)).toBeVisible({ timeout: 60_000 });
+  await expect(page.getByText(MASKED_NOTICE)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('unread.png') });
 });

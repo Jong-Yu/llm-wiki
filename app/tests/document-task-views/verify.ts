@@ -66,9 +66,7 @@ assert.deepEqual(
   conversionDiagnosticMessages([
     'pages 2,5: sensitive_values_masked (비밀번호 2개)',
   ]),
-  [
-    '문서에 적힌 비밀번호·인증키·주민등록번호 값을 가리고 저장했습니다.',
-  ],
+  ['문서에 적힌 비밀번호·인증키·주민등록번호 값을 가리고 저장했습니다.'],
 );
 assert.equal(
   conversionGapExplanation(['slide 1: small_picture_not_ocr']),
@@ -420,6 +418,26 @@ assert.equal(serverComplete.completedStepCount, 2);
 assert.equal(serverComplete.completionLabel, '확인된 2단계 완료');
 console.log(
   'PASS server-only records preserve real stage and return address without fabricated local conversion',
+);
+
+// 내용 확인 뒤 이어진 작업도 처음 변환에서 읽지 못한 부분과 가린 사실을 계속 알립니다.
+assert.equal(serverComplete.hasUnreadParts, false);
+assert.equal(serverComplete.maskedInConversion, false);
+const notedDetail = structuredClone(completeDetail);
+notedDetail.job.conversion = {
+  method: 'ocr',
+  complete: false,
+  unread_ranges: ['page 2: ocr_no_text_detected_manual_review_required'],
+  warnings: ['page 1: sensitive_values_masked'],
+  author: 'tester',
+  actor: notedDetail.job.actor,
+  first_markdown: null,
+};
+const notedView = buildAnalysisProgressView(notedDetail);
+assert.equal(notedView.hasUnreadParts, true);
+assert.equal(notedView.maskedInConversion, true);
+console.log(
+  'PASS accepted work keeps saying which conversion parts were not checked for sensitive values',
 );
 
 const oldSession = {
