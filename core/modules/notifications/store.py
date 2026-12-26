@@ -5,6 +5,7 @@ references, page decisions and execution grants are copied here, never source te
 """
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from heapq import nsmallest
 import base64
 import json
 import os
@@ -13,9 +14,11 @@ import sqlite3
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.read_metrics import increment, span
 from core.modules.analysis_jobs import contracts as limits, records
 from core.modules.analysis_jobs.contracts import JobConflictError, JobValidationError
 from core.modules.sources import files
+from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 from core.modules.analysis_plans.corrections import target, target_key, review_targets, selection_revision
 
@@ -429,7 +432,7 @@ class NotificationStore:
     def content(self, workflow_id, query):
         """한 workflow 판본의 원문/선택 문자를 잘라 읽는다. 보관 내용은 절단하지 않는다."""
         from hashlib import sha256
-        from core.modules.analysis_plans.corrections import binding
+        from core.modules.analysis_plans.corrections import binding, effective_units, unit_target
         with self.sources._coordination_lock(create=True):
             self.reconcile_locked()
             with self.database() as db:
@@ -439,20 +442,30 @@ class NotificationStore:
                 raise JobConflictError('conflict', current_revision=value['revision'])
             selected_target = target(query)
             report = self._conversion(value['conversion_ref'])
-            bound = binding(report, selected_target, allow_page_unit=True)
-            text = ('\n\n'.join(report['components'][unit['unit_id']] for unit in report['manifest']['units'])
-                    if selected_target.get('whole_document') else report['components'].get(bound['unit_id'], ''))
             correction_ref = None
-            exists = bool(selected_target.get('whole_document') or bound['unit_id'] is not None)
-            if query.variant == 'selected':
-                item = next((item for item in value['pages'] if target_key(item) == target_key(selected_target)), None)
-                if item and item.get('correction_ref'):
-                    from core.modules.analysis_plans.store import PlanStore
-                    from core.modules.analysis_plans.corrections import load
-                    correction = load(PlanStore(self.store, self.actor), item['correction_ref'],
-                        workflow_id=workflow_id, source_ref=value['source_ref'], conversion_ref=value['conversion_ref'],
-                        report=report, selected_target=selected_target)
-                    text, correction_ref, exists = correction['content'], correction['correction_ref'], True
+            if selected_target.get('whole_document'):
+                units, parts = report['manifest']['units'], report['components']
+                if query.variant == 'selected':
+                    corrections = self._corrections(value, report)
+                    units, parts = effective_units(report, corrections)
+                    correction_ref = next((item['correction_ref'] for item in corrections if item.get('whole_document')), None)
+                text = '\n\n'.join(parts[unit['unit_id']] for unit in units)
+                exists = True
+            else:
+                bound = binding(report, selected_target, allow_page_unit=True)
+                text = report['components'].get(bound['unit_id'], '')
+                exists = bound['unit_id'] is not None
+                if query.variant == 'selected':
+                    correction_target = unit_target(bound)
+                    key = target_key(correction_target)
+                    item = next((item for item in value['pages'] if target_key(item) == key), None)
+                    if item and item.get('correction_ref'):
+                        from core.modules.analysis_plans.store import PlanStore
+                        from core.modules.analysis_plans.corrections import load
+                        correction = load(PlanStore(self.store, self.actor), item['correction_ref'],
+                            workflow_id=workflow_id, source_ref=value['source_ref'], conversion_ref=value['conversion_ref'],
+                            report=report, selected_target=correction_target)
+                        text, correction_ref, exists = correction['content'], correction['correction_ref'], True
             if query.offset > len(text):
                 raise JobValidationError('The content offset exceeds this exact text.')
             end = min(len(text), query.offset + query.limit)
@@ -525,7 +538,7 @@ class NotificationStore:
             value['pages'] = [dict(**selected_target, state='pending', correction_ref=reference, input_required=False)]
         else:
             pages = value['pages']
-            if any(item.get('whole_document') for item in pages):
+            if any(item.get('whole_document') and item.get('correction_ref') for item in pages):
                 pages = [dict(**item, state='pending', input_required=corrections.needs_input(report, item))
                          for item in review_targets(report['manifest'], report['components'])]
             found = any(target_key(item) == key for item in pages)
@@ -673,7 +686,11 @@ class NotificationStore:
                 if previous:
                     if previous['payload_hash'] != digest:
                         raise JobConflictError('request_conflict')
-                    return dict(workflow=self._get(db, workflow_id), replayed=True)
+                    value = self._get(db, workflow_id)
+                    if (operation in ('corrections', 'pages')
+                            and json.loads(previous['response'])['workflow']['revision'] != value['revision']):
+                        raise JobConflictError('conflict', current_revision=value['revision'])
+                    return dict(workflow=value, replayed=True)
                 value = self._get(db, workflow_id)
                 self._check(value, db=db)
                 if value['revision'] != body.expected_revision:
@@ -730,6 +747,8 @@ class NotificationStore:
                         pass
                     elif body.reclaim and value['state'] in ('claimed', 'failed', 'stopped', 'running'):
                         execution = value.get('execution') or {}
+                        if not value.get('approval') or not execution.get('claim_id') or not execution.get('claimed_at'):
+                            raise JobConflictError('approval_required')
                         if execution.get('job_id'):
                             from core.modules.analysis_jobs.store import JobStore
                             from core.modules.analysis_jobs import queries
@@ -742,9 +761,8 @@ class NotificationStore:
                                 raise JobConflictError('already_completed')
                             if status['lease_status'] == 'active' and job['reported_status'] not in ('failed', 'stopped'):
                                 raise JobConflictError('already_claimed')
-                        else:
-                            if claim_expiry(execution) > self.clock():
-                                raise JobConflictError('already_claimed')
+                        if not execution.get('consumed') and claim_expiry(execution) > self.clock():
+                            raise JobConflictError('already_claimed')
                     else:
                         raise JobConflictError('already_claimed' if value.get('execution') else 'approval_required')
                     prior = value.get('execution') or {}
@@ -896,16 +914,26 @@ class NotificationStore:
 
     def reconcile_locked(self):
         directory = self.root / 'outbox' / identity(*self.scope)
-        # Only pending metadata is scanned; canonical reports/history are never scanned.
-        names = files.entries(self.store, directory, maximum=10001)
-        names.sort(key=lambda name: (directory / name).stat(follow_symlinks=False).st_mtime_ns)
-        for name in names[:100]:
-            if re.fullmatch(r'[a-f0-9]{32}\.json', name):
-                path = directory / name
-                pointer = files.read_json(self.store, path)
-                actor = pointer['actor']
-                if (actor['tenant'], actor['user_id'], actor['profile_id']) == self.scope:
-                    self.deliver_locked(path)
+
+        def pending():
+            try:
+                with span('scan'), os.scandir(files.checked(self.store, directory)) as entries:
+                    for entry in entries:
+                        increment('scanned')
+                        if entry.is_symlink():
+                            raise SourceCorruptError('알림 전달 대기 폴더에 심볼릭 링크가 있습니다.')
+                        if re.fullmatch(r'[a-f0-9]{32}\.json', entry.name) and entry.is_file(follow_symlinks=False):
+                            yield entry.stat(follow_symlinks=False).st_mtime_ns, entry.name
+            except FileNotFoundError:
+                return
+
+        # 대기 건수와 관계없이 가장 오래된 100건만 메모리에 둔다.
+        for _, name in nsmallest(100, pending()):
+            path = directory / name
+            pointer = files.read_json(self.store, path)
+            actor = pointer['actor']
+            if (actor['tenant'], actor['user_id'], actor['profile_id']) == self.scope:
+                self.deliver_locked(path)
 
         self._reconcile_approvals_locked()
         with self.database() as db:

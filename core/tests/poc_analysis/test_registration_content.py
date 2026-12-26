@@ -1,4 +1,5 @@
 """실제 누락·빈 페이지·일반 단위·전체 입력의 불변 선택 계약. 모두 격리 합성 자료다."""
+from hashlib import sha256
 from uuid import uuid4
 from io import BytesIO
 import unittest
@@ -397,6 +398,43 @@ class RegistrationContentTests(unittest.TestCase):
         self.assertEqual(report['user_input_resolution']['remaining_ranges'], [])
         self.assertEqual(self.original_bytes(), before)
 
+    def test_pending_whole_input_keeps_prior_page_correction_and_decision(self):
+        self.report(units=[self.page(1, '첫 쪽'), self.page(2, '둘째 쪽')],
+                    unread=['remaining source: conversion_checkpoint_read_failed'])
+        self.correct(page=1, content='수정한 첫 쪽')
+        first = next(item for item in self.detail()['pages'] if item.get('page') == 1)
+        self.mutate('pages', PageDecisions, decisions=[dict(page=1, state='usable',
+            correction_ref=first['correction_ref'])])
+        self.correct(page=2, content='수정한 둘째 쪽')
+        detail = self.service().detail(self.workflow_id)
+        pages = detail['workflow']['pages']
+        self.assertIn(dict(first, state='usable'), pages)
+        self.assertTrue(next(item for item in pages if item.get('whole_document'))['input_required'])
+        self.assertEqual([item['page'] for item in detail['corrections']], [1, 2])
+        self.assertEqual(detail['corrections_revision'], corrections.selection_revision(detail['corrections']))
+        with self.assertRaises(JobConflictError) as error:
+            self.mutate('pages', PageDecisions, decisions=[dict(whole_document=True, state='usable')])
+        self.assertEqual(error.exception.code, 'content_input_required')
+
+    def test_replaying_page_writes_cannot_adopt_another_devices_revision(self):
+        self.conversion()
+        for operation in ('corrections', 'pages'):
+            with self.subTest(operation=operation):
+                fields = dict(request_id=uuid4().hex, expected_revision=self.detail()['revision'])
+                if operation == 'corrections':
+                    body = PageCorrection(**fields, page=1, method='manual', content='첫 기기에서 수정')
+                else:
+                    body = PageDecisions(**fields, decisions=[dict(page=1, state='held')])
+                saved = self.service().mutate(self.workflow_id, operation, body, self.auth)
+                retry = self.service().mutate(self.workflow_id, operation, body, self.auth)
+                self.assertEqual(retry, dict(saved, replayed=True))
+                other = self.correct(page=2, content='다른 기기에서 수정 ' + operation)['workflow']
+                with self.assertRaises(JobConflictError) as error:
+                    self.service().mutate(self.workflow_id, operation, body, self.auth)
+                self.assertEqual(error.exception.code, 'conflict')
+                self.assertEqual(error.exception.details['current_revision'], other['revision'])
+                self.assertEqual(self.detail(), other)
+
     def test_selection_hash_guards_exact_content_and_legacy_clients(self):
         self.conversion()
         old_hash = self.detail()['corrections_revision']
@@ -409,6 +447,33 @@ class RegistrationContentTests(unittest.TestCase):
                 self.mutate('approve', Approve, device_id='1' * 32, device_name='PC', target_document='pump.md', **fields)
             self.assertEqual(error.exception.code, 'correction_basis_changed')
         self.approve()
+
+    def test_selected_chunks_include_page_edits_and_manually_supplied_pages(self):
+        self.report(units=[self.page(1, '첫 쪽'), self.page(2, '둘째 쪽')],
+                    unread=['page 3: no_text_detected_manual_review_required'])
+        self.correct(page=1, content='수정한 첫 쪽')
+        self.correct(page=3, content='입력한 셋째 쪽')
+        workflow = self.detail()
+        first = next(item for item in workflow['pages'] if item.get('page') == 1)
+        for variant, target, expected, reference in (
+                ('selected', dict(whole_document=True), '수정한 첫 쪽\n\n둘째 쪽\n\n입력한 셋째 쪽', None),
+                ('original', dict(whole_document=True), '첫 쪽\n\n둘째 쪽', None),
+                ('selected', dict(unit_id='page1'), '수정한 첫 쪽', first['correction_ref']),
+                ('original', dict(unit_id='page1'), '첫 쪽', None)):
+            with self.subTest(variant=variant, target=target):
+                offset, chunks = 0, []
+                while offset is not None:
+                    query = ContentQuery(**target, expected_revision=workflow['revision'], variant=variant,
+                                         offset=offset, limit=3)
+                    result = self.service().content(self.workflow_id, query)
+                    self.assertEqual(result['target'], target)
+                    self.assertEqual(result['correction_ref'], reference)
+                    self.assertEqual(result['content_sha256'], sha256(expected.encode()).hexdigest())
+                    self.assertEqual(result['size_bytes'], len(expected.encode()))
+                    self.assertEqual(result['total_characters'], len(expected))
+                    chunks.append(result['content'])
+                    offset = result['next_offset']
+                self.assertEqual(''.join(chunks), expected)
 
     def test_large_text_summary_and_chunks_are_exact_and_revision_bound(self):
         text = ('한😀\n' * 9000) + 'end'

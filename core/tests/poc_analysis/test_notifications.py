@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from io import BytesIO
 import json
+import os
 from unittest.mock import patch
 from uuid import uuid4
 import unittest
@@ -250,6 +251,23 @@ class NotificationTest(unittest.TestCase):
         directory = self.service().root / 'outbox' / identity(*self.service().scope)
         self.assertEqual(list(directory.iterdir()), [])
 
+    def test_large_outbox_delivers_oldest_hundred_and_keeps_draining(self):
+        with patch.object(NotificationStore, 'deliver_locked', return_value=False):
+            self.conversion()
+        service = self.service()
+        pending = service.pending_path('conversion', self.workflow_id)
+        os.utime(pending, (1, 1))
+        job_id = uuid4().hex
+        for number in range(10001):
+            event_id = f'{number:032x}'
+            path = service.pending_path('job', job_id, event_id)
+            path.write_text(json.dumps(dict(actor=self.actor, kind='job', identifier=job_id, event_id=event_id)))
+        self.assertEqual(service.list()['approval_count'], 1)
+        self.assertFalse(pending.exists())
+        self.assertEqual(len(list(pending.parent.iterdir())), 9902)
+        self.assertEqual(self.detail()['state'], 'review')
+        self.assertEqual(len(list(pending.parent.iterdir())), 9802)
+
     def test_client_failure_before_delivery_keeps_report_and_recovers_review_once(self):
         with patch.object(NotificationStore, 'database', side_effect=OSError('알림 저장 실패')):
             self.conversion()
@@ -379,6 +397,19 @@ class NotificationTest(unittest.TestCase):
         notice = self.service().list()['items'][0]
         self.assertEqual(notice['origin'], 'client_reported')
         self.assertEqual(len(self.service().list()['items']), 1)
+
+    def test_standalone_failure_reports_cannot_be_reclaimed(self):
+        for kind in ('failed', 'stopped'):
+            with self.subTest(kind=kind):
+                event = ReportedEvent(request_id=uuid4().hex, source_ref=self.source, title='등록 중단',
+                    kind=kind, device_id='1' * 32, device_name='A')
+                self.service().reported_event(event, self.auth)
+                self.workflow_id = identity('reported', event.request_id)
+                before = self.detail()
+                with self.assertRaises(JobConflictError) as error:
+                    self.mutate('claim', Claim, reclaim=True, device_id='2' * 32, device_name='B')
+                self.assertEqual(error.exception.code, 'approval_required')
+                self.assertEqual(self.detail(), before)
 
     def complete_conversion(self):
         self.conversion()
@@ -686,6 +717,23 @@ class NotificationTest(unittest.TestCase):
             self.assertEqual(service.list(after_seq=listed['latest_sequence'])['items'], [])
         self.assertEqual(service.detail(self.workflow_id)['conversion']['manifest'], original['manifest'])
 
+
+    def test_linked_unconsumed_grant_is_protected_until_expiry(self):
+        from datetime import datetime, timedelta
+        self.conversion(); self.approve(); linked = self.link(self.grant())
+        grant = linked['execution']
+        now = datetime.fromisoformat(grant['claimed_at']) + timedelta(minutes=5, seconds=-1)
+        service = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=lambda: now)
+        body = Claim(request_id=uuid4().hex, expected_revision=linked['revision'], reclaim=True,
+                     device_id='3' * 32, device_name='B')
+        with self.assertRaises(JobConflictError) as error:
+            service.mutate(self.workflow_id, 'claim', body, self.auth)
+        self.assertEqual(error.exception.code, 'already_claimed')
+        self.assertEqual(service.detail(self.workflow_id)['workflow'], linked)
+        job = self.query()
+        claimed = self.jobs.claim(self.job_id, **self.scope, expected_job_revision=job['job_revision'],
+            authorize=self.auth, execution_claim_id=grant['claim_id'])
+        self.assertEqual(claimed['state'], 'claimed')
 
     def test_expired_linked_claim_cannot_start_before_or_after_reconciliation(self):
         from datetime import datetime, timedelta
