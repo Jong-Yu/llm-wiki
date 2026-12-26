@@ -115,15 +115,17 @@ class _Wire:
                     line, _, pending = pending.partition(b"\n")
                     if not line.strip():
                         continue
-                    self.count += 1
-                    if self.count > MAX_EVENTS:
-                        raise AIAdapterError("ai_output_limit")
                     try:
                         value = json.loads(line, object_pairs_hook=_object)
                     except (ValueError, UnicodeError):
                         raise AIAdapterError("ai_invalid_events") from None
                     if not isinstance(value, dict):
                         raise AIAdapterError("ai_invalid_events")
+                    # 긴 답은 글자 조각 알림만으로 1만 건을 넘는다. 조각의 양은 위 바이트 한도로 막는다.
+                    if not str(value.get("method", "")).lower().endswith("delta"):
+                        self.count += 1
+                        if self.count > MAX_EVENTS:
+                            raise AIAdapterError("ai_output_limit")
                     await self.queue.put(value)
             if pending.strip():
                 raise AIAdapterError("ai_invalid_events")
