@@ -286,6 +286,11 @@ def _events(raw, trace, *, web_search=False):
                 usage = reported_usage(event.get("usage"))
                 if usage is not None:
                     trace[-1]["token_usage"] = usage
+            if (kind == "error" and isinstance(event.get("message"), str)
+                    and event["message"].startswith("Reconnecting...")):
+                # CLI가 스스로 다시 시도한다는 안내다. 끝내 실패하면 turn.failed가 따로 온다.
+                completed, trace[-1]["will_retry"] = False, True
+                continue
             if kind in {"error", "turn.failed"} or (kind.startswith("item.") and item_type == "error"):
                 raise AIAdapterError("ai_execution_failed")
             allowed_items = {"reasoning", "agent_message"} | ({"web_search"} if web_search else set())

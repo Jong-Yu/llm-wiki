@@ -10,6 +10,7 @@ from unittest.mock import patch
 from core.client.ai.input_view import project
 from core.client.ai.observations import ObservedAdapter, execution_configuration, reported_usage
 from core.client.ai.codex import _events
+from core.client.ai.contracts import AIAdapterError
 from core.client.ai.claude import _Events
 from core.client.analysis_batch import run_selected
 from core.client.transport import AnalysisClientError
@@ -158,6 +159,18 @@ class ObservationTests(unittest.IsolatedAsyncioTestCase):
         events(json.dumps(dict(type='result', subtype='success', is_error=False, structured_output={},
                                usage={'input_tokens': 5, 'output_tokens': 7})), lambda _: None)
         self.assertEqual(events.token_usage['tokens']['output_tokens'], 7)
+
+    def test_codex_reconnect_notice_is_not_a_failure_but_final_errors_are(self):
+        retry = b'{"type":"error","message":"Reconnecting... 1/5 (stream disconnected before completion)"}'
+        done = b'{"type":"turn.completed","usage":{"input_tokens":12,"output_tokens":3}}'
+        trace, _ = _events(b"\n".join([b'{"type":"turn.started"}', retry, done]), [])
+        self.assertTrue(trace[1]["will_retry"])
+        for lines, code in (([done, retry], "ai_incomplete_turn"),
+                            ([retry, b'{"type":"turn.failed","error":{"message":"failed"}}'], "ai_execution_failed"),
+                            ([b'{"type":"error","message":"usage limit"}', done], "ai_execution_failed")):
+            with self.subTest(code=code), self.assertRaises(AIAdapterError) as caught:
+                _events(b"\n".join(lines), [])
+            self.assertEqual(caught.exception.code, code)
 
     async def test_actual_codex_reports_and_claude_usage_are_counted_once_per_call(self):
         # CodexAdapter.run과 같은 trace→reports 경로를 사용한다. item usage는

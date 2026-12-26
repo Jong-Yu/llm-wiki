@@ -182,6 +182,7 @@ class _Turn:
         self.final = None
         self.usage = None
         self.completed = False
+        self.retries = 0
         self.events = [{"type": "thread.started", "thread_id": thread_id}, {"type": "turn.started"}]
 
     def _emit(self, item_id, item, event):
@@ -276,7 +277,12 @@ class _Turn:
             self.completed = True
             return
         if method == "error":
-            raise AIAdapterError("ai_execution_failed")
+            if params.get("willRetry") is not True:
+                raise AIAdapterError("ai_execution_failed")
+            # 연결이 끊겨 CLI가 스스로 다시 시도한다. 끊긴 답 조각은 다시 오지 않으므로 버리고 새 답을 기다린다.
+            self.retries += 1
+            self.items = {key: item for key, item in self.items.items() if item["done"]}
+            return
         raise AIAdapterError("ai_unexpected_tool_activity")
 
 
@@ -345,6 +351,7 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
             state.events[-1]["model"] = thread["model"]
         return b"".join(canonical_json_bytes(event) for event in state.events), {
             "transport": "app-server", "config_verified": True, "mcp_disabled_count": len(servers),
+            "retry_notices": state.retries,
             "raw_stdout_sha256": wire.digest.hexdigest(), "raw_stderr_sha256": wire.stderr_digest.hexdigest()}
     except AIAdapterError as error:
         if not turn_requested and error.code == "ai_incomplete_turn":
