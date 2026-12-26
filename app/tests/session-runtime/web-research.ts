@@ -253,10 +253,17 @@ const questions = new QuestionRunService(
 for (const name of ['search_terms_cli', 'web_search_cli'])
   await writeFile(
     join(project, 'tools', name + '.py'),
-    `import sys, time
+    `import json, sys, time
 from pathlib import Path
-assert Path(sys.argv[sys.argv.index('--question-file') + 1]).read_text() == 'waiting'
+question = Path(sys.argv[sys.argv.index('--question-file') + 1])
+assert question.read_text() == 'waiting'
 Path('${name}.ready').touch()
+assert json.loads(sys.stdin.readline()) == {'type': 'cancel'}
+# 별도 그룹을 회수하는 동안 작업 폴더가 유지돼야 한다.
+time.sleep(1.3)
+assert question.read_text() == 'waiting'
+Path('${name}.stopped').touch()
+# 협력 취소 뒤에도 종료하지 않는 작업자에 대한 강제 종료 검사를 유지한다.
 time.sleep(30)
 `,
   );
@@ -282,6 +289,8 @@ try {
   await questions.stop();
 }
 assert.equal(questions.activeCount, 0);
+assert.ok((await readdir(project)).includes('search_terms_cli.stopped'));
+assert.ok((await readdir(project)).includes('web_search_cli.stopped'));
 assert.deepEqual(await readdir(runtime.privateRoot), []);
 assert.deepEqual(await terms, { terms: [] });
 await web;

@@ -5,7 +5,7 @@ import asyncio
 from pathlib import Path
 
 from core.client.web_research import research
-from tools.cli_io import add_ai_arguments, emit_json
+from tools.cli_io import add_ai_arguments, cancellable, emit_json
 
 PROTOCOL = "web-search-cli-v1"
 
@@ -26,10 +26,14 @@ def main(argv=None):
         text = raw.strip()
         if len(raw) > limit + 1 or not 1 <= len(text) <= limit:
             raise ValueError("invalid_question" if question_based else "invalid_query")
-        web = asyncio.run(research(None if question_based else text,
+        operation = research(None if question_based else text,
             question=text if question_based else None, provider=args.ai_provider, cli=args.ai_cli, model=args.ai_model,
-            directory=args.work_dir / "invocation", timeout_seconds=args.ai_timeout))
+            directory=args.work_dir / "invocation", timeout_seconds=args.ai_timeout)
+        web = asyncio.run(cancellable(operation))
         value = {"ok": True, "web": web}
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        emit_json({"protocol": PROTOCOL, "ok": False, "error": {"code": "ai_cancelled"}})
+        return 130
     except (OSError, ValueError):
         value = {"ok": False, "error": {"code": "invalid_question" if args.question_file else "invalid_query"}}
     emit_json({"protocol": PROTOCOL, **value})

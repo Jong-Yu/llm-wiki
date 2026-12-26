@@ -1,15 +1,53 @@
 """사용자가 선택한 Python으로 프로젝트 전용 환경과 잠긴 의존성을 설치한다."""
 
 import argparse
+from contextlib import contextmanager
+import errno
 from hashlib import sha256
 import json
 import os
+import signal
 import subprocess
 import sys
+import threading
 import venv
 
 from core.paths import PROJECT_DIR
 from core.runtime.client_platform import project_python
+
+
+@contextmanager
+def _installation_lock():
+    """같은 파일을 계속 사용하고 프로세스 종료 시 OS가 잠금을 회수하게 한다."""
+    lock = PROJECT_DIR / ".runtime-install.lock"
+    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    previous = {}
+
+    def interrupt(signum, _frame):
+        # subprocess.run이 실행 중인 자식을 종료하고 회수한 뒤 잠금을 풀도록 한다.
+        raise SystemExit(128 + signum)
+
+    try:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            if error.errno in (errno.EACCES, errno.EAGAIN, errno.EDEADLK):
+                raise FileExistsError from error
+            raise
+        if threading.current_thread() is threading.main_thread():
+            for name in ("SIGINT", "SIGTERM", "SIGHUP"):
+                if sig := getattr(signal, name, None):
+                    previous[sig] = signal.signal(sig, interrupt)
+        yield
+    finally:
+        os.close(descriptor)
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
 
 
 def install(*, role, upgrade=False):
@@ -20,11 +58,7 @@ def install(*, role, upgrade=False):
     if role == "server" and sys.platform == "linux":
         from core.runtime.server_filesystem import check_linux_paths
         check_linux_paths([PROJECT_DIR])
-    lock = PROJECT_DIR / ".runtime-install.lock"
-    # 여러 창의 설치가 겹치면 진행하지 않는다. 다른 실행의 잠금은 지우지 않는다.
-    descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    try:
-        os.close(descriptor)
+    with _installation_lock():
         directory = PROJECT_DIR / ".venv"
         python = project_python(PROJECT_DIR)
         if directory.exists():
@@ -47,8 +81,6 @@ def install(*, role, upgrade=False):
         return {"ok": True, "role": role, "python": str(python),
                 "requirements_sha256": sha256((PROJECT_DIR / "requirements.lock").read_bytes()).hexdigest(),
                 "next": ["-m tools.runtime_doctor", "-m tools.source_conversion_cli --diagnose"] if role == "personal" else ["-m core.runtime.http_cli --help"]}
-    finally:
-        lock.unlink()
 
 
 def main(argv=None):

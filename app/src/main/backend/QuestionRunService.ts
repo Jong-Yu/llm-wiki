@@ -684,7 +684,12 @@ export class QuestionRunService {
           '--ai-timeout',
           '30',
         ],
-        { maxBytes: 65_536, timeoutMs: 40_000, signal: abort.signal },
+        {
+          maxBytes: 65_536,
+          timeoutMs: 40_000,
+          terminateGraceMs: 5_000,
+          signal: abort.signal,
+        },
       );
       if (abort.signal.aborted || output.timedOut || output.tooLarge)
         return none;

@@ -1,10 +1,15 @@
 """AI 호출 전 실행 준비 실패를 CLI 설치 문제로 가리지 않고, Windows 자식 프로세스가 콘솔 창을 만들지 않는지 검사한다."""
 
 import asyncio
+from contextlib import suppress
 import json
+import os
 from pathlib import Path
+import signal
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import AsyncMock, call, patch
 
@@ -15,6 +20,64 @@ from core.client.ai.codex import CodexAdapter
 from core.client.ai.contracts import AIAdapterError
 from core.runtime import client_process
 from core.runtime.client_platform import ClientPlatformError, platform_error_code
+
+
+class RuntimeInstallationTests(unittest.TestCase):
+    def test_abrupt_exit_does_not_leave_installation_busy(self):
+        from tools import setup_runtime
+        with TemporaryDirectory() as directory, patch.object(setup_runtime, "PROJECT_DIR", Path(directory)):
+            python = setup_runtime.project_python(directory)
+            python.parent.mkdir(parents=True)
+            (Path(directory) / ".venv/pyvenv.cfg").touch()
+            (Path(directory) / "requirements.lock").touch()
+            python.touch()
+            # finally도 실행되지 않는 종료 뒤 잠금 파일이 남아도 다음 설치는 가능하다.
+            interrupted = subprocess.run([sys.executable, "-B", "-c",
+                "from tools import setup_runtime as setup; from pathlib import Path; import os, sys; "
+                "setup.PROJECT_DIR = Path(sys.argv[1]); setup.subprocess.run = lambda *a, **kw: os._exit(7); "
+                "setup.install(role='personal')", directory], timeout=5)
+            self.assertEqual(interrupted.returncode, 7)
+            with patch.object(setup_runtime.subprocess, "run"):
+                self.assertTrue(setup_runtime.install(role="personal")["ok"])
+
+    @unittest.skipUnless(os.name == "posix", "POSIX 설치 중단 검사")
+    def test_termination_reaps_install_child_and_releases_busy_lock(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            python = root / ".venv/bin/python"
+            python.parent.mkdir(parents=True)
+            (root / ".venv/pyvenv.cfg").touch()
+            (root / "requirements.lock").touch()
+            marker = root / "installing"
+            # 가짜 환경에서 첫 pip 설치만 대기한다. 나머지 명령은 모두 로컬에서 성공한다.
+            python.write_text('#!/bin/sh\ncd "$(dirname "$0")/../.."\n'
+                              'if [ "$2" = pip ] && [ "$3" = install ] && [ ! -e installing ]; then\n'
+                              '  echo $$ > installing\n  exec /bin/sleep 30\nfi\n')
+            python.chmod(0o700)
+            command = [sys.executable, "-B", "-c",
+                       "from tools import setup_runtime as setup; from pathlib import Path; import sys; "
+                       "setup.PROJECT_DIR = Path(sys.argv[1]); sys.exit(setup.main(['--role', 'personal']))", directory]
+            with subprocess.Popen(command, stdout=subprocess.PIPE) as installer:
+                try:
+                    for _ in range(500):
+                        if installer.poll() is not None or (marker.exists() and marker.stat().st_size):
+                            break
+                        time.sleep(0.01)
+                    child = int(marker.read_text())
+                    busy = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(json.loads(busy.stdout)["error"]["code"], "runtime_install_busy")
+                    installer.terminate()
+                    self.assertNotEqual(installer.wait(timeout=5), 0)
+                    retry = subprocess.run(command, capture_output=True, timeout=5)
+                    self.assertEqual(retry.returncode, 0, retry.stdout)
+                    with self.assertRaises(ProcessLookupError):
+                        os.kill(child, 0)
+                except BaseException:
+                    installer.kill()
+                    if marker.exists() and marker.stat().st_size:
+                        with suppress(ProcessLookupError):
+                            os.kill(int(marker.read_text()), signal.SIGKILL)
+                    raise
 
 
 class PlatformErrorCodeTests(unittest.TestCase):

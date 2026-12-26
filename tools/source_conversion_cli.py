@@ -41,8 +41,8 @@ def main():
     parser.add_argument("--idle-timeout", type=float, default=MAX_IDLE_SECONDS,
                         help="Limit without a changed checkpoint in seconds (maximum 120).")
     args = parser.parse_args()
-    if args.page is not None and (not 1 <= args.page <= 1_000_000 or args.submit):
-        parser.error("--page requires a positive PDF page and cannot be combined with --submit")
+    if args.page is not None and (not 1 <= args.page <= 1_000_000 or args.submit or args.resume_report):
+        parser.error("--page는 1~1000000 사이의 PDF 쪽 번호이며 --submit 또는 --resume-report와 함께 쓸 수 없습니다.")
     if args.diagnose:
         emit({"schema_version": 1, "type": "result", "ok": True, "diagnostics": diagnostics()})
         return

@@ -100,6 +100,22 @@ class PageFormatTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
         token.assert_not_called()
 
+    def test_page_cannot_submit_or_resume_even_with_all_required_arguments(self):
+        from tools.source_conversion_cli import main
+        args = ['source-conversion', '--page', '2', '--server', 'https://example.invalid',
+                '--tenant', 'test', '--source-id', 'a' * 32, '--source-version', 'b' * 32,
+                '--source-sha256', 'c' * 64, '--registration-revision', 'd' * 64,
+                '--token-file', 'unused', '--work-dir', str(self.path.parent / 'work')]
+        for flag in ('--submit', '--resume-report'):
+            with self.subTest(flag=flag), patch('sys.argv', [*args, flag]), \
+                    patch('tools.source_conversion_cli.read_token', side_effect=AssertionError) as token, \
+                    patch('tools.source_conversion_cli.cancellation_file') as workspace, \
+                    self.assertRaises(SystemExit) as raised:
+                main()
+            self.assertEqual(raised.exception.code, 2)
+            token.assert_not_called()
+            workspace.assert_not_called()
+
 
 class PageClientTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):

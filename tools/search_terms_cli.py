@@ -12,7 +12,7 @@ from pathlib import Path
 from core.client.ai import create_adapter
 from core.client.transport import client_error_code
 from core.runtime.client_platform import platform_error_code
-from tools.cli_io import add_ai_arguments, emit_json
+from tools.cli_io import add_ai_arguments, cancellable, emit_json
 
 PROTOCOL = "search-terms-cli-v1"
 MAX_QUESTION_CHARACTERS = 2000
@@ -97,7 +97,10 @@ def main(argv=None):
         value = {"ok": False, "error": {"code": "invalid_question"}}
     else:
         try:
-            value = {"ok": True, "terms": asyncio.run(execute(args, question))}
+            value = {"ok": True, "terms": asyncio.run(cancellable(execute(args, question)))}
+        except (KeyboardInterrupt, asyncio.CancelledError):
+            emit_json({"protocol": PROTOCOL, "ok": False, "error": {"code": "ai_cancelled"}})
+            return 130
         except Exception as error:
             value = {"ok": False, "error": _failure(error)}
     emit_json({"protocol": PROTOCOL, **value})

@@ -105,7 +105,12 @@ export async function researchPublicWeb(
         '--ai-timeout',
         String(AI_TIMEOUT_SECONDS),
       ],
-      { maxBytes: MAX_OUTPUT_BYTES, timeoutMs: PROCESS_TIMEOUT_MS, signal },
+      {
+        maxBytes: MAX_OUTPUT_BYTES,
+        timeoutMs: PROCESS_TIMEOUT_MS,
+        terminateGraceMs: 5_000,
+        signal,
+      },
     );
     if (result.timedOut || result.tooLarge || result.exitCode !== 0)
       return unavailable(fallbackQuery, questionBased);
