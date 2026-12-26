@@ -94,7 +94,6 @@ export function useOntologyMap(
   }
 
   const beginLoad = useEffectEvent((): void => {
-    active.current = lifetime;
     refreshQueued.current = false;
     inFlight.current = true;
     const request = ++generation.current;
@@ -103,12 +102,17 @@ export function useOntologyMap(
         apply(result, request, false),
     );
   });
+  // 화면 수명 표시는 그리기 전에 바꿔 이전 화면의 늦은 저장 콜백을 막습니다.
   useLayoutEffect((): (() => void) => {
-    beginLoad();
+    active.current = lifetime;
     return (): void => {
       active.current = null;
       generation.current += 1;
     };
+  }, [lifetime]);
+  // 조회는 연결 준비가 끝난 뒤 시작합니다. 더 일찍 부르면 새로고침 직후 취소됩니다.
+  useEffect((): void => {
+    beginLoad();
   }, [lifetime]);
 
   // 보관된 문서 지도만 다시 읽습니다. 편집 기준과 저장 영수증은 조회와 별도로 유지합니다.
