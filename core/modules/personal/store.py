@@ -283,7 +283,11 @@ class PersonalStore:
             return {"record": value, "revision": canonical_json_hash(value), "changed": False, "replayed": True}
         if canonical_json_hash(value) != expected_revision:
             raise PersonalConflictError()
-        if kind != "conversations" and len(value["events"]) >= MAX_EVENTS:
+        # 질문 실행의 마지막 한 칸은 답변 저장·취소·실패 기록에 남겨 둔다.
+        limit = MAX_EVENTS
+        if kind == "question-runs" and event["runtime"]["status"] == "running":
+            limit -= 1
+        if kind != "conversations" and len(value["events"]) >= limit:
             raise PersonalLimitError("Personal event count limit reached")
         previous = value["events"][-1]["hash"] if value["events"] else None
         added = {**deepcopy(event), "id": request_id, "recorded_at": timestamp(), "actor": actor, "previous_hash": previous}

@@ -342,6 +342,28 @@ class QuestionPrefetchHTTPTests(ServerFixture):
         self.store.save("unrelated.md", "Separate material.\n", expected_revision=None)
         self.evidence(selected, action="initial")
 
+    def test_draft_acknowledgment_expires_on_second_workspace_change(self):
+        for mode in ("on_demand", "full"):
+            with self.subTest(mode=mode):
+                saved = self.post("/saved-results", {"request_id": uuid4().hex, "title": "검토 결과",
+                    "content": "A는 B를 사용한다.", "context_request": {**self.context_for(), "mode": mode}}, 201)
+                draft = self.post("/result-drafts", {"request_id": uuid4().hex,
+                    "saved_result_id": saved["record"]["id"]}, 201)
+                path = f"/result-drafts/{draft['record']['id']}"
+                self.store.save(f"b-{mode}.md", "추가 문서", expected_revision=None)
+                first = self.get(path)["basis_observation"]
+                self.assertTrue(first["discovery_changed"])
+                self.store.save(f"c-{mode}.md", "다음 문서", expected_revision=None)
+                apply = {"request_id": uuid4().hex, "expected_revision": draft["revision"],
+                    "document": f"out-{mode}.md", "expected_document_revision": None,
+                    "expected_basis_observation": first["observation_revision"], "acknowledge_changed_basis": True}
+                self.post(path + "/applications", apply, 409)
+                latest = self.get(path)["basis_observation"]
+                self.assertNotEqual(first["observation_revision"], latest["observation_revision"])
+                result = self.post(path + "/applications", {**apply, "request_id": uuid4().hex,
+                    "expected_basis_observation": latest["observation_revision"]})
+                self.assertTrue(result["saved"])
+
     def test_initial_query_is_v6_only_and_unserved_ids_are_rejected(self):
         from core.api.v1.knowledge.schemas import QuestionContextRequest
         context = QuestionContextRequest(documents=["a.md"], mode="on_demand")

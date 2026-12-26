@@ -151,6 +151,37 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.assertEqual(self.post(f"/question-runs/{execution['run_id']}/answers", payload), receipt)
         self.assertEqual(self.canonical_source_files(), before)
 
+    def test_last_run_event_is_reserved_for_completion(self):
+        execution = self.start(context={**self.context, "retrieval_scope": "workspace"})
+        _, initial = self.evidence(execution, action="initial")
+        payload = self.answer_payload(execution, initial)
+        path = f"/question-runs/{execution['run_id']}"
+        # 접수와 근거 조회 뒤 한 칸만 남은 실행이다.
+        with patch("core.modules.personal.store.MAX_EVENTS", 3):
+            self.post(path + "/heartbeat", {"request_id": uuid4().hex, "run_id": payload["run_id"],
+                "expected_lease_revision": initial["lease_revision"]}, 413)
+            self.post(path + "/evidence", self.evidence_payload(execution), 413)
+            self.assertEqual(self.submit(execution, payload)["state"], "complete")
+            run = self.get(path)
+            self.assertEqual(run["runtime"]["status"], "complete")
+            self.assertEqual(run["lease_status"], "none")
+
+    def test_full_legacy_run_cannot_save_another_answer_after_unconfirmed_completion(self):
+        execution = self.start()
+        payload = self.answer_payload(execution)
+        path = f"/question-runs/{execution['run_id']}"
+        # 이미 마지막 칸까지 쓴 과거 실행은 답변 저장 후 완료 이벤트만 실패한다.
+        with patch("core.modules.personal.store.MAX_EVENTS", 2):
+            saved = self.submit(execution, payload)
+            self.assertEqual(saved["run_state_update"], "unconfirmed")
+            self.post(path + "/answers", {**payload, "request_id": uuid4().hex,
+                "expected_conversation_revision": saved["receipt"]["conversation_revision"]}, 409)
+            self.assertEqual(self.submit(execution, payload), saved)
+            self.assertEqual(self.get(path + "/answers/" + payload["request_id"]), saved)
+            self.assertEqual(self.get(path)["answer_requests"], [{k: v for k, v in saved.items() if k != "access"}])
+            conversation = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+            self.assertEqual(len(conversation["record"]["events"]), 2)
+
     def test_same_profile_definition_change_preserves_old_basis_read(self):
         execution = self.start()
         payload = self.answer_payload(execution)

@@ -48,6 +48,7 @@ def observe_basis(store, basis, actor, *, wiki_locked=False, coordination_locked
     expected = {item["document"]: item["knowledge"] for item in basis["documents"]}
     retrieval = basis.get("retrieval", {})
     documents, originals, discovery_changed = [], [], False
+    current_catalog = None
     # 문서와 자료 목록을 한 잠금에서 확인한다. 잠금을 못 얻은 것은 근거가 바뀐 것이 아니므로 그대로 알린다.
     with nullcontext() if wiki_locked else store._write_lock():
         for document, before in expected.items():
@@ -59,7 +60,8 @@ def observe_basis(store, basis, actor, *, wiki_locked=False, coordination_locked
                 documents.append({"document": document, "status": "unavailable"})
         if retrieval.get("coverage") == "authorized_workspace":
             from core.modules.knowledge.question_index import catalog_revision
-            discovery_changed = catalog_revision(store) != retrieval["catalog_revision"]
+            current_catalog = catalog_revision(store)
+            discovery_changed = current_catalog != retrieval["catalog_revision"]
     for original in basis.get("originals", []):
         reference = original["source_ref"]
         try:
@@ -81,7 +83,9 @@ def observe_basis(store, basis, actor, *, wiki_locked=False, coordination_locked
              "access_changed": access_changed}
     if "retrieval" in basis:
         value["discovery_changed"] = discovery_changed
-    return {**value, "observation_revision": canonical_json_hash(value)}
+    # 변경을 확인한 뒤 목록이 다시 바뀌면 이전 동의를 재사용할 수 없다.
+    observed = {**value, "catalog_revision": current_catalog} if current_catalog is not None else value
+    return {**value, "observation_revision": canonical_json_hash(observed)}
 
 
 def request_path(personal, kind, record_id, request_id):
@@ -139,6 +143,8 @@ def start_request(personal, kind, record_id, request_id, payload, extra=None):
         raise PersonalLimitError("The workflow request count limit was reached")
     for previous in names:
         old = receipt(personal, kind, record_id, previous)
+        if kind == "question-answers" and old["saved"] is True:
+            raise PersonalConflictError()
         if old["state"] == "pending_reconcile" and old["saved"] is None:
             raise PersonalConflictError()
     value = {"record_id": record_id, "request_id": request_id, "payload_hash": canonical_json_hash(payload),

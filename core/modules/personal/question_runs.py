@@ -118,12 +118,22 @@ class QuestionRunStore(QuestionGrounding):
 
     _state_version = staticmethod(_version)
 
+    def _answer_receipt(self, record, request_id, *, payload=None):
+        """대화 저장 증거와 같은 요청의 실행 완료 이벤트를 구분한다."""
+        receipt = workflow_io.receipt(self.personal, "question-answers", record["id"], request_id, payload=payload)
+        if receipt["saved"] is True and not any(
+                event["id"] == request_id and event["operation"] == "answer_stored"
+                and event["runtime"]["status"] == "complete" and event["runtime"]["answer_turn_id"] == request_id
+                and event["runtime"]["run_id"] == receipt["run_id"] for event in record["events"]):
+            return {**receipt, "state": "pending_reconcile", "run_state_update": "unconfirmed"}
+        return receipt
+
     def _project(self, record):
         """실행 상태와 실제 답변 저장 증거를 각각 반환한다."""
         runtime = _state(record)
         requests = []
         for request_id in workflow_io.request_ids(self.personal, "question-answers", record["id"]):
-            requests.append(workflow_io.receipt(self.personal, "question-answers", record["id"], request_id))
+            requests.append(self._answer_receipt(record, request_id))
         return {"record": record, "revision": canonical_json_hash(record), "runtime": runtime,
             "state_revision": _version(runtime), "lease_revision": runtime["lease_revision"],
             "lease_status": "none" if runtime["lease_expires_at"] is None else "active" if _live(runtime) else "expired",
@@ -321,8 +331,8 @@ class QuestionRunStore(QuestionGrounding):
     def answer_receipt(self, question_run_id, request_id):
         """AI 실행 권한이 회수돼도 read 권한으로 실제 답변 저장 요청을 확인한다."""
         with self.personal._coordination():
-            self.personal._read("question-runs", question_run_id)
-            return workflow_io.receipt(self.personal, "question-answers", question_run_id, request_id)
+            record = self.personal._read("question-runs", question_run_id)
+            return self._answer_receipt(record, request_id)
 
     def submit(self, question_run_id, payload, *, authorize):
         """인계 지문·인용·현재 사용권을 확인한 답변을 기존 대화 원장에 추가한다."""
@@ -331,7 +341,7 @@ class QuestionRunStore(QuestionGrounding):
             authorize()
             request_id = payload["request_id"]
             try:
-                return workflow_io.receipt(self.personal, "question-answers", question_run_id, request_id, payload=payload)
+                return self._answer_receipt(record, request_id, payload=payload)
             except FileNotFoundError:
                 pass
             runtime = self._active(record, payload["run_id"])
