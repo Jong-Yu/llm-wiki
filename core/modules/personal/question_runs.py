@@ -272,11 +272,15 @@ class QuestionRunStore(QuestionGrounding):
             authorize(); self._active(record, run_id)
             return self._input(record)
 
-    def _active(self, record, run_id):
+    def _live_run(self, record, run_id):
         """현재 run만 실행할 수 있다. 다른 실행·취소·만료는 새 저장을 허용하지 않는다."""
         runtime = _state(record)
         if runtime["status"] != "running" or runtime["run_id"] != run_id or not _live(runtime):
             raise PersonalConflictError()
+        return runtime
+
+    def _active(self, record, run_id):
+        runtime = self._live_run(record, run_id)
         self._fresh(record)
         return runtime
 
@@ -299,6 +303,9 @@ class QuestionRunStore(QuestionGrounding):
             runtime = _state(record)
             if operation != "heartbeat" and payload["expected_state_revision"] != _version(runtime):
                 raise PersonalConflictError()
+            # 근거 변경으로 중단한 실행도 유효한 사용권으로 실패를 기록할 수 있다.
+            failed = operation == "progress" and payload["progress"] == "failed"
+            check_run = self._live_run if failed else self._active
             if operation == "claim":
                 self._fresh(record)
                 if runtime["status"] not in {"queued", "running"} or (runtime["status"] == "running" and (_live(runtime) or not payload["reclaim"])):
@@ -311,13 +318,13 @@ class QuestionRunStore(QuestionGrounding):
                     raise PersonalConflictError()
                 runtime.update(status="cancelled", progress="cancelled", lease_expires_at=None)
             else:
-                runtime = self._active(record, payload["run_id"])
+                runtime = check_run(record, payload["run_id"])
                 if operation == "heartbeat" and payload["expected_lease_revision"] != runtime["lease_revision"]:
                     raise PersonalConflictError()
                 if operation == "progress":
                     runtime.update(progress=payload["progress"], message=payload["message"])
-                    if payload["progress"] == "failed":
-                        runtime["status"] = "failed"
+                    if failed:
+                        runtime.update(status="failed", lease_expires_at=None)
             if operation in {"claim", "heartbeat"}:
                 runtime["lease_expires_at"] = (_now() + timedelta(seconds=LEASE_SECONDS)).isoformat()
                 runtime["lease_revision"] = canonical_json_hash({"run_id": runtime["run_id"],
@@ -325,7 +332,9 @@ class QuestionRunStore(QuestionGrounding):
             def final_authorize():
                 authorize()
                 if operation in {"heartbeat", "progress"}:
-                    self._active(record, payload["run_id"])
+                    current = check_run(record, payload["run_id"])
+                    if operation == "progress" and payload["expected_state_revision"] != _version(current):
+                        raise PersonalConflictError()
             return self._append(record, request_id, payload, runtime, operation, final_authorize)
 
     def answer_receipt(self, question_run_id, request_id):

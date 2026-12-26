@@ -25,6 +25,7 @@ from core.tests.poc_access.fixtures import grant_test_membership
 from core.modules.documents.store import WikiStore
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
+from core.modules.reviews.values import _input
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTITIES, RELATIONS
 from core.runtime.application import create_application
 
@@ -95,6 +96,55 @@ class ComparisonFixture(KnowledgeFixture):
 class SingleDocumentComparisonTests(ComparisonFixture, unittest.TestCase):
     documents = ("a.md",)
 
+    def read_both(self, state, ref):
+        for operation in ("read", "document"):
+            state = self.step(state, operation=operation, terms=None, reference_id=ref["reference_id"])
+            yield state["lookup_result"]
+
+    def test_source_without_ontology_retains_content_and_missing_coverage(self):
+        source = self.document("b.md", body="문서 지침\n")
+        state = self.step(self.create(), terms=["문서 지침"])
+        ref, = state["references"]
+        for result in self.read_both(state, ref):
+            document, = result["documents"]
+            self.assertEqual(document["entities"], [])
+            self.assertEqual(result["snapshot"]["quote"], "문서 지침")
+            self.assertFalse(result["complete"])
+            self.assertIn("ontology_missing", [item["reason"] for item in result["skipped"]])
+        self.assertEqual(document["content"], source.content)
+
+    def test_source_anchor_endpoint_is_retained_without_an_entity(self):
+        source = self.document("b.md", plain=True)
+        anchor = dict(kind="source_anchor", document="b.md", source_revision=source.revision,
+                      quote="B", start_line=1, end_line=1, occurrence=0)
+        self.ontology.generate("b.md", source.revision, deepcopy(ENTITIES),
+                               [dict(RELATIONS[0], object=anchor)], schema_version=4)
+        state = self.step(self.create(), terms=["uses"])
+        ref = next(item for item in state["references"] if item["match_origin"] == "machine")
+        for result in self.read_both(state, ref):
+            document, = result["documents"]
+            self.assertEqual(result["snapshot"]["object"], anchor)
+            self.assertEqual(document["claims"][0]["value"]["object"], anchor)
+            self.assertEqual([item["id"] for item in document["entities"]], ["a"])
+
+    def test_reviewed_endpoint_includes_original_and_edited_entities(self):
+        source = self.document("b.md", body="A uses B.\nA uses C.\n")
+        self.ontology.generate("b.md", source.revision,
+            [*deepcopy(ENTITIES), dict(id="c", label="C", type="system", evidence="A uses C.")], deepcopy(RELATIONS))
+        current = self.reviews.query("b.md")
+        claim, = current["claims"]
+        replacement = dict(_input(claim["value"]), object="c", evidence="A uses C.")
+        self.reviews.review("b.md", action="edit", claim_id=claim["claim_id"], replacement=replacement,
+            expected_state_revision=current["state_revision"], reason="관계 대상 수정", actor=ACTOR)
+        state = self.step(self.create(), terms=["uses"])
+        ref = next(item for item in state["references"] if item["match_origin"] == "reviewed")
+        for result in self.read_both(state, ref):
+            document, = result["documents"]
+            self.assertEqual(result["snapshot"]["object"], "c")
+            self.assertEqual(document["claims"][0]["value"]["object"], "b")
+            self.assertEqual(document["claims"][0]["reviewed_value"]["object"], "c")
+            self.assertCountEqual([item["id"] for item in document["entities"]], ["a", "b", "c"])
+
     def test_complete_scope_proof_survives_new_document_and_receipt_replay(self):
         self.accept("a.md")
         initial = self.create()
@@ -144,6 +194,40 @@ class SingleDocumentComparisonTests(ComparisonFixture, unittest.TestCase):
 
 
 class ComparisonStoreTests(ComparisonFixture, unittest.TestCase):
+    def test_completed_anchor_lookup_detects_policy_only_change(self):
+        state = self.step(self.create(), terms=["b.md"])
+        ref, = state["references"]
+        self.assertEqual(ref["target_ref"]["kind"], "anchor")
+        opened = self.step(state, operation="document", terms=None, reference_id=ref["reference_id"])
+        finished = self.finish(opened)
+        self.assertEqual(finished["currentness"]["status"], "current")
+        current = self.reviews.query("b.md")
+        claim, = current["claims"]
+        replacement = dict(_input(claim["value"]), predicate="depends_on")
+        replacement.pop("evidence")
+        replacement.pop("provenance")
+        self.reviews.policy("b.md", claim_id=claim["claim_id"], replacement=replacement,
+            expected_state_revision=current["state_revision"], reason="의존 관계 판단", actor=ACTOR)
+        read = self.comparisons.read(finished["record"]["id"])
+        self.assertEqual(read["currentness"]["status"], "needs_recheck")
+        self.assertEqual(read["currentness"]["changed"], ["b.md"])
+        self.assertEqual(read["record"], finished["record"])
+
+    def test_create_returns_validated_target_when_review_follows_publication(self):
+        personal = self.comparisons.personal
+        create = personal.create
+        def publish(*args, **kwargs):
+            made = create(*args, **kwargs)
+            self.accept("a.md")
+            return made
+        with patch.object(personal, "create", publish):
+            state = self.create()
+        self.assertEqual(state["target_input"]["basis"], state["record"]["data"]["basis"])
+        self.assertEqual(state["target_input"]["claims"][0]["decision"], "unreviewed")
+        self.assertEqual(state["currentness"]["status"], "needs_recheck")
+        with self.assertRaises(PersonalConflictError):
+            self.step(state)
+
     def test_batch_search_deduplicates_exact_item_and_preserves_review_status(self):
         before = {p: raw for p, raw in self.tree().items() if not p.startswith("_personal/")}
         initial = self.create()
@@ -372,6 +456,30 @@ class ComparisonHttpTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(replay["replayed"])
         self.assertEqual(replay["status"], "running")
         self.assertEqual(store.read(original["record"]["id"])["revision"], original["revision"])
+
+    async def test_lost_create_response_after_review_releases_session(self):
+        create = PersonalStore.create
+        def publish(store, *args, **kwargs):
+            made = create(store, *args, **kwargs)
+            ReviewStore(self.scope.store).review("a.md", action="accept", claim_id=self.state["claims"][0]["claim_id"],
+                expected_state_revision=self.state["state_revision"], reason="대조 시작 직후 검토", actor=made["record"]["actor"])
+            return made
+        calls = []
+        async def adapter(**kwargs):
+            calls.append(1)
+            return dict(action="finish", terms=[], reference_id=None, status="complete",
+                        candidates=[], excluded=[], unconfirmed=[])
+        with patch.object(PersonalStore, "create", publish):
+            result = await self.exercise(adapter, lose="/knowledge-comparisons", refresh_target=True)
+        self.assertEqual(calls, [])
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["lookup_count"], 0)
+        self.assertEqual(result["currentness"]["status"], "needs_recheck")
+        args = self.arguments()
+        next_run = ComparisonStore(self.scope).create(request_id=uuid4().hex, before_commit=lambda: None, **{
+            key: args[key] for key in ("document", "source_revision", "graph_revision", "session_id", "provider")})
+        self.assertEqual(next_run["status"], "running")
+        self.assertNotEqual(next_run["record"]["id"], result["record"]["id"])
 
     async def test_result_conflict_does_not_finalize_another_lookup(self):
         store = ComparisonStore(self.scope)

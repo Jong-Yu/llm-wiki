@@ -124,8 +124,16 @@ class _ComparisonExecution:
                 if record["requests"].get(fields["request_id"]) != canonical_json_hash(fingerprint):
                     raise AnalysisClientError("comparison_receipt_mismatch")
                 self.record_id = record["id"]
-                value = await _call(self.http, "GET", self.endpoint(step_id=fields["request_id"] if suffix == "/steps" else None,
-                                                                   include_target=suffix == ""))
+                try:
+                    value = await _call(self.http, "GET", self.endpoint(step_id=fields["request_id"] if suffix == "/steps" else None,
+                                                                       include_target=suffix == ""))
+                except AnalysisClientError as error:
+                    if suffix != "" or error.code != "conflict":
+                        raise
+                    # 생성이 확인됐지만 기준이 바뀌면 대상 없이 실행 상태만 복구한다.
+                    value = await _call(self.http, "GET", self.endpoint())
+                    if value["currentness"]["status"] != "needs_recheck":
+                        raise
             except Exception:
                 raise original
         self.record_id = value["record"]["id"]
@@ -147,9 +155,11 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
     # 생성 응답을 다시 받았거나 이미 조회한 실행은 진행 중인 기기에 맡긴다.
     if state["status"] != "running" or state.get("replayed") or state["lookup_count"]:
         return state
-    current_target = state["target_input"] if refresh_target else None
     execution.emit("started", document=document)
     try:
+        if state["currentness"]["status"] == "needs_recheck":
+            raise AnalysisClientError("conflict")
+        current_target = state["target_input"] if refresh_target else None
         terms = state["record"]["data"]["seed_terms"]
         if not terms:
             return await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],

@@ -114,6 +114,32 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
         self.conversation = self.personal.read('conversations', conversation)
         return result, adapter.calls
 
+    def test_only_live_runner_can_report_failure_after_workspace_changes(self):
+        self.basis = prepare_question(self.wiki, ACTOR, documents=['a.md'], required_documents=[], claims=[],
+            source_refs=[], retrieval_scope='workspace', lookup_question='A uses B')
+        queued = self.create(self.turn('user', 'A uses B'))
+        run = queued['record']['id']
+        def command(operation, **payload):
+            return self.runs.command(run, operation, dict(request_id=uuid4().hex, **payload), authorize=lambda: None)
+        active = command('claim', expected_state_revision=queued['state_revision'], reclaim=False)
+        runner = active['runtime']['run_id']
+        renewed = command('heartbeat', run_id=runner, expected_lease_revision=active['lease_revision'])
+        self.document('new.md')
+        failure = dict(run_id=runner, expected_state_revision=renewed['state_revision'], progress='failed', message='근거 변경')
+        with self.assertRaises(PersonalConflictError):
+            command('heartbeat', run_id=runner, expected_lease_revision=renewed['lease_revision'])
+        for change in (dict(progress='answering'), dict(run_id=uuid4().hex),
+                       dict(expected_state_revision=queued['state_revision'])):
+            with self.assertRaises(PersonalConflictError):
+                command('progress', **{**failure, **change})
+        with patch('core.modules.personal.question_runs._now', return_value=_now() + timedelta(seconds=301)):
+            with self.assertRaises(PersonalConflictError):
+                command('progress', **failure)
+        failed = command('progress', **failure)
+        self.assertEqual(failed['runtime']['status'], 'failed')
+        self.assertEqual(failed['lease_status'], 'none')
+        self.assertEqual(failed['answer_requests'], [])
+
     def test_lost_claim_response_only_recovers_the_original_run(self):
         result, calls = self.execute_question(self.turn('user', '첫 질문'), lost_claim=True)
         self.assertTrue(result['saved'], result)
