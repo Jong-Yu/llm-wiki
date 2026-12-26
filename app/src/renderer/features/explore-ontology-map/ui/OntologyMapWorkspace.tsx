@@ -52,6 +52,7 @@ import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
 import {
   invalidatesScope,
   loadCorrectionBasis,
+  sameScope,
   saveOntologyDecision,
   workspaceScopeForOntology,
 } from '../api/ontologyMap.api';
@@ -535,6 +536,11 @@ export function OntologyMapWorkspace({
   }
   // 같은 주소로 돌아와도 이전 요청을 이어받지 않습니다. 스냅샷은 권한 범위와 문서 판본을 고정합니다.
   const snapshot = model.snapshot;
+  // 전송 뒤 선택이 바뀌어도 같은 접근 범위의 최신 지도에서 원래 문서를 갱신합니다.
+  const currentMap = useRef(model);
+  useLayoutEffect((): void => {
+    currentMap.current = model;
+  }, [model]);
   const quickGeneration = useRef(0);
   useLayoutEffect((): (() => void) => {
     return (): void => {
@@ -615,13 +621,18 @@ export function OntologyMapWorkspace({
         replacement: null,
       },
     });
-    if (generation !== quickGeneration.current) return;
+    const inScope = (): boolean =>
+      mounted.current &&
+      sameScope(basis.scope, currentMap.current.snapshot?.scope ?? null);
+    if (!inScope()) return;
+    const selected = generation === quickGeneration.current;
     if (!result.ok) {
       if (invalidatesScope(result.error)) {
         invalidate();
         return;
       }
       if (result.error.code !== 'outcome_unknown') {
+        if (!selected) return;
         setQuickNotice({
           target: quickTarget,
           phase: 'failed',
@@ -630,22 +641,24 @@ export function OntologyMapWorkspace({
         return;
       }
       // 원문 승인에는 요청 ID가 없어 다시 읽은 승인 이벤트를 이번 요청에 귀속할 수 없습니다.
-      setQuickNotice({ target: quickTarget, phase: 'checking' });
+      if (selected) setQuickNotice({ target: quickTarget, phase: 'checking' });
       toast.warning('승인 저장 여부를 확인하지 못했습니다', {
         id: 'ontology-decision',
-        description: '관계 상세의 검토 기록을 확인해 주세요.',
+        description: `${documentDisplayName(assertion.document)} · ${assertion.label} 관계 상세의 검토 기록을 확인해 주세요.`,
         action: undefined,
       });
-      await model.refreshDocument(basis.assertion.document);
+      await currentMap.current.refreshDocument(basis.assertion.document);
       if (generation !== quickGeneration.current) return;
       setQuickNotice(null);
       setPeekKey(null);
       return;
     }
-    setQuickNotice(null);
-    setPeekKey(null);
-    await model.refreshDocument(basis.assertion.document);
-    announceQuick(basis, assertion, result.data);
+    if (selected) {
+      setQuickNotice(null);
+      setPeekKey(null);
+    }
+    await currentMap.current.refreshDocument(basis.assertion.document);
+    if (inScope()) announceQuick(basis, assertion, result.data);
   }
   function announceQuick(
     basis: CorrectionBasis,

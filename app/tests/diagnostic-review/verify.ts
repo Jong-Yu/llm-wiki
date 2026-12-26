@@ -813,6 +813,104 @@ async function run(directory: string): Promise<void> {
   );
   assert.equal(await js(applyButton + '.disabled'), true);
   checks++;
+  // 첫 조회가 실패한 화면에서 같은 추출안만 다시 읽습니다.
+  const page = pathToFileURL(join(directory, 'renderer/index.html')).href;
+  await window.loadURL(page);
+  await until('window.__diagnosticChecks?.ready');
+  await js(`(() => {
+    const checks = window.__diagnosticChecks;
+    checks.failNextRead = true;
+    checks.showWorkspace(true);
+    const execute = wiki.recovery.execute;
+    wiki.recovery.execute = async request => {
+      const result = await execute(request);
+      if (request.operation === 'put') window.savedEntry = result.data.entries[0];
+      return result;
+    };
+  })()`);
+  await until("document.body.innerText.includes('추출 결과 조회 시간 초과')");
+  assert.equal(
+    await js("document.body.innerText.includes('비교할 결과가 없습니다')"),
+    false,
+  );
+  const reread =
+    "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='현재 추출 결과 다시 읽기').click()";
+  await js(reread);
+  await until("document.body.innerText.includes('자동 검사 통과')");
+  assert.deepEqual(await js('window.__diagnosticChecks.calls'), [
+    'proposal:read',
+    'proposal:read',
+    'proposal:validate',
+  ]);
+  checks++;
+
+  /** 실제 입력 이벤트로 종료 전과 복구 대기 중의 초안을 구분합니다. */
+  const editReason = (value: string): string => `(() => {
+    const reason = document.querySelector('textarea[name=reason]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(reason,${JSON.stringify(value)});
+    reason.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`;
+  await js(editReason('보관한 이유'));
+  await until("window.savedEntry?.payload.includes('보관한 이유')");
+  // 접수 전 거절 직후의 복구 사본으로 다시 열어도 실행 잠금이 남지 않습니다.
+  await js('window.__diagnosticChecks.rejectExecution=true');
+  await js(executeButton + '.click()');
+  await until("document.body.innerText.includes('접수 전 판본 변경')");
+  assert.equal(
+    await js('JSON.parse(savedEntry.payload).execution.request'),
+    null,
+  );
+  assert.equal(await js(executeButton + '.disabled'), false);
+  checks++;
+  const saved = await js('window.savedEntry');
+  // 검증만 실패한 뒤 새로고침과 다시 읽기는 저장된 초안과 새 입력을 구분합니다.
+  for (const edited of [false, true]) {
+    await window.loadURL(page);
+    await until('window.__diagnosticChecks?.ready');
+    await js(`(() => {
+      const checks = window.__diagnosticChecks;
+      checks.failNextRead = true;
+      checks.showWorkspace(true);
+      const execute = wiki.recovery.execute;
+      window.protection = [];
+      wiki.recovery.execute = async request => {
+        protection.push(request.operation);
+        const result = await execute(request);
+        if (request.operation === 'list') result.data.entries = [${JSON.stringify(saved)}];
+        return result;
+      };
+    })()`);
+    await until("document.body.innerText.includes('자동 검사 통과')");
+    assert.deepEqual(await js('protection'), ['list']);
+    if (edited) {
+      await js(editReason('새로 작성한 이유'));
+      await js(reread);
+    } else
+      await js("document.querySelector('button[aria-label=새로고침]').click()");
+    await until(
+      "document.body.innerText.includes('대조한 서버 후보로 새 편집 시작')",
+    );
+    assert.equal(
+      await js("document.querySelector('textarea[name=reason]').value"),
+      edited ? '새로 작성한 이유' : '보관한 이유',
+    );
+    await js(
+      "[...document.querySelectorAll('button')].find(b=>b.textContent.includes('대조한 서버 후보로 새 편집 시작')).click()",
+    );
+    await until("document.body.innerText.includes('자동 검사 통과')");
+    await js("document.querySelector('input[value=exclude]').click()");
+    await until("!!document.querySelector('input[name=checkedWhole]')");
+    await js(
+      "document.querySelector('input[name=checkedWhole]').click(); document.querySelector('textarea[name=reason]').form.requestSubmit()",
+    );
+    await until("window.__diagnosticChecks.calls.includes('proposal:decide')");
+    assert.deepEqual(await js('protection.slice(0,3)'), [
+      'list',
+      'list',
+      'put',
+    ]);
+    checks++;
+  }
   assert.deepEqual(errors, []);
   console.log(
     `PASS: ${checks} diagnostic review component, exact-reference and model checks`,

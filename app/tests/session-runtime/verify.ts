@@ -143,6 +143,51 @@ async function verifyProposalRecovery(): Promise<void> {
     python,
     ai: { provider: 'codex' as const, cli: 'fixture', model: 'default' },
   });
+  // 접수 전 판본 거절만 요청을 해제하고, 다른 충돌은 같은 ID로 조회할 수 있어야 합니다.
+  const client = Object.assign(new ConnectionService(), connection);
+  context.active.workspaces[0].permissions.push(
+    'ontology_write',
+    'source_write',
+  );
+  const rejected = new ProposalExecutionService(
+    client,
+    new AnalysisProposalsApi(client),
+    runtime,
+    journal,
+  );
+  const originalFetch = globalThis.fetch;
+  try {
+    for (const code of [
+      'proposal_state_changed',
+      'proposal_request_conflict',
+    ]) {
+      globalThis.fetch = async (): Promise<Response> =>
+        Response.json(
+          { error: { code }, meta: { trace_id: one } },
+          { status: 409 },
+        );
+      const result = await rejected.start(request);
+      assert.ok(!result.ok && result.error.status === 409);
+      const definitive = code === 'proposal_state_changed';
+      assert.equal(result.error.executionId, definitive ? undefined : two);
+      const entries = await pending();
+      assert.equal(entries.length, definitive ? 0 : 1);
+      for (const entry of entries)
+        assert.ok(
+          (
+            await journal.removeContext(
+              context,
+              entry.kind,
+              entry.key,
+              entry.revision,
+            )
+          ).ok,
+        );
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+    context.active.workspaces[0].permissions = ['read'];
+  }
   const service = new ProposalExecutionService(
     connection,
     api,

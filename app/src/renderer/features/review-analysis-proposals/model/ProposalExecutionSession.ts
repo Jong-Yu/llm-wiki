@@ -48,7 +48,7 @@ export class ProposalExecutionSession {
   #listeners = new Set<() => void>();
   readonly scope: ProposalScope;
   readonly gateway: ProposalExecutionBridge;
-  beforeStart: () => Promise<void> = async (): Promise<void> => {};
+  persistRequest: () => Promise<void> = async (): Promise<void> => {};
   constructor(scope: ProposalScope, gateway: ProposalExecutionBridge) {
     this.scope = scope;
     this.gateway = gateway;
@@ -78,7 +78,9 @@ export class ProposalExecutionSession {
             },
           }
         : null,
-      error: '복원된 실행입니다. 같은 실행·후보 확인 기록을 조회해 주세요.',
+      error: value.request
+        ? '복원된 실행입니다. 같은 실행·후보 확인 기록을 조회해 주세요.'
+        : null,
     });
   }
   /** 새 실행은 앞선 서버 상태를 확인한 명시 동작이며 이전 요청·확인 기록을 보존합니다. */
@@ -198,7 +200,7 @@ export class ProposalExecutionSession {
     };
     this.#set({ busy: true, request, error: null });
     try {
-      await this.beforeStart();
+      await this.persistRequest();
     } catch {
       this.#set({
         busy: false,
@@ -214,8 +216,19 @@ export class ProposalExecutionSession {
         !result.ok &&
         !result.error.executionId &&
         result.error.code !== 'outcome_unknown'
-      )
+      ) {
         this.#set({ request: null });
+        // 종료 직후에도 접수되지 않은 요청을 미확인 실행으로 복원하지 않습니다.
+        try {
+          await this.persistRequest();
+        } catch {
+          this.#set({
+            busy: false,
+            error: `${result.error.message} 거절된 요청의 복구 기록을 갱신하지 못했습니다.`,
+          });
+          return;
+        }
+      }
       this.#accept(result);
     } catch {
       this.#set({

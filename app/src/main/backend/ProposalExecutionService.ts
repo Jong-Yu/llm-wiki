@@ -282,7 +282,7 @@ export class ProposalExecutionService {
     return undefined;
   }
 
-  /** 서버 결과와 로컬 종료가 모두 확인된 실행의 관측 판본만 정리합니다. */
+  /** 접수 거절 또는 서버 결과와 로컬 종료가 확인된 실행의 관측 판본만 정리합니다. */
   async #removeJournal(
     context: AnalysisContext,
     key: string,
@@ -466,15 +466,35 @@ export class ProposalExecutionService {
               }),
         },
       });
-      if (!result.ok)
-        return {
-          ok: false,
-          error:
-            request.sentence &&
-            [400, 403, 422].includes(result.error.status ?? 0)
-              ? result.error
-              : { ...result.error, executionId: request.requestId },
-        };
+      if (!result.ok) {
+        const rejected =
+          (result.error.status === 409 &&
+            result.error.code === 'proposal_state_changed') ||
+          (request.sentence &&
+            [400, 403, 422].includes(result.error.status ?? 0));
+        if (!rejected)
+          return {
+            ok: false,
+            error: { ...result.error, executionId: request.requestId },
+          };
+        if (
+          entry &&
+          !(await this.#removeJournal(
+            context,
+            startKey,
+            request.requestId,
+            entry.revision,
+          ))
+        )
+          return {
+            ok: false,
+            error: {
+              ...result.error,
+              message: `${result.error.message} 거절된 실행의 보호 기록을 정리하지 못했습니다.`,
+            },
+          };
+        return result;
+      }
       const receipt = executionSchema.safeParse(result.data);
       if (
         !receipt.success ||

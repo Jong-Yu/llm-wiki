@@ -131,8 +131,12 @@ export class ProposalSession {
       : null;
     this.execution?.subscribe((): void => this.#set({}));
     if (this.execution)
-      this.execution.beforeStart = (): Promise<void> => this.persist();
+      this.execution.persistRequest = (): Promise<void> => this.persist();
     this.forms.changed = (): void => this.#scheduleSave();
+  }
+  /** 초기 조회 실패만 다시 확인합니다. 저장 중 충돌한 보호 판본은 교체하지 않습니다. */
+  get needsRecoveryRetry(): boolean {
+    return this.#recoveryFailed && !this.#recoverySlot;
   }
   /** 현재 계정 확인 후 보호 저장을 읽고 서버 조회를 통과한 자료만 화면에 복원합니다. */
   async initializeRecovery(key: string): Promise<void> {
@@ -164,7 +168,14 @@ export class ProposalSession {
           if (observed.proposal_id !== proposalId)
             throw new Error('복원된 추출 결과 ID가 서버 응답과 다릅니다.');
         }
-        this.forms.restore(restored.forms);
+        // 확인 실패 후 직접 편집한 같은 판본의 입력은 복구 사본보다 우선합니다.
+        const current = this.forms.snapshot();
+        this.forms.restore({
+          prepare: { ...restored.forms.prepare, ...current.prepare },
+          submit: { ...restored.forms.submit, ...current.submit },
+          decision: { ...restored.forms.decision, ...current.decision },
+          completion: { ...restored.forms.completion, ...current.completion },
+        });
         const recovery =
           restored.recovery && restored.pending
             ? { ...restored.recovery, operation: restored.pending.operation }
@@ -177,15 +188,17 @@ export class ProposalSession {
           decisionBatch: restored.decisionBatch ?? null,
           recovery,
           blocked: !!restored.record,
+          error: null,
           validation: null,
           review: null,
           receipt: null,
           recoveryNotice:
-            '종료 전 입력과 원래 버전을 복원했습니다. 현재 서버 후보를 대조하고 명시 선택해 주세요. 확인 체크는 초기화했습니다.',
+            '종료 전 입력과 원래 버전을 복원했습니다. 같은 버전에서 새로 작성한 초안은 유지하고 확인 체크는 초기화했습니다. 현재 서버 후보와 대조한 뒤 선택해 주세요.',
         });
         if (restored.execution) this.execution?.restore(restored.execution);
-      }
+      } else if (this.needsRecoveryRetry) this.#set({ recoveryNotice: null });
       this.#recoverySlot = slot;
+      this.#recoveryFailed = false;
     } catch (error: unknown) {
       this.#recoveryFailed = true;
       this.#set({

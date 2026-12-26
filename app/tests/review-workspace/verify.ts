@@ -906,6 +906,59 @@ async function checkReviewTargets(): Promise<void> {
     '새 근거',
   );
   await click('검토 초안 버리기');
+
+  // 전송 후 다른 선을 고르거나 상세를 열어도 원래 문서를 갱신합니다.
+  await js(`(() => {
+    const execute = wiki.workspace.execute;
+    const read = wiki.knowledge.read;
+    mapChecks.restoreApproval = () => { wiki.workspace.execute = execute; wiki.knowledge.read = read; };
+    wiki.knowledge.read = async request => {
+      const result = await read(request);
+      if (request.document === 'approved.md') {
+        const {relations} = result.data.effectiveGraph;
+        relations.push({...relations[0],object:'c',evidence:{quote:'다른 관계'}});
+      }
+      return result;
+    };
+    wiki.workspace.execute = async request => {
+      if (request.operation !== 'review') return execute(request);
+      const {document} = request.input;
+      const {access} = (await wiki.knowledge.read({document})).data;
+      await new Promise(resolve => mapChecks.finishApproval = resolve);
+      if (document === 'unknown.md')
+        return {ok:false,error:{code:'outcome_unknown',message:'응답 유실'}};
+      return {ok:true,data:{operation:'review',access,data:{
+        document,changed:true,event_id:'8'.repeat(32),
+        state_revision:'4'.repeat(64),cleanup_failures:[]
+      }}};
+    };
+  })()`);
+  for (const [path, message] of [
+    ['approved.md', '판단을 저장했습니다'],
+    ['unknown.md', '승인 저장 여부를 확인하지 못했습니다'],
+  ]) {
+    await openEdge(path);
+    await js(approve + '.click()');
+    await until('!!mapChecks.finishApproval');
+    const details = path === 'unknown.md';
+    const selection = details
+      ? "location.hash.includes('view=detail')"
+      : "document.querySelector('[data-slot=edge-quote]')?.textContent.includes('다른 관계')";
+    await js(
+      details
+        ? "document.querySelector('[data-slot=edge-quote]').click()"
+        : "document.querySelectorAll('[data-slot=edge-pill]')[1].click()",
+    );
+    await until(selection);
+    await js(
+      'mapChecks.before=mapChecks.reads; mapChecks.finishApproval(); mapChecks.finishApproval=null',
+    );
+    await until(
+      `mapChecks.reads > mapChecks.before && document.body.innerText.includes('${message}')`,
+    );
+    assert.equal(await js(selection), true);
+  }
+  await js('mapChecks.restoreApproval()');
 }
 
 /** 첫 쪽과 다음 쪽, 원문 복귀와 행 이동 중 저장 응답의 순서를 바꿔 봅니다. */
