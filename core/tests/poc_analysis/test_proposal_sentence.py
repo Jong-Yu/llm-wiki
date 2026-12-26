@@ -252,9 +252,13 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
         class PartAdapter(SentenceAdapter):
             fail_on = None
             links = rechecks = ()
+            conflicts = []
 
             def connect(self, prompt, schema):
                 """묶음 사이 연결 단계(D-194)의 합성 답. 뒤의 두 절을 잇고, 첫 절과는 같은 것으로 본다."""
+                if "conflicts" in schema["properties"]:
+                    # 서로 다르게 적힌 관계 살피기(D-210).
+                    return {"value": {"conflicts": self.conflicts}, "execution": {"provider": "codex"}}
                 if "against" in json.dumps(schema):
                     # 후보 다시 대조(D-205): 문서 전체를 받고, 정하지 못한 채 사람에게 남긴다.
                     self.rechecks += (prompt,)
@@ -349,8 +353,22 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 200, response.text[:300])
             self.assertTrue(ReviewStore(self.store).query("large.md")["claims"])
             adapter = PartAdapter(None)
-            result, _ = await extract(adapter)
+            # 두 절이 서로 다르게 적혔다고 나오면 양쪽 관계를 모두 확정하지 않고 사람의 승인으로 넘긴다(D-210).
+            quotes = ["장비2는 부품2를 사용한다.", "장비3는 부품3를 사용한다."]
+            adapter.conflicts = [{"relations": [1, 2], "quotes": quotes, "why": "서로 다르게 적혔다."}]
+            result, current = await extract(adapter)
             self.assertEqual((result["status"], len(adapter.prompts)), ("candidate_ready", 3))
+            waiting = [item for item in current["submission"]["relation_candidates"] if item["id"].startswith("conflict-")]
+            self.assertEqual([(item["evidence"], all(quote in item["reason"] for quote in quotes)) for item in waiting],
+                             [(quote, True) for quote in quotes])
+            self.assertFalse({item["evidence"] for item in current["submission"]["relations"]
+                              if item["predicate"] == "uses"} & set(quotes))
+            response = await self.http.post(f"/api/v1/tenants/{self.tenant}/analysis-proposals/{current['proposal_id']}/apply",
+                json=dict(request_id=uuid4().hex, expected_state_revision=current["state_revision"],
+                          candidate_revision=current["candidate_ref"]["candidate_revision"]))
+            self.assertEqual(response.status_code, 200, response.text[:300])
+            claims = ReviewStore(self.store).query("large.md")["claims"]
+            self.assertEqual(sum(item["needs_review"] for item in claims), 3)
             for prompt in adapter.prompts:
                 context = json.loads(json.loads(prompt.split("\nFIXED_INPUT_DATA\n")[-1])["components"]["data/context.json"])
                 review = next(row for row in context["documents"] if row["document"] == "large.md")["review"]
