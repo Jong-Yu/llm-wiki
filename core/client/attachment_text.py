@@ -7,6 +7,8 @@
 from datetime import date, datetime
 from pathlib import Path
 
+from core.common.sensitive import mask_text
+
 MAX_FILE_BYTES = 20 * 1024 * 1024
 IMAGE_FORMATS = {"png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"}
 FORMATS = {"docx", "xlsx", "pdf", "md", "txt"} | IMAGE_FORMATS
@@ -118,6 +120,7 @@ def read_attachment(path, extension, *, limit, ocr="auto", language="kor+eng"):
     text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
     if not text:
         raise AttachmentError("no_text_found")
+    text = mask_text(text)  # 채팅에 붙인 파일도 AI와 대화 기록에 넘기기 전에 가린다(D-211).
     cut = len(text) > limit
     return {"text": text[:limit], "total_chars": len(text), "truncated": cut or "rows_stopped_at_limit" in notes,
             "notes": sorted(notes)}

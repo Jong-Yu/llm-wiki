@@ -62,6 +62,14 @@ assert.deepEqual(
   conversionDiagnosticMessages(['unknown_code', 'pypdf_6.21.2']),
   [],
 );
+assert.deepEqual(
+  conversionDiagnosticMessages([
+    'pages 2,5: sensitive_values_masked (비밀번호 2개)',
+  ]),
+  [
+    '문서에 적힌 비밀번호·인증키·주민등록번호 값을 가리고 저장했습니다.',
+  ],
+);
 assert.equal(
   conversionGapExplanation(['slide 1: small_picture_not_ocr']),
   null,

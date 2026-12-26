@@ -3,6 +3,7 @@ from hashlib import sha256
 import re
 
 from core.common.json_codec import canonical_json_hash
+from core.common.sensitive import mask_text
 
 from core.modules.analysis_jobs.contracts import JobValidationError, identifier, revision
 from core.modules.analysis_inputs.contracts import InputCorruptError, InputLimitError
@@ -165,15 +166,16 @@ def publish(plans, workflow, report, body, authorize, now):
     """동일 요청의 공개된 묶음은 재사용하며 기존 변환 보고의 최신 포인터는 바꾸지 않는다."""
     selected = target(body)
     bound = binding(report, selected)
-    validate_content(body.content, body.method, selected, bound)
+    content = mask_text(body.content)
+    validate_content(content, body.method, selected, bound)
     payload = dict(workflow_id=workflow['workflow_id'], profile_id=plans.actor['profile_id'],
                    **{key: value for key, value in body.model_dump(exclude={'profile'}).items()
                       if key not in TARGET_FIELDS or value is not None})
     manifest = dict(workflow_id=workflow['workflow_id'], source_ref=workflow['source_ref'],
         conversion_ref=workflow['conversion_ref'], target=selected, **bound,
-        method=body.method, warnings=list(body.warnings), content_sha256=sha256(body.content.encode()).hexdigest(),
+        method=body.method, warnings=list(body.warnings), content_sha256=sha256(content.encode()).hexdigest(),
         created_at=now, origin='client_reported' if body.method == 'ocr' else 'user_entered')
-    return plans._publish_locked('corrections', body.request_id, payload, manifest, {'text': body.content}, authorize)
+    return plans._publish_locked('corrections', body.request_id, payload, manifest, {'text': content}, authorize)
 
 
 def load(plans, reference, *, workflow_id, source_ref, conversion_ref, report, page=None, selected_target=None):

@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | D-230 | `knowledge` | [등록 양식은 큰 문서도 끝까지 읽고, 근거가 조금 넘쳐도 완성본을 버리지 않기](domains/knowledge/DECISIONS.md#d-230--등록-양식은-큰-문서도-끝까지-읽고-근거가-조금-넘쳐도-완성본을-버리지-않기-2026-12-26) |
 | D-220 | `knowledge` | [좁게 읽어도 그 절의 제목부터 60줄까지 넓혀 주기](domains/knowledge/DECISIONS.md#d-220--좁게-읽어도-그-절의-제목부터-60줄까지-넓혀-주기-2026-12-26) |
+| D-211 | `sources` | [문서에 적힌 비밀번호·주민등록번호 값은 등록할 때 가리기](domains/sources/DECISIONS.md#d-211--문서에-적힌-비밀번호주민등록번호-값은-등록할-때-가리기-2026-12-26) |
 | D-210 | `analysis` | [문서가 서로 다르게 적은 관계는 양쪽 모두 사람이 승인한다](domains/analysis/DECISIONS.md#d-210--문서가-서로-다르게-적은-관계는-양쪽-모두-사람이-승인한다-2026-12-26) |
 | D-209 | `platform` | [문서의 Mermaid 그림을 앱에서 그리기](domains/platform/DECISIONS.md#d-209--문서의-mermaid-그림을-앱에서-그리기-2026-12-26) |
 | D-208 | `platform` | [반복 표가 있는 Word 양식은 docxtpl로 채우기](domains/platform/DECISIONS.md#d-208--반복-표가-있는-word-양식은-docxtpl로-채우기-2026-12-26) |

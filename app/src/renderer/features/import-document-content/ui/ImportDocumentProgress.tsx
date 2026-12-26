@@ -452,6 +452,12 @@ export function ImportDocumentProgress({
         {state.conversion?.historyWarning && (
           <p role="status">{state.conversion.historyWarning}</p>
         )}
+        {state.contentMasked && (
+          <p className={styles.notice} role="status">
+            문서에 적힌 비밀번호·인증키·주민등록번호 값을 가리고 등록했습니다.
+            가린 자리에는 ‘[비밀번호 가림]’처럼 표시됩니다.
+          </p>
+        )}
         {state.cleanupWarningCount > 0 && (
           <p className={`${styles.notice} ${styles.warning}`} role="status">
             저장은 완료됐지만 임시 파일 정리 경고가 {state.cleanupWarningCount}

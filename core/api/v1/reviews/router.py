@@ -3,7 +3,7 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request, Path
 from pydantic import JsonValue
-from core.api.dependencies import authorized, credential, access_value, envelope, scope_key
+from core.api.dependencies import authorized, credential, access_value, masked_envelope, scope_key
 from core.api.operations import json_operation, body_schema, reauthorize
 from core.api.schemas import Envelope
 from core.modules.access.policy import AccessScope
@@ -76,7 +76,7 @@ def events(query: Annotated[EventListQuery, Query()], scope: Annotated[AccessSco
     """전체 원장을 검증한 후 현재 범위·판본에 맞는 출력 페이지만 반환한다."""
     value = list_events(scope.store, query.document, tenant=scope.tenant, scope_key=scope_key(scope),
                         domain=scope.domain, viewpoint=scope.viewpoint, limit=query.limit, cursor=query.cursor)
-    return envelope({**value, "access": access_value(scope)})
+    return masked_envelope({**value, "access": access_value(scope)})
 
 
 @router.get("/documents/events/{event_id}", response_model=Envelope[dict[str, JsonValue]])
@@ -84,4 +84,4 @@ def event(event_id: Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")],
           query: Annotated[EventQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
     """과거 이벤트의 당시 주장·이유·주체·판본과 현재 보류 여부를 읽는다."""
     value = read_event(scope.store, query.document, event_id, domain=scope.domain, viewpoint=scope.viewpoint)
-    return envelope({**value, "access": access_value(scope)})
+    return masked_envelope({**value, "access": access_value(scope)})

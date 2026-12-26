@@ -127,6 +127,8 @@ const responseSchema = z.object({
     size_bytes: z.number().int().min(0).max(MAX_SOURCE_BYTES),
     registration_revision: hash.nullable(),
     receipt: receiptSchema.nullable(),
+    /** 서버가 글 원본의 비밀번호·주민등록번호 등을 가리고 저장했는지 (이전 서버에는 없음) */
+    content_masked: z.boolean().optional(),
     cleanup_failures: z.array(z.record(z.string(), z.unknown())).max(10),
     replayed: z.boolean(),
     access: accessSchema,
@@ -594,11 +596,16 @@ export class SourceRegistrationService {
     const profile = workspace.profiles.find(
       (item: WorkspaceProfile): boolean => item.id === workspace.defaultProfile,
     );
+    // 가린 글은 보낸 파일과 지문이 다릅니다. 글 형식에서 서버가 가렸다고 밝힌 때만 허용합니다.
+    const contentMasked =
+      data.content_masked === true &&
+      (attempt.format === 'md' || attempt.format === 'txt');
     if (
       !profile ||
       data.request_id !== requestId ||
-      data.source_sha256 !== attempt.sourceSha256 ||
-      data.size_bytes !== attempt.sizeBytes ||
+      (!contentMasked &&
+        (data.source_sha256 !== attempt.sourceSha256 ||
+          data.size_bytes !== attempt.sizeBytes)) ||
       (attempt.sourceId !== null && data.source_id !== attempt.sourceId) ||
       data.access.user_id !== session.userId ||
       data.access.tenant !== session.selection.tenant ||
@@ -618,6 +625,7 @@ export class SourceRegistrationService {
       connectionId: session.connectionId,
       requestId,
       cleanupWarningCount: data.cleanup_failures.length,
+      ...(contentMasked ? { contentMasked } : {}),
       access: {
         userId: data.access.user_id,
         tenant: data.access.tenant,

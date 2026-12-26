@@ -9,6 +9,7 @@ from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
 from core.common.json_codec import canonical_json_hash
+from core.common.sensitive import mask_units
 from core.modules.analysis_inputs import files as inputs_files, capture
 from core.modules.analysis_inputs.contracts import InputConflictError, InputLimitError, InputCorruptError
 from core.modules.analysis_jobs.store import JobStore
@@ -124,6 +125,8 @@ class PlanStore:
             raise ValueError("Bounded warnings and unread ranges are required")
         if value["complete"] and value["unread_ranges"]:
             raise ValueError("Unread ranges must not be marked complete")
+        # 이전 앱이나 다른 클라이언트가 가리지 않고 보낸 값도 저장하지 않는다(D-211).
+        units, masked = mask_units(units)
         components = {unit["unit_id"]: unit["content"] for unit in units}
         if sum(len(text.encode()) for text in components.values()) > MAX_TEXT_BYTES:
             raise InputLimitError("Converted text exceeds the complete byte limit")
@@ -144,7 +147,7 @@ class PlanStore:
             manifest = {"source_ref": value["source_ref"], "method": value["method"], "origin": "client_reported",
                 "complete": value["complete"], "unread_ranges": value["unread_ranges"], "warnings": value["warnings"],
                 "coverage": "reported_units_only", "original_coverage": "not_verified",
-                "semantic_validation": "not_run", "units": [{k: v for k, v in unit.items() if k != "content"} for unit in units]}
+                "semantic_validation": "not_run", **({"masked_values": masked} if masked else {}), "units": [{k: v for k, v in unit.items() if k != "content"} for unit in units]}
             if part:
                 manifest.update(conversion_request_id=value['conversion_request_id'], part_index=value['part_index'])
             return self._publish_locked("conversion_parts" if part else "conversions", value["request_id"], value, manifest, components, authorize)

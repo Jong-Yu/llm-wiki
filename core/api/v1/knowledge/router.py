@@ -4,7 +4,7 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import JsonValue
-from core.api.dependencies import authorized, access_value, envelope, credential, scope_key
+from core.api.dependencies import authorized, access_value, masked_envelope, credential, scope_key
 from core.api.operations import json_operation, body_schema
 from core.api.schemas import Envelope
 from core.modules.access.policy import AccessScope
@@ -44,7 +44,7 @@ def knowledge(query: Annotated[DocumentKnowledgeQuery, Query()], scope: Annotate
     value = ReviewStore(scope.store).query(query.document, domain=scope.domain, viewpoint=scope.viewpoint)
     if query.claim_id is not None:
         value = focus_claim(value, query.claim_id)
-    return envelope({**value, "access": access_value(scope)})
+    return masked_envelope({**value, "access": access_value(scope)})
 
 
 @router.get("/documents/search", response_model=Envelope[dict[str, JsonValue]])
@@ -53,11 +53,11 @@ def search(query: Annotated[SearchQuery, Query()], scope: Annotated[AccessScope,
     if query.group_sources:
         value = search_catalogue(scope.store, query.query, query.limit, scope_key=scope_key(scope),
                                  include_status=query.include_status)
-        return envelope({**_with_status(scope.store, value, query.include_status), "access": access_value(scope)})
+        return masked_envelope({**_with_status(scope.store, value, query.include_status), "access": access_value(scope)})
     value = search_documents(scope.store, query.query, query.limit, read_error_code=_error_code)
     # 목록에는 아직 위키로 변환되지 않은 등록 원본도 보이므로 제목 검색 결과를 따로 덧붙인다.
     sources = SourceStore(scope.store).search_titles(query.query, query.limit)
-    return envelope({**_with_status(scope.store, value, query.include_status), "sources": sources, "access": access_value(scope)})
+    return masked_envelope({**_with_status(scope.store, value, query.include_status), "sources": sources, "access": access_value(scope)})
 
 
 def _with_status(store, value, include_status):
@@ -72,14 +72,14 @@ def _with_status(store, value, include_status):
 def ontology(query: Annotated[KnowledgeQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
     """현재 원문과 대조한 기계층을 읽는다. 전문가 판단은 knowledge API에서 별도로 읽는다."""
     value = OntologyStore(scope.store).query(query.document, domain=scope.domain, viewpoint=scope.viewpoint)
-    return envelope({**value, "access": access_value(scope)})
+    return masked_envelope({**value, "access": access_value(scope)})
 
 
 @router.get("/documents/connections", response_model=Envelope[dict[str, JsonValue]])
 def connections(query: Annotated[ConnectionsQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
     """명시 링크와 이름·유형이 같은 미확정 후보를 합치지 않고 반환한다."""
     value = OntologyStore(scope.store).connections(query.document, query.limit)
-    return envelope({**value, "access": access_value(scope)})
+    return masked_envelope({**value, "access": access_value(scope)})
 
 
 @router.post("/knowledge/context/query", response_model=Envelope[dict[str, JsonValue]], openapi_extra=body_schema(ContextRequest))

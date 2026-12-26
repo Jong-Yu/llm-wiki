@@ -8,6 +8,7 @@ from core.modules.reviews.values import actor_basis
 from hashlib import sha256
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.sensitive import mask_basis
 from core.modules.documents.listing import (
     _encode_cursor, _decode_cursor, CatalogChangedError, InvalidCursorError,
 )
@@ -283,7 +284,7 @@ def lookup_view(value, question):
                            "document": item["document"], "tenant": actor["tenant"], "profile": actor["profile_id"]}},
                        "line_count": len(_lines(item["content"])), "bytes": len(item["content"].encode()),
                        "claim_decisions": decisions, "policies": len(knowledge.get("policies", []))})
-    evidence = lookup_evidence(value, question)
+    evidence = lookup_evidence(mask_basis(value), question)
     view = {"kind": "question_lookup", "scope": value["scope"], "retrieval": value["retrieval"],
             "documents": listed, "evidence": evidence, "can_prepare": value["can_prepare"],
             "complete": value["complete"] and evidence["complete"], "truncated": value["truncated"],

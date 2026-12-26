@@ -16,6 +16,7 @@ job_id는 분석 작업, run_id는 그 작업의 이번 실행, request_id는 �
 
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.sensitive import mask_text
 from core.modules.access.policy import AccessDenied, PolicyError
 from core.modules.analysis_inputs import bundles, capture, contracts as inputs_limits
 from core.modules.analysis_inputs.store import InputStore
@@ -81,7 +82,7 @@ class ResultStore:
         else:
             if type(content) is not str:
                 raise ResultError("invalid_submission")
-            value = {"content": content}
+            value = {"content": mask_text(content)}
         if execution is not None:
             value["execution"] = execution
         self._report_options(value, diagnostics, save)

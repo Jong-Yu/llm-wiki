@@ -31,6 +31,10 @@ const diagnosticMessages: ReadonlyMap<string, string> = new Map([
     'pptx_diagram_relations_need_review',
     '도식의 연결 관계를 확인하지 못해 설명을 자동으로 추가하지 않았습니다. 원본을 확인해 주세요.',
   ],
+  [
+    'sensitive_values_masked',
+    '문서에 적힌 비밀번호·인증키·주민등록번호 값을 가리고 저장했습니다.',
+  ],
   ['picture_content_not_read', '그림의 내용을 읽지 못했습니다.'],
   [
     'picture_too_large_not_read',
@@ -67,7 +71,10 @@ const contentGapCodes: ReadonlySet<string> = new Set([
 
 /** 위치가 붙은 보고와 개별 진단에서 같은 원인 코드를 읽습니다. */
 function diagnosticCode(value: string): string {
-  return value.slice(value.lastIndexOf(':') + 1).trim();
+  return value
+    .slice(value.lastIndexOf(':') + 1)
+    .replace(/ \([^()]*\)$/, '')
+    .trim();
 }
 
 /** 알려진 내용 경고만 원인별로 한 번 표시하며 도구 버전이나 미확인 원인은 해석하지 않습니다. */

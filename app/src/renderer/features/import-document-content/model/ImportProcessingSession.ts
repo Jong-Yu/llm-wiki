@@ -8,7 +8,10 @@ import type {
   SourceConversionScope,
   SourceConversionRun,
 } from '@contracts/sourceConversion.contract';
-import { conversionNeedsTextReview } from '@contracts/sourceConversion.contract';
+import {
+  conversionNeedsTextReview,
+  isMaskedWarning,
+} from '@contracts/sourceConversion.contract';
 import { importProcessingApi } from '../api/importProcessing.api';
 import type {
   ImportRegisteredSource,
@@ -75,6 +78,7 @@ export class ImportProcessingSession {
       scopeInvalid: false,
       document: null,
       cleanupWarningCount: registered.cleanupWarningCount,
+      contentMasked: registered.contentMasked === true,
     };
     if (restored) this.#restore(restored);
   }
@@ -340,6 +344,9 @@ export class ImportProcessingSession {
       canRefresh: true,
       cleanupWarningCount:
         this.#registered.cleanupWarningCount + (run.cleanupWarning ? 1 : 0),
+      contentMasked:
+        this.#snapshot.contentMasked ||
+        (run.report?.warnings.some(isMaskedWarning) ?? false),
     });
     if (
       run.state === 'running' ||

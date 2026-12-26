@@ -293,3 +293,51 @@ assert.equal(writes, before);
 console.log(
   'PASS stale CAS refusal, independent new-version processing and no source-only registration',
 );
+
+/** 가짜 비밀번호가 든 글은 가린 채 등록되고, 지문이 달라도 앱이 등록 완료로 확인해야 합니다. */
+const maskedRequest = {
+  connectionId: scope.connectionId,
+  expectedScope: {
+    userId: scope.userId,
+    tenant: scope.tenant,
+    profileId: scope.profileId,
+    policyRevision: scope.policyRevision,
+    accessRevision: scope.accessRevision,
+  },
+  kind: 'text' as const,
+  requestId: '3'.repeat(32),
+  title: '접속 안내',
+  format: 'md' as const,
+  content: '관리자 비밀번호: Fake!pass77\n비밀번호 입력 화면 설명\n',
+};
+const masked = await service.register(maskedRequest);
+assert.ok(masked.ok && masked.data.state === 'complete');
+assert.equal(masked.data.contentMasked, true);
+const maskedReceipt = await service.receipt({
+  connectionId: scope.connectionId,
+  requestId: maskedRequest.requestId,
+});
+assert.ok(maskedReceipt.ok && maskedReceipt.data.state === 'complete');
+assert.equal(maskedReceipt.data.contentMasked, true);
+const maskedBytes = await documentReader.readSourceOriginal({
+  connectionId: scope.connectionId,
+  sourceId: masked.data.item.sourceId,
+  sourceVersion: masked.data.item.sourceVersion,
+  sourceSha256: masked.data.item.sourceSha256,
+  sizeBytes: masked.data.item.sizeBytes,
+  format: masked.data.item.format,
+});
+assert.ok(maskedBytes.ok);
+assert.equal(
+  Buffer.from(maskedBytes.data.bytes).toString('utf8'),
+  '관리자 비밀번호: [비밀번호 가림]\n비밀번호 입력 화면 설명\n',
+);
+assert.equal(
+  importProcessingSession(scope, masked.data, draft).getSnapshot()
+    .contentMasked,
+  true,
+);
+assert.ok(original.ok && !('contentMasked' in original.data));
+console.log(
+  'PASS text with a fake password is stored masked and confirmed by the app and its receipt',
+);

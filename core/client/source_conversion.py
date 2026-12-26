@@ -21,13 +21,14 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 import httpx2
+from core.common.sensitive import mask_report
 from core.runtime.client_platform import is_windows, private_directory
 from core.runtime.client_process import WindowsJob, process_arguments, spawn_options, stop_windows
 from .analysis import _private_directory, server_url
 from .transport import AnalysisClientError, api_call, request_when_free
 from .source_conversion_worker import atomic_json, transient_checkpoint_error
 from .source_conversion_report import empty_conversion, interrupt_conversion, retain_empty_attempt
-from .source_conversion_parts import needs_parts
+from .source_conversion_parts import needs_parts, same_text
 
 MAX_ORIGINAL = 20 * 1024 * 1024
 MAX_CONVERSION_SECONDS = 30 * 60
@@ -295,7 +296,7 @@ def checked_receipt(value, body, conversion_id):
     components = {unit["unit_id"]: unit["content"] for unit in body["units"]}
     if (manifest.get("id") != conversion_id or any(manifest.get(key) != body[key] for key in
             ("request_id", "source_ref", "method", "complete", "warnings", "unread_ranges"))
-            or manifest.get("units") != units or value.get("components") != components
+            or manifest.get("units") != units or not same_text(manifest, value.get("components"), components)
             or re.fullmatch(r"[a-f0-9]{64}", value.get("revision", "")) is None):
         raise AnalysisClientError("conversion_receipt_mismatch")
     return {"state": "saved", "conversion_ref": {"conversion_id": conversion_id,
@@ -427,6 +428,11 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
             conversion, local["ai_pictures"] = await read_pictures(path, conversion, result_path, pictures, ai,
                 language=ocr_language, ocr=ocr, timeout=timeout - (time.monotonic() - started),
                 idle_timeout=idle_timeout, cancel_file=cancel_file)
+        masked = mask_report(conversion)
+        if masked is not conversion:
+            # 읽은 글은 이 PC에서 먼저 가린다. 서버 저장·AI 입력·작업 폴더의 보고가 모두 가린 글을 쓴다(D-211).
+            conversion = masked
+            atomic_json(result_path, conversion)
         local["conversion"] = conversion
         if conversion.get("worker_failure"):
             # 시도 방식과 별개로 실제 worker 실패 코드를 유지한다.

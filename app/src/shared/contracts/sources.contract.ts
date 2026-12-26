@@ -123,6 +123,8 @@ const registrationBase = z.object({
   connectionId: z.string().min(1),
   requestId: identifier,
   cleanupWarningCount: z.number().int().min(0),
+  /** 저장한 글에서 비밀번호·주민등록번호 등을 가렸을 때만 있습니다. */
+  contentMasked: z.literal(true).optional(),
   access: documentListPageSchema.shape.access,
 });
 const registrationRecord = z.discriminatedUnion('state', [

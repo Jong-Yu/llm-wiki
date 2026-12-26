@@ -3,6 +3,7 @@ from copy import deepcopy
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.evidence_transport import expand_initial_citations, initial_citation_encoding
+from core.common.sensitive import mask_basis
 from core.modules.knowledge.question_evidence import (RANKED_SEARCH_POLICY, SECTION_WINDOW_READ_POLICY, WHOLE_WINDOW_READ_POLICY,
                                                      read_evidence, resolve_evidence_ids)
 from .question_basis import QuestionBasisStore, is_basis_reference
@@ -113,7 +114,8 @@ class QuestionGrounding:
     """QuestionRunStore의 동일 소유권·조정 잠금·사용권 안에서만 근거를 제공한다."""
 
     def _full_basis(self, basis):
-        return QuestionBasisStore(self.scope).load(basis) if is_basis_reference(basis) else basis
+        # 가리기 전에 등록한 문서의 값도 AI 입력·인용·답변으로 나가지 않는다(D-211).
+        return mask_basis(QuestionBasisStore(self.scope).load(basis) if is_basis_reference(basis) else basis)
 
     def _check_initial_transport(self, record, result):
         encoding = initial_citation_encoding(record["data"])

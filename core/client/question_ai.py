@@ -9,6 +9,7 @@ from jsonschema import Draft202012Validator
 
 from core.common.json_codec import canonical_json_hash
 from core.common.evidence_transport import initial_citation_encoding
+from core.common.sensitive import mask_text
 from core.client.ai.contracts import MAX_PROMPT_BYTES
 from core.client.transport import AnalysisClientError
 from core.client import question_interaction as interaction
@@ -162,6 +163,11 @@ def answer_payload(result, *, handoff, prompt):
         if "clarification" in value:
             interaction.clarification(value["content"], value["clarification"]["options"],
                                       value["clarification"].get("option_details"))
+        content = mask_text(value["content"])
+        if content != value["content"]:
+            # 가린 자리만큼 글자 위치가 밀리므로 인용 위치 표시는 함께 보내지 않는다(D-211).
+            value = {**value, "content": content}
+            result = {key: item for key, item in result.items() if key != "citation_uses"}
         digest = sha256(prompt.encode("utf-8")).hexdigest()
         if observed.get("status") != "completed" or observed.get("prompt_sha256") != digest:
             raise ValueError()

@@ -6,6 +6,7 @@ import re
 import httpx2
 
 from core.client.transport import AnalysisClientError, request_when_free
+from core.common.sensitive import contains_mark
 
 PART_TEXT_BYTES = 4 * 1024 * 1024
 PART_TRANSPORT_BYTES = 6 * 1024 * 1024
@@ -56,6 +57,14 @@ def _id(kind, tenant, user, request):
     return sha256(f'{kind}:{tenant}:{user}:{request}'.encode()).hexdigest()[:32]
 
 
+def same_text(manifest, stored, sent):
+    """저장된 글이 보낸 글과 같은지 본다. 서버가 더 가렸다고 밝힌 때만 가린 칸이 달라도 받는다(D-211)."""
+    if stored == sent:
+        return True
+    return (bool(manifest.get('masked_values')) and isinstance(stored, dict) and stored.keys() == sent.keys()
+            and all(stored[key] == sent[key] or contains_mark(stored[key]) for key in sent))
+
+
 def _part_receipt(value, body, part_id):
     """저장된 본문·출처·순서까지 대조해 다른 응답을 현재 부분 영수증으로 쓰지 않는다."""
     manifest = value.get('manifest', {})
@@ -63,10 +72,11 @@ def _part_receipt(value, body, part_id):
             or any(manifest.get(key) != body[key] for key in
                    ('request_id', 'conversion_request_id', 'part_index', 'source_ref', 'method', 'complete', 'warnings', 'unread_ranges'))
             or manifest.get('units') != [{key: val for key, val in unit.items() if key != 'content'} for unit in body['units']]
-            or value.get('components') != {unit['unit_id']: unit['content'] for unit in body['units']}
+            or not same_text(manifest, value.get('components'), {unit['unit_id']: unit['content'] for unit in body['units']})
             or re.fullmatch(r'[a-f0-9]{64}', value.get('revision', '')) is None):
         raise AnalysisClientError('conversion_part_receipt_mismatch')
-    return {'part_id': part_id, 'part_revision': value['revision']}
+    return {'part_id': part_id, 'part_revision': value['revision']}, sum(
+        len(text.encode()) for text in value['components'].values())
 
 
 def _error_code(response):
@@ -106,16 +116,17 @@ async def submit(http, base, query, body, user, emit):
         selected = parts(body)
         # 첫 부분의 응답이 오기 전에 종료되어도 main이 저장 시도를 같은 요청으로 복구한다.
         emit('submit', completed=0, total=len(selected) + 1)
-        references = []
+        references, stored_bytes = [], 0
         for index, units in enumerate(selected):
             request_id = sha256(f"conversion-part:{body['request_id']}:{index}".encode()).hexdigest()[:32]
             value = {**body, 'request_id': request_id, 'conversion_request_id': body['request_id'],
                      'part_index': index, 'units': units}
             part_id = _id('conversion_parts', tenant, user, request_id)
-            reference = await _write_then_read(http, base + '/analysis-conversion-parts',
+            reference, size = await _write_then_read(http, base + '/analysis-conversion-parts',
                 base + '/analysis-conversion-parts/' + part_id + query, value,
                 lambda result: _part_receipt(result, value, part_id))
             references.append(reference)
+            stored_bytes += size
             emit('submit', completed=index + 1, total=len(selected) + 1)
         final = {key: value for key, value in body.items() if key != 'units'} | {'parts': references}
 
@@ -124,7 +135,7 @@ async def submit(http, base, query, body, user, emit):
             if (manifest.get('id') != conversion_id or any(manifest.get(key) != final[key] for key in
                     ('request_id', 'source_ref', 'method', 'complete', 'warnings', 'unread_ranges', 'parts'))
                     or manifest.get('unit_count') != len(body['units'])
-                    or manifest.get('text_bytes') != sum(len(unit['content'].encode()) for unit in body['units'])
+                    or manifest.get('text_bytes') != stored_bytes
                     or re.fullmatch(r'[a-f0-9]{64}', result.get('revision', '')) is None):
                 raise AnalysisClientError('conversion_receipt_mismatch')
             return {'state': 'saved', 'conversion_ref': {'conversion_id': conversion_id,

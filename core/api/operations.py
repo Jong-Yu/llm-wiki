@@ -7,7 +7,7 @@
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 from core.api.concurrency import run_owned_thread
-from core.api.dependencies import access_value, envelope
+from core.api.dependencies import access_value, envelope, masked_envelope
 from core.api.errors import error_response
 from core.api.ingress import RequestInputError, read_json_model
 from core.common.access import access_basis
@@ -57,7 +57,8 @@ async def json_operation(request, tenant, token, model, permission, operation, *
         def execute():
             scope = reauthorize(request, tenant, token, permission, getattr(value, "profile", None))
             result = operation(scope, value)
-            return envelope({**result, "access": access_value(scope)})
+            wrap = masked_envelope if permission == "read" else envelope
+            return wrap({**result, "access": access_value(scope)})
         result = await run_owned_thread(execute)
         if created:
             status = 200 if result["data"].get("replayed") else 201
