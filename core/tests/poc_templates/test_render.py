@@ -312,6 +312,8 @@ class TemplateRenderTests(unittest.TestCase):
             with self.subTest(unsafe=unsafe):
                 with ZipFile(BytesIO(original)) as source:
                     modified = package({**{name: source.read(name) for name in source.namelist() if name != "[Content_Types].xml"}, unsafe: b"bad"})
+                # Windows의 zipfile은 쓸 때 \\를 /로 바꾸므로 파일 안의 이름을 되돌린다.
+                modified = modified.replace(unsafe.replace("\\", "/").encode(), unsafe.encode())
                 self.assertFalse(inspect_template("bad.docx", modified)["supported"])
         output = BytesIO(original)
         with ZipFile(output, "a") as archive:
