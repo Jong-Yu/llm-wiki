@@ -1,6 +1,8 @@
 """등록 템플릿의 전체 원문 선조회가 판단을 가리지 않는 범위만 고정한다."""
 
 TEMPLATE_MAX_EVIDENCE_READS = 16
+# 큰 문서의 전체 원문 조회 상한. 이전 앱은 위 16회 계약만 읽으므로 새 필드로 따로 알린다.
+TEMPLATE_MAX_SOURCE_READS = 64
 SOURCE_PREFETCH_MODE = "all_source_passages_v1"
 
 

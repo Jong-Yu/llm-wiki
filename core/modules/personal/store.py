@@ -40,8 +40,8 @@ class PersonalLimitError(ValueError):
 
 
 def _maximum(kind):
-    """대화만 공통 JSON 한도보다 크게 둔다. 없으면 공통 한도를 쓴다."""
-    return MAX_CONVERSATION_BYTES if kind == "conversations" else None
+    """대화와, 읽은 원문을 함께 보관하는 질문 작업만 공통 JSON 한도보다 크게 둔다. 없으면 공통 한도를 쓴다."""
+    return MAX_CONVERSATION_BYTES if kind in {"conversations", "question-runs"} else None
 
 
 def timestamp():
