@@ -2,7 +2,11 @@ import type { AnalysisJob } from '@contracts/analysis.contract';
 import { questionRunsGateway } from '@renderer/platform/questionRuns';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { finishedScopeKey, restoreFinished } from '../model/finishedActivities';
-import { assertSessionScope, readSessionScope } from './aiSessions.api';
+import {
+  assertSessionScope,
+  questionTitle,
+  readSessionScope,
+} from './aiSessions.api';
 
 /** 복원을 위해 읽는 작업 페이지의 상한입니다(페이지당 20건). */
 const maxPages = 20;
@@ -76,8 +80,8 @@ export async function readFinishedQuestionTitles(
     if (!result.ok) return new Map();
     for (const item of result.data.items) {
       if (!wanted.has(item.id)) continue;
-      const first = item.title.split(/[\r\n]/u, 1)[0]?.trim();
-      if (first) names.set(item.id, Array.from(first).slice(0, 90).join(''));
+      const title = questionTitle(item.title);
+      if (title) names.set(item.id, title);
     }
     cursor = result.data.nextCursor;
     if (!cursor) break;

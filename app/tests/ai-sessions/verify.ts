@@ -62,7 +62,7 @@ const detail: QuestionDetail = {
   id: question,
   conversationId: conversation,
   questionTurnId: id,
-  question: '검증 질문',
+  question: '검증 질문\n\n[출력 형식 안내 — 내부 지시문]',
   profileId: 'default',
   basisRevision: revision,
   evidence: [],
@@ -225,6 +225,7 @@ try {
     first.items[1]?.href,
     `/chat?conversationId=${conversation}&questionRunId=${question}`,
   );
+  assert.equal(first.items[1]?.title, '검증 질문');
   assert.equal(first.incomplete, true);
   console.log(
     'PASS session targets preserve job/conversation/run identity and unknown save state',

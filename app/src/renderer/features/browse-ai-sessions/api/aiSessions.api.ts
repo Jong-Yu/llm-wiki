@@ -228,6 +228,16 @@ function comparisonStatus(
   return status === 'complete' ? '완료' : '일부 완료';
 }
 
+/** 질문 뒤에 붙는 양식·첨부 안내는 줄을 바꿔 시작하므로 사용자가 쓴 첫 줄만 짧은 제목으로 씁니다. */
+export function questionTitle(content: string): string {
+  const first =
+    content
+      .trim()
+      .split(/[\r\n]/u, 1)[0]
+      ?.trim() ?? '';
+  return Array.from(first).slice(0, 90).join('');
+}
+
 /** 서버에 저장된 분석과 질문의 한 페이지를 읽고 각각의 불완전 범위를 남깁니다. */
 export async function readSessionPage(
   scope: QuestionSession,
@@ -355,7 +365,7 @@ export async function readSessionPage(
               return {
                 id: item.id,
                 kind: 'question',
-                title: item.title,
+                title: questionTitle(item.title),
                 status: '대상 확인 불가',
                 target: result.error.message,
                 href: null,
@@ -365,7 +375,7 @@ export async function readSessionPage(
             return {
               id: item.id,
               kind: 'question',
-              title: result.data.question,
+              title: questionTitle(result.data.question),
               status: questionStatus(result.data),
               target: 'AI 대화',
               href: `/chat?conversationId=${encodeURIComponent(result.data.conversationId)}&questionRunId=${item.id}`,
@@ -386,7 +396,7 @@ export async function readSessionPage(
               items.push({
                 id: item.id,
                 kind: 'question',
-                title: item.title,
+                title: questionTitle(item.title),
                 status: '조회 실패',
                 target: '현재 연결을 확인한 뒤 다시 조회해 주세요.',
                 href: null,
