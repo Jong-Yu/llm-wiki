@@ -33,6 +33,7 @@ import { AppShell } from '@renderer/app/AppShell';
 import { TooltipProvider } from '@renderer/shared/ui/kit';
 import { visualActivity } from '../ai-sessions/visualFixtures';
 const visual = new URLSearchParams(location.search).has('visual');
+const followUp = new URLSearchParams(location.search).get('follow-up');
 const clarificationMode = new URLSearchParams(location.search).has(
   'clarification',
 );
@@ -84,6 +85,7 @@ let entry: RecoveryEntry = {
         title: visual ? '센서 경고 조건 정리' : '대화 A',
         draft: visual || clarificationMode ? '' : 'A의 초안',
         runId: visual ? null : '7'.repeat(32),
+        questionTurnId: followUp ? '4'.repeat(32) : null,
       },
       {
         ...emptyChat(),
@@ -137,6 +139,8 @@ const run: {
   errorCode: null,
 };
 const checks = {
+  externalQuestion: false,
+  recovery: (): string => entry.payload,
   failSave: false,
   answerMode: 'ordinary' as 'ordinary' | 'file' | 'empty' | 'failed',
   forgetSaved: (): void => savedResults.clear(),
@@ -176,7 +180,7 @@ const checks = {
     connection.data.workspaces[0].permissions = ['read'];
   },
 };
-/** 추가 질문의 대기·응답·최종 결과를 서버 저장 기록으로 모의합니다. */
+/** 추가 질문과 재시도의 질문·답변을 서버 저장 기록으로 모의합니다. */
 function clarificationRecord(): ChatEnvelope {
   const events: ChatTurn[] = [
     {
@@ -198,12 +202,21 @@ function clarificationRecord(): ChatEnvelope {
       },
     },
   ];
+  if (followUp === 'retry') events.pop();
+  else if (followUp)
+    events[1] = {
+      id: 'e'.repeat(32),
+      role: 'assistant',
+      reply_to: '4'.repeat(32),
+      content: '자료에서 확인되지 않음',
+      support: { level: 'none', gaps: [] },
+    };
   if (checks.replyId)
     events.push({
       id: checks.replyId,
       role: 'user',
       content: checks.replyContent,
-      clarification_turn_id: 'e'.repeat(32),
+      ...(!followUp ? { clarification_turn_id: 'e'.repeat(32) } : {}),
       status: 'complete',
     });
   if (checks.replyFinal)
@@ -211,12 +224,18 @@ function clarificationRecord(): ChatEnvelope {
       id: 'd'.repeat(32),
       role: 'assistant',
       content: '하한 미달 조건을 원래 자료에서 확인했습니다.',
-      reply_to: checks.replyId,
+      reply_to: checks.replyId || '4'.repeat(32),
       status: 'complete',
       citations: [],
     });
+  if (checks.externalQuestion)
+    events.push({ id: b, role: 'user', content: '다른 기기에서 보낸 질문' });
   return {
-    revision: checks.clarificationRevision,
+    revision: checks.externalQuestion
+      ? '5'.repeat(64)
+      : followUp && checks.replyFinal
+        ? '3'.repeat(64)
+        : checks.clarificationRevision,
     record: {
       id: a,
       kind: 'conversations',
@@ -234,20 +253,51 @@ function clarificationRecord(): ChatEnvelope {
 function clarificationDetail(runId: string): QuestionDetail {
   const continued = runId === '8'.repeat(32);
   const complete = !continued || checks.replyFinal;
+  const failed = !continued && followUp === 'retry';
+  const hasAnswer = complete && (continued || !followUp);
   return {
     id: runId,
     conversationId: a,
-    questionTurnId: continued ? checks.replyId : '4'.repeat(32),
+    questionTurnId:
+      continued && checks.replyId ? checks.replyId : '4'.repeat(32),
     question: '센서 경고',
     profileId: 'default',
     basisRevision: rev,
     evidence: [],
     stateRevision: rev,
-    status: complete ? 'complete' : checks.replyStarted ? 'running' : 'queued',
+    status: failed
+      ? 'failed'
+      : complete
+        ? 'complete'
+        : checks.replyStarted
+          ? 'running'
+          : 'queued',
     progress: '',
     leaseStatus: !complete && checks.replyStarted ? 'active' : 'none',
-    receipts: [],
-    answers: complete
+    receipts:
+      followUp && continued && complete
+        ? [
+            {
+              record_id: runId,
+              request_id: answer,
+              state: 'complete',
+              saved: true,
+              cleanup_failures: [],
+              receipt: {
+                conversation_id: a,
+                conversation_revision: '3'.repeat(64),
+                question_run_id: runId,
+                answer_turn_id: 'd'.repeat(32),
+                basis_snapshot_revision: rev,
+                human_approval: false,
+                semantic_validation: 'not_run',
+                citation_validation: 'checked',
+                execution: {},
+              },
+            },
+          ]
+        : [],
+    answers: hasAnswer
       ? [
           {
             turnId: continued ? 'd'.repeat(32) : 'e'.repeat(32),
@@ -355,6 +405,8 @@ Object.defineProperty(window, 'wiki', {
       }),
     },
     questionRuns: {
+      webSearch: async (): Promise<unknown> => ({ web: null }),
+      searchTerms: async (): Promise<unknown> => ({ terms: [] }),
       create: async (request: QuestionCreateRequest): Promise<unknown> => {
         checks.creates.push(request);
         return { ok: true, data: clarificationDetail('8'.repeat(32)) };
@@ -368,7 +420,7 @@ Object.defineProperty(window, 'wiki', {
         questionRunId: string;
       }): Promise<unknown> => {
         checks.localReads += 1;
-        if (clarificationMode) return { ok: true, data: null };
+        if (clarificationMode || followUp) return { ok: true, data: null };
         const result = {
           ok: true,
           data: {
@@ -406,7 +458,7 @@ Object.defineProperty(window, 'wiki', {
       },
       read: async (request: { questionRunId: string }): Promise<unknown> => (
         (checks.runReads += 1),
-        clarificationMode
+        clarificationMode || followUp
           ? ((checks.replyFinal = checks.replyStarted),
             { ok: true, data: clarificationDetail(request.questionRunId) })
           : {
@@ -477,7 +529,25 @@ Object.defineProperty(window, 'wiki', {
       execute: async (request: WorkspaceRequest): Promise<unknown> => {
         workspaceRequestSchema.parse(request);
         calls.push(request);
-        if (clarificationMode && request.operation === 'appendTurn') {
+        if (followUp && request.operation === 'questionContext')
+          return {
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data: {
+                can_prepare: true,
+                complete: true,
+                truncated: false,
+                skipped: [],
+              },
+            },
+          };
+        if (
+          (clarificationMode || followUp) &&
+          request.operation === 'appendTurn'
+        ) {
           if (checks.delayReply) {
             checks.replyDelayed = true;
             await new Promise<void>((done: () => void): void => {
@@ -606,7 +676,7 @@ Object.defineProperty(window, 'wiki', {
         }
         if (request.operation === 'conversation') {
           const id = request.input.record_id;
-          if (clarificationMode && id === a)
+          if ((clarificationMode || followUp) && id === a)
             return {
               ok: true,
               data: {

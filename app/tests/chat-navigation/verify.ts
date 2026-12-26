@@ -100,6 +100,63 @@ async function expectProgress(phase: string, message: string): Promise<void> {
     1,
   );
 }
+/** 새 실행이 끝나면 같은 대화의 답과 작성 중이던 질문을 함께 표시합니다. */
+async function verifyFollowUp(
+  mode: 'web' | 'retry',
+  pinned: boolean,
+): Promise<void> {
+  const conversation = 'a'.repeat(32);
+  const pin = pinned
+    ? '&questionRunId=' + '7'.repeat(32) + '&panel=history'
+    : '';
+  const selection =
+    pinned && mode === 'web'
+      ? '&answer=' + 'e'.repeat(32) + '&evidence=all'
+      : '';
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      `?follow-up=${mode}#/chat?conversationId=${conversation}${pin}${selection}`,
+  );
+  await until("document.querySelector('textarea')?.value==='A의 초안'");
+  await setDraft('다음에 보낼 질문');
+  await click(mode === 'retry' ? '다시 묻기' : '이번만 허락');
+  await until('window.__chatChecks.replyFinal');
+  await until(
+    "document.body.innerText.includes('하한 미달 조건을 원래 자료에서 확인했습니다.')",
+  );
+  assert.equal(
+    await js("document.querySelector('textarea')?.value"),
+    '다음에 보낼 질문',
+  );
+  assert.equal(
+    await js('location.hash'),
+    `#/chat?conversationId=${conversation}${pinned ? '&panel=history' : ''}`,
+  );
+  if (pinned) return;
+
+  // 내 질문·답변만 추가됐을 때는 그대로 보낼 수 있고, 이후 다른 기기의 질문은 확인해야 합니다.
+  assert.equal(
+    await js(
+      'JSON.parse(window.__chatChecks.recovery()).threads[0].draftRevision',
+    ),
+    '3'.repeat(64),
+  );
+  await js('window.__chatChecks.externalQuestion = true');
+  await click('질문 보내기');
+  await until(
+    "document.body.innerText.includes('갱신된 대화 확인 · 질문 유지')",
+  );
+  assert.equal(
+    await js(
+      "window.__chatChecks.calls.filter(x=>x.operation==='appendTurn').length",
+    ),
+    1,
+  );
+  assert.equal(
+    await js("document.querySelector('textarea')?.value"),
+    '다음에 보낼 질문',
+  );
+}
 async function verify(): Promise<void> {
   const legacyClarification = { options: ['상한 초과', '하한 미달'] };
   const optionDetail = {
@@ -255,6 +312,10 @@ async function verify(): Promise<void> {
     },
   );
   try {
+    await verifyFollowUp('web', false);
+    await verifyFollowUp('retry', true);
+    await verifyFollowUp('web', true);
+    console.log('PASS 일회성 질문 초안 판본 보호와 세션 기록에서 실행 교체');
     await window.loadURL(
       pathToFileURL(join(root, 'renderer/index.html')).href +
         '#/chat?conversationId=' +

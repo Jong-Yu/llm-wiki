@@ -212,7 +212,7 @@ function ConnectedKnowledgeChat({
   function artifactSaved(id: string): void {
     if (activity.current) onArtifact(id);
   }
-  const model = useKnowledgeChat(access, artifactSaved);
+  const model = useKnowledgeChat(access, artifactSaved, clearRunSelection);
   const templates = useTemplateCatalogQuery(access.session, templatesGateway);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const { navigationError, locationMatches } = useChatNavigation({
@@ -533,10 +533,15 @@ function ConnectedKnowledgeChat({
     latestMessage.questionTurnId === model.thread.questionTurnId
       ? model.thread.searchNotice
       : '';
-  /** 후속 질문은 같은 대화의 새 실행이므로 이전 답변·실행을 고정한 주소 선택을 해제합니다. */
-  function sendQuestion(): void {
-    if (!canSend) return;
-    if (location.questionRunId || location.answer || location.evidence)
+  /** 후속 질문과 재시도는 같은 대화에서 이전 실행·답변을 고정한 주소 선택만 해제합니다. */
+  function clearRunSelection(): void {
+    if (
+      activity.current &&
+      (location.questionRunId ||
+        location.answer ||
+        location.evidence ||
+        location.use)
+    )
       onNavigate(
         {
           ...chatLocationForThread(model.thread),
@@ -545,6 +550,10 @@ function ConnectedKnowledgeChat({
         },
         true,
       );
+  }
+  /** 입력창에서 보낼 수 있는 질문만 전송합니다. */
+  function sendQuestion(): void {
+    if (!canSend) return;
     void model.send();
   }
   /** IME 조합 중 Enter는 질문 제출로 해석하지 않습니다. */

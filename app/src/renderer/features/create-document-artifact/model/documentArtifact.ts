@@ -92,7 +92,7 @@ export const savedArtifactSchema = z.object({
   }),
 });
 export type SavedArtifact = z.infer<typeof savedArtifactSchema>;
-export const artifactDraftRecordSchema = z.object({
+const draftRecord = z.object({
   revision,
   record: record.extend({
     kind: z.literal('result-drafts'),
@@ -102,7 +102,15 @@ export const artifactDraftRecordSchema = z.object({
     }),
   }),
 });
-export const artifactDraftSchema = artifactDraftRecordSchema.extend({
+// 영수증의 편집 순서만 확인하고 보호 복구 초안에는 이력을 추가하지 않습니다.
+export const artifactDraftRecordSchema = draftRecord.extend({
+  record: draftRecord.shape.record.extend({
+    events: z.array(
+      z.object({ id: artifactIdSchema, operation: z.literal('edit') }),
+    ),
+  }),
+});
+export const artifactDraftSchema = draftRecord.extend({
   draft: z.object({ title: z.string(), content: z.string() }),
 });
 export type ArtifactDraft = z.infer<typeof artifactDraftSchema>;

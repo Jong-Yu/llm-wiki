@@ -130,6 +130,7 @@ export type KnowledgeChatModel = {
 export function useKnowledgeChat(
   access: ChatAccess,
   onArtifact: (id: string) => void,
+  onReplaceRun: () => void,
 ): KnowledgeChatModel {
   const { session } = access;
   const recovery = useMemo(
@@ -470,6 +471,7 @@ export function useKnowledgeChat(
       const question = chatQuestionSchema.parse({
         question: once ? once.question : thread.draft,
       }).question;
+      onReplaceRun();
       const clarification = chatAwaitingClarification(conversationRef.current);
       if (clarification && !once) {
         await replyToClarification(clarification);
@@ -605,6 +607,7 @@ export function useKnowledgeChat(
           '질문 작성 중 대화가 변경되었습니다. 갱신된 대화를 확인한 뒤 질문을 다시 보내 주세요.',
         );
       }
+      const previous = current;
       current = await write(
         {
           ...session,
@@ -635,8 +638,19 @@ export function useKnowledgeChat(
           threadId: thread.id,
         },
       );
+      // 일회성 질문만 추가된 경우에 한해 보존한 초안의 기준을 옮깁니다. 답변은 refresh에서 영수증과 대조합니다.
+      let draftRevision: string | null = null;
+      if (once && (thread.draftRevision || thread.draft)) {
+        const added = current.record.events.at(-1);
+        const ownQuestion =
+          current.record.id === previous.record.id &&
+          current.record.events.length === previous.record.events.length + 1 &&
+          added?.role === 'user' &&
+          added.id === questionTurnId &&
+          added.content === content;
+        draftRevision = ownQuestion ? current.revision : previous.revision;
+      }
       patchThread({
-        // ‘이번만 허락’으로 다시 물은 경우에는 쓰던 다음 질문·첨부를 지우지 않습니다.
         ...(once
           ? {}
           : {
@@ -644,7 +658,7 @@ export function useKnowledgeChat(
               attachments: [],
               template: registeredId ? thread.template : '',
             }),
-        draftRevision: null,
+        draftRevision,
         questionTurnId,
         runId: null,
       });
@@ -824,9 +838,10 @@ export function useKnowledgeChat(
         ((detail.status === 'failed' || detail.status === 'cancelled') &&
           detail.receipts.length === 0 &&
           detail.local.requestId === null)
-      )
+      ) {
+        onReplaceRun();
         await createRun(current, thread.questionTurnId);
-      else
+      } else
         throw new Error(
           '답변 저장 결과를 먼저 확인해 주세요. 현재 실행은 재시작할 수 없습니다.',
         );

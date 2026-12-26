@@ -134,13 +134,15 @@ const ARTIFACT_DRAFTS = (editBody) => ({
   'result-drafts:execute': {
     mode: 'replace',
     fn: `const request = args[0]; const op = request.operation; const a = globalThis.__catalogAccess; const s = globalThis.__catalogState;
-      const draft = (revision, content) => ({ revision, record: { id: 'e'.repeat(32), tenant: a.access.tenant, user_id: a.access.userId, created_at: '2026-11-27T01:00:00Z', requests: s.requests ?? {}, kind: 'result-drafts', data: { source_result_id: s.source, source_result_revision: 'a'.repeat(64) } }, ...(content ? { draft: content } : {}) });
+      const draft = (revision, content) => ({ revision, record: { id: 'e'.repeat(32), tenant: a.access.tenant, user_id: a.access.userId, created_at: '2026-11-27T01:00:00Z', requests: s.requests ?? {}, events: s.events ?? [], kind: 'result-drafts', data: { source_result_id: s.source, source_result_revision: 'a'.repeat(64) } }, ...(content ? { draft: content } : {}) });
       // 초안 응답의 범위는 분야·관점 없이 정해진 항목만 허용합니다.
       const scope = { userId: a.access.userId, tenant: a.access.tenant, profileId: a.access.profileId, policyRevision: a.access.policyRevision, ...(a.access.accessRevision ? { accessRevision: a.access.accessRevision } : {}) };
       const reply = (data) => ({ ok: true, data: { connectionId: a.connectionId, operation: op, access: scope, traceId: 'd'.repeat(32), data } });
       if (op === 'create') { s.source = request.input.saved_result_id; s.requests = { [request.input.request_id]: '1'.repeat(64) }; return reply(draft('1'.repeat(64))); }
       if (op === 'read') return reply(s.latest ? draft('2'.repeat(64), s.latest) : draft('1'.repeat(64), { title: '센서 점검 요약', content: '# 센서 점검 요약\\n\\n- 냉각수 온도 경고 기준: 110℃\\n- 측정 주기: 100 ms\\n- 경고 해제 임계값: 문서에서 확인되지 않음\\n' }));
       if (op === 'edit') { ${editBody} }
+      if (op === 'receipt' && s.events && request.input.request_id === s.events[0].id)
+        return reply({ ...draft('2'.repeat(64)), request_id: request.input.request_id, request_confirmed: true });
       return next();`,
   },
 });
@@ -1021,6 +1023,27 @@ export const scenarios = [
   { id: 'C-3B', group: 'AI 채팅', screen: '산출물', state: '다른 변경과 충돌 · 최신 서버 초안 비교', data: 'fixture', settle: 1500,
     rules: ARTIFACT_DRAFTS("s.latest = { title: '센서 점검 요약', content: '# 센서 점검 요약\\n\\n- 냉각수 온도 경고 기준: 112℃(다른 기기에서 수정)\\n- 측정 주기: 100 ms\\n' }; return { ok: false, error: { code: 'conflict', message: '다른 기기에서 이 초안을 먼저 저장했습니다.', status: 409 } };"),
     act: async (page, context) => { await openArtifact(page, context, 'a1'.repeat(16), '&mode=edit'); await saveArtifact(page); await button(page, '최신 초안 읽기').click(); } },
+  { id: 'C-3D', group: 'AI 채팅', screen: '산출물', state: '저장 응답 유실 뒤 다른 기기에서 수정한 초안 비교', data: 'fixture',
+    rules: ARTIFACT_DRAFTS(`
+      const { request_id, title, content } = request.input;
+      const other = 'f'.repeat(32);
+      s.latest = { title, content: '다른 기기에서 수정한 본문' };
+      s.requests[request_id] = '3'.repeat(64);
+      s.requests[other] = '4'.repeat(64);
+      s.events = [{ id: request_id, operation: 'edit', title, content }, { id: other, operation: 'edit', ...s.latest }];
+      throw new Error('저장 응답 유실');
+    `),
+    act: async (page, context) => {
+      await openArtifact(page, context, 'a3'.repeat(16), '&mode=edit');
+      await saveArtifact(page);
+      await button(page, '저장 결과 확인').click();
+      const comparison = page.getByLabel('최신 초안 비교');
+      await comparison.getByText('다른 기기에서 수정한 본문').first().waitFor();
+      if (!(await page.locator('textarea').first().inputValue()).includes('105℃(현장 확인)') ||
+          !await button(page, '개인 초안 저장').isDisabled() ||
+          !await button(page, '최신 초안으로 병합 편집 시작').isEnabled())
+        throw new Error('저장 확인 뒤 내 입력과 충돌 상태를 보존해야 합니다.');
+    } },
   { id: 'C-3C', group: 'AI 채팅', screen: '산출물', state: '파일을 내려받지 못함', data: 'fixture', settle: 1500,
     rules: { ...SAVED_RESULT, 'file-exports:markdown': fail('저장할 위치에 파일을 쓰지 못했습니다.', 'export_failed') },
     act: async (page, context) => { await openArtifact(page, context, 'c'.repeat(32)); await button(page, '내려받기').click(); } },
