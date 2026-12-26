@@ -236,8 +236,17 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                 claim_arguments["execution_claim_id"] = execution_claim_id
             claimed = await timings.wait("preparation", tool_call(mcp, "analysis_job_claim", claim_arguments), operation="claim")
             run = _identifier(claimed["run_id"])
+            # 중복 인계는 같은 run의 최신 상태를 돌려준다. 인계 외에 진행된 작업을 이어받지 않는다.
+            if len(claimed["events"]) != len(job["events"]) + 1 or claimed["events"][-1]["kind"] != "claimed":
+                raise AnalysisClientError("analysis_job_changed")
+            verified, prior_receipts = await timings.wait("preparation", completed_results(mcp, tenant=tenant,
+                job=claimed, profile=profile, execution_config_sha256=execution_config_hash), operation="verify_claim")
+            if verified != completed:
+                raise AnalysisClientError("analysis_job_changed")
             source_input = await timings.wait("preparation", tool_call(mcp, "source_read", {"tenant": tenant, "job_id": job_id, "run_id": run}),
                                              operation="source_reference")
+            if source_input["job_revision"] != claimed["job_revision"]:
+                raise AnalysisClientError("analysis_job_changed")
             source = source_input["source_ref"]
             if source != claimed["source_ref"]:
                 raise AnalysisClientError("source_reference_changed")
@@ -252,13 +261,13 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
             fixed_input = None
             if prepare_input:
                 fixed_input = await timings.wait("preparation", receive_input(mcp, tenant=tenant, job_id=job_id, run_id=run,
-                    expected_job_revision=source_input["job_revision"], directory=directory,
+                    expected_job_revision=claimed["job_revision"], directory=directory,
                     context_documents=context_documents, profile=profile, ruleset_ref=ruleset_ref), operation="receive_initial_input")
             original = None if job.get("registration") else await timings.wait("preparation",
                 _download(http, base + endpoint, directory, source), operation="download_original")
             # 입력 준비도 job을 갱신하므로 준비 후 받은 revision으로 진행 상황을 보고한다.
             reported = await timings.wait("preparation", tool_call(mcp, "analysis_job_update", {"tenant": tenant, "job_id": job_id,
-                "run_id": run, "expected_job_revision": (fixed_input or source_input)["job_revision"],
+                "run_id": run, "expected_job_revision": (fixed_input or claimed)["job_revision"],
                 "reported_status": "input_ready", "message": (
                     "Host bridge verified the fixed registration reference; Markdown preparation uses the preserved source."
                     if job.get("registration") else "Host bridge received the fixed original and verified its bytes.")}), operation="report_input_ready")

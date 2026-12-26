@@ -144,7 +144,8 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
     execution = _ComparisonExecution(http, base_url, tenant, profile, directory, on_event)
     state = await execution.command("", dict(request_id=request_id or uuid4().hex, document=document,
         source_revision=source_revision, graph_revision=graph_revision, session_id=session_id, job_id=job_id, provider=provider))
-    if state["status"] != "running":
+    # 생성 응답을 다시 받았거나 이미 조회한 실행은 진행 중인 기기에 맡긴다.
+    if state["status"] != "running" or state.get("replayed") or state["lookup_count"]:
         return state
     current_target = state["target_input"] if refresh_target else None
     execution.emit("started", document=document)
@@ -190,11 +191,16 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
         code = error.code if isinstance(error, AnalysisClientError) else "comparison_cancelled" if isinstance(error, asyncio.CancelledError) else "comparison_execution_failed"
         try:
             current = await _call(http, "GET", execution.endpoint())
-            if current["status"] == "running":
-                state = await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=current["revision"],
-                    status="incomplete", candidates=[], excluded=[], unconfirmed=["대조가 완료되지 않았습니다. 조회 이력과 근거를 확인해 주세요."], failure=code))
-            else:
-                state = current
+            # 다른 실행이 추가한 조회를 내 실패로 끝내지 않는다. 조회 직후의 경합도 같은 판본으로 막는다.
+            if current["status"] == "running" and current["revision"] == state["revision"]:
+                try:
+                    current = await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
+                        status="incomplete", candidates=[], excluded=[], unconfirmed=["대조가 완료되지 않았습니다. 조회 이력과 근거를 확인해 주세요."], failure=code))
+                except AnalysisClientError as conflict:
+                    if conflict.code != "conflict":
+                        raise
+                    current = await _call(http, "GET", execution.endpoint())
+            state = current
         except Exception as store_error:
             raise AnalysisClientError("comparison_result_unconfirmed") from store_error
         if isinstance(error, asyncio.CancelledError):

@@ -342,7 +342,7 @@ class ComparisonHttpTests(unittest.IsolatedAsyncioTestCase):
                     source_revision=self.state["source_revision"], graph_revision=self.state["graph_revision"],
                     session_id="same-stored-id", provider="codex", directory=self.root / uuid4().hex)
 
-    async def exercise(self, adapter, *, lose=None, refresh_target=False):
+    async def exercise(self, adapter, *, lose=None, refresh_target=False, request_id=None):
         async with self.app.router.lifespan_context(self.app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=self.app), base_url=self.base,
                 headers={"Authorization": "Bearer " + self.user["token"]}) as http:
@@ -354,7 +354,53 @@ class ComparisonHttpTests(unittest.IsolatedAsyncioTestCase):
                             raise OSError("response loss after actual commit")
                         return response
                     http.request = request
-                return await run_comparison(http, adapter, **self.arguments(), refresh_target=refresh_target)
+                return await run_comparison(http, adapter, **self.arguments(), refresh_target=refresh_target,
+                                            request_id=request_id)
+
+    async def test_running_creation_replay_skips_search_and_model(self):
+        store = ComparisonStore(self.scope)
+        request_id = uuid4().hex
+        args = self.arguments()
+        original = store.create(request_id=request_id, before_commit=lambda: None, **{
+            key: args[key] for key in ("document", "source_revision", "graph_revision", "session_id", "provider")})
+        calls = []
+        async def adapter(**kwargs):
+            calls.append(1)
+            return {}
+        replay = await self.exercise(adapter, request_id=request_id, refresh_target=True)
+        self.assertEqual(calls, [])
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["status"], "running")
+        self.assertEqual(store.read(original["record"]["id"])["revision"], original["revision"])
+
+    async def test_result_conflict_does_not_finalize_another_lookup(self):
+        store = ComparisonStore(self.scope)
+        async def adapter(*, prompt, **kwargs):
+            record_id = json.loads(prompt.split("\n", 1)[1])["comparison_id"]
+            state = store.read(record_id)
+            store.step(record_id, request_id=uuid4().hex, expected_revision=state["revision"],
+                       operation="search", terms=["B"], before_commit=lambda: None)
+            return dict(action="finish", terms=[], reference_id=None, status="complete",
+                        candidates=[], excluded=[], unconfirmed=[])
+        result = await self.exercise(adapter)
+        self.assertEqual(result["status"], "running")
+        self.assertEqual(result["lookup_count"], 2)
+        self.assertIsNone(store.read(result["record"]["id"])["result"])
+
+    async def test_lookup_during_failure_submission_is_only_observed(self):
+        finish = ComparisonStore.finish
+        def advance(store, record_id, **fields):
+            store.step(record_id, request_id=uuid4().hex, expected_revision=fields["expected_revision"],
+                       operation="search", terms=["B"], before_commit=lambda: None)
+            return finish(store, record_id, **fields)
+
+        async def invalid(**kwargs):
+            return {}
+        with patch.object(ComparisonStore, "finish", advance):
+            result = await self.exercise(invalid)
+        self.assertEqual(result["status"], "running")
+        self.assertEqual(result["lookup_count"], 2)
+        self.assertIsNone(result["result"])
 
     async def test_real_http_loop_search_read_research_finish_and_references(self):
         calls = []

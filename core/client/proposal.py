@@ -134,6 +134,7 @@ class ProposalExecution:
         if self.profile not in membership.get("profiles", []):
             raise AnalysisClientError("access_denied")
         value = await self.read_execution()
+        self.check_cancel()
         if value.get("state") not in {"ready", "candidate_ready"}:
             raise AnalysisClientError("proposal_execution_" + value["state"] if value.get("state") in {
                 "cancelled", "superseded", "basis_changed", "pending_reconcile"} else "proposal_execution_changed")
@@ -158,10 +159,12 @@ class ProposalExecution:
         if prior is not None:
             arguments = prior
         else:
-            record(self.directory, name + "-result-request.json", arguments)
-            self.pending = "result"
             self.request_id = arguments["request_id"]
             self.emit("progress", phase="submitting_" + name)
+            # 진행 알림 중 취소되면 보내지 않은 요청을 재개용 기록에 남기지 않는다.
+            self.check_cancel()
+            record(self.directory, name + "-result-request.json", arguments)
+            self.pending = "result"
             try:
                 # 이미 전송한 요청의 응답 확인은 취소 입력보다 먼저 끝낸다.
                 await tool_call(self.client, "analysis_job_ontology_generate", arguments)
@@ -207,16 +210,17 @@ class ProposalExecution:
         if body is None:
             if read_only:
                 raise AnalysisClientError("proposal_link_not_submitted")
-            self.check_cancel()
             await self.current()
             # 대상 판본은 처음 읽은 proposal 또는 확인된 자기 candidate 연결 결과다.
             body = {"request_id": uuid4().hex, "expected_state_revision": self.proposal["state_revision"],
                 "candidate_revision": (self.proposal.get("candidate_ref") or {}).get("candidate_revision"),
                 "execution_id": self.execution_id, "mode": "candidate" if name == "candidate" else "diagnostics",
                 "result_ref": result_reference(arguments), "resolves_decision_ids": [], "resolution_bindings": []}
-            record(self.directory, filename, body)
-            self.request_id, self.pending = body["request_id"], "link"
+            self.request_id = body["request_id"]
             self.emit("progress", phase="linking_" + name)
+            self.check_cancel()
+            record(self.directory, filename, body)
+            self.pending = "link"
             try:
                 await _call(self.http, "POST", self.endpoint("/result-links", query=False), self.selected(body))
             except asyncio.CancelledError:

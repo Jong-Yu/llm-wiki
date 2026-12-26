@@ -1,5 +1,6 @@
 """RC-01의 문장 선택부터 개인 실행, 전체 후보 대조와 명시 반영까지 격리해 검사한다."""
 
+import asyncio
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -12,7 +13,7 @@ from uuid import uuid4
 import httpx2
 
 from core.client.ai.assembly import assemble_input
-from core.client.proposal import run_proposal, tool_call
+from core.client.proposal import _call, run_proposal, tool_call
 from core.client.semantic_check import run_semantic_check
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes
@@ -192,6 +193,65 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
 
     async def current(self):
         return (await self.http.get(self.path)).json()["data"]
+
+    async def cancel_at_submission(self, phase):
+        cancel = asyncio.Event()
+        events, posts = [], []
+
+        def observe(event):
+            events.append(event.get("phase", event["type"]))
+            if phase == "on_" + events[-1]:
+                cancel.set()
+
+        async def intercept(http, method, path, body=None):
+            value = await _call(http, method, path, body)
+            if method == "GET" and "/executions/" in path and events and phase == "read_after_" + events[-1]:
+                cancel.set()
+            if method == "POST" and path.endswith("/result-links"):
+                posts.append(body["request_id"])
+                if phase == "after_post":
+                    cancel.set()
+                    raise OSError("저장 후 응답 유실")
+            return value
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            with patch("core.client.proposal._call", intercept):
+                result = await self.run_personal(execution, SentenceAdapter(self.previous),
+                                                 cancel_event=cancel, on_event=observe)
+            self.assertTrue(cancel.is_set())
+            current = await self.current()
+            self.assertEqual(ReviewStore(self.store).query("sensor.md")["state_revision"], self.initial["state_revision"])
+            if phase == "after_post":
+                self.assertEqual(result["status"], "candidate_ready")
+                self.assertTrue(result["candidate_saved"])
+                self.assertEqual(posts, [result["receipt"]["request_id"]])
+                self.assertEqual(current["candidate_ref"], result["receipt"]["candidate_ref"])
+            else:
+                self.assertEqual(result["status"], "cancelled")
+                self.assertFalse(result["candidate_saved"])
+                self.assertEqual(posts, [])
+                self.assertEqual(current["candidate_ref"], self.p["candidate_ref"])
+                directory = Path(result["work_dir"])
+                self.assertFalse((directory / "candidate-link-request.json").exists())
+                submitted = phase in {"read_after_submitting_candidate", "on_linking_candidate"}
+                self.assertEqual((directory / "candidate-result-request.json").exists(), submitted)
+                self.assertEqual((directory / "candidate-result-receipt.json").exists(), submitted)
+
+    async def test_cancel_during_execution_read_before_result(self):
+        await self.cancel_at_submission("read_after_candidate_preview")
+
+    async def test_cancel_during_execution_read_before_link(self):
+        await self.cancel_at_submission("read_after_submitting_candidate")
+
+    async def test_cancel_on_result_progress_leaves_no_unsent_request(self):
+        await self.cancel_at_submission("on_submitting_candidate")
+
+    async def test_cancel_on_link_progress_leaves_no_unsent_request(self):
+        await self.cancel_at_submission("on_linking_candidate")
+
+    async def test_cancel_after_link_post_still_reconciles_receipt(self):
+        await self.cancel_at_submission("after_post")
 
     async def test_one_sentence_preserves_other_claims_and_requires_explicit_apply(self):
         async with self.app.router.lifespan_context(self.app):
