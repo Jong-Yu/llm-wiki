@@ -298,6 +298,11 @@ export class SourceConversionService {
     });
   }
 
+  /** 접수에서 실행으로 넘어가는 동안에도 같은 변환은 한 번만 셉니다. */
+  get activeCount(): number {
+    return this.#starting || this.#running ? 1 : 0;
+  }
+
   /** 동일 미확정 요청은 새 변환/저장을 시작하지 않고 조회로 복구합니다. */
   async start(
     request: SourceConversionStartRequest,

@@ -4,6 +4,7 @@ import type { AiActivity } from '@contracts/aiSessions.contract';
 import { aiArguments, personalAi } from './personalAi';
 import type { PersonalAi } from './personalAi';
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -639,12 +640,14 @@ export class QuestionRunService {
     request: QuestionSearchTermsRequest,
   ): Promise<QuestionSearchTermsResult> {
     const none: QuestionSearchTermsResult = { terms: [] };
+    // 같은 질문의 검색도 별도 실행이므로 각 임시 폴더를 지울 때까지 추적합니다.
+    const finish = this.#starts.begin(randomUUID());
     const abort = new AbortController();
     this.#requests.add(abort);
     let execution: LocalExecution | null = null;
     try {
       const context = await this.#context(request);
-      if ('ok' in context) return none;
+      if ('ok' in context || abort.signal.aborted) return none;
       const runtime = await this.#runtime();
       await assertPersonalRuntime(runtime);
       await access(join(runtime.projectRoot, 'tools/search_terms_cli.py'));
@@ -686,12 +689,13 @@ export class QuestionRunService {
     } catch {
       return none;
     } finally {
-      this.#requests.delete(abort);
       if (execution) {
         await rm(execution.directory, { recursive: true, force: true }).catch(
           (): void => {},
         );
       }
+      this.#requests.delete(abort);
+      finish?.();
     }
   }
 
@@ -699,11 +703,13 @@ export class QuestionRunService {
   async webSearch(
     request: QuestionWebSearchRequest,
   ): Promise<QuestionWebSearchResult> {
-    const context = await this.#context(request);
-    if ('ok' in context) throw new Error('scope_changed');
+    const finish = this.#starts.begin(randomUUID());
     const abort = new AbortController();
     this.#requests.add(abort);
     try {
+      const context = await this.#context(request);
+      if ('ok' in context || abort.signal.aborted)
+        throw new Error('scope_changed');
       const runtime = await this.#runtime();
       if (abort.signal.aborted || !this.#connection.isAnalysisCurrent(context))
         throw new Error('scope_changed');
@@ -719,6 +725,7 @@ export class QuestionRunService {
       return result;
     } finally {
       this.#requests.delete(abort);
+      finish?.();
     }
   }
 

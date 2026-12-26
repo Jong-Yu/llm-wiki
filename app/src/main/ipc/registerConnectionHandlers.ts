@@ -614,6 +614,8 @@ export async function registerConnectionHandlers(
         comparisons.shutdown(),
       ]);
     },
-    { activeCount: (): number => sessions.activeCount },
+    {
+      activeCount: (): number => sessions.activeCount + conversion.activeCount,
+    },
   );
 }

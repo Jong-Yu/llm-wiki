@@ -168,6 +168,7 @@ export class RuntimeSettingsService {
   readonly #bundled: BundledRuntimePaths | null;
   readonly #openReport: OpenReport;
   #busy = false;
+  #writes: Promise<unknown> = Promise.resolve();
   #autoCheck: { provider: AiProvider; at: number } | null = null;
   constructor(
     directory: string,
@@ -394,6 +395,13 @@ export class RuntimeSettingsService {
     }
   }
 
+  /** 파일 검사부터 메모리 반영까지 순서대로 처리하고 실패는 해당 요청에만 반환합니다. */
+  #serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#writes.then(operation);
+    this.#writes = result.catch((): void => {});
+    return result;
+  }
+
   /** 첫 설치의 필수 경로 쌍 외에는 한 줄만 원자 저장하고 다른 초안은 보존합니다. */
   async savePath(
     kind: RuntimePathKind,
@@ -402,6 +410,8 @@ export class RuntimeSettingsService {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
     this.#busy = true;
     try {
+      // #busy로 새 저장을 막은 뒤 이미 접수한 변경까지 반영한 판본을 사용합니다.
+      await this.#writes;
       const base = this.#savedSettings ?? this.#initial;
       const checked = candidateId
         ? await this.#paths.resolve(kind, candidateId)
@@ -472,7 +482,7 @@ export class RuntimeSettingsService {
   }
   /**
    * 모델은 고르는 즉시 저장하고 다음 AI 실행부터 적용합니다. 제공자·경로의 저장 전 초안은 건드리지 않고
-   * 저장된 설정(없으면 현재 설정)에 모델만 바꿔 씁니다.
+   * 저장된 설정(없으면 시작 설정)에 모델만 바꿔 씁니다.
    */
   async selectModel(
     provider: AiProvider,
@@ -481,34 +491,38 @@ export class RuntimeSettingsService {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
     const name = aiProviderSchema.parse(provider);
     const value = aiModelSchema.parse(model);
-    const base = this.#savedSettings ?? this.#settings;
-    const saved = { ...base, models: { ...base.models, [name]: value } };
-    await this.#writeSettings(saved);
-    this.#savedSettings = saved;
-    this.#settings = {
-      ...this.#settings,
-      models: { ...this.#settings.models, [name]: value },
-    };
-    // 이번 실행에 적용 중인 제공자의 모델이면 재시작 없이 새 실행부터 바로 씁니다.
-    this.#initial = {
-      ...this.#initial,
-      models: { ...this.#initial.models, [name]: value },
-    };
-    if (this.#initial.provider === name) process.env.WIKI_AI_MODEL = value;
-    return this.snapshot();
+    return this.#serialize(async (): Promise<RuntimeSnapshot> => {
+      const base = this.#savedSettings ?? this.#initial;
+      const saved = { ...base, models: { ...base.models, [name]: value } };
+      await this.#writeSettings(saved);
+      this.#savedSettings = saved;
+      this.#settings = {
+        ...this.#settings,
+        models: { ...this.#settings.models, [name]: value },
+      };
+      // 이번 실행에 적용 중인 제공자의 모델이면 재시작 없이 새 실행부터 바로 씁니다.
+      this.#initial = {
+        ...this.#initial,
+        models: { ...this.#initial.models, [name]: value },
+      };
+      if (this.#initial.provider === name) process.env.WIKI_AI_MODEL = value;
+      return this.snapshot();
+    });
   }
   /** 생각 깊이는 고르는 즉시 저장하고 다음 질문부터 씁니다(시안 CH-09, D-186). */
   async selectEffort(effort: string): Promise<RuntimeSnapshot> {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
     const value = aiEffortSchema.parse(effort);
-    const base = this.#savedSettings ?? this.#settings;
-    const saved = { ...base, effort: value };
-    await this.#writeSettings(saved);
-    this.#savedSettings = saved;
-    this.#settings = { ...this.#settings, effort: value };
-    this.#initial = { ...this.#initial, effort: value };
-    process.env.WIKI_AI_EFFORT = value;
-    return this.snapshot();
+    return this.#serialize(async (): Promise<RuntimeSnapshot> => {
+      const base = this.#savedSettings ?? this.#initial;
+      const saved = { ...base, effort: value };
+      await this.#writeSettings(saved);
+      this.#savedSettings = saved;
+      this.#settings = { ...this.#settings, effort: value };
+      this.#initial = { ...this.#initial, effort: value };
+      process.env.WIKI_AI_EFFORT = value;
+      return this.snapshot();
+    });
   }
   /**
    * 연결에 성공한 제공자를 바로 사용 제공자로 저장하고 다음 AI 실행부터 적용합니다.
@@ -518,6 +532,7 @@ export class RuntimeSettingsService {
   async #activateProvider(provider: AiProvider): Promise<void> {
     if (this.#issue || provider === this.#initial.provider) return;
     try {
+      await this.#writes;
       const saved = {
         ...(this.#savedSettings ?? this.#initial),
         provider,
@@ -673,6 +688,8 @@ export class RuntimeSettingsService {
     const name = provider === 'claude' ? 'Claude Code' : 'Codex';
     let directory: string | null = null;
     try {
+      // 호출에 쓸 모델과 확인 기록의 기준을 앞선 저장이 끝난 뒤 고정합니다.
+      await this.#writes;
       await this.#resolveDefaultCli(provider);
       const settings = { ...this.#settings };
       // AI 어댑터는 심볼릭 링크를 지나는 폴더를 거부하므로 macOS의 /var → /private/var를 풀어 둡니다.
@@ -875,9 +892,15 @@ export class RuntimeSettingsService {
   /** 기준 판본을 대조하고 원자 저장하며 진행 중 실행 환경을 유지합니다. */
   async save(): Promise<RuntimeSnapshot> {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
-    await this.#writeSettings(this.#settings);
-    this.#savedSettings = { ...this.#settings };
-    return this.snapshot();
+    // 요청 뒤에 고른 초안은 제외하고 앞서 접수된 모델·생각 깊이만 합칩니다.
+    const draft = this.#settings;
+    return this.#serialize(async (): Promise<RuntimeSnapshot> => {
+      const { models, effort } = this.#settings;
+      const saved = { ...draft, models, effort };
+      await this.#writeSettings(saved);
+      this.#savedSettings = saved;
+      return this.snapshot();
+    });
   }
   /** 경로 검사 뒤 설정 파일을 원자적으로 바꿉니다. 저장 성공 뒤 판본만 갱신하고 메모리 상태는 호출자가 바꿉니다. */
   async #writeSettings(settings: RuntimeSettings): Promise<void> {

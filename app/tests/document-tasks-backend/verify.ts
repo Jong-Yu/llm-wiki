@@ -649,19 +649,25 @@ try {
     'PASS concurrent creation keeps one stable task and registration ID before side effects',
   );
 
-  const started = await runtime.conversions.start({
+  // 분석을 시작하지 않은 단독 변환도 접수부터 정리까지 한 건으로 셉니다.
+  assert.equal(runtime.conversions.activeCount, 0);
+  const starting = runtime.conversions.start({
     ...session(),
     ...first.source,
     taskId: first.taskId,
     ocr: 'auto',
     ocrLanguage: 'kor+eng',
   });
+  assert.equal(runtime.conversions.activeCount, 1);
+  const started = await starting;
   assert.ok(started.ok && started.data);
+  assert.equal(runtime.conversions.activeCount, 1);
   const failure = await finished(runtime.conversions, first);
   assert.equal(failure.state, 'failed');
   assert.deepEqual(failure.diagnosticCodes, ['worker_failed']);
   assert.equal(failure.progress?.completed, 4);
   await runtime.conversions.stop();
+  assert.equal(runtime.conversions.activeCount, 0);
   context.active.connectionId = 'connection-after-restart';
   runtime = services();
   const restored = await runtime.tasks.read({

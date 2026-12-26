@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir, readdir, writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
 import { join } from 'node:path';
 import { researchPublicWeb } from '@main/backend/webResearch';
 import { runPersonalCommand } from '@main/backend/personalProcess';
+import { QuestionRunService } from '@main/backend/QuestionRunService';
 import type { QuestionRuntime } from '@main/backend/QuestionRunService';
+import type { AnalysisContext } from '@main/backend/ConnectionService';
 import { isPublicWebUrl } from '@contracts/webEvidence.contract';
 import { questionWebSearchSchema } from '@contracts/questionRuns.contract';
 
@@ -46,6 +49,31 @@ const runtime: QuestionRuntime = {
   sessionRoot: join(root, 'web-sessions'),
   ai: { provider: 'codex', cli: 'unused', model: 'default' },
 };
+// 모형 질문 작업자가 실제로 받은 생각 깊이만 출력합니다.
+await writeFile(
+  join(project, 'tools/question_cli.py'),
+  "import os, sys\nsys.stdout.write(os.environ.get('WIKI_AI_EFFORT', 'default'))\n",
+);
+const previousEffort = process.env.WIKI_AI_EFFORT;
+try {
+  for (const effort of ['high', 'medium', 'low', 'invalid', undefined]) {
+    if (effort) process.env.WIKI_AI_EFFORT = effort;
+    else delete process.env.WIKI_AI_EFFORT;
+    const worker = await runPersonalCommand(
+      runtime,
+      ['-B', '-m', 'tools.question_cli'],
+      { maxBytes: 100, timeoutMs: 2000 },
+    );
+    assert.equal(worker.exitCode, 0);
+    assert.equal(
+      worker.output,
+      !effort || effort === 'invalid' ? 'default' : effort,
+    );
+  }
+} finally {
+  if (previousEffort === undefined) delete process.env.WIKI_AI_EFFORT;
+  else process.env.WIKI_AI_EFFORT = previousEffort;
+}
 const result = await researchPublicWeb(
   runtime,
   'public topic',
@@ -195,3 +223,65 @@ for (const extra of [
 console.log(
   'PASS web research: real child boundary, Unicode, tampering, public URLs, cancellation and private cleanup',
 );
+
+// 두 검색 모두 질문 파일을 열고 대기하는 동안 종료하면 임시 폴더까지 정리해야 합니다.
+const selection = { tenant: 'fixture', profile: 'default' };
+const context: AnalysisContext = {
+  active: {
+    status: 'connected',
+    connectionId: session.connectionId,
+    serverUrl: 'https://fixture.invalid/',
+    userId: session.expectedScope.userId,
+    policyRevision: session.expectedScope.policyRevision,
+    selection,
+    workspaces: [],
+    checkedAt: new Date().toISOString(),
+  },
+  selection,
+  generation: 1,
+  token: 'fixture',
+};
+const questions = new QuestionRunService(
+  {
+    analysisContext: async (): Promise<AnalysisContext> => context,
+    isAnalysisCurrent: (): boolean => true,
+    onScopeChanged: (): void => {},
+    analysisAccessFailure: (): void => {},
+  },
+  async (): Promise<QuestionRuntime> => runtime,
+);
+for (const name of ['search_terms_cli', 'web_search_cli'])
+  await writeFile(
+    join(project, 'tools', name + '.py'),
+    `import sys, time
+from pathlib import Path
+assert Path(sys.argv[sys.argv.index('--question-file') + 1]).read_text() == 'waiting'
+Path('${name}.ready').touch()
+time.sleep(30)
+`,
+  );
+const terms = questions.searchTerms({ ...session, question: 'waiting' });
+const web = assert.rejects(
+  questions.webSearch({ ...session, question: 'waiting' }),
+  /scope_changed/u,
+);
+try {
+  assert.equal(questions.activeCount, 2);
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const files = await readdir(project);
+    if (
+      files.includes('search_terms_cli.ready') &&
+      files.includes('web_search_cli.ready')
+    )
+      break;
+    await delay(10);
+  }
+  assert.ok((await readdir(project)).includes('search_terms_cli.ready'));
+  assert.ok((await readdir(project)).includes('web_search_cli.ready'));
+} finally {
+  await questions.stop();
+}
+assert.equal(questions.activeCount, 0);
+assert.deepEqual(await readdir(runtime.privateRoot), []);
+assert.deepEqual(await terms, { terms: [] });
+await web;

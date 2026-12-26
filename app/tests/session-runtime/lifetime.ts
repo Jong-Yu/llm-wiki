@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
+import { mkdir, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { mock } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { app, BrowserWindow, Tray } from 'electron';
+import { app, BrowserWindow, ipcMain, Tray } from 'electron';
 import type { Menu, NativeImage } from 'electron';
+import { IPC_CHANNELS } from '@contracts/app.contract';
+import {
+  RUNTIME_CHANNELS,
+  parseRuntimeResult,
+} from '@contracts/runtime.contract';
+import { registerAppHandlers } from '@main/ipc/registerAppHandlers';
+import { registerRuntimeHandlers } from '@main/ipc/registerRuntimeHandlers';
 import { installAppLifetime, showAppWindow } from '@main/windows/appLifetime';
 import { createAppTray } from '@main/windows/createAppTray';
 import { watchSystemIconTheme } from '@main/windows/watchSystemIconTheme';
@@ -50,8 +58,8 @@ async function main(): Promise<void> {
     shutdown: async (): Promise<void> => {
       stopped++;
       if (failShutdown) throw new Error('simulated cleanup failure');
-      assert.equal(stopped, 2);
-      assert.equal(confirmations, 3);
+      assert.equal(stopped, 3);
+      assert.equal(confirmations, 5);
       assert.equal(window.isDestroyed(), false);
     },
   });
@@ -59,6 +67,39 @@ async function main(): Promise<void> {
   await window.loadURL(
     'data:text/html,<title>Icon lifetime verification</title>',
   );
+
+  // 실제 등록한 요청을 신뢰하는 최상위 프레임에서 호출하고 OS 재실행은 차단합니다.
+  const relaunch = mock.method(app, 'relaunch', (): void => {});
+  const handlers = mock.method(ipcMain, 'handle');
+  const location = window.webContents.mainFrame.url;
+  registerAppHandlers(
+    (): BrowserWindow => window,
+    location,
+    attach.requestRestart,
+  );
+  const project = join(testRoot, 'settings-project');
+  await mkdir(join(project, 'tools'), { recursive: true });
+  await writeFile(join(project, 'tools/runtime_doctor.py'), '');
+  process.env.WIKI_CLIENT_ROOT = project;
+  process.env.WIKI_PYTHON = process.execPath;
+  process.env.WIKI_CLAUDE_CLI = process.execPath;
+  process.env.WIKI_ANALYSIS_CODEX_CLI = process.execPath;
+  const runtime = await registerRuntimeHandlers(
+    (): BrowserWindow => window,
+    location,
+  );
+  handlers.mock.restore();
+  const invoke = (channel: string, ...args: unknown[]): unknown => {
+    const handler = handlers.mock.calls.find(
+      (call): boolean => call.arguments[0] === channel,
+    )?.arguments[1];
+    assert.ok(handler);
+    const sender = window.webContents;
+    return Reflect.apply(handler, ipcMain, [
+      { sender, senderFrame: sender.mainFrame },
+      ...args,
+    ]);
+  };
 
   // 실제 트레이에 전달한 네이티브 메뉴를 관찰하고 같은 click 핸들러를 호출합니다.
   const captured: { menu: Menu | null } = { menu: null };
@@ -170,12 +211,23 @@ async function main(): Promise<void> {
   assert.equal(appliedIcons.at(-1), iconPath);
   assert.deepEqual(standalone, [true]);
 
+  // 취소하거나 정리에 실패한 다시 시작은 나중의 일반 종료에 남지 않습니다.
+  assert.deepEqual(invoke(IPC_CHANNELS.appRelaunch), { ok: true });
+  await delay(100);
+  assert.equal(confirmations, 2);
+  assert.equal(stopped, 0);
+  assert.equal(relaunch.mock.callCount(), 0);
+
   accept = true;
   failShutdown = true;
+  assert.deepEqual(invoke(IPC_CHANNELS.appRelaunch), { ok: true });
+  await delay(100);
+  assert.equal(stopped, 1);
+  assert.equal(relaunch.mock.callCount(), 0);
   stage = 'failed cleanup';
   quitItem.click();
   await delay(100);
-  assert.equal(stopped, 1);
+  assert.equal(stopped, 2);
   assert.equal(window.isDestroyed(), false);
   assert.equal(tray.isDestroyed(), false);
   assert.equal(theme.listenerCount('updated'), 1);
@@ -187,9 +239,24 @@ async function main(): Promise<void> {
   assert.equal(window.isVisible(), true);
 
   failShutdown = false;
+  // 저장 직후 종료를 요청해도 잠금과 임시 파일이 모두 사라진 뒤에만 반환합니다.
+  const save = { operation: 'select-effort', effort: 'high' };
+  const pending = invoke(RUNTIME_CHANNELS.execute, save);
+  const closing = runtime.shutdown();
+  assert.equal(
+    parseRuntimeResult(await invoke(RUNTIME_CHANNELS.execute, save)).ok,
+    false,
+  );
+  await closing;
+  assert.deepEqual(
+    await readdir(join(app.getPath('userData'), 'runtime-settings')),
+    ['runtime.json'],
+  );
+  assert.equal(parseRuntimeResult(await pending).ok, true);
   stage = 'final quit';
   app.once('will-quit', (): void => {
     stage = 'will-quit assertions';
+    assert.equal(relaunch.mock.callCount(), 0);
     assert.equal(tray.isDestroyed(), true);
     assert.equal(theme.listenerCount('updated'), 0);
     const before = appliedIcons.length;

@@ -697,6 +697,36 @@ async function main(): Promise<void> {
   await writeFile(join(project, '.venv/bin/python'), '');
   await initialPaths(base, project);
   await pathSelection(base, project);
+  // 첫 개별 저장은 로그인하지 않은 제공자 초안을 다음 실행에 적용하지 않습니다.
+  for (const field of ['effort', 'model']) {
+    const directory = join(base, 'first-' + field);
+    const createSettings = (): RuntimeSettingsService =>
+      new RuntimeSettingsService(
+        directory,
+        project,
+        async (): Promise<null> => null,
+        null,
+        async (): Promise<null> => null,
+      );
+    const draft = createSettings();
+    await draft.initialize();
+    draft.selectProvider('claude');
+    draft.cancelCliLogin();
+    const changed =
+      field === 'effort'
+        ? await draft.selectEffort('high')
+        : await draft.selectModel('claude', 'sonnet');
+    assert.equal(changed.activeProvider, 'codex');
+    assert.equal(changed.settings.provider, 'claude');
+    assert.equal(changed.saved, false);
+    assert.equal(changed.restartRequired, false);
+    const reopened = createSettings();
+    await reopened.initialize();
+    assert.deepEqual(reopened.snapshot().settings, {
+      ...changed.settings,
+      provider: 'codex',
+    });
+  }
   const before = process.env.WIKI_AI_PROVIDER;
   try {
     const service = new RuntimeSettingsService(
@@ -731,6 +761,32 @@ async function main(): Promise<void> {
     else process.env.WIKI_AI_PROVIDER = before;
   }
   process.stdout.write('PASS provider applies after connection\n');
+
+  // 개별 저장이 아직 파일 검사 중일 때 들어온 저장과 제공자 전환도 앞선 변경을 보존합니다.
+  const concurrent = (): RuntimeSettingsService =>
+    new RuntimeSettingsService(
+      join(base, 'concurrent-settings'),
+      project,
+      async (): Promise<null> => null,
+      null,
+      async (): Promise<string> => loggedIn,
+    );
+  const changing = concurrent();
+  await changing.initialize();
+  await changing.save();
+  const effort = changing.selectEffort('high');
+  const model = changing.selectModel('claude', 'sonnet');
+  const saving = changing.save();
+  changing.selectProvider('claude');
+  await Promise.all([effort, model, saving, changing.connectCli()]);
+  assert.equal(changing.snapshot().activeProvider, 'claude');
+  const reopened = concurrent();
+  await reopened.initialize();
+  assert.equal(reopened.snapshot().activeProvider, 'claude');
+  assert.equal(reopened.snapshot().activeModel, 'sonnet');
+  assert.equal(reopened.snapshot().settings.effort, 'high');
+  if (before === undefined) delete process.env.WIKI_AI_PROVIDER;
+  else process.env.WIKI_AI_PROVIDER = before;
 
   // D-144: 이전 앱 사본의 실행기 경로는 이 앱의 실행기로 바꿔 저장하고, 직접 고른 외부 실행기는 그대로 둡니다.
   const oldBundle = await fakeBundle(join(base, 'LLM-Wiki-fix1'));

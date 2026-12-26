@@ -81,11 +81,10 @@ async function startApp(): Promise<void> {
   session.defaultSession.on('will-download', (event: Event): void =>
     event.preventDefault(),
   );
-  await registerRuntimeHandlers(
+  const runtime = await registerRuntimeHandlers(
     (): BrowserWindow | null => window,
     rendererLocation,
   );
-  registerAppHandlers((): BrowserWindow | null => window, rendererLocation);
   const updater = createAppUpdater((): BrowserWindow | null => window);
   registerUpdateHandlers(
     (): BrowserWindow | null => window,
@@ -103,7 +102,7 @@ async function startApp(): Promise<void> {
       if (window) showAppWindow(window);
       const options = {
         type: 'question' as const,
-        title: '진행 중인 AI 작업',
+        title: '진행 중인 AI 작업 및 원본 변환',
         message: `${count}개의 작업이 진행 또는 접수 중입니다.`,
         detail:
           '종료하면 실행을 중단하고 저장된 결과와 복구 기록은 보존합니다. 계속 실행하려면 창을 닫아 숨길 수 있습니다.',
@@ -117,8 +116,20 @@ async function startApp(): Promise<void> {
         : await dialog.showMessageBox(options);
       return result.response === 1;
     },
-    shutdown: clearConnection,
+    shutdown: async (): Promise<void> => {
+      try {
+        await Promise.all([runtime.shutdown(), clearConnection()]);
+      } catch (error: unknown) {
+        runtime.resume();
+        throw error;
+      }
+    },
   });
+  registerAppHandlers(
+    (): BrowserWindow | null => window,
+    rendererLocation,
+    attachLifetime.requestRestart,
+  );
 
   /** 창 닫기는 숨김이며 연결과 실행은 명시 종료까지 유지합니다. */
   const openWindow = (): void => {
