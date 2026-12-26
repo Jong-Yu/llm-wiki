@@ -232,7 +232,8 @@ def read_page(url):
                 if not block:
                     break
                 raw.extend(block)
-            byte_truncated = len(raw) > MAX_PAGE_BYTES
+            # read1은 Content-Length만큼 읽기 전에 연결이 끊겨도 빈 바이트를 반환한다.
+            byte_truncated = len(raw) > MAX_PAGE_BYTES or (response.length is not None and response.length > 0)
             title, content, truncated = _text(bytes(raw[:MAX_PAGE_BYTES]), content_type,
                 response.headers.get_content_charset(), parts.hostname)
             if not content:
