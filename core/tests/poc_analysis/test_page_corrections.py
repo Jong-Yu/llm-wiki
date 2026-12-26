@@ -78,6 +78,20 @@ class PageCorrectionTests(unittest.TestCase):
             for table in ('workflows', 'events', 'notifications', 'requests'):
                 self.assertNotIn('Corrected synthetic page one.', '\n'.join(str(tuple(row)) for row in db.execute(f'SELECT * FROM {table}')))
 
+    def test_server_masks_values_an_older_client_sent(self):
+        from core.modules.analysis_plans.store import PlanStore as Store
+        self.conversion()
+        self.correct(self.body().model_copy(update={'content': '담당자 주민등록번호 900101-1234568'}))
+        self.assertEqual(self.service().detail(self.workflow_id)['corrections'][0]['content'],
+                         '담당자 주민등록번호 [주민등록번호 가림]')
+        command = self.conversion_body.model_dump(exclude={'profile'})
+        command.update(request_id=uuid4().hex)
+        command['units'][0]['content'] = '서버 비밀번호: Fake!pass77'
+        stored = Store(self.store, self.actor, rulesets=self.rules).conversion(command, self.auth)
+        self.assertEqual(stored['components']['page1'], '서버 비밀번호: [비밀번호 가림]')
+        self.assertEqual(stored['manifest']['masked_values'], {'비밀번호': 1})
+        self.assertEqual(stored['components']['page2'], command['units'][1]['content'])
+
     def test_database_failure_retains_unapplied_record_and_exact_retry(self):
         self.conversion(); before = self.detail(); original = self.original_bytes(); body = self.body()
         with patch.object(NotificationStore, '_event', side_effect=OSError('synthetic DB write failure')):

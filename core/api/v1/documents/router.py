@@ -4,7 +4,7 @@
 from typing import Annotated
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import JsonValue
-from core.api.dependencies import authorized, access_value, envelope, scope_key, credential
+from core.api.dependencies import authorized, access_value, envelope, masked_envelope, scope_key, credential
 from core.api.operations import json_operation, body_schema, reauthorize
 from core.api.schemas import Envelope
 from core.modules.access.policy import AccessScope
@@ -118,7 +118,7 @@ def content(query: Annotated[ContentQuery, Query()], scope: Annotated[AccessScop
     """상대 .md 경로의 최신 전체 본문과 같은 바이트의 revision을 읽는다."""
     with scope.store._write_lock():
         snapshot = scope.store.read(query.document)
-        return envelope({"document": query.document, "content": snapshot.content,
+        return masked_envelope({"document": query.document, "content": snapshot.content,
                          "revision": snapshot.revision, "access": access_value(scope),
                          **document_fields(scope.store, query.document, snapshot, include_body=True)})
 
@@ -146,7 +146,7 @@ def versions(query: Annotated[VersionsQuery, Query()], scope: Annotated[AccessSc
 def version(history_id: str, query: Annotated[ContentQuery, Query()],
             scope: Annotated[AccessScope, Depends(authorized)]):
     """보관 파일 한 개의 전체 본문을 읽으며 과거 작성자·이유를 추정하지 않는다."""
-    return envelope({**read_version(scope.store, query.document, history_id), "access": access_value(scope)})
+    return masked_envelope({**read_version(scope.store, query.document, history_id), "access": access_value(scope)})
 
 
 @router.post("/documents/restorations", response_model=Envelope[dict[str, JsonValue]],

@@ -7,10 +7,11 @@
 from typing import Annotated, Literal
 from hashlib import sha256
 from fastapi import APIRouter, Depends, Path, Query, Request
-from core.api.dependencies import authorized, credential, access_value, envelope, scope_key
+from core.api.dependencies import authorized, credential, access_value, envelope, masked_envelope, scope_key
 from core.api.operations import json_operation, body_schema, reauthorize, commit_guard as _guard
 from core.api.schemas import Envelope
 from core.common.json_codec import canonical_json_hash
+from core.common.sensitive import mask_text
 from pydantic import JsonValue
 from core.modules.access.policy import AccessDenied
 from core.modules.personal.store import PersonalStore, PersonalConflictError
@@ -79,7 +80,7 @@ def _list(kind, scope, query):
 
 def _read(kind, scope, record_id):
     """개인 기록의 당시 근거는 현재 값으로 바꾸지 않고 그대로 반환한다."""
-    return envelope({**PersonalStore(scope).read(kind, record_id), "access": access_value(scope),
+    return masked_envelope({**PersonalStore(scope).read(kind, record_id), "access": access_value(scope),
         "snapshot_currentness": "not_checked", "historical_snapshot_preserved": True})
 
 
@@ -125,6 +126,7 @@ async def append_turn(request: Request, tenant: str, record_id: RecordId, token:
         if replay is not None:
             return replay
         record = store.read("conversations", record_id)["record"]
+        content = mask_text(body.content)  # 대화에 적은 값도 기록과 AI 입력에 남기지 않는다(D-211).
         root = (pending_clarification(record, body.clarification_turn_id)
                 if body.clarification_turn_id is not None else None)
         template_ref = root.get("template_ref") if root is not None else (
@@ -132,11 +134,11 @@ async def append_turn(request: Request, tenant: str, record_id: RecordId, token:
         if template_ref is not None:
             from core.modules.templates.store import TemplateStore
             TemplateStore(template_scope).read(template_ref["id"], template_ref["revision"])
-        basis = (root["basis"] if root is not None else _basis(scope, body.context_request, question=body.content)
+        basis = (root["basis"] if root is not None else _basis(scope, body.context_request, question=content)
                  if body.role == "user" else None)
         if body.role == "assistant":
             basis = _turn(record, body.reply_to, role="user")["basis"]
-        event = {"role": body.role, "content": body.content, "status": body.status, "reply_to": body.reply_to,
+        event = {"role": body.role, "content": content, "status": body.status, "reply_to": body.reply_to,
             "basis": basis, "origin": "client_reported", "human_approval": False, "basis_storage": "embedded_full_snapshot"}
         if is_basis_reference(basis):
             event["basis_storage"] = "immutable_snapshot_reference"

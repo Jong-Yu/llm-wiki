@@ -12,6 +12,7 @@ from fastapi.security import HTTPBearer
 
 from core.common.access import access_basis, access_dict
 from core.common.read_metrics import span
+from core.common.sensitive import mask_value
 from core.runtime.http_security import bearer
 
 
@@ -47,3 +48,8 @@ def scope_key(scope):
 # 업무 결과를 data 아래에, 이번 응답 추적 ID를 meta 아래에 넣는다.
 def envelope(value):
     return {"data": value, "meta": {"trace_id": uuid4().hex}}
+
+
+def masked_envelope(value):
+    """사람이나 AI가 읽을 본문·인용·검색 결과를 가려서 담는다. 지문을 다시 대조하는 전송에는 쓰지 않는다(D-211)."""
+    return envelope(mask_value(value))

@@ -10,6 +10,7 @@ from typing import Callable
 from mcp.types import CallToolResult, TextContent
 
 from core.common.cleanup import cleanup_details
+from core.common.sensitive import mask_value
 from core.modules.knowledge.schema import ConceptLimitError, ConceptValidationError
 from core.modules.correspondences.contracts import (
     CorrespondenceConflictError, CorrespondenceCorruptError, CorrespondenceLimitError,
@@ -51,6 +52,8 @@ def _cleanup_details(store: WikiStore, failures) -> list[dict]:
 def _result(payload: dict) -> CallToolResult:
     # 텍스트 응답만 읽는 클라이언트와 JSON 객체를 읽는 클라이언트에 같은 내용을 제공한다.
     # Text-only and structured-output clients see the same result.
+    # 가리기 전에 등록한 자료도 비밀번호·키·주민등록번호 값은 내보내지 않는다(D-211).
+    payload = mask_value(payload)
     return CallToolResult(
         content=[TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))],
         structured_content=payload,

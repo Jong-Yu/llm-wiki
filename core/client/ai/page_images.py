@@ -14,6 +14,7 @@ import re
 import shutil
 import sys
 
+from core.common.sensitive import masked_places
 from core.runtime.client_platform import private_directory, write_new
 from core.client.transport import AnalysisClientError
 
@@ -230,6 +231,15 @@ async def prepare(http, *, tenant, source_ref, conversion, directory, prompt, av
              "attached": [], "omitted": []}
     if not numbers:
         return [], audit
+    masked = masked_places(conversion.get("warnings"))
+    if masked is None or masked.intersection(numbers):
+        # 글에서 가린 값이 원본 화면 그림에는 그대로 보이므로 그 쪽은 AI에 넘기지 않는다(D-211).
+        hidden = numbers if masked is None else [n for n in numbers if n in masked]
+        audit["omitted"] = [{"location": _label(kind, n), "reason": "sensitive_values_masked"} for n in hidden]
+        numbers = [n for n in numbers if n not in hidden]
+        if not numbers:
+            audit.update(status="not_attached", reason="sensitive_values_masked")
+            return [], audit
     if available is not None and not await available():
         audit.update(status="not_attached", reason="cli_without_image_input")
         return [], audit
@@ -253,7 +263,8 @@ async def prepare(http, *, tenant, source_ref, conversion, directory, prompt, av
         for image in rendered:
             if not any(image is item for item in chosen):
                 image["path"].unlink(missing_ok=True)
-        audit.update(status="attached" if chosen else "not_attached", method=method, omitted=omitted + skipped,
+        audit.update(status="attached" if chosen else "not_attached", method=method,
+                     omitted=audit["omitted"] + omitted + skipped,
                      attached=[{key: image[key] for key in ("location", "media_type", "sha256", "bytes", "width", "height")}
                                for image in chosen])
         if not chosen:

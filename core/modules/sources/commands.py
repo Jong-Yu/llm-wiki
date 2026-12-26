@@ -70,6 +70,8 @@ def commit(self, staged, *, tenant, user_id, request_id, source_id=None,
         if failures:
             error.cleanup_failures = [*getattr(error, "cleanup_failures", []), *failures]
         raise
+    if staged.masked:
+        output["content_masked"] = True
     output["cleanup_failures"].extend(self.discard(staged))
     return output
 

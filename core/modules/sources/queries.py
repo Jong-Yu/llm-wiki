@@ -12,6 +12,7 @@ from core.common.json_codec import canonical_json_hash
 from core.common.read_index import CanonicalIndexUnavailable, read_index
 from core.common.read_metrics import cache_event
 from core.common.read_snapshots import observation
+from core.common.sensitive import contains_mark
 from core.modules.documents.listing import CatalogChangedError, InvalidCursorError
 from . import contracts as limits, files, validation
 from .commands import result
@@ -298,12 +299,25 @@ def _check_position(previous, revision, ids):
             raise InvalidCursorError("Invalid source cursor position.")
 
 
+def _masked(self, record):
+    """보낸 파일과 지문이 다른 이유를 영수증에서도 알 수 있게, 저장한 글에 가린 표시가 있는지 본다(D-211)."""
+    manifest = record["manifest"]
+    if manifest["format"] not in {"md", "txt"}:
+        return {}
+    directory = self._version_path(record["source_id"], record["source_version"])
+    try:
+        with files.open_regular(self.store, directory / "original") as stream:
+            return {"content_masked": True} if contains_mark(stream.read().decode("utf-8")) else {}
+    except FileNotFoundError:
+        return {}
+
+
 def request_receipt(self, *, tenant, user_id, request_id):
     # 통신이 끊겨 응답을 못 받은 요청의 근거를 읽는다. 이 함수가 원본을 다시 저장하지는 않는다.
     with self._coordination_lock():
         record = self._request_locked(tenant, user_id, request_id)
         if record["state"] == "complete":
-            return result(record, replayed=True)
+            return {**result(record, replayed=True), **_masked(self, record)}
         # 원본과 현재 카탈로그 양쪽이 같은 영구 intent의 결과인 경우에만 읽기 증거로 확정한다.
         try:
             catalog = get_source_locked(self, record["source_id"], include_deleted=True)
@@ -319,7 +333,7 @@ def request_receipt(self, *, tenant, user_id, request_id):
                 "registration_revision": record["registration_revision"], "actor": actual["actor"],
                 "created_at": actual["created_at"], "storage_status": "stored", "analysis_status": "not_started",
                 "confirmation": "intent_manifest_catalog"}
-            return result(record, replayed=True, state="complete", evidence=evidence)
+            return {**result(record, replayed=True, state="complete", evidence=evidence), **_masked(self, record)}
         except FileNotFoundError:
             return result(record, replayed=True)
 

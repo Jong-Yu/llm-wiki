@@ -6,6 +6,7 @@
 
 from core.common.json_codec import canonical_json_hash, canonical_json_bytes
 from core.common.cleanup import cleanup_details
+from core.common.sensitive import mask_text
 from core.modules.documents.store import MAX_DOCUMENT_BYTES, RevisionConflictError, StorageBusyError
 from core.modules.access.policy import AccessDenied, PolicyError
 from core.modules.sources import files
@@ -99,7 +100,7 @@ class DraftStore:
                 raise PersonalConflictError()
             observation = workflow_io.observe_basis(self.scope.store, record["data"]["basis"], self.actor, coordination_locked=True)
             self._check_observation(observation, expected_basis_observation, acknowledge_changed_basis)
-            content = self._render(record)
+            content = mask_text(self._render(record))
             from core.modules.documents.metadata import parse_document, render_document
             current = parse_document(self.scope.store.read(document).content) if expected_document_revision is not None else None
             content = render_document(content, title=current.metadata["title"] if current and current.document_id else current_content(record)["title"],

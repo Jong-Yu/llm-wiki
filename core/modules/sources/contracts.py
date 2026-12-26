@@ -68,6 +68,7 @@ class StagedSource:
     size_bytes: int
     source_sha256: str
     consumed: bool = False
+    masked: bool = False  # 등록하면서 비밀번호·키·주민등록번호 값을 가렸는지
 
 
 def identifier(value):

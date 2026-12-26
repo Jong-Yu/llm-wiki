@@ -73,6 +73,8 @@ class SourceResult(Model):
     size_bytes: int
     registration_revision: str | None
     receipt: dict[str, JsonValue] | None
+    # 저장한 글에 가린 표시가 있다. 이때 원본 지문과 크기는 보낸 파일이 아니라 가린 글의 것이다(D-211).
+    content_masked: bool = False
     cleanup_failures: list[dict[str, JsonValue]]
     replayed: bool
     access: Access

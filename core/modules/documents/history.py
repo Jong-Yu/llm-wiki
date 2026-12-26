@@ -16,6 +16,7 @@ from core.common.json_codec import canonical_json_hash
 from core.common.read_metrics import cache_event, increment, span
 from core.common.read_snapshots import observation
 from core.common.read_index import read_index, CanonicalIndexUnavailable
+from core.common.sensitive import mask_text
 from core.modules.documents.listing import (
     CatalogChangedError, InvalidCursorError, _decode_cursor, _encode_cursor,
 )
@@ -267,6 +268,7 @@ def save_content(store, document, content, expected_revision, *, before_commit=N
         if previous is not None and previous.revision != expected_revision:
             raise RevisionConflictError(document, expected_revision, previous.revision)
         content = prepare_edit(document, content, previous.content if previous else None)
+    content = mask_text(content)
     saved = store.save(document, content, expected_revision=expected_revision, before_commit=before_commit,
                        actor=actor, origin=origin, reason=reason)
     return {"document": document, "revision": saved.revision, "changed": saved.changed,

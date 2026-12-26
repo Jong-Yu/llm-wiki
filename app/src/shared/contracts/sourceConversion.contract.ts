@@ -219,3 +219,8 @@ export function parseSourceConversionResult(
 ): SourceConversionResult {
   return resultSchema.parse(value);
 }
+
+/** 변환한 글에서 비밀번호·인증키·주민등록번호 값을 가렸다는 경고인지 봅니다. */
+export function isMaskedWarning(warning: string): boolean {
+  return /: sensitive_values_masked(?: \([^()]*\))?$/.test(warning);
+}

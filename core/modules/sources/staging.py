@@ -8,6 +8,7 @@ from hashlib import sha256
 import os
 from uuid import uuid4
 
+from core.common.sensitive import mask
 from . import contracts as limits
 from .contracts import StagedSource, SourceCorruptError, SourceLimitError, SourceTooLargeError, metadata
 from . import files
@@ -36,6 +37,25 @@ def discard(self, staged):
             failures.append({"path": path.relative_to(self.store.data_dir).as_posix(),
                              "error_type": type(error).__name__, "errno": error.errno})
     return failures
+
+
+def _mask(store, staged):
+    """글로 된 원본은 공개하기 전에 비밀번호·키·주민등록번호 값을 가린다(D-211). 그 밖의 바이트는 그대로다."""
+    path = staged.directory / "original"
+    with files.open_regular(store, path) as stream:
+        raw = stream.read()
+    text, counts = mask(raw.decode("utf-8"))
+    if not counts:
+        return
+    masked = text.encode("utf-8")
+    if len(masked) > limits.MAX_SOURCE_BYTES:
+        raise SourceTooLargeError(len(masked))
+    with open(path, "r+b", opener=lambda name, flags: os.open(name, flags | getattr(os, "O_NOFOLLOW", 0))) as stream:
+        stream.write(masked)
+        stream.truncate()
+        stream.flush()
+        os.fsync(stream.fileno())
+    staged.size_bytes, staged.source_sha256, staged.masked = len(masked), sha256(masked).hexdigest(), True
 
 
 def stage(self, stream, *, kind, title, format, filename=None):
@@ -75,6 +95,8 @@ def stage(self, stream, *, kind, title, format, filename=None):
                 destination.flush()
                 os.fsync(destination.fileno())
             staged.source_sha256 = digest.hexdigest()
+            if decoder is not None:
+                _mask(self.store, staged)
             if decoder is None:
                 # 확장자만 바꾼 입력을 거부한다. 원본은 실행/변환/재압축하지 않는다.
                 with files.open_regular(self.store, directory / "original") as original:
