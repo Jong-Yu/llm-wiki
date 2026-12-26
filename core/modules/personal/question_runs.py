@@ -359,9 +359,14 @@ class QuestionRunStore(QuestionGrounding):
             authorize()
             request_id = payload["request_id"]
             try:
-                return self._answer_receipt(record, request_id, payload=payload)
+                intent = self._answer_receipt(record, request_id, payload=payload)
             except FileNotFoundError:
-                pass
+                intent = None
+            else:
+                # 잠금 대기로 중단된 같은 요청만 다시 검증한다. 기존 거절·저장 미확인은 유지한다.
+                if (intent["state"] != "pending_reconcile" or intent["saved"] is not None
+                        or intent.get("retryable") is not True):
+                    return intent
             if request_id in record["requests"]:
                 raise PersonalConflictError()
             runtime = self._active(record, payload["run_id"])
@@ -406,8 +411,14 @@ class QuestionRunStore(QuestionGrounding):
                     raise ValueError("Answer support needs a grounded answer")
                 event["support"] = {"level": support["level"], "gaps": list(support.get("gaps") or []),
                                     "origin": "model_self_report"}
-            path, intent = workflow_io.start_request(self.personal, "question-answers", question_run_id,
-                request_id, payload, {"conversation_id": conversation_id, "run_id": runtime["run_id"]})
+            if intent is None:
+                path, intent = workflow_io.start_request(self.personal, "question-answers", question_run_id,
+                    request_id, payload, {"conversation_id": conversation_id, "run_id": runtime["run_id"]})
+            else:
+                path = workflow_io.request_path(self.personal, "question-answers", question_run_id, request_id)
+                # 이번 시도의 결과가 불명확하면 다시 쓰지 않도록 저장 전에 표시를 지운다.
+                del intent["retryable"]
+                files.write_json(self.scope.store, path / "intent.json", intent)
             try:
                 # 근거를 마지막으로 검사한 뒤 답변이 기록될 때까지 원문·그래프 쓰기를 막는다.
                 with self.scope.store._write_lock():
@@ -419,7 +430,17 @@ class QuestionRunStore(QuestionGrounding):
                         self._fresh(record, wiki_locked=True)
                     result = self.personal.append_locked("conversations", conversation_id, request_id,
                         payload["expected_conversation_revision"], payload, event, self.actor, before_commit=final_authorize)
-            except (PersonalConflictError, ValueError, AccessDenied, PolicyError, StorageBusyError):
+            except StorageBusyError:
+                # 조정 잠금을 놓기 전에 대화 공개 직후의 오류와 저장 전 잠금 대기를 구분한다.
+                current = self.personal._read("conversations", conversation_id)
+                turn = current["events"][-1]
+                if (current["requests"].get(request_id) != intent["payload_hash"]
+                        or turn["id"] != request_id or turn.get("role") != "assistant"
+                        or turn.get("question_run_id") != question_run_id):
+                    files.write_json(self.scope.store, path / "intent.json", {**intent, "retryable": True})
+                    raise
+                result = {"revision": canonical_json_hash(current)}
+            except (PersonalConflictError, ValueError, AccessDenied, PolicyError):
                 files.write_json(self.scope.store, path / "intent.json", {**intent, "state": "rejected", "saved": False})
                 raise
             except OSError:

@@ -1,8 +1,11 @@
 """이전 대화를 고정 입력에 포함하고 최신 근거·소유권·옛 계약과 구별한다."""
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from copy import deepcopy
 from datetime import timedelta
 from hashlib import sha256
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -11,6 +14,7 @@ import unittest
 
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR
 from core.modules.documents.store import StorageBusyError
+from core.modules.personal import workflow_io
 from core.modules.personal.store import PersonalStore, PersonalConflictError
 from core.modules.personal.question_runs import QuestionRunStore, _now
 from core.modules.knowledge.aggregation import prepare_question
@@ -155,16 +159,90 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(result['error']['code'], 'question_lease_lost')
         self.assertEqual(calls, [])
 
+    def answer_request(self, question):
+        made = self.create(question)
+        run = made['record']['id']
+        active = self.runs.command(run, 'claim', {'request_id': uuid4().hex, 'reclaim': False,
+            'expected_state_revision': made['state_revision']}, authorize=lambda: None)
+        runner = active['runtime']['run_id']
+        handoff = self.runs.input(run, runner, authorize=lambda: None)
+        content = '완성된 답변'
+        return run, {'request_id': uuid4().hex, 'run_id': runner, 'expected_state_revision': active['state_revision'],
+            'expected_conversation_revision': self.conversation['revision'], 'content': content, 'citations': [],
+            'execution': {'provider': 'claude', 'cli_version': 'test', 'prompt_sha256': '0' * 64,
+                'input_sha256': handoff['input_sha256'], 'output_sha256': sha256(content.encode()).hexdigest()}}
+
+    def test_busy_answer_allows_only_identical_resends_and_saves_once(self):
+        question = self.turn('user', '잠금 대기 뒤 재전송')
+        run, payload = self.answer_request(question)
+        start = workflow_io.start_request
+
+        def hold_after_intent(*args, **kwargs):
+            result = start(*args, **kwargs)
+            # 최초 근거 확인은 통과하고 저장 직전의 실제 쓰기 잠금만 다투게 한다.
+            locks.enter_context(self.wiki._write_lock())
+            return result
+
+        with ExitStack() as locks, patch.object(self.wiki, 'lock_timeout_seconds', 0), patch.object(
+                workflow_io, 'start_request', hold_after_intent), self.assertRaises(StorageBusyError):
+            self.runs.submit(run, payload, authorize=lambda: None)
+        pending = self.runs.answer_receipt(run, payload['request_id'])
+        self.assertEqual(pending['state'], 'pending_reconcile')
+        self.assertIsNone(pending['saved'])
+        self.assertEqual(self.runs.read(run)['runtime']['status'], 'running')
+        with self.assertRaises(PersonalConflictError):
+            self.runs.submit(run, {**payload, 'content': '다른 답변'}, authorize=lambda: None)
+        with self.assertRaises(PersonalConflictError):
+            self.runs.submit(run, {**payload, 'request_id': uuid4().hex}, authorize=lambda: None)
+
+        ready = Barrier(2)
+        def resend():
+            runs = QuestionRunStore(self.scope)
+            ready.wait(timeout=5)
+            return runs.submit(run, payload, authorize=lambda: None)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(resend) for _ in range(2)]
+            receipts = [future.result() for future in futures]
+        self.assertEqual(receipts[0], receipts[1])
+        self.assertIs(receipts[0]['saved'], True)
+        self.assertEqual(receipts[0]['state'], 'complete')
+        stored = self.personal.read('conversations', self.conversation['record']['id'])
+        self.assertEqual([event['id'] for event in stored['record']['events']], [question, payload['request_id']])
+        events = self.runs.read(run)['record']['events']
+        self.assertEqual([e['id'] for e in events if e['operation'] == 'answer_stored'], [payload['request_id']])
+
+    def test_busy_after_answer_publication_recovers_the_stored_turn(self):
+        question = self.turn('user', '저장 직후 잠금 오류')
+        run, payload = self.answer_request(question)
+        append = self.runs.personal.append_locked
+
+        def busy_after_append(kind, *args, **kwargs):
+            result = append(kind, *args, **kwargs)
+            if kind == 'conversations':
+                raise StorageBusyError(1)
+            return result
+
+        with patch.object(self.runs.personal, 'append_locked', busy_after_append):
+            first = self.runs.submit(run, payload, authorize=lambda: None)
+        receipt = QuestionRunStore(self.scope).submit(run, payload, authorize=lambda: None)
+        self.assertIs(receipt['saved'], True)
+        self.assertEqual(receipt, first)
+        self.assertEqual(self.runs.read(run)['runtime']['status'], 'complete')
+        stored = self.personal.read('conversations', self.conversation['record']['id'])
+        self.assertEqual(receipt['receipt']['conversation_revision'], stored['revision'])
+        self.assertEqual([event['id'] for event in stored['record']['events']], [question, payload['request_id']])
+
     def test_rejected_answer_ends_runner_and_later_checks_do_not_reclaim(self):
         question = self.turn('user', '저장 거절')
         append = self.runs.personal.append_locked
 
-        def busy_on_answer(kind, *args, **kwargs):
+        def conflict_on_answer(kind, *args, **kwargs):
             if kind == 'conversations':
-                raise StorageBusyError(1)
+                raise PersonalConflictError()
             return append(kind, *args, **kwargs)
 
-        with patch.object(self.runs.personal, 'append_locked', busy_on_answer), patch.object(
+        with patch.object(self.runs.personal, 'append_locked', conflict_on_answer), patch.object(
                 self.runs, 'submit', wraps=self.runs.submit) as submit:
             result, calls = self.execute_question(question)
             submit.assert_called_once()
@@ -176,6 +254,9 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(state['runtime']['status'], 'failed')
         self.assertEqual(state['lease_status'], 'none')
         self.assertEqual(state['answer_requests'], [result['receipt']])
+        self.assertEqual(result['receipt']['state'], 'rejected')
+        self.assertEqual(QuestionRunStore(self.scope).submit(*submit.call_args.args, authorize=lambda: None),
+                         result['receipt'])
         with patch.object(self.runs, 'command', wraps=self.runs.command) as command:
             checked, calls = self.execute_question(question, run=run, reclaim=True)
             command.assert_not_called()
