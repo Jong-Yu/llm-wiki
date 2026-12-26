@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--token-file", type=Path)
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--cancel-file", type=Path)
+    parser.add_argument("--checked", type=Path, help="Folder with the reading made before upload; reused only for the same file and options.")
     parser.add_argument("--submit", action="store_true", help="Store the conversion report separately from the original.")
     parser.add_argument("--ocr", choices=["auto", "never", "always"], default="auto")
     parser.add_argument("--ocr-language", default="eng")
@@ -57,6 +58,8 @@ def main():
             execute = resume_report if args.resume_report else convert_source
             if args.ai_provider and not args.resume_report and args.page is None:
                 options["ai"] = {"provider": args.ai_provider, "cli": args.ai_cli, "model": args.ai_model}
+            if args.checked and not args.resume_report:
+                options["checked"] = args.checked
             if args.resume_report:
                 options['report_sha256'] = args.report_sha256
             result = asyncio.run(execute(base_url=args.server, tenant=args.tenant, token=read_token(args.token_file),

@@ -105,6 +105,7 @@ import type {
 import type { ChooseSourceFileResult } from '@contracts/sources.contract';
 import type { SourceFormat } from '@contracts/documents.contract';
 import { AccountPreferencesStore } from '@main/backend/AccountPreferencesStore';
+import { createSourceContentCheck } from '@main/backend/SourceContentCheck';
 import { ConnectionService } from '@main/backend/ConnectionService';
 import { WorkspaceApiService } from '@main/backend/WorkspaceApiService';
 import { AnalysisService } from '@main/backend/AnalysisService';
@@ -248,6 +249,13 @@ export async function createWebServices(
   const connection = new ConnectionService(
     undefined,
     new AccountPreferencesStore(join(temporaryRoot, 'account-preferences')),
+    createSourceContentCheck({
+      workRoot: join(temporaryRoot, 'source-checks'),
+      runtime: {
+        projectRoot: activeSettings.root,
+        python: activeSettings.python,
+      },
+    }),
   );
   await connection.initialize();
   const memory = new WebMemoryRecoveryStore();

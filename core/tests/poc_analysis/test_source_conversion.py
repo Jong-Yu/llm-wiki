@@ -476,7 +476,7 @@ class RegistrationFlowTest(unittest.IsolatedAsyncioTestCase):
                 original = docx_bytes(extras=True, image=True, header=True) if format == 'docx' else xlsx_bytes(missing_cache=True)
             async with app.router.lifespan_context(app), httpx2.AsyncClient(transport=httpx2.ASGITransport(app=app),
                     base_url=base, headers={'Authorization': 'Bearer ' + user['token']}) as http:
-                response = await http.post(prefix + '/sources', data=dict(request_id=uuid4().hex, title='조건 보존'),
+                response = await http.post(prefix + '/sources', data=dict(request_id=uuid4().hex, title='조건 보존', content_checked='true'),
                     files={'file': ('conditions.' + format, original, 'application/octet-stream')})
                 self.assertEqual(response.status_code, 201, response.text)
                 registered = response.json()['data']
@@ -501,6 +501,20 @@ class RegistrationFlowTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(lost_posts, [201])
                 self.assertEqual(Path(converted['original_file']).read_bytes(), original)
                 conversion = converted['conversion']
+                if format == 'docx':
+                    # 올리기 전에 읽은 결과가 있으면 내려받거나 다시 읽지 않고 같은 보고를 만든다.
+                    from core.client.source_check import check_source
+                    checked = root / 'checked'; checked.mkdir(mode=0o700)
+                    (checked / 'original.docx').write_bytes(original)
+                    self.assertEqual(await check_source(path=checked / 'original.docx', format='docx',
+                        filename='conditions.docx', ocr='never'), {'masked': False})
+                    with patch('core.client.source_conversion.download', side_effect=AssertionError('downloaded again')), \
+                            patch('core.client.source_conversion.run_worker', side_effect=AssertionError('read again')):
+                        again = await convert_source(base_url=base, tenant=tenant, token=user['token'], source_ref=source,
+                            work_dir=root / 'again', ocr='never', http=http, checked=checked)
+                    self.assertTrue(again['ok'], again)
+                    self.assertIsNone(again['original_file'])
+                    self.assertEqual(again['conversion']['units'], conversion['units'])
                 stored = converted['receipt']['manifest']
                 self.assertEqual(stored['source_ref'], source)
                 self.assertEqual(stored['warnings'], conversion['warnings'])

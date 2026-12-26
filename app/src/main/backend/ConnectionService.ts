@@ -35,6 +35,7 @@ import type {
   SourceDownloadRequest,
   SourceDownloadResult,
 } from '@contracts/sources.contract';
+import type { CheckSourceContent } from './SourceContentCheck';
 import { SourceRegistrationService } from './SourceRegistrationService';
 import type { RegistrationSession } from './SourceRegistrationService';
 import type { ApiFailure } from './readApi';
@@ -159,7 +160,14 @@ export class ConnectionService {
   constructor(
     protection?: ProtectedConnectionStore,
     preferences?: AccountPreferencesStore,
+    checkSource?: CheckSourceContent,
   ) {
+    this.#sources = new SourceRegistrationService(
+      (): RegistrationSession | null => this.#sourceSession(),
+      (failure: ApiFailure): void => this.#sourceFailure(failure),
+      undefined,
+      checkSource,
+    );
     this.preferences = preferences;
     this.#protection = protection;
   }
@@ -669,10 +677,7 @@ export class ConnectionService {
     clearSelection: (): void => this.#clearSelection(),
     contentFailure: (failure: ApiFailure): void => this.#sourceFailure(failure),
   });
-  #sources = new SourceRegistrationService(
-    (): RegistrationSession | null => this.#sourceSession(),
-    (failure: ApiFailure): void => this.#sourceFailure(failure),
-  );
+  #sources: SourceRegistrationService;
 
   /** 자격 증명을 제외하고 공개 계약으로 다시 검사한 현재 상태를 반환합니다. */
   getState(): ConnectionResult {

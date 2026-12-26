@@ -168,7 +168,9 @@ function FileRow({
         {row.phase === 'uploading' || row.check.state === 'checking' ? (
           <span className="flex items-center gap-1 text-xs text-muted-foreground">
             <Spinner className="size-3.5" />
-            {row.phase === 'uploading' ? '올리는 중' : '같은 이름 확인 중'}
+            {row.phase === 'uploading'
+              ? '내용 확인하고 올리는 중'
+              : '같은 이름 확인 중'}
           </span>
         ) : row.phase === 'done' ? (
           <span className="flex items-center gap-1 text-xs text-success">
@@ -481,7 +483,7 @@ export function ImportBatchForm({
         <div className="flex items-center gap-3 border-t pt-4">
           <span role="status" className="text-sm text-muted-foreground">
             {state.uploading
-              ? `올리는 중 · ${done.length} / ${rows.length}`
+              ? `파일마다 비밀번호·주민등록번호를 확인하고 올립니다 · ${done.length} / ${rows.length}`
               : done.length > 0 && unresolved
                 ? `${done.length}개는 등록을 이어 갑니다 · 남은 파일을 처리해 주세요`
                 : ''}

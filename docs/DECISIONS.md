@@ -8,6 +8,7 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-212 | `sources` | [비밀번호·주민등록번호가 든 파일은 가린 글을 원본으로 등록하기](domains/sources/DECISIONS.md#d-212--비밀번호주민등록번호가-든-파일은-가린-글을-원본으로-등록하기-2026-12-26) |
 | D-211 | `sources` | [문서에 적힌 비밀번호·주민등록번호 값은 등록할 때 가리기](domains/sources/DECISIONS.md#d-211--문서에-적힌-비밀번호주민등록번호-값은-등록할-때-가리기-2026-12-26) |
 | D-209 | `platform` | [문서의 Mermaid 그림을 앱에서 그리기](domains/platform/DECISIONS.md#d-209--문서의-mermaid-그림을-앱에서-그리기-2026-12-26) |
 | D-208 | `platform` | [반복 표가 있는 Word 양식은 docxtpl로 채우기](domains/platform/DECISIONS.md#d-208--반복-표가-있는-word-양식은-docxtpl로-채우기-2026-12-26) |

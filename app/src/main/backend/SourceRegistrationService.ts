@@ -49,6 +49,10 @@ import {
 } from '@contracts/sources.contract';
 import { apiFailure, readApiJson } from './readApi';
 import type { ApiFailure } from './readApi';
+import type {
+  CheckSourceContent,
+  SourceCheckResult,
+} from './SourceContentCheck';
 import { registrationUnknown, writeSourceApi } from './writeSourceApi';
 import {
   isTextSource,
@@ -87,6 +91,8 @@ type Attempt = {
   state: 'inflight' | 'uncertain' | 'complete' | 'pending_reconcile';
   result: SourceRegistrationRecord | null;
   sourceId: string | null;
+  /** 파일에 값이 있어 가린 글을 대신 보낸 요청입니다. */
+  contentMasked: boolean;
 };
 const identifier = z.string().regex(/^[a-f0-9]{32}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
@@ -193,12 +199,15 @@ export class SourceRegistrationService {
   #invalidate: (failure: ApiFailure) => void;
 
   #choose: ChooseOriginal;
+  #check: CheckSourceContent | undefined;
 
   constructor(
     session: () => RegistrationSession | null,
     invalidate: (failure: ApiFailure) => void,
     choose: ChooseOriginal = chooseOriginal,
+    check?: CheckSourceContent,
   ) {
+    this.#check = check;
     this.#choose = choose;
     this.#session = session;
     this.#invalidate = invalidate;
@@ -491,10 +500,32 @@ export class SourceRegistrationService {
     return { ok: true, data };
   }
 
+  /** 글이 아닌 파일은 이 PC에서 읽어 본 뒤에만 보냅니다. 확인하지 못한 파일은 올리지 않습니다. */
+  async #checkFile(
+    fileId: string,
+    controller: AbortController,
+  ): Promise<SourceCheckResult | ApiFailure> {
+    const file = this.#files.get(fileId);
+    if (!file)
+      return apiFailure('file_unavailable', '파일을 다시 선택해 주세요.');
+    try {
+      if (!this.#check) throw new Error('source_check_unavailable');
+      return await this.#check(file, controller.signal);
+    } catch (error: unknown) {
+      return apiFailure(
+        'source_check_failed',
+        error instanceof Error && error.message === 'source_unreadable'
+          ? '파일에서 글을 읽지 못했습니다. 비밀번호나 주민등록번호가 들어 있는지 확인할 수 없어 서버에 올리지 않았습니다. 암호가 걸렸거나 손상된 파일인지 확인해 주세요.'
+          : '비밀번호나 주민등록번호가 들어 있는지 확인하지 못해 서버에 올리지 않았습니다. 잠시 뒤 다시 등록해 주세요. 계속되면 설정에서 문서 변환 도구가 설치됐는지 확인해 주세요.',
+      );
+    }
+  }
+
   /** 전송할 내용의 지문을 고정하고 파일 경로/바이트를 renderer로 되돌리지 않습니다. */
   #prepare(
     request: SourceRegistrationRequest,
     session: RegistrationSession,
+    masked: Buffer | null = null,
   ): PreparedSource | ApiFailure {
     let body: FormData | string;
     let format: SourceFormat;
@@ -508,12 +539,20 @@ export class SourceRegistrationService {
         file.scope !== scopeKey(session)
       )
         return apiFailure('file_unavailable', '파일을 다시 선택해 주세요.');
-      format = file.format;
-      filename = file.filename;
-      bytes = file.bytes;
+      format = masked ? 'md' : file.format;
+      filename = masked
+        ? `${file.filename.replace(/\.[^.]*$/, '').slice(0, 252)}.md`
+        : file.filename;
+      bytes = masked ?? file.bytes;
+      if (bytes.byteLength > MAX_SOURCE_BYTES)
+        return apiFailure(
+          'source_limit',
+          '가린 글이 20 MiB를 넘어 등록하지 못했습니다. 파일을 나누어 등록해 주세요.',
+        );
       body = new FormData();
       body.set('request_id', request.requestId);
       body.set('title', request.title);
+      if (!isTextSource(format)) body.set('content_checked', 'true');
       if (request.target)
         body.set(
           'expected_registration_revision',
@@ -596,14 +635,15 @@ export class SourceRegistrationService {
     const profile = workspace.profiles.find(
       (item: WorkspaceProfile): boolean => item.id === workspace.defaultProfile,
     );
-    // 가린 글은 보낸 파일과 지문이 다릅니다. 글 형식에서 서버가 가렸다고 밝힌 때만 허용합니다.
-    const contentMasked =
+    // 가린 글은 보낸 글과 지문이 다릅니다. 글 형식에서 서버가 가렸다고 밝힌 때만 허용합니다.
+    const serverMasked =
       data.content_masked === true &&
       (attempt.format === 'md' || attempt.format === 'txt');
+    const contentMasked = attempt.contentMasked || serverMasked;
     if (
       !profile ||
       data.request_id !== requestId ||
-      (!contentMasked &&
+      (!serverMasked &&
         (data.source_sha256 !== attempt.sourceSha256 ||
           data.size_bytes !== attempt.sizeBytes)) ||
       (attempt.sourceId !== null && data.source_id !== attempt.sourceId) ||
@@ -699,13 +739,13 @@ export class SourceRegistrationService {
         'registration_busy',
         '진행 중인 원본 작업을 기다려 주세요.',
       );
-    const prepared = this.#prepare(request, session);
+    let prepared = this.#prepare(request, session);
     if ('ok' in prepared) return prepared;
+    const fingerprint = prepared.fingerprint;
     const prior = this.#attempts.get(request.requestId);
     if (
       prior &&
-      (prior.scope !== ownerKey(session) ||
-        prior.fingerprint !== prepared.fingerprint)
+      (prior.scope !== ownerKey(session) || prior.fingerprint !== fingerprint)
     )
       return apiFailure(
         'request_conflict',
@@ -734,15 +774,31 @@ export class SourceRegistrationService {
     this.#controllers.add(controller);
     let attempt: Attempt | null = null;
     try {
-      const allowed = await this.#authorize(session, true, controller);
+      let allowed = await this.#authorize(session, true, controller);
       if ('ok' in allowed) return allowed;
+      let contentMasked = false;
+      if (request.kind === 'file' && !isTextSource(prepared.format)) {
+        const checked = await this.#checkFile(request.fileId, controller);
+        if (!this.#current(session)) return sessionChanged();
+        if ('ok' in checked) return checked;
+        if (checked.state === 'masked') {
+          // 가린 글이 이 문서의 원본입니다. 값이 든 파일은 서버로 보내지 않습니다(D-212).
+          contentMasked = true;
+          prepared = this.#prepare(request, session, checked.content);
+          if ('ok' in prepared) return prepared;
+        }
+        // 확인하는 동안 권한이 바뀌었을 수 있어 보내기 직전에 다시 봅니다.
+        allowed = await this.#authorize(session, true, controller);
+        if ('ok' in allowed) return allowed;
+      }
       attempt = {
         scope: ownerKey(session),
         title: request.title,
         format: prepared.format,
         sourceSha256: prepared.sourceSha256,
         sizeBytes: prepared.sizeBytes,
-        fingerprint: prepared.fingerprint,
+        fingerprint,
+        contentMasked,
         state: 'inflight',
         result: null,
         sourceId: request.target ? request.target.sourceId : null,

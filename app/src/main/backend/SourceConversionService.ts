@@ -1,4 +1,5 @@
 import { aiArguments, personalAi } from './personalAi';
+import { checkedReading, releaseCheckedReading } from './SourceContentCheck';
 import { matchesExpectedScope } from './readApi';
 import type { DocumentTaskService } from './DocumentTaskService';
 import { sameAccessRevision } from '@contracts/connection.contract';
@@ -307,6 +308,9 @@ export class SourceConversionService {
           !this.#connection.isAnalysisCurrent(context)
         )
           throw new Error('scope_changed');
+        const reading = resume
+          ? undefined
+          : checkedReading(request.sourceSha256);
         const args = [
           '-B',
           '-m',
@@ -343,6 +347,8 @@ export class SourceConversionService {
           '--ocr-language',
           request.ocrLanguage,
           '--submit',
+          // 올리기 전에 읽은 결과가 있으면 같은 파일을 다시 읽지 않습니다(D-212).
+          ...(reading ? ['--checked', reading] : []),
           ...(resume
             ? [
                 '--resume-report',
@@ -590,6 +596,11 @@ export class SourceConversionService {
             )
               await this.#confirm(record);
             await this.#persist(record);
+            if (record.value.receiptState === 'saved')
+              await releaseCheckedReading(record.value.source.sourceSha256);
+          })
+          .catch((): void => {
+            record.value.cleanupWarning = true;
           })
           .finally((): void => {
             if (this.#running === running) this.#running = null;

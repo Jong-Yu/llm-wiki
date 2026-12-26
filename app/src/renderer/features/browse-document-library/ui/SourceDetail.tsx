@@ -494,9 +494,19 @@ export function SourceDetail({
                   </Button>
                 </div>
               ) : state.result.data.previewStatus === 'text' ? (
-                <pre>
-                  {state.result.data.content || '본문이 비어 있습니다.'}
-                </pre>
+                <>
+                  {/\[(?:비밀번호|인증키|주민등록번호) 가림\]/.test(
+                    state.result.data.content ?? '',
+                  ) && (
+                    <p className={styles.notice} role="status">
+                      비밀번호·인증키·주민등록번호 값을 가려서 등록한
+                      원본입니다.
+                    </p>
+                  )}
+                  <pre>
+                    {state.result.data.content || '본문이 비어 있습니다.'}
+                  </pre>
+                </>
               ) : (
                 <SourceVisualPreview
                   key={`${detail.item.sourceId}:${detail.item.sourceVersion}`}
