@@ -9,6 +9,7 @@ Both effective configurations are checked rather than trusting table merges.
 import asyncio
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 from uuid import UUID
@@ -17,7 +18,7 @@ from core.common.json_codec import canonical_json_bytes
 from core.runtime.client_platform import is_windows, write_new
 from core.runtime.client_process import start_owned_process
 from .contracts import AIAdapterError, MAX_EVENTS, MAX_RESULT_BYTES, MAX_TRACE_BYTES
-from .question_profile import FILENAME, INSTRUCTIONS, SETTINGS
+from .question_profile import FILENAME, INSTRUCTIONS, SETTINGS, _EFFORTS
 
 _STATUS_NOTICES = {"account/updated", "account/rateLimits/updated", "deprecationNotice", "configWarning",
                    "remoteControl/status/changed"}
@@ -328,9 +329,13 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
                 or not isinstance(sandbox, dict) or sandbox.get("type") != "readOnly"
                 or sandbox.get("networkAccess") is not False):
             raise AIAdapterError("ai_cli_incompatible")
+        turn_params = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}], "outputSchema": schema}
+        # 생각 깊이를 고르지 않았으면 Codex 기본값을 유지한다(D-186).
+        effort = os.environ.get("WIKI_AI_EFFORT")
+        if effort in _EFFORTS:
+            turn_params["effort"] = effort
         turn_requested = True
-        turn = await wire.request(4, "turn/start", {"threadId": thread_id,
-            "input": [{"type": "text", "text": prompt}], "outputSchema": schema})
+        turn = await wire.request(4, "turn/start", turn_params)
         turn_value = turn.get("turn")
         turn_id = turn_value.get("id") if isinstance(turn_value, dict) else None
         if not isinstance(turn_id, str) or not 1 <= len(turn_id) <= 256:

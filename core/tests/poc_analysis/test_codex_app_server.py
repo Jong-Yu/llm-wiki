@@ -192,6 +192,7 @@ class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
                     return {"thread": {"id": identity_string, "ephemeral": True}, "approvalPolicy": "never", "cwd": str(directory),
                         "modelProvider": "openai", "sandbox": {"type": "readOnly", "networkAccess": False}}
                 if method == "turn/start":
+                    self.process.turn_params = params
                     return {"turn": {"id": "turn"}}
                 return {}
             async def receive(self):
@@ -218,6 +219,17 @@ class AppServerAdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(processes[1].methods.count("turn/start"), 1)
             self.assertEqual(cleaned, [0, 1])
             self.assertEqual(json.loads((directory / "result.json").read_text()), {"content": "live"})
+
+    async def test_streaming_turn_only_requests_selected_question_effort(self):
+        for effort in ("low", "medium", "high", "invalid", None):
+            environment = {} if effort is None else {"WIKI_AI_EFFORT": effort}
+            with self.subTest(effort=effort), TemporaryDirectory() as root, patch.dict("os.environ", environment, clear=True):
+                _, processes, _ = await self.protocol_fixture(Path(root).resolve())
+                params = processes[1].turn_params
+                if effort in ("invalid", None):
+                    self.assertNotIn("effort", params)
+                else:
+                    self.assertEqual(params.get("effort"), effort)
 
     async def test_new_effective_mcp_entry_fails_before_model(self):
         with TemporaryDirectory() as root:
