@@ -457,6 +457,12 @@ export function ImportDocumentProgress({
             비밀번호·인증키·주민등록번호 값을 가린 글을 원본으로 등록했습니다.
           </p>
         )}
+        {!!conversion?.report?.unread_ranges.length && (
+          <p className={styles.notice} role="status">
+            읽지 못한 부분에는 비밀번호·인증키·주민등록번호 값이 있는지 확인하지
+            못했습니다. 원본에서 직접 확인해 주세요.
+          </p>
+        )}
         {state.cleanupWarningCount > 0 && (
           <p className={`${styles.notice} ${styles.warning}`} role="status">
             저장은 완료됐지만 임시 파일 정리 경고가 {state.cleanupWarningCount}

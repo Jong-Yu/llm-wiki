@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from core.common.sensitive import mask_report, masked_places
 from core.client.question_ai import answer_payload
-from core.client.source_check import check_source, reuse
+from core.client.source_check import check_source, masked_document, reuse
 from core.client.source_conversion_parts import same_text
 from core.client.transport import AnalysisClientError
 from core.modules.knowledge.aggregation import prepare_question
@@ -206,6 +206,14 @@ class SourceCheckTests(ServerFixture):
         self.assertIsNone(pictures)
         for changed in ({"source_sha256": "0" * 64}, {"ocr": "auto"}, {"language": "kor+eng"}, {"format": "pdf"}):
             self.assertIsNone(reuse(self.work, **{**same, **changed}))
+
+    def test_masked_text_says_that_unread_parts_were_not_checked(self):
+        conversion = {"units": [{"unit_id": "page-1", "location": {"kind": "pages", "start": 1, "end": 1}, "content": "본문"}],
+                      "method": "ocr", "warnings": [], "unread_ranges": []}
+        self.assertNotIn("확인하지 못했습니다", masked_document(conversion, "a.pdf"))
+        text = masked_document({**conversion, "unread_ranges": ["page 2: ocr_no_text_detected_manual_review_required"]}, "a.pdf")
+        self.assertIn("가려야 할 값이 있는지는 확인하지 못했습니다.", text)
+        self.assertIn("> - page 2: ", text)
 
     def test_a_file_that_cannot_be_checked_is_refused_and_removed(self):
         broken = self.work / "original.docx"
