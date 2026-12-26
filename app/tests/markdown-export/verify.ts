@@ -22,6 +22,7 @@ import {
   ConnectionService,
 } from '../../src/main/backend/ConnectionService';
 import { apiFailure } from '../../src/main/backend/readApi';
+import { markdownToXlsx } from '../../src/main/backend/documentFormats';
 import {
   MarkdownExportService,
   saveMarkdownExport,
@@ -36,6 +37,75 @@ import type {
   MarkdownExportResult,
 } from '../../src/shared/contracts/fileExports.contract';
 import { verifyFileUi } from '../web-test/fileUi';
+
+/** Excel 정밀도를 넘는 소수는 원문으로, 안전한 소수는 숫자로 저장합니다. */
+async function verifyXlsxDecimals(): Promise<void> {
+  const content =
+    '| 값 |\n|---|\n| 999999999999999.99 |\n| 100000000000000.01 |\n' +
+    '| 123456789012345.5 |\n| 12.25 |\n| -12345678901234.50 |\n';
+  const cells = execFileSync(
+    'python3',
+    [
+      '-c',
+      `
+import io, json, sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as book:
+    strings = [s.findtext('{*}t') for s in ET.fromstring(book.read('xl/sharedStrings.xml'))]
+    sheet = ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+    values = []
+    for cell in sheet.findall('.//{*}c')[1:]:
+        value = cell.findtext('{*}v')
+        values.append(strings[int(value)] if cell.get('t') == 's' else float(value))
+    print(json.dumps(values))
+`,
+    ],
+    { input: await markdownToXlsx(content, '소수'), encoding: 'utf8' },
+  );
+  assert.deepEqual(JSON.parse(cells), [
+    '999999999999999.99',
+    '100000000000000.01',
+    '123456789012345.5',
+    12.25,
+    -12345678901234.5,
+  ]);
+}
+
+/** 시트 이름과 중복 번호 앞에서 이모지가 잘려도 최종 이름은 서로 달라야 합니다. */
+async function verifyXlsxSheetNames(): Promise<void> {
+  const long = '가'.repeat(30);
+  const short = '나'.repeat(26);
+  const headings = [
+    long,
+    long + '😀',
+    short + ' (2)',
+    short + '😀',
+    short + '😀',
+  ];
+  const content = headings
+    .map((heading: string): string => `# ${heading}\n\n| 값 |\n|---|\n| 1 |`)
+    .join('\n\n');
+  const names = execFileSync(
+    'python3',
+    [
+      '-c',
+      `
+import io, json, sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as book:
+    workbook = ET.fromstring(book.read('xl/workbook.xml'))
+    print(json.dumps([sheet.get('name') for sheet in workbook.findall('.//{*}sheet')]))
+`,
+    ],
+    { input: await markdownToXlsx(content, '시트'), encoding: 'utf8' },
+  );
+  assert.deepEqual(JSON.parse(names), [
+    long,
+    '가'.repeat(27) + ' (2)',
+    short + ' (2)',
+    short + '😀',
+    short + ' (3)',
+    '본문',
+  ]);
+}
 
 /** 산출물 일부만 쓴 뒤 실패해도 같은 이름으로 다시 내려받을 수 있어야 합니다. */
 async function verifyArtifactDownload(
@@ -463,6 +533,10 @@ async function run(): Promise<void> {
       Buffer.from(request.content, 'utf8'),
     );
     checks++;
+
+    await verifyXlsxDecimals();
+    await verifyXlsxSheetNames();
+    checks += 2;
 
     // DOCX·PDF: 내장 변환기가 올바른 파일 시그니처로 저장하고, 원본 HTML은 실행 글자로 남지 않습니다.
     const converting = new MarkdownExportService(connection, {
