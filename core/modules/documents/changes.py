@@ -75,8 +75,12 @@ def load(store, document):
         value = json.loads(raw, object_pairs_hook=_pairs)
         if (type(value) is not dict or set(value) != {"schema_version", "document", "entries"}
                 or type(value["schema_version"]) is not int or value["schema_version"] != 1
-                or value["document"] != document or type(value["entries"]) is not list):
+                or type(value["entries"]) is not list):
             raise ValueError()
+        if value["document"] != document:
+            # 예전 원장은 요청 표기를 담았다. 같은 이력 폴더를 가리킬 때만 허용한다.
+            if not _path(store, document).parent.samefile(_path(store, value["document"]).parent):
+                raise ValueError()
         previous, ids = None, set()
         for index, entry in enumerate(value["entries"]):
             if (type(entry) is not dict or set(entry) != {"change_id", "actor", "origin", "reason", "recorded_at",
@@ -101,11 +105,12 @@ def load(store, document):
             ids.add(entry["change_id"])
             previous = entry["hash"]
         return value
-    except (ValueError, TypeError, KeyError, RecursionError) as error:
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
         raise AuthorshipCorruptError("Invalid authorship journal") from error
 
 
 def _write(store, document, ledger, cleanup_failures):
+    ledger["document"] = document
     raw = canonical_json_bytes(ledger)
     if len(raw) > MAX_LEDGER_BYTES:
         raise AuthorshipCorruptError("Authorship journal exceeds its limit")
@@ -185,7 +190,7 @@ def authorship(store, document, revision):
 def document_fields(store, document, snapshot, *, include_body=False):
     from .metadata import parse_document
     parsed = parse_document(snapshot.content)
-    value = {"metadata": parsed.metadata, "document_id": parsed.document_id, "body_revision": parsed.body_revision,
+    value = {"metadata": parsed.display_metadata, "document_id": parsed.document_id, "body_revision": parsed.body_revision,
              "authorship": authorship(store, document, snapshot.revision)}
     if include_body:
         value.update(body=parsed.body, body_start_line=parsed.body_start_line)

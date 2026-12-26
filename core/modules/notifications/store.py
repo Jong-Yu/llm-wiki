@@ -30,6 +30,16 @@ def identity(*values):
     return canonical_json_hash(list(values))[:32]
 
 
+def claim_expiry(execution):
+    return datetime.fromisoformat(execution['claimed_at']) + timedelta(minutes=5)
+
+
+def report_only(value):
+    return (value['state'] in ('failed', 'stopped') and value['conversion_ref'] is not None
+            and not value['pages'] and not value['approval'] and not value['execution']
+            and not value.get('blocked_reason'))
+
+
 def review_pages(manifest, components):
     """Only retained low-confidence pages are human-approvable; gaps/errors are not."""
     if manifest.get('complete') or not manifest.get('unread_ranges'):
@@ -264,7 +274,7 @@ class NotificationStore:
                 execution = value['execution']
                 if execution.get('consumed'):
                     continue
-                expires = datetime.fromisoformat(execution['claimed_at']) + timedelta(minutes=5)
+                expires = claim_expiry(execution)
                 if expires <= self.clock():
                     value.update(state='stopped', updated_at=self.now())
                     self._put(db, value)
@@ -318,6 +328,10 @@ class NotificationStore:
         with self.database() as db:
             try:
                 value = self._get(db, reference['conversion_id'])
+            except FileNotFoundError:
+                value = self._new(reference['conversion_id'], manifest['source_ref'], reference,
+                                  title or '문자 변환 확인', pages, self._target(target) if target else None)
+            else:
                 if value['conversion_ref'] != reference or value['source_ref'] != manifest['source_ref']:
                     raise JobConflictError('conversion_basis_changed')
                 reason = self._basis_reason(value, db=db)
@@ -335,16 +349,18 @@ class NotificationStore:
                         value['target_document'] = self._target(target)
                         value['updated_at'] = self.now()
                         self._put(db, value)
-                return value
-            except FileNotFoundError:
-                value = self._new(reference['conversion_id'], manifest['source_ref'], reference,
-                                  title or '문자 변환 확인', pages, self._target(target) if target else None)
-                self._put(db, value)
-                self._event(db, value, 'approval_required', identity('review', value['workflow_id']), notify=True, details={'initialization': origin})
-                reason = self._basis_reason(value, db=db)
-                if reason:
-                    self._obsolete(db, value, reason)
-                return value
+                if not report_only(value):
+                    return value
+                # 먼저 도착한 실패 신고의 사건과 영수증은 그대로 두고 검토만 시작한다.
+                value.update(state='review', pages=[dict(page, state='pending') for page in pages],
+                             title=title or '문자 변환 확인', updated_at=self.now())
+            self._put(db, value)
+            self._event(db, value, 'approval_required', identity('review', value['workflow_id']),
+                        notify=True, details={'initialization': origin})
+            reason = self._basis_reason(value, db=db)
+            if reason:
+                self._obsolete(db, value, reason)
+            return value
 
     def _target(self, value):
         records.validate_targets(type('TargetStore', (), {'store': self.store})(), [value], ['wiki'])
@@ -727,8 +743,7 @@ class NotificationStore:
                             if status['lease_status'] == 'active' and job['reported_status'] not in ('failed', 'stopped'):
                                 raise JobConflictError('already_claimed')
                         else:
-                            from datetime import timedelta
-                            if datetime.fromisoformat(execution['claimed_at']) + timedelta(minutes=5) > self.clock():
+                            if claim_expiry(execution) > self.clock():
                                 raise JobConflictError('already_claimed')
                     else:
                         raise JobConflictError('already_claimed' if value.get('execution') else 'approval_required')
@@ -814,6 +829,8 @@ class NotificationStore:
                 raise JobConflictError('execution_claim_required', workflow_id=value['workflow_id'])
             if execution.get('consumed'):
                 raise JobConflictError('execution_claim_consumed', workflow_id=value['workflow_id'])
+            if value['state'] != 'claimed' or claim_expiry(execution) <= self.clock():
+                raise JobConflictError('execution_claim_required', workflow_id=value['workflow_id'])
             if run_id is None:
                 return
             execution.update(consumed=True, run_id=run_id)
@@ -861,6 +878,22 @@ class NotificationStore:
                 pass
             return False
 
+    def _recover_reported_approvals_locked(self, rows):
+        # 구버전에서 전달 완료로 처리한 최신 변환 중 실패 신고만 남은 경우를 복원한다.
+        from core.modules.analysis_inputs.contracts import InputConflictError
+        from core.modules.analysis_plans.store import PlanStore
+        plans = PlanStore(self.store, self.actor)
+        for row in rows:
+            value = json.loads(row['value'])
+            if not report_only(value):
+                continue
+            path = plans._path('conversions', value['workflow_id']) / 'manifest.json'
+            try:
+                if files.read_json(self.store, path).get('approval_workflow_id') == value['workflow_id']:
+                    self.ensure_locked(value['conversion_ref'], origin='conversion_published')
+            except (OSError, ValueError, JobConflictError, InputConflictError):
+                continue
+
     def reconcile_locked(self):
         directory = self.root / 'outbox' / identity(*self.scope)
         # Only pending metadata is scanned; canonical reports/history are never scanned.
@@ -876,6 +909,10 @@ class NotificationStore:
 
         self._reconcile_approvals_locked()
         with self.database() as db:
+            reported = db.execute("SELECT w.value FROM conversion_heads h JOIN workflows w "
+                                  "ON w.tenant=h.tenant AND w.user_id=h.user_id AND w.profile=h.profile "
+                                  "AND w.workflow_id=h.conversion_id WHERE h.tenant=? AND h.user_id=? AND h.profile=? "
+                                  "AND w.state IN ('failed','stopped') AND w.job_id IS NULL", self.scope).fetchall()
             cursor = db.execute('SELECT after_workflow FROM reconciliation WHERE tenant=? AND user_id=? AND profile=?', self.scope).fetchone()
             after = cursor['after_workflow'] if cursor else ''
             query = ("SELECT workflow_id,job_id FROM workflows WHERE tenant=? AND user_id=? AND profile=? "
@@ -885,6 +922,8 @@ class NotificationStore:
                 active = db.execute(query, (*self.scope, '')).fetchall()
             db.execute('INSERT INTO reconciliation VALUES(?,?,?,?) ON CONFLICT(tenant,user_id,profile) '
                        'DO UPDATE SET after_workflow=excluded.after_workflow', (*self.scope, active[-1]['workflow_id'] if active else ''))
+        if reported:
+            self._recover_reported_approvals_locked(reported)
         from core.modules.analysis_jobs.store import JobStore
         jobs = JobStore(self.store, rulesets=self.rulesets, clock=self.clock)
         for row in active:
@@ -914,6 +953,36 @@ class NotificationStore:
         elif pointer['kind'] == 'job':
             self.sync_job_locked(pointer['identifier'], event_id=pointer.get('event_id'))
 
+    def _job_workflow(self, db, job, registered):
+        job_id = job['job_id']
+        reference = registered['conversion_ref']
+        source = {key: job['source_ref'][key] for key in SOURCE_KEYS}
+        document = job['targets'][0]['document']
+        if reference:
+            try:
+                value = self._get(db, reference['conversion_id'])
+            except FileNotFoundError:
+                pass
+            else:
+                linked = (value.get('execution') or {}).get('job_id')
+                approval = value.get('approval')
+                # 구버전의 독립 등록은 이미 연결된 작업에 한해 기존 알림 ID를 유지한다.
+                if not value['pages'] and linked == job_id:
+                    return value
+                frozen = registered.get('approval_ref')
+                if (approval and linked in (None, job_id) and job['request_id'] == value['resume_request_id']
+                        and (not frozen or frozen['approval_revision'] == canonical_json_hash(approval))
+                        and approval['pages'] == value['pages']
+                        and approval['conversion_ref'] == value['conversion_ref'] == reference
+                        and approval['source_ref'] == value['source_ref'] == source
+                        and approval['target_document'] == value['target_document'] == document):
+                    return value
+        workflow_id = identity('job', job_id)
+        try:
+            return self._get(db, workflow_id)
+        except FileNotFoundError:
+            return self._new(workflow_id, source, reference, registered['title'], [], document)
+
     def sync_job_locked(self, job_id, *, event_id=None):
         from core.modules.analysis_jobs.store import JobStore
         from core.modules.analysis_jobs.registration import registration
@@ -931,18 +1000,14 @@ class NotificationStore:
         state = ('complete' if observed['result_summary']['status'] == 'complete' else
                  'stopped' if expired or job['state'] == 'cancelled' or job['reported_status'] == 'stopped' else
                  'failed' if job['reported_status'] == 'failed' else 'running')
-        reference = registered['conversion_ref']
-        workflow_id = reference['conversion_id'] if reference else identity('job', job_id)
         with self.database() as db:
-            try:
-                value = self._get(db, workflow_id)
-            except FileNotFoundError:
-                value = self._new(workflow_id, {k: job['source_ref'][k] for k in SOURCE_KEYS}, reference,
-                                  registered['title'], [], job['targets'][0]['document'])
-            if value['pages'] and value['state'] == 'claimed' and not (value.get('execution') or {}).get('job_id'):
+            value = self._job_workflow(db, job, registered)
+            grant = value.get('execution') or {}
+            if grant.get('job_id') not in (None, job_id):
+                raise JobConflictError('execution_already_linked')
+            if value['pages'] and value['state'] == 'claimed' and not grant.get('job_id'):
                 return
             previous = canonical_json_hash(value)
-            grant = value.get('execution') or {}
             interrupted = grant.get('consumed') and grant.get('run_id') != job['run_id'] and job['state'] == 'awaiting_cli'
             if interrupted:
                 state = 'stopped'

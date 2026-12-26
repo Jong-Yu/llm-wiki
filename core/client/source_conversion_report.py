@@ -9,6 +9,7 @@ import re
 MAX_TEXT = 20 * 1024 * 1024
 MAX_UNITS = 64000  # 전송 상한(1,000단위 부분 64개, source_conversion_parts)과 같다.
 MAX_UNIT_TEXT = 4 * 1024 * 1024
+LOW_CONFIDENCE = "ocr_low_or_missing_confidence_text_retained_manual_review_required"
 # 서버 보고의 경고·미독은 100항목까지다. 마지막 몇 칸은 분석 단계가 읽는 요약(AI 해석 후보 쪽 목록)에 남겨 둔다(D-169).
 MAX_NOTES = 100
 RESERVED_NOTES = 10
@@ -62,6 +63,10 @@ class Conversion:
         self.checkpoint(self.result)
 
     def note(self, code, scope, *, unread=True, reserved=False):
+        self._record_note(code, scope, unread=unread, reserved=reserved)
+        self.checkpoint(self.result)
+
+    def _record_note(self, code, scope, *, unread=True, reserved=False):
         # 진단 상한에 닿으면 추가 미독이 있음을 표시한다. reserved는 남겨 둔 칸을 쓰는 소수의 요약 항목이다.
         key = "unread_ranges" if unread else "warnings"
         value = f"{scope}: {code}"[:1000]
@@ -75,7 +80,6 @@ class Conversion:
         if len(self.result["diagnostics"]) < 100:
             self.result["diagnostics"].append({"code": re.sub(r"[^a-zA-Z0-9_.-]", "_", code)[:128],
                                                "scope": scope[:300], "unread": unread})
-        self.checkpoint(self.result)
 
     def add(self, unit_id, where, text, method):
         size = len(text.encode("utf-8"))
@@ -97,16 +101,16 @@ class Conversion:
 
     def finish(self):
         if not self.result["units"] and not self.result["unread_ranges"]:
-            self.note("no_readable_units", "whole source")
-        self.result["complete"] = not self.result["unread_ranges"] and bool(self.result["units"])
-        self.result["state"] = "complete" if self.result["complete"] else "partial" if self.result["units"] else "failed"
+            self._record_note("no_readable_units", "whole source")
         # 보고 모델의 단일 method를 보완하는 단위별 방법은 서버 warnings에도 보존한다.
         methods = {}
         for unit, method in self.result["unit_methods"].items():
             methods.setdefault(method, []).append(unit)
         for method, units in methods.items():
             for offset in range(0, len(units), 40):
-                self.note("unit_method=" + method, ",".join(units[offset:offset + 40]), unread=False)
+                self._record_note("unit_method=" + method, ",".join(units[offset:offset + 40]), unread=False)
+        self.result["complete"] = not self.result["unread_ranges"] and bool(self.result["units"])
+        self.result["state"] = "complete" if self.result["complete"] else "partial" if self.result["units"] else "failed"
         self.checkpoint(self.result)
         return self.result
 

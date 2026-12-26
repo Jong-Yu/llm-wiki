@@ -192,6 +192,42 @@ export async function verifyImportProcessing(
   assert.equal(ocrFrame.getSnapshot().canExecute, false);
   const reviewReport = review.report;
   assert.ok(reviewReport && review.reference);
+  for (const format of ['docx', 'xlsx'] as const) {
+    const word = format === 'docx';
+    const item = { ...task.item, format };
+    const conversion: SourceConversionRun = {
+      ...review,
+      format,
+      report: {
+        ...reviewReport,
+        method: word ? 'docx_text' : 'xlsx_values',
+        unread_ranges: [
+          `${word ? 'block 2' : 'workbook'}: ocr_low_or_missing_confidence_text_retained_manual_review_required`,
+        ],
+        units: [
+          {
+            unit_id: word ? 'block-2' : 'workbook-structure',
+            location: word
+              ? { kind: 'blocks', start: 2, end: 2 }
+              : { kind: 'whole' },
+            content: '[그림 속 글자 · AI 전사]\n합계 19',
+          },
+        ],
+      },
+    };
+    const session = new ImportProcessingSession(
+      scope,
+      { item, cleanupWarningCount: 0 },
+      task.targetDocument,
+      true,
+      { ...api, conversionRead: async () => ({ ok: true, data: conversion }) },
+      { task: { ...task, item }, conversion, analysis: null, errors: [] },
+    );
+    await session.begin();
+    assert.equal(session.getSnapshot().phase, 'conversion_review', format);
+    assert.equal(session.getSnapshot().canPrepare, false);
+    assert.equal(calls.register, 0);
+  }
   const slides = [121, 122, 124, 128, 136];
   const slideReview: SourceConversionRun = {
     ...review,
@@ -969,6 +1005,49 @@ export async function verifyImportProcessing(
   assert.equal(saved.getSnapshot().document, savedTask.targetDocument);
   assert.equal(calls.register, 0);
   assert.equal(calls.execute, 0);
+
+  // 복원·다시 읽기는 실행 조건만 검사하고, 재개를 눌렀을 때만 최신 판본으로 실행합니다.
+  const stopped = partialData.analysis;
+  assert.ok(stopped);
+  const resumed: string[] = [];
+  let blocked = false;
+  const resumable = new ImportProcessingSession(
+    scope,
+    { item: task.item, cleanupWarningCount: 0 },
+    savedTask.targetDocument,
+    true,
+    {
+      ...api,
+      inspectJob: async () => ({
+        ok: true,
+        data: {
+          detail: stopped,
+          mode: 'resume',
+          blockers: blocked ? ['다른 실행이 있습니다.'] : [],
+          checkedAt: new Date().toISOString(),
+        },
+      }),
+      executeJob: async (_scope, jobId, revision, mode) => {
+        assert.equal(jobId, stopped.job.job_id);
+        assert.equal(mode, 'resume');
+        resumed.push(revision);
+        return { ok: true, data: stopped };
+      },
+    },
+    partialData,
+  );
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(resumable.getSnapshot().canExecute, true);
+  blocked = true;
+  resumable.observeTask(partialData);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(resumable.getSnapshot().canExecute, false);
+  blocked = false;
+  await resumable.refresh();
+  assert.equal(resumable.getSnapshot().canExecute, true);
+  assert.deepEqual(resumed, []);
+  await resumable.execute();
+  assert.deepEqual(resumed, [stopped.job.job_revision]);
 
   current = { task, conversion: null, analysis: null, errors: [] };
   const fresh = new ImportProcessingSession(

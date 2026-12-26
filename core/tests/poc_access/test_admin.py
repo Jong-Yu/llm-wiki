@@ -2,11 +2,14 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from core.common.json_codec import canonical_json_bytes
 from core.modules.access.admin import AdminService, set_admin
+from core.modules.access.policy import MAX_POLICY_BYTES, PolicyError
 from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership
 from core.tests.poc_access.test_auth import AuthFixture
@@ -126,6 +129,36 @@ class AdminTests(AuthFixture):
         self.assertEqual(sum(type(result) is dict for result in results), 1)
         self.assertEqual(len([name for name in self.load_policy()["tenants"] if name.startswith("team-")]), 1)
 
+    def test_pending_signup_cleanup_blocks_policy_changes_until_retry(self):
+        unlink = Path.unlink
+
+        def fail_pending(path, *args, **kwargs):
+            if path == self.auth.pending:
+                raise OSError("가입 기록 정리 실패")
+            return unlink(path, *args, **kwargs)
+
+        with patch.object(Path, "unlink", fail_pending):
+            user = self.auth.signup("가입자")
+            before = self.config.read_bytes()
+            workspace = dict(expected_revision=user["policy_revision"], workspace_id="team", display_name="팀")
+            error = self.call("POST", "/admin/workspaces", self.boss["token"], 503, **workspace)
+            self.assertEqual(error["code"], "access_unavailable")
+            self.assertFalse((self.root / "team").exists())
+            self.call("POST", "/admin/memberships", self.boss["token"], 503,
+                      expected_revision=user["policy_revision"], user_id=user["user_id"],
+                      workspace_id="sdv-platform", permissions=["read"])
+            with self.assertRaises(PolicyError):
+                set_admin(self.auth, "가입자", True)
+            self.assertEqual(self.config.read_bytes(), before)
+            self.assertTrue(self.auth.pending.exists())
+
+        self.call("POST", "/admin/workspaces", self.boss["token"], **workspace)
+        self.assertFalse(self.auth.pending.exists())
+        set_admin(self.auth, "가입자", True)
+        logged_in = self.restart().login("가입자")
+        self.assertEqual(logged_in["token"], user["token"])
+        self.assertTrue(logged_in["is_admin"])
+
     def test_history_failure_keeps_committed_change(self):
         revision = self.overview()["revision"]
         with patch.object(AdminService, "_history", side_effect=OSError()):
@@ -160,6 +193,36 @@ class AdminTests(AuthFixture):
 
 
 class AdminCommandTests(AuthFixture):
+    def test_grant_respects_encoded_policy_size_limit(self):
+        from tools.access_admin import main
+        user = self.auth.signup("운영자")
+        args = ["--access-config", str(self.config), "--tenant-root", str(self.root), "--name", "운영자"]
+        (self.root / "team").mkdir()
+        policy = self.load_policy()
+        profiles = {f"p{i}": {"domain": "", "viewpoint": None} for i in range(1024)}
+        policy["tenants"]["team"] = {"profiles": profiles}
+        # 관리자 지정 후 정확히 한도가 되도록 각 프로필에 남은 바이트를 나눠 채운다.
+        account = policy["users"][user["user_id"]]
+        account["admin"] = True
+        width, extra = divmod(MAX_POLICY_BYTES - len(canonical_json_bytes(policy)), len(profiles))
+        for i, profile in enumerate(profiles.values()):
+            profile["domain"] = "a" * (width + (i < extra))
+        del account["admin"]
+        exact = canonical_json_bytes(policy)
+        profiles["p0"]["domain"] += "a"
+        before = canonical_json_bytes(policy)
+        self.config.write_bytes(before)
+        self.assertEqual(main(args), 1)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertFalse(self.restart().login("운영자")["is_admin"])
+
+        self.config.write_bytes(exact)
+        self.assertEqual(main(args), 0)
+        self.assertEqual(self.config.stat().st_size, MAX_POLICY_BYTES)
+        self.assertTrue(self.restart().login("운영자")["is_admin"])
+        self.assertEqual(main(args + ["--revoke"]), 0)
+        self.assertEqual(self.config.read_bytes(), exact)
+
     def test_command_grants_and_revokes_by_display_name(self):
         from tools.access_admin import main
         user = self.auth.signup("운영자")

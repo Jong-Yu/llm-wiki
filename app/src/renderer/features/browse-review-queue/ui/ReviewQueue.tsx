@@ -74,6 +74,7 @@ type ReviewQueueResultsProps = {
   notices: ReactNode;
   /** 목록이 가려진 좁은 화면의 상세에서도 다시 조회할 수 있게 합니다. */
   onRefresh: () => void;
+  onMissing: (key: string) => void;
   page: ReviewQueueResult;
   /** 종류·문서·검색을 적용해 실제로 보이는 항목입니다. */
   items: readonly ReviewQueueItem[];
@@ -109,6 +110,8 @@ export type RenderReviewWorkbench = (
   remaining: number,
   /** 판단하지 않고 목록의 다음 항목을 엽니다. */
   onSkip: () => void,
+  /** 현재 목록에서 빠진 항목은 판단 완료로 세지 않고 다시 읽습니다. */
+  onMissing?: () => void,
 ) => ReactNode | null;
 export type ReviewQueueProps = {
   unreadNews?: boolean;
@@ -376,6 +379,7 @@ function ReviewQueueResults({
   toolbar,
   notices,
   onRefresh,
+  onMissing,
   page,
   items,
   filtered,
@@ -561,6 +565,7 @@ function ReviewQueueResults({
         },
         remaining,
         skip,
+        (): void => onMissing(item.key),
       ) ?? null)
     : null;
   const nextCount = finished?.nextDocument
@@ -796,6 +801,7 @@ export function ReviewQueue({
   const [params, setParams] = useSearchParams();
   // 문서 상세 · 지도의 ‘할 일에서 판단’은 ?document= 로 그 문서만 거른 채 들어옵니다(TD-02).
   const routeDocument = params.get('document');
+  const lastMissing = useRef<string | null>(null);
   const [todo, setTodo] = useState<TodoFilter>({
     kind: 'all',
     document: routeDocument,
@@ -1050,6 +1056,17 @@ export function ReviewQueue({
           toolbar={toolbar}
           notices={queueNotices}
           onRefresh={reload}
+          onMissing={(key: string): void => {
+            // 같은 목록이 다시 와도 첫 항목을 열면서 계속 새로고침하지 않습니다.
+            const missing = JSON.stringify([
+              page.scopeKey,
+              page.snapshotRevision,
+              key,
+            ]);
+            if (lastMissing.current === missing) return;
+            lastMissing.current = missing;
+            reload();
+          }}
           page={page}
           items={items}
           filtered={filtered}

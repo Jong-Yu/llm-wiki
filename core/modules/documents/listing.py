@@ -25,7 +25,6 @@ from core.modules.documents.store import DocumentTooLargeError, WikiStore
 
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 50
-MAX_LIST_DEPTH = 100
 MAX_LIST_SKIPPED = 50
 MAX_CURSOR_CHARACTERS = 16384
 _HEX = re.compile(r"[0-9a-f]{64}")
@@ -153,13 +152,18 @@ def _scan_files(store, *, directories=None):
         if len(skipped) >= MAX_LIST_SKIPPED:
             truncated = True
 
-    def walk(descriptor, prefix, depth):
-        nonlocal entries_seen, truncated
-        if depth > MAX_LIST_DEPTH:
-            skip(prefix, "depth_limit")
-            truncated = True
-            return
+    # 깊이마다 열린 파일을 쌓지 않고, 루트부터 각 구성 요소의 링크 여부를 다시 확인한다.
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    pending = [""]
+    while pending and not truncated:
+        prefix = pending.pop()
+        descriptor = os.open(store.wiki_dir, flags)
         try:
+            if prefix:
+                for part in prefix.split("/"):
+                    child = os.open(part, flags, dir_fd=descriptor)
+                    os.close(descriptor)
+                    descriptor = child
             names = []
             with os.scandir(descriptor) as entries:
                 for entry in entries:
@@ -175,32 +179,21 @@ def _scan_files(store, *, directories=None):
                     if stat.S_ISLNK(info.st_mode):
                         skip(document, "invalid_document")
                     elif stat.S_ISDIR(info.st_mode):
-                        child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
-                        try:
-                            walk(child, document, depth + 1)
-                        finally:
-                            os.close(child)
+                        pending.append(document)
                     elif name.endswith(".md"):
                         if not stat.S_ISREG(info.st_mode):
                             skip(document, "invalid_document")
-                            if truncated:
-                                return
-                            continue
-                        records.append([document, info.st_dev, info.st_ino, info.st_size,
-                                        info.st_mtime_ns, info.st_ctime_ns])
+                        else:
+                            records.append([document, info.st_dev, info.st_ino, info.st_size,
+                                            info.st_mtime_ns, info.st_ctime_ns])
                 except (OSError, ValueError) as error:
                     skip(document, _error_code(error))
                 if truncated:
-                    return
+                    break
         except OSError as error:
             skip(prefix, _error_code(error))
-
-    # root 자체의 링크 치환도 거부한다. 경로를 문자열로 이어 재귀 접근하지 않는다.
-    descriptor = os.open(store.wiki_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        walk(descriptor, "", 0)
-    finally:
-        os.close(descriptor)
+        finally:
+            os.close(descriptor)
     records.sort(key=lambda record: record[0])
     skipped.sort(key=lambda item: (item["document"], item["code"]))
     return records, skipped, entries_seen, truncated

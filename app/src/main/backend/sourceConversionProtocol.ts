@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  MAX_CONVERSION_UNITS,
   conversionProgressSchema,
   conversionReportSchema,
   conversionNeedsTextReview,
@@ -82,7 +83,7 @@ export const conversionStoredSchema = z.object({
         .array(
           conversionReportSchema.shape.units.element.omit({ content: true }),
         )
-        .max(10000)
+        .max(MAX_CONVERSION_UNITS)
         .optional(),
       parts: z
         .array(
@@ -93,7 +94,7 @@ export const conversionStoredSchema = z.object({
         )
         .max(64)
         .optional(),
-      unit_count: z.number().int().min(1).max(10000).optional(),
+      unit_count: z.number().int().min(1).max(MAX_CONVERSION_UNITS).optional(),
       text_bytes: z
         .number()
         .int()

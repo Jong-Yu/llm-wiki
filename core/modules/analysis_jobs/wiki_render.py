@@ -5,6 +5,7 @@
 제목·표·코드 블록·줄 배치만 정한다. 코드 블록은 항상 연 곳에서 닫는다.
 """
 from collections import Counter
+from decimal import Decimal
 from itertools import groupby
 import json
 import re
@@ -608,12 +609,21 @@ def _blocks(parts):
 
 # ---- PDF·이미지 ---------------------------------------------------------------
 
-def _running_lines(texts):
+def _page_lines(text, version):
+    """5판부터 표 시작 표시와 이어지는 모든 행을 머리글 정리에서 보호한다."""
+    in_table = False
+    for line in text.split("\n"):
+        if version >= 5:
+            in_table = (in_table and line.startswith("|")) or bool(_PDF_TABLE.fullmatch(line))
+        yield line, in_table
+
+
+def _running_lines(texts, version):
     """쪽 위아래에 되풀이되는 머리글·바닥글. (제목으로 쓰지 않을 줄, 본문에서 한 번만 남길 줄)을 돌려준다."""
     counts = Counter()
     for text in texts:
-        lines = [line.strip() for line in text.split("\n") if line.strip()]
-        counts.update({_page_number(line) for line in [*lines[:2], *lines[-2:]]})
+        lines = [(line, table) for line, table in _page_lines(text, version) if line.strip()]
+        counts.update({_page_number(line) for line, table in [*lines[:2], *lines[-2:]] if not table})
     enough = max(5, len(texts) * .1)
     titles = {line for line, count in counts.items() if count >= enough}
     return titles, {line for line in titles if counts[line] >= len(texts) * .4 and not line.endswith("#")}
@@ -657,7 +667,7 @@ def _page_text(lines):
     return output
 
 
-def _page(label, number, text, running=None):
+def _page(label, number, text, running, version):
     """쪽 본문은 줄 순서를 지키고, 뒤에 덧붙은 표·그림 글자·도식 관계만 따로 나눈다.
 
     running은 _running_lines의 결과에 이미 적은 줄의 집합을 더한 값이며 4판부터 쓴다.
@@ -665,7 +675,10 @@ def _page(label, number, text, running=None):
     if running is not None:
         titles, repeated, written = running
         lines = []
-        for line in text.split("\n"):
+        for line, in_table in _page_lines(text, version):
+            if in_table:
+                lines.append(line)
+                continue
             if line.strip() in repeated:
                 if line.strip() in written:
                     continue
@@ -858,11 +871,16 @@ def _relative(formula, row, column):
     return re.sub(r"(?<![A-Za-z_])(\$?)([A-Z]{1,3})(\$?)(\d+)(?![\d(])", moved, formula)
 
 
-def _number(value):
+def _number(value, version):
     """계산 오차로 붙은 끝자리만 뗀다(0.01999999999999602 → 0.02). 원래 자릿수가 긴 값은 그대로 둔다."""
     if not re.fullmatch(r"-?\d+\.\d{10,}(?:[eE][-+]?\d+)?", value):
         return value
     short = f"{float(value):.12g}"
+    if version >= 5:
+        # 유효 숫자 개수만으로 반올림하면 큰 금액의 소수 부분까지 사라진다.
+        if ("e" in value.lower() or short in {"0", "-0", "inf", "-inf"}
+                or abs(Decimal(value) - Decimal(short)) > Decimal("1e-14")):
+            return value
     return short if len(short) + 6 <= len(value) and "e" not in short else value
 
 
@@ -874,7 +892,10 @@ def _sheet(name, cells, info, version):
     grid = {key: value for key, (value, _) in shown.items()}
     if version >= 4:
         # 공백만 든 칸은 간격용이다. 그런 칸만 있는 줄·열은 표에 넣지 않는다.
-        grid = {key: _number(value) for key, value in grid.items() if value.replace("\u00a0", " ").strip()}
+        grid = {key: value for key, value in grid.items() if value.replace("\u00a0", " ").strip()}
+        for key, value in grid.items():
+            if version == 4 or (shown[key][1] is not None and re.search(r"(?m)^cached_type: n$", cells[key])):
+                grid[key] = _number(value, version)
     used = {row for row, _ in grid}
     for merged in info.get("merged_ranges", []):
         start, _, end = merged["range"].partition(":")
@@ -931,7 +952,12 @@ def _workbook(units, parts, version):
             extras = _workbook_notes(text)
             continue
         if where["kind"] != "cells":
-            match = re.search(r"```json\n(.*)\n```", text, re.S)
+            combined = version >= 4 and unit["unit_id"] == "workbook-structure"
+            match = re.search(r"```json\n(.*?)\n```" if combined else r"```json\n(.*)\n```", text, re.S)
+            if combined:
+                # 구조 뒤에 함께 보관한 그림·메모도 셀 본문 다음에 표시한다.
+                notes = text[match.end():] if match else text
+                extras.extend(_workbook_notes(notes.strip("\n")))
             try:
                 structure = json.loads(match[1]) if match else {}
             except ValueError:
@@ -967,7 +993,7 @@ def _workbook_notes(text):
 
 # ---- 조립 --------------------------------------------------------------------
 
-def render(units, parts, *, method, warnings=(), corrected=(), version=4):
+def render(units, parts, *, method, warnings=(), corrected=(), version=5):
     """단위를 순서대로 조립한 본문. corrected는 사용자가 고친 단위 ID이며 그 글의 Markdown은 그대로 둔다.
 
     version은 위키 정리 판본이다. 이미 접수한 3판 작업은 같은 본문으로 복원해야 하므로 결과가 달라지는 변경은 판본으로 나눈다.
@@ -987,14 +1013,14 @@ def render(units, parts, *, method, warnings=(), corrected=(), version=4):
         sections, running = [], None
         if version >= 4:
             running = (*_running_lines([parts[unit["unit_id"]] for unit in units if unit["location"]["kind"] == "pages"
-                                        and unit["unit_id"] not in corrected]), set())
+                                        and unit["unit_id"] not in corrected], version), set())
         for unit in units:
             where, text = unit["location"], parts[unit["unit_id"]]
             if where["kind"] == "slides" and (unit["unit_id"] not in corrected or re.search(r"^### 도형: ", text, re.M)):
                 sections.append(_slide(where["start"], text, version))
             elif where["kind"] == "pages" and unit["unit_id"] not in corrected and len(units) > 1:
                 sections.append(_page("쪽" if method == "pdf_text" or unit["unit_id"].startswith("page-") else "이미지",
-                                      where["start"], text, running))
+                                      where["start"], text, running, version))
             elif where["kind"] in {"slides", "pages"}:
                 label = "슬라이드" if where["kind"] == "slides" else "쪽"
                 text = close_fences(text).strip("\n")

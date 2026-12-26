@@ -207,7 +207,7 @@ def summary(jobs, job):
     for request_id in source_files.entries(jobs.store, parent, maximum=MAX_RESULTS + 1):
         record, payload = load(service, job, request_id, input_loader=input_loader)
         current_run = payload["run_id"] == job["run_id"]
-        key = (payload["bundle_id"], payload["bundle_revision"])
+        key = (payload["bundle_id"], payload["bundle_revision"], payload["run_id"])
         if key not in input_bases:
             # 저장 미확인/초안에도 입력 기준이 있다. 현재 규약 사용권 없이 불변 묶음만 읽는다.
             input_limits.identifier(key[0]); input_limits.revision(key[1])

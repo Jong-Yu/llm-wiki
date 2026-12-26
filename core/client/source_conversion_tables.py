@@ -4,6 +4,7 @@ PDF에는 표 정보가 없어 쪽의 가로·세로 선이 만나는 칸에 글
 글자를 만들거나 고치지 않으며, 쪽 본문의 표 글자를 모두 칸에서 다시 찾은 때만 그 자리를 표로 바꾼다.
 """
 from bisect import bisect_right
+from collections import Counter
 import re
 
 from . import source_conversion_relations as shapes
@@ -156,7 +157,11 @@ def page_text(document, index):
             textpage.close()
     finally:
         page.close()
-    return "\n".join(line.rstrip() for line in re.split(r"\r\n|\r|\n", text))
+    return "\n".join(_page_lines(text))
+
+
+def _page_lines(text):
+    return [line.rstrip() for line in re.split(r"\r\n|\r|\n", text)]
 
 
 def _crossing_lines(characters, cell_at):
@@ -202,9 +207,19 @@ def _table(rows, columns, characters):
         row = next(index for index in range(height) if y > ys[index + 1])
         return owner[row, bisect_right(xs, x) - 1][:2]
     crossing = _crossing_lines(characters, cell_at)
+    # 같은 값이 표 밖에 반복돼도 칸에 실제로 넣은 글자의 줄만 교체한다.
+    inside, outside, line_number = set(), set(), 0
     for index, (char, x, y, *_) in enumerate(characters):
+        if char == "\r" or (char == "\n" and (not index or characters[index - 1][0] != "\r")):
+            line_number += 1
         if index not in crossing and (key := cell_at(x, y)) is not None:
             found[key].append(char)
+            if not char.isspace():
+                inside.add(line_number)
+        elif not char.isspace():
+            outside.add(line_number)
+    if inside & outside:
+        return None  # 한 줄에 바깥 글이 섞이면 줄 단위로 바꾸지 않는다.
     texts = {key: "\n".join(line.strip() for line in re.split(r"[\r\n]+", "".join(chars)) if line.strip())
              for key, chars in found.items()}
     filled = sum(bool(value) for value in texts.values())
@@ -222,7 +237,9 @@ def _table(rows, columns, characters):
     grid = [[line[column] for column in keep] for line in grid if any(line)]
     if len(grid) < 2 or len(keep) < 2:
         return None
-    return {"box": (xs[0], ys[-1], xs[-1], ys[0]), "grid": grid, "texts": list(texts.values())}
+    lines = _page_lines("".join(item[0] for item in characters))
+    return {"box": (xs[0], ys[-1], xs[-1], ys[0]), "grid": grid, "texts": list(texts.values()),
+            "source_lines": {number: lines[number] for number in sorted(inside)}}
 
 
 def page_tables(document, index):
@@ -249,10 +266,6 @@ def page_tables(document, index):
                                                 and other["box"] != table["box"] for other in found)]
 
 
-def _plain(text):
-    return "".join(char for char in text if char.isalnum())
-
-
 def _view(grid):
     def cell(value):
         # 칸 너비 때문에 나뉜 줄은 잇고, 글머리표로 시작하는 줄만 새 항목으로 나눈다.
@@ -267,26 +280,27 @@ def _view(grid):
 
 
 def replace_tables(text, tables):
-    """쪽 본문에서 표 글자 줄을 표로 바꾼 글과 바꾼 표 수. 칸에서 찾지 못한 줄은 그대로 남긴다."""
-    lines, count = text.split("\n"), 0
+    """쪽 본문과 표에서 함께 확인한 줄을 한 번씩만 교체한다."""
+    lines, candidates, claims = text.split("\n"), [], Counter()
     for table in tables:
-        cells = [value for value in map(_plain, table["texts"]) if value]
-        rows = ["".join(map(_plain, row)) for row in table["grid"]]
-        used = [index for index, line in enumerate(lines) if (value := _plain(line)) and (
-            any(value in cell for cell in cells) or any(value in row for row in rows))]
-        # 같은 짧은 글이 표 밖에도 있을 수 있어 가장 길게 이어진 묶음만 표 자리로 본다.
-        runs = []
-        for index in used:
-            if runs and index - runs[-1][-1] <= 2:
-                runs[-1].append(index)
-            else:
-                runs.append([index])
-        if not runs:
+        source = table.get("source_lines")
+        if source is None:
+            # 위치 기록이 없는 표는 모든 행이 순서대로 한 번만 나타나야 한다.
+            rows = [" ".join(row) for row in table["grid"]]
+            starts = [i for i in range(len(lines)) if lines[i:i + len(rows)] == rows]
+            if len(starts) != 1:
+                continue
+            source = dict(enumerate(rows, starts[0]))
+        if not source or any(i >= len(lines) or lines[i] != line for i, line in source.items()):
             continue
-        run = max(runs, key=lambda run: sum(len(_plain(lines[index])) for index in run))
-        if sum(len(_plain(lines[index])) for index in run) < sum(map(len, cells)) * .95:
-            continue
+        claims.update(source.keys())
+        candidates.append((source, table))
+    count = 0
+    for source, table in candidates:
+        if any(claims[i] != 1 for i in source):
+            continue  # 두 표가 같은 줄을 차지하면 어느 쪽으로도 바꾸지 않는다.
         count += 1
-        kept = [lines[index] for index in range(run[0], run[-1] + 1) if index not in run and lines[index].strip()]
-        lines[run[0]:run[-1] + 1] = ["", MARK.format(count), _view(table["grid"]), "", *kept]
-    return "\n".join(lines), count
+        for i in source:
+            lines[i] = None  # 여러 표를 처리하는 동안 원래 줄 번호를 유지한다.
+        lines[min(source)] = "\n" + MARK.format(count) + "\n" + _view(table["grid"]) + "\n"
+    return "\n".join(line for line in lines if line is not None), count

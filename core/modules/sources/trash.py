@@ -4,6 +4,7 @@ D-175: 휴지통에 30일 넘게 있던 원본은 목록을 읽을 때 모든 �
 """
 
 from datetime import datetime, timezone
+import json
 import os
 
 from core.common.cleanup import cleanup_details
@@ -43,6 +44,27 @@ def state(self, source_id):
 def is_trashed(self, source_id):
     value = state(self, source_id)
     return value is not None and value["state"] == "trashed"
+
+
+def was_purged(self, source_id):
+    """카탈로그 유실과 구분하기 위해 원본 폴더까지 사라진 등록의 삭제 기록을 검증한다."""
+    if (self.sources_dir / identifier(source_id)).exists() or path(self, source_id).exists():
+        return False
+    try:
+        with files.open_regular(self.store, self.store.data_dir / "_trash/purge-log-sources.jsonl") as stream:
+            for line in stream:
+                entry = json.loads(line, object_pairs_hook=files._object)
+                if (type(entry) is dict and entry.get("kind") == "source" and entry.get("source_id") == source_id
+                        and set(entry) == {"kind", "source_id", "title", "deleted_at", "purged_at", "versions"}
+                        and type(entry["title"]) is str and type(entry["versions"]) is int and entry["versions"] > 0
+                        and datetime.fromisoformat(entry["deleted_at"]).tzinfo is not None
+                        and datetime.fromisoformat(entry["purged_at"]).tzinfo is not None):
+                    return True
+    except FileNotFoundError:
+        return False
+    except (TypeError, ValueError, RecursionError) as error:
+        raise SourceCorruptError("원본 영구 삭제 기록이 올바르지 않습니다.") from error
+    return False
 
 
 def _project(catalog, record):

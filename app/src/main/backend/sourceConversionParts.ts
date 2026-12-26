@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { z } from 'zod';
+import { MAX_CONVERSION_UNITS } from '@contracts/sourceConversion.contract';
 import { conversionPartStoredSchema } from './sourceConversionProtocol';
 import type { conversionStoredSchema } from './sourceConversionProtocol';
 
@@ -91,7 +92,7 @@ export async function readConversionParts(
       )
         throw new Error('conversion_part_content_mismatch');
       size += descriptor.size_bytes;
-      if (size > 20 * 1024 * 1024 || units.length >= 10000)
+      if (size > 20 * 1024 * 1024 || units.length >= MAX_CONVERSION_UNITS)
         throw new Error('conversion_total_limit');
       units.push(unit);
       components[unit.unit_id] = content;

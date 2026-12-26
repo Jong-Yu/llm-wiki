@@ -68,6 +68,8 @@ def bundle_budget(manifest, *, maximum=None):
 def publish(store, destination, manifest, components, *, maximum=None):
     """완성된 묶음 디렉터리를 한 번 공개한다. 기존 묶음은 교체하지 않는다."""
     raw_manifest = canonical_json_bytes(manifest)
+    if len(raw_manifest) > limits.MAX_MANIFEST_BYTES:
+        raise limits.InputLimitError("입력 설명서가 바이트 한도를 넘었습니다.")
     references = manifest.get("component_references", {})
     if not isinstance(references, dict) or set(references) - set(components):
         raise limits.InputCorruptError("Invalid fixed component references.")
@@ -121,7 +123,8 @@ def load(store, directory, *, expected_revision=None, maximum=None):
     # (설명서 dict, 설명서 원문 문자열, 구성별 문자열 dict)를 반환한다. 파일을 고치지 않는다.
     # 설명서도 전체 읽기 예산에 포함한다. 작은 한도를 요청했을 때 설명서만으로
     # 한도를 넘지 않도록, 메타데이터 상한과 전체 상한 중 작은 값만 허용한다.
-    text = read_text(store, directory / "manifest.json", maximum=min(1024 * 1024, maximum) if maximum is not None else 1024 * 1024)
+    manifest_limit = limits.MAX_MANIFEST_BYTES if maximum is None else min(limits.MAX_MANIFEST_BYTES, maximum)
+    text = read_text(store, directory / "manifest.json", maximum=manifest_limit)
     raw = text.encode("utf-8")
     if expected_revision is not None and digest(raw) != expected_revision:
         raise limits.InputConflictError("bundle_revision_conflict")
@@ -146,7 +149,7 @@ def load(store, directory, *, expected_revision=None, maximum=None):
             remaining = maximum - size
             if descriptor["size_bytes"] > remaining:
                 raise limits.InputLimitError("The complete fixed input exceeds its byte budget.")
-            value = (resolve_reference(store, references[name]) if name in references
+            value = (resolve_reference(store, references[name], historical=True) if name in references
                      else read_text(store, directory / descriptor["file"], maximum=remaining))
             encoded = value.encode("utf-8")
             size += len(encoded)
@@ -197,7 +200,7 @@ def document_revision(store, document, revision):
     raise limits.InputCorruptError("The exact referenced document revision is unavailable.")
 
 
-def resolve_reference(store, reference):
+def resolve_reference(store, reference, *, historical=False):
     """새 기본 등록의 중복 본문을 불변 원본/MD 판본 참조로 복원한다."""
     if type(reference) is not dict:
         raise limits.InputCorruptError("Invalid fixed component reference.")
@@ -205,7 +208,7 @@ def resolve_reference(store, reference):
         from core.modules.analysis_jobs.registration import materialize
         from core.modules.analysis_jobs.store import JobStore
         job = reference["job"]
-        content, _ = materialize(JobStore(store), job, job["actor"])
+        content, _ = materialize(JobStore(store), job, job["actor"], historical=historical)
         return content
     if reference.get("kind") == "document_context" and set(reference) == {"kind", "context"}:
         from copy import deepcopy

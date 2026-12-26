@@ -230,13 +230,15 @@ function LoadedDocument({
   useEffect((): void => {
     if (model.receipt && model.receipt !== handledReceipt.current && active) {
       handledReceipt.current = model.receipt;
+      // 저장 직후 다른 판본이 확인되면 비교 화면에서 재반영을 기다립니다.
+      if (model.draft.phase === 'conflict') return;
       const next = new URLSearchParams(parameters);
       next.delete('mode');
       next.delete('version');
       next.delete('against');
       setParameters(next, { replace: true });
     }
-  }, [model.receipt, active, parameters, setParameters]);
+  }, [model.receipt, model.draft.phase, active, parameters, setParameters]);
   const dirty =
     model.draft.content !== model.draft.base.content ||
     model.draft.phase !== 'edit' ||

@@ -71,6 +71,78 @@ async function navigate(label: string, route: string): Promise<void> {
   await until(`window.__vocLocation===${JSON.stringify(route)}`);
 }
 
+/** 완료 화면에서 같은 출발 화면으로 새 보고를 시작합니다. */
+async function anotherReport(): Promise<void> {
+  await js(
+    "[...document.querySelectorAll('[data-active=\"true\"] button')].find((b)=>b.textContent.trim()==='다른 보고 쓰기').click()",
+  );
+  await until('!!document.querySelector(\'[data-active="true"] textarea\')');
+}
+
+/** 사진 동의는 같은 사진의 재시도에만 남고, 다른 사진이나 새 보고로 이어지지 않습니다. */
+async function verifyScreenshotConsent(): Promise<void> {
+  const checkbox = `document.querySelector('[data-report-info="screenshot"] [role="checkbox"]')`;
+  const preview = `document.querySelector('[data-report-info="screenshot"] img')`;
+  const draft = '화면을 바꿔도 남아야 하는 초안';
+  await js(`(() => {
+    const ids = ['a'.repeat(32), 'b'.repeat(32)];
+    window.wiki.voc.capture = async () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = ids.length;
+      canvas.height = 1;
+      return {ok:true, data:{screenshotId:ids.shift(), previewDataUrl:canvas.toDataURL()}};
+    };
+  })()`);
+  await navigate('문서', '/documents');
+  await navigate('오류 보고', '/report');
+  await anotherReport();
+  await fill(draft);
+  await js(`${checkbox}.click()`);
+  await until(`!!${preview}`);
+  await js("window.__vocChecks.mode='failure'");
+  await submit();
+  await until("document.body.innerText.includes('보고를 보내지 못했습니다')");
+  assert.equal(
+    await js('window.__vocChecks.calls.at(-1).screenshotId'),
+    'a'.repeat(32),
+  );
+  assert.equal(await js(`${checkbox}.getAttribute('aria-checked')`), 'true');
+  await js("window.__vocChecks.mode='throw'");
+  await submit();
+  await until("document.body.innerText.includes('보고 전송을 확인하지 못했습니다.')");
+  assert.equal(
+    await js('window.__vocChecks.calls.at(-1).screenshotId'),
+    'a'.repeat(32),
+  );
+
+  await navigate('문서', '/documents');
+  await navigate('오류 보고', '/report');
+  assert.equal(await js("document.querySelector('textarea').value"), draft);
+  assert.equal(await js(`${checkbox}.getAttribute('aria-checked')`), 'false');
+  assert.equal(await js(`!!${preview}`), false);
+  await js("window.__vocChecks.mode='failure'");
+  await submit();
+  await until("document.body.innerText.includes('오류 보고를 저장하지 못했습니다.')");
+  assert.equal(
+    await js("'screenshotId' in window.__vocChecks.calls.at(-1)"),
+    false,
+  );
+
+  await js(`${checkbox}.click()`);
+  await until(`!!${preview}`);
+  await js("window.__vocChecks.mode='success'");
+  await submit();
+  await until("document.body.innerText.includes('보고했습니다')");
+  assert.equal(
+    await js('window.__vocChecks.calls.at(-1).screenshotId'),
+    'b'.repeat(32),
+  );
+  await anotherReport();
+  assert.equal(await js(`${checkbox}.getAttribute('aria-checked')`), 'false');
+  assert.equal(await js(`!!${preview}`), false);
+  assertions += 10;
+}
+
 /** 각 테마/폭의 가로 넘침과 보고 행동의 표시를 검사하고 증거를 저장합니다. */
 async function layout(): Promise<void> {
   for (const width of [1280, 320]) {
@@ -280,10 +352,7 @@ async function verify(): Promise<void> {
     await js("document.body.innerText.includes('접수 번호 AAAAAAAA')"),
     true,
   );
-  await js(
-    "[...document.querySelectorAll('[data-active=\"true\"] button')].find((b)=>b.textContent.trim()==='다른 보고 쓰기').click()",
-  );
-  await until('!!document.querySelector(\'[data-active="true"] textarea\')');
+  await anotherReport();
   assert.equal(await js("document.querySelector('textarea').value"), '');
   assert.equal(await js('window.__vocChecks.calls.length'), 3);
   assertions += 6;
@@ -312,6 +381,7 @@ async function verify(): Promise<void> {
   await until(
     "window.__vocChecks.calls.length===4 && document.body.innerText.includes('보고했습니다')",
   );
+  await verifyScreenshotConsent();
   assert.deepEqual(rendererErrors, []);
   assertions += 2;
   console.log(

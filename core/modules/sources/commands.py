@@ -55,7 +55,8 @@ def commit(self, staged, *, tenant, user_id, request_id, source_id=None,
                 # 같은 request_id와 다른 내용은 충돌이다. 같은 내용이면 기존 결과만 돌려준다.
                 if prior["payload_hash"] != payload_hash:
                     raise SourceConflictError("request_conflict", request_id=request_id)
-                output = result(prior, replayed=True)
+                from .queries import receipt_locked
+                output = receipt_locked(self, prior)
             else:
                 # 두 등록 동작은 같은 조정 잠금과 사용자 request_id 공간을 사용한다.
                 for job_request in (analysis_request_root(self.store.data_dir, user_id) / request_path.name,

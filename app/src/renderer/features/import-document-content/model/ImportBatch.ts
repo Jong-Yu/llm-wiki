@@ -156,14 +156,14 @@ export class ImportBatch {
   #resolvedTarget(row: BatchRow): string | null {
     if (row.check.state === 'free') return row.target;
     if (row.check.state !== 'conflict') return null;
-    if (row.choice === 'version' && row.check.existing) return row.target;
+    // 새 판본은 원본만 이어 쓰며 Wiki는 선택과 무관하게 확인한 빈 경로에 만듭니다.
     return row.check.numbered;
   }
 
   /** 저장 이름이 이미 있거나 같은 묶음의 앞 줄과 겹치는지 읽기로만 확인합니다. */
   #inspect = async (key: string): Promise<void> => {
     const row = this.#row(key);
-    if (!row) return;
+    if (!row || row.phase !== 'idle') return;
     this.#patchRow(key, { check: { state: 'checking' } });
     const base = baseNameFromTitle(row.title);
     const taken = this.#taken(key);
@@ -171,6 +171,9 @@ export class ImportBatch {
       ? { state: 'exists', source: null }
       : await inspectTarget(this.scope, row.target, row.title);
     if (!this.#row(key)) return;
+    // 다른 파일 선택이나 재확인이 먼저 끝났으면 이미 예약된 이름을 다시 배정합니다.
+    if (inspection.state === 'free' && this.#taken(key).has(row.target))
+      return this.#inspect(key);
     if (inspection.state !== 'exists') {
       this.#patchRow(key, { check: { state: inspection.state } });
       return;
@@ -182,13 +185,29 @@ export class ImportBatch {
       this.#taken(key),
     );
     if (!this.#row(key)) return;
+    if (numbered && this.#taken(key).has(numbered)) return this.#inspect(key);
+    // 같은 원본의 같은 판본을 두 줄에서 동시에 교체하지 않습니다.
+    const existing = this.#snapshot.rows.some(
+      (other: BatchRow): boolean =>
+        other.choice === 'version' &&
+        other.check.state === 'conflict' &&
+        other.check.existing?.replacement.sourceId ===
+          inspection.source?.replacement.sourceId,
+    )
+      ? null
+      : inspection.source;
     this.#patchRow(key, {
-      check: { state: 'conflict', numbered, existing: inspection.source },
-      choice: inspection.source ? 'version' : 'rename',
+      check: { state: 'conflict', numbered, existing },
+      choice: existing ? 'version' : 'rename',
     });
   };
   recheck = (key: string): void => {
-    void this.#inspect(key);
+    const check = this.#row(key)?.check;
+    if (
+      check?.state === 'unknown' ||
+      (check?.state === 'conflict' && !check.numbered)
+    )
+      void this.#inspect(key);
   };
 
   /** 아직 올리지 않은 줄만 뺄 수 있습니다. */
@@ -218,9 +237,10 @@ export class ImportBatch {
     return (
       pending.length > 0 &&
       !this.#snapshot.uploading &&
-      pending.every(
-        (row: BatchRow): boolean => this.#resolvedTarget(row) !== null,
-      )
+      pending.every((row: BatchRow): boolean => {
+        const target = this.#resolvedTarget(row);
+        return target !== null && !this.#taken(row.key).has(target);
+      })
     );
   }
 
@@ -256,7 +276,7 @@ export class ImportBatch {
     const row = this.#row(key);
     if (!row) return;
     const target = this.#resolvedTarget(row);
-    if (!target) {
+    if (!target || this.#taken(key).has(target)) {
       this.#patchRow(key, {
         phase: 'failed',
         error:

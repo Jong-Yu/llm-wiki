@@ -60,7 +60,9 @@ export function ImportDocumentForm({
   const content = useWatch({ control: form.control, name: 'content' });
   const title = useWatch({ control: form.control, name: 'title' });
   const replacement = session.replacement;
+  const [checking, setChecking] = useState(false);
   const locked =
+    checking ||
     state.busy ||
     state.requestId !== null ||
     !scope.canRegister ||
@@ -73,7 +75,6 @@ export function ImportDocumentForm({
     existing: string;
     numbered: string;
   } | null>(null);
-  const [checking, setChecking] = useState(false);
 
   /** 숨긴 파일 참조에 오류가 나면 실제 파일 선택 행동으로 초점을 보냅니다. */
   function focusMissingFile(errors: FieldErrors<ImportDocumentValues>): void {
@@ -107,7 +108,7 @@ export function ImportDocumentForm({
       title: documentTitle,
       targetDocument: targetWithNumber(base, 1),
     };
-    if (!scope.canPrepare || !scope.canRegister) return;
+    if (locked) return;
     setChecking(true);
     const existence = await checkTargetExistence(
       scope,
@@ -404,7 +405,6 @@ export function ImportDocumentForm({
           type="submit"
           disabled={
             locked ||
-            checking ||
             !!conflict ||
             (kind === 'file' ? !state.file : !title.trim() || !content.trim())
           }

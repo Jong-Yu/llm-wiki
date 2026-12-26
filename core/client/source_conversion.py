@@ -269,7 +269,9 @@ async def run_worker(original, format, result_path, *, ocr, language, timeout, c
         elif len(value["warnings"][-1]) + len(warning) + 3 <= 1000:
             # 긴 OCR의 경고 상한에서도 기존 마지막 안내를 유지하고 실패 원인을 전달한다.
             value["warnings"][-1] += " | " + warning
-    if not checkpoint_unread:
+    if checkpoint_unread:
+        value["_checkpoint_unread"] = True
+    else:
         atomic_json(result_path, value)
     return value
 
@@ -424,6 +426,11 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
         conversion = await run_worker(path, original["format"], result_path,
                                      ocr="always" if selected_page is not None else ocr, language=ocr_language,
                                      timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file, emit=emit, **options)
+        # 마지막 조회에 실패한 경우 취소·후처리 오류도 작업자의 최신 파일과 분리한다.
+        checkpoint_unread = conversion.pop("_checkpoint_unread", False)
+        if checkpoint_unread:
+            result_path = directory / "attempt-conversion.json"
+            local["result_file"] = str(result_path)
         if pictures is not None:
             conversion, local["ai_pictures"] = await read_pictures(path, conversion, result_path, pictures, ai,
                 language=ocr_language, ocr=ocr, timeout=timeout - (time.monotonic() - started),
@@ -442,14 +449,14 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
             conversion["state"] = "cancelled"
             if not any("conversion_cancelled" in value for value in conversion["unread_ranges"]):
                 interrupt_conversion(conversion, "conversion_cancelled", diagnostic=False)
-            atomic_json(result_path, conversion)
         empty_attempt = retain_empty_attempt(conversion, original['format'])
         if empty_attempt:
             # 읽을 수 없던 checkpoint를 덮지 않고 실제 시도 보고만 별도 보존한다.
-            attempted_path = directory / 'attempt-conversion.json'
-            atomic_json(attempted_path, conversion)
-            local['result_file'] = str(attempted_path)
-        if conversion["units"] or empty_attempt:
+            result_path = directory / 'attempt-conversion.json'
+            local['result_file'] = str(result_path)
+        if checkpoint_unread or empty_attempt or conversion["state"] == "cancelled":
+            atomic_json(result_path, conversion)
+        if selected_page is None and (conversion["units"] or empty_attempt):
             body = report_body(conversion, source_ref, request_id, profile)
             atomic_json(report_path, body)
             local["report_file"] = str(report_path)
@@ -465,7 +472,13 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
         local["state"] = "report_unconfirmed" if local["receipt"]["state"] == "unconfirmed" else conversion["state"]
         local["ok"] = conversion["state"] in {"complete", "partial"} and local["receipt"]["state"] in {"saved", "not_submitted"}
     except asyncio.CancelledError:
-        conversion = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else empty_conversion(local["format"], "conversion_cancelled")
+        try:
+            conversion = await read_checkpoint(result_path, final=True)
+        except CheckpointReadError as error:
+            result_path = directory / "attempt-conversion.json"
+            local["result_file"] = str(result_path)
+            conversion = empty_conversion(local["format"], error.code)
+        conversion = conversion or empty_conversion(local["format"], "conversion_cancelled")
         interrupt_conversion(conversion, "conversion_cancelled", diagnostic=False)
         local.update(ok=False, state="cancelled", conversion=conversion)
         atomic_json(result_path, conversion)
@@ -476,9 +489,12 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
         code = error.code if isinstance(error, AnalysisClientError) else "conversion_client_failed"
         # 전송/로컬 후처리가 실패해도 완료된 변환 checkpoint를 빈 결과로 덮지 않는다.
         conversion = local.get("conversion")
-        if conversion is None and result_path.exists():
-            with suppress(ValueError, OSError):
-                conversion = json.loads(result_path.read_text(encoding="utf-8"))
+        if conversion is None:
+            try:
+                conversion = await read_checkpoint(result_path, final=True)
+            except CheckpointReadError:
+                result_path = directory / "attempt-conversion.json"
+                local["result_file"] = str(result_path)
         conversion = conversion or empty_conversion(local["format"], code)
         local.update(ok=False, state="cancelled" if code == "conversion_cancelled" else "failed",
                      error={"code": code}, conversion=conversion)

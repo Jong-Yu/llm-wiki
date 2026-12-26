@@ -80,6 +80,41 @@ class KnowledgeFixture:
 
 
 class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
+    # 작은 그래프 한도로 같은 경계를 재현해 매번 수백만 줄을 다시 읽지 않는다.
+    @patch("core.modules.ontology.constants.MAX_ONTOLOGY_BYTES", 4096)
+    def test_review_edit_at_and_beyond_graph_byte_limit_reopens_and_undoes(self):
+        from core.modules.ontology.constants import MAX_ONTOLOGY_BYTES
+        quotes = ("A also uses B.", "A still uses B.")
+        self.document(plain=True, body=BODY + "\n" * (MAX_ONTOLOGY_BYTES - 2) + "\n".join(quotes))
+        self.generate()
+        for line, quote in enumerate(quotes, MAX_ONTOLOGY_BYTES):
+            with self.subTest(line=line):
+                current = self.reviews.query("a.md")
+                claim = current["claims"][0]
+                replacement = dict(_input(claim["value"]), evidence=quote)
+                edited = self.reviews.review("a.md", action="edit", claim_id=claim["claim_id"],
+                    expected_state_revision=current["state_revision"], reason="인용 수정", actor=ACTOR,
+                    replacement=replacement)
+                reopened = ReviewStore(WikiStore(self.root))
+                saved = reopened.query("a.md")
+                self.assertEqual(saved["status"], "ready")
+                self.assertEqual(saved["claims"][0]["reviewed_value"]["evidence"],
+                                 dict(quote=quote, start_line=line, end_line=line))
+                reopened.undo("a.md", event_id=edited["event_id"], expected_state_revision=saved["state_revision"],
+                              reason="수정 취소", actor=ACTOR)
+                self.assertEqual(self.reviews.query("a.md")["claims"][0]["reviewed_value"], claim["value"])
+
+    def test_unreadable_new_event_preserves_previous_ledger(self):
+        self.document()
+        self.generate()
+        accepted = self.accept()
+        before = self.reviews._read_bytes("a.md")
+        with patch("core.modules.reviews.commands._hash", return_value="0" * 64):
+            with self.assertRaises(ReviewCorruptError):
+                self.reviews.undo("a.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"],
+                                  reason="수정 취소", actor=ACTOR)
+        self.assertEqual(self.reviews._read_bytes("a.md"), before)
+
     def test_active_review_reuses_validated_target_but_checks_changed_values(self):
         """이미 검증한 기계 주장만 재사용하고 편집값·다른 대상의 손상은 거부한다."""
         self.document()

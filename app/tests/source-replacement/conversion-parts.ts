@@ -28,6 +28,122 @@ import {
   conversionStoredSchema,
 } from '@main/backend/sourceConversionProtocol';
 import { readConversionParts } from '@main/backend/sourceConversionParts';
+import { conversionReportSchema } from '@contracts/sourceConversion.contract';
+
+/** 서버가 저장한 순서와 같은 키 순서로 합성 보고의 판본을 계산한다. */
+function revisionOf(manifest: object): string {
+  const raw = JSON.stringify(
+    manifest,
+    (_key: string, value: unknown): unknown =>
+      value && typeof value === 'object' && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.entries(value).sort(
+              ([a]: [string, unknown], [b]: [string, unknown]): number =>
+                a < b ? -1 : a > b ? 1 : 0,
+            ),
+          )
+        : value,
+  );
+  return createHash('sha256')
+    .update(raw + '\n')
+    .digest('hex');
+}
+
+/** 1만 단위를 넘는 저장 보고를 부분별로 검증한 뒤 앱의 전체 보고로 복원한다. */
+export async function verifyLargeConversion(): Promise<void> {
+  const request = 'a'.repeat(32);
+  const access = {
+    user_id: 'tester',
+    tenant: 'test',
+    profile_id: 'default',
+    policy_revision: '1'.repeat(64),
+  };
+  const base = {
+    user_id: access.user_id,
+    tenant: access.tenant,
+    source_ref: {
+      source_id: request,
+      source_version: request,
+      source_sha256: '1'.repeat(64),
+      registration_revision: '2'.repeat(64),
+    },
+    method: 'docx_text',
+    complete: true,
+    unread_ranges: [],
+    warnings: [],
+    origin: 'client_reported',
+    coverage: 'reported_units_only',
+    original_coverage: 'not_verified',
+    semantic_validation: 'not_run',
+  };
+  const descriptor = {
+    file: 'text',
+    size_bytes: 1,
+    sha256: createHash('sha256').update('x').digest('hex'),
+  };
+  const stored = new Map<string, unknown>();
+  const parts: { part_id: string; part_revision: string }[] = [];
+  const count = 10_001;
+  for (let offset = 0; offset < count; offset += 1000) {
+    const id = offset.toString(16).padStart(32, '0');
+    const units = [];
+    const descriptors: Record<string, typeof descriptor> = {};
+    const components: Record<string, string> = {};
+    for (
+      let start = offset + 1;
+      start <= Math.min(offset + 1000, count);
+      start++
+    ) {
+      const unitId = 'p' + start;
+      units.push({
+        unit_id: unitId,
+        location: { kind: 'paragraphs', start, end: start },
+      });
+      descriptors[unitId] = descriptor;
+      components[unitId] = 'x';
+    }
+    const manifest = {
+      ...base,
+      id,
+      kind: 'conversion_parts',
+      request_id: id,
+      conversion_request_id: request,
+      part_index: parts.length,
+      units,
+      components: descriptors,
+    };
+    const revision = revisionOf(manifest);
+    parts.push({ part_id: id, part_revision: revision });
+    stored.set(id, { data: { manifest, revision, components, access } });
+  }
+  const manifest = {
+    ...base,
+    id: request,
+    request_id: request,
+    kind: 'conversions',
+    parts,
+    unit_count: count,
+    text_bytes: count,
+  };
+  const { data } = conversionStoredSchema.parse({
+    data: { manifest, revision: revisionOf(manifest), components: {}, access },
+  });
+  const result = await readConversionParts(
+    data,
+    async (id: string): Promise<unknown> => stored.get(id),
+  );
+  const units = [];
+  for (const unit of result.units)
+    units.push({ ...unit, content: result.components[unit.unit_id] });
+  assert.equal(
+    conversionReportSchema.parse({ ...base, units }).units.length,
+    count,
+  );
+  const total =
+    conversionStoredSchema.shape.data.shape.manifest.shape.unit_count;
+  assert.equal(total.safeParse(64_000).success, true);
+  assert.equal(total.safeParse(64_001).success, false);
+}
 
 /** 실제 main 복원·개인 CLI·격리 HTTP를 연결하되 OS 키체인은 시험용 AES로 대체한다. */
 export async function verifyResumableConversion(
@@ -37,6 +153,7 @@ export async function verifyResumableConversion(
   scope: ImportScope,
   item: Extract<SourceRegistrationRecord, { state: 'complete' }>['item'],
 ): Promise<void> {
+  await verifyLargeConversion();
   const secret = randomBytes(32);
   const cipher: ConnectionCipher = {
     availability: async () => ({

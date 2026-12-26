@@ -381,11 +381,16 @@ export class ProposalSession {
     }
   }
   /** 묶음 사이에 다른 요청이 끼어들어 다음 판단의 기준을 바꾸는 일을 막습니다. */
-  async run(request: AnalysisProposalRequest): Promise<void> {
-    if (!this.#recordingDecisions) await this.#run(request);
+  async run(
+    request: AnalysisProposalRequest,
+  ): Promise<ProposalValidation | undefined> {
+    if (this.#recordingDecisions) return;
+    return this.#run(request);
   }
   /** 수정 명령은 단일 실행하며 CAS 충돌과 미확정 저장을 재시도 가능한 성공으로 바꾸지 않습니다. */
-  async #run(request: AnalysisProposalRequest): Promise<void> {
+  async #run(
+    request: AnalysisProposalRequest,
+  ): Promise<ProposalValidation | undefined> {
     const mutation = !['read', 'validate', 'receipt'].includes(
       request.operation,
     );
@@ -408,7 +413,10 @@ export class ProposalSession {
     this.#set({
       busy: true,
       error: null,
-      ...(mutation ? { pending: request, recovery, validation: null } : {}),
+      ...(mutation ? { pending: request, recovery } : {}),
+      ...(mutation || request.operation === 'validate'
+        ? { validation: null }
+        : {}),
     });
     // IPC 응답 자체가 유실되어도 생성 요청을 GET으로 식별할 수 있습니다.
     if (request.operation === 'prepare') {
@@ -471,10 +479,9 @@ export class ProposalSession {
     }
     try {
       if (request.operation === 'validate') {
-        this.#set({
-          validation: proposalValidationSchema.parse(result.data),
-          busy: false,
-        });
+        const validation = proposalValidationSchema.parse(result.data);
+        this.#set({ validation, busy: false });
+        return validation;
       } else if (
         request.operation === 'apply' ||
         request.operation === 'receipt'
@@ -566,5 +573,6 @@ export class ProposalSession {
         ...(mutation ? {} : { blocked: true }),
       });
     }
+    return undefined;
   }
 }

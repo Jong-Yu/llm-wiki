@@ -9,14 +9,16 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from types import SimpleNamespace
 import unittest
+import unicodedata
 from unittest.mock import patch
 from uuid import uuid4
 
+from core.api.v1.documents.schemas import DocumentContent, DocumentItem, DocumentPage
 from core.common import storage_layout as layout
 from core.common.json_codec import canonical_json_bytes
 from core.modules.documents.store import WikiStore, RevisionConflictError, DocumentTooLargeError, StorageBusyError
 from core.modules.documents.metadata import parse_document, render_document, prepare_edit, DocumentMetadataError
-from core.modules.documents import changes
+from core.modules.documents import changes, listing, trash
 from core.modules.documents.history import list_versions, read_version, save_content, restore_version
 from core.modules.sources.store import SourceStore
 from core.modules.sources import files
@@ -120,6 +122,101 @@ class StoreCase(unittest.TestCase):
         old = read_version(self.store, 'nested/a.md', b.history_path.name)
         self.assertEqual(old['content'], first)
         self.assertEqual(old['body'], '본문\r\n')
+
+    def test_folder_spelling_uses_disk_name_and_accepts_only_real_journal_aliases(self):
+        for folder, alias in [('Folder', 'folder'), ('한글', unicodedata.normalize('NFD', '한글'))]:
+            with self.subTest(folder=folder):
+                self.store.save(folder + '/first.md', '첫 문서', expected_revision=None)
+                document, other = folder + '/second.md', alias + '/second.md'
+                if not (self.store.wiki_dir / alias).exists():
+                    self.store.save(other, '다른 문서', expected_revision=None)
+                    self.assertFalse((self.store.wiki_dir / document).exists())
+                    continue
+                saved = self.store.save(other, '본문', expected_revision=None, actor=actor())
+                page = listing.list_documents(self.store, tenant='tenant', scope_key='scope')
+                self.assertTrue(page['complete'], page['skipped'])
+                self.assertIn(document, [item['document'] for item in page['items']])
+                path = self.store.history_dir / document / 'changes.json'
+                ledger = json.loads(path.read_bytes())
+                self.assertEqual(ledger['document'], document)
+                # 예전 저장기가 요청받은 표기를 원장에 남긴 경우도 읽을 수 있다.
+                path.write_bytes(canonical_json_bytes(dict(ledger, document=other)))
+                self.assertEqual(changes.authorship(self.store, document, saved.revision)['created']['actor'], actor())
+                # 예전 표기 그대로 휴지통으로 옮긴 경우에도 실제 경로의 재사용을 막는다.
+                with patch.object(self.store, '_canonical_document', return_value=other):
+                    trash.move_to_trash(self.store, other, saved.revision)
+                with self.assertRaises(RevisionConflictError):
+                    self.store.save(document, '중복', expected_revision=None)
+                trash.restore(self.store, other, saved.revision)
+                tracked = WikiStore(self.root, tracked_reads=True)
+                before = list_versions(tracked, other, tenant='tenant', scope_key='scope')
+                edited = self.store.save(document, '수정', expected_revision=saved.revision)
+                after = list_versions(tracked, other, tenant='tenant', scope_key='scope')
+                self.assertEqual(len(after['items']), len(before['items']) + 1)
+                self.assertEqual(read_version(self.store, other, edited.history_path.name)['content'], '본문')
+                moved = trash.move_to_trash(self.store, other, edited.revision)
+                self.assertEqual(moved['document'], document)
+                with self.assertRaises(RevisionConflictError):
+                    self.store.save(other, '중복', expected_revision=None)
+                trash.restore(self.store, document, edited.revision)
+                self.assertEqual(self.store.read(other).content, '수정')
+                ledger = json.loads(path.read_bytes())
+                self.assertEqual(ledger['document'], document)
+                path.write_bytes(canonical_json_bytes(dict(ledger, document=folder + '/first.md')))
+                with self.assertRaises(changes.AuthorshipCorruptError):
+                    changes.load(self.store, document)
+                path.write_bytes(canonical_json_bytes(ledger))
+
+    def test_deep_document_and_empty_folders_do_not_block_identity_checks(self):
+        for tracked in (False, True):
+            with self.subTest(tracked=tracked), tempfile.TemporaryDirectory() as root:
+                store = WikiStore(root, tracked_reads=tracked)
+                document = 'd/' * 101 + 'a.md'
+                content = render_document('본문', title='깊은 문서')
+                saved = store.save(document, content, expected_revision=None)
+                page = listing.list_documents(store, tenant='tenant', scope_key='scope')
+                self.assertTrue(page['complete'], page['skipped'])
+                self.assertEqual([item['document'] for item in page['items']], [document])
+                with self.assertRaisesRegex(DocumentMetadataError, 'already belongs'):
+                    store.save('duplicate.md', content, expected_revision=None)
+                store.save('new.md', render_document('새 문서', title='새 문서'), expected_revision=None)
+                trash.move_to_trash(store, document, saved.revision)
+                store.save('next.md', render_document('다음', title='다음'), expected_revision=None)
+                trash.restore(store, document, saved.revision)
+                self.assertEqual(store.read(document).content, content)
+                (store.wiki_dir / document).with_name('link').symlink_to(store.wiki_dir)
+                with self.assertRaisesRegex(DocumentMetadataError, 'incomplete'):
+                    store.save('unsafe.md', render_document('검사', title='검사'), expected_revision=None)
+
+    def test_escaped_yaml_surrogates_are_safe_on_read_and_checked_before_save(self):
+        content = render_document('본문', title='제목', description='설명', tags=['태그'])
+        escaped = content.replace('제목', r'\uD83D\uDE00').replace('설명', r'\uD83D\uDE00').replace('태그', r'\uD83D\uDE00')
+        saved = self.store.save('a.md', escaped, expected_revision=None)
+        snapshot = self.store.read('a.md')
+        response = DocumentContent(document='a.md', content=snapshot.content, revision=snapshot.revision,
+            access=actor(), **changes.document_fields(self.store, 'a.md', snapshot, include_body=True))
+        self.assertEqual(json.loads(response.model_dump_json())['content'], escaped)
+        page = listing.list_documents(self.store, tenant='tenant', scope_key='scope')
+        item = json.loads(DocumentPage(**page, access=actor()).model_dump_json())['items'][0]
+        fields = json.loads(DocumentItem(**item).model_dump_json())['metadata']
+        self.assertEqual((fields['title'], fields['description'], fields['tags']), ('😀', '😀', ['😀']))
+        trash.move_to_trash(self.store, 'a.md', saved.revision)
+        trash.restore(self.store, 'a.md', saved.revision)
+        for label in ('제목', '설명', '태그'):
+            with self.assertRaises(DocumentMetadataError):
+                self.store.save('a.md', content.replace(label, r'\uD800'), expected_revision=saved.revision)
+        self.assertEqual(self.store.read('a.md').content, escaped)
+        # 이미 저장된 고립 서로게이트도 원본 바이트를 보존하며 수정할 수 있다.
+        legacy = content.replace('제목', r'\uDC00')
+        target = self.store.wiki_dir / 'a.md'
+        target.write_bytes(legacy.encode())
+        json.dumps(listing.document_list_item(self.store, 'a.md'), ensure_ascii=False).encode()
+        self.assertEqual(target.read_bytes(), legacy.encode())
+        revision = self.store.read('a.md').revision
+        trash.move_to_trash(self.store, 'a.md', revision)
+        trash.restore(self.store, 'a.md', revision)
+        repaired = save_content(self.store, 'a.md', content, revision, prepare_metadata=True)
+        self.assertEqual(read_version(self.store, 'a.md', repaired['history_id'])['content'], legacy)
 
     def test_history_page_reuses_one_author_ledger_without_changing_projection(self):
         """페이지 크기가 커져도 같은 작성 원장을 항목마다 다시 읽지 않는다."""
@@ -425,6 +522,27 @@ class StoreCase(unittest.TestCase):
         receipt = self.sources.request_receipt(tenant='tenant',user_id='alice',request_id=value['request_id'])
         self.assertEqual(receipt['state'], 'complete')
         self.assertEqual(self.snapshot_files(), before)
+
+    def test_replay_uses_confirmed_publication_only_for_the_same_payload(self):
+        for failed_write, expected in (('_write_request', 'complete'), ('_write_catalog', 'pending_reconcile')):
+            with self.subTest(failed_write=failed_write):
+                request = uuid4().hex
+                write = self.sources._write_request
+                def fail_final(path, value):
+                    if value.get('state') == 'pending_reconcile':
+                        return write(path, value)
+                    raise OSError('저장 중단')
+                with patch.object(self.sources, failed_write, side_effect=fail_final):
+                    first = self.source(request=request)
+                self.assertEqual(first['state'], 'pending_reconcile')
+                before = self.snapshot_files()
+                with self.assertRaises(SourceConflictError):
+                    self.source(b'changed', request=request)
+                receipt = self.sources.request_receipt(tenant='tenant', user_id='alice', request_id=request)
+                self.assertEqual(receipt['state'], expected)
+                for _ in range(2):
+                    self.assertEqual(self.source(request=request), receipt)
+                self.assertEqual(self.snapshot_files(), before)
 
     def test_analysis_request_id_collision_in_new_and_old_layouts(self):
         for root in (layout.analysis_request_root(self.root,'alice'), self.root / '_jobs/_requests'):

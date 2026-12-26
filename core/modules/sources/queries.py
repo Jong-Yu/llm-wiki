@@ -316,26 +316,31 @@ def request_receipt(self, *, tenant, user_id, request_id):
     # 통신이 끊겨 응답을 못 받은 요청의 근거를 읽는다. 이 함수가 원본을 다시 저장하지는 않는다.
     with self._coordination_lock():
         record = self._request_locked(tenant, user_id, request_id)
-        if record["state"] == "complete":
-            return {**result(record, replayed=True), **_masked(self, record)}
-        # 원본과 현재 카탈로그 양쪽이 같은 영구 intent의 결과인 경우에만 읽기 증거로 확정한다.
-        try:
-            catalog = get_source_locked(self, record["source_id"], include_deleted=True)
-            expected = record["manifest"]
-            directory = self._version_path(record["source_id"], record["source_version"])
-            actual = files.read_json(self.store, directory / "manifest.json")
-            if actual != expected or expected not in catalog["versions"]:
-                return result(record, replayed=True)
-            with files.verify_original(self.store, directory / "original", actual):
-                pass
-            evidence = {"request_id": request_id, "source_id": record["source_id"], "source_version": record["source_version"],
-                "source_sha256": actual["source_sha256"], "size_bytes": actual["size_bytes"],
-                "registration_revision": record["registration_revision"], "actor": actual["actor"],
-                "created_at": actual["created_at"], "storage_status": "stored", "analysis_status": "not_started",
-                "confirmation": "intent_manifest_catalog"}
-            return {**result(record, replayed=True, state="complete", evidence=evidence), **_masked(self, record)}
-        except FileNotFoundError:
+        return receipt_locked(self, record)
+
+
+def receipt_locked(self, record):
+    """조정 잠금 안에서 조회와 같은 요청 재시도의 공개 근거를 동일하게 확인한다."""
+    if record["state"] == "complete":
+        return {**result(record, replayed=True), **_masked(self, record)}
+    # 원본과 현재 카탈로그 양쪽이 같은 영구 intent의 결과인 경우에만 읽기 증거로 확정한다.
+    try:
+        catalog = get_source_locked(self, record["source_id"], include_deleted=True)
+        expected = record["manifest"]
+        directory = self._version_path(record["source_id"], record["source_version"])
+        actual = files.read_json(self.store, directory / "manifest.json")
+        if actual != expected or expected not in catalog["versions"]:
             return result(record, replayed=True)
+        with files.verify_original(self.store, directory / "original", actual):
+            pass
+        evidence = {"request_id": record["request_id"], "source_id": record["source_id"], "source_version": record["source_version"],
+            "source_sha256": actual["source_sha256"], "size_bytes": actual["size_bytes"],
+            "registration_revision": record["registration_revision"], "actor": actual["actor"],
+            "created_at": actual["created_at"], "storage_status": "stored", "analysis_status": "not_started",
+            "confirmation": "intent_manifest_catalog"}
+        return {**result(record, replayed=True, state="complete", evidence=evidence), **_masked(self, record)}
+    except FileNotFoundError:
+        return result(record, replayed=True)
 
 
 def open_original(self, source_id, source_version):

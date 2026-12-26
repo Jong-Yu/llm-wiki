@@ -9,6 +9,18 @@ MAX_CONVERSION_TEXT_BYTES = 20 * 1024 * 1024
 MAX_CONVERSION_UNITS = 64000  # 부분 64개 × 부분당 1,000단위
 
 
+def add_location(locations, method, unit):
+    """이전 Excel 보고의 구조와 메모 한 쌍만 통합 문서 전체 위치를 공유한다."""
+    location = unit['location']
+    key = canonical_json_hash(location)
+    if key in locations:
+        if not (method == 'xlsx_values' and location['kind'] == 'whole'
+                and {locations[key], unit['unit_id']} == {'workbook-structure', 'workbook-notes'}):
+            return False
+    locations[key] = unit['unit_id']
+    return True
+
+
 def resolve(plans, manifest):
     """순서·소유·원본·요청·부분 hash를 모두 대조하며 누락된 조각은 성공으로 합치지 않는다."""
     references = manifest.get('parts')
@@ -16,7 +28,7 @@ def resolve(plans, manifest):
             or any(type(item) is not dict for item in references)
             or len({item.get('part_id') for item in references}) != len(references)):
         raise InputCorruptError('The conversion part manifest is invalid.')
-    units, components, locations, total = [], {}, set(), 0
+    units, components, locations, total = [], {}, {}, 0
     for index, reference in enumerate(references):
         if type(reference) is not dict or set(reference) != {'part_id', 'part_revision'}:
             raise InputCorruptError('The conversion part reference is invalid.')
@@ -27,15 +39,13 @@ def resolve(plans, manifest):
             raise InputCorruptError('A conversion part belongs to a different report or order.')
         for unit in part['units']:
             key = unit['unit_id']
-            location = canonical_json_hash(unit['location'])
-            if key in components or location in locations or key not in values:
+            if key in components or key not in values or not add_location(locations, manifest['method'], unit):
                 raise InputCorruptError('Conversion parts repeat or omit original units.')
             total += len(values[key].encode('utf-8'))
             if total > MAX_CONVERSION_TEXT_BYTES or len(units) >= MAX_CONVERSION_UNITS:
                 raise InputLimitError('The complete conversion exceeds its processing budget.')
             units.append(unit)
             components[key] = values[key]
-            locations.add(location)
         if set(values) != {unit['unit_id'] for unit in part['units']}:
             raise InputCorruptError('A conversion part contains unbound text.')
     if manifest.get('unit_count', len(units)) != len(units) or manifest.get('text_bytes', total) != total:

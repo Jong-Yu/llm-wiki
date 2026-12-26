@@ -10,6 +10,17 @@ from core.client.source_conversion_report import Conversion, OutputLimit, empty_
 
 
 class ConversionReportTests(TestCase):
+    def test_finish_publishes_once_after_method_diagnostics_are_capped(self):
+        checkpoints = []
+        report = Conversion("xlsx", lambda value: checkpoints.append((value["state"], len(value["warnings"]))))
+        for index in range(4100):
+            report.add(f"cell-{index}", {"kind": "cells", "sheet": "표", "cells": f"A{index + 1}"}, "1", "xlsx_values")
+        checkpoints.clear()
+        value = report.finish()
+        self.assertEqual(len(checkpoints), 1)
+        self.assertEqual(checkpoints[0], ("complete", 90))
+        self.assertEqual(len(value["diagnostics"]), 100)
+
     def test_old_imports_and_empty_failure_contract_are_preserved(self):
         self.assertIs(ExportedConversion, Conversion)
         self.assertIs(ExportedLimit, OutputLimit)

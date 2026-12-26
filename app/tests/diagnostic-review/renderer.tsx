@@ -15,6 +15,7 @@ import type {
 } from '../../src/renderer/features/review-analysis-proposals/model/analysisProposal.schema';
 import { z } from 'zod';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
+import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import styles from '../../src/renderer/features/review-analysis-proposals/ui/ReviewAnalysisProposals.module.scss';
 import { fixture, sourceContent } from './fixtures';
 import type {
@@ -42,6 +43,7 @@ import { visualActivity } from '../ai-sessions/visualFixtures';
 type SentenceCase = 'same' | 'changed' | 'repeated' | 'unsupported';
 type Checks = {
   ready: boolean;
+  failValidation: boolean;
   edits: number;
   calls: string[];
   lastDecision: DecisionFields | null;
@@ -60,6 +62,7 @@ type Checks = {
 };
 const checks: Checks = {
   ready: false,
+  failValidation: false,
   edits: 0,
   calls: [],
   batchSizes: [],
@@ -221,6 +224,11 @@ function Fixture({ records }: FixtureProps): JSX.Element {
       request: AnalysisProposalRequest,
     ): Promise<AnalysisProposalResult> => {
       checks.calls.push(`proposal:${request.operation}`);
+      if (request.operation === 'validate' && checks.failValidation)
+        return {
+          ok: false,
+          error: { code: 'read_failed', message: '반영 직전 검사 실패' },
+        };
       const value = records.get('v2');
       if (!value) throw new Error('Workspace fixture missing');
       if (
@@ -255,7 +263,16 @@ function Fixture({ records }: FixtureProps): JSX.Element {
         const next = {
           ...value,
           state_revision: request.input.request_id.repeat(2),
-          decisions: [...value.decisions, ...request.input.items],
+          decisions: [
+            ...value.decisions,
+            ...request.input.items.map(
+              (item: (typeof request.input.items)[number]): KnowledgeValue => ({
+                ...item,
+                action: request.input.action,
+                candidate_ref: value.candidate_ref,
+              }),
+            ),
+          ],
         };
         records.set('v2', next);
         return { ok: true, data: next, traceId: 'batch-fixture' };

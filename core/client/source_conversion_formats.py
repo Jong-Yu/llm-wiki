@@ -20,7 +20,7 @@ from . import source_conversion_xlsx as xlsx_view
 from . import source_conversion_presentation as presentation_view
 from . import source_conversion_relations as relations_view
 from . import source_conversion_tables as tables_view
-from .source_conversion_report import Conversion, OutputLimit, MAX_TEXT, MAX_UNITS
+from .source_conversion_report import Conversion, OutputLimit, LOW_CONFIDENCE, MAX_TEXT, MAX_UNITS
 
 MAX_PAGES = 500
 MAX_PIXELS = 40_000_000
@@ -37,7 +37,6 @@ PDF_IMAGE_TEXT_MIN_CHARS = 8
 PDF_IMAGE_TEXT_MIN_CONFIDENCE = 50
 PAGE_TEXT_MIN_CHARS = 12
 CODE_PICTURE = "ocr_code_picture_symbols_may_be_missing"
-LOW_CONFIDENCE = "ocr_low_or_missing_confidence_text_retained_manual_review_required"
 PACKAGES = {"pypdf": "pypdf", "pypdfium2": "pypdfium2", "openpyxl": "openpyxl",
             "python-docx": "docx", "Pillow": "PIL"}
 
@@ -566,9 +565,10 @@ def xlsx(path, result, *, picture_text=None):
     result.note("raw_values_and_formulas_only_no_recalculation_or_visual_layout", "workbook", unread=False)
     # 구조 설명을 맨 앞에 두고, 정확한 셀 기록은 코드 블록에 보존해 원문의 Markdown 기호가 문법으로 사라지지 않게 한다.
     if structure_text:
-        result.add("workbook-structure", location("whole"), structure_text, "xlsx_structure")
+        # 구조와 그림·메모는 같은 통합 문서 위치이므로 한 단위로 보관한다.
+        result.add("workbook-structure", location("whole"), structure_text + notes, "xlsx_structure")
         result.result["units"].insert(0, result.result["units"].pop())
-    if notes:
+    elif notes:
         result.add("workbook-notes", location("whole"), notes, "xlsx_values")
     preserve_xlsx_cell_blocks(result)
 

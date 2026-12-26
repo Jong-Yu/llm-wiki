@@ -232,7 +232,8 @@ function FileRow({
             '등록 결과를 확인하지 못했습니다. 다시 올리지 않고 결과를 확인합니다.'}
         </InlineNotice>
       ) : null}
-      {row.check.state === 'unknown' && row.phase === 'idle' ? (
+      {(row.check.state === 'unknown' || (conflict && !conflict.numbered)) &&
+      row.phase === 'idle' ? (
         <InlineNotice
           tone="warning"
           action={
@@ -246,10 +247,13 @@ function FileRow({
             </Button>
           }
         >
-          같은 이름의 문서가 있는지 확인하지 못했습니다
+          {conflict
+            ? '같은 이름의 문서가 있고 붙일 번호를 찾지 못했습니다'
+            : '같은 이름의 문서가 있는지 확인하지 못했습니다'}
         </InlineNotice>
       ) : null}
-      {conflict && (row.phase === 'idle' || row.phase === 'failed') ? (
+      {conflict?.numbered &&
+      (row.phase === 'idle' || row.phase === 'failed') ? (
         <InlineNotice
           tone="warning"
           action={
@@ -272,7 +276,6 @@ function FileRow({
                 size="sm"
                 variant={row.choice === 'rename' ? 'outline' : 'ghost'}
                 aria-pressed={row.choice === 'rename'}
-                disabled={!conflict.numbered}
                 className={cn(
                   'h-7',
                   row.choice === 'rename' &&
@@ -282,7 +285,7 @@ function FileRow({
                 onClick={(): void => batch.setChoice(row.key, 'rename')}
               >
                 다른 이름으로
-                {conflict.numbered && row.choice === 'rename'
+                {row.choice === 'rename'
                   ? ` (${conflict.numbered.replace(/\.md$/, '')})`
                   : ''}
               </Button>
@@ -295,9 +298,7 @@ function FileRow({
                   ? ` · ${shortDay(conflict.existing.updatedAt)}`
                   : ''
               }`
-            : conflict.numbered
-              ? '같은 이름의 문서가 있습니다 · 번호를 붙여 따로 등록합니다'
-              : '같은 이름의 문서가 있고 붙일 번호를 찾지 못했습니다'}
+            : '같은 이름의 문서가 있습니다 · 번호를 붙여 따로 등록합니다'}
         </InlineNotice>
       ) : null}
     </li>

@@ -5,6 +5,8 @@ python-docx의 문단 글에는 들어 있지 않으므로 따로 꺼낸다. 놓
 from lxml import etree
 import re
 
+from .source_conversion_report import LOW_CONFIDENCE
+
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -68,6 +70,8 @@ def settled_picture(found, result, scope):
         return None
     if found["low_confidence"]:
         result.note("ocr_low_or_missing_confidence_picture_text_retained", scope, unread=False)
+        # Excel의 그림은 놓인 셀과 별개로 통합 문서 단위에 보관한다.
+        result.note(LOW_CONFIDENCE, "workbook" if result.result["format"] == "xlsx" else scope)
     label = "AI 전사" if found.get("origin") == "ai_picture_reading" else "OCR"
     return f"[그림 속 글자 · {label}]\n" + found["text"]
 

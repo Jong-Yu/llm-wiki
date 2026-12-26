@@ -91,6 +91,90 @@ try {
   );
   checks.push('미배정 관리자 새로고침 도움말·새 공간 열기·배정 대기 복귀');
 
+  // 다른 관리자가 위키 편집을 회수했을 때 충돌 전 초안만으로 권한을 되살리지 않습니다.
+  await page.evaluate(() => {
+    window.changes = [];
+    window.wiki.admin.call = async ({ operation, input }) => {
+      if (operation === 'setMembership') {
+        window.changes.push(input);
+        return window.changes.length === 1
+          ? {
+              ok: false,
+              error: { code: 'conflict', status: 409, message: '권한 변경' },
+            }
+          : {
+              ok: true,
+              data: { revision: 'c'.repeat(64), history_recorded: true },
+            };
+      }
+      if (operation === 'history') return { ok: true, data: { events: [] } };
+      const changed = window.changes.length > 0;
+      return {
+        ok: true,
+        data: {
+          revision: (changed ? 'b' : 'a').repeat(64),
+          tenants: [
+            {
+              id: 'team',
+              display_name: '연구팀',
+              profiles: ['default'],
+              member_count: 1,
+            },
+          ],
+          users: [
+            {
+              id: 'writer',
+              display_name: '작성자',
+              admin: false,
+              request: null,
+              memberships: {
+                team: {
+                  profiles: ['default'],
+                  default_profile: 'default',
+                  permissions: changed ? ['read'] : ['read', 'write'],
+                },
+              },
+            },
+          ],
+          permissions: ['read', 'write', 'source_write'],
+          default_permissions: ['read'],
+        },
+      };
+    };
+  });
+  await page.getByRole('link', { name: '관리자 영역 열기' }).click();
+  await page.getByRole('button', { name: '연구팀 열기' }).click();
+  await page.getByRole('button', { name: '작성자 권한 바꾸기' }).click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: '권한 저장' });
+  const source = dialog.getByRole('checkbox', { name: '원본 등록' });
+  await source.click();
+  await save.click();
+  await dialog.getByRole('button', { name: '새로 불러오기' }).click();
+  await expect(save).toBeDisabled();
+  await expect(source).toBeChecked();
+  await expect(dialog.getByText('최신 권한은 자료 읽기입니다.')).toBeVisible();
+  await dialog.getByRole('button', { name: '최신 권한에서 다시 선택' }).click();
+  await expect(
+    dialog.getByRole('checkbox', { name: '위키 편집' }),
+  ).not.toBeChecked();
+  await source.click();
+  await save.click();
+  await expect(dialog).toHaveCount(0);
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.changes.map(({ expectedRevision, permissions }) => [
+        expectedRevision,
+        permissions,
+      ]),
+    ),
+    [
+      ['a'.repeat(64), ['read', 'source_write', 'write']],
+      ['b'.repeat(64), ['read', 'source_write']],
+    ],
+  );
+  checks.push('권한 충돌 후 초안 보존과 최신 권한에서 다시 선택');
+
   // 1분마다 스스로 다시 확인합니다(시간을 앞당겨 확인).
   await page.clock.install();
   await page.goto('file:///private/tmp/wiki-assignment-current.html');

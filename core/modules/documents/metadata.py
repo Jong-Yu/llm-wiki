@@ -29,19 +29,46 @@ class ParsedDocument:
     body_revision: str
     document_id: str | None
 
+    @property
+    def display_metadata(self):
+        """기존 파일의 고립 서로게이트는 응답과 휴지통 제목에서만 대체한다."""
+        return _metadata_strings(self.metadata, "replace")
 
-def validate_metadata(value):
+
+def _metadata_strings(value, errors):
+    def text(item):
+        if type(item) is not str or not re.search(r"[\ud800-\udfff]", item):
+            return item
+        # YAML에서 이스케이프 두 개로 표현한 문자를 합친다.
+        try:
+            return item.encode("utf-16-le", "surrogatepass").decode("utf-16-le", errors)
+        except UnicodeDecodeError as error:
+            raise DocumentMetadataError("문서 정보에 올바르지 않은 유니코드 문자가 있습니다.") from error
+
+    result = dict(value)
+    for key in ("title", "description"):
+        if key in value:
+            result[key] = text(value[key])
+    if type(value.get("tags")) is list:
+        result["tags"] = [text(tag) for tag in value["tags"]]
+    return result
+
+
+def validate_metadata(value, *, stored=False):
     if (type(value) is not dict or set(value) - _FIELDS
             or not {"schema_version", "document_id", "title", "tags"} <= set(value)
             or type(value["schema_version"]) is not int or value["schema_version"] != 1
             or type(value["document_id"]) is not str or not _ID.fullmatch(value["document_id"])):
         raise DocumentMetadataError("Invalid document metadata")
+    # 과거 파일에서 실제 문자와 이스케이프가 별개 태그였어도 읽어서 고칠 수 있어야 한다.
+    original_tags = value["tags"]
+    value = _metadata_strings(value, "surrogatepass" if stored else "strict")
     if type(value["title"]) is not str or not value["title"].strip() or len(value["title"]) > 200:
         raise DocumentMetadataError("A title of 1 to 200 characters is required")
     tags = value["tags"]
     if (type(tags) is not list or len(tags) > 100
             or any(type(tag) is not str or not tag.strip() or len(tag) > 100 for tag in tags)
-            or len(set(tags)) != len(tags)):
+            or len(set(original_tags if stored else tags)) != len(tags)):
         raise DocumentMetadataError("Invalid document tags")
     if "description" in value and (type(value["description"]) is not str or len(value["description"]) > 4000):
         raise DocumentMetadataError("Invalid document description")
@@ -83,7 +110,7 @@ def _load(text):
         raise DocumentMetadataError("Invalid YAML metadata") from error
 
 
-def _parse_document(content):
+def _parse_document(content, *, stored=True):
     if type(content) is not str:
         raise TypeError("content must be text")
     lines = content.splitlines(keepends=True)
@@ -96,7 +123,7 @@ def _parse_document(content):
         header = "".join(lines[1:end])
         if len(header.encode("utf-8")) > 65536:
             raise DocumentMetadataError("Front Matter is too large")
-        metadata = validate_metadata(_load(header))
+        metadata = validate_metadata(_load(header), stored=stored)
         body, start = "".join(lines[end + 1:]), end + 2
     return ParsedDocument(metadata, body, start, sha256(body.encode("utf-8")).hexdigest(),
                           metadata.get("document_id"))
@@ -121,7 +148,9 @@ def _copy_parsed(value):
                           value.body_revision, value.document_id)
 
 
-def parse_document(content):
+def parse_document(content, *, stored=True):
+    if not stored:
+        return _parse_document(content, stored=False)
     reuse = _PARSE_REUSE.get()
     if (reuse is None or type(content) is not str or reuse["closed"]
             or reuse["owner"] != get_ident()):
@@ -156,7 +185,7 @@ def render_document(body, *, title, document_id=None, source=None, tags=None, de
         metadata["source"] = source
     if description is not None:
         metadata["description"] = description
-    validate_metadata(metadata)
+    metadata = validate_metadata(metadata)
     # JSON values are a YAML subset and keep strings such as dates/yes unambiguous.
     header = "\n".join(f"{key}: {json.dumps(value, ensure_ascii=False)}" for key, value in metadata.items())
     return f"---\n{header}\n---\n{body}"
@@ -164,7 +193,7 @@ def render_document(body, *, title, document_id=None, source=None, tags=None, de
 
 def prepare_edit(document, content, previous_content=None):
     """Validate full-file client edits and add identity only at the server boundary."""
-    submitted = parse_document(content)
+    submitted = parse_document(content, stored=False)
     previous = parse_document(previous_content) if previous_content is not None else None
     if previous is not None and previous.document_id is not None:
         if (submitted.document_id != previous.document_id

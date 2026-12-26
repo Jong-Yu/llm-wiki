@@ -127,6 +127,22 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(graph['receipt']['source_revision'], receipt['receipt']['source_revision'])
         self.assertEqual(self.query()['result_summary']['status'], 'complete')
 
+    def test_trashed_source_keeps_saved_receipt_and_job_history(self):
+        from core.modules.sources import trash
+        self.new(); self.claim()
+        args, saved = self.save_markdown()
+        graph, _ = self.graph_args()
+        self.results.generate_ontology(self.job_id, **graph)
+        trash.set_state(self.sources, self.source['source_id'], self.source['registration_revision'], authorize=self.auth)
+        receipt = self.results.query(self.job_id, **self.scope, request_id=args['request_id'], authorize=self.auth)
+        self.assertEqual(receipt['receipt'], saved['receipt'])
+        self.assertEqual(receipt['reuse_basis']['status'], 'unavailable')
+        self.assertEqual(self.query()['result_summary']['status'], 'complete')
+        items = self.jobs.list_jobs(**self.scope, scope_key='alice')['items']
+        self.assertEqual([item['job_id'] for item in items], [self.job_id])
+        with self.assertRaises(FileNotFoundError):
+            self.jobs.create_registration(**{**self.request, 'request_id': uuid4().hex, 'document': 'other.md'})
+
     def test_proposal_execution_creates_plan_and_replays_same_job(self):
         self.new(); self.claim()
         self.save_markdown()

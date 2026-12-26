@@ -156,9 +156,41 @@ class PdfTableTests(unittest.TestCase):
         self.assertIn("| 구분 | 값 |\n| --- | --- |\n| 포인트 | 10 |", text)
         self.assertTrue(text.startswith("앞 문장") and text.endswith("뒤 문장"))
 
+    def test_running_header_cleanup_keeps_every_table_and_its_repeated_rows(self):
+        units = [{"unit_id": f"page-{n}", "location": {"kind": "pages", "start": n}} for n in range(1, 6)]
+        parts = {unit["unit_id"]: f"[표 1 · 선으로 나눈 칸을 위치로 읽음]\n| 항목 | 값 |\n| --- | --- |\n"
+                                  f"| 상품{n} | 100 |\n| 배송비 | 10 |" for n, unit in enumerate(units, 1)}
+        body = render(units, parts, method="pdf_text")
+        for row in ("| 항목 | 값 |", "| --- | --- |", "| 배송비 | 10 |"):
+            self.assertEqual(body.count(row), 5)
+        self.assertNotRegex(body, r"## 쪽 \d+ ·")
+        old = render(units, parts, method="pdf_text", version=4)
+        self.assertEqual(old.count("| 배송비 | 10 |"), 1)
+        self.assertIn("## 쪽 2 · | --- | --- |", old)
+
     def test_page_text_is_kept_when_cells_do_not_match(self):
         original = "앞 문장\n구분 값\n다른 내용\n뒤 문장"
         self.assertEqual(replace_tables(original, [self.TABLE]), (original, 0))
+
+
+class WorkbookTests(unittest.TestCase):
+    def test_only_numeric_formula_noise_is_shortened(self):
+        literal = "100000000000.5000000000"
+        noise = "0.01999999999999602"
+
+        def formula(value, kind):
+            return f'formula: =C1-D1\ncached_value: {value}\ncached_raw: "{value}"\ncached_type: {kind}\nformula_raw: "C1-D1"'
+
+        parts = {"A1": "항목", "B1": "값", "A2": "총액", "B2": f'```text\n"현황"!B2\n{literal}\n```',
+                 "A3": "원문", "B3": noise, "A4": "숫자", "B4": formula(noise, "n"),
+                 "A5": "문자", "B5": formula(noise, "str"), "A6": "금액", "B6": formula(literal, "n"),
+                 "A7": "형식 없음", "B7": f"formula: =C1-D1\ncached_value: {noise}"}
+        units = [{"unit_id": key, "location": {"kind": "cells", "sheet": "현황", "cells": key}} for key in parts]
+        body = render(units, parts, method="xlsx_values")
+        for label, value in (("총액", literal), ("원문", noise), ("숫자", "0.02"), ("문자", noise),
+                             ("금액", literal), ("형식 없음", noise)):
+            self.assertIn(f"| {label} | {value} |", body)
+        self.assertIn("| 총액 | 100000000000 |", render(units, parts, method="xlsx_values", version=4))
 
 
 class CleanupVersionTests(unittest.TestCase):
@@ -169,9 +201,10 @@ class CleanupVersionTests(unittest.TestCase):
             target = root / "job"
             target.mkdir()
             jobs = SimpleNamespace(job_root=lambda _: target, store=SimpleNamespace(data_dir=root))
-            self.assertEqual(registration._cleanup_version(jobs, job), 4)
+            self.assertEqual(registration._cleanup_version(jobs, job), 5)
             for saved, expected in (({}, 2), ({"wiki_cleanup": {"version": 1}}, 2),
-                                    ({"wiki_cleanup": {"version": 2}}, 2), ({"wiki_cleanup": {"version": 3}}, 3), ({"wiki_cleanup": {"version": 4}}, 4)):
+                                    ({"wiki_cleanup": {"version": 2}}, 2), ({"wiki_cleanup": {"version": 3}}, 3),
+                                    ({"wiki_cleanup": {"version": 4}}, 4), ({"wiki_cleanup": {"version": 5}}, 5)):
                 with unittest.mock.patch("core.modules.analysis_jobs.records.read", return_value=saved):
                     (target / "conversion.json").write_text(json.dumps(saved), encoding="utf-8")
                     self.assertEqual(registration._cleanup_version(jobs, job), expected)

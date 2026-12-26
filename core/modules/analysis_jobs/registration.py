@@ -7,7 +7,7 @@ from hashlib import sha256
 import re
 
 from core.common.storage_layout import source_version_root
-from core.modules.sources import files
+from core.modules.sources import files, queries
 from .contracts import JobValidationError, JobCorruptError, identifier, revision
 
 
@@ -97,7 +97,7 @@ def create(jobs, *, tenant, user_id, request_id, source_ref, document, title, au
 # 위키 정리본 v2: PPTX 변환의 원자료 줄(도형 번호·좌표·종류, 연결선 참조, 표시 여부를 모르는 공통 문자)을
 # 빼고 슬라이드 제목·글·표·발표자 노트와 변환 단계가 만든 '도식 관계'·'포함 관계' 문장만 남긴다.
 # 원래 변환 보고와 사용자 보정은 따로 보관되므로 지운 줄은 그쪽에서 다시 볼 수 있다(D-188).
-WIKI_CLEANUP_VERSION = 4
+WIKI_CLEANUP_VERSION = 5
 MAX_LISTED_UNITS = 1000
 _RAW_LINE = re.compile(
     r"원본 좌표·변환 \(좌표는 EMU, rot·flip은 원본 속성값, 슬라이드 또는 상위 그룹 기준\): [^\n]*"
@@ -159,12 +159,12 @@ def _cleanup_version(jobs, job):
     version = records.read(jobs, path).get("wiki_cleanup", {}).get("version", 2)
     if version == 1:
         version = 2
-    if version not in {2, 3, WIKI_CLEANUP_VERSION}:
+    if version not in {2, 3, 4, WIKI_CLEANUP_VERSION}:
         raise JobCorruptError("The registration used an unsupported wiki text version.")
     return version
 
 
-def materialize(jobs, job, actor):
+def materialize(jobs, job, actor, *, historical=False):
     """호출자가 조정 잠금을 보유한다. 고정 원본/변환을 읽되 사본을 저장하지 않는다."""
     from core.modules.documents.metadata import render_document
     value = registration(job)
@@ -172,7 +172,8 @@ def materialize(jobs, job, actor):
         raise JobValidationError("The job is not a preservation registration.")
     source = job["source_ref"]
     reference = {key: source[key] for key in ("source_id", "source_version", "source_sha256", "registration_revision")}
-    catalog = jobs.sources._get_source_locked(source["source_id"])
+    # 이미 공개한 입력의 고정 판본만 휴지통에서도 복원한다.
+    catalog = queries.get_source_locked(jobs.sources, source["source_id"], include_deleted=historical)
     original = next(item for item in catalog["versions"] if item["source_version"] == source["source_version"])
     if value["conversion_ref"] is None:
         if original["format"] not in {"txt", "md"}:

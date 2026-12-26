@@ -154,6 +154,41 @@ class PageClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(value['conversion']['units'][0]['content'], 'candidate')
         submit.assert_not_called()
 
+    async def test_page_candidate_has_no_resumable_report(self):
+        path = self.directory / 'one.pdf'
+        make_pdf(path, 1)
+        with patch.object(formats, 'ocr_image', return_value='후보'):
+            candidate = formats.convert_file(path, 'pdf', selected_page=1)
+        with patch('core.client.source_conversion.api_call', return_value=self.catalog), \
+                patch('core.client.source_conversion.download', return_value=path), \
+                patch('core.client.source_conversion.run_worker', return_value=candidate):
+            value = await convert_source(**self.options, selected_page=1)
+        self.assertTrue(value['conversion']['complete'])
+        self.assertIsNone(value['report_file'])
+        self.assertEqual(list(Path(value['work_dir']).glob('report*.json')), [])
+
+    async def test_existing_page_candidate_is_rejected_before_resume_lookup(self):
+        from core.client.source_conversion import report_body
+        from core.client.source_conversion_report import Conversion
+        from core.client.source_conversion_resume import resume_report
+        request = '1' * 32
+        directory = self.options['work_dir'] / f'conversion-{request}-old'
+        directory.parent.mkdir(mode=0o700)
+        directory.mkdir(mode=0o700)
+        report = Conversion('pdf')
+        report.note('selected_pdf_page_ocr_candidate', 'page 1', unread=False)
+        report.add('page-1', dict(kind='pages', start=1, end=1), '후보', 'ocr')
+        value = report.finish()
+        worker.atomic_json(directory / 'conversion.json', value)
+        worker.atomic_json(directory / 'report.json', report_body(value, self.source, request, None))
+        worker.atomic_json(directory / 'report-owner.json', dict(request_id=request, source_ref=self.source,
+            tenant='test', profile_id=None, user_id='fixture',
+            report_sha256=sha256((directory / 'report.json').read_bytes()).hexdigest()))
+        with patch('core.client.source_conversion_resume.api_call', side_effect=AssertionError('조회 금지')), \
+                self.assertRaises(AnalysisClientError) as raised:
+            await resume_report(**self.options, request_id=request)
+        self.assertEqual(raised.exception.code, 'invalid_page_conversion_options')
+
     async def test_real_download_worker_and_ocr_keep_only_selected_page_without_post(self):
         import httpx2
         from pypdf import PdfWriter

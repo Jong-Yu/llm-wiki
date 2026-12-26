@@ -40,6 +40,11 @@ async def resume_report(*, base_url, tenant, token, source_ref, work_dir, reques
             or owner.get('report_sha256')!=actual_hash or report_sha256 is not None and report_sha256!=actual_hash
             or body!=report_body(conversion,source_ref,request_id,profile)):
         raise AnalysisClientError('conversion_report_basis_changed')
+    # 예전 클라이언트가 남긴 한 쪽 재인식 후보도 전체 보고로 공개하지 않는다.
+    if (any(item.endswith(': selected_pdf_page_ocr_candidate') for item in body['warnings'])
+            or any(item.endswith((': not_selected_for_page_ocr', ': selected_pdf_page_out_of_range'))
+                   for item in body['unread_ranges'])):
+        raise AnalysisClientError('invalid_page_conversion_options')
     empty_attempt = (not body['units'] and not body['complete'] and body['unread_ranges']
                      and any('conversion_attempt_no_text' in value for value in body['warnings'])
                      and conversion.get('state') == 'failed')

@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 from uuid import uuid4
 
-from core.modules.documents import trash
-from core.modules.documents.metadata import render_document
-from core.modules.documents.store import WikiStore
+from core.modules.documents import changes, history, trash
+from core.modules.documents.metadata import DocumentMetadataError, render_document
+from core.modules.documents.store import RevisionConflictError, WikiStore
 from core.modules.sources import trash as source_trash
 from core.modules.sources.store import SourceStore
 from core.tests.poc_knowledge.test_storage import ACTOR
@@ -75,14 +75,114 @@ class TrashPurgeTests(unittest.TestCase):
         self.assertTrue((self.store.history_dir / "folder/a.md").exists())
 
     def test_interrupted_purge_is_finished_next_time(self):
-        trash.move_to_trash(self.store, "folder/a.md", self.saved.revision, actor=ACTOR)
+        document = "folder/a.md"
+        moved = trash.move_to_trash(self.store, document, self.saved.revision, actor=ACTOR)
         with patch.object(trash.shutil, "rmtree", side_effect=OSError("stuck")):
             with self.store._write_lock():
                 trash.purge_expired(self.store, self.later(31))
         pending = self.root / "_trash" / "_purging"
         self.assertTrue(any(pending.iterdir()))
-        trash.list_trash(self.store)
+        self.store = WikiStore(self.root)
+        with self.assertRaises(RevisionConflictError):
+            self.store.save(document, "새 문서", expected_revision=None)
+        page = trash.list_trash(self.store)
         self.assertEqual(list(pending.iterdir()), [])
+        self.assertEqual((page["purged"], page["purge_failures"]), (1, []))
+        self.assertTrue(trash.is_deleted(self.store, document))
+        self.assertFalse((self.store.history_dir / document).exists())
+        log = (self.root / "_trash/purge-log.jsonl").read_text().splitlines()
+        self.assertEqual(len(log), 1)
+        self.assertTrue(json.loads(log[0])["history_removed"])
+        bob = dict(ACTOR, user_id="bob")
+        new = self.store.save(document, render_document("새 문서", title="새 제목"), expected_revision=None, actor=bob)
+        self.assertEqual(changes.authorship(self.store, document, new.revision)["created"]["actor"], bob)
+        self.assertEqual(history.list_versions(self.store, document, tenant="team", scope_key="scope")["items"], [])
+        for version in (self.saved.history_path.name, moved["history_id"]):
+            with self.assertRaises(FileNotFoundError):
+                history.read_version(self.store, document, version)
+
+    def test_purge_log_retry_keeps_reservation_and_does_not_duplicate_entry(self):
+        document = "folder/a.md"
+        trash.move_to_trash(self.store, document, self.saved.revision)
+        append = trash.log_purge
+        def interrupted(*args):
+            append(*args)
+            raise OSError("기록 직후 중단")
+        with patch.object(trash, "log_purge", side_effect=interrupted), self.store._write_lock():
+            self.assertTrue(trash.purge_expired(self.store, self.later(31))["failed"])
+        self.assertTrue(trash.is_trashed(self.store, document))
+        self.assertEqual(trash.list_trash(WikiStore(self.root))["purged"], 1)
+        self.assertEqual(len((self.root / "_trash/purge-log.jsonl").read_text().splitlines()), 1)
+
+    def test_previously_detached_trash_record_finishes_without_removing_live_history(self):
+        for document in ("folder/a.md", "keep.md"):
+            revision = self.store.read(document).revision
+            trash.move_to_trash(self.store, document, revision)
+            location = trash.directory(self.store, document)
+            pending = self.root / "_trash/_purging"
+            pending.mkdir(exist_ok=True)
+            location.rename(pending / uuid4().hex)
+        # 이전 버전에서 경로를 재사용한 경우 현재 문서의 이력은 보존한다.
+        self.store.save("keep.md", "새 문서", expected_revision=None)
+        ledger = self.store.history_dir / "keep.md/changes.json"
+        before = ledger.read_bytes()
+        with self.store._write_lock():
+            result = trash.purge_expired(self.store, self.later(31))
+        self.assertEqual(sorted(result["purged"]), ["folder/a.md", "keep.md"])
+        self.assertTrue(trash.is_deleted(self.store, "folder/a.md"))
+        self.assertFalse((self.store.history_dir / "folder/a.md").exists())
+        self.assertFalse(trash.is_deleted(self.store, "keep.md"))
+        self.assertEqual(ledger.read_bytes(), before)
+
+    def test_trashed_ancestor_reserved_and_old_collision_preserves_child_history(self):
+        document = "folder/a.md"
+        child = document + "/b.md"
+        moved = trash.move_to_trash(self.store, document, self.saved.revision)
+        with self.assertRaises(RevisionConflictError):
+            self.store.save(child, "하위 문서", expected_revision=None)
+        self.assertFalse((self.store.wiki_dir / document).exists())
+        # 기존 버전에서 이미 하위 문서를 만들고 휴지통으로 옮긴 상태를 재현한다.
+        location = trash.directory(self.store, document)
+        location.rename(self.root / "reserved")
+        first = self.store.save(child, "이전", expected_revision=None)
+        last = self.store.save(child, "현재", expected_revision=first.revision)
+        trash.move_to_trash(self.store, child, last.revision)
+        (self.root / "reserved").rename(location)
+        with self.assertRaises(RevisionConflictError):
+            trash.restore(self.store, document, self.saved.revision)
+        with self.store._write_lock():
+            result = trash.purge_expired(self.store, datetime.fromisoformat(moved["deleted_at"]) + timedelta(days=30))
+        self.assertEqual(result, {"purged": [document], "failed": []})
+        self.assertTrue(trash.is_deleted(self.store, document))
+        self.assertEqual(list((self.store.history_dir / document).iterdir()), [self.store.history_dir / child])
+        trash.restore(self.store, child, last.revision)
+        self.assertEqual(history.read_version(self.store, child, last.history_path.name)["content"], "이전")
+
+    def test_purged_source_only_allows_existing_unchanged_lineage(self):
+        source = self.source()
+        sid = source["source_id"]
+        linked = render_document("본문", title="제목", source={"id": sid, "version": source["source_version"]})
+        saved = self.store.save("linked.md", linked, expected_revision=None)
+        catalog = self.sources._catalog_path(sid)
+        catalog.rename(self.root / "catalog")
+        with self.assertRaises(FileNotFoundError):
+            self.store.save("linked.md", linked + "수정", expected_revision=saved.revision)
+        (self.root / "catalog").rename(catalog)
+        source_trash.set_state(self.sources, sid, source["registration_revision"], authorize=lambda: ACTOR)
+        with self.sources._coordination_lock():
+            self.assertEqual(source_trash.purge_expired(self.sources, self.later(31))["purged"], [sid])
+        edit = history.save_content(self.store, "linked.md", linked + "수정", saved.revision, prepare_metadata=True)
+        trash.move_to_trash(self.store, "linked.md", edit["revision"])
+        trash.restore(self.store, "linked.md", edit["revision"])
+        self.assertEqual(self.store.read("linked.md").content, linked + "수정")
+        changed = linked.replace(source["source_version"], uuid4().hex)
+        with self.assertRaises(DocumentMetadataError):
+            history.save_content(self.store, "linked.md", changed, edit["revision"], prepare_metadata=True)
+        with self.assertRaises(FileNotFoundError):
+            self.store.save("linked.md", changed, expected_revision=edit["revision"])
+        with self.assertRaises(FileNotFoundError):
+            self.store.save("new.md", render_document("새 문서", title="제목",
+                source={"id": sid, "version": source["source_version"]}), expected_revision=None)
 
     def source(self):
         staged = self.sources.stage(BytesIO(b"Exact original.\r\n"), kind="text", title="Source", format="txt")

@@ -16,7 +16,7 @@ import logging
 from core.common.json_codec import canonical_json_bytes
 from core.modules.access.auth import AuthError, _publish, _read_private, _sync_directory
 from core.modules.access.policy import (
-    MAX_POLICY_BYTES, _PERMISSIONS, AccessDenied, _id, _object, normalize_name,
+    MAX_POLICY_BYTES, _PERMISSIONS, AccessDenied, PolicyError, _id, _object, normalize_name,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -32,6 +32,16 @@ def _now(clock):
     return clock().astimezone(timezone.utc).isoformat()
 
 
+@contextmanager
+def _locked_policy_write(auth):
+    with auth._guard():
+        auth._recover()
+        # 가입 기록이 남은 채 정책 판본을 바꾸면 다음 가입 복구가 실패한다.
+        if auth.pending.exists():
+            raise PolicyError()
+        yield
+
+
 class AdminService:
     def __init__(self, auth, *, clock=None):
         self.auth, self.policy = auth, auth.policy
@@ -40,12 +50,6 @@ class AdminService:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     # ---- 공통 ----
-    @contextmanager
-    def _locked(self):
-        with self.auth._guard():
-            self.auth._recover()
-            yield
-
     def _admin(self, policy, token):
         user_id = self.policy._authenticate(policy, token)
         if policy["users"][user_id].get("admin") is not True:
@@ -130,7 +134,7 @@ class AdminService:
             name = normalize_name(display_name)
         except ValueError:
             raise AuthError(422, "invalid_workspace", "공간 ID(영문 소문자로 시작)와 이름을 확인해 주세요.") from None
-        with self._locked():
+        with _locked_policy_write(self.auth):
             policy, revision = self.policy._load()
             actor = self._admin(policy, token)
             if workspace_id in policy["tenants"]:
@@ -157,7 +161,7 @@ class AdminService:
             name = normalize_name(display_name)
         except ValueError:
             raise AuthError(422, "invalid_workspace", "공간 이름을 확인해 주세요.") from None
-        with self._locked():
+        with _locked_policy_write(self.auth):
             policy, revision = self.policy._load()
             actor = self._admin(policy, token)
             tenant = policy["tenants"].get(workspace_id)
@@ -177,7 +181,7 @@ class AdminService:
                 or not set(permissions) <= _PERMISSIONS):
             raise AuthError(422, "invalid_permissions", "권한을 확인해 주세요.")
         selected = [name for name in PERMISSION_ORDER if name in {*permissions, "read"}]
-        with self._locked():
+        with _locked_policy_write(self.auth):
             policy, revision = self.policy._load()
             actor = self._admin(policy, token)
             user = policy["users"].get(user_id)
@@ -201,7 +205,7 @@ class AdminService:
             return result
 
     def remove_membership(self, token, *, expected_revision, user_id, workspace_id):
-        with self._locked():
+        with _locked_policy_write(self.auth):
             policy, revision = self.policy._load()
             actor = self._admin(policy, token)
             user = policy["users"].get(user_id)
@@ -226,7 +230,8 @@ class AdminService:
         """배정 대기 중인 본인이 관리자에게 배정을 요청하거나 다시 알린다(10분에 한 번)."""
         if type(note) is not str or len(note) > MAX_REQUEST_NOTE:
             raise AuthError(422, "invalid_note", "남길 말은 500자까지 쓸 수 있습니다.")
-        with self._locked():
+        with self.auth._guard():
+            self.auth._recover()
             policy, _ = self.policy._load()
             user_id = self.policy._authenticate(policy, token)
             if policy["users"][user_id]["memberships"]:
@@ -262,8 +267,7 @@ class AdminService:
 def set_admin(auth, display_name, admin):
     """서버 명령 전용: 이름으로 찾은 계정의 관리자 표시를 켜거나 끈다."""
     name = normalize_name(display_name)
-    with auth._guard():
-        auth._recover()
+    with _locked_policy_write(auth):
         policy, _ = auth.policy._load()
         matches = [uid for uid, user in policy["users"].items() if user.get("display_name", uid) == name]
         if len(matches) != 1:
@@ -274,6 +278,9 @@ def set_admin(auth, display_name, admin):
         else:
             user.pop("admin", None)
         auth.policy._validate_policy(policy)
-        auth._commit_policy(canonical_json_bytes(policy))
+        encoded = canonical_json_bytes(policy)
+        if len(encoded) > MAX_POLICY_BYTES:
+            raise PolicyError()
+        auth._commit_policy(encoded)
         return matches[0]
 
