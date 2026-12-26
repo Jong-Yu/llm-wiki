@@ -30,6 +30,7 @@ from core.modules.ontology.validation import _graph
 from core.modules.reviews.store import ReviewStore
 from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_analysis.test_segmented_analysis_client import SyntheticAdapter
 
 
 TEXT = "센서는 조건 A에서 경고를 보낸다."
@@ -304,6 +305,42 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             review = ReviewStore(self.store).query("sensor.md")
             self.assertEqual(len(review["claims"]), 2)
             self.assertTrue(all(item["decision"] == "unreviewed" for item in review["claims"]))
+
+    async def test_whole_prompt_overflows_after_json_escaping(self):
+        """고정 입력은 한도 안이지만 따옴표를 다시 이스케이프한 전체 프롬프트가 넘으면 나눠 추출한다."""
+        class Adapter(SyntheticAdapter):
+            async def preflight(self):
+                pass
+
+        body = (json.dumps([""] * 10, separators=(",", ":")) + "\n") * 6400
+        self.store.save("arrays.md", body, expected_revision=None)
+        source = self.store.read("arrays.md")
+        review = ReviewStore(self.store).query("arrays.md")
+        limit = 640 * 1024
+        self.enterContext(patch("core.client.inputs.MAX_INPUT_BYTES", limit))
+        self.enterContext(patch("core.client.ai.assembly.MAX_INPUT_BYTES", limit))
+        self.enterContext(patch("core.client.ai.segmented_input.MAX_INPUT_BYTES", limit))
+        async with self.app.router.lifespan_context(self.app):
+            response = await self.http.post(f"/api/v1/tenants/{self.tenant}/analysis-proposals", json=dict(
+                request_id=uuid4().hex, document="arrays.md", expected_source_revision=source.revision,
+                expected_state_revision=review["state_revision"], context_documents=[]))
+            self.assertEqual(response.status_code, 201, response.text[:300])
+            proposal = response.json()["data"]
+            adapter = Adapter()
+            result = await run_proposal(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=proposal["proposal_id"], adapter=adapter,
+                expected_proposal_revision=proposal["state_revision"])
+            self.assertEqual(result["status"], "candidate_ready", result["error"])
+            self.assertGreater(adapter.calls, 1)
+            directory = Path(result["work_dir"])
+            fixed = json.loads((directory / "fixed.json").read_text())
+            with self.assertRaisesRegex(AnalysisClientError, "analysis_prompt_limit"):
+                assemble_input(fixed, directory, stage="extract_ontology", target_document="arrays.md")
+            request = json.loads((directory / "candidate-result-request.json").read_text())
+            self.assertEqual(request["diagnostics"]["reviewed_ranges"], [{"start_line": 1, "end_line": 6400}])
+            self.assertEqual(request["expected_revision"], source.revision)
+            schema = (directory / fixed["components"]["rules/submission.schema.json"]).read_bytes()
+            self.assertEqual(request["execution"]["published_schema_sha256"], sha256(schema).hexdigest())
 
     async def test_large_document_reruns_only_the_edited_part(self):
         """큰 문서의 전체 다시 추출은 나눠 추출을 쓰고, 고치지 않은 묶음은 AI를 다시 부르지 않는다(D-193)."""

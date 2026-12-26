@@ -462,12 +462,20 @@ class ProposalExecution:
         if sentence is not None and self.semantic_check:
             # 기존 의미 검사에는 전체 문서가 필요하므로 문장 요청에 이어 실행할 수 없다.
             raise AnalysisClientError("proposal_sentence_scope_invalid")
-        assembled = assemble_input(self.fixed, self.directory, stage="extract_ontology", target_document=document,
-            sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
-        record(self.directory, "assembly.json", assembled["assembly"])
-        target = next(item for item in assembled["manifest"]["dependency"]["documents"] if item["document"] == document)
+        try:
+            assembled = assemble_input(self.fixed, self.directory, stage="extract_ontology", target_document=document,
+                sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
+        except AnalysisClientError as error:
+            if sentence is not None or error.code != "analysis_prompt_limit":
+                raise
+            # 고정 입력이 JSON 직렬화로 한도를 넘으면 전체 프롬프트 없이 나눠 추출한다.
+            assembled = None
+        else:
+            record(self.directory, "assembly.json", assembled["assembly"])
         basis = fixed_basis(self.fixed, self.directory, document) if sentence is None else None
-        parts = sentence is None and needs_parts(assembled["prompt"], basis["source"], adapter)
+        manifest = basis["manifest"] if sentence is None else assembled["manifest"]
+        target = next(item for item in manifest["dependency"]["documents"] if item["document"] == document)
+        parts = sentence is None and (assembled is None or needs_parts(assembled["prompt"], basis["source"], adapter))
         if parts and self.semantic_check:
             # 별도 의미 검사는 전체 문서를 한 번에 읽어야 한다. AI를 부르기 전에 알린다.
             raise AnalysisClientError("segmented_semantic_check_unavailable")
@@ -507,7 +515,7 @@ class ProposalExecution:
                     raise AnalysisClientError("proposal_sentence_evidence_invalid") from None
             execution = {key: observed.get(key) for key in ("provider", "cli_version", "requested_model", "reported_model",
                         "prompt_sha256", "schema_sha256", "output_sha256")}
-            execution["published_schema_sha256"] = assembled["assembly"]["published_schema_sha256"]
+            execution["published_schema_sha256"] = manifest["components"]["rules/submission.schema.json"]["sha256"]
             async def submit(name, report):
                 await self.current()
                 lease.check()
