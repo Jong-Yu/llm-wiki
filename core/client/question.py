@@ -439,6 +439,8 @@ class _QuestionExecution:
 
     async def execute(self, *, question_run_id, conversation_id, question_turn_id, expected_conversation_revision,
                       create_request_id, adapter, reclaim, cancel, receipt_request_id):
+        # 조회로 알게 된 실행 ID만으로는 다른 기기의 실행을 실패·취소 처리할 수 없다.
+        owns_claim = False
         try:
             self.check_cancel()
             access = await _call(self.http, "GET", self.base.split("/api/v1/tenants/")[0] + "/api/v1/access-context")
@@ -504,6 +506,7 @@ class _QuestionExecution:
             self.check_cancel()
             claimed = await self.command("claim", {"reclaim": reclaim})
             self.check_active(claimed)
+            owns_claim = True
             self.record("claimed.json", claimed)
             self.check_cancel()
             handoff = await _call(self.http, "GET", self.endpoint("/input", query={"run_id": self.run_id}))
@@ -539,10 +542,12 @@ class _QuestionExecution:
             if isinstance(error, (KeyboardInterrupt, SystemExit)):
                 raise
             code = error.code if isinstance(error, AnalysisClientError) else "question_cancelled" if isinstance(error, asyncio.CancelledError) else "question_execution_failed"
+            if self.submitted or receipt_request_id is not None:
+                return self.finish("unconfirmed", None, error=code)
             cancelled = code == "question_cancelled"
-            await self.stop(cancelled=cancelled)
-            return self.finish("unconfirmed" if self.submitted else "cancelled" if cancelled else "failed",
-                None if self.submitted else False, error=code)
+            if owns_claim:
+                await self.stop(cancelled=cancelled)
+            return self.finish("cancelled" if cancelled else "failed", False, error=code)
 
 
 async def run_question(*, base_url, tenant, token, work_dir, question_run_id=None, conversation_id=None,

@@ -125,6 +125,43 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(result['error']['code'], 'question_lease_lost')
         self.assertEqual(calls, [])
 
+    def test_failed_receipt_lookup_leaves_another_runner_active(self):
+        for failure in ('not_found', 'connection_failed', 'question_cancelled'):
+            with self.subTest(failure=failure):
+                made = self.create(self.turn('user', '다른 기기에서 답변 중'))
+                run = made['record']['id']
+                active = self.runs.command(run, 'claim', {'request_id': uuid4().hex, 'reclaim': False,
+                    'expected_state_revision': made['state_revision']}, authorize=lambda: None)
+                receipt_id = uuid4().hex
+                writes = []
+
+                async def request(method, path, *, json=None):
+                    operation = urlsplit(path).path.split('/')[-1]
+                    if method == 'POST':
+                        writes.append(operation)
+                        value = self.runs.command(run, operation, json, authorize=lambda: None)
+                    elif operation == 'access-context':
+                        value = {**ACTOR, 'memberships': {'team': {}}}
+                    elif operation == run:
+                        value = self.runs.read(run)
+                    elif operation == receipt_id:
+                        if failure == 'connection_failed':
+                            raise OSError('영수증 조회 실패')
+                        if failure == 'question_cancelled':
+                            raise asyncio.CancelledError()
+                        return SimpleNamespace(status_code=404, content=b'', json=lambda: {'error': {'code': 'not_found'}})
+                    return SimpleNamespace(status_code=200, content=b'', json=lambda: {'data': value})
+
+                result = asyncio.run(run_question(base_url='http://localhost', tenant='team', token='test',
+                    question_run_id=run, receipt_request_id=receipt_id, work_dir=self.root / 'client',
+                    http=SimpleNamespace(request=request)))
+                self.assertEqual(writes, [])
+                self.assertEqual(self.runs.read(run)['state_revision'], active['state_revision'])
+                self.assertEqual(result['status'], 'unconfirmed')
+                self.assertIsNone(result['saved'])
+                self.assertEqual(result['error']['code'], failure)
+                self.assertEqual(result['request_id'], receipt_id)
+
     def test_cancelled_preview_cannot_supply_the_next_session(self):
         self.turn('user', '앞선 질문')
         question = self.turn('user', '취소할 질문')
