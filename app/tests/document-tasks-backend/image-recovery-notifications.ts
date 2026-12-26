@@ -85,6 +85,7 @@ export async function verifyImageRecoveryNotifications(
   let runs = 0;
   let reads = 0;
   let stage = 'normal';
+  const review = 'slide 2: 그림 문자 2개 중 확인할 순번 1';
   const listeners: (() => void)[] = [];
   const noExecution = async (): Promise<never> => {
     throw new Error('Recovery must not execute registration');
@@ -131,9 +132,12 @@ export async function verifyImageRecoveryNotifications(
             unit_id: 'slide-2',
             content: '원래 문자',
             location: { kind: 'slides', start: 2, end: 2 },
+            ...(stage === 'pictures' ? { picture_review: review } : {}),
           },
         ]);
         assert.equal(requestId.length, 32);
+        if (stage === 'pictures' && data.conversion)
+          data.conversion.manifest.warnings = [review + ', 2'];
         if (stage === 'cancel-failure') {
           await service.cancelRetry(request);
           return {
@@ -254,6 +258,16 @@ export async function verifyImageRecoveryNotifications(
       'Candidate creation must preserve original report and workflow',
     );
     assert.equal(reads, 2);
+    reset();
+    stage = 'pictures';
+    data.conversion!.manifest.warnings.push(
+      'slide 20: 그림 문자 2개 중 확인할 순번 2',
+      review,
+    );
+    const changedPictures = await service.recoverImages(request);
+    assert.equal(changedPictures.ok, false);
+    if (!changedPictures.ok)
+      assert.equal(changedPictures.error.code, 'conflict');
     reset();
     stage = 'cancel-failure';
     const cleanupFailure = await service.recoverImages(request);

@@ -38,10 +38,15 @@ request = pathlib.Path(args['--request-file'])
 assert stat.S_IMODE(request.stat().st_mode) == 0o600
 value = json.loads(request.read_text())
 assert all(u['content'].startswith('보관한 슬라이드') for u in value['units'])
+assert value['units'][0]['picture_review'] == 'slide 1: 그림 문자 2개 중 확인할 순번 2'
+assert 'picture_review' not in value['units'][1]
 assert pathlib.Path(args['--token-file']).read_text()
 pathlib.Path(args['--work-dir'], 'original').write_text('preserved')
 pathlib.Path('started').write_text('ready')
 mode = pathlib.Path('mode').read_text()
+if mode == 'ambiguous':
+    print(json.dumps(dict(schema_version=1, type='error', ok=False, error=dict(code='image_recovery_no_low_confidence_images'))))
+    raise SystemExit(1)
 if mode == 'output-limit':
     print('a' * (33 * 1024 * 1024), flush=True)
     raise SystemExit(0)
@@ -112,6 +117,9 @@ if mode == 'exit-error': raise SystemExit(1)
       (slide: number): ImageRecoveryInput['units'][number] => ({
         unit_id: `slide-${slide}`,
         content: `보관한 슬라이드 ${slide} 내용`,
+        ...(slide === 1
+          ? { picture_review: 'slide 1: 그림 문자 2개 중 확인할 순번 2' }
+          : {}),
         location: { kind: 'slides', start: slide, end: slide },
       }),
     ),
@@ -190,6 +198,10 @@ if mode == 'exit-error': raise SystemExit(1)
     assert.equal(success.data.units[0]?.content, '복구한 문자');
     assert.equal(success.data.provider, 'claude');
   }
+  await mode('ambiguous');
+  const ambiguous = await service.run(context, input, requestId);
+  assert.equal(ambiguous.ok, false);
+  if (!ambiguous.ok) assert.match(ambiguous.error.message, /직접 확인/u);
   for (const value of [
     'wrong-id',
     'missing',

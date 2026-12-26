@@ -359,6 +359,9 @@ def _picture_text(node, archive, relations, result, scope, picture_text, slide_s
     if "failure" in found:
         result.note(found["failure"], scope)
         return []
+    if result.slide_pictures is not None:
+        # 본문에 실제로 넣는 그림 문자 순서대로 자동 전사까지 끝낸 판정을 고정한다.
+        result.slide_pictures.setdefault(scope, []).append(found["low_confidence"])
     if found["low_confidence"]:
         result.note(LOW_CONFIDENCE, scope)
     # 사용자가 직접 요청한 전사만 승인 전 후보이고, 변환 중 자동 전사는 등록할 본문의 일부다.
@@ -577,6 +580,8 @@ def _inherited_content(archive, part, relations, result, scope, visited=None, *,
 
 def pptx(path, result, *, picture_text=None, selected_slides=None, literal_text_guard=None):
     """슬라이드 파일명 대신 presentation의 관계 목록 순서로 읽는다."""
+    if selected_slides is None and result.result["format"] == "pptx":
+        result.slide_pictures = {}
     with ZipFile(path) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]

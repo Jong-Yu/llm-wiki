@@ -64,6 +64,7 @@ class Conversion:
         self.result = _new_report(format, attempted_method(format))
         self.checkpoint = checkpoint or (lambda result: None)
         self.total_bytes = 0
+        self.slide_pictures = None
         self.checkpoint(self.result)
 
     def note(self, code, scope, *, unread=True, reserved=False):
@@ -113,6 +114,16 @@ class Conversion:
         for method, units in methods.items():
             for offset in range(0, len(units), 40):
                 self._record_note("unit_method=" + method, ",".join(units[offset:offset + 40]), unread=False)
+        # 기존 미독·도식 진단을 밀어내지 않고, AI 실패·생략과 가림 경고 자리도 남긴다.
+        # 순번 목록이 잘리면 다른 그림을 고를 수 있어 한 슬라이드 전체가 들어갈 때만 남긴다.
+        warnings = self.result["warnings"]
+        for scope, flags in (self.slide_pictures or {}).items():
+            if len(warnings) >= MAX_NOTES - 3:
+                break
+            positions = ", ".join(str(i) for i, low in enumerate(flags, 1) if low)
+            note = f"{scope}: 그림 문자 {len(flags)}개 중 확인할 순번 {positions}"
+            if positions and len(note) <= 1000:
+                warnings.append(note)
         self.result["complete"] = not self.result["unread_ranges"] and bool(self.result["units"])
         self.result["state"] = "complete" if self.result["complete"] else "partial" if self.result["units"] else "failed"
         self.checkpoint(self.result)

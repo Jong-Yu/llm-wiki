@@ -16,6 +16,7 @@ from zipfile import ZipFile
 import httpx2
 from PIL import Image
 
+from core.client import picture_ai, source_conversion_formats as formats
 from core.client import source_image_recovery as recovery
 from core.client import source_conversion_report as reports
 from core.client.ai.contracts import AIAdapterError
@@ -274,6 +275,91 @@ class SourceImageRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([unit['unit_id'] for unit in result['units']], ['slide-2'])
         self.assertIn('내장 문자 2', result['units'][0]['content'])
         self.assertNotIn('내장 문자 1', result['units'][0]['content'])
+
+    async def test_fixed_picture_review_selects_only_unread_ai_even_with_matching_numbers(self):
+        pictures = picture_ai.Pictures(self.root)
+        for raw, number, unread in ((self.low, '10', ['끝 글자']), (self.normal, '11', [])):
+            key = sha256(('picture:' + sha256(raw).hexdigest()).encode()).hexdigest()
+            pictures.found[key] = {'text': 'OCR ' + number, 'low_confidence': True}
+            pictures.answers[key] = {'text': '자동 전사 ' + number, 'unread': unread}
+        with patch.object(formats, 'diagnostics', return_value={'packages': {}, 'ocr': {'engine': '', 'version': None}}):
+            report = formats.convert_file(self.root / 'fixture.pptx', 'pptx', pictures=pictures)
+        self.assertEqual(report['unread_ranges'], [f'slide {i}: {LOW_CODE}' for i in (1, 2)])
+        self.request['units'] = deepcopy(report['units'])
+        for number, unit in enumerate(self.request['units'], 1):
+            note = f'slide {number}: 그림 문자 2개 중 확인할 순번 1'
+            self.assertIn(note, report['warnings'])
+            unit['picture_review'] = note
+        adapter = CandidateAdapter()
+        # 새 OCR에서 두 그림이 다시 저신뢰여도 이미 해결한 그림은 첨부 예산에도 포함하지 않는다.
+        with patch.object(recovery, 'picture_reader', return_value=lambda raw: {
+                'text': 'OCR 10' if raw == self.low else 'OCR 11', 'low_confidence': True}), \
+                patch.object(recovery, 'MAX_IMAGE_BYTES', len(self.low)):
+            result = await self.run_recovery(adapter)
+        self.assertEqual(adapter.calls[0]['image_bytes'], [self.low])
+        for fixed, candidate in zip(self.request['units'], result['units']):
+            self.assertIn('자동 전사 11', fixed['content'])
+            self.assertEqual(candidate['content'], fixed['content'].replace(
+                '[그림 속 글자 · AI 전사]\n자동 전사 10', recovery._AI_LABEL + RECOVERED))
+            self.assertNotIn(sha256(self.normal).hexdigest(), ''.join(candidate['warnings']))
+
+    async def test_picture_positions_must_match_the_fixed_slide_before_ai(self):
+        unit = self.request['units'][0]
+        adapter = CandidateAdapter()
+        for note in ('slide 2: 그림 문자 2개 중 확인할 순번 1', 'slide 1: 그림 문자 2개 중 확인할 순번 1, 1',
+                     'slide 1: 그림 문자 2개 중 확인할 순번 3', 'slide 1: 그림 문자 2개 중 확인할 순번 1, '):
+            unit['picture_review'] = note
+            with self.assertRaises(AnalysisClientError) as caught:
+                await self.run_recovery(adapter)
+            self.assertEqual(caught.exception.code, 'image_recovery_invalid_request')
+        self.assertFalse(self.requests)
+        unit['picture_review'] = 'slide 1: 그림 문자 3개 중 확인할 순번 1'
+        with self.assertRaises(AnalysisClientError) as caught:
+            await self.run_recovery(adapter)
+        self.assertEqual(caught.exception.code, 'image_recovery_baseline_mismatch')
+        self.assertFalse(adapter.calls)
+
+    async def test_legacy_recovery_keeps_settled_ai_and_skips_ambiguous_shared_slot(self):
+        first, second = self.request['units']
+        for unit in (first, second):
+            unit['content'] = unit['content'].replace(recovery._OCR_LABEL, '[그림 속 글자 · AI 전사]\n')
+        first['content'] = first['content'].replace('AI 전사]\n' + LOW_TEXT, 'AI 전사]\n숫자 7')
+        second['content'] = second['content'].replace('AI 전사]\n' + LOW_TEXT, 'AI 전사]\n숫자 7 7')
+        adapter = CandidateAdapter()
+        with patch.object(recovery, 'picture_reader', return_value=lambda raw: {
+                'text': '7 7' if raw == self.low else '다른 글자 0', 'low_confidence': True}):
+            result = await self.run_recovery(adapter)
+        self.assertEqual(adapter.calls[0]['image_bytes'], [self.low])
+        self.assertEqual(result['units'][0]['content'], first['content'].replace(
+            '[그림 속 글자 · AI 전사]\n숫자 7', recovery._AI_LABEL + RECOVERED))
+        self.assertEqual(result['units'][1]['content'], second['content'])
+        self.assertIn('슬라이드 2', ' '.join(result['units'][1]['warnings']))
+        self.assertNotIn(sha256(self.low).hexdigest(), ''.join(result['units'][1]['warnings']))
+
+    async def test_legacy_ocr_is_certain_and_matching_ai_is_only_possible_when_alone(self):
+        for unit in self.request['units']:
+            unit['content'] = unit['content'].replace(recovery._OCR_LABEL + NORMAL_TEXT,
+                                                      '[그림 속 글자 · AI 전사]\n정상 0')
+        for low_confidence, expected in ((True, self.low), (False, self.normal)):
+            adapter = CandidateAdapter()
+            with patch.object(recovery, 'picture_reader', return_value=lambda raw: {
+                    'text': '원문 0', 'low_confidence': raw == self.normal or low_confidence}):
+                result = await self.run_recovery(adapter)
+            self.assertEqual(adapter.calls[0]['image_bytes'], [expected])
+            for fixed, candidate in zip(self.request['units'], result['units']):
+                old = recovery._OCR_LABEL + LOW_TEXT if low_confidence else '[그림 속 글자 · AI 전사]\n정상 0'
+                self.assertEqual(candidate['content'], fixed['content'].replace(old, recovery._AI_LABEL + RECOVERED))
+
+    async def test_legacy_ambiguous_ai_slots_do_not_start_ai(self):
+        for unit in self.request['units']:
+            unit['content'] = unit['content'].replace(recovery._OCR_LABEL, '[그림 속 글자 · AI 전사]\n')
+        adapter = CandidateAdapter()
+        with patch.object(recovery, 'picture_reader', return_value=lambda raw: {
+                'text': LOW_TEXT if raw == self.low else NORMAL_TEXT, 'low_confidence': True}):
+            with self.assertRaises(AnalysisClientError) as caught:
+                await self.run_recovery(adapter)
+        self.assertEqual(caught.exception.code, 'image_recovery_no_low_confidence_images')
+        self.assertFalse(adapter.calls)
 
     def expected_fixed_content(self, fixed):
         # 기대값의 위치는 합성 원본에 하나뿐인 명시 OCR 블록이다. 내장 문자의 같은 글자는 그대로다.

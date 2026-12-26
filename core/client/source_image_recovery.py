@@ -24,6 +24,7 @@ from core.runtime.client_platform import ClientPlatformError, private_directory,
 from .ai import create_adapter
 from .ai.codex import _ENVIRONMENT, _execute, MAX_IMAGE_FILE_BYTES
 from .analysis import _private_directory, server_url
+from .picture_ai import numbers as picture_numbers
 from .source_conversion import cancelled, check_ref, download
 from .source_conversion_formats import picture_reader
 from .source_conversion_presentation import pptx, MAX_SLIDES, LOW_CONFIDENCE, A, _paragraphs
@@ -80,6 +81,18 @@ def _unique_object(pairs):
     return value
 
 
+def _picture_review(note, slide):
+    """슬라이드 한 장의 그림 문자 개수와 잘리지 않은 확인 순번을 읽는다."""
+    match = re.fullmatch(rf"slide {slide}: 그림 문자 ([1-9][0-9]*)개 중 확인할 순번 ([1-9][0-9]*(?:, [1-9][0-9]*)*)",
+                         note) if type(note) is str and len(note) <= 1000 else None
+    if not match:
+        raise AnalysisClientError("image_recovery_invalid_request")
+    count, positions = int(match[1]), list(map(int, match[2].split(", ")))
+    if positions != sorted(set(positions)) or positions[-1] > count:
+        raise AnalysisClientError("image_recovery_invalid_request")
+    return count, positions
+
+
 def validate_request(request):
     """요청의 고정 참조와 단일 슬라이드 선택을 검사하며 다른 범위로 넓히지 않는다."""
     if type(request) is not dict or set(request) != {"source_ref", "conversion_ref", "units"}:
@@ -98,7 +111,7 @@ def _validate_units(units):
         raise AnalysisClientError("image_recovery_invalid_request")
     ids, numbers, total = set(), set(), 0
     for item in units:
-        if type(item) is not dict or set(item) != {"unit_id", "location", "content"}:
+        if type(item) is not dict or set(item) - {"picture_review"} != {"unit_id", "location", "content"}:
             raise AnalysisClientError("image_recovery_invalid_request")
         name, location = item["unit_id"], item["location"]
         if (type(name) is not str or not 1 <= len(name) <= 200 or not name.isprintable()
@@ -107,6 +120,8 @@ def _validate_units(units):
                 or type(location["end"]) is not int or location["end"] != location["start"]
                 or not 1 <= location["start"] <= MAX_SLIDES or location["start"] in numbers):
             raise AnalysisClientError("image_recovery_invalid_request")
+        if "picture_review" in item:
+            _picture_review(item["picture_review"], location["start"])
         ids.add(name)
         numbers.add(location["start"])
         content = item["content"]
@@ -180,7 +195,7 @@ def _literal_guard(root):
         raise AnalysisClientError("image_recovery_baseline_mismatch")
 
 
-def _slot_ranges(template, fixed, markers, low_ids):
+def _slot_ranges(template, fixed, markers):
     """파서 표식 사이의 전체 literal을 유일 대조해 고정보고의 그림 슬롯 범위만 얻는다."""
     fail = "image_recovery_baseline_mismatch"
     if _SLOT_PREFIX in fixed:
@@ -227,55 +242,77 @@ def _slot_ranges(template, fixed, markers, low_ids):
                            if captured.startswith(slot["prefix"] + label)), slot["prefix"] + _OCR_LABEL)
             if not captured.startswith(prefix) or not captured[len(prefix):] or _structural_text(captured[len(prefix):]):
                 raise AnalysisClientError(fail)
-        elif slot["id"] in low_ids:
-            raise AnalysisClientError(fail)
         slot.update(start=cursor, end=end)
         cursor = end + len(anchor)
     if cursor != len(fixed):
         raise AnalysisClientError(fail)
-    return slots
+    return [slot for slot in slots if slot["start"] < slot["end"]]
 
 
-def _fix_slots(original, numbers, directory, cache, images, cancel_file):
+def _review_slots(fixed, slots, cache):
+    """고정 보고에 남은 순번을 우선하고, 예전 보고에서는 미해결이 확실한 자리만 고른다."""
+    if "picture_review" in fixed:
+        count, positions = _picture_review(fixed["picture_review"], fixed["location"]["start"])
+        if count != len(slots):
+            raise AnalysisClientError("image_recovery_baseline_mismatch")
+        return [slots[position - 1] for position in positions]
+
+    certain, possible = [], []
+    for slot in slots:
+        found = cache[slot["id"]]
+        block = fixed["content"][slot["start"] + len(slot["prefix"]):slot["end"]]
+        if block.startswith(_OCR_LABEL):
+            if found and found["low_confidence"]:
+                certain.append(slot)
+        elif found and picture_numbers(block.split("\n", 1)[1]) != picture_numbers(found["text"]):
+            certain.append(slot)
+        else:
+            # 숫자가 같아도 AI가 못 읽은 곳을 알렸는지는 예전 본문만으로 알 수 없다.
+            possible.append(slot)
+    return certain or (possible if len(possible) == 1 else [])
+
+
+def _fix_slots(original, numbers, directory, cache, cancel_file):
     """본문을 AI에 보내기 전에 원본 구조와 고정 본문의 대응을 확인해 로컬 범위를 기록한다."""
-    markers = {}
+    markers, reader = {}, picture_reader()
 
     def read(raw):
         key = sha256(raw).hexdigest()
         if key not in cache:
-            raise AnalysisClientError("image_recovery_source_changed")
+            found = cache[key] = reader(raw)
+            if found is not None and "failure" in found:
+                code = ("image_recovery_dependency_missing" if found["failure"].startswith("dependency_missing:")
+                        else "image_recovery_ocr_failed")
+                raise AnalysisClientError(code)
         marker = _SLOT_PREFIX + uuid4().hex + "]]"
         markers[marker] = key
         return {"_recovery_slot": marker}
 
     template = _convert(original, numbers, read, cancel_file, literal_text_guard=_literal_guard)
     fixed_units = json.loads(read_private(directory / "fixed-units.json", MAX_REQUEST_BYTES))
-    low_ids = {item["id"] for item in images}
     bindings = []
     for fixed in fixed_units:
         unit = next(item for item in template["units"] if item["location"] == fixed["location"])
-        slots = _slot_ranges(unit["content"], fixed["content"], markers, low_ids)
+        slots = _slot_ranges(unit["content"], fixed["content"], markers)
+        slots = _review_slots(fixed, slots, cache)
         bindings.append({"unit_id": fixed["unit_id"], "location": fixed["location"],
                          "content_sha256": sha256(fixed["content"].encode("utf-8")).hexdigest(), "slots": slots})
     write_new(directory / "baseline-slots.json", _json_bytes(bindings))
+    return {slot["id"] for binding in bindings for slot in binding["slots"]}
 
 
 def _prepare(original, numbers, directory, language, cancel_file):
     """기존 OCR 결과를 고정하고 저신뢰 그림만 원본 해상도의 비공개 파일로 남긴다."""
     from PIL import Image
-    reader, cache, images = picture_reader(), {}, []
+    cache, images = {}, []
+    pending = _fix_slots(original, numbers, directory, cache, cancel_file)
 
     def read(raw):
         key = sha256(raw).hexdigest()
-        if key in cache:
-            return cache[key]
-        found = reader(raw)
-        if found is not None and "failure" in found:
-            code = ("image_recovery_dependency_missing" if found["failure"].startswith("dependency_missing:")
-                    else "image_recovery_ocr_failed")
-            raise AnalysisClientError(code)
-        cache[key] = found
-        if found is not None and found.get("low_confidence"):
+        if key not in cache:
+            raise AnalysisClientError("image_recovery_source_changed")
+        if key in pending:
+            pending.remove(key)
             if len(images) >= MAX_IMAGES:
                 raise AnalysisClientError("image_recovery_image_limit")
             suffix = "png" if raw.startswith(b"\x89PNG\r\n\x1a\n") else "jpg" if raw.startswith(b"\xff\xd8\xff") else None
@@ -291,12 +328,13 @@ def _prepare(original, numbers, directory, language, cancel_file):
             write_new(path, attached)
             images.append({"id": key, "path": str(path), "bytes": len(attached),
                            "attachment_sha256": sha256(attached).hexdigest()})
-        return found
+        return cache[key]
 
     report = _convert(original, numbers, read, cancel_file)
+    if pending:
+        raise AnalysisClientError("image_recovery_source_changed")
     if not images:
         raise AnalysisClientError("image_recovery_no_low_confidence_images")
-    _fix_slots(original, numbers, directory, cache, images, cancel_file)
     raw = _json_bytes({"pictures": cache, "image_ids": report["image_ids"]})
     if len(raw) > MAX_CACHE_BYTES:
         raise AnalysisClientError("image_recovery_output_limit")
@@ -312,13 +350,7 @@ def _assemble(original, numbers, directory, cancel_file, replacements):
         key = sha256(raw).hexdigest()
         if key not in cache:
             raise AnalysisClientError("image_recovery_source_changed")
-        found = cache[key]
-        if key not in replacements:
-            return found
-        if found is None or not found.get("low_confidence"):
-            raise AnalysisClientError("image_recovery_invalid_response")
-        # 원래 저신뢰 진단은 유지하고 표시 출처만 AI 후보로 구분한다.
-        return {**found, "text": replacements[key]["text"], "origin": "ai_image_recovery_candidate"}
+        return cache[key]
 
     report = _convert(original, numbers, read, cancel_file)
     fixed_units = json.loads(read_private(directory / "fixed-units.json", MAX_REQUEST_BYTES))
@@ -328,18 +360,24 @@ def _assemble(original, numbers, directory, cancel_file, replacements):
         if (binding["unit_id"] != fixed["unit_id"] or binding["location"] != fixed["location"]
                 or binding["content_sha256"] != sha256(content.encode("utf-8")).hexdigest()):
             raise AnalysisClientError("image_recovery_baseline_mismatch")
+        unit = next(item for item in report["units"] if item["location"] == fixed["location"])
+        recovered = {slot["id"] for slot in binding["slots"]}
+        if not recovered.issubset(report["image_ids"][unit["unit_id"]]):
+            raise AnalysisClientError("image_recovery_source_changed")
+        if not recovered.issubset(replacements):
+            raise AnalysisClientError("image_recovery_invalid_response")
         parts, cursor = [], 0
         for slot in binding["slots"]:
             parts.append(content[cursor:slot["start"]])
-            parts.append(slot["prefix"] + _AI_LABEL + replacements[slot["id"]]["text"]
-                         if slot["id"] in replacements else content[slot["start"]:slot["end"]])
+            parts.append(slot["prefix"] + _AI_LABEL + replacements[slot["id"]]["text"])
             cursor = slot["end"]
         parts.append(content[cursor:])
         restored = "".join(parts)
         if len(restored.encode("utf-8")) > MAX_UNIT_BYTES:
             raise AnalysisClientError("image_recovery_output_limit")
-        unit = next(item for item in report["units"] if item["location"] == fixed["location"])
         unit["content"] = restored
+        # 같은 그림을 여러 장에서 써도 실제로 바꾼 슬라이드에만 복구 출처를 붙인다.
+        report["image_ids"][unit["unit_id"]] = sorted(recovered)
     return report
 
 
@@ -425,7 +463,9 @@ async def recover_local(*, original, units, directory, adapter, provider, model=
         number = unit["location"]["start"]
         item = next(item for item in report["units"] if item["location"]["start"] == number)
         warnings = [note for note in notes if _scope_matches(note, number)]
-        recovered_ids = [key for key in report["image_ids"][item["unit_id"]] if key in replacements]
+        recovered_ids = report["image_ids"][item["unit_id"]]
+        if not recovered_ids:
+            warnings.append(f"슬라이드 {number}에서 다시 읽을 그림을 특정할 수 없어 기존 문자를 유지했습니다. 원본과 대조해 주세요.")
         # 보고 전체의 진단 상한에 닿아도 캐시에서 확인한 원래 저신뢰 사실은 단위마다 보존한다.
         if recovered_ids and not any(LOW_CONFIDENCE in note for note in warnings):
             warnings.append(f"slide {number}: {LOW_CONFIDENCE}")

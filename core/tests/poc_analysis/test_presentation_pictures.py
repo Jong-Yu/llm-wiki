@@ -144,6 +144,15 @@ class PresentationPictureTests(unittest.TestCase):
         value, _ = self.convert([.5], found=low)
         self.assertEqual(value['unread_ranges'], ['slide 1: ' + formats.LOW_CONFIDENCE])
 
+    def test_picture_review_counts_only_written_blocks_and_never_truncates_positions(self):
+        low = {'text': '확인할 문자', 'low_confidence': True}
+        value, _ = self.convert([.5, .05, .5], found=low, layout=[.5])
+        self.assertIn('slide 1: 그림 문자 3개 중 확인할 순번 1, 2, 3', value['warnings'])
+        self.assertIn('slide 1: small_picture_not_ocr', value['warnings'])
+        value, _ = self.convert([.5] * 250, found=low)
+        self.assertFalse(any('확인할 순번' in note for note in value['warnings']))
+        self.assertEqual(value['unread_ranges'], ['slide 1: ' + formats.LOW_CONFIDENCE])
+
     def test_ocr_never_keeps_previous_unread_report(self):
         value, calls = self.convert([.5], ocr='never')
         self.assertEqual(calls, [])

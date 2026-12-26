@@ -197,9 +197,15 @@ function imageRecoveryInput(
       return null;
     const content = conversion.components[unit.unit_id];
     if (typeof content !== 'string' || !content.trim()) return null;
+    // 고정 보고에 그림별 판정이 없던 때의 요청도 그대로 지원합니다.
+    const reviews = conversion.manifest.warnings.filter(
+      (note: string): boolean => note.startsWith(`slide ${slide}: 그림 문자 `),
+    );
+    if (reviews.length > 1) return null;
     units.push({
       unit_id: unit.unit_id,
       content,
+      ...(reviews[0] ? { picture_review: reviews[0] } : {}),
       location: { kind: 'slides', start: slide, end: slide },
     });
   }

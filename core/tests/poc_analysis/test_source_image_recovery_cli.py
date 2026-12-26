@@ -120,7 +120,7 @@ class RecoveryWorkerTests(unittest.IsolatedAsyncioTestCase):
             write_new(directory / 'ocr-cache.json', recovery._json_bytes(cache))
             baseline = recovery._convert(original, [2], lambda raw: cache['pictures'][sha256(raw).hexdigest()], None)
             write_new(directory / 'fixed-units.json', recovery._json_bytes(baseline['units']))
-            recovery._fix_slots(original, [2], directory, cache['pictures'], [{'id': low_id}], None)
+            self.assertEqual(recovery._fix_slots(original, [2], directory, cache['pictures'], None), {low_id})
             replacements = {low_id: {'id': low_id, 'text': '복구 후보의 @코드', 'unread': []}}
             report = await recovery._run_conversion('assemble', original, [2], directory, 'kor+eng', None, replacements)
             self.assertEqual([unit['unit_id'] for unit in report['units']], ['slide-2'])

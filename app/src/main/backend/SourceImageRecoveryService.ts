@@ -27,6 +27,7 @@ import type { PrivateExecution } from './personalProcess';
 
 const unitSchema = z.strictObject({
   unit_id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
+  picture_review: z.string().min(1).max(1000).optional(),
   content: notificationContentSchema.refine(
     (value: string): boolean => !!value.trim(),
   ),
@@ -341,7 +342,9 @@ export class SourceImageRecoveryService {
         // 진단 코드만 제한적으로 전달하며 stderr·실행기 설명·토큰은 공개하지 않습니다.
         result = apiFailure(
           terminal.error.code,
-          '그림 문자 복구를 완료하지 못했습니다. 원래 내용은 보존됩니다.',
+          terminal.error.code === 'image_recovery_no_low_confidence_images'
+            ? '다시 읽을 그림을 특정할 수 없어 기존 문자를 유지했습니다. 원본과 대조해 직접 확인해 주세요.'
+            : '그림 문자 복구를 완료하지 못했습니다. 원래 내용은 보존됩니다.',
         );
       } else {
         stage = 'mismatch';

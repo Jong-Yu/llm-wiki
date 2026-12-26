@@ -402,16 +402,34 @@ export function useNotificationWorkflow(
           `${result.error.message} (원인 코드: ${result.error.code})`,
         );
       }
-      if (!result.data.units.length) {
+      // 요청과 대조하려고 그대로 돌려받은 슬라이드는 AI 보정 초안으로 저장하지 않습니다.
+      const units: ImageRecoveryData['units'] = [];
+      const skipped: number[] = [];
+      const report = detail.conversion;
+      for (const unit of result.data.units) {
+        if (report?.components[unit.unit_id] !== unit.content) {
+          units.push(unit);
+          continue;
+        }
+        const location = report.manifest.units.find(
+          (item: (typeof report.manifest.units)[number]): boolean =>
+            item.unit_id === unit.unit_id,
+        )?.location;
+        if (location?.kind === 'slides' && location.start)
+          skipped.push(location.start);
+      }
+      if (!units.length) {
         setRecoveryMessage(
           '그림에서 복구한 문자가 없습니다. 기존 내용은 유지했습니다.',
         );
         return null;
       }
       setRecoveryMessage(
-        `${result.data.units.length}개 슬라이드의 복구 문자를 받았습니다. 원본과 대조한 뒤 등록을 이어가세요.`,
+        skipped.length
+          ? `${units.length}개 슬라이드의 문자를 복구했습니다. 슬라이드 ${skipped.join(', ')}에서는 다시 읽을 그림을 특정할 수 없어 기존 문자를 유지했습니다. 원본과 대조해 주세요.`
+          : `${units.length}개 슬라이드의 복구 문자를 받았습니다. 원본과 대조한 뒤 등록을 이어가세요.`,
       );
-      return result.data;
+      return { ...result.data, units };
     } catch (cause: unknown) {
       if (
         live.current &&
