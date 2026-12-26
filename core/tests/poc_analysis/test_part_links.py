@@ -2,6 +2,8 @@
 from copy import deepcopy
 import unittest
 
+from jsonschema import Draft202012Validator
+
 from core.client.ai import part_links as links, segmented_input as inputs
 from core.client.transport import AnalysisClientError
 from core.modules.ontology.validation import _graph
@@ -81,6 +83,19 @@ class PartLinksTests(unittest.IsolatedAsyncioTestCase):
             found = graph["relation_candidates"][0]
             self.assertEqual((found["predicate"], found["evidence"]), ("uses", two[0]))
             self.assertIn(two[1] if len(row["quotes"]) == 2 else "다른 말로 쓴 조건", found["reason"])
+
+    def test_integral_check_numbers_refer_to_the_same_link(self):
+        selected = self.answers["links"]["links"][:1]
+        check = self.answers["check-00"]["checks"][0]
+        validator = Draft202012Validator(links.CHECK_SCHEMA)
+        for number in (0, 0.0, 0.5, -1, False):
+            with self.subTest(number=number):
+                value = {"checks": [{**check, "number": number}]}
+                valid = type(number) is not bool and number == 0
+                self.assertEqual(validator.is_valid(value), valid)
+                self.assertEqual(len(links.accept_checks(value, selected, SOURCE)), int(valid))
+        both = {"checks": [{**check, "number": 0.0}, check]}
+        self.assertEqual(len(links.accept_checks(both, selected, SOURCE)), 1)
 
     async def test_changed_quotes_and_wrong_counts_are_dropped(self):
         for row in (verdict(0, "direct", ["알림 서비스가 Kafka를 쓴다."]), verdict(0, "combined", ["Kafka는 이벤트를 전달한다."]),

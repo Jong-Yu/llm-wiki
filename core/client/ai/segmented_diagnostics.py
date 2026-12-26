@@ -106,6 +106,14 @@ def merge(reports, *, initial_warnings=(), submission=None, check=None):
             reason = "\n".join(reasons)
             if len(reason) > 2000:
                 raise AnalysisClientError("segmented_diagnostic_limit")
+            if name == "R-S10" and status == "pass" and result["unread_ranges"]:
+                # 묶음 검사 뒤 발견한 미독은 원래 판정과 근거를 남기고 전체 통과만 막는다.
+                status = "error"
+                message = "미독 구간이 있어 묶음의 R-S10 통과 판정을 문서 전체에 적용할 수 없습니다."
+                if len(message) + 1 + len(reason) <= 2000:
+                    reason = message + "\n" + reason
+                else:
+                    result["warnings"].append(message)
             result["rule_results"].append({"rule_id": name, "status": status, "reason": reason,
                 "finding_indices": sorted({index for value in values for index in value["finding_indices"]})})
     if (any(len(result[key]) > 100 for key in ("warnings", "omissions", "unread_ranges", "reviewed_ranges", "findings"))

@@ -63,6 +63,7 @@ class ObservedAdapter:
     """실제 어댑터 호출마다 한 기록을 추가한다. 실패/취소도 호출 시도로 남긴다."""
     def __init__(self, adapter, *, timings=None):
         self.adapter, self.calls = adapter, []
+        self.compact_extraction = getattr(adapter, "compact_extraction", False)
         from .timings import perf_counter
         self.timings = timings
         self.clock = timings.clock if timings is not None else perf_counter

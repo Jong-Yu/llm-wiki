@@ -8,17 +8,28 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+import os
 import re
+from uuid import uuid4
 
 from core.client.inputs import _local_bytes
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.runtime.client_platform import private_directory, write_new
-from . import segmented_input
+from . import part_links, segmented_input
+from .segmented_workflow import MAX_ARTIFACT_BYTES, _write
 
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
 _FAILURES = (OSError, KeyError, TypeError, ValueError, AnalysisClientError)
 _LINES = re.compile(r"(?<![\d.,])(\d{1,7})(?:(\s*[~\-–—]\s*)(\d{1,7}))?(?=\s*행)")
+
+
+def extraction_binding(adapter):
+    """간소화 지침을 실제로 적용하기 전의 묶음과 구분한다."""
+    if not getattr(adapter, "compact_extraction", False):
+        return {}
+    from .extraction_profile import configuration
+    return {"extraction_profile_sha256": canonical_json_hash(configuration())}
 
 
 def scope(manifest, *, document, adapter, part_characters, input_view, rules_view, components=None,
@@ -40,7 +51,7 @@ def scope(manifest, *, document, adapter, part_characters, input_view, rules_vie
             "ruleset_policy_revision": manifest.get("ruleset_policy_revision"),
             "context_sha256": canonical_json_hash({"selection": manifest["selection"],
                                                    "documents": dependencies, "review": retained}),
-            "execution_config_sha256": execution_config_sha256,
+            "execution_config_sha256": execution_config_sha256, **extraction_binding(adapter),
             "actor": {key: actor.get(key) for key in ("user_id", "profile_id", "domain", "viewpoint")},
             "adapter": type(adapter).__qualname__, "requested_model": getattr(adapter, "model", None),
             "input_view": input_view, "rules_view": rules_view}
@@ -58,6 +69,14 @@ def rebase(entry, *, identity, lines):
 
     def text(value):
         def shift(match):
+            # 단일 숫자는 표의 행 수일 수 있어 원문 표시나 줄 확인 문구가 있을 때만 옮긴다.
+            if re.match(r"\s*행\s*[×xX,]?\s*\d+\s*열", value[match.end():]):
+                return match[0]
+            if not match[3]:
+                marked = re.search(r"(?:원문|본문)\s*$", value[:match.start()])
+                review = match.start() == 0 and re.match(r"\s*행\s*(?:확인|검토|참조)", value[match.end():])
+                if not (marked or review):
+                    return match[0]
             numbers = [int(match[1])] + ([int(match[3])] if match[3] else [])
             # 이 묶음의 줄을 가리키는 번호만 옮긴다. 표의 '3000행' 같은 다른 수는 그대로 둔다.
             if not all(before["number"] <= number <= before["last"] for number in numbers):
@@ -98,6 +117,38 @@ def _read(directory, name):
         return None
 
 
+def save_auxiliary(path, value):
+    """다 쓴 파일만 최종 이름으로 공개하고 이미 있는 판정은 덮어쓰지 않는다."""
+    temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
+    try:
+        _write(temporary, value)
+        if os.name == "nt":
+            temporary.rename(path)  # Windows에서는 대상이 있으면 실패한다.
+        else:
+            os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def read_auxiliary(path, valid, *, basis_sha256=None):
+    """이전 실행이 남긴 불완전한 판정만 따로 보존하고 해당 단계부터 다시 확인한다."""
+    if not path.exists():
+        return None
+    try:
+        value = json.loads(_local_bytes(path.parent, path.name, MAX_ARTIFACT_BYTES))
+        digest = value["basis_sha256"]
+        if (re.fullmatch(r"[0-9a-f]{64}", digest) and (basis_sha256 is None or digest == basis_sha256)
+                and valid(value)):
+            return value
+    except (KeyError, TypeError, ValueError, RecursionError):
+        pass
+    except AnalysisClientError as error:
+        if error.code != "input_component_limit":
+            raise
+    path.rename(path.with_name(f"{path.name}.{uuid4().hex}.invalid"))
+    return None
+
+
 class PartStore:
     """문서별 회차 보관함. 한 회차는 한 원문 판본의 추출이며, 저장까지 끝나면 완료로 표시한다.
 
@@ -128,8 +179,8 @@ class PartStore:
                 self.round = private_directory(base / f"round-{number:04}", exist_ok=False)
                 write_new(self.round / "round.json", canonical_json_bytes(
                     {"source_revision": source_revision, "bases": bases}))
-            for directory in [self.round, *(base / name for name in bases)]:
-                self.found = self.found or _read(directory, "links.json")
+            for directory in [self.round, *(base / name for name in bases if re.fullmatch(r"round-\d{4}", name))]:
+                self.found = self.found or read_auxiliary(directory / "links.json", part_links.valid_cache)
                 for path in sorted(directory.glob("part-*.json")):
                     entry = _read(directory, path.name)
                     if (entry and path.name == f"part-{entry.get('sha256')}.json" and type(entry.get("characters")) is int
@@ -148,7 +199,7 @@ class PartStore:
         if self.round is None:
             return
         try:
-            write_new(self.round / "links.json", canonical_json_bytes(value))
+            save_auxiliary(self.round / "links.json", value)
         except _FAILURES:
             pass
 

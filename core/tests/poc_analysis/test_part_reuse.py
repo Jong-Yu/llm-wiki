@@ -160,6 +160,16 @@ class PartReuseTests(unittest.TestCase):
         # 저장까지 끝난 같은 판본을 다시 추출하면 사용자가 새 결과를 원한 것이다.
         self.assertFalse(any(self.reusable(self.store(source), source)))
 
+    def test_table_dimensions_within_the_part_are_not_line_numbers(self):
+        value = payload(1)
+        value["diagnostics"]["warnings"] = ["1~3행의 표는 2행 3열이다.", "표는 총 2행이다.",
+                                            "원문 2행에 설명이 있다.", "원문 2행 × 3열 표"]
+        entry = {"payload": value, "lines": {"number": 1, "last": 3, "anchor": 1}}
+        moved = rebase(entry, identity={"source_revision": "b" * 64}, lines={"number": 5, "last": 7, "anchor": 5})
+        self.assertEqual(moved["diagnostics"]["warnings"],
+                         ["5~7행의 표는 2행 3열이다.", "표는 총 2행이다.", "원문 6행에 설명이 있다.", "원문 2행 × 3열 표"])
+        self.assertEqual(moved["diagnostics"]["reviewed_ranges"], [{"start_line": 5, "end_line": 7}])
+
     def test_edit_after_a_failed_run_keeps_the_older_finished_parts(self):
         old = document()
         store = self.store(old)
@@ -179,6 +189,23 @@ class PartReuseTests(unittest.TestCase):
         self.assertEqual(sum(item is not None for item in self.reusable(self.store(source), source)), len(parts) - 1)
         (store.round / "round.json").write_bytes(b"{")
         self.assertFalse(any(self.reusable(self.store(source), source)))
+
+    def test_link_cache_preserves_original_and_quarantines_invalid_record(self):
+        source = document()
+        store = self.store(source)
+        self.fill(store, source)
+        value = {"basis_sha256": "a" * 64, "items": []}
+        store.save_links(value)
+        store.save_links({**value, "basis_sha256": "b" * 64})
+        self.assertEqual(self.store(source).links(), value)
+        path = store.round / "links.json"
+        path.write_bytes(b"{")
+        resumed = self.store(source)
+        self.assertIsNone(resumed.links())
+        self.assertTrue(all(self.reusable(resumed, source)))
+        resumed.save_links(value)
+        self.assertEqual(self.store(source).links(), value)
+        self.assertEqual([item.read_bytes() for item in store.round.glob("links.json.*")], [b"{"])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
 from . import candidate_recheck, conflicts, part_links, segmented_input, segmented_diagnostics
 from .draft_validation import fixed_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
+from .part_reuse import extraction_binding, read_auxiliary, save_auxiliary
 from .segmented_workflow import (COLLECTIONS, _EXECUTION_FIELDS, _REJECT_CACHE, _write, _generation, _cache,
                                  _inspect, MAX_ARTIFACT_BYTES)
 from core.client.inputs import _local_bytes
@@ -197,6 +198,9 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     binding = segmented_input.cache_binding(captured["manifest"], source_revision=basis["expected_revision"],
         execution_config_sha256=execution_config_sha256, input_view=input_view, rules_view=rules_view,
         policy=segmented_input.part_configuration(part_characters))
+    profile = extraction_binding(adapter)
+    binding.update(profile)
+    extraction_options = {"extraction_profile": True} if profile else {}
     # 이전 재사용 기준으로 만든 분할 계획과 묶음 결과를 이어 쓰지 않는다.
     if reuse:
         binding["document_reuse_sha256"] = canonical_json_hash(reuse.key)
@@ -288,7 +292,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 attempt = private_directory(attempt_root / f"attempt-{repair}", exist_ok=False)
                 result = await timings.parallel("ai_initial" if repair == 0 else "ai_repair",
                     lease.guard(adapter.run(prompt=prompt, schema=assembled["schema"],
-                        output_schema=assembled["cli_schema"], directory=attempt / "invocation")),
+                        output_schema=assembled["cli_schema"], directory=attempt / "invocation", **extraction_options)),
                     stage="extract_ontology", segment_phase="part", segment=part["index"], attempt=repair)
                 execution = {key: result["execution"].get(key) for key in _EXECUTION_FIELDS}
                 execution.update(published_schema_sha256=assembled["assembly"]["published_schema_sha256"])
@@ -308,8 +312,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                                        "adjacent source text to identify one full-file occurrence."}]}
                 _write(attempt / "validation.json", validation)
                 if validation["passed"]:
-                    # 묶음마다 범위 전체 검토·미독 없음을 확인한다. 미독을 합친 뒤로 미루지 않는다.
-                    # 형식이 맞은 결과는 먼저 남긴다. 미독으로 멈춰도 다시 시작할 때 AI를 또 부르지 않는다.
+                    # 검토 범위에서 빠진 줄을 미독으로 표시하기 전에 원래 판정을 보관한다.
                     keep(filename, part, payload, execution)
                     original = deepcopy(payload)
                     _part_review(payload, basis, part)
@@ -349,18 +352,28 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             return inspect({"submission": submission, "document": document,
                             "diagnostics": candidate_recheck.retarget(diagnostics, places)}, basis)
 
+        source = parse_document(basis["source"]).body
+
+        def valid(value):
+            checks = value["checks"]
+            if type(checks) is not dict:
+                return False
+            response = {"checks": [{**row, "id": key} for key, row in checks.items()]}
+            return (Draft202012Validator(candidate_recheck.SCHEMA).is_valid(response)
+                    and candidate_recheck.accept(response, graph["relation_candidates"], source) == checks)
+
         path = cache / f"recheck-{basis_sha256}.json"
-        done = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES)) if path.exists() else None
+        done = read_auxiliary(path, valid, basis_sha256=basis_sha256)
         warnings = []
         if done is None:
             root = private_directory(directory / "recheck", exist_ok=False)
-            checks, warnings = await candidate_recheck.find(graph, source=parse_document(basis["source"]).body,
+            checks, warnings = await candidate_recheck.find(graph, source=source,
                 call=lambda name, prompt, schema: ask(root, name, prompt, schema, "recheck"))
             done = {"basis_sha256": basis_sha256, "checks": checks}
             if warnings:
                 diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
             else:
-                _write(path, done)
+                save_auxiliary(path, done)
         settled, applied, places = candidate_recheck.apply(graph, done["checks"], check, displaced=displaced)
         if not applied and any(row["verdict"] != "unresolved" for row in done["checks"].values()):
             warnings = ["문서 전체와 다시 대조한 판정이 저장 전 검사를 통과하지 못해 반영하지 않았다. 남은 관계는 직접 확인할 목록에 둔다."]
@@ -380,17 +393,27 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             return inspect({"submission": submission, "document": document,
                             "diagnostics": candidate_recheck.retarget(diagnostics, places)}, basis)
 
+        def valid(value):
+            found = value["found"]
+            if type(found) is not dict:
+                return False
+            response = {"conflicts": [{**row, "relations": [int(at)]} for at, row in found.items()]}
+            if not Draft202012Validator(conflicts.SCHEMA).is_valid(response):
+                return False
+            accepted = conflicts.accept(response, graph["relations"], basis["source"])
+            return {str(at): row for at, row in accepted.items()} == found
+
         path = cache / f"conflicts-{basis_sha256}.json"
         warnings = []
-        if path.exists():
-            value = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES))["found"]
-            found = {int(at): row for at, row in value.items()}
+        done = read_auxiliary(path, valid, basis_sha256=basis_sha256)
+        if done is not None:
+            found = {int(at): row for at, row in done["found"].items()}
         else:
             root = private_directory(directory / "conflicts", exist_ok=False)
             found, warnings = await conflicts.find(graph, source=basis["source"],
                 call=lambda name, prompt, schema: ask(root, name, prompt, schema, "conflicts"))
             if not warnings:
-                _write(path, {"basis_sha256": basis_sha256, "found": {str(at): row for at, row in found.items()}})
+                save_auxiliary(path, {"basis_sha256": basis_sha256, "found": {str(at): row for at, row in found.items()}})
         separated, moved, places = conflicts.apply(graph, found, check)
         if found and not moved:
             warnings = ["문서에 서로 다르게 적힌 관계를 찾았지만 저장 전 검사나 개수 한도 때문에 승인 목록으로 옮기지 못했다."]
@@ -408,8 +431,13 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
         def check(submission):
             return inspect({"submission": submission, "diagnostics": diagnostics, "document": document}, basis)
 
+        def valid(value):
+            # 같은 작업의 판정은 이전 판본과 달리 모든 개체와 인용이 그대로 있어야 한다.
+            return (part_links.valid_cache(value)
+                    and len(part_links._carried(value["items"], graph, basis["source"])) == len(value["items"]))
+
         path = cache / f"links-{basis_sha256}.json"
-        done = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES)) if path.exists() else None
+        done = read_auxiliary(path, valid, basis_sha256=basis_sha256)
         previous = reuse.links() if reuse else None
         if done is None and previous and previous["basis_sha256"] == basis_sha256:
             done = previous
@@ -428,7 +456,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
         else:
             value = {"basis_sha256": basis_sha256, "items": items}
-            _write(path, value)
+            save_auxiliary(path, value)
             if reuse:
                 reuse.save_links(value)
         return linked, {**part_links.counts(items), "reused": False, "complete": not warnings}

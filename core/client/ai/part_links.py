@@ -11,6 +11,8 @@ from bisect import bisect_right
 import json
 import re
 
+from jsonschema import Draft202012Validator
+
 from core.client.transport import AnalysisClientError
 from core.modules.ontology import constants
 
@@ -132,6 +134,20 @@ def _portable(items, entities):
     return [{**item, "subject": _key(entities[item["subject"]]), "object": _key(entities[item["object"]])} for item in items]
 
 
+def valid_cache(value):
+    """보관할 때 바꾼 개체 키와 판정별 인용 개수까지 확인한다."""
+    item = _object(subject=_TEXT, object=_TEXT, predicate={"enum": [*_PREDICATES, "same_as"]},
+                   kind={"enum": ["direct", "combined", "same"]}, why=_REASON,
+                   quotes={"type": "array", "items": {"type": "string", "minLength": 1,
+                           "maxLength": constants.MAX_EVIDENCE_CHARACTERS}},
+                   qualifiers=CHECK_SCHEMA["properties"]["checks"]["items"]["properties"]["qualifiers"])
+    items = value["items"]
+    if not Draft202012Validator({"type": "array", "items": item}).is_valid(items):
+        return False
+    return all(len(row["quotes"]) == {"direct": 1, "combined": 2, "same": 0}[row["kind"]]
+               and (row["kind"] == "same") == (row["predicate"] == "same_as") for row in items)
+
+
 def _carried(saved, graph, source):
     """이전 판본에서 찾은 연결은 두 개체와 인용이 그대로 있을 때만 잇는다."""
     ids = {_key(item): item["id"] for item in graph["entities"]}
@@ -164,7 +180,10 @@ def accept_checks(value, links, source):
     accepted, seen = [], set()
     for row in value["checks"]:
         number, quotes = row["number"], row["quotes"]
-        if (number in seen or number >= len(links) or row["verdict"] == "unsupported"
+        # JSON 스키마의 정수에는 0.0도 들어간다. 소수 부분이 있으면 번호로 쓰지 않는다.
+        if type(number) is float and number.is_integer():
+            number = int(number)
+        if (type(number) is not int or not 0 <= number < len(links) or number in seen or row["verdict"] == "unsupported"
                 or len(quotes) != (1 if row["verdict"] == "direct" else 2)
                 or any(not quote.strip() or len(quote) > constants.MAX_EVIDENCE_CHARACTERS or quote not in source
                        for quote in quotes)):
