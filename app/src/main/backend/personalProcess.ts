@@ -14,6 +14,7 @@ import { dirname, join, resolve } from 'node:path';
 import { z } from 'zod';
 import { AI_NETWORK_ENVIRONMENT } from '../settings/aiNetworkEnvironment';
 import type { AiActivity } from '@contracts/aiSessions.contract';
+import { aiEffortSchema } from '@contracts/runtime.contract';
 
 export type PersonalRuntime = { projectRoot: string; python: string };
 export type LocalExecution = {
@@ -318,9 +319,16 @@ export function spawnPersonalProcess(
           ...args,
         ]
       : args;
+  const environment = personalEnvironment();
+  // 질문 작업자에만 선택한 생각 깊이를 전달하고 미설정이면 제공자 기본값을 유지합니다.
+  const moduleFlag = args.indexOf('-m');
+  if (moduleFlag >= 0 && args[moduleFlag + 1] === 'tools.question_cli') {
+    const effort = aiEffortSchema.safeParse(process.env.WIKI_AI_EFFORT);
+    if (effort.success) environment.WIKI_AI_EFFORT = effort.data;
+  }
   const child = spawn(runtime.python, command, {
     cwd: runtime.projectRoot,
-    env: personalEnvironment(),
+    env: environment,
     shell: false,
     detached: process.platform !== 'win32',
     windowsHide: true,
