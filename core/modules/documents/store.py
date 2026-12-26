@@ -152,7 +152,7 @@ class WikiStore:
 
     def save(
         self, document: str, content: str, *, expected_revision: Optional[str],
-        before_commit=None, actor=None, origin=None, reason=None,
+        before_commit=None, actor=None, origin=None, reason=None, _observe_saved=None,
     ) -> SaveResult:
         """Save bounded UTF-8 text and return its committed result.
 
@@ -169,6 +169,9 @@ class WikiStore:
         before_commit is an internal workflow guard, called without arguments
         under the existing write lock after CAS and before any document/history
         write (including a no-op). It must not reacquire this non-reentrant lock.
+
+        _observe_saved는 저장 성공(동일 내용 포함) 직후 같은 잠금에서 판본을 받는다.
+        잠금을 다시 얻지 않고 관측 실패를 저장 실패와 구분해 처리해야 한다.
         """
         # None 기준은 신규 생성만, 문자열 기준은 그 내용을 읽은 뒤 수정한다는 뜻이다. 기존 이력을 먼저 보존한 뒤 새 파일을 공개한다.
         if not isinstance(content, str):
@@ -215,6 +218,8 @@ class WikiStore:
                 ledger = changes.reconcile(self, document, current_revision, cleanup_failures)
 
                 if previous == encoded:
+                    if _observe_saved is not None:
+                        _observe_saved(revision)
                     return SaveResult(revision=revision, history_path=None, changed=False,
                                       cleanup_failures=tuple(cleanup_failures))
 
@@ -242,6 +247,8 @@ class WikiStore:
                         # The document is already published. Preserve the intent and
                         # report success separately from the unfinished audit commit.
                         audit_status, audit_error = "pending_reconcile", type(error).__name__
+                if _observe_saved is not None:
+                    _observe_saved(revision)
         except Exception as error:
             if cleanup_failures:
                 error.cleanup_failures = tuple(cleanup_failures)

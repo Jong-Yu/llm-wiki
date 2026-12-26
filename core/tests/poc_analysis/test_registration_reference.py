@@ -1,7 +1,9 @@
 """큰 등록 본문의 고정 참조·CAS·이력·영수증을 격리 자료로 검증한다."""
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from io import BytesIO
 import json
+from threading import Event
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -11,6 +13,7 @@ from core.mcp.tools.analysis_results import WikiSubmit
 from core.modules.analysis_inputs import contracts, files
 from core.modules.analysis_results.contracts import ResultError
 from core.modules.documents.metadata import parse_document
+from core.modules.documents.store import WikiStore
 from core.tests.poc_analysis import test_registration as fixtures
 
 
@@ -141,6 +144,69 @@ class RegistrationReferenceTests(unittest.TestCase):
         self.assertEqual({key: value for key, value in after.items() if key != 'first_markdown'},
                          {key: value for key, value in before.items() if key != 'first_markdown'})
         self.assertEqual(self.query()['result_summary']['status'], 'partial')
+
+    def test_missing_bundle_rejection_does_not_block_a_valid_submission(self):
+        self.new(); self.claim()
+        args, _, _ = self.reference_args()
+        missing = {**args, 'bundle_id': uuid4().hex, 'request_id': uuid4().hex}
+        with patch.object(self.store, 'save', wraps=self.store.save) as save:
+            for _ in range(2):
+                with self.assertRaises(ResultError) as failed:
+                    self.results.write_wiki(self.job_id, **missing)
+                self.assertEqual(failed.exception.code, 'not_found')
+                self.assertEqual(failed.exception.details['state'], 'rejected')
+            save.assert_not_called()
+        queried = self.results.query(self.job_id, **self.scope, request_id=missing['request_id'], authorize=self.auth)
+        self.assertEqual(queried['state'], 'rejected')
+        self.assertIs(queried['saved'], False)
+        self.assertEqual(queried['validation_report']['error_code'], 'not_found')
+        self.assertTrue(self.results.write_wiki(self.job_id, **args)['saved'])
+        self.assertEqual(self.query()['result_summary']['status'], 'partial')
+
+    def test_markdown_receipt_survives_competing_writer_before_extraction(self):
+        self.new(); self.claim()
+        self.store.lock_timeout_seconds = 0
+        other = WikiStore(self.store.data_dir)
+        save = self.store.save
+        revision = None
+        for changed in (True, False):
+            args, _, _ = self.reference_args()
+            args['expected_revision'] = revision
+            locked, release = Event(), Event()
+            competing = None
+
+            def hold_lock():
+                locked.set()
+                self.assertTrue(release.wait(5))
+
+            def save_then_compete(*values, **options):
+                nonlocal competing
+                result = save(*values, **options)
+                # 위키 잠금이 풀리자마자 다른 문서의 쓰기가 잠금을 차지한다.
+                competing = writer.submit(other.save, f'other-{changed}.md', '다른 문서',
+                                          expected_revision=None, before_commit=hold_lock)
+                self.assertTrue(locked.wait(5))
+                return result
+
+            with ThreadPoolExecutor(max_workers=1) as writer, patch.object(self.store, 'save', save_then_compete):
+                try:
+                    saved = self.results.write_wiki(self.job_id, **args)
+                finally:
+                    release.set()
+                self.assertTrue(competing.result().changed)
+            self.assertEqual(saved['state'], 'complete')
+            receipt = saved['receipt']
+            self.assertIs(receipt['changed'], changed)
+            revision = receipt['source_revision']
+            with patch.object(self.store, 'save', side_effect=AssertionError('완료된 저장을 반복할 수 없습니다.')):
+                replay = self.results.write_wiki(self.job_id, **args)
+            self.assertEqual(replay['receipt'], receipt)
+            queried = self.results.query(self.job_id, **self.scope, request_id=args['request_id'], authorize=self.auth)
+            for key in ('state_revision', 'history_revision'):
+                self.assertEqual(receipt[key], queried['current_output'][key])
+            self.assertEqual(queried['receipt'], receipt)
+        graph, _ = self.graph_args()
+        self.assertTrue(self.results.generate_ontology(self.job_id, **graph)['saved'])
 
     def test_reference_receipt_loss_replays_without_a_second_save(self):
         self.large()
