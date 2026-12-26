@@ -114,6 +114,18 @@ test.describe('AI 실행 실패', () => {
       'AI 실행 환경을 확인해 주세요',
     );
     await shot(page, '실패-후-정상');
+    // 지난 실패 안내와 다음 질문 말풍선이 붙지 않습니다.
+    const notice = conversation(page)
+      .getByRole('status')
+      .filter({ hasText: 'AI 실행 환경을 확인해 주세요' });
+    const next = conversation(page)
+      .getByRole('article')
+      .filter({ hasText: '둘째 질문' });
+    const above = await notice.boundingBox();
+    const below = await next.boundingBox();
+    if (!above || !below)
+      throw new Error('안내나 질문의 위치를 찾지 못했습니다.');
+    expect(below.y - (above.y + above.height)).toBeGreaterThanOrEqual(24);
   });
 
   test('AI 실행 파일이 없으면 연결 확인 안내가 나온다', async ({

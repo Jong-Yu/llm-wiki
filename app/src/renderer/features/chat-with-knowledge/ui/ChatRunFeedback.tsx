@@ -555,7 +555,8 @@ type ChatRunNoticeProps = {
   onAsk?: () => void;
   askDisabled?: boolean;
 };
-/** 과거 실패·중단을 AI 답변으로 만들지 않고 해당 질문의 실행 상태로 읽습니다. */
+/** 과거 실패·중단을 AI 답변으로 만들지 않고 해당 질문의 실행 상태로 읽습니다.
+ * 답 자리와 같은 아래 여백을 두어 다음 질문과 붙지 않게 합니다. */
 export function ChatRunNotice({
   notice,
   onAsk,
@@ -564,33 +565,37 @@ export function ChatRunNotice({
   // 시안 CH-11 Checkpoint: 대화 흐름 안의 ‘멈춘 지점’ 구분선과 작은 행동 하나.
   if (notice.status === 'cancelled')
     return (
-      <div
-        role="status"
-        data-chat-checkpoint
-        className="flex items-center gap-3 text-xs text-muted-foreground"
-      >
-        <span aria-hidden="true" className="h-px flex-1 bg-border" />
-        <History aria-hidden="true" className="size-3.5" />
-        답변을 멈춘 지점
-        {onAsk && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 px-2 text-xs"
-            disabled={askDisabled}
-            onClick={onAsk}
-          >
-            다시 묻기
-          </Button>
-        )}
-        <span aria-hidden="true" className="h-px flex-1 bg-border" />
-      </div>
+      <AssistantMessage>
+        <div
+          role="status"
+          data-chat-checkpoint
+          className="flex items-center gap-3 text-xs text-muted-foreground"
+        >
+          <span aria-hidden="true" className="h-px flex-1 bg-border" />
+          <History aria-hidden="true" className="size-3.5" />
+          답변을 멈춘 지점
+          {onAsk && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              disabled={askDisabled}
+              onClick={onAsk}
+            >
+              다시 묻기
+            </Button>
+          )}
+          <span aria-hidden="true" className="h-px flex-1 bg-border" />
+        </div>
+      </AssistantMessage>
     );
   const failure = chatRunFailure(notice.errorCode);
   return (
-    <StatusNotice tone="warning" title={failure.title}>
-      {failure.message}
-    </StatusNotice>
+    <AssistantMessage>
+      <StatusNotice tone="warning" title={failure.title}>
+        {failure.message}
+      </StatusNotice>
+    </AssistantMessage>
   );
 }
 type ProgressProps = {
