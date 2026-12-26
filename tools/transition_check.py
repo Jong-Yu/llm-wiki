@@ -152,16 +152,17 @@ class _Tree:
             self.errors.append(row)
 
     def _scan(self):
-        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
-        root_fd = _open_directory(self.root)
-        pending, entries, files, directories = [(self.root, root_fd)], 0, 0, 0
-        self.stamps[""] = _identity(os.fstat(root_fd))
+        # 대기열에는 경로만 두고, 열 때마다 링크를 거부하고 부모에서 본 항목과 대조한다.
+        pending, entries, files, directories = [self.root], 0, 0, 0
         try:
             while pending:
-                directory, directory_fd = pending.pop()
+                directory = pending.pop()
                 relative = directory.relative_to(self.root).as_posix()
                 relative = "" if relative == "." else relative
+                directory_fd = _open_directory(directory)
                 try:
+                    if relative and _identity(os.fstat(directory_fd)) != self.stamps[relative]:
+                        raise TransitionCheckError("changed_during_check")
                     # Do not materialize an unbounded directory before checking its cap.
                     names = []
                     with os.scandir(directory_fd) as stream:
@@ -184,11 +185,7 @@ class _Tree:
                             directories += 1
                             if directories > self.limits["directories"]:
                                 raise TransitionCheckError("directory_limit")
-                            child_fd = os.open(name, flags, dir_fd=directory_fd)
-                            if _identity(os.fstat(child_fd)) != _identity(info):
-                                os.close(child_fd)
-                                raise TransitionCheckError("changed_during_check")
-                            pending.append((path, child_fd))
+                            pending.append(path)
                         elif stat.S_ISREG(info.st_mode):
                             files += 1
                             if files > self.limits["files"]:
@@ -217,24 +214,22 @@ class _Tree:
                         break
                 finally:
                     os.close(directory_fd)
-        finally:
-            for _, descriptor in pending:
-                os.close(descriptor)
+        except OSError:
+            self.issue("inventory_error", relative)
 
     def unchanged(self):
         """Check observed inode/size/time and directory membership, without locks."""
-        pending = []
+        pending = [""]
         try:
             children = {}
             for name in self.stamps:
                 if name:
                     parent = "" if Path(name).parent == Path(".") else Path(name).parent.as_posix()
                     children.setdefault(parent, set()).add(Path(name).name)
-            pending.append(("", _open_directory(self.root)))
             entries = 0
-            flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
             while pending:
-                key, descriptor = pending.pop()
+                key = pending.pop()
+                descriptor = _open_directory(self.root / key)
                 try:
                     if _identity(os.fstat(descriptor)) != self.stamps.get(key):
                         return False
@@ -253,15 +248,12 @@ class _Tree:
                         if _identity(info) != self.stamps.get(child):
                             return False
                         if stat.S_ISDIR(info.st_mode):
-                            pending.append((child, os.open(name, flags, dir_fd=descriptor)))
+                            pending.append(child)
                 finally:
                     os.close(descriptor)
             return True
         except (OSError, ValueError, RuntimeError):
             return False
-        finally:
-            for _, descriptor in pending:
-                os.close(descriptor)
 
     @property
     def manifest(self):

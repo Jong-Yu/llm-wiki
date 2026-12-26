@@ -278,6 +278,38 @@ class AddressMemoTests(unittest.TestCase):
         self.stop_launcher(second)
         self.assertFalse(self.latest.exists())
 
+    def test_restart_serializes_creation_and_update_of_the_same_memo(self):
+        self.simulate_launchers()
+        self.id_file.touch()
+        gh = self.root / "bin/gh"
+        # 첫 요청이 끝나기 전에 두 번 더 시작한다. 대기 중 교체된 주소는 게시하지 않는다.
+        gh.write_text("""#!/bin/bash
+if [[ "$*" == *port-8766.* ]]; then
+    echo started > first-request
+    for ((i=0; i<200; i++)); do
+        [[ ! -f release ]] || break
+        sleep 0.02
+    done
+fi
+""" + gh.read_text())
+        first = self.launch("8766")
+        self.wait_file(self.root / "first-request", first)
+        pending = self.launch("8767")
+        self.wait_file(self.latest, pending, "https://port-8767.trycloudflare.com")
+        latest = self.launch("8768")
+        self.wait_file(self.latest, latest, "https://port-8768.trycloudflare.com")
+        first.terminate()
+        (self.root / "release").touch()
+        self.stop_launcher(first)
+        self.wait_file(self.root / "calls/1", latest)
+        self.stop_launcher(pending)
+        created, updated = self.calls()
+        self.assertEqual(created[:4], ["api", "--method", "POST", "gists"])
+        self.assertIn("port-8766.", self.field(created, "files[llm-wiki-server-address.md][content]="))
+        self.assertEqual(updated[:4], ["api", "--method", "PATCH", f"gists/{MEMO_ID}"])
+        self.assertIn("port-8768.", self.field(updated, "files[llm-wiki-server-address.md][content]="))
+        self.assertEqual(self.id_file.read_text(), MEMO_ID + "\n")
+
     def test_new_windows_wait_only_for_their_own_child(self):
         self.simulate_launchers()
         callers = {port: self.launch("--new-window", port) for port in ("8766", "8767")}
@@ -313,7 +345,9 @@ class AddressMemoTests(unittest.TestCase):
         serve.write_text(SERVE_401)
         # 사전 검사(-B -)는 통과하고, 서버 실행은 401을 돌려주는 진짜 HTTP 서버로 바꾼다.
         python = self.root / ".venv/bin/python"
-        python.write_text('#!/bin/bash\nif [[ "${2:-}" == "-" ]]; then cat >/dev/null; exit 0; fi\n'
+        python.write_text('#!/bin/bash\n'
+                          f'if [[ "$3" == */last-server-url.txt ]]; then exec "{sys.executable}" "$@"; fi\n'
+                          'if [[ "${2:-}" == "-" ]]; then cat >/dev/null; exit 0; fi\n'
                           f'exec "{sys.executable}" "{serve}" {port}\n')
         python.chmod(0o700)
         tunnel = self.root / ".local/cloudflared"

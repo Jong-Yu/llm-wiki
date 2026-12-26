@@ -122,6 +122,7 @@ fi
 run_dir="$(mktemp -d "${TMPDIR:-/tmp}/llm-wiki-quick.XXXXXX")"
 server_pid=''
 tunnel_pid=''
+publisher_pid=''
 url_owner=''
 update_address() {
     # 교체와 소유 확인·삭제를 같은 잠금으로 직렬화한다. 주소가 같아도 파일이 다르면 보존한다.
@@ -163,6 +164,8 @@ cleanup() {
         update_address remove || true
         rm -f -- "$url_owner" "$url_owner.pending"
     fi
+    # 이미 보낸 생성 요청은 제한 시간 안에 메모 ID까지 저장하도록 기다린다.
+    if [[ -n "$publisher_pid" ]]; then wait "$publisher_pid" 2>/dev/null || true; fi
     printf '\n이번 실행에서 시작한 서버와 터널을 종료했습니다.\n'
 }
 trap cleanup EXIT
@@ -229,7 +232,8 @@ printf '이 창을 열어 두세요. 종료: Ctrl+C 또는 창 닫기\n\n'
 # 사용자가 주소 메모를 켰으면(.local/address-gist-id) 새 주소를 비공개 GitHub 메모에 올린다.
 # 네트워크를 기다리지 않도록 따로 실행하며, 실패해도 서버와 터널은 계속 실행한다.
 if [[ -f "$project_dir/.local/address-gist-id" ]]; then
-    "$project_dir/tools/publish-server-address.sh" "$public_url" &
+    WIKI_ADDRESS_OWNER="$url_owner" "$project_dir/tools/publish-server-address.sh" "$public_url" &
+    publisher_pid=$!
 fi
 while kill -0 "$server_pid" 2>/dev/null && kill -0 "$tunnel_pid" 2>/dev/null; do sleep 1; done
 cat "$run_dir/server.log" >&2

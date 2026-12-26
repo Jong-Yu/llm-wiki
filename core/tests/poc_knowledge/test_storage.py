@@ -83,6 +83,25 @@ class KnowledgeFixture:
 
 
 class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "파일 디스크립터 한도는 POSIX에서 검사한다.")
+    def test_transition_scans_and_rechecks_more_siblings_than_open_files(self):
+        import resource
+
+        root = self.root / "wide"
+        for index in range(100):
+            (root / "wiki" / str(index)).mkdir(parents=True)
+        soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+        try:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (min(64, soft), hard))
+            report = check_transition(root, tenant="team")
+        finally:
+            resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+        self.assertTrue(report["inspection_passed"], report["blockers"])
+        self.assertTrue(report["source"]["observed_unchanged"])
+        self.assertEqual(report["source"]["directories"], 102)
+        limited = check_transition(root, tenant="team", limits={"directories": 100})
+        self.assertIn("source:directory_limit", limited["blockers"])
+
     def test_transition_counts_markdown_and_history_within_capture_budget(self):
         original = self.document(plain=True)
         self.wiki.save("a.md", "수정한 본문", expected_revision=original.revision)
