@@ -2,7 +2,7 @@ import type { ConnectionResult } from '@contracts/connection.contract';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import type { ProtectedRecoveryStore } from './ProtectedRecoveryStore';
-import type { RecoveryScope } from './ProtectedRecoveryStore';
+import type { RecoveryScope, RecoveryWrite } from './ProtectedRecoveryStore';
 import { recoveryRequestSchema } from '@contracts/recovery.contract';
 import type {
   RecoveryKind,
@@ -120,38 +120,39 @@ export class RecoveryService {
     key: string,
     payload: string,
     expectedRevision: string | null,
+    companion?: RecoveryWrite,
   ): Promise<RecoveryResult> {
     if (!this.#current(context)) return failure('scope_changed');
-    const parsed = recoveryRequestSchema.safeParse({
-      operation: 'put',
-      connectionId: context.active.connectionId,
-      expectedScope: {
-        userId: context.active.userId,
-        tenant: context.selection.tenant,
-        profileId: context.selection.profile,
-        policyRevision: context.active.policyRevision,
-        ...(context.active.accessRevision
-          ? { accessRevision: context.active.accessRevision }
-          : {}),
-      },
-      kind,
-      key,
-      payload,
-      expectedRevision,
-    });
-    if (!parsed.success) return failure('invalid_request');
-    // 서비스 문맥 전체를 실수로 직렬화하는 것을 차단합니다. 본문 문자열은 임의로 수정하지 않습니다.
-    const data: unknown = JSON.parse(payload);
-    if (
-      data &&
-      typeof data === 'object' &&
-      Object.keys(data).some((name: string): boolean =>
-        /^(token|authorization|password|credential|accessToken|context)$/i.test(
-          name,
-        ),
+    for (const write of [{ kind, key, payload, expectedRevision }, companion]) {
+      if (!write) continue;
+      const parsed = recoveryRequestSchema.safeParse({
+        operation: 'put',
+        connectionId: context.active.connectionId,
+        expectedScope: {
+          userId: context.active.userId,
+          tenant: context.selection.tenant,
+          profileId: context.selection.profile,
+          policyRevision: context.active.policyRevision,
+          ...(context.active.accessRevision
+            ? { accessRevision: context.active.accessRevision }
+            : {}),
+        },
+        ...write,
+      });
+      if (!parsed.success) return failure('invalid_request');
+      // 서비스 문맥 전체를 실수로 직렬화하는 것을 차단합니다. 본문 문자열은 임의로 수정하지 않습니다.
+      const data: unknown = JSON.parse(write.payload);
+      if (
+        data &&
+        typeof data === 'object' &&
+        Object.keys(data).some((name: string): boolean =>
+          /^(token|authorization|password|credential|accessToken|context)$/i.test(
+            name,
+          ),
+        )
       )
-    )
-      return failure('recovery_secret_field');
+        return failure('recovery_secret_field');
+    }
     return this.store.put(
       recoveryScope(context),
       kind,
@@ -159,6 +160,7 @@ export class RecoveryService {
       payload,
       expectedRevision,
       (): boolean => this.#current(context),
+      companion,
     );
   }
   /** 조회로 확인한 journal만 원래 revision으로 명시 제거합니다. */

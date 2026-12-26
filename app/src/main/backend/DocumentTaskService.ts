@@ -391,6 +391,56 @@ export class DocumentTaskService {
       throw new Error('task_analysis_exists');
   }
 
+  /** 실행 전 요청과 작업의 최신 시도를 같은 판본 검사와 파일 교체로 확정합니다. */
+  async prepareConversion(
+    context: AnalysisContext,
+    taskId: string,
+    run: SourceConversionRun,
+    previousId: string | null,
+    journal: string,
+    expectedRevision: string | null,
+  ): Promise<RecoveryEntry> {
+    return this.#serialize(async (): Promise<RecoveryEntry> => {
+      const { value, entry } = await this.#find(context, taskId);
+      const last = value.conversions.at(-1);
+      if (
+        !sameSource(value.source, run.source) ||
+        value.registration.state === 'unconfirmed' ||
+        value.registration.jobId ||
+        (last?.requestId ?? null) !== previousId ||
+        value.conversions.some(
+          (attempt: DocumentConversionAttempt): boolean =>
+            attempt !== last && attempt.requestId === run.requestId,
+        )
+      )
+        throw new Error('recovery_attempt_mismatch');
+      const resume = last?.requestId === run.requestId;
+      const next = conversionSnapshot(run, resume ? last : undefined);
+      if (resume) value.conversions[value.conversions.length - 1] = next;
+      else value.conversions.push(next);
+      value.updatedAt = next.updatedAt;
+      const result = await this.#recovery.capture(
+        context,
+        'pending-source-conversion',
+        `task:${taskId}`,
+        journal,
+        expectedRevision,
+        {
+          kind: 'document-tasks',
+          key: taskId,
+          payload: JSON.stringify(documentTaskSchema.parse(value)),
+          expectedRevision: entry.revision,
+        },
+      );
+      if (!result.ok) throw new Error(result.error.code);
+      const [saved, task] = result.data.entries;
+      if (!saved || !task)
+        throw new Error('process_recovery_write_unconfirmed');
+      if (run.state === 'running') this.#activeConversions.add(run.requestId);
+      return saved;
+    });
+  }
+
   /** 프로세스 관측은 requestId별 시도에 추가하며 예전 시도를 덮어쓰지 않습니다. */
   async observeConversion(
     context: AnalysisContext,

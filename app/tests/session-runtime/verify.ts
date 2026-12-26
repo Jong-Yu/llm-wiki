@@ -220,8 +220,15 @@ const access = {
 };
 const actor = { ...access, domain: null, viewpoint: null };
 let serverRequests = 0;
+let questionStatus = 'queued';
+let questionLease = 'none';
 const server = createServer((req, res) => {
   serverRequests += 1;
+  if (req.url?.includes('/answers/')) {
+    res.statusCode = 404;
+    res.end(JSON.stringify({ error: { code: 'not_found' } }));
+    return;
+  }
   const id =
     req.url?.match(/(?:question-runs|analysis-jobs)\/([a-f0-9]{32})/)?.[1] ||
     one;
@@ -240,8 +247,8 @@ const server = createServer((req, res) => {
       },
     },
     state_revision: revision,
-    runtime: { status: 'queued', progress: '' },
-    lease_status: 'none',
+    runtime: { status: questionStatus, progress: '' },
+    lease_status: questionLease,
     answer_requests: [],
     human_approval: false,
     server_ai_executed: false,
@@ -414,6 +421,107 @@ const runtime = {
   sessionRoot: join(temp, 'question-sessions'),
 };
 const questions = new QuestionRunService(connection, async () => runtime);
+
+/** 답변 요청 전 취소·재시작과 개별 기록 실패를 실제 보호 저장소에서 확인합니다. */
+async function verifyQuestionRecovery(): Promise<void> {
+  context.active.workspaces.push({
+    id: scope.tenant,
+    permissions: ['read'],
+    defaultProfile: scope.profileId,
+    profiles: [{ id: scope.profileId, domain: null, viewpoint: null }],
+  });
+  const recovery = new RecoveryService(
+    connection,
+    new ProtectedRecoveryStore(join(temp, 'question-recovery'), {
+      availability: async () => ({
+        availability: 'protected',
+        backend: 'macos_keychain',
+      }),
+      encrypt: async (plain: string): Promise<Buffer> => Buffer.from(plain),
+      decrypt: async (bytes: Buffer): Promise<string> => bytes.toString(),
+    }),
+  );
+  const pending = () =>
+    readProcessJournal(recovery, context, 'pending-question-run');
+  const start = {
+    ...session,
+    questionRunId: one,
+    expectedStateRevision: revision,
+    reclaim: false,
+  };
+  const first = new QuestionRunService(
+    connection,
+    async () => runtime,
+    recovery,
+  );
+  const reopened = new QuestionRunService(
+    connection,
+    async () => runtime,
+    recovery,
+  );
+  const worker = join(project, 'tools', 'question_cli.py');
+  try {
+    assert.ok((await first.start(start)).ok);
+    assert.equal((await pending()).length, 1);
+    questionStatus = 'cancelled';
+    assert.ok((await first.cancel({ ...start, requestId: three })).ok);
+    assert.deepEqual(await pending(), []);
+
+    // 사용권이 살아 있거나 회수를 선택하지 않았다면 기존 기록을 교체하지 않습니다.
+    questionStatus = 'queued';
+    const interrupted = { ...start, questionRunId: two };
+    assert.ok((await first.start(interrupted)).ok);
+    await first.stop();
+    const [before] = await pending();
+    questionStatus = 'running';
+    questionLease = 'active';
+    const reclaim = { ...interrupted, reclaim: true };
+    assert.equal((await reopened.start(reclaim)).ok, false);
+    questionLease = 'expired';
+    assert.equal((await reopened.start(interrupted)).ok, false);
+    assert.deepEqual(await pending(), [before]);
+    await writeFile(
+      worker,
+      `import sys
+if '${one}' in sys.argv:
+    print('{"protocol":"question-cli-v1","type":"answer_request","request_id":"${three}"}',flush=True)
+${script}`,
+    );
+    const retried = await reopened.start(reclaim);
+    assert.ok(retried.ok && retried.data.local.status === 'running');
+    assert.notEqual((await pending())[0]?.revision, before.revision);
+
+    // 다른 질문이 실행 중일 때 이번 답변 ID의 쓰기만 실패시킵니다.
+    questionStatus = 'queued';
+    questionLease = 'none';
+    const capture = recovery.capture.bind(recovery);
+    recovery.capture = async (
+      ...args: Parameters<RecoveryService['capture']>
+    ): Promise<RecoveryResult> =>
+      JSON.parse(args[3]).requestId === three
+        ? { ok: false, error: { code: 'recovery_busy', message: '저장 중' } }
+        : capture(...args);
+    assert.ok((await reopened.start(start)).ok);
+    const deadline = Date.now() + 5000;
+    while (reopened.activeCount === 2 && Date.now() < deadline)
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    const failed = await reopened.read(start);
+    assert.ok(failed.ok && failed.data.local.cleanupWarning);
+    assert.deepEqual(
+      reopened.activities().map((item) => [item.id, item.status]),
+      [[two, 'running']],
+    );
+    questionStatus = 'cancelled';
+    await reopened.read(start);
+    assert.equal((await pending()).length, 2);
+  } finally {
+    await Promise.all([first.stop(), reopened.stop()]);
+    await writeFile(worker, script);
+    questionStatus = 'queued';
+    questionLease = 'none';
+    context.active.workspaces.pop();
+  }
+}
 const analysis = new AnalysisService(
   connection,
   undefined,
@@ -469,6 +577,7 @@ const proposals = new ProposalExecutionService(
   recovery,
 );
 try {
+  await verifyQuestionRecovery();
   const [q1, q2] = await Promise.all(
     [one, two].map((questionRunId) =>
       questions.start({

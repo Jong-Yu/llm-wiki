@@ -4,16 +4,11 @@ import type {
   RecoveryRequest,
   RecoveryResult,
 } from '@contracts/recovery.contract';
+import type { RecoveryService } from './RecoveryService';
 import type { AnalysisContext } from './ConnectionService';
 
 export type ProcessRecovery = {
-  capture: (
-    context: AnalysisContext,
-    kind: RecoveryKind,
-    key: string,
-    payload: string,
-    expectedRevision: string | null,
-  ) => Promise<RecoveryResult>;
+  capture: RecoveryService['capture'];
   readContext: (
     context: AnalysisContext,
     kind: RecoveryKind,

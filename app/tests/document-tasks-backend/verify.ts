@@ -440,9 +440,98 @@ async function finished(
   throw new Error('conversion did not finish');
 }
 
+/** 저장 계속과 중복 조회 모두 기존 보고를 한 번만 확정합니다. */
+async function verifyConversionReceipts(
+  failure: SourceConversionRun,
+): Promise<void> {
+  const name = 'receipt-retry';
+  const { tasks, conversions, recovery } = services(name);
+  const created = await tasks.create({
+    ...session(),
+    item,
+    targetDocument: 'receipt.md',
+  });
+  assert.ok(created.ok);
+  const { taskId, source } = created.data;
+  const request = { ...session(), ...source, taskId };
+  const requestId = 'e'.repeat(32);
+  await tasks.observeConversion(context, taskId, {
+    ...failure,
+    requestId,
+    state: 'report_unconfirmed',
+    receiptState: 'unconfirmed',
+  });
+  const before = await conversions.read(request);
+  assert.ok(before.ok && before.data?.receiptState === 'unconfirmed');
+  const original = globalThis.fetch;
+  legacyReportVisible = true;
+  try {
+    const result = await conversions.start({
+      ...request,
+      ocr: 'auto',
+      ocrLanguage: 'eng',
+    });
+    assert.ok(result.ok && result.data?.requestId === requestId);
+    assert.equal(result.data.state, 'complete');
+    assert.equal(conversions.activeCount, 0);
+    const list = await services(name).tasks.list(session());
+    assert.ok(list.ok);
+    assert.deepEqual(
+      list.data.items[0].conversions.map((run) => run.receiptState),
+      ['saved'],
+    );
+
+    // 재시작 뒤 같은 조회를 겹치고 첫 응답만 늦게 실패시킵니다.
+    const restarted = services(name);
+    let gets = 0;
+    globalThis.fetch = async (input, options): Promise<Response> => {
+      if (String(input).includes('/analysis-conversions/') && ++gets === 1) {
+        await new Promise<void>((done) => setTimeout(done, 60));
+        throw new Error('offline');
+      }
+      return original(input, options);
+    };
+    await Promise.all([
+      restarted.conversions.read(request),
+      restarted.conversions.read(request),
+    ]);
+    assert.equal(gets, 1);
+    const verified = await restarted.conversions.read(request);
+    assert.ok(verified.ok && verified.data?.state === 'complete');
+    assert.equal(verified.data.receiptState, 'saved');
+    assert.equal(gets, 2);
+
+    // 구 버전에서 저장된 모순된 상태도 같은 요청의 GET으로 바로잡습니다.
+    const entries = await recovery.readContext(
+      context,
+      'pending-source-conversion',
+    );
+    assert.ok(entries.ok);
+    const entry = entries.data.entries[0];
+    const payload = JSON.parse(entry.payload);
+    assert.equal(payload.snapshot.state, 'complete');
+    payload.snapshot.state = 'report_unconfirmed';
+    await writeProcessJournal(
+      recovery,
+      context,
+      entry.kind,
+      entry.key,
+      payload,
+      entry.revision,
+    );
+    const repaired = await services(name).conversions.read(request);
+    assert.ok(repaired.ok && repaired.data?.state === 'complete');
+    assert.equal(gets, 3);
+  } finally {
+    legacyReportVisible = false;
+    globalThis.fetch = original;
+    await conversions.stop();
+  }
+}
+
 /** 다운로드 중단은 새 변환으로, 제출 중단은 같은 요청의 확인으로 복원합니다. */
 async function verifyInterruptedConversion(): Promise<void> {
-  for (const stage of ['download', 'submit'] as const) {
+  for (const stage of ['download', 'submit', 'prepare'] as const) {
     const name = `interrupted-${stage}`;
     const { tasks, recovery } = services(name);
     const created = await tasks.create({
@@ -457,7 +546,7 @@ async function verifyInterruptedConversion(): Promise<void> {
       source,
       state: 'running',
       receiptState: 'pending',
-      progress: { stage, completed: 0 },
+      progress: stage === 'prepare' ? null : { stage, completed: 0 },
       format: null,
       report: null,
       reference: null,
@@ -473,7 +562,19 @@ async function verifyInterruptedConversion(): Promise<void> {
       `conversion-${three}-test`,
     );
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    await tasks.observeConversion(context, taskId, snapshot);
+    // 구 버전에서 재시도 기록을 먼저 쓰고 작업 이력을 쓰기 전에 종료된 경우입니다.
+    await tasks.observeConversion(
+      context,
+      taskId,
+      stage === 'prepare'
+        ? {
+            ...snapshot,
+            requestId: one,
+            state: 'failed',
+            receiptState: 'not_submitted',
+          }
+        : snapshot,
+    );
     await writeProcessJournal(
       recovery,
       context,
@@ -486,26 +587,76 @@ async function verifyInterruptedConversion(): Promise<void> {
         resumeWorkDirectory,
       },
     );
-    const { conversions } = services(name);
+    const { conversions, recovery: reopened } = services(name);
     const request = { ...session(), ...source, taskId };
     const restored = await conversions.read(request);
     assert.ok(restored.ok && restored.data);
     assert.equal(restored.data.canResumeUpload, false);
     assert.equal(
       restored.data.receiptState,
-      stage === 'download' ? 'not_submitted' : 'unconfirmed',
+      stage === 'submit' ? 'unconfirmed' : 'not_submitted',
     );
+    if (stage === 'prepare') {
+      // 새 요청을 쓰기 직전 다른 창이 작업 판본만 바꿔도 양쪽 모두 이전 시도를 유지합니다.
+      const original = await reopened.readContext(
+        context,
+        'pending-source-conversion',
+      );
+      const history = await reopened.readContext(context, 'document-tasks');
+      assert.ok(original.ok && history.ok);
+      const task = history.data.entries[0];
+      const capture = reopened.capture.bind(reopened);
+      reopened.capture = async (
+        ...args: Parameters<RecoveryService['capture']>
+      ): Promise<RecoveryResult> => {
+        if (args[1] === 'pending-source-conversion')
+          await capture(
+            context,
+            task.kind,
+            task.key,
+            task.payload,
+            task.revision,
+          );
+        return capture(...args);
+      };
+      const conflict = await conversions.start({
+        ...request,
+        ocr: 'never',
+        ocrLanguage: 'eng',
+      });
+      reopened.capture = capture;
+      assert.ok(
+        !conflict.ok && conflict.error.code === 'conversion_start_failed',
+      );
+      assert.equal(conversions.activeCount, 0);
+      assert.deepEqual(
+        await reopened.readContext(context, 'pending-source-conversion'),
+        original,
+      );
+      const unchanged = await reopened.readContext(context, 'document-tasks');
+      assert.ok(unchanged.ok);
+      assert.notEqual(unchanged.data.entries[0].revision, task.revision);
+      assert.equal(unchanged.data.entries[0].payload, task.payload);
+    }
     const retry = await conversions.start({
       ...request,
       ocr: 'never',
       ocrLanguage: 'eng',
     });
-    if (stage === 'download') {
+    if (stage !== 'submit') {
       assert.equal(restored.data.state, 'failed');
       assert.ok(retry.ok && retry.data);
       assert.notEqual(retry.data.requestId, three);
       await finished(conversions, created.data);
       await conversions.stop();
+      if (stage === 'prepare') {
+        const list = await tasks.list(session());
+        assert.ok(list.ok);
+        assert.deepEqual(
+          list.data.items[0].conversions.map((run) => run.requestId),
+          [one, three, retry.data.requestId],
+        );
+      }
     } else {
       assert.ok(!retry.ok && retry.error.code === 'report_unconfirmed');
       const source_ref = {
@@ -1072,6 +1223,7 @@ try {
     'PASS late history capacity error is visible and restart does not display a dead process as running',
   );
   assert.ok(reconciled.data.analysis);
+  await verifyConversionReceipts(failure);
   await verifyInterruptedConversion();
   await verifyImportProcessing(first, failure, reconciled.data.analysis, {
     connectionId: context.active.connectionId,

@@ -58,6 +58,8 @@ type StoredRun = {
   taskId?: string;
   journal: RecoveryEntry | null;
   persistence: Promise<void>;
+  confirmation?: Promise<void>;
+  interruptedAfter?: string;
   resumeWorkDirectory?: string;
   reportSha256?: string;
 };
@@ -333,10 +335,27 @@ export class SourceConversionService {
             '이 원본의 이전 변환 보고가 미확인 상태입니다. 기존 보고를 확인하기 전에는 새 변환을 시작하지 않습니다.',
           );
       }
-      const journal = await this.#restore(context, request);
+      await this.#restore(context, request);
       const previous = this.#runs.get(key(context, request));
-      if (previous?.value.receiptState === 'unconfirmed')
+      const priorReceipt = previous?.value.receiptState;
+      if (previous && priorReceipt === 'unconfirmed') {
         await this.#confirm(previous);
+        if (
+          previous.interruptedAfter &&
+          previous.value.receiptState === 'not_submitted'
+        )
+          await this.#persist(previous);
+        // 저장 계속 도중 기존 보고가 확인되면 같은 시도를 확정하고 변환기를 열지 않습니다.
+        if (previous.value.receiptState === 'saved') {
+          await this.#persist(previous);
+          if (!this.#connection.isAnalysisCurrent(context))
+            return apiFailure(
+              'scope_changed',
+              '조회 중 연결이 변경되었습니다.',
+            );
+          return this.#result(previous);
+        }
+      }
       if (
         previous?.value.receiptState === 'unconfirmed' &&
         !previous.value.canResumeUpload
@@ -345,6 +364,8 @@ export class SourceConversionService {
           'report_unconfirmed',
           '이전 보고의 저장 상태를 먼저 확인해 주세요. 같은 보고를 자동 재전송하지 않습니다.',
         );
+      if (previous?.interruptedAfter)
+        throw new Error('recovery_attempt_mismatch');
       const projectRoot =
         this.#options.projectRoot ??
         process.env.WIKI_CLIENT_ROOT ??
@@ -387,13 +408,13 @@ export class SourceConversionService {
         !!previous.resumeWorkDirectory;
       const record: StoredRun =
         resume && previous
-          ? previous
+          ? { ...previous }
           : {
               context,
               cancelFile: join(execution.directory, 'cancel'),
               submitted: false,
               taskId: request.taskId,
-              journal: journal ?? null,
+              journal: previous?.journal ?? null,
               persistence: Promise.resolve(),
               resumeWorkDirectory: relative(
                 this.#options.workRoot,
@@ -430,29 +451,14 @@ export class SourceConversionService {
           message: '보관한 문자 변환 결과의 저장을 이어가고 있습니다.',
         };
       }
+      let prepared = false;
       try {
-        record.journal = await writeProcessJournal(
-          request.taskId ? this.#tasks?.recovery : this.#recovery,
-          context,
-          'pending-source-conversion',
-          request.taskId
-            ? `task:${request.taskId}`
-            : `source:${request.sourceId}:${request.sourceVersion}`,
-          {
-            requestId: record.value.requestId,
-            source: record.value.source,
-            snapshot: { ...record.value, report: null },
-            resumeWorkDirectory: record.resumeWorkDirectory,
-            reportSha256: record.reportSha256,
-          },
-          journal?.revision ?? null,
+        record.journal = await this.#writeJournal(
+          record,
+          record.value,
+          previous?.value.requestId ?? null,
         );
-        if (record.taskId)
-          await this.#tasks?.observeConversion(
-            context,
-            record.taskId,
-            record.value,
-          );
+        prepared = true;
         if (
           epoch !== this.#epoch ||
           !this.#connection.isAnalysisCurrent(context)
@@ -524,7 +530,11 @@ export class SourceConversionService {
         record.value.message =
           '변환 실행기를 시작하지 못했습니다. 원본은 보존됩니다.';
         record.value.diagnosticCodes = ['conversion_start_failed'];
-        await this.#persist(record);
+        // 판본 충돌이나 용량 오류로 준비되지 않은 시도는 별도 쓰기로 추가하지 않습니다.
+        if (prepared) {
+          this.#runs.set(key(context, request), record);
+          await this.#persist(record);
+        }
         await execution.cleanupAuth().catch((): void => {
           record.value.cleanupWarning = true;
         });
@@ -580,33 +590,61 @@ export class SourceConversionService {
     return this.#runs.get(key(context, legacyRequest)) ?? null;
   }
 
+  /** 작업의 요청 ID를 교체할 때는 직전 시도와 실행 기록의 판본을 함께 검사합니다. */
+  async #writeJournal(
+    record: StoredRun,
+    value: SourceConversionRun,
+    previousId?: string | null,
+  ): Promise<RecoveryEntry | null> {
+    const { context, taskId } = record;
+    const payload = {
+      requestId: value.requestId,
+      source: value.source,
+      snapshot: { ...value, report: null },
+      resumeWorkDirectory: record.resumeWorkDirectory,
+      reportSha256: record.reportSha256,
+    };
+    const revision = record.journal?.revision ?? null;
+    if (taskId && previousId !== undefined) {
+      if (!this.#tasks) throw new Error('task_service_missing');
+      return this.#tasks.prepareConversion(
+        context,
+        taskId,
+        value,
+        previousId,
+        JSON.stringify(payload),
+        revision,
+      );
+    }
+    return writeProcessJournal(
+      taskId ? this.#tasks?.recovery : this.#recovery,
+      context,
+      'pending-source-conversion',
+      taskId
+        ? `task:${taskId}`
+        : `source:${value.source.sourceId}:${value.source.sourceVersion}`,
+      payload,
+      revision,
+    );
+  }
+
   /** 본문 없는 현재 관측을 순서대로 보관하고 실패한 저장은 경고로 남깁니다. */
   #persist(record: StoredRun): Promise<void> {
     const value = structuredClone(record.value);
     record.persistence = record.persistence
       .then(async (): Promise<void> => {
-        if (record.taskId)
+        if (record.taskId && !record.interruptedAfter)
           await this.#tasks?.observeConversion(
             record.context,
             record.taskId,
             value,
           );
-        record.journal = await writeProcessJournal(
-          record.taskId ? this.#tasks?.recovery : this.#recovery,
-          record.context,
-          'pending-source-conversion',
-          record.taskId
-            ? `task:${record.taskId}`
-            : `source:${value.source.sourceId}:${value.source.sourceVersion}`,
-          {
-            requestId: value.requestId,
-            source: value.source,
-            snapshot: { ...value, report: null },
-            resumeWorkDirectory: record.resumeWorkDirectory,
-            reportSha256: record.reportSha256,
-          },
-          record.journal?.revision ?? null,
+        record.journal = await this.#writeJournal(
+          record,
+          value,
+          record.interruptedAfter,
         );
+        record.interruptedAfter = undefined;
       })
       .catch((error: unknown): void => {
         record.value.historyWarning =
@@ -751,8 +789,16 @@ export class SourceConversionService {
     this.#running = running;
   }
 
+  /** 같은 시도의 동시 조회가 늦은 실패로 확정 결과를 덮지 않도록 한 요청을 공유합니다. */
+  #confirm(record: StoredRun): Promise<void> {
+    record.confirmation ??= this.#lookupReceipt(record).finally((): void => {
+      record.confirmation = undefined;
+    });
+    return record.confirmation;
+  }
+
   /** 보고 조회는 현재 권한·주체·고정 원본·구성 텍스트를 다시 검사하고 POST하지 않습니다. */
-  async #confirm(record: StoredRun): Promise<void> {
+  async #lookupReceipt(record: StoredRun): Promise<void> {
     const context = record.context;
     if (!this.#connection.isAnalysisCurrent(context)) return;
     const controller = new AbortController();
@@ -850,6 +896,7 @@ export class SourceConversionService {
           } => ({ ...unit, content: resolved.components[unit.unit_id] }),
         ),
       });
+      if (!this.#connection.isAnalysisCurrent(context)) return;
       record.value.report = report;
       record.value.receiptState = 'saved';
       record.value.reference = {
@@ -879,7 +926,7 @@ export class SourceConversionService {
   async #restore(
     context: AnalysisContext,
     request: SourceConversionReadRequest,
-  ): Promise<RecoveryEntry | null> {
+  ): Promise<void> {
     const entries = await readProcessJournal(
       request.taskId ? this.#tasks?.recovery : this.#recovery,
       context,
@@ -912,7 +959,7 @@ export class SourceConversionService {
         );
       }
     }
-    if (!entry && !attempt) return null;
+    if (!entry && !attempt) return;
     const value = z
       .object({
         requestId: z.string().regex(/^[a-f0-9]{32}$/),
@@ -944,7 +991,32 @@ export class SourceConversionService {
       value.source.registrationRevision !== request.registrationRevision
     )
       throw new Error('recovery_basis_changed');
-    if (attempt && attempt.requestId !== value.requestId)
+    // 구 버전이 새 요청만 쓰고 작업 이력 갱신 전에 중단된 경우로 한정합니다.
+    // 제출 흔적이 있거나 이전 시도가 미확정이면 두 기록을 임의로 연결하지 않습니다.
+    const interruptedAfter =
+      attempt && attempt.requestId !== value.requestId
+        ? attempt.requestId
+        : undefined;
+    if (
+      interruptedAfter &&
+      !(
+        entry &&
+        attempt &&
+        entry.savedAt >= attempt.updatedAt &&
+        attempt.state === 'failed' &&
+        attempt.receiptState === 'not_submitted' &&
+        !attempt.reference &&
+        value.resumeWorkDirectory &&
+        !value.reportSha256 &&
+        value.snapshot?.state === 'running' &&
+        value.snapshot.receiptState === 'pending' &&
+        !value.snapshot.progress &&
+        !value.snapshot.reference &&
+        !value.snapshot.report &&
+        !value.snapshot.format &&
+        !value.snapshot.canResumeUpload
+      )
+    )
       throw new Error('recovery_attempt_mismatch');
     const snapshot =
       value.snapshot ?? (attempt ? { ...attempt, report: null } : null);
@@ -973,7 +1045,9 @@ export class SourceConversionService {
       if (
         ['running', 'cancelling', 'complete', 'partial'].includes(
           recovered.state,
-        )
+        ) ||
+        (recovered.state === 'report_unconfirmed' &&
+          recovered.receiptState === 'saved')
       ) {
         recovered.state = 'report_unconfirmed';
         recovered.receiptState = 'unconfirmed';
@@ -983,16 +1057,19 @@ export class SourceConversionService {
         context,
         cancelFile: '',
         // 보호된 실행 기록이 없는 작업 요약만으로는 제출 전 중단을 확정할 수 없습니다.
-        submitted: !(
-          value.resumeWorkDirectory &&
-          snapshot?.receiptState === 'pending' &&
-          (snapshot.state === 'running' || snapshot.state === 'cancelling') &&
-          (snapshot.progress?.stage === 'download' ||
-            snapshot.progress?.stage === 'convert') &&
-          !snapshot.reference &&
-          (!attempt || attempt.receiptState === 'pending') &&
-          attempt?.progress?.stage !== 'submit'
-        ),
+        interruptedAfter,
+        submitted:
+          !interruptedAfter &&
+          !(
+            value.resumeWorkDirectory &&
+            snapshot?.receiptState === 'pending' &&
+            (snapshot.state === 'running' || snapshot.state === 'cancelling') &&
+            (snapshot.progress?.stage === 'download' ||
+              snapshot.progress?.stage === 'convert') &&
+            !snapshot.reference &&
+            (!attempt || attempt.receiptState === 'pending') &&
+            attempt?.progress?.stage !== 'submit'
+          ),
         taskId: request.taskId,
         journal: entry ?? null,
         persistence: Promise.resolve(),
@@ -1001,7 +1078,6 @@ export class SourceConversionService {
         reportSha256: value.reportSha256,
       });
     }
-    return entry ?? null;
   }
 
   /** 조회는 프로세스를 시작하지 않으며 미확정 보고만 동일 ID로 다시 확인합니다. */

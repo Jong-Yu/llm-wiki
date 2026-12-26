@@ -21,6 +21,12 @@ export type RecoveryScope = {
   domain: string | null;
   viewpoint: string | null;
 };
+export type RecoveryWrite = {
+  kind: RecoveryKind;
+  key: string;
+  payload: string;
+  expectedRevision: string | null;
+};
 type RecoveryIdentity = Pick<RecoveryScope, 'serverUrl' | 'userId'>;
 const fileSchema = z.strictObject({
   version: z.literal(1),
@@ -301,30 +307,38 @@ export class ProtectedRecoveryStore {
     payload: string | null,
     expectedRevision: string | null,
     current: () => boolean,
+    companion?: RecoveryWrite,
   ): Promise<RecoveryResult> {
     return this.#serial(async (): Promise<RecoveryResult> => {
       const { directory, path } = await this.#paths(scope);
       return this.#locked(directory, async (): Promise<RecoveryResult> => {
         const entries = await this.#readCompatible(path, scope);
-        const prior = entries.find(
-          (entry: RecoveryEntry): boolean =>
-            entry.kind === kind && entry.key === key,
-        );
-        if ((prior?.revision ?? null) !== expectedRevision)
-          throw new RecoveryError('recovery_conflict');
-        const next = entries.filter(
-          (entry: RecoveryEntry): boolean => entry !== prior,
-        );
-        let entry: RecoveryEntry | undefined;
-        if (payload !== null) {
-          entry = recoveryEntrySchema.parse({
-            kind,
-            key,
-            payload,
-            revision: hash(`${randomUUID()}:${payload}`),
-            savedAt: new Date().toISOString(),
-          });
-          next.push(entry);
+        // 변환 요청과 작업 이력은 두 판본이 모두 맞을 때만 같은 파일로 교체합니다.
+        const next = entries.slice();
+        const changed: RecoveryEntry[] = [];
+        for (const write of [
+          { kind, key, payload, expectedRevision },
+          companion,
+        ]) {
+          if (!write) continue;
+          const index = next.findIndex(
+            (entry: RecoveryEntry): boolean =>
+              entry.kind === write.kind && entry.key === write.key,
+          );
+          if ((next[index]?.revision ?? null) !== write.expectedRevision)
+            throw new RecoveryError('recovery_conflict');
+          if (index >= 0) next.splice(index, 1);
+          if (write.payload !== null) {
+            const entry = recoveryEntrySchema.parse({
+              kind: write.kind,
+              key: write.key,
+              payload: write.payload,
+              revision: hash(`${randomUUID()}:${write.payload}`),
+              savedAt: new Date().toISOString(),
+            });
+            changed.push(entry);
+            next.push(entry);
+          }
         }
         if (next.length > this.maxEntries)
           throw new RecoveryError('recovery_too_large');
@@ -379,7 +393,7 @@ export class ProtectedRecoveryStore {
             }
           }
         }
-        return success(entry ? [entry] : [], cleanupWarningCount);
+        return success(changed, cleanupWarningCount);
       });
     });
   }
