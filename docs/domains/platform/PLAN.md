@@ -1,8 +1,8 @@
 # API·MCP·실행 환경 계획
 
-## 현재 배포 — Windows 포터블 0.9.0과 Mac 서버 (2026-12-25)
+## 현재 배포 — Windows 포터블 0.10.0과 Mac 서버 (2026-12-27)
 
-Windows 포터블 0.9.0과 Mac API·MCP 서버는 같은 코드(`v0.9.0`)입니다. D-196~D-206이 모두 들어 있고, 추출 규약은 두 공간 모두 `common/2026-12-25.1`입니다. ZIP은 약 642MB입니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.9.0-portable) · [공개 기록과 검증](HISTORY.md#2026-12-25--windows-포터블-090-공개와-서버-반영)
+Windows 포터블 0.10.0과 Mac API·MCP 서버는 같은 코드(`v0.10.0`)입니다. 추출 규약은 두 공간 모두 `common/2026-12-25.1` 그대로입니다. 0.9.0 이하의 앱은 이 서버에 PPT·PDF·Word·Excel·그림을 등록할 수 없습니다. 이름 로그인의 접속 코드(D-207)는 코드에만 있고 서버에서 켜지 않았습니다. [공개 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.10.0-portable) · [공개 기록과 검증](HISTORY.md#2026-12-27--windows-포터블-0100-공개와-서버-반영)
 
 ## 현재 상태
 
