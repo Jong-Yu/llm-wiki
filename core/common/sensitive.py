@@ -51,6 +51,8 @@ _PRIVATE = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z
 
 _RESIDENT = re.compile(r"(?<![\d\-])(?P<birth>\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))"
                        r"(?P<join>[ \t]?[-–—][ \t]?|[ \t]?)(?P<rest>[1-8]\d{6})(?![\d\-])")
+# 지문(SHA-256)·ID처럼 긴 16진수 안의 숫자는 주민등록번호가 아니다. 가리면 판본 대조가 깨진다.
+_HEX_LEFT, _HEX_RIGHT = re.compile(r"[0-9a-fA-F]*\Z"), re.compile(r"[0-9a-fA-F]*")
 _RESIDENT_NAME = re.compile(r"주민|외국인\s?등록|거소\s?신고|resident|RRN|jumin", re.I)
 
 # 표에서 이름표만 있는 칸·줄
@@ -167,6 +169,11 @@ class _Masker:
     def _resident(self, match):
         text, joined = match.string, match["join"]
         digits = match["birth"] + match["rest"]
+        if not joined:
+            left = _HEX_LEFT.search(text, max(0, match.start() - 128), match.start())
+            right = _HEX_RIGHT.match(text, match.end(), match.end() + 128)
+            if len(left[0]) + len(digits) + len(right[0]) >= 32:
+                return match[0]
         if not joined.strip():
             named = _RESIDENT_NAME.search(text, max(0, match.start() - 40), match.start())
             total = sum(int(a) * b for a, b in zip(digits, (2, 3, 4, 5, 6, 7, 8, 9, 2, 3, 4, 5)))

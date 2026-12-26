@@ -53,7 +53,7 @@ class PostExtractionRecordFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(execution["status"], "stored")
         comparison = execution["comparison"]
         self.assertEqual(comparison["status"], "incomplete")
-        self.assertEqual(comparison["local_record_error"], "comparison_local_record_failed")
+        self.assertEqual(comparison.get("local_record_error"), "comparison_local_record_failed", comparison)
         scope = self.policy.authorize(self.user["token"], self.tenant, "read")
         saved = ComparisonStore(scope).read(comparison["comparison_id"])
         self.assertEqual((saved["status"], saved["lookup_count"]), ("incomplete", 0))

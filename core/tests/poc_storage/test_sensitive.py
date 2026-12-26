@@ -99,6 +99,12 @@ class SensitiveTests(unittest.TestCase):
         self.assertNotIn("pass77", masked)
         self.assertTrue(json.loads(masked)["content"].endswith("\n다음 줄"))
 
+    def test_digits_inside_a_long_hexadecimal_id_stay(self):
+        # 검증번호까지 우연히 맞는 13자리가 든 지문이다. 가리면 응답이 거부되고 판본 대조가 깨진다.
+        value = "a29b754029b27083107069d15781a30156e192c5205124082235b51285952ca7"
+        self.assertEqual(mask_value({"revision": value, "ref": f"문서@{value}"}), {"revision": value, "ref": f"문서@{value}"})
+        self.assertEqual(mask_text("5205124082235"), R)
+
 
 if __name__ == "__main__":
     unittest.main()
