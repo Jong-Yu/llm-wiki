@@ -7,7 +7,13 @@ import { app, BrowserWindow } from 'electron';
 import { buildChatTranscript } from '@renderer/features/chat-with-knowledge/model/chatTranscript';
 import { workspaceRequestSchema } from '@contracts/workspace.contract';
 import { questionClarificationSchema } from '@contracts/questionRuns.contract';
-import { NO_EVIDENCE_MARKER } from '@renderer/features/chat-with-knowledge/model/externalMaterial';
+import {
+  composeQuestion,
+  NO_EVIDENCE_MARKER,
+  splitQuestion,
+} from '@renderer/features/chat-with-knowledge/model/externalMaterial';
+import { fitAttachment } from '@renderer/features/chat-with-knowledge/model/attachments';
+import { validUses } from '@renderer/features/chat-with-knowledge/model/citationUses';
 /** 테스트 자료는 실행기가 만든 새 임시 경로로만 한정합니다. */
 function testRoot(): string {
   const value = process.env.WIKI_CHAT_IA_ROOT;
@@ -120,6 +126,19 @@ async function verifyFollowUp(
   await until("document.querySelector('textarea')?.value==='A의 초안'");
   await setDraft('다음에 보낼 질문');
   await click(mode === 'retry' ? '다시 묻기' : '이번만 허락');
+  if (mode === 'retry') {
+    await until('window.__chatChecks.replyStarted');
+    await until(
+      `!!document.querySelector('#chat-history [aria-label="진행 중"]')`,
+    );
+    assert.equal(
+      await js(
+        'JSON.parse(window.__chatChecks.recovery()).threads[0].runNotices[0].status',
+      ),
+      'failed',
+    );
+    await js('window.__chatChecks.holdRetry=false');
+  }
   await until('window.__chatChecks.replyFinal');
   await until(
     "document.body.innerText.includes('하한 미달 조건을 원래 자료에서 확인했습니다.')",
@@ -157,7 +176,133 @@ async function verifyFollowUp(
     '다음에 보낼 질문',
   );
 }
+/** 첨부 한도에 걸친 이모지만 제외하고 머리글과 복원한 본문 길이를 유지합니다. */
+function verifyAttachmentBoundary(): void {
+  const draft = {
+    id: '1',
+    kind: 'text' as const,
+    name: '자료',
+    text: '가'.repeat(19999) + '😀',
+  };
+  const cut = fitAttachment([], draft);
+  const full = fitAttachment([], { ...draft, text: '가'.repeat(19998) + '😀' });
+  assert.ok(cut && full);
+  assert.equal(cut.text, '가'.repeat(19999));
+  assert.equal(cut.truncated, true);
+  assert.equal(full.truncated, false);
+  assert.equal(full.text.endsWith('😀'), true);
+  assert.equal(fitAttachment([cut, full], { ...draft, text: '😀' }), null);
+  assert.deepEqual(
+    splitQuestion(composeQuestion('질문', [cut, full])).attachments,
+    [cut, { ...full, id: '2' }],
+  );
+}
+
+/** 지시문·이모지 뒤의 인용을 옮기고, 원문에 실제로 칠한 구절만 안내합니다. */
+async function verifyCitations(): Promise<void> {
+  const use = {
+    at: 2,
+    citation: 1,
+    match: 'verified' as const,
+    excerpt: '센서경고발생',
+  };
+  const body = '😀 [1]';
+  const header = '[[파일: md]]\n';
+  assert.deepEqual(
+    validUses(header + body, [{ ...use, at: header.length + 2 }], 1, body),
+    [{ ...use, at: 3 }],
+  );
+  assert.deepEqual(validUses(body, [{ ...use, at: 3 }], 1), []);
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      '?follow-up=citation#/chat?conversationId=' +
+      'a'.repeat(32),
+  );
+  const buttons = `document.querySelectorAll('button[data-chat-evidence-trigger*=":use:"]')`;
+  await until(`${buttons}.length===2`);
+  await js(`${buttons}[0].click()`);
+  await until("!!document.querySelector('#chat-evidence mark')");
+  assert.equal(
+    await js("document.querySelector('#chat-evidence mark').textContent"),
+    '센서경고발생 Straße'.normalize('NFD'),
+  );
+  const success =
+    "document.querySelector('#chat-evidence').textContent.includes('구절을 칠했어요')";
+  assert.equal(await js(success), true);
+  await js(`${buttons}[1].click()`);
+  await until("location.hash.includes('use=1')");
+  assert.equal(
+    await js("document.querySelectorAll('#chat-evidence mark').length"),
+    0,
+  );
+  assert.equal(await js(success), false);
+}
+
+/** 다른 대화가 열려 있을 때 새 답을 읽음 처리하지 않고 목록만 갱신합니다. */
+async function verifyBackgroundStatus(): Promise<void> {
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      '?follow-up=history#/chat?conversationId=' +
+      'b'.repeat(32),
+  );
+  await until("document.querySelector('textarea')?.value==='B의 초안'");
+  await until(
+    `!!document.querySelector('#chat-history [aria-label="진행 중"]')`,
+  );
+  await js('window.__chatChecks.backgroundAnswered=true');
+  await until(
+    `!!document.querySelector('#chat-history [aria-label="새 답 확인 필요"]')`,
+  );
+  assert.equal(
+    await js(
+      "window.__chatChecks.calls.some(x=>x.operation==='conversationRead')",
+    ),
+    false,
+  );
+  const reads =
+    "window.__chatChecks.calls.filter(x=>x.operation==='conversations').length";
+  const before = await js(reads);
+  await js('new Promise(resolve=>setTimeout(resolve, 2200))');
+  assert.equal(await js(reads), before);
+  await click('대화 목록 열기');
+  await until(`${reads} > ${before}`);
+}
+
+/** 등록 템플릿 전송 응답을 잃어도 영수증 확인 뒤 첨부와 초안만 비웁니다. */
+async function verifyTemplateReceipt(edited: boolean): Promise<void> {
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      `?follow-up=receipt&edited=${edited}#/chat?conversationId=` +
+      'a'.repeat(32),
+  );
+  await until("document.querySelector('textarea')?.value==='A의 초안'");
+  await setDraft('점검표 작성');
+  await js('window.__chatChecks.loseReplyResponse=true');
+  await click('질문 보내기');
+  await until(
+    'JSON.parse(window.__chatChecks.recovery()).pending?.step==="question" && !document.querySelector("textarea").disabled',
+  );
+  if (edited) await setDraft('다음에 보낼 질문');
+  await click('같은 요청 확인');
+  await until('JSON.parse(window.__chatChecks.recovery()).pending===null');
+  const thread = 'JSON.parse(window.__chatChecks.recovery()).threads[0]';
+  assert.deepEqual(
+    await js(
+      `[${thread}.draft, ${thread}.draftRevision, ${thread}.attachments.length]`,
+    ),
+    edited ? ['다음에 보낼 질문', 'f'.repeat(64), 1] : ['', null, 0],
+  );
+  assert.equal(await js(`${thread}.template`), 'tpl-' + 'b'.repeat(32));
+  assert.equal(
+    await js(
+      "window.__chatChecks.calls.filter(x=>x.operation==='appendTurn').length",
+    ),
+    1,
+  );
+  assert.equal(await js('window.__chatChecks.starts.length'), 0);
+}
 async function verify(): Promise<void> {
+  verifyAttachmentBoundary();
   const legacyClarification = { options: ['상한 초과', '하한 미달'] };
   const optionDetail = {
     option: '하한 미달',
@@ -312,6 +457,10 @@ async function verify(): Promise<void> {
     },
   );
   try {
+    await verifyCitations();
+    await verifyTemplateReceipt(false);
+    await verifyTemplateReceipt(true);
+    await verifyBackgroundStatus();
     await verifyFollowUp('web', false);
     await verifyFollowUp('retry', true);
     await verifyFollowUp('web', true);

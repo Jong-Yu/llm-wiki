@@ -328,6 +328,7 @@ function ConnectedKnowledgeChat({
     listedThreads,
     navigationError ? null : model.thread,
     model.conversation?.revision ?? '',
+    location.panel === 'history',
   );
   const savedThreads = sortThreads(listedThreads, status.mark);
   // 주소가 사라진 경우 실제 저장한 대화만 서버의 마지막 변경 시각 순으로 안내합니다.

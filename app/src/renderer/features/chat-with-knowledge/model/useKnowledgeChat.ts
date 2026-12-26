@@ -760,44 +760,49 @@ export function useKnowledgeChat(
         onArtifact(saved.record.id);
         return;
       }
-      patchThread({
-        conversationId: saved.record.id,
-        ...(pending.step === 'question'
-          ? {
-              questionTurnId: pending.requestId,
-              ...(chatTurns(saved).some(
-                (turn: ChatTurn): boolean =>
-                  turn.id === pending.requestId && !!turn.clarification_turn_id,
-              ) && pending.sentQuestion === thread.draft
-                ? { draft: '', draftRevision: null }
-                : (registeredTemplateId(thread.template) &&
-                      pending.sentQuestion &&
-                      splitQuestion(pending.sentQuestion).question ===
-                        thread.draft.trim() &&
-                      JSON.stringify(
-                        splitQuestion(pending.sentQuestion).attachments,
-                      ) === JSON.stringify(thread.attachments)) ||
-                    [false, true].some(
-                      (noEvidence: boolean): boolean =>
-                        composeQuestion(
-                          thread.draft.trim(),
-                          thread.attachments,
-                          templateById(thread.template),
-                          noEvidence,
-                          thread.webEnabled,
-                        ) === pending.sentQuestion,
-                    )
-                  ? {
-                      draft: '',
-                      attachments: [],
-                      template: '',
-                      draftRevision: null,
-                    }
-                  : {}),
-              runId: null,
+      const patch: Partial<ChatThread> = { conversationId: saved.record.id };
+      if (pending.step === 'question') {
+        patch.questionTurnId = pending.requestId;
+        patch.runId = null;
+        // 영수증을 기다리는 동안 바뀐 초안은 그대로 둡니다.
+        const current = stateRef.current.threads.find(
+          (item: ChatThread): boolean => item.id === pending.threadId,
+        );
+        if (current && pending.sentQuestion) {
+          const clarification = chatTurns(saved).some(
+            (turn: ChatTurn): boolean =>
+              turn.id === pending.requestId && !!turn.clarification_turn_id,
+          );
+          const registeredId = registeredTemplateId(current.template);
+          const snapshot = splitQuestion(
+            pending.sentQuestion,
+          ).registeredTemplate;
+          // 전송 당시 판본으로 다시 조합하면 기기에서만 쓰는 첨부 ID는 비교에 들어가지 않습니다.
+          const unchanged = clarification
+            ? pending.sentQuestion === current.draft
+            : registeredId === (snapshot?.template.id ?? null) &&
+              [false, true].some(
+                (noEvidence: boolean): boolean =>
+                  composeQuestion(
+                    current.draft.trim(),
+                    current.attachments,
+                    templateById(current.template),
+                    noEvidence,
+                    current.webEnabled,
+                    snapshot,
+                  ) === pending.sentQuestion,
+              );
+          if (unchanged) {
+            patch.draft = '';
+            patch.draftRevision = null;
+            if (!clarification) {
+              patch.attachments = [];
+              patch.template = registeredId ? current.template : '';
             }
-          : {}),
-      });
+          }
+        }
+      }
+      patchThread(patch);
       acceptConversation(saved);
       if (pending.step === 'question') setSubmitted(null);
       await preservePending(null);

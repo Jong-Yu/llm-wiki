@@ -84,7 +84,21 @@ let entry: RecoveryEntry = {
         conversationId: a,
         title: visual ? '센서 경고 조건 정리' : '대화 A',
         draft: visual || clarificationMode ? '' : 'A의 초안',
-        runId: visual ? null : '7'.repeat(32),
+        runId: visual || followUp === 'citation' ? null : '7'.repeat(32),
+        ...(followUp === 'receipt'
+          ? {
+              template: 'tpl-' + b,
+              attachments: [
+                {
+                  id: t2,
+                  kind: 'text',
+                  name: '자료',
+                  text: '점검 항목',
+                  truncated: false,
+                },
+              ],
+            }
+          : {}),
         questionTurnId: followUp ? '4'.repeat(32) : null,
       },
       {
@@ -146,6 +160,7 @@ const checks = {
   forgetSaved: (): void => savedResults.clear(),
   calls,
   activeRun: !visual,
+  backgroundAnswered: false,
   run,
   cancels: 0,
   cancelEnabled: false,
@@ -168,6 +183,7 @@ const checks = {
   replyId: '',
   replyContent: '',
   replyStarted: false,
+  holdRetry: followUp === 'retry',
   replyFinal: false,
   loseReplyResponse: false,
   delayReply: false,
@@ -203,6 +219,33 @@ function clarificationRecord(): ChatEnvelope {
     },
   ];
   if (followUp === 'retry') events.pop();
+  else if (followUp === 'citation')
+    events[1] = {
+      id: 'e'.repeat(32),
+      role: 'assistant',
+      reply_to: '4'.repeat(32),
+      content: '가 [1] 😀 [1]',
+      citations: [
+        {
+          kind: 'document',
+          quote: '😀 센서경고발생 Straße 끝'.normalize('NFD'),
+        },
+      ],
+      citation_uses: [
+        {
+          at: 2,
+          citation: 1,
+          match: 'verified',
+          excerpt: '센서경고발생 STRASSE',
+        },
+        {
+          at: 8,
+          citation: 1,
+          match: 'verified',
+          excerpt: '대조할 수 없는 구절',
+        },
+      ],
+    };
   else if (followUp)
     events[1] = {
       id: 'e'.repeat(32),
@@ -372,6 +415,35 @@ Object.defineProperty(window, 'wiki', {
         }
       : {}),
     connection: { getState: async (): Promise<unknown> => connection },
+    ...(followUp === 'receipt'
+      ? {
+          templates: {
+            read: async (): Promise<unknown> => ({
+              ok: true,
+              data: {
+                template: {
+                  id: b,
+                  revision: rev,
+                  name: '점검표',
+                  instructions: '항목 작성',
+                  filename: '점검표.docx',
+                  sizeBytes: 100,
+                  sha256: rev,
+                  createdAt: '',
+                  updatedAt: '',
+                  archived: false,
+                },
+                generation: {
+                  supported: true,
+                  format: 'docx',
+                  reason: null,
+                  fields: [],
+                },
+              },
+            }),
+          },
+        }
+      : {}),
     // 내려받기는 파일 저장 창을 여는 호스트 기능이므로 요청만 기록합니다.
     fileExports: {
       exportMarkdown: async (request: {
@@ -459,7 +531,7 @@ Object.defineProperty(window, 'wiki', {
       read: async (request: { questionRunId: string }): Promise<unknown> => (
         (checks.runReads += 1),
         clarificationMode || followUp
-          ? ((checks.replyFinal = checks.replyStarted),
+          ? ((checks.replyFinal = checks.replyStarted && !checks.holdRetry),
             { ok: true, data: clarificationDetail(request.questionRunId) })
           : {
               ok: true,
@@ -529,6 +601,32 @@ Object.defineProperty(window, 'wiki', {
       execute: async (request: WorkspaceRequest): Promise<unknown> => {
         workspaceRequestSchema.parse(request);
         calls.push(request);
+        if (
+          request.operation === 'conversations' &&
+          (followUp === 'retry' || followUp === 'history')
+        ) {
+          const answered = checks.backgroundAnswered || checks.replyFinal;
+          return {
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data: {
+                items: [
+                  {
+                    id: a,
+                    status: answered ? 'answered' : 'waiting',
+                    updated_at: '2026-10-29T00:00:00.000Z',
+                    last_answer_id: answered ? answer : null,
+                    unread: answered,
+                  },
+                ],
+                next_cursor: null,
+              },
+            },
+          };
+        }
         if (followUp && request.operation === 'questionContext')
           return {
             ok: true,
@@ -577,7 +675,7 @@ Object.defineProperty(window, 'wiki', {
           };
         }
         if (
-          clarificationMode &&
+          (clarificationMode || followUp === 'receipt') &&
           request.operation === 'personalReceipt' &&
           request.input.request_id === checks.replyId
         )
