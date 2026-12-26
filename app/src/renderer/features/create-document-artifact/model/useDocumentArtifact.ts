@@ -475,14 +475,18 @@ export function useDocumentArtifact(
         const result = await requestArtifactDraft(active, command);
         if (epoch.current !== turn) return;
         if (!result.ok) {
+          // 전송 한도 검사와 복구 기록 저장은 초안 전송 전에 끝나므로 확인할 영수증이 없습니다.
           if (
             [
               'conflict',
               'storage_busy',
               'validation_error',
               'invalid_request',
+              'request_too_large',
               'forbidden',
             ].includes(result.error.code) ||
+            (result.error.status === undefined &&
+              result.error.code.startsWith('recovery_')) ||
             result.error.status === 401 ||
             result.error.status === 403
           )

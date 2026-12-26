@@ -489,7 +489,18 @@ export const scenarios = [
   { id: 'T-03', group: '템플릿', screen: '템플릿 등록', state: '파일·지침 입력됨', route: '/templates?mode=register', settle: 1200,
     act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); } },
   { id: 'T-04', group: '템플릿', screen: '템플릿 상세', state: '등록 직후', required: true, route: '/templates?mode=register', settle: 2000,
-    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; } },
+    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; },
+    after: async (page) => {
+      // 새로고침 없이 같은 등록 화면으로 돌아가야 보관된 편집 기준까지 검사할 수 있습니다.
+      await page.evaluate(() => { location.hash = '/templates?mode=register'; });
+      const name = page.getByRole('textbox', { name: '이름', exact: true });
+      await name.waitFor();
+      if (await name.inputValue() || await page.getByRole('textbox', { name: '지침', exact: true }).inputValue() ||
+          await page.getByRole('textbox', { name: /예시 질문/ }).count() ||
+          !await page.getByRole('button', { name: /고르기/ }).isVisible() ||
+          !await button(page, '저장').isDisabled())
+        throw new Error('다음 등록은 이전 템플릿의 편집 기준과 입력 없이 시작해야 합니다.');
+    } },
   { id:'T-05',group:'템플릿',screen:'템플릿 상세',state:'빈칸이 있는 양식',route:'/templates',settle:1000,
     act: async (page) => {
       await page.getByRole('region', { name: '별표 · 자주 씀' }).getByRole('button', { name: '주간 보고 양식', exact: true }).click();
@@ -1043,6 +1054,32 @@ export const scenarios = [
           !await button(page, '개인 초안 저장').isDisabled() ||
           !await button(page, '최신 초안으로 병합 편집 시작').isEnabled())
         throw new Error('저장 확인 뒤 내 입력과 충돌 상태를 보존해야 합니다.');
+    } },
+  { id: 'C-3E', group: 'AI 채팅', screen: '산출물', state: '전송 한도 초과 뒤 본문을 줄여 개인 초안 저장', data: 'fixture',
+    rules: ARTIFACT_DRAFTS(`
+      const { request_id, expected_revision, title, content } = request.input;
+      if (!s.rejected) {
+        s.rejected = request_id;
+        return { ok: false, error: { code: 'request_too_large', message: '초안 요청이 전송 한도를 초과했습니다.' } };
+      }
+      if (request_id === s.rejected || expected_revision !== '1'.repeat(64) || content !== '짧은 본문')
+        throw new Error('원래 초안 판본과 수정한 본문으로 새 요청을 보내야 합니다.');
+      s.latest = { title, content };
+      s.requests[request_id] = '3'.repeat(64);
+      s.events = [{ id: request_id, operation: 'edit', title, content }];
+      return reply(draft('2'.repeat(64)));
+    `),
+    act: async (page, context) => {
+      await openArtifact(page, context, 'a4'.repeat(16), '&mode=edit');
+      await saveArtifact(page);
+      await page.getByText('초안 요청이 전송 한도를 초과했습니다.').waitFor();
+      const body = page.getByLabel('결과물 Markdown 본문');
+      if (!(await body.inputValue()).includes('105℃(현장 확인)')) throw new Error('거절된 본문을 보존해야 합니다.');
+      await body.fill('짧은 본문');
+      const save = button(page, '개인 초안 저장');
+      if (!await save.isEnabled()) throw new Error('전송 전 거절된 초안은 수정 후 다시 저장할 수 있어야 합니다.');
+      await save.click();
+      await page.getByText('개인 편집 초안을 저장했습니다.').waitFor();
     } },
   { id: 'C-3C', group: 'AI 채팅', screen: '산출물', state: '파일을 내려받지 못함', data: 'fixture', settle: 1500,
     rules: { ...SAVED_RESULT, 'file-exports:markdown': fail('저장할 위치에 파일을 쓰지 못했습니다.', 'export_failed') },

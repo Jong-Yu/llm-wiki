@@ -152,11 +152,13 @@ export function TemplateEditor({
         );
         return;
       }
-      setBasis(result.data.template);
+      // 등록 화면은 복귀 시에도 새 양식으로 시작하고 편집 화면만 저장한 판본을 이어 씁니다.
+      const nextBasis = initial ? result.data.template : undefined;
+      setBasis(nextBasis);
       setFile(null);
       setLatest(null);
       attempt.current = null;
-      form.reset(templateFormValues(result.data.template));
+      form.reset(templateFormValues(nextBasis));
       onSaved(result.data);
     } catch (reason: unknown) {
       if (alive.current)
