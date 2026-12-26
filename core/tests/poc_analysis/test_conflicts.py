@@ -26,8 +26,57 @@ def row(relations, *quotes):
     return {"conflicts": [{"relations": list(relations), "quotes": list(quotes), "why": "승인하는 팀이 다르다."}]}
 
 
+def diagnosed(index, reason, verdict="contradicted", collection="relations"):
+    return {"warnings": [], "findings": [{"verdict": verdict, "reason": reason, "source": None,
+                                          "target": {"collection": collection, "index": index}}]}
+
+
 def passed(value, places):
     return {"passed": True}
+
+
+class SinglePassTests(unittest.IsolatedAsyncioTestCase):
+    """나누지 않고 한 번에 추출한 결과는 어긋남의 흔적이 있을 때만 AI를 한 번 더 부른다."""
+
+    async def separate(self, graph, diagnostics, ok=True):
+        calls = []
+
+        async def call(name, prompt, schema):
+            calls.append(name)
+            return row([0, 2], ONE, TWO)
+
+        value = await conflicts.separate({"submission": graph, "diagnostics": diagnostics}, source=SOURCE, call=call,
+                                         inspect=lambda value: {"passed": ok})
+        return value, calls
+
+    async def test_reported_conflict_moves_both_sides_and_the_finding_follows(self):
+        for verdict in ("contradicted", "ambiguous"):
+            with self.subTest(verdict=verdict):
+                value, calls = await self.separate(GRAPH, diagnosed(2, f"6행 '{ONE}'와 승인하는 팀이 다르다.", verdict))
+                self.assertEqual(calls, ["conflicts"])
+                self.assertEqual([item["evidence"] for item in value["submission"]["relations"]], [OTHER])
+                self.assertEqual([item["id"] for item in value["submission"]["relation_candidates"]],
+                                 ["old", "conflict-0000", "conflict-0002"])
+                self.assertEqual(value["diagnostics"]["findings"][0]["target"],
+                                 {"collection": "relation_candidates", "index": 2})
+
+    async def test_no_sign_of_a_conflict_costs_no_call(self):
+        for diagnostics in ({"warnings": [], "findings": []}, diagnosed(2, "범위가 분명하지 않다.", "ambiguous"),
+                            diagnosed(2, ONE, "schema_limit")):
+            value, calls = await self.separate(GRAPH, diagnostics)
+            self.assertEqual((value["submission"], calls), (GRAPH, []))
+
+    async def test_opposite_direction_or_polarity_is_a_sign(self):
+        negative = {**relation("ops", "approve", TWO), "qualifiers": {**Q, "polarity": "negative"}}
+        nothing = {"warnings": [], "findings": []}
+        for other, expected in ((relation("approve", "ops", TWO), True), (negative, True),
+                                (relation("ops", "approve", TWO), False)):
+            graph = {**GRAPH, "relations": [GRAPH["relations"][0], other]}
+            self.assertEqual(conflicts.suspected(graph, nothing), expected)
+
+    async def test_failed_check_keeps_the_result_with_a_warning(self):
+        value, _ = await self.separate(GRAPH, diagnosed(2, ONE), ok=False)
+        self.assertEqual((value["submission"], value["diagnostics"]["warnings"]), (GRAPH, [conflicts.NOT_MOVED]))
 
 
 class ConflictTests(unittest.IsolatedAsyncioTestCase):
