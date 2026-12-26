@@ -5,6 +5,7 @@
 """
 
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import stat
 
 from core.common.storage_layout import personal_root
@@ -117,14 +118,22 @@ class NewsStore:
         for item in queue:
             ref = item["ref"]
             if ref["kind"] == "document" and todo_kind(item) == "relation":
-                counts[ref["reference"]] = counts.get(ref["reference"], 0) + 1
+                key = (ref["reference"], ref["graph_revision"])
+                counts[key] = counts.get(key, 0) + 1
         ontology, items = OntologyStore(self.store), []
-        for document, count in counts.items():
-            try:
-                path = ontology._path(document)
-                info = path.stat(follow_symlinks=False)
-            except (OSError, ValueError):
-                continue
+        for (document, revision), count in counts.items():
+            # 검토함을 읽은 뒤 그래프가 바뀌면 이전 건수에 새 추출 시각을 붙이지 않는다.
+            with self.store._write_lock():
+                try:
+                    path = ontology._path(document)
+                    info = path.stat(follow_symlinks=False)
+                    raw = ontology._read_bytes(path)
+                except (OSError, ValueError):
+                    skipped.append({"kind": "relations_ready", "reference": document, "code": "unreadable"})
+                    continue
+                if raw is None or sha256(raw).hexdigest() != revision:
+                    skipped.append({"kind": "relations_ready", "reference": document, "code": "snapshot_changed"})
+                    continue
             moment = _from_ns(info.st_mtime_ns)
             if moment < since:
                 continue
@@ -162,7 +171,9 @@ class NewsStore:
         now, since = self._window()
         with files.coordination(self.store, create=True):
             state = self._read_state()
-            state["seen_until"] = now.isoformat()
+            seen = _instant(state["seen_until"])
+            if seen is None or now > seen:
+                state["seen_until"] = now.isoformat()
             state["dismissed"] = self._pruned(state["dismissed"], since)
             self._write_state(state)
         return {"seen_until": state["seen_until"]}
