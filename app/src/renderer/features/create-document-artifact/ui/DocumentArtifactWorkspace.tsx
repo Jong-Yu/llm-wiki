@@ -50,7 +50,11 @@ import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import type { IconName } from '@renderer/shared/ui/Icon';
 import { useDocumentArtifact } from '../model/useDocumentArtifact';
 import type { EvidenceChange } from '../model/useEvidenceChanges';
-import { measuredValue, useEvidenceChanges } from '../model/useEvidenceChanges';
+import {
+  measuredValue,
+  previewHighlights,
+  useEvidenceChanges,
+} from '../model/useEvidenceChanges';
 
 import styles from './DocumentArtifactWorkspace.module.scss';
 
@@ -104,21 +108,19 @@ export function DocumentArtifactWorkspace({
       artifact ? artifactEvidence(artifact.record.data.basis) : [],
     [artifact],
   );
+  const form = edit?.form ?? { title: '', content: '' };
+  const answer = artifact?.record.data.content ?? '';
   const evidenceChanges = useEvidenceChanges(
     model.evidenceSession,
     evidence,
-    artifact?.record.data.content ?? '',
+    answer,
   );
-  const changedValues = evidenceChanges.changed.flatMap(
-    (change: EvidenceChange): EvidenceChange['values'] => change.values,
-  );
-  const highlights = new Map(
-    changedValues.map(
-      (pair: EvidenceChange['values'][number]): [string, string] => [
-        pair.before,
-        pair.after,
-      ],
-    ),
+  const highlights = useMemo(
+    (): Map<string, string> =>
+      editing
+        ? new Map()
+        : previewHighlights(evidenceChanges.changed, answer, form.content),
+    [editing, evidenceChanges.changed, answer, form.content],
   );
   const expression = highlights.size
     ? new RegExp('(' + measuredValue.source + ')', 'gu')
@@ -146,7 +148,6 @@ export function DocumentArtifactWorkspace({
             ),
     );
   }
-  const form = edit?.form ?? { title: '', content: '' };
   const baseline =
     edit?.draft?.draft ??
     (artifact

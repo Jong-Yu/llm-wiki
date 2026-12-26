@@ -596,7 +596,12 @@ export class TemplateService {
       true,
     );
     if (result.ok && request.fileId) this.#selected.delete(request.fileId);
-    if (result.ok || result.error.code !== 'outcome_unknown')
+    // 이전 서버는 저장 후 작성 영역을 다시 읽다가 잠금 오류를 반환할 수 있습니다.
+    if (
+      result.ok ||
+      (result.error.code !== 'outcome_unknown' &&
+        result.error.code !== 'storage_busy')
+    )
       this.#thumbnails.delete(request.requestId);
     return result;
   }

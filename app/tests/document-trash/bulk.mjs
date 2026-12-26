@@ -49,6 +49,29 @@ export async function verifyBulkRestore(browser, url, fixture) {
     return page;
   }
 
+  // 읽지 못한 항목만 남은 경우 새로고침으로 전체 조회를 확인한 뒤에만 빈 상태를 보입니다.
+  let skipped = true;
+  const incomplete = await open(async ({ operation }) => ({
+    ok: true,
+    data: {
+      connectionId,
+      operation,
+      access: expectedScope,
+      data: {
+        items: [],
+        complete: !skipped,
+        truncated: false,
+        skipped: skipped ? [{ code: 'read_failed' }] : [],
+      },
+    },
+  }));
+  await expect(incomplete.getByRole('alert')).toContainText('모두 확인하지 못했습니다');
+  await expect(incomplete.getByText('휴지통이 비어 있습니다')).toHaveCount(0);
+  skipped = false;
+  await incomplete.getByRole('alert').getByRole('button', { name: '새로고침' }).click();
+  await expect(incomplete.getByText('휴지통이 비어 있습니다')).toBeVisible();
+  await incomplete.close();
+
   async function selectAndRestore(page, total, skip = 0) {
     const boxes = page.getByRole('checkbox');
     await expect(boxes).toHaveCount(total);
@@ -121,6 +144,7 @@ export async function verifyBulkRestore(browser, url, fixture) {
     unknown: '복원 50개 · 결과 미확인 50개 · 미시도 1개',
     mismatch: '복원 50개 · 결과 미확인 50개 · 미시도 1개',
     forbidden: '복원 50개 · 실패 1개 · 미시도 50개',
+    access_unavailable: '복원 99개 · 실패 1개 · 미시도 1개',
   };
   for (const mode of [...Object.keys(summaries), 'scope']) {
     const rows = Array.from({ length: 101 }, (_, index) => ({
@@ -168,13 +192,14 @@ export async function verifyBulkRestore(browser, url, fixture) {
           error: { code: 'outcome_unknown', message: '응답 유실' },
         };
       const denied = sizes.length === 2 && mode === 'forbidden';
+      const unavailable = sizes.length === 2 && mode === 'access_unavailable';
       const values = items.map(({ kind, document }, index) =>
-        denied
+        denied || (unavailable && index === items.length - 1)
           ? {
               kind,
               document,
               ok: false,
-              code: index === 0 ? 'forbidden' : 'not_attempted',
+              code: unavailable || index === 0 ? mode : 'not_attempted',
             }
           : {
               kind,
@@ -188,8 +213,8 @@ export async function verifyBulkRestore(browser, url, fixture) {
           mode === 'mismatch' && sizes.length === 2
             ? values.toReversed()
             : values,
-        restored: denied ? 0 : items.length,
-        failed: denied ? items.length : 0,
+        restored: denied ? 0 : items.length - Number(unavailable),
+        failed: denied ? items.length : Number(unavailable),
       });
     });
     await selectAndRestore(testPage, 101);
@@ -218,6 +243,8 @@ export async function verifyBulkRestore(browser, url, fixture) {
     } else {
       const toast = testPage.locator('[data-sonner-toast]');
       await expect(toast).toContainText(summaries[mode]);
+      if (mode === 'access_unavailable')
+        await expect(toast).toContainText('권한 설정을 확인할 수 없어');
       await expect(toast).toContainText('임시 파일 정리 문제가 있었습니다.');
       assert.deepEqual(sizes, mode === 'complete' ? [50, 50, 1] : [50, 50]);
     }

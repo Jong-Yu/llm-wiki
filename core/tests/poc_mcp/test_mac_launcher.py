@@ -217,6 +217,126 @@ class AddressMemoTests(unittest.TestCase):
                 self.assertNotIn("HTTP 404", result.stderr)
                 self.assertEqual(self.id_file.read_text(), saved)
 
+    def simulate_launchers(self):
+        """포트·터널·새 창은 모형으로 바꾸고 주소 게시와 종료는 런처에서 실행한다."""
+        self.launcher = self.root / "tools/start-mac.command"
+        self.latest = self.root / ".local/last-server-url.txt"
+        (self.root / ".local/tenancy/access.json").write_text("{}")
+        self.launcher.write_text(SOURCE.read_text().replace("/usr/sbin/lsof", "lsof")
+            .replace("/usr/bin/curl", "curl").replace("/usr/bin/osascript", "osascript")
+            .replace("sleep 1", "sleep 0.02"))
+        scripts = {
+            ".venv/bin/python": 'if [[ "$2" == -m ]]; then [[ ! -f fail-server ]] || exit 7; exec /bin/sleep 30; fi\n'
+                'if [[ "$3" == */last-server-url.txt ]]; then exec "' + sys.executable + '" "$@"; fi\n'
+                'cat >/dev/null',
+            "bin/lsof": '[[ "$2" == -a ]] || exit 1\n'
+                'if [[ -f slow ]]; then echo x >> probes; [[ $(wc -l < probes) -gt 31 ]]; fi',
+            "bin/curl": 'echo 401',
+            "bin/osascript": 'while [[ "$1" == -e ]]; do shift 2; done\n'
+                'echo "${3:-}" > "window-$2"',
+            ".local/cloudflared": 'while [[ "$1" != --url ]]; do shift; done\n'
+                'echo "https://port-${2##*:}.trycloudflare.com"\n'
+                'echo "Registered tunnel connection"\nexec /bin/sleep 30',
+        }
+        for name, script in scripts.items():
+            path = self.root / name
+            path.write_text("#!/bin/bash\n" + script + "\n")
+            path.chmod(0o700)
+
+    def launch(self, *args, window=""):
+        process = subprocess.Popen(["/bin/bash", str(self.launcher), *args], cwd=self.root,
+            env={**self.env, "WIKI_LAUNCH_WINDOW": window}, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.addCleanup(self.stop_launcher, process)
+        return process
+
+    @staticmethod
+    def stop_launcher(process):
+        if process.poll() is None:
+            process.terminate()
+        process.communicate(timeout=5)
+
+    def wait_file(self, path, process, expected=None):
+        for _ in range(500):
+            if path.exists() and path.stat().st_size:
+                value = path.read_text().strip()
+                if expected is None or value == expected:
+                    return value
+            if process.poll() is not None:
+                self.fail(process.stdout.read())
+            time.sleep(0.01)
+        self.fail(f"파일 대기 시간 초과: {path}")
+
+    def test_older_launcher_cannot_remove_newer_address(self):
+        self.simulate_launchers()
+        first = self.launch("8766")
+        self.wait_file(self.latest, first, "https://port-8766.trycloudflare.com")
+        second = self.launch("8767")
+        self.wait_file(self.latest, second, "https://port-8767.trycloudflare.com")
+        self.stop_launcher(first)
+        self.assertEqual(self.latest.read_text(), "https://port-8767.trycloudflare.com\n")
+        self.stop_launcher(second)
+        self.assertFalse(self.latest.exists())
+
+    def test_restart_serializes_creation_and_update_of_the_same_memo(self):
+        self.simulate_launchers()
+        self.id_file.touch()
+        gh = self.root / "bin/gh"
+        # 첫 요청이 끝나기 전에 두 번 더 시작한다. 대기 중 교체된 주소는 게시하지 않는다.
+        gh.write_text("""#!/bin/bash
+if [[ "$*" == *port-8766.* ]]; then
+    echo started > first-request
+    for ((i=0; i<200; i++)); do
+        [[ ! -f release ]] || break
+        sleep 0.02
+    done
+fi
+""" + gh.read_text())
+        first = self.launch("8766")
+        self.wait_file(self.root / "first-request", first)
+        pending = self.launch("8767")
+        self.wait_file(self.latest, pending, "https://port-8767.trycloudflare.com")
+        latest = self.launch("8768")
+        self.wait_file(self.latest, latest, "https://port-8768.trycloudflare.com")
+        first.terminate()
+        (self.root / "release").touch()
+        self.stop_launcher(first)
+        self.wait_file(self.root / "calls/1", latest)
+        self.stop_launcher(pending)
+        created, updated = self.calls()
+        self.assertEqual(created[:4], ["api", "--method", "POST", "gists"])
+        self.assertIn("port-8766.", self.field(created, "files[llm-wiki-server-address.md][content]="))
+        self.assertEqual(updated[:4], ["api", "--method", "PATCH", f"gists/{MEMO_ID}"])
+        self.assertIn("port-8768.", self.field(updated, "files[llm-wiki-server-address.md][content]="))
+        self.assertEqual(self.id_file.read_text(), MEMO_ID + "\n")
+
+    def test_new_windows_wait_only_for_their_own_child(self):
+        self.simulate_launchers()
+        callers = {port: self.launch("--new-window", port) for port in ("8766", "8767")}
+        windows = {port: self.wait_file(self.root / f"window-{port}", caller)
+                   for port, caller in callers.items()}
+        for port in ("8767", "8766"):
+            self.launch(port, window=windows[port])
+            output, _ = callers[port].communicate(timeout=5)
+            self.assertEqual(callers[port].returncode, 0, output)
+            self.assertIn(f"https://port-{port}.trycloudflare.com", output)
+
+    def test_slow_initial_index_can_finish_after_thirty_probes(self):
+        self.simulate_launchers()
+        (self.root / "slow").touch()
+        launcher = self.launch("8766")
+        self.wait_file(self.latest, launcher, "https://port-8766.trycloudflare.com")
+
+    def test_startup_failure_does_not_wait_for_index_timeout(self):
+        self.simulate_launchers()
+        (self.root / "fail-server").touch()
+        (self.root / "slow").touch()
+        launcher = self.launch("8766")
+        output, _ = launcher.communicate(timeout=5)
+        self.assertNotEqual(launcher.returncode, 0)
+        self.assertIn("서버가 시작되지 않았습니다", output)
+        self.assertFalse(self.latest.exists())
+
     def test_launcher_publishes_the_new_address_and_keeps_running(self):
         self.id_file.write_text(MEMO_ID + "\n")
         port = free_port()
@@ -225,7 +345,9 @@ class AddressMemoTests(unittest.TestCase):
         serve.write_text(SERVE_401)
         # 사전 검사(-B -)는 통과하고, 서버 실행은 401을 돌려주는 진짜 HTTP 서버로 바꾼다.
         python = self.root / ".venv/bin/python"
-        python.write_text('#!/bin/bash\nif [[ "${2:-}" == "-" ]]; then cat >/dev/null; exit 0; fi\n'
+        python.write_text('#!/bin/bash\n'
+                          f'if [[ "$3" == */last-server-url.txt ]]; then exec "{sys.executable}" "$@"; fi\n'
+                          'if [[ "${2:-}" == "-" ]]; then cat >/dev/null; exit 0; fi\n'
                           f'exec "{sys.executable}" "{serve}" {port}\n')
         python.chmod(0o700)
         tunnel = self.root / ".local/cloudflared"

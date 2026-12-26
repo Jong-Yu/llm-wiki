@@ -84,8 +84,9 @@ export async function chooseBrowserSource(
   const controller = new AbortController();
   transfers.add(controller);
   try {
-    const { connectionId } = sourceChooseRequestSchema.parse(value);
-    const request = { connectionId };
+    const { connectionId, discardedFileIds } =
+      sourceChooseRequestSchema.parse(value);
+    const request = { connectionId, discardedFileIds };
     const file = await pickFile();
     if (epoch !== fileEpoch) throw new Error('connection_changed');
     if (!file) return { ok: true, data: null };

@@ -5,15 +5,22 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { RECENT_ACCOUNT_LIMIT } from '@contracts/connection.contract';
 
+const MAX_NAME = 160;
+const MAX_SERVER_URL = 2048;
+// 현재 계정과 최근 목록의 UTF-16 단위당 JSON 이스케이프 최대 6바이트, 계정별 키·시각 여유분입니다.
+const MAX_PREFERENCES_BYTES =
+  (RECENT_ACCOUNT_LIMIT + 1) * (6 * (MAX_NAME + MAX_SERVER_URL) + 256);
+const identity = {
+  name: z.string().min(1).max(MAX_NAME),
+  serverUrl: z.string().min(1).max(MAX_SERVER_URL),
+};
 const accountSchema = z.strictObject({
   lastLoginAt: z.iso.datetime().optional(),
-  name: z.string().min(1).max(160),
-  serverUrl: z.string().min(1).max(2048),
+  ...identity,
 });
 const preferencesSchema = z.strictObject({
   version: z.literal(1),
-  name: z.string().min(1).max(160),
-  serverUrl: z.string().min(1).max(2048),
+  ...identity,
   autoRestore: z.boolean(),
   /** 최근 로그인한 계정(최근 것부터). 이 항목이 없는 옛 파일도 그대로 읽습니다. */
   recent: z.array(accountSchema).max(RECENT_ACCOUNT_LIMIT).optional(),
@@ -67,7 +74,7 @@ export class AccountPreferencesStore {
         !info.isFile() ||
         info.isSymbolicLink() ||
         info.nlink !== 1 ||
-        info.size > 8192 ||
+        info.size > MAX_PREFERENCES_BYTES ||
         (process.platform !== 'win32' &&
           ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()))
       )
@@ -81,12 +88,13 @@ export class AccountPreferencesStore {
         if (
           after.ino !== info.ino ||
           after.dev !== info.dev ||
-          after.size > 8192
+          after.size > MAX_PREFERENCES_BYTES
         )
           throw new Error('account_storage_changed');
-        const bytes = Buffer.alloc(8193);
+        const bytes = Buffer.alloc(MAX_PREFERENCES_BYTES + 1);
         const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (bytesRead > 8192) throw new Error('account_storage_unavailable');
+        if (bytesRead > MAX_PREFERENCES_BYTES)
+          throw new Error('account_storage_unavailable');
         return preferencesSchema.parse(
           JSON.parse(bytes.subarray(0, bytesRead).toString('utf8')),
         );
@@ -123,12 +131,14 @@ export class AccountPreferencesStore {
           0,
           RECENT_ACCOUNT_LIMIT,
         );
+        const serialized = JSON.stringify(
+          preferencesSchema.parse({ ...entry, recent }),
+        );
+        if (Buffer.byteLength(serialized) > MAX_PREFERENCES_BYTES) return false;
         temporary = join(this.directory, `.account-${randomUUID()}.tmp`);
         const file = await open(temporary, 'wx', 0o600);
         try {
-          await file.writeFile(
-            JSON.stringify(preferencesSchema.parse({ ...entry, recent })),
-          );
+          await file.writeFile(serialized);
           await file.sync();
         } finally {
           await file.close();

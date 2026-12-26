@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StrictBool, Strict
 
 from core.mcp.request_context import _authorized_scope
 from core.mcp.results import _access_error, _invoke, _result
-from core.mcp.schemas import SourceRevisionInput
+from core.mcp.schemas import NullableTextInput, SourceRevisionInput
 from core.mcp.validation import validate_model_arguments
 from core.mcp.tools.analysis_jobs import _job_authorizer
 from core.modules.access.policy import AccessDenied, PolicyError
@@ -130,8 +130,8 @@ def _register_extraction_tools(server, get_store):
 
     # 서버 관리자가 발행하고 현재 허용한 정확한 규약과 구성 hash를 읽는다.
     @server.tool(annotations=read_only, structured_output=False)
-    def extraction_rules_read(ruleset_id: StrictStr | None = None,
-                              ruleset_version: StrictStr | None = None) -> CallToolResult:
+    def extraction_rules_read(ruleset_id: NullableTextInput = None,
+                              ruleset_version: NullableTextInput = None) -> CallToolResult:
         """Read the exact administrator-published rules, schemas and component hashes.
 
         The current tenant policy must allow this immutable release. Source documents,
@@ -149,7 +149,7 @@ def _register_extraction_tools(server, get_store):
             expected_job_revision: SourceRevisionInput, stage: Stage,
             context_documents: list[ContextDocument] | None = None,
             target_document: StrictStr | None = None, extraction_id: Identifier | None = None,
-            ruleset_id: StrictStr | None = None, ruleset_version: StrictStr | None = None,
+            ruleset_id: NullableTextInput = None, ruleset_version: NullableTextInput = None,
             rebase: StrictBool = False,
             rebase_reason: Annotated[StrictStr, Field(max_length=1000)] = "") -> CallToolResult:
         """Freeze rules, exact stage inputs and explicitly selected full context for your live run.

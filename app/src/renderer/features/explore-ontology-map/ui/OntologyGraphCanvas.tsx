@@ -76,6 +76,7 @@ export type OntologyGraphCanvasProps = {
     seeds: string[];
     onExpand: () => void;
     loading: boolean;
+    canExpand: boolean;
     incomplete: boolean;
     /** 끝 ×: 중심을 풀고 처음 찾기 화면으로 돌아갑니다(시안 OE-02 ‘중심 풀기’). */
     onClear: () => void;
@@ -246,6 +247,9 @@ function OntologyGraphViewport({
       : focus.key;
   const remembered = memory.get(memoryKey);
   const [depth, setDepth] = useState<OntologyDepth>(remembered?.depth ?? 1);
+  // 직접 이웃만 읽은 새 주제는 한 단계부터 보이고, 이미 넓힌 주제끼리 초점을 옮기면 범위를 유지합니다.
+  if (depth === 2 && exploration?.canExpand && !exploration.loading)
+    setDepth(1);
   // 보기 상자(관계 · 유형 · 출처 숨김)는 시안대로 없앴습니다(12-17). 예전에 숨긴 값이 남아 보이지 않게 늘 모두 보입니다.
   const relations = noFilters;
   const [view, setView] = useState<ViewPosition>(

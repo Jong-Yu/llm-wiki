@@ -1,5 +1,6 @@
 /** 질문에 붙는 첨부 자료(붙여넣은 글·파일에서 읽은 글)의 모양과 질문 본문 안의 표기 방식입니다. */
 
+export type AddResult = 'added' | 'truncated' | 'full';
 export type ChatAttachment = {
   id: string;
   kind: 'text' | 'file';
@@ -74,9 +75,13 @@ export function fitAttachment(
   const room = remainingCapacity(items);
   if (room <= 0 || draft.text.length === 0) return null;
   const cut = draft.text.length > room;
+  // UTF-16 한도에 두 단위짜리 글자가 걸리면 그 글자 앞에서 자릅니다.
+  const end =
+    cut && (draft.text.codePointAt(room - 1) ?? 0) > 0xffff ? room - 1 : room;
+  if (!end) return null;
   return {
     ...draft,
-    text: cut ? draft.text.slice(0, room) : draft.text,
+    text: cut ? draft.text.slice(0, end) : draft.text,
     truncated: cut || draft.truncated === true,
   };
 }

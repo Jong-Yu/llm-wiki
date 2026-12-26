@@ -44,7 +44,7 @@ class SettleTests(unittest.TestCase):
     def region(self, pictures, text, score=98.0, key='one'):
         from PIL import Image
         with patch.object(picture_ocr, 'read_lines', return_value=lines(text, score)) as read:
-            found = formats._region(pictures, key, Image.new('RGB', (300, 200), 'white'), None)
+            found = formats._region(pictures, key, Image.new('RGB', (300, 200), 'white'), {'engine': None})
         return found, read.call_count
 
     def answered(self, text, answer, unread=()):
@@ -123,6 +123,69 @@ class ReadPendingTests(unittest.IsolatedAsyncioTestCase):
         summary = await picture_ai.read_pending(self.directory, provider='codex', cli='/missing/codex')
         self.assertEqual((summary['read'], len(summary['errors'])), (0, 1))
         self.assertFalse((self.directory / 'answers.json').exists())
+
+
+class RereadingTests(unittest.IsolatedAsyncioTestCase):
+    async def reread(self, *, elapsed=0, second=None, timeout=5):
+        from PIL import Image
+        from core.client import source_image_recovery
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        original = root / 'original'
+        Image.new('RGB', (300, 200), 'white').save(original, 'PNG')
+        source = dict(source_id='a' * 32, source_version='b' * 32, source_sha256='c' * 64, registration_revision='d' * 64)
+        catalog = dict(source_id=source['source_id'], current_version=source['source_version'],
+                       registration_revision=source['registration_revision'], access=dict(user_id='user'),
+                       versions=[dict(**source, format='png')])
+        budgets = []
+        start = 100
+
+        def worker(path, format, result_path, *, pictures, timeout, **options):
+            budgets.append(timeout)
+            records = picture_ai.Pictures(pictures)
+            value = formats.convert_file(path, format, pictures=records)
+            records.save()
+            if len(budgets) == 1:
+                clock.monotonic.return_value = start + 1
+            elif second is not None:
+                second(value)
+            return value
+
+        with patch.object(client, 'time') as clock, patch.object(picture_ai, 'time', clock, create=True), \
+                patch.object(client, 'api_call', return_value=catalog), \
+                patch.object(client, 'download', return_value=original), patch.object(client, 'run_worker', side_effect=worker), \
+                patch.object(formats, 'ocr_engine', side_effect=[None, formats.OcrFailure('ocr_engine_failed')]) as engine, \
+                patch.object(picture_ocr, 'upright', return_value=(lines('Ticket 123'), 0)), \
+                patch.object(source_image_recovery, '_supervise', wraps=source_image_recovery._supervise) as supervise:
+            clock.monotonic.return_value = start
+            adapter = Adapter(lambda index: 'Ticket 123 confirmed',
+                              wait=lambda: setattr(clock.monotonic, 'return_value', start + 1 + elapsed))
+            result = await client.convert_source(base_url='http://127.0.0.1:1', tenant='team', token='x', http=object(),
+                source_ref=source, work_dir=root / 'work', timeout=timeout, ai={'provider': 'codex', 'adapter': adapter})
+        return result, budgets, supervise.call_args.args[2], engine.call_count
+
+    async def test_ai_and_second_worker_share_the_original_deadline(self):
+        result, budgets, limit, _ = await self.reread(elapsed=2)
+        self.assertEqual(limit, 4)
+        self.assertEqual(budgets, [5, 2])
+        result, budgets, _, _ = await self.reread(elapsed=6)
+        self.assertEqual(budgets, [5])
+        self.assertEqual(result['conversion']['units'][0]['content'], 'Ticket 123')
+        self.assertTrue(result['ai_pictures']['errors'])
+        self.assertEqual((await self.reread(timeout=900))[2], picture_ai.TOTAL_SECONDS)
+
+    async def test_cached_page_needs_no_second_engine_and_failed_rebuild_keeps_first_text(self):
+        result, _, _, calls = await self.reread()
+        self.assertEqual(calls, 1)
+        self.assertEqual(result['conversion']['units'][0]['content'], 'Ticket 123 confirmed')
+        for text, unread in (('', []), ('남은 내장 문자', ['frame 1: ocr_engine_failed'])):
+            def fail(value):
+                value['units'][0]['content'] = text
+                value.update(unread_ranges=unread, state='partial', complete=False)
+            result, _, _, _ = await self.reread(second=fail)
+            self.assertIn('ai_picture_text_not_applied', result['ai_pictures']['errors'])
+            self.assertEqual(json.loads(Path(result['report_file']).read_text())['units'][0]['content'], 'Ticket 123')
 
 
 @unittest.skipUnless(picture_ocr.diagnostics()['ready'], 'PaddleOCR models are not installed')

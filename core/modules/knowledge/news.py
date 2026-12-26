@@ -5,6 +5,7 @@
 """
 
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 import stat
 
 from core.common.storage_layout import personal_root
@@ -83,9 +84,17 @@ class NewsStore:
                 continue
             latest, count = None, 0
             for entry in ledger["entries"]:
+                status = entry["status"]
+                if status == "pending":
+                    # 공개 뒤 기록 확정만 실패했을 수 있다. 원장을 고치지 않고 현재 판본과 이력을 대조한다.
+                    try:
+                        status = changes._status(self.store, document, entry, self.store.read(document).revision)
+                    except (OSError, ValueError):
+                        skipped.append({"kind": "document_saved", "reference": document, "code": "unreadable"})
+                        continue
                 moment = _instant(entry["recorded_at"])
                 actor = entry["actor"] or {}
-                if (entry["status"] != "committed" or moment is None or moment < since
+                if (status != "committed" or moment is None or moment < since
                         or actor.get("user_id") == self.actor["user_id"]):
                     continue
                 count += 1
@@ -109,14 +118,22 @@ class NewsStore:
         for item in queue:
             ref = item["ref"]
             if ref["kind"] == "document" and todo_kind(item) == "relation":
-                counts[ref["reference"]] = counts.get(ref["reference"], 0) + 1
+                key = (ref["reference"], ref["graph_revision"])
+                counts[key] = counts.get(key, 0) + 1
         ontology, items = OntologyStore(self.store), []
-        for document, count in counts.items():
-            try:
-                path = ontology._path(document)
-                info = path.stat(follow_symlinks=False)
-            except (OSError, ValueError):
-                continue
+        for (document, revision), count in counts.items():
+            # 검토함을 읽은 뒤 그래프가 바뀌면 이전 건수에 새 추출 시각을 붙이지 않는다.
+            with self.store._write_lock():
+                try:
+                    path = ontology._path(document)
+                    info = path.stat(follow_symlinks=False)
+                    raw = ontology._read_bytes(path)
+                except (OSError, ValueError):
+                    skipped.append({"kind": "relations_ready", "reference": document, "code": "unreadable"})
+                    continue
+                if raw is None or sha256(raw).hexdigest() != revision:
+                    skipped.append({"kind": "relations_ready", "reference": document, "code": "snapshot_changed"})
+                    continue
             moment = _from_ns(info.st_mtime_ns)
             if moment < since:
                 continue
@@ -131,13 +148,14 @@ class NewsStore:
         skipped = []
         with self.store._write_lock():
             entries, unavailable, _, truncated = _scan(self.store)
-        documents = [entry[0] for entry in entries[:MAX_TENANT_RESOURCES]]
-        if truncated or len(entries) > MAX_TENANT_RESOURCES:
-            skipped.append({"kind": "document", "reference": "tenant", "code": "resource_scan_limit"})
-        skipped.extend({"kind": "document", "reference": item["document"], "code": item["code"]} for item in unavailable)
+            documents = [entry[0] for entry in entries[:MAX_TENANT_RESOURCES]]
+            if truncated or len(entries) > MAX_TENANT_RESOURCES:
+                skipped.append({"kind": "document", "reference": "tenant", "code": "resource_scan_limit"})
+            skipped.extend({"kind": "document", "reference": item["document"], "code": item["code"]} for item in unavailable)
+            items = self._saved(documents, since, skipped)
         with files.coordination(self.store, create=True):
             state = self._read_state()
-        items = self._saved(documents, since, skipped) + self._relations(since, skipped)
+        items.extend(self._relations(since, skipped))
         seen = _instant(state["seen_until"])
         visible = sorted((item for item in items if item["key"] not in state["dismissed"]),
                          key=lambda item: (item["time"], item["key"]), reverse=True)[:MAX_NEWS_ITEMS]
@@ -153,7 +171,9 @@ class NewsStore:
         now, since = self._window()
         with files.coordination(self.store, create=True):
             state = self._read_state()
-            state["seen_until"] = now.isoformat()
+            seen = _instant(state["seen_until"])
+            if seen is None or now > seen:
+                state["seen_until"] = now.isoformat()
             state["dismissed"] = self._pruned(state["dismissed"], since)
             self._write_state(state)
         return {"seen_until": state["seen_until"]}

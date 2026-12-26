@@ -1,16 +1,44 @@
 """이전 대화를 고정 입력에 포함하고 최신 근거·소유권·옛 계약과 구별한다."""
+import asyncio
 from copy import deepcopy
+from datetime import timedelta
+from hashlib import sha256
 from types import SimpleNamespace
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 import unittest
 
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR
+from core.modules.documents.store import StorageBusyError
 from core.modules.personal.store import PersonalStore, PersonalConflictError
-from core.modules.personal.question_runs import QuestionRunStore
+from core.modules.personal.question_runs import QuestionRunStore, _now
 from core.modules.knowledge.aggregation import prepare_question
+from core.client.question import run_question
 from core.client.question_ai import assemble_question, question_answer_schema
+from core.client.question_sessions import pointer_name
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_hash
+from core.runtime.client_platform import private_directory
+
+
+class SessionAdapter:
+    persist_session = False
+
+    def __init__(self):
+        self.calls = []
+
+    async def preflight(self):
+        return {'provider': 'claude'}
+
+    async def run(self, *, prompt, directory, schema, session_id=None):
+        self.calls.append((session_id, prompt))
+        if session_id is None:
+            self._session_directory = private_directory(directory)
+        return {'value': {'content': '로컬 답변', 'citations': []}, 'execution': {
+            'provider': 'claude', 'cli_version': 'test', 'status': 'completed',
+            'prompt_sha256': sha256(prompt.encode()).hexdigest(), 'session_persisted': self.persist_session,
+            'session_id': session_id or str(uuid4()), 'session_directory': str(self._session_directory)}}
 
 
 class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
@@ -35,6 +63,224 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
         return self.runs.create(request_id=uuid4().hex, conversation_id=self.conversation['record']['id'],
             question_turn_id=question, expected_conversation_revision=revision or self.conversation['revision'],
             before_commit=lambda:None)
+
+    def execute_question(self, question, *, lost_claim=False, reclaim=False, preview=None, lost_receipt=False,
+                         run=None):
+        """통신 없이 임시 원장에 실행 명령을 전달한다."""
+        run = run or self.create(question)['record']['id']
+        conversation = self.conversation['record']['id']
+        cancel = asyncio.Event()
+        adapter = SessionAdapter()
+        authorize = lambda: None
+
+        def on_event(event):
+            if preview and event['type'] == 'answer_preview':
+                preview(cancel)
+
+        async def request(method, path, *, json=None):
+            url = urlsplit(path)
+            operation = url.path.split('/')[-1]
+            payload = {key: value for key, value in (json or {}).items() if key != 'profile'}
+            if operation == 'access-context':
+                value = {**ACTOR, 'memberships': {'team': {}}}
+            elif operation == run:
+                value = self.runs.read(run)
+            elif operation == 'input':
+                value = self.runs.input(run, parse_qs(url.query)['run_id'][0], authorize=authorize)
+            elif operation == conversation:
+                value = self.personal.read('conversations', conversation)
+            elif operation == 'answers':
+                try:
+                    value = self.runs.submit(run, payload, authorize=authorize)
+                    if lost_receipt:
+                        raise OSError('저장 응답 유실')
+                except PersonalConflictError:
+                    return SimpleNamespace(status_code=409, content=b'', json=lambda: {'error': {'code': 'conflict'}})
+                except StorageBusyError:
+                    return SimpleNamespace(status_code=503, content=b'', json=lambda: {'error': {'code': 'storage_busy'}})
+            elif '/answers/' in path:
+                if lost_receipt:
+                    raise OSError('영수증 조회 실패')
+                value = self.runs.answer_receipt(run, operation)
+            else:
+                value = self.runs.command(run, operation, payload, authorize=authorize)
+                if operation == 'claim' and lost_claim:
+                    if reclaim:
+                        with patch('core.modules.personal.question_runs._now', return_value=_now() + timedelta(seconds=301)):
+                            self.runs.command(run, 'claim', {'request_id': uuid4().hex, 'reclaim': True,
+                                'expected_state_revision': value['state_revision']}, authorize=authorize)
+                    raise OSError('접수 응답 유실')
+            return SimpleNamespace(status_code=200, content=b'', json=lambda: {'data': value})
+
+        result = asyncio.run(run_question(base_url='http://localhost', tenant='team', token='test',
+            question_run_id=run, work_dir=self.root / 'client', session_dir=self.root / 'sessions',
+            adapter=adapter, http=SimpleNamespace(request=request), cancel_event=cancel, on_event=on_event))
+        self.conversation = self.personal.read('conversations', conversation)
+        return result, adapter.calls
+
+    def test_only_live_runner_can_report_failure_after_workspace_changes(self):
+        self.basis = prepare_question(self.wiki, ACTOR, documents=['a.md'], required_documents=[], claims=[],
+            source_refs=[], retrieval_scope='workspace', lookup_question='A uses B')
+        queued = self.create(self.turn('user', 'A uses B'))
+        run = queued['record']['id']
+        def command(operation, **payload):
+            return self.runs.command(run, operation, dict(request_id=uuid4().hex, **payload), authorize=lambda: None)
+        active = command('claim', expected_state_revision=queued['state_revision'], reclaim=False)
+        runner = active['runtime']['run_id']
+        renewed = command('heartbeat', run_id=runner, expected_lease_revision=active['lease_revision'])
+        self.document('new.md')
+        failure = dict(run_id=runner, expected_state_revision=renewed['state_revision'], progress='failed', message='근거 변경')
+        with self.assertRaises(PersonalConflictError):
+            command('heartbeat', run_id=runner, expected_lease_revision=renewed['lease_revision'])
+        for change in (dict(progress='answering'), dict(run_id=uuid4().hex),
+                       dict(expected_state_revision=queued['state_revision'])):
+            with self.assertRaises(PersonalConflictError):
+                command('progress', **{**failure, **change})
+        with patch('core.modules.personal.question_runs._now', return_value=_now() + timedelta(seconds=301)):
+            with self.assertRaises(PersonalConflictError):
+                command('progress', **failure)
+        failed = command('progress', **failure)
+        self.assertEqual(failed['runtime']['status'], 'failed')
+        self.assertEqual(failed['lease_status'], 'none')
+        self.assertEqual(failed['answer_requests'], [])
+
+    def test_lost_claim_response_only_recovers_the_original_run(self):
+        result, calls = self.execute_question(self.turn('user', '첫 질문'), lost_claim=True)
+        self.assertTrue(result['saved'], result)
+        self.assertEqual(len(calls), 1)
+        result, calls = self.execute_question(self.turn('user', '다음 질문'), lost_claim=True, reclaim=True)
+        events = self.runs.read(result['question_run_id'])['record']['events']
+        self.assertEqual([event['operation'] for event in events], ['claim', 'claim'])
+        self.assertNotEqual(events[0]['runtime']['run_id'], events[1]['runtime']['run_id'])
+        self.assertEqual(result['error']['code'], 'question_lease_lost')
+        self.assertEqual(calls, [])
+
+    def test_rejected_answer_ends_runner_and_later_checks_do_not_reclaim(self):
+        question = self.turn('user', '저장 거절')
+        append = self.runs.personal.append_locked
+
+        def busy_on_answer(kind, *args, **kwargs):
+            if kind == 'conversations':
+                raise StorageBusyError(1)
+            return append(kind, *args, **kwargs)
+
+        with patch.object(self.runs.personal, 'append_locked', busy_on_answer), patch.object(
+                self.runs, 'submit', wraps=self.runs.submit) as submit:
+            result, calls = self.execute_question(question)
+            submit.assert_called_once()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(result['error']['code'], 'question_answer_rejected')
+        self.assertIs(result['saved'], False)
+        run = result['question_run_id']
+        state = self.runs.read(run)
+        self.assertEqual(state['runtime']['status'], 'failed')
+        self.assertEqual(state['lease_status'], 'none')
+        self.assertEqual(state['answer_requests'], [result['receipt']])
+        with patch.object(self.runs, 'command', wraps=self.runs.command) as command:
+            checked, calls = self.execute_question(question, run=run, reclaim=True)
+            command.assert_not_called()
+        self.assertEqual(calls, [])
+        self.assertEqual(checked['status'], 'failed')
+        self.assertEqual(checked['error'], result['error'])
+        self.assertEqual(checked['receipt'], result['receipt'])
+
+    def test_rejection_for_another_run_cannot_stop_the_active_runner(self):
+        def other_receipt(run, request_id):
+            return {'record_id': run, 'request_id': request_id, 'run_id': uuid4().hex,
+                    'state': 'rejected', 'saved': False}
+
+        with patch.object(self.runs, 'submit', side_effect=StorageBusyError(1)), patch.object(
+                self.runs, 'answer_receipt', other_receipt):
+            result, _ = self.execute_question(self.turn('user', '다른 실행의 영수증'))
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertEqual(result['error']['code'], 'question_receipt_mismatch')
+        self.assertEqual(self.runs.read(result['question_run_id'])['runtime']['status'], 'running')
+
+    def test_failed_receipt_lookup_leaves_another_runner_active(self):
+        for failure in ('not_found', 'connection_failed', 'question_cancelled'):
+            with self.subTest(failure=failure):
+                made = self.create(self.turn('user', '다른 기기에서 답변 중'))
+                run = made['record']['id']
+                active = self.runs.command(run, 'claim', {'request_id': uuid4().hex, 'reclaim': False,
+                    'expected_state_revision': made['state_revision']}, authorize=lambda: None)
+                receipt_id = uuid4().hex
+                writes = []
+
+                async def request(method, path, *, json=None):
+                    operation = urlsplit(path).path.split('/')[-1]
+                    if method == 'POST':
+                        writes.append(operation)
+                        value = self.runs.command(run, operation, json, authorize=lambda: None)
+                    elif operation == 'access-context':
+                        value = {**ACTOR, 'memberships': {'team': {}}}
+                    elif operation == run:
+                        value = self.runs.read(run)
+                    elif operation == receipt_id:
+                        if failure == 'connection_failed':
+                            raise OSError('영수증 조회 실패')
+                        if failure == 'question_cancelled':
+                            raise asyncio.CancelledError()
+                        return SimpleNamespace(status_code=404, content=b'', json=lambda: {'error': {'code': 'not_found'}})
+                    return SimpleNamespace(status_code=200, content=b'', json=lambda: {'data': value})
+
+                result = asyncio.run(run_question(base_url='http://localhost', tenant='team', token='test',
+                    question_run_id=run, receipt_request_id=receipt_id, work_dir=self.root / 'client',
+                    http=SimpleNamespace(request=request)))
+                self.assertEqual(writes, [])
+                self.assertEqual(self.runs.read(run)['state_revision'], active['state_revision'])
+                self.assertEqual(result['status'], 'unconfirmed')
+                self.assertIsNone(result['saved'])
+                self.assertEqual(result['error']['code'], failure)
+                self.assertEqual(result['request_id'], receipt_id)
+
+    def test_cancelled_preview_cannot_supply_the_next_session(self):
+        self.turn('user', '앞선 질문')
+        question = self.turn('user', '취소할 질문')
+        result, calls = self.execute_question(question, preview=lambda cancel: cancel.set())
+        self.assertEqual(result['status'], 'cancelled')
+        self.assertIsNone(result['request_id'])
+        self.assertIsNone(calls[0][0])
+        self.turn('assistant', '실제로 저장한 답변', question)
+        result, calls = self.execute_question(self.turn('user', '후속 질문'))
+        self.assertTrue(result['saved'], result)
+        self.assertIsNone(calls[0][0])
+        self.assertIn('실제로 저장한 답변', calls[0][1])
+
+    def test_rejected_resumed_answer_discards_the_old_pointer(self):
+        self.turn('user', '앞선 질문')
+        result, _ = self.execute_question(self.turn('user', '세션 시작'))
+        self.assertTrue(result['saved'], result)
+        question = self.turn('user', '경쟁 질문')
+        result, calls = self.execute_question(question,
+            preview=lambda cancel: self.turn('assistant', '다른 기기의 답변', question))
+        self.assertIsNotNone(calls[0][0])
+        self.assertEqual(result['error']['code'], 'conflict')
+        self.assertIs(result['saved'], False)
+        result, calls = self.execute_question(self.turn('user', '후속 질문'))
+        self.assertTrue(result['saved'], result)
+        self.assertIsNone(calls[0][0])
+        self.assertIn('다른 기기의 답변', calls[0][1])
+
+    def test_saved_answer_out_of_turn_does_not_publish_a_session(self):
+        self.turn('user', '앞선 질문')
+        question = self.turn('user', '답변할 질문')
+        self.turn('user', '그 사이에 추가된 질문')
+        result, _ = self.execute_question(question)
+        self.assertTrue(result['saved'], result)
+        name = pointer_name(self.conversation['record']['id'], 'claude')
+        self.assertFalse((self.root / 'sessions' / 'pointers' / name).exists())
+
+    def test_unconfirmed_answer_cannot_resume_even_if_storage_succeeded(self):
+        self.turn('user', '앞선 질문')
+        result, _ = self.execute_question(self.turn('user', '세션 시작'))
+        self.assertTrue(result['saved'], result)
+        result, calls = self.execute_question(self.turn('user', '저장 확인 불가'), lost_receipt=True)
+        self.assertIsNotNone(calls[0][0])
+        self.assertEqual(result['status'], 'unconfirmed')
+        self.assertIsNone(result['saved'])
+        self.assertEqual(self.conversation['record']['events'][-1]['id'], result['request_id'])
+        name = pointer_name(self.conversation['record']['id'], 'claude')
+        self.assertFalse((self.root / 'sessions' / 'pointers' / name).exists())
 
     def test_empty_selection_is_rejected_unless_explicitly_allowed(self):
         with self.assertRaises(ValueError):

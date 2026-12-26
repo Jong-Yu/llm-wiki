@@ -94,6 +94,11 @@ def _unique_list(value):
         raise ValueError("Duplicate policy list entry")
 
 
+def _default_tenant(user):
+    # 기본 공간을 생략한 기존 정책은 소속 ID 순으로 첫 공간을 쓴다.
+    return user.get("default_tenant", min(user["memberships"], default=None))
+
+
 class AccessPolicy:
     """공개 호출마다 정책을 새로 읽고 검증해 권한 변경·토큰 폐기를 반영한다.
 
@@ -294,7 +299,7 @@ class AccessPolicy:
             }
         return canonical_json_hash({
             "user_id": user_id, "memberships": memberships,
-            "default_tenant": user.get("default_tenant", next(iter(sorted(memberships)), None)),
+            "default_tenant": _default_tenant(user),
             "auth_generation": user.get("auth_generation", 0), "token_sha256": user["token_sha256"],
         })
 
@@ -315,7 +320,7 @@ class AccessPolicy:
         return {"user_id": user_id, "display_name": user.get("display_name", user_id),
                 "is_admin": user.get("admin") is True,
                 "memberships": memberships,
-                "default_tenant": user.get("default_tenant", next(iter(sorted(memberships)), None)),
+                "default_tenant": _default_tenant(user),
                 "policy_revision": revision, "access_revision": cls.access_revision(policy, user_id)}
 
     def authorize(self, token, tenant, permission, profile=None) -> AccessScope:

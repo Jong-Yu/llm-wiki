@@ -9,8 +9,10 @@ from copy import deepcopy
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
+import re
+import stat
 from threading import Lock
-from core.common.json_codec import canonical_json_hash
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.storage_layout import personal_root
 from core.modules.sources import files
 from core.modules.sources.contracts import identifier, SourceLimitError
@@ -95,8 +97,16 @@ class PersonalStore:
 
     def _names(self, kind):
         # 사용자의 기록은 개수로 막지 않는다. 오래 쓸수록 쌓이는 것이 정상이다.
-        current = files.entries(self.store, self.root / kind)
-        legacy = files.entries(self.store, self.legacy_root / kind)
+        def records(directory):
+            for name in files.entries(self.store, directory):
+                # 예전 원자 교체에서 남은 정규 임시 파일만 목록에서 제외하고 보존한다.
+                if re.fullmatch(r"\.source-[a-z0-9_]{8}\.tmp", name):
+                    info = (directory / name).stat(follow_symlinks=False)
+                    if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                        continue
+                yield name
+        current = list(records(self.root / kind))
+        legacy = list(records(self.legacy_root / kind))
         if set(current) & set(legacy):
             raise PersonalCorruptError("Duplicate personal records in both layouts")
         return sorted([*current, *legacy])
@@ -104,7 +114,8 @@ class PersonalStore:
     def _publish(self, kind, record_id, value):
         """공통 원자 기록의 바이트 한도 오류를 개인 기록의 오류로 구분한다."""
         try:
-            files.write_json(self.store, self._path(kind, record_id), value, maximum=_maximum(kind))
+            path = self._path(kind, record_id)
+            files.write_json(self.store, path, value, maximum=_maximum(kind), staging_dir=path.parent.parent)
         except SourceLimitError as error:
             raise PersonalLimitError("The complete personal record exceeds its byte limit") from error
 
@@ -260,14 +271,16 @@ class PersonalStore:
             return {"record": value, "revision": canonical_json_hash(value), "request_id": request_id,
                     "request_confirmed": True, "replayed": True, "changed": False}
 
-    def append(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit):
+    def append(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit,
+               publish_basis=None):
         """같은 파일에 새 이벤트를 추가하며 오래된 revision으로 기록을 덮지 않는다."""
         identifier(request_id)
         with self._coordination(create=True):
             return self.append_locked(kind, record_id, request_id, expected_revision, payload, event, actor,
-                                      before_commit=before_commit)
+                                      before_commit=before_commit, publish_basis=publish_basis)
 
-    def append_locked(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit):
+    def append_locked(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit,
+                      publish_basis=None):
         """이미 공통 조정 잠금을 가진 복합 작업에서 같은 추가 절차를 재사용한다.
 
         공개 append와 달리 잠금을 다시 얻지 않는다. 위키 반영/답변 제출처럼
@@ -283,13 +296,26 @@ class PersonalStore:
             return {"record": value, "revision": canonical_json_hash(value), "changed": False, "replayed": True}
         if canonical_json_hash(value) != expected_revision:
             raise PersonalConflictError()
-        if kind != "conversations" and len(value["events"]) >= MAX_EVENTS:
+        # 재전송이면 당시 영수증을 그대로 돌려주고 새 요청만 현재 검토를 대조한다.
+        if callable(event):
+            event = event()
+        # 질문 실행의 마지막 한 칸은 답변 저장·취소·실패 기록에 남겨 둔다.
+        limit = MAX_EVENTS
+        if kind == "question-runs" and event["runtime"]["status"] == "running":
+            limit -= 1
+        if kind != "conversations" and len(value["events"]) >= limit:
             raise PersonalLimitError("Personal event count limit reached")
         previous = value["events"][-1]["hash"] if value["events"] else None
         added = {**deepcopy(event), "id": request_id, "recorded_at": timestamp(), "actor": actor, "previous_hash": previous}
         added["hash"] = canonical_json_hash(added)
         value["events"].append(added)
         value["requests"][request_id] = fingerprint
+        if publish_basis is not None:
+            # 다시 지울 수 없는 근거를 공개하기 전에 대화 크기와 현재 권한까지 확인한다.
+            if len(canonical_json_bytes(value)) > MAX_CONVERSATION_BYTES:
+                raise PersonalLimitError("The complete personal record exceeds its byte limit")
+            before_commit()
+            publish_basis()
         before_commit()
         self._publish(kind, record_id, value)
         return {"record": value, "revision": canonical_json_hash(value), "changed": True, "replayed": False}

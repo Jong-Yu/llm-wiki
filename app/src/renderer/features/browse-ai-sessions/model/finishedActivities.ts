@@ -100,11 +100,14 @@ export function recordFinished(
     (item: AiActivity): boolean => !alive.has(activityKey(item)),
   );
   const store = readStore(scopeKey);
-  // 다시 돌고 있는 작업은 새로 끝날 때 다시 알려야 하므로 확인 기록에서 뺍니다.
+  // 재개한 작업은 이전 종료 결과와 확인 기록을 모두 빼고 새 종료를 기다립니다.
+  const items = store.items.filter(
+    (item: FinishedActivity): boolean => !alive.has(activityKey(item)),
+  );
   const dismissed = store.dismissed.filter(
     (key: string): boolean => !alive.has(key),
   );
-  const known = new Set(store.items.map(activityKey));
+  const known = new Set(items.map(activityKey));
   const endedAt = new Date().toISOString();
   const added: FinishedActivity[] = ended
     .filter((item: AiActivity): boolean => !known.has(activityKey(item)))
@@ -116,11 +119,16 @@ export function recordFinished(
       ...(item.conversationId ? { conversationId: item.conversationId } : {}),
       ...(item.proposalId ? { proposalId: item.proposalId } : {}),
     }));
-  if (added.length === 0 && dismissed.length === store.dismissed.length) return;
+  if (
+    added.length === 0 &&
+    items.length === store.items.length &&
+    dismissed.length === store.dismissed.length
+  )
+    return;
   writeStore(scopeKey, {
     seenAt: store.seenAt,
     dismissed,
-    items: [...added, ...store.items],
+    items: [...added, ...items],
   });
 }
 

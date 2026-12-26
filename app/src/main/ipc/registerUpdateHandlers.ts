@@ -33,15 +33,18 @@ export function registerUpdateHandlers(
   );
   ipcMain.handle(
     UPDATE_CHANNELS.install,
-    (event: IpcMainInvokeEvent, ...args: unknown[]): UpdateResult => {
+    async (
+      event: IpcMainInvokeEvent,
+      ...args: unknown[]
+    ): Promise<UpdateResult> => {
       if (!isAppSender(event, getWindow, rendererLocation)) return FORBIDDEN;
       if (args.length !== 0) return NO_ARGUMENTS;
-      if (!updater.install()) {
+      if (!(await updater.install())) {
         return {
           ok: false,
           error: {
             code: 'not_ready',
-            message: '설치할 수 있는 업데이트가 없습니다.',
+            message: '업데이트 설치를 시작하지 않았습니다.',
           },
         };
       }

@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mock } from 'node:test';
+import type { FileHandle } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import {
   mkdir,
+  open,
   readFile,
   readdir,
   stat,
@@ -10,13 +14,15 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog } from 'electron';
 import type { SaveDialogReturnValue } from 'electron';
-import type {
-  AnalysisContext,
+import { ArtifactService } from '../../src/main/backend/ArtifactService';
+import {
+  type AnalysisContext,
   ConnectionService,
 } from '../../src/main/backend/ConnectionService';
 import { apiFailure } from '../../src/main/backend/readApi';
+import { markdownToXlsx } from '../../src/main/backend/documentFormats';
 import {
   MarkdownExportService,
   saveMarkdownExport,
@@ -31,6 +37,181 @@ import type {
   MarkdownExportResult,
 } from '../../src/shared/contracts/fileExports.contract';
 import { verifyFileUi } from '../web-test/fileUi';
+
+/** Excel 정밀도를 넘는 소수는 원문으로, 안전한 소수는 숫자로 저장합니다. */
+async function verifyXlsxDecimals(): Promise<void> {
+  const content =
+    '| 값 |\n|---|\n| 999999999999999.99 |\n| 100000000000000.01 |\n' +
+    '| 123456789012345.5 |\n| 12.25 |\n| -12345678901234.50 |\n';
+  const cells = execFileSync(
+    'python3',
+    [
+      '-c',
+      `
+import io, json, sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as book:
+    strings = [s.findtext('{*}t') for s in ET.fromstring(book.read('xl/sharedStrings.xml'))]
+    sheet = ET.fromstring(book.read('xl/worksheets/sheet1.xml'))
+    values = []
+    for cell in sheet.findall('.//{*}c')[1:]:
+        value = cell.findtext('{*}v')
+        values.append(strings[int(value)] if cell.get('t') == 's' else float(value))
+    print(json.dumps(values))
+`,
+    ],
+    { input: await markdownToXlsx(content, '소수'), encoding: 'utf8' },
+  );
+  assert.deepEqual(JSON.parse(cells), [
+    '999999999999999.99',
+    '100000000000000.01',
+    '123456789012345.5',
+    12.25,
+    -12345678901234.5,
+  ]);
+}
+
+/** 시트 이름과 중복 번호 앞에서 이모지가 잘려도 최종 이름은 서로 달라야 합니다. */
+async function verifyXlsxSheetNames(): Promise<void> {
+  const long = '가'.repeat(30);
+  const short = '나'.repeat(26);
+  const headings = [
+    long,
+    long + '😀',
+    short + ' (2)',
+    short + '😀',
+    short + '😀',
+  ];
+  const content = headings
+    .map((heading: string): string => `# ${heading}\n\n| 값 |\n|---|\n| 1 |`)
+    .join('\n\n');
+  const names = execFileSync(
+    'python3',
+    [
+      '-c',
+      `
+import io, json, sys, zipfile, xml.etree.ElementTree as ET
+with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as book:
+    workbook = ET.fromstring(book.read('xl/workbook.xml'))
+    print(json.dumps([sheet.get('name') for sheet in workbook.findall('.//{*}sheet')]))
+`,
+    ],
+    { input: await markdownToXlsx(content, '시트'), encoding: 'utf8' },
+  );
+  assert.deepEqual(JSON.parse(names), [
+    long,
+    '가'.repeat(27) + ' (2)',
+    short + ' (2)',
+    short + '😀',
+    short + ' (3)',
+    '본문',
+  ]);
+}
+
+/** 산출물 일부만 쓴 뒤 실패해도 같은 이름으로 다시 내려받을 수 있어야 합니다. */
+async function verifyArtifactDownload(
+  context: AnalysisContext,
+  output: string,
+): Promise<void> {
+  const connection = new ConnectionService();
+  connection.analysisContext = async (): Promise<AnalysisContext> => ({
+    ...context,
+    active: { ...context.active, serverUrl: 'https://fixture.invalid/api/v1/' },
+  });
+  connection.isAnalysisCurrent = (): boolean => true;
+  const service = new ArtifactService(connection);
+  const bytes = Buffer.from('검증한 산출물');
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const { userId, connectionId, policyRevision } = context.active;
+  const { tenant, profile } = context.selection;
+  const id = '1'.repeat(32);
+  const request = {
+    connectionId,
+    expectedScope: { userId, tenant, profileId: profile, policyRevision },
+    jobId: id,
+    extractionId: id,
+    artifactId: id,
+    expectedSha256: sha256,
+    sizeBytes: bytes.length,
+    filename: '산출물.bin',
+  };
+  const filePath = join(output, request.filename);
+  const file = await open(import.meta.filename, 'r');
+  const prototype: FileHandle = Object.getPrototypeOf(file);
+  await file.close();
+  const choose = mock.method(
+    dialog,
+    'showSaveDialog',
+    async (): Promise<SaveDialogReturnValue> => ({ canceled: false, filePath }),
+  );
+  const fetch = mock.method(
+    globalThis,
+    'fetch',
+    async (url: unknown): Promise<Response> =>
+      String(url).includes('/artifacts/')
+        ? new Response(bytes, {
+            headers: {
+              'content-type': 'application/octet-stream',
+              'content-length': String(bytes.length),
+              'x-artifact-sha256': sha256,
+            },
+          })
+        : Response.json({
+            meta: { trace_id: id },
+            data: {
+              access: {
+                user_id: userId,
+                tenant,
+                profile_id: profile,
+                policy_revision: policyRevision,
+                domain: null,
+                viewpoint: null,
+              },
+              manifest: {
+                job_id: id,
+                extraction_id: id,
+                extraction_revision: sha256,
+                run_id: id,
+                tenant,
+                user_id: userId,
+                read_source_bundle: { bundle_id: id, bundle_revision: sha256 },
+              },
+              artifacts: [
+                {
+                  artifact_id: id,
+                  artifact_revision: sha256,
+                  sha256,
+                  size_bytes: bytes.length,
+                },
+              ],
+            },
+          }),
+  );
+  const partial = mock.method(
+    prototype,
+    'writeFile',
+    async function (this: FileHandle): Promise<never> {
+      await this.write(bytes.subarray(0, 4));
+      throw Object.assign(new Error('공간 부족'), { code: 'ENOSPC' });
+    },
+  );
+  try {
+    const failed = await service.download(request);
+    assert.equal(partial.mock.callCount(), 1);
+    assert.ok(!failed.ok && failed.error.code === 'file_transfer_failed');
+    assert.deepEqual(await readdir(output), []);
+    partial.mock.restore();
+    assert.ok((await service.download(request)).ok);
+    assert.deepEqual(await readFile(filePath), bytes);
+    await writeFile(filePath, '기존 파일');
+    assert.equal((await service.download(request)).ok, false);
+    assert.equal(await readFile(filePath, 'utf8'), '기존 파일');
+    assert.deepEqual(await readdir(output), [request.filename]);
+  } finally {
+    partial.mock.restore();
+    fetch.mock.restore();
+    choose.mock.restore();
+  }
+}
 
 /** ESM 모듈 평가를 완료한 다음 Electron ready와 실제 IPC를 검증합니다. */
 async function run(): Promise<void> {
@@ -152,6 +333,7 @@ async function run(): Promise<void> {
   }
 
   try {
+    await verifyArtifactDownload(context, output);
     await Promise.all([window.loadURL(renderer), other.loadURL(renderer)]);
     let checks = 0;
     assert.deepEqual(await invoke([request], window, true), {
@@ -351,6 +533,10 @@ async function run(): Promise<void> {
       Buffer.from(request.content, 'utf8'),
     );
     checks++;
+
+    await verifyXlsxDecimals();
+    await verifyXlsxSheetNames();
+    checks += 2;
 
     // DOCX·PDF: 내장 변환기가 올바른 파일 시그니처로 저장하고, 원본 HTML은 실행 글자로 남지 않습니다.
     const converting = new MarkdownExportService(connection, {

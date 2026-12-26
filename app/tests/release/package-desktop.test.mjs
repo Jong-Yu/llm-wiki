@@ -11,11 +11,13 @@ import {
 } from 'app-builder-lib';
 import {
   access,
+  lstat,
   mkdir,
   mkdtemp,
   readFile,
   realpath,
   rm,
+  rmdir,
   symlink,
   writeFile,
 } from 'node:fs/promises';
@@ -29,6 +31,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
+import * as releaseWorkspace from '../../scripts/release-workspace.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const source = await readFile(
@@ -215,6 +218,7 @@ async function execute(t, args, options = {}) {
       );
     trace.builds.push(config);
     const output = resolve(fixtureApp, config.config.directories.output);
+    await options.beforeBuild?.(fixtureApp, output);
     mkdirSync(output, { recursive: true });
     writeFileSync(join(output, 'artifact.exe'), 'packaged output');
     if (options.signalDuringBuild) {
@@ -233,9 +237,13 @@ async function execute(t, args, options = {}) {
     console: { error: (...values) => trace.consoleErrors.push(values) },
   });
   const modules = {
+    './release-workspace.mjs': releaseWorkspace,
     'node:child_process': { spawn, spawnSync },
     'node:fs/promises': {
       access,
+      lstat,
+      mkdir,
+      rmdir,
       async mkdtemp(prefix) {
         const path = await mkdtemp(prefix);
         trace.staging.push(path);
@@ -559,6 +567,32 @@ for (const [args, host, platform, architecture, folder] of [
     }
   });
 }
+
+await test('포터블 빌더가 파일을 쓰기 전에도 같은 출력 경로의 두 번째 빌드를 막는다', async (t) => {
+  let other;
+  const first = await execute(t, ['--portable'], {
+    async beforeBuild(app, output) {
+      other = await execute(t, ['--portable', '--output-dir', output]);
+    },
+  });
+  assert.equal(first.error, undefined);
+  assert.equal(other.trace.builds.length, 0);
+  assert.match(other.error.message, /Portable output already exists/);
+});
+
+await test('일반 패키징이 배포 폴더를 쓰는 동안 릴리스 정리를 막는다', async (t) => {
+  const result = await execute(t, ['--portable'], {
+    async beforeBuild(app) {
+      await assert.rejects(async () => {
+        const work = await releaseWorkspace.createReleaseWorkspace(app);
+        await work.close();
+      }, /다른 릴리스/);
+    },
+  });
+  assert.equal(result.error, undefined);
+  const next = await releaseWorkspace.createReleaseWorkspace(result.fixtureApp);
+  await next.close();
+});
 
 await test('portable output override keeps its new directory separate from installed release files', async (t) => {
   const result = await execute(t, [

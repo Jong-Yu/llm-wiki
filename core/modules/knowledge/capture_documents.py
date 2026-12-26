@@ -32,8 +32,10 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
                 raise FileNotFoundError(document)
         else:
             try:
-                source = DocumentSnapshot(raw_source.decode("utf-8"), sha256(raw_source).hexdigest())
-            except UnicodeError as error:
+                content = raw_source.decode("utf-8")
+                fields = source_fields(content, include_body=True)
+                source = DocumentSnapshot(content, sha256(raw_source).hexdigest())
+            except (ValueError, TypeError) as error:
                 self._validated_error("source", document, error)
                 raise
     except (OSError, ValueError, TypeError):
@@ -91,7 +93,7 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
               "review_revision": self._component("review", document)["revision"] if full else None,
               "state_revision": None if snapshot is None else snapshot["state_revision"]}
     source_entry = None if source is None else {"content": source.content, "revision": source.revision,
-        **source_fields(source.content, include_body=True),
+        **fields,
         "line_start": 1 if source.content else 0,
         "line_end": len(source.content.splitlines())}
     graph_valid = full and ("graph", document) not in self.errors and machine["status"] == "ready" and not machine.get("needs_reextraction", False)

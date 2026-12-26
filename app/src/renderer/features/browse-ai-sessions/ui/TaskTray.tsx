@@ -103,8 +103,11 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
     }
     const before = previous.current;
     // 이전 공간에서 보던 실행을 새 공간에서 끝난 것으로 기록하지 않습니다.
-    if (before?.key === scopeKey)
-      recordFinished(scopeKey, before.rows, activities);
+    recordFinished(
+      scopeKey,
+      before?.key === scopeKey ? before.rows : [],
+      activities,
+    );
     previous.current = { key: scopeKey, rows: activities };
   }, [activities, scopeKey]);
   const [open, setOpen] = useState(false);

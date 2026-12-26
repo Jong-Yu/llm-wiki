@@ -5,7 +5,10 @@ import type {
   RecoveryKind,
   RecoveryResult,
 } from '@contracts/recovery.contract';
-import type { RecoveryScope } from '@main/backend/ProtectedRecoveryStore';
+import type {
+  RecoveryScope,
+  RecoveryWrite,
+} from '@main/backend/ProtectedRecoveryStore';
 import type { RecoveryStore } from '@main/backend/RecoveryService';
 
 type MemoryScope = { identity: string; entries: RecoveryEntry[] };
@@ -84,33 +87,36 @@ export class WebMemoryRecoveryStore implements RecoveryStore {
     payload: string | null,
     expectedRevision: string | null,
     current: () => boolean,
+    companion?: RecoveryWrite,
   ): Promise<RecoveryResult> {
     if (!current()) return failure('scope_changed');
     const address = scopeKey(scope);
     const entries = this.#scopes.get(address)?.entries ?? [];
-    const prior = entries.find(
-      (entry: RecoveryEntry): boolean =>
-        entry.kind === kind && entry.key === key,
-    );
-    if ((prior?.revision ?? null) !== expectedRevision)
-      return failure('recovery_conflict');
-    const next = entries.filter(
-      (entry: RecoveryEntry): boolean => entry !== prior,
-    );
+    const next = entries.slice();
     const changedEntries: RecoveryEntry[] = [];
-    if (payload !== null) {
-      const parsed = recoveryEntrySchema.safeParse({
-        kind,
-        key,
-        payload,
-        revision: createHash('sha256')
-          .update(`${randomUUID()}:${payload}`)
-          .digest('hex'),
-        savedAt: new Date().toISOString(),
-      });
-      if (!parsed.success) return failure('invalid_request');
-      changedEntries.push(parsed.data);
-      next.push(parsed.data);
+    for (const write of [{ kind, key, payload, expectedRevision }, companion]) {
+      if (!write) continue;
+      const index = next.findIndex(
+        (entry: RecoveryEntry): boolean =>
+          entry.kind === write.kind && entry.key === write.key,
+      );
+      if ((next[index]?.revision ?? null) !== write.expectedRevision)
+        return failure('recovery_conflict');
+      if (index >= 0) next.splice(index, 1);
+      if (write.payload !== null) {
+        const parsed = recoveryEntrySchema.safeParse({
+          kind: write.kind,
+          key: write.key,
+          payload: write.payload,
+          revision: createHash('sha256')
+            .update(`${randomUUID()}:${write.payload}`)
+            .digest('hex'),
+          savedAt: new Date().toISOString(),
+        });
+        if (!parsed.success) return failure('invalid_request');
+        changedEntries.push(parsed.data);
+        next.push(parsed.data);
+      }
     }
     if (next.length > MAX_ENTRIES) return failure('recovery_too_large');
     let total = Buffer.byteLength(JSON.stringify(next));

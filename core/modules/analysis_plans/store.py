@@ -12,6 +12,7 @@ from core.common.json_codec import canonical_json_hash
 from core.common.sensitive import mask_units
 from core.modules.analysis_inputs import files as inputs_files, capture
 from core.modules.analysis_inputs.contracts import InputConflictError, InputLimitError, InputCorruptError
+from core.modules.analysis_jobs import queries as job_queries
 from core.modules.analysis_jobs.store import JobStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
@@ -335,16 +336,21 @@ class PlanStore:
         jobs, results = JobStore(self.store, rulesets=self.rulesets), []
         for output in manifest["plan"]["outputs"]:
             child_request = stable_id("plan-job", plan_id, request_id, output["document"])
-            try:
-                receipt = jobs.request_receipt(tenant=self.actor["tenant"], user_id=self.actor["user_id"], request_id=child_request)
-                if receipt["job_id"] is not None:
-                    job = jobs.query(receipt["job_id"], tenant=self.actor["tenant"], user_id=self.actor["user_id"])
-                    expected = {"plan_id": plan_id, "plan_revision": revision, "document": output["document"]}
-                    if job["events"][0]["details"].get("analysis_plan") != expected:
-                        raise InputCorruptError("The stored handoff request points to a different plan")
-                results.append({"document": output["document"], **receipt})
-            except FileNotFoundError:
-                results.append({"document": output["document"], "request_id": child_request, "state": "not_received"})
+            expected = {"plan_id": plan_id, "plan_revision": revision, "document": output["document"]}
+            with self.sources._coordination_lock():
+                try:
+                    record = job_queries.request_record(jobs, self.actor["tenant"], self.actor["user_id"], child_request)
+                except FileNotFoundError:
+                    results.append({"document": output["document"], "request_id": child_request, "state": "not_received"})
+                    continue
+                if record["job"]["events"][0]["details"].get("analysis_plan") != expected:
+                    raise InputCorruptError("저장된 인계 요청이 다른 계획을 가리킵니다.")
+                receipt = job_queries.request_receipt_locked(jobs, record)
+            if receipt["state"] == "complete":
+                job = jobs.query(receipt["job_id"], tenant=self.actor["tenant"], user_id=self.actor["user_id"])
+                if job["events"][0]["details"].get("analysis_plan") != expected:
+                    raise InputCorruptError("공개된 작업이 다른 계획을 가리킵니다.")
+            results.append({"document": output["document"], **receipt})
         return {"handoff_id": request_id, "plan_id": plan_id, "plan_revision": revision,
                 "jobs": results, "execution_started": False, "read_only": True}
 

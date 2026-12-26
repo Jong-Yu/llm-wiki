@@ -25,9 +25,14 @@ function sessionEntry(
   proposalId: string,
 ): SessionEntry {
   const existing = sessions.get(key);
-  if (existing) return existing;
-  const session = new ProposalSession(scope, gateway, executionGateway);
+  if (existing && !existing.session.needsRecoveryRetry) return existing;
+  const session =
+    existing?.session ?? new ProposalSession(scope, gateway, executionGateway);
   const ready = (async (): Promise<void> => {
+    if (existing) {
+      await existing.ready;
+      if (!session.needsRecoveryRetry) return;
+    }
     const digest = await crypto.subtle.digest(
       'SHA-256',
       new TextEncoder().encode(JSON.stringify([document, proposalId])),

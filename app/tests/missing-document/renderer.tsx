@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { MissingDocument } from '@renderer/features/browse-document-library';
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
+import { WorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import type { ConnectionResult } from '@contracts/connection.contract';
 import type {
   DocumentListRequest,
@@ -42,15 +43,18 @@ function Where(): JSX.Element {
 /** 실제 ‘찾을 수 없음’ 컴포넌트를 실제 격리 API와 연결한 최소 화면입니다. */
 function Harness(): JSX.Element {
   const [restored, setRestored] = useState(0);
+  const location = useLocation();
   return (
     <main className="p-4">
-      <MissingDocument
-        path="온도센서-인터페이스.md"
-        onRestored={(): void => {
-          window.restoredCalls += 1;
-          setRestored(restored + 1);
-        }}
-      />
+      <WorkspaceActivity active={location.pathname === '/document'}>
+        <MissingDocument
+          path="온도센서-인터페이스.md"
+          onRestored={(): void => {
+            window.restoredCalls += 1;
+            setRestored(restored + 1);
+          }}
+        />
+      </WorkspaceActivity>
       <Where />
     </main>
   );

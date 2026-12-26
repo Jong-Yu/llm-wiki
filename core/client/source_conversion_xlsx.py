@@ -119,7 +119,7 @@ def styles_metadata(archive, relations, sheets):
     return values
 
 
-def read_structure(path):
+def read_structure(path, *, populated_bounds=None):
     """원문에 명시된 병합/표/숨김 정보만 읽는다. 머리글 의미를 추정하지 않는다."""
     structure = {"format": "xlsx_structure_v1", "sheets": [], "defined_names": [], "issues": []}
     with ZipFile(path) as archive:
@@ -144,6 +144,12 @@ def read_structure(path):
             populated = {cell.attrib["r"] for cell in root.iter(f"{{{NS}}}c") if cell.find(f"{{{NS}}}f") is not None
                 or any(item.text for item in cell if item.tag == f"{{{NS}}}v")
                 or any(item.text for item in cell.iter(f"{{{NS}}}t"))}
+            if populated_bounds is not None:
+                rows = columns = 0
+                for address in populated:
+                    column, row, _, _ = bounds(address)
+                    rows, columns = max(rows, row), max(columns, column)
+                populated_bounds[name] = rows, columns
             rectangles = []
             for merged in root.findall(f"{{{NS}}}mergeCells/{{{NS}}}mergeCell"):
                 reference = merged.attrib["ref"]; rectangle = bounds(reference)

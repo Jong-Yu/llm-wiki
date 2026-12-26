@@ -10,6 +10,7 @@ from core.client.post_extraction import compare_stored_extraction
 from core.client.transport import AnalysisClientError
 from core.modules.ontology.store import OntologyStore
 from core.modules.personal.comparisons import ComparisonStore
+from core.runtime.client_platform import write_new
 from core.tests.poc_analysis import test_draft_workflow as fixture
 from core.tests.poc_analysis.test_post_extraction import ContinuedFixtureAdapter
 
@@ -36,6 +37,28 @@ class PostExtractionRecordFailureTests(unittest.IsolatedAsyncioTestCase):
     async def setup_server(self):
         """기존 격리 HTTP/MCP 저장 fixture만 재사용하며 기존 시험을 중복 상속하지 않는다."""
         await fixture.DraftWorkflowTests.setup_server(self)
+
+    @fixture.isolated_server
+    async def test_creation_receipt_failure_closes_comparison_even_if_disk_stays_full(self):
+        adapter = ContinuedDraftAdapter()
+
+        def full(path, raw):
+            if path.name != "request-01.json":
+                raise OSError("저장 공간 부족")
+            write_new(path, raw)
+
+        with patch("core.client.comparison.write_new", full):
+            result = await fixture.DraftWorkflowTests.execute(self, adapter)
+        execution = result["ai_execution"]
+        self.assertEqual(execution["status"], "stored")
+        comparison = execution["comparison"]
+        self.assertEqual(comparison["status"], "incomplete")
+        self.assertEqual(comparison["local_record_error"], "comparison_local_record_failed")
+        scope = self.policy.authorize(self.user["token"], self.tenant, "read")
+        saved = ComparisonStore(scope).read(comparison["comparison_id"])
+        self.assertEqual((saved["status"], saved["lookup_count"]), ("incomplete", 0))
+        self.assertEqual(saved["result"]["failure"], "comparison_local_record_failed")
+        self.assertEqual((adapter.extractions, adapter.continuations), (1, []))
 
     @fixture.isolated_server
     async def test_summary_write_failure_preserves_stored_workflow_and_server_comparison(self):

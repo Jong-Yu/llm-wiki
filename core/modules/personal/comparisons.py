@@ -154,6 +154,9 @@ class ComparisonStore:
         current = self._knowledge(basis["document"])
         if any(current.get(key) != basis.get(key) for key in REVISION_FIELDS):
             raise PersonalConflictError()
+        return self._prepare_target(basis, current)
+
+    def _prepare_target(self, basis, current):
         return {"basis": deepcopy(basis),
                 "source": {"document": basis["document"], "revision": basis["source_revision"],
                            "content": document_revision(self.store, basis["document"], basis["source_revision"])},
@@ -166,6 +169,9 @@ class ComparisonStore:
         """현재 참조와의 차이만 표시하고 이전 후보나 원문을 갱신하지 않는다."""
         documents, changed, unavailable = {}, [], []
         refs = [record["data"]["basis"]]
+        for event in record["events"]:
+            if event.get("kind") == "lookup":
+                refs.extend(event["result"].get("documents", []))
         for match in _references(record).values():
             target = match["target_ref"]
             if target["kind"] == "anchor":
@@ -237,6 +243,8 @@ class ComparisonStore:
                 "basis": {"document": document, **{key: current.get(key) for key in REVISION_FIELDS}},
                 "seed_terms": terms, "seed_terms_truncated": truncated, "lookup_limit": MAX_STEPS,
                 "contract_version": "knowledge-comparison-v1", "human_approval": False}
+        # 게시 직후 검토가 바뀌어도 생성 응답에는 커밋 때 확인한 판본을 제공한다.
+        target = self._prepare_target(data["basis"], current)
         own_id = sha256(f"{KIND}:{self.scope.tenant}:{self.scope.user_id}:{request_id}".encode()).hexdigest()[:32]
         def guard():
             before_commit()
@@ -253,7 +261,9 @@ class ComparisonStore:
             if any(now.get(key) != data["basis"][key] for key in REVISION_FIELDS):
                 raise PersonalConflictError()
         made = self.personal.create(KIND, request_id, payload, data, self.actor, before_commit=guard)
-        return {**self._project(made["record"]), "target_input": self._target_input(made["record"]), "replayed": made["replayed"]}
+        if made["replayed"]:
+            target = self._target_input(made["record"])
+        return {**self._project(made["record"]), "target_input": target, "replayed": made["replayed"]}
 
     def read(self, record_id, *, step_id=None, include_target=False):
         record = self.personal.read(KIND, record_id)["record"]
@@ -357,8 +367,14 @@ class ComparisonStore:
         documents = []
         for document in detail["documents"]:
             claims = [claim for claim in document.get("claims", []) if claim["claim_id"] == target.get("claim_id")]
-            entity_ids = {value for claim in claims for value in (claim["value"].get("subject"), claim["value"].get("object"), claim["value"].get("entity"))}
-            entities = [entity for entity in document.get("effective_graph", {}).get("entities", []) if entity["id"] in entity_ids]
+            values = [claim.get(key) for claim in claims for key in ("value", "reviewed_value", "source_reviewed_value")]
+            if target.get("document") == document["document"]:
+                values.append(target.get("snapshot"))
+            # 원문 앵커는 주장에 그대로 두고 개체 ID만 그래프에서 찾는다.
+            entity_ids = {value[key] for value in values if isinstance(value, dict)
+                          for key in ("subject", "object", "entity") if isinstance(value.get(key), str)}
+            graph = document.get("effective_graph") or {}
+            entities = [entity for entity in graph.get("entities", []) if entity["id"] in entity_ids]
             projected = {"document": document["document"], **{key: document.get(key) for key in REVISION_FIELDS},
                          "claims": claims, "entities": entities,
                          "policies": document.get("policies", []) if operation == "document" else

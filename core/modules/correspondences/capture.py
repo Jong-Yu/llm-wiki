@@ -35,6 +35,7 @@ class _Capture:
         self.closure_cache = {}
         self.total_bytes = 0
         self.byte_limit = limits.MAX_CAPTURE_BYTES if byte_limit is None else byte_limit
+        self.budget_exhausted = False
         self.application_context = owner._application_context(application_context)
         self.at = datetime.now(timezone.utc) if as_of is None else schema.instant(as_of, "as_of")
 
@@ -50,20 +51,26 @@ class _Capture:
             self.raw[key] = None
             return None
         try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
                 raise corrupt("Dependency must be a regular file")
+            if limit is not None and info.st_size > limit:
+                raise corrupt("Stored component exceeds its byte limit")
+            if info.st_size > self.byte_limit - self.total_bytes:
+                self.budget_exhausted = True
+                raise CorrespondenceLimitError("Dependency capture exceeds its byte budget")
             with os.fdopen(descriptor, "rb") as stream:
                 descriptor = None
-                budget = self.byte_limit - self.total_bytes
-                raw = stream.read((budget if limit is None else min(limit, budget)) + 1)
+                # 읽다가 실패해도 이미 사용한 예산을 다음 대응에서 다시 쓰지 않는다.
+                self.total_bytes += info.st_size
+                raw = stream.read(info.st_size)
+                self.total_bytes -= info.st_size - len(raw)
+                after = os.fstat(stream.fileno())
+                if len(raw) != info.st_size or after.st_size != info.st_size or after.st_mtime_ns != info.st_mtime_ns:
+                    raise OSError("의존 자료를 읽는 동안 파일이 변경되었습니다.")
         finally:
             if descriptor is not None:
                 os.close(descriptor)
-        if limit is not None and len(raw) > limit:
-            raise corrupt("Stored component exceeds its byte limit")
-        if self.total_bytes + len(raw) > self.byte_limit:
-            raise CorrespondenceLimitError("Dependency capture exceeds its byte budget")
-        self.total_bytes += len(raw)
         self.raw[key] = raw
         return raw
 
@@ -72,6 +79,16 @@ class _Capture:
             raw = self.read(self.owner._path(cid), limits.MAX_CORRESPONDENCE_BYTES)
             self.ledgers[cid] = (raw, None if raw is None else self.owner._ledger(raw, cid))
         return self.ledgers[cid]
+
+    def referenced_ledger(self, cid, stack, reached):
+        if cid in stack:
+            raise CorrespondenceValidationError("Correspondence dependency cycles are forbidden")
+        if len(stack) > limits.MAX_REFERENCE_DEPTH:
+            raise CorrespondenceLimitError("Correspondence reference depth exceeds four")
+        reached.add(cid)
+        if len(reached) > limits.MAX_DEPENDENCY_CORRESPONDENCES:
+            raise CorrespondenceLimitError("Correspondence closure exceeds eight other ledgers")
+        return self.ledger(cid)
 
     def document(self, document, full=False):
         owner = self.owner
@@ -91,6 +108,7 @@ class _Capture:
             from core.modules.reviews.contracts import ReviewCorruptError, MAX_REVIEW_BYTES
             graph_raw = self.read(owner.ontology._path(document), ontology_limits.MAX_ONTOLOGY_BYTES, corrupt=OntologyCorruptError)
             review_raw = self.read(owner.reviews._path(document), MAX_REVIEW_BYTES, corrupt=ReviewCorruptError)
+            result["graph_review_bytes"] = len(graph_raw or b"") + len(review_raw or b"")
             # Parse even stale dependencies; malformed histories are never missing.
             if graph_raw is not None:
                 _stored_graph(graph_raw, document)
@@ -108,6 +126,20 @@ class _Capture:
             status = "missing" if graph_raw is None else "stale" if snapshot is None else snapshot["status"]
             result.update(full={**base, **{k: tokens[k] for k in ("graph_revision", "review_revision", "state_revision")}, "graph_status": status, "references": []}, snapshot=snapshot)
         return result
+
+    def check_publication_budget(self, encoded, dependencies):
+        # 변경 준비에만 쓴 옛 원장·근거는 빼고, 새 원장과 중복 제거된 현재 의존 목록으로 다음 조회 비용을 계산한다.
+        size = len(encoded)
+        for row in dependencies["documents"]:
+            captured = self.docs[row["document"]]
+            size += len(captured["raw"] or b"")
+            if "graph_revision" in row:
+                size += captured["graph_review_bytes"]
+        for row in dependencies["correspondences"]:
+            raw, _ = self.ledgers[row["correspondence_id"]]
+            size += len(raw or b"")
+        if size > self.byte_limit:
+            raise CorrespondenceLimitError("저장 후 대응 조회에 필요한 자료가 읽기 한도를 초과합니다.")
 
     def collect(self, values, root, stack=None, reached=None):
         # 대응이 실제로 참조한 문서/대응을 따라가 의존 manifest를 만든다. 순환 경로와 누락을 확인한다.
@@ -175,14 +207,7 @@ class _Capture:
         references = list({_hash(ref): ref for ref in references}.values())
         for ref in references:
             cid = ref["correspondence_id"]
-            if cid in stack:
-                raise CorrespondenceValidationError("Correspondence dependency cycles are forbidden")
-            if len(stack) > limits.MAX_REFERENCE_DEPTH:
-                raise CorrespondenceLimitError("Correspondence reference depth exceeds four")
-            reached.add(cid)
-            if len(reached) > limits.MAX_DEPENDENCY_CORRESPONDENCES:
-                raise CorrespondenceLimitError("Correspondence closure exceeds eight other ledgers")
-            raw, ledger = self.ledger(cid)
+            raw, ledger = self.referenced_ledger(cid, stack, reached)
             if ledger is None:
                 row = {"correspondence_id": cid, "correspondence_revision": None, "dependencies_digest": None, "status": "missing", "references": []}
                 status, current_id = "missing", None

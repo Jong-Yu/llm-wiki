@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { ChatAccess } from '../api/knowledgeChat.api';
 import { requestChat } from '../api/knowledgeChat.api';
 import type { ChatThread } from './chatState';
+import type { ChatMessage } from './chatTranscript';
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const summarySchema = z.object({
@@ -31,6 +32,7 @@ export function threadMark(
     // 실행 기록은 끝난 뒤에도 남으므로 서버에 답이 없고 끝남 알림도 없을 때만 진행 중입니다.
     const notice = thread.runNotices.find(
       (item: ChatThread['runNotices'][number]): boolean =>
+        item.runId === thread.runId &&
         item.questionTurnId === thread.questionTurnId,
     );
     if (notice) return notice.status === 'failed' ? 'failed' : null;
@@ -75,11 +77,15 @@ export function useConversationStatus(
   selected: ChatThread | null,
   /** 고른 대화의 기록이 바뀌면(새 답) 다시 읽습니다. */
   revision: string,
+  historyOpen: boolean,
+  visibleMessages: readonly ChatMessage[],
 ): ConversationStatus {
   const [summaries, setSummaries] = useState<
     ReadonlyMap<string, ConversationSummary>
   >(new Map());
   const live = useRef(true);
+  const loading = useRef(false);
+  const queued = useRef(false);
   const marking = useRef(new Set<string>());
   const changes = threads
     .map(
@@ -105,28 +111,50 @@ export function useConversationStatus(
           if (parsed.success) found.set(parsed.data.id, parsed.data);
         }
         cursor = value.next_cursor;
-      } while (cursor);
-      if (live.current) setSummaries(found);
+      } while (cursor && live.current && !queued.current);
+      if (live.current && !queued.current) setSummaries(found);
     } catch {
       /* 상태 점은 보조 정보라 읽지 못해도 대화는 그대로 씁니다. */
     }
   }, [access.session]);
+  // 조회 중 바뀐 대화와 목록 열기는 끝난 뒤 한 번만 다시 읽습니다.
+  const refresh = useCallback(async (): Promise<void> => {
+    if (loading.current) {
+      queued.current = true;
+      return;
+    }
+    loading.current = true;
+    do {
+      queued.current = false;
+      await load();
+    } while (live.current && queued.current);
+    loading.current = false;
+  }, [load]);
   useEffect((): (() => void) => {
     live.current = true;
     return (): void => {
       live.current = false;
     };
   }, []);
-  useEffect((): void => {
+  const scheduleRefresh = useCallback((): void => {
     queueMicrotask((): void => {
-      if (live.current) void load();
+      if (live.current) void refresh();
     });
-  }, [load, changes]);
+  }, [refresh]);
+  useEffect(scheduleRefresh, [scheduleRefresh, changes]);
+  useEffect((): void => {
+    if (historyOpen) scheduleRefresh();
+  }, [historyOpen, scheduleRefresh]);
   const current = selected?.conversationId
     ? summaries.get(selected.conversationId)
     : undefined;
+  // 목록이 본문보다 먼저 갱신되거나 이전 답변 판본을 보고 있으면 읽음 처리를 미룹니다.
+  const displayed = visibleMessages.some(
+    (message: ChatMessage): boolean =>
+      message.kind === 'answer' && message.turn.id === current?.last_answer_id,
+  );
   useEffect((): void => {
-    if (!current?.unread || !current.last_answer_id) return;
+    if (!displayed || !current?.unread || !current.last_answer_id) return;
     const key = `${current.id}:${current.last_answer_id}`;
     if (marking.current.has(key)) return;
     marking.current.add(key);
@@ -148,7 +176,7 @@ export function useConversationStatus(
       .catch((): void => {
         marking.current.delete(key);
       });
-  }, [access.session, current]);
+  }, [access.session, current, displayed]);
   const mark = useCallback(
     (thread: ChatThread): ThreadMark =>
       threadMark(
@@ -159,5 +187,16 @@ export function useConversationStatus(
       ),
     [summaries],
   );
+  const waiting = threads.some(
+    (thread: ChatThread): boolean =>
+      thread.id !== selected?.id && mark(thread) === 'running',
+  );
+  useEffect((): (() => void) | undefined => {
+    if (!waiting) return;
+    const timer = setInterval((): void => {
+      if (!loading.current) void refresh();
+    }, 2000);
+    return (): void => clearInterval(timer);
+  }, [refresh, waiting]);
   return { summaries, mark };
 }

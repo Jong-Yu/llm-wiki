@@ -13,12 +13,13 @@ import {
   access,
   readdir,
 } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { z } from 'zod';
 import { discoverAiExecutable } from '../backend/personalAi';
 import { RuntimePathPicker } from './runtimePaths';
-import type { ChoosePath } from './runtimePaths';
+import type { ChoosePath, Entry as PathEntry } from './runtimePaths';
 import type { BundledRuntimePaths } from './bundledRuntime';
 import {
   diagnoseOcr,
@@ -119,6 +120,7 @@ export function withCurrentBundledRuntime(
 }
 /** 같은 제공자의 자동 로그인 확인 사이 최소 간격입니다. */
 const AUTO_CHECK_INTERVAL_MS = 30_000;
+const LOGIN_POLL_INTERVAL_MS = 5_000;
 const aiVerificationSchema = z
   .object({
     version: z.literal(1),
@@ -145,12 +147,27 @@ function verificationKey(settings: RuntimeSettings): string {
 function digest(bytes: Buffer | null): string | null {
   return bytes ? createHash('sha256').update(bytes).digest('hex') : null;
 }
+/** 잠금 정리 오류가 파일 교체 결과나 원래 저장 오류를 덮지 않게 합니다. */
+async function releaseLock(lock: FileHandle, path: string): Promise<void> {
+  try {
+    await lock.close();
+  } catch {
+    console.warn('실행 설정 잠금 파일을 닫지 못했습니다.');
+  }
+  try {
+    await unlink(path);
+  } catch {
+    console.warn(
+      '실행 설정 잠금 파일을 삭제하지 못했습니다. 다음 저장이 차단될 수 있습니다.',
+    );
+  }
+}
 /** 비밀이 아닌 실행 경로만 저장하고 현재 실행 환경은 시작 때만 갱신합니다. */
 export class RuntimeSettingsService {
   readonly #directory: string;
   readonly #choose: ChoosePath;
   readonly #paths = new RuntimePathPicker();
-  readonly #checkedPaths = new Map<RuntimePathKind, RuntimePathCandidate>();
+  readonly #checkedPaths = new Map<RuntimePathKind, PathEntry>();
   readonly #initialVersions = new Map<RuntimePathKind, string>();
   readonly #findCli: FindCli;
   #settings: RuntimeSettings;
@@ -168,6 +185,7 @@ export class RuntimeSettingsService {
   readonly #bundled: BundledRuntimePaths | null;
   readonly #openReport: OpenReport;
   #busy = false;
+  #writes: Promise<unknown> = Promise.resolve();
   #autoCheck: { provider: AiProvider; at: number } | null = null;
   constructor(
     directory: string,
@@ -357,7 +375,7 @@ export class RuntimeSettingsService {
       const previous = this.#initial[kind];
       const saved = this.#savedSettings[kind];
       if (previous === saved) continue;
-      const item = this.#checkedPaths.get(kind);
+      const item = this.#checkedPaths.get(kind)?.candidate;
       const checked = item?.path === saved;
       result.push({
         kind,
@@ -394,7 +412,14 @@ export class RuntimeSettingsService {
     }
   }
 
-  /** 한 줄만 원자 저장합니다. 되돌릴 때도 다른 줄·모델·표시 중인 초안과 외부 변경을 보존합니다. */
+  /** 파일 검사부터 메모리 반영까지 순서대로 처리하고 실패는 해당 요청에만 반환합니다. */
+  #serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.#writes.then(operation);
+    this.#writes = result.catch((): void => {});
+    return result;
+  }
+
+  /** 첫 설치의 필수 경로 쌍 외에는 한 줄만 원자 저장하고 다른 초안은 보존합니다. */
   async savePath(
     kind: RuntimePathKind,
     candidateId: string | null,
@@ -402,17 +427,36 @@ export class RuntimeSettingsService {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
     this.#busy = true;
     try {
+      // #busy로 새 저장을 막은 뒤 이미 접수한 변경까지 반영한 판본을 사용합니다.
+      await this.#writes;
       const base = this.#savedSettings ?? this.#initial;
       const checked = candidateId
         ? await this.#paths.resolve(kind, candidateId)
         : null;
       if (!checked && base[kind] === this.#initial[kind])
         throw new Error('unchanged_path');
-      const path = checked?.path ?? this.#initial[kind];
+      const path = checked?.candidate.path ?? this.#initial[kind];
       const saved = { ...base, [kind]: path };
-      await this.#writeSettings(saved);
+      let draft = false;
+      if (
+        checked &&
+        !base.root &&
+        !base.python &&
+        (kind === 'root' || kind === 'python')
+      ) {
+        // 첫 선택은 메모리에만 두고 두 번째 선택 때 이전 후보도 다시 점검합니다.
+        const other = kind === 'root' ? 'python' : 'root';
+        const previous = this.#checkedPaths.get(other);
+        if (previous && previous.candidate.path === this.#settings[other]) {
+          await this.#paths.recheck(other, previous);
+          saved[other] = previous.candidate.path;
+        } else draft = true;
+      }
+      if (!draft) {
+        await this.#writeSettings(saved);
+        this.#savedSettings = saved;
+      }
       this.#paths.close();
-      this.#savedSettings = saved;
       this.#settings = { ...this.#settings, [kind]: path };
       this.#checks = [];
       if (checked) this.#checkedPaths.set(kind, checked);
@@ -455,7 +499,7 @@ export class RuntimeSettingsService {
   }
   /**
    * 모델은 고르는 즉시 저장하고 다음 AI 실행부터 적용합니다. 제공자·경로의 저장 전 초안은 건드리지 않고
-   * 저장된 설정(없으면 현재 설정)에 모델만 바꿔 씁니다.
+   * 저장된 설정(없으면 시작 설정)에 모델만 바꿔 씁니다.
    */
   async selectModel(
     provider: AiProvider,
@@ -464,34 +508,38 @@ export class RuntimeSettingsService {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
     const name = aiProviderSchema.parse(provider);
     const value = aiModelSchema.parse(model);
-    const base = this.#savedSettings ?? this.#settings;
-    const saved = { ...base, models: { ...base.models, [name]: value } };
-    await this.#writeSettings(saved);
-    this.#savedSettings = saved;
-    this.#settings = {
-      ...this.#settings,
-      models: { ...this.#settings.models, [name]: value },
-    };
-    // 이번 실행에 적용 중인 제공자의 모델이면 재시작 없이 새 실행부터 바로 씁니다.
-    this.#initial = {
-      ...this.#initial,
-      models: { ...this.#initial.models, [name]: value },
-    };
-    if (this.#initial.provider === name) process.env.WIKI_AI_MODEL = value;
-    return this.snapshot();
+    return this.#serialize(async (): Promise<RuntimeSnapshot> => {
+      const base = this.#savedSettings ?? this.#initial;
+      const saved = { ...base, models: { ...base.models, [name]: value } };
+      await this.#writeSettings(saved);
+      this.#savedSettings = saved;
+      this.#settings = {
+        ...this.#settings,
+        models: { ...this.#settings.models, [name]: value },
+      };
+      // 이번 실행에 적용 중인 제공자의 모델이면 재시작 없이 새 실행부터 바로 씁니다.
+      this.#initial = {
+        ...this.#initial,
+        models: { ...this.#initial.models, [name]: value },
+      };
+      if (this.#initial.provider === name) process.env.WIKI_AI_MODEL = value;
+      return this.snapshot();
+    });
   }
   /** 생각 깊이는 고르는 즉시 저장하고 다음 질문부터 씁니다(시안 CH-09, D-186). */
   async selectEffort(effort: string): Promise<RuntimeSnapshot> {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
     const value = aiEffortSchema.parse(effort);
-    const base = this.#savedSettings ?? this.#settings;
-    const saved = { ...base, effort: value };
-    await this.#writeSettings(saved);
-    this.#savedSettings = saved;
-    this.#settings = { ...this.#settings, effort: value };
-    this.#initial = { ...this.#initial, effort: value };
-    process.env.WIKI_AI_EFFORT = value;
-    return this.snapshot();
+    return this.#serialize(async (): Promise<RuntimeSnapshot> => {
+      const base = this.#savedSettings ?? this.#initial;
+      const saved = { ...base, effort: value };
+      await this.#writeSettings(saved);
+      this.#savedSettings = saved;
+      this.#settings = { ...this.#settings, effort: value };
+      this.#initial = { ...this.#initial, effort: value };
+      process.env.WIKI_AI_EFFORT = value;
+      return this.snapshot();
+    });
   }
   /**
    * 연결에 성공한 제공자를 바로 사용 제공자로 저장하고 다음 AI 실행부터 적용합니다.
@@ -501,6 +549,7 @@ export class RuntimeSettingsService {
   async #activateProvider(provider: AiProvider): Promise<void> {
     if (this.#issue || provider === this.#initial.provider) return;
     try {
+      await this.#writes;
       const saved = {
         ...(this.#savedSettings ?? this.#initial),
         provider,
@@ -522,6 +571,8 @@ export class RuntimeSettingsService {
     verifiedAt: string | null = null,
     event: string | null = null,
   ): void {
+    if (status === 'waiting_login')
+      this.#autoCheck = { provider: this.#settings.provider, at: Date.now() };
     this.#verifiedSettingsKey = verifiedAt
       ? verificationKey(this.#settings)
       : null;
@@ -615,27 +666,36 @@ export class RuntimeSettingsService {
     }
   }
   /**
-   * 연결 기록이 없을 때 이미 로그인된 CLI를 한 번 자동으로 확인합니다.
-   * 터미널을 열거나 저장하지 않으며 로그아웃·오류는 기록을 만들지 않아 '연결 전'으로 남습니다.
-   * 읽기 요청마다 CLI를 실행하지 않도록 같은 제공자는 일정 시간 안에 다시 확인하지 않습니다.
+   * 연결 전과 터미널 로그인 대기 중에만 간격을 두고 로그인 상태를 확인합니다.
+   * 대기 중에는 터미널을 연 실행기를 그대로 쓰고 로그인 성공 전까지 대기를 유지합니다.
    */
   async refreshConnection(): Promise<RuntimeSnapshot> {
     const provider = this.#settings.provider;
+    const connection = this.#connection;
+    if (
+      this.#busy ||
+      (connection &&
+        (connection.provider !== provider ||
+          connection.status !== 'waiting_login'))
+    )
+      return this.snapshot();
+    const interval = connection
+      ? LOGIN_POLL_INTERVAL_MS
+      : AUTO_CHECK_INTERVAL_MS;
     const recent =
       this.#autoCheck?.provider === provider &&
-      Date.now() - this.#autoCheck.at < AUTO_CHECK_INTERVAL_MS;
-    if (this.#busy || this.#connection?.provider === provider || recent)
-      return this.snapshot();
+      Date.now() - this.#autoCheck.at < interval;
+    if (recent) return this.snapshot();
     this.#busy = true;
     this.#autoCheck = { provider, at: Date.now() };
     try {
-      await this.#resolveDefaultCli(provider);
+      if (!connection) await this.#resolveDefaultCli(provider);
       const login = await checkCliLogin(provider, this.#settings[provider]);
       // 확인하는 동안 제공자나 연결 기록이 바뀌었으면 결과를 버립니다.
       if (
         login.status === 'logged_in' &&
         this.#settings.provider === provider &&
-        this.#connection === null
+        this.#connection === connection
       ) {
         this.#setLoggedIn(provider);
         await this.#activateProvider(provider);
@@ -656,6 +716,8 @@ export class RuntimeSettingsService {
     const name = provider === 'claude' ? 'Claude Code' : 'Codex';
     let directory: string | null = null;
     try {
+      // 호출에 쓸 모델과 확인 기록의 기준을 앞선 저장이 끝난 뒤 고정합니다.
+      await this.#writes;
       await this.#resolveDefaultCli(provider);
       const settings = { ...this.#settings };
       // AI 어댑터는 심볼릭 링크를 지나는 폴더를 거부하므로 macOS의 /var → /private/var를 풀어 둡니다.
@@ -858,9 +920,15 @@ export class RuntimeSettingsService {
   /** 기준 판본을 대조하고 원자 저장하며 진행 중 실행 환경을 유지합니다. */
   async save(): Promise<RuntimeSnapshot> {
     if (this.#busy || this.#issue) throw new Error('settings_unavailable');
-    await this.#writeSettings(this.#settings);
-    this.#savedSettings = { ...this.#settings };
-    return this.snapshot();
+    // 요청 뒤에 고른 초안은 제외하고 앞서 접수된 모델·생각 깊이만 합칩니다.
+    const draft = this.#settings;
+    return this.#serialize(async (): Promise<RuntimeSnapshot> => {
+      const { models, effort } = this.#settings;
+      const saved = { ...draft, models, effort };
+      await this.#writeSettings(saved);
+      this.#savedSettings = saved;
+      return this.snapshot();
+    });
   }
   /** 경로 검사 뒤 설정 파일을 원자적으로 바꿉니다. 저장 성공 뒤 판본만 갱신하고 메모리 상태는 호출자가 바꿉니다. */
   async #writeSettings(settings: RuntimeSettings): Promise<void> {
@@ -900,8 +968,7 @@ export class RuntimeSettingsService {
       this.#revision = digest(bytes);
     } finally {
       await unlink(temporary).catch((): void => {});
-      await lock.close();
-      await unlink(lockPath);
+      await releaseLock(lock, lockPath);
     }
   }
   /** 설정과 같은 잠금으로 성공 기록을 교체하며 다른 앱의 설정·기록 변경은 보존합니다. */
@@ -942,8 +1009,7 @@ export class RuntimeSettingsService {
         return true;
       } finally {
         await unlink(temporary).catch((): void => {});
-        await lock.close();
-        await unlink(lockPath);
+        await releaseLock(lock, lockPath);
       }
     } catch {
       return false;

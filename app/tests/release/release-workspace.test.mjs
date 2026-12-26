@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {
+import fs, {
   mkdir,
   readFile,
   readdir,
@@ -7,6 +7,7 @@ import {
   unlink,
   writeFile,
 } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import { join } from 'node:path';
 import test from 'node:test';
 import yaml from 'js-yaml';
@@ -115,6 +116,40 @@ await test('tampered old version with additional user notes is retained in full,
       'user content',
     );
     assert.deepEqual(work.state.removed, []);
+  });
+});
+
+await test('이전 배포 검증 직후 추가한 메모를 지우거나 정리 완료로 기록하지 않는다', async (t) => {
+  await fixture(async ({ app, release }) => {
+    const previous = join(release, '1.0.0');
+    await releaseFiles(previous, '1.0.0');
+    const work = await createReleaseWorkspace(app);
+    await releaseFiles(work.output, '1.1.0');
+    await work.prepare('1.1.0', true);
+    const list = fs.readdir;
+    let added = false;
+    const hook = t.mock.method(fs, 'readdir', async (path, options) => {
+      const entries = await list(path, options);
+      if (work.state.installed && path === previous && !options && !added) {
+        await writeFile(join(previous, 'notes.txt'), '개인 메모');
+        added = true;
+      }
+      return entries;
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(work.install());
+      assert.equal(added, true);
+      assert.equal(
+        await readFile(join(previous, 'notes.txt'), 'utf8'),
+        '개인 메모',
+      );
+      assert.deepEqual(work.state.removed, []);
+    } finally {
+      hook.mock.restore();
+      syncBuiltinESMExports();
+      await work.close();
+    }
   });
 });
 
@@ -265,6 +300,30 @@ await test('output added after preparation is never archived or deleted by insta
       await readFile(join(release, 'other-record.json'), 'utf8'),
       'new record',
     );
+  });
+});
+
+await test('기존 포터블 폴더 아래 생긴 다른 빌드의 출력을 옮기지 않는다', async () => {
+  await fixture(async ({ app, release }) => {
+    const parent = join(release, 'portable');
+    await mkdir(parent, { recursive: true });
+    const work = await createReleaseWorkspace(app);
+    try {
+      await releaseFiles(work.output, '2.0.0');
+      await work.prepare('2.0.0', true);
+      const output = join(parent, '0.9.0/windows-x64');
+      await mkdir(output, { recursive: true });
+      await writeFile(join(output, 'app.zip'), '다른 빌드');
+      await assert.rejects(work.assertUnchanged(), /다른 작업의 변경/);
+      await assert.rejects(work.install(), /다른 작업의 변경/);
+      assert.equal(
+        await readFile(join(output, 'app.zip'), 'utf8'),
+        '다른 빌드',
+      );
+      assert.deepEqual(work.state.retained, []);
+    } finally {
+      await work.close();
+    }
   });
 });
 

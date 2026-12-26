@@ -20,6 +20,10 @@ const envelope = z.object({
   data: knowledgeValueSchema,
   meta: z.object({ trace_id: z.string().regex(/^[a-f0-9]{32}$/) }),
 });
+const executionRejection = z.object({
+  error: z.object({ code: z.literal('proposal_state_changed') }),
+  meta: envelope.shape.meta,
+});
 const accessSchema = z.object({
   user_id: z.string(),
   tenant: z.string(),
@@ -227,10 +231,10 @@ export class AnalysisProposalsApi {
     delete input.proposal_id;
     delete input.execution_id;
     delete input.job_id;
-    const body =
-      route.method === 'GET'
-        ? undefined
-        : JSON.stringify({ ...input, profile: context.selection.profile });
+    // 분석 작업 취소는 작업 판본과 사유만 받습니다.
+    if (route.method === 'POST' && request.operation !== 'execution-cancel')
+      input.profile = context.selection.profile;
+    const body = route.method === 'GET' ? undefined : JSON.stringify(input);
     if (body && Buffer.byteLength(body, 'utf8') > 8 * 1024 * 1024)
       return {
         ok: false,
@@ -276,6 +280,11 @@ export class AnalysisProposalsApi {
                   message: '조회 중 범위가 변경되어 결과를 숨겼습니다.',
                 },
               };
+        // 실행 접수 전 판본 거절만 일반 충돌과 구분합니다.
+        const rejected =
+          request.operation === 'execution-create' &&
+          response.status === 409 &&
+          executionRejection.safeParse(data).success;
         const failure = workspaceHttpFailure(response.status, data, mutation);
         this.#connection.invalidateApiScope(
           failure.error.code,
@@ -283,7 +292,11 @@ export class AnalysisProposalsApi {
         );
         return {
           ok: false,
-          error: { ...failure.error, recovery },
+          error: {
+            ...failure.error,
+            ...(rejected ? { code: 'proposal_state_changed' } : {}),
+            recovery,
+          },
         };
       }
       const result = envelope.parse(await readWorkspaceJsonBody(response));

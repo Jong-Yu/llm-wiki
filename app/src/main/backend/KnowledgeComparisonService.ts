@@ -331,17 +331,20 @@ export class KnowledgeComparisonService {
               event.kind === 'result',
           )
         ) {
-          local = {
-            ...local,
-            status: this.#running.has(key) ? local.status : 'exited',
-            message: '새 대조 결과가 보관되었습니다.',
-            requestId: null,
-          };
           try {
             await removeProcessJournal(this.#recovery, context, entry);
           } catch {
             local = { ...local, cleanupWarning: true };
           }
+          // 영수증 조회·정리 중에도 프로세스가 먼저 끝날 수 있습니다.
+          const status = this.#local.get(key)?.status;
+          local = {
+            ...local,
+            status:
+              status === 'running' || status === 'stopping' ? status : 'exited',
+            message: '새 대조 결과가 보관되었습니다.',
+            requestId: null,
+          };
         }
       }
     } else if (
@@ -607,7 +610,7 @@ export class KnowledgeComparisonService {
     if (!run) return;
     run.stopping = true;
     const local = this.#local.get(key);
-    if (local)
+    if (local?.requestId)
       this.#local.set(key, {
         ...local,
         status: 'stopping',
@@ -711,8 +714,10 @@ export class KnowledgeComparisonService {
         if (local)
           this.#local.set(key, {
             ...local,
-            status: 'unconfirmed',
-            message: '실행이 종료되었습니다. 서버의 저장 결과를 확인해 주세요.',
+            status: local.requestId ? 'unconfirmed' : 'exited',
+            message: local.requestId
+              ? '실행이 종료되었습니다. 서버의 저장 결과를 확인해 주세요.'
+              : local.message,
           });
       },
       cleanup: (): Promise<void> => execution.cleanupAuth(),

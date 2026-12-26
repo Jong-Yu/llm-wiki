@@ -43,6 +43,7 @@ type OntologyCorrectionPageProps = {
   onSaved: (receipt: CorrectionReceipt) => void;
   onInvalidate: () => void;
   onDiscard: () => void;
+  onRestart: () => void;
 };
 type SaveState =
   | { phase: 'idle' | 'saving' }
@@ -57,6 +58,7 @@ export function OntologyCorrectionPage({
   onSaved,
   onInvalidate,
   onDiscard,
+  onRestart,
 }: OntologyCorrectionPageProps): JSX.Element {
   const focusAnchor = useOntologyTaskFocus(open);
   const errorId = useId();
@@ -75,6 +77,7 @@ export function OntologyCorrectionPage({
     };
   }, []);
   const blocked =
+    state.phase === 'saving' ||
     state.phase === 'saved' ||
     (state.phase === 'error' &&
       (state.error.code === 'outcome_unknown' ||
@@ -172,11 +175,7 @@ export function OntologyCorrectionPage({
           <Button variant="ghost" onClick={onClose}>
             초안 보관하고 닫기
           </Button>
-          <Button
-            type="submit"
-            form={formId}
-            disabled={blocked || state.phase === 'saving'}
-          >
+          <Button type="submit" form={formId} disabled={blocked}>
             {state.phase === 'saving'
               ? '저장 중…'
               : state.phase === 'error'
@@ -234,6 +233,16 @@ export function OntologyCorrectionPage({
                       <Icon name="external-link" size={14} />
                     </Link>
                   )}
+                  {state.error.code === 'conflict' && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={onRestart}
+                    >
+                      초안 버리고 다시 시작
+                    </Button>
+                  )}
                 </AlertDescription>
               </Alert>
             )}
@@ -265,7 +274,7 @@ export function OntologyCorrectionPage({
                       data-slot="range-reset"
                       aria-label="처음 근거로 되돌리기"
                       title="처음 근거로 되돌리기"
-                      disabled={!rangeChanged}
+                      disabled={blocked || !rangeChanged}
                       className="rounded-sm bg-transparent p-0.5 hover:bg-primary/10 disabled:opacity-40"
                       onClick={(): void => setRange(original)}
                     >
@@ -291,6 +300,7 @@ export function OntologyCorrectionPage({
               <label className="grid gap-2 text-sm font-medium">
                 조건
                 <Input
+                  disabled={blocked}
                   {...form.register('condition')}
                   aria-invalid={!!form.formState.errors.condition}
                   aria-describedby={
@@ -326,7 +336,7 @@ export function OntologyCorrectionPage({
                   typeof basis.assertion.value[field] === 'string' ? (
                     <label key={field}>
                       {field === 'subject' ? '주어' : '목적어'}
-                      <select {...form.register(field)}>
+                      <select disabled={blocked} {...form.register(field)}>
                         {basis.assertion.knowledge.machineGraph.entities.map(
                           (
                             entity: (typeof basis.assertion.knowledge.machineGraph.entities)[number],
@@ -343,6 +353,7 @@ export function OntologyCorrectionPage({
               <label>
                 {attribute ? '속성 이름' : '관계'}
                 <input
+                  disabled={blocked}
                   {...form.register('label')}
                   aria-invalid={!!form.formState.errors.label}
                   aria-describedby={
@@ -361,6 +372,7 @@ export function OntologyCorrectionPage({
                   <label>
                     속성 값
                     <input
+                      disabled={blocked}
                       {...form.register('value')}
                       aria-invalid={!!form.formState.errors.value}
                       aria-describedby={

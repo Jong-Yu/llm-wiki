@@ -15,7 +15,7 @@ export type ChoosePath = (
   kind: RuntimePathKind,
   hint?: string,
 ) => Promise<string | null>;
-type Entry = { candidate: RuntimePathCandidate; identity: string };
+export type Entry = { candidate: RuntimePathCandidate; identity: string };
 /** 프로그램을 호출하지 않고 필요한 파일·권한과 설치 폴더에 명시된 버전만 확인합니다. */
 async function inspect(
   kind: RuntimePathKind,
@@ -161,18 +161,20 @@ export class RuntimePathPicker {
   }
 
   /** 저장 직전에도 이번에 고른 파일과 같은 대상인지 다시 확인합니다. */
-  async resolve(
-    kind: RuntimePathKind,
-    id: string,
-  ): Promise<RuntimePathCandidate> {
+  async resolve(kind: RuntimePathKind, id: string): Promise<Entry> {
     const item = this.#entries.find(
       (row: Entry): boolean => row.candidate.id === id,
     );
     if (!item || kind !== this.#kind) throw new Error('path_session_expired');
+    return this.recheck(kind, item);
+  }
+
+  /** 선택 창을 닫은 뒤에도 첫 설치 때 보관한 후보가 같은 대상인지 대조합니다. */
+  async recheck(kind: RuntimePathKind, item: Entry): Promise<Entry> {
     const verified = await inspect(kind, item.candidate.path);
     if (!verified || item.identity !== verified.identity)
       throw new Error('path_changed');
-    return verified.candidate;
+    return verified;
   }
 
   #view(

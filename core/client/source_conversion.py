@@ -5,7 +5,6 @@
 """
 
 import asyncio
-from contextlib import suppress
 import errno
 from hashlib import sha256
 import json
@@ -23,7 +22,7 @@ from uuid import uuid4
 import httpx2
 from core.common.sensitive import mask_report
 from core.runtime.client_platform import is_windows, private_directory
-from core.runtime.client_process import WindowsJob, process_arguments, spawn_options, stop_windows
+from core.runtime.client_process import WindowsJob, process_arguments, signal_owned_group, spawn_options, stop_windows
 from .analysis import _private_directory, server_url
 from .transport import AnalysisClientError, api_call, request_when_free
 from .source_conversion_worker import atomic_json, transient_checkpoint_error
@@ -123,8 +122,7 @@ async def stop_worker(process):
         return
     # worker가 먼저 끝나도 OCR/Office 자식이 같은 전용 세션에 남을 수 있다.
     # 직접 만든 group만 정리하며 사용자의 다른 프로그램에는 신호를 보내지 않는다.
-    with suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
+    await signal_owned_group(process, signal.SIGKILL)
     await process.wait()
 
 
@@ -167,11 +165,12 @@ async def read_checkpoint(path, *, final=False):
 
 async def run_worker(original, format, result_path, *, ocr, language, timeout, cancel_file, emit,
                      idle_timeout=MAX_IDLE_SECONDS, selected_page=None, pictures=None):
+    deadline = time.monotonic() + timeout
     scratch = Path(tempfile.mkdtemp(prefix="scratch-", dir=result_path.parent))
     failure_path = scratch / "worker-failure.json"
     environment = {**os.environ, "TMPDIR": str(scratch), "TEMP": str(scratch), "TMP": str(scratch)}
     process, job = None, None
-    reason, previous, deadline = None, None, time.monotonic() + timeout
+    reason, previous = None, None
     idle_deadline = time.monotonic() + idle_timeout
     latest = None
     failure = None
@@ -219,7 +218,7 @@ async def run_worker(original, format, result_path, *, ocr, language, timeout, c
                 reason = "conversion_idle_timeout"
                 await stop_worker(process)
                 break
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(min(0.1, max(0, deadline - time.monotonic())))
         await process.wait()
         if process.returncode != 0 and reason is None:
             failure = worker_exit_failure(failure_path, process.returncode)
@@ -333,7 +332,7 @@ async def submit_report(http, base, query, body, user_id, emit):
                 "error": {"code": "report_save_unconfirmed"}}
 
 
-async def read_pictures(original, conversion, result_path, pictures, ai, *, language, ocr, timeout, idle_timeout,
+async def read_pictures(original, conversion, result_path, pictures, ai, *, language, ocr, deadline, idle_timeout,
                         cancel_file):
     """자신 없는 그림을 AI로 다시 읽은 변환을 만든다. 어느 단계가 실패해도 먼저 끝낸 변환을 그대로 쓴다(D-198)."""
     from .picture_ai import FAILED, OMITTED, read_pending
@@ -341,14 +340,21 @@ async def read_pictures(original, conversion, result_path, pictures, ai, *, lang
     try:
         if conversion.get("worker_failure") or conversion["state"] not in {"complete", "partial"} or cancelled(cancel_file):
             return conversion, summary
-        summary = await read_pending(pictures, cancel_file=cancel_file, **ai)
-        if summary["read"] and timeout > 1 and not cancelled(cancel_file):
+        summary = await read_pending(pictures, cancel_file=cancel_file, deadline=deadline, **ai)
+        remaining = deadline - time.monotonic()
+        if summary["read"] and not cancelled(cancel_file):
+            if remaining <= 0:
+                raise AnalysisClientError("ai_picture_text_not_applied")
             second = await run_worker(original, conversion["format"], pictures / "conversion.json", ocr=ocr,
-                language=language, timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file,
+                language=language, timeout=remaining, idle_timeout=idle_timeout, cancel_file=cancel_file,
                 emit=lambda stage, **values: None, pictures=pictures)
-            # 같은 단위를 끝까지 다시 만든 결과만 채택한다.
-            if (not second.get("worker_failure") and second["state"] in {"complete", "partial"}
-                    and [unit["unit_id"] for unit in second["units"]] == [unit["unit_id"] for unit in conversion["units"]]):
+            # 같은 단위라도 새 미독이 생기거나 먼저 읽은 글자가 사라지면 첫 결과를 유지한다.
+            if (time.monotonic() < deadline and not second.get("worker_failure")
+                    and second["state"] in {"complete", "partial"}
+                    and set(second["unread_ranges"]) <= set(conversion["unread_ranges"])
+                    and len(second["units"]) == len(conversion["units"])
+                    and all(old["unit_id"] == new["unit_id"] and (not old["content"].strip() or new["content"].strip())
+                            for old, new in zip(conversion["units"], second["units"]))):
                 conversion = second
             else:
                 summary["errors"].append("ai_picture_text_not_applied")
@@ -371,19 +377,20 @@ async def convert_original(path, format, result_path, *, ocr, language, timeout,
                            selected_page=None, ai=None):
     """이 PC의 원본 파일을 읽어 가린 변환 보고를 만든다. 보고, 그림 읽기 결과, 보고를 쓴 파일을 함께 돌려준다."""
     options = {"selected_page": selected_page} if selected_page is not None else {}
-    started, pictures, summary = time.monotonic(), None, None
+    deadline, pictures, summary = time.monotonic() + timeout, None, None
     if ai is not None and ocr != "never":
         pictures = options["pictures"] = result_path.parent / "pictures"
         private_directory(pictures, exist_ok=False)
     conversion = await run_worker(path, format, result_path,
                                   ocr="always" if selected_page is not None else ocr, language=language,
-                                  timeout=timeout, idle_timeout=idle_timeout, cancel_file=cancel_file, emit=emit, **options)
+                                  timeout=deadline - time.monotonic(), idle_timeout=idle_timeout,
+                                  cancel_file=cancel_file, emit=emit, **options)
     if conversion.pop("_checkpoint_unread", False):
         # 마지막 조회에 실패한 경우 취소·후처리 오류도 작업자의 최신 파일과 분리한다.
         result_path = result_path.parent / "attempt-conversion.json"
     if pictures is not None:
         conversion, summary = await read_pictures(path, conversion, result_path, pictures, ai,
-            language=language, ocr=ocr, timeout=timeout - (time.monotonic() - started),
+            language=language, ocr=ocr, deadline=deadline,
             idle_timeout=idle_timeout, cancel_file=cancel_file)
     masked = mask_report(conversion)
     if masked is not conversion:
@@ -422,6 +429,9 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
     def emit(stage, **values):
         if on_event:
             on_event({"schema_version": 1, "type": "progress", "request_id": request_id, "stage": stage, **values})
+    def check_cancel():
+        if cancelled(cancel_file):
+            raise AnalysisClientError("conversion_cancelled")
     base = base_url + f"/api/v1/tenants/{tenant}"
     query = "?" + urlencode({"profile": profile}) if profile else ""
     owned_http = http is None
@@ -429,8 +439,7 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
         http = httpx2.AsyncClient(headers={"Authorization": "Bearer " + token}, timeout=15,
                                   trust_env=False, follow_redirects=False)
     try:
-        if cancelled(cancel_file):
-            raise AnalysisClientError("conversion_cancelled")
+        check_cancel()
         catalog = await api_call(http, "GET", base + "/sources/" + source_ref["source_id"] + query)
         if (catalog.get("source_id") != source_ref["source_id"]
                 or catalog.get("current_version") != source_ref["source_version"]
@@ -492,7 +501,10 @@ async def convert_source(*, base_url, tenant, token, source_ref, work_dir, profi
             if submit and conversion["state"] != "cancelled":
                 if needs_parts(body):
                     from .source_conversion_parts import submit as submit_parts
-                    local["receipt"] = await submit_parts(http, base, query, body, catalog["access"]["user_id"], emit)
+                    local["receipt"] = await submit_parts(http, base, query, body, catalog["access"]["user_id"], emit,
+                                                          check_cancel=check_cancel)
+                    if local["receipt"]["state"] == "unconfirmed":
+                        check_cancel()
                 else:
                     local["receipt"] = await submit_report(http, base, query, body, catalog["access"]["user_id"], emit)
         local["state"] = "report_unconfirmed" if local["receipt"]["state"] == "unconfirmed" else conversion["state"]

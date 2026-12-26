@@ -121,6 +121,14 @@ export function TrashPanel({
       />
     );
   if (!model.page) return <LoadingRows rows={4} />;
+  if (items.length === 0 && model.page.incomplete)
+    return (
+      <ErrorState
+        title="휴지통 항목을 모두 확인하지 못했습니다"
+        description="보이지 않는 항목이 있을 수 있습니다. 다시 불러와 주세요."
+        onRetry={model.refresh}
+      />
+    );
   if (items.length === 0)
     return (
       <div className="mt-3.5 grid place-items-center gap-2 rounded-lg border border-dashed py-16 text-center">

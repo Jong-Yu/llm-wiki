@@ -4,6 +4,7 @@ import type { AiActivity } from '@contracts/aiSessions.contract';
 import { aiArguments, personalAi } from './personalAi';
 import type { PersonalAi } from './personalAi';
 import type { ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
@@ -19,6 +20,7 @@ import type { ProcessRecovery } from './processRecovery';
 import type { RecoveryEntry } from '@contracts/recovery.contract';
 import {
   assertPersonalRuntime,
+  createLocalExecution,
   createPrivateExecution,
   spawnPersonalProcess,
   personalRuntimePaths,
@@ -27,7 +29,7 @@ import {
   stopPersonalProcess,
   runningActivities,
 } from './personalProcess';
-import type { PrivateExecution } from './personalProcess';
+import type { LocalExecution } from './personalProcess';
 import type {
   QuestionSession,
   QuestionCreateRequest,
@@ -236,10 +238,12 @@ export class QuestionRunService {
     const result = await this.#api(context, `question-runs/${runId}`);
     if (!result.ok) return result;
     try {
-      await this.#restoreRun(context, session, runId);
       const detail = projectQuestion(result.value, session, runId);
-      detail.local =
-        this.#local.get(keyFor(session, runId)) ?? idleQuestionLocal();
+      const key = keyFor(session, runId);
+      const restored = this.#local.has(key)
+        ? undefined
+        : await this.#restoreRun(context, session, runId);
+      detail.local = this.#local.get(key) ?? idleQuestionLocal();
       const requestId = detail.local.requestId;
       if (
         requestId &&
@@ -269,12 +273,11 @@ export class QuestionRunService {
           detail.answerReadError =
             '마지막 답변 요청의 저장 영수증을 확인하지 못했습니다. 다시 실행하지 말고 조회해 주세요.';
       }
-      if (
-        detail.receipts.some(
-          (receipt: (typeof detail.receipts)[number]): boolean =>
-            receipt.saved === true,
-        )
-      ) {
+      const saved = detail.receipts.filter(
+        (receipt: (typeof detail.receipts)[number]): boolean =>
+          receipt.saved === true,
+      );
+      if (saved.length) {
         const conversation = await this.#api(
           context,
           `conversations/${detail.conversationId}`,
@@ -290,24 +293,24 @@ export class QuestionRunService {
             '저장 영수증은 확인했지만 답변 본문을 읽지 못했습니다. 다시 조회해 주세요.';
       }
       if (!this.#connection.isAnalysisCurrent(context)) return changed();
-      if (
-        !this.#running.has(keyFor(session, runId)) &&
-        detail.receipts.some(
-          (receipt: (typeof detail.receipts)[number]): boolean =>
-            receipt.saved === true,
-        )
-      ) {
+      const cancelledBeforeAnswer =
+        detail.status === 'cancelled' && !detail.receipts.length && !requestId;
+      if (!this.#running.has(key) && (cancelledBeforeAnswer || saved.length)) {
         try {
-          const entries = await readProcessJournal(
-            this.#recovery,
-            context,
-            'pending-question-run',
-          );
-          const entry =
-            entries.find(
-              (value: RecoveryEntry): boolean => value.key === `run:${runId}`,
-            ) ?? null;
-          await removeProcessJournal(this.#recovery, context, entry);
+          const journal =
+            restored === undefined
+              ? await this.#restoreRun(context, session, runId)
+              : restored;
+          if (
+            journal &&
+            !this.#running.has(key) &&
+            (!journal.requestId ||
+              saved.some(
+                (receipt: (typeof saved)[number]): boolean =>
+                  receipt.request_id === journal.requestId,
+              ))
+          )
+            await removeProcessJournal(this.#recovery, context, journal.entry);
         } catch {
           detail.local = { ...detail.local, cleanupWarning: true };
         }
@@ -363,9 +366,8 @@ export class QuestionRunService {
     context: AnalysisContext,
     session: QuestionSession,
     runId: string,
-  ): Promise<void> {
+  ): Promise<{ entry: RecoveryEntry; requestId: string | null } | null> {
     const key = keyFor(session, runId);
-    if (this.#local.has(key)) return;
     const entries = await readProcessJournal(
       this.#recovery,
       context,
@@ -374,7 +376,7 @@ export class QuestionRunService {
     const entry = entries.find(
       (value: RecoveryEntry): boolean => value.key === `run:${runId}`,
     );
-    if (!entry) return;
+    if (!entry) return null;
     const value = z
       .object({
         operation: z.literal('run'),
@@ -383,12 +385,14 @@ export class QuestionRunService {
       })
       .parse(JSON.parse(entry.payload));
     if (value.runId !== runId) throw new Error('recovery_mismatch');
-    this.#setLocal(key, {
-      ...idleQuestionLocal(),
-      status: 'exited',
-      phase: 'receipt-check',
-      requestId: value.requestId,
-    });
+    if (!this.#local.has(key))
+      this.#setLocal(key, {
+        ...idleQuestionLocal(),
+        status: 'exited',
+        phase: value.requestId ? 'receipt-check' : '',
+        requestId: value.requestId,
+      });
+    return { entry, requestId: value.requestId };
   }
 
   /** 과거 실행을 여는 것은 읽기이며 AI를 재시작하지 않습니다. */
@@ -528,6 +532,12 @@ export class QuestionRunService {
     try {
       const context = await this.#context(request);
       if ('ok' in context) return context;
+      // 서버 상태를 읽는 사이 답변 요청이 추가되면 이 판본의 교체가 실패해야 합니다.
+      const prior = await this.#restoreRun(
+        context,
+        request,
+        request.questionRunId,
+      );
       const detail = await this.#detail(
         context,
         request,
@@ -542,10 +552,12 @@ export class QuestionRunService {
         );
       if (
         detail.data.receipts.length ||
+        prior?.requestId ||
         detail.data.local.requestId ||
         detail.data.local.phase === 'receipt-check' ||
         !(
-          detail.data.status === 'queued' ||
+          (detail.data.status === 'queued' &&
+            detail.data.leaseStatus === 'none') ||
           (detail.data.status === 'running' &&
             detail.data.leaseStatus === 'expired' &&
             request.reclaim)
@@ -564,6 +576,7 @@ export class QuestionRunService {
         epoch,
         detail.data.conversationId,
         detail.data.question,
+        prior?.entry.revision ?? null,
       );
       return this.#detail(context, request, request.questionRunId);
     } catch {
@@ -638,21 +651,18 @@ export class QuestionRunService {
     request: QuestionSearchTermsRequest,
   ): Promise<QuestionSearchTermsResult> {
     const none: QuestionSearchTermsResult = { terms: [] };
+    // 같은 질문의 검색도 별도 실행이므로 각 임시 폴더를 지울 때까지 추적합니다.
+    const finish = this.#starts.begin(randomUUID());
     const abort = new AbortController();
     this.#requests.add(abort);
-    let execution: PrivateExecution | null = null;
+    let execution: LocalExecution | null = null;
     try {
       const context = await this.#context(request);
-      if ('ok' in context) return none;
+      if ('ok' in context || abort.signal.aborted) return none;
       const runtime = await this.#runtime();
       await assertPersonalRuntime(runtime);
       await access(join(runtime.projectRoot, 'tools/search_terms_cli.py'));
-      // 이 실행은 서버에 접속하지 않으므로 실제 토큰 대신 자리표시 값을 둡니다.
-      execution = await createPrivateExecution(
-        runtime,
-        runtime.privateRoot,
-        'unused',
-      );
+      execution = await createLocalExecution(runtime, runtime.privateRoot);
       const questionFile = join(execution.workDirectory, 'question.txt');
       await writeFile(questionFile, request.question, {
         encoding: 'utf8',
@@ -674,7 +684,12 @@ export class QuestionRunService {
           '--ai-timeout',
           '30',
         ],
-        { maxBytes: 65_536, timeoutMs: 40_000, signal: abort.signal },
+        {
+          maxBytes: 65_536,
+          timeoutMs: 40_000,
+          terminateGraceMs: 5_000,
+          signal: abort.signal,
+        },
       );
       if (abort.signal.aborted || output.timedOut || output.tooLarge)
         return none;
@@ -690,13 +705,13 @@ export class QuestionRunService {
     } catch {
       return none;
     } finally {
-      this.#requests.delete(abort);
       if (execution) {
-        await execution.cleanupAuth().catch((): void => {});
         await rm(execution.directory, { recursive: true, force: true }).catch(
           (): void => {},
         );
       }
+      this.#requests.delete(abort);
+      finish?.();
     }
   }
 
@@ -704,11 +719,13 @@ export class QuestionRunService {
   async webSearch(
     request: QuestionWebSearchRequest,
   ): Promise<QuestionWebSearchResult> {
-    const context = await this.#context(request);
-    if ('ok' in context) throw new Error('scope_changed');
+    const finish = this.#starts.begin(randomUUID());
     const abort = new AbortController();
     this.#requests.add(abort);
     try {
+      const context = await this.#context(request);
+      if ('ok' in context || abort.signal.aborted)
+        throw new Error('scope_changed');
       const runtime = await this.#runtime();
       if (abort.signal.aborted || !this.#connection.isAnalysisCurrent(context))
         throw new Error('scope_changed');
@@ -724,6 +741,7 @@ export class QuestionRunService {
       return result;
     } finally {
       this.#requests.delete(abort);
+      finish?.();
     }
   }
 
@@ -768,6 +786,7 @@ export class QuestionRunService {
     epoch: number,
     conversationId: string,
     question: string,
+    expectedJournalRevision: string | null,
   ): Promise<void> {
     const execution = await createPrivateExecution(
       runtime,
@@ -789,6 +808,7 @@ export class QuestionRunService {
           stateRevision: request.expectedStateRevision,
           requestId: null,
         },
+        expectedJournalRevision,
       );
       if (epoch !== this.#epoch || !this.#connection.isAnalysisCurrent(context))
         throw new Error('scope_changed');
@@ -879,10 +899,11 @@ export class QuestionRunService {
                 );
             })
             .catch((): void => {
+              if (this.#running.get(key) !== running) return;
               const latest = this.#local.get(key);
               if (latest)
                 this.#setLocal(key, { ...latest, cleanupWarning: true });
-              void this.stop();
+              void this.#stopOne(key);
             });
         }
         this.#setLocal(key, {

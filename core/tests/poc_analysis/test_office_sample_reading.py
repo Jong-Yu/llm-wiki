@@ -130,6 +130,30 @@ class WordTests(unittest.TestCase):
         self.assertTrue(value["complete"])
         self.assertTrue(any("small_picture_not_ocr" in item for item in value["warnings"]))
 
+    def test_pagination_fields_omit_only_their_results_around_version_numbers(self):
+        from docx.oxml import parse_xml
+        from docx.oxml.ns import nsdecls
+        simple = '<w:fldSimple w:instr=" PAGE "><w:r><w:t>7</w:t></w:r></w:fldSimple>'
+        complex_field = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
+                         '<w:r><w:instrText> PA</w:instrText></w:r><w:r><w:instrText>GE </w:instrText></w:r>'
+                         '<w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>8</w:t></w:r>'
+                         '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+
+        def build(document):
+            document.add_paragraph("본문")
+            section = document.sections[0]
+            for part, before, after in ((section.header, simple, complex_field),
+                                        (section.footer, complex_field, simple)):
+                part._element.append(parse_xml(
+                    f'<w:p {nsdecls("w")}><w:r><w:t>규정 v3 </w:t></w:r>{after}'
+                    f'<w:r><w:t>/</w:t></w:r>{before}<w:r><w:t> 운영 지침 v2</w:t></w:r></w:p>'))
+
+        value = self.convert(build)
+        self.assertTrue(value["complete"])
+        notes = value["units"][-1]["content"]
+        for title in ("머리글", "바닥글"):
+            self.assertIn(f"### {title}\n\n- 규정 v3 / 운영 지침 v2", notes)
+
     def test_bold_larger_text_becomes_headings_only_without_heading_styles(self):
         from docx.shared import Pt
 

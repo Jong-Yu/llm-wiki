@@ -1,5 +1,5 @@
 import { Button } from '@renderer/shared/ui/Button';
-import { useRef, useState, useSyncExternalStore } from 'react';
+import { useRef, useSyncExternalStore } from 'react';
 import type { SubmitEvent, JSX } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import type { FieldErrors } from 'react-hook-form';
@@ -11,20 +11,12 @@ import { TextField } from '@renderer/shared/ui/TextField';
 import { TextareaField } from '@renderer/shared/ui/TextareaField';
 import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { useAiConnection } from '@renderer/platform/aiConnection';
-import {
-  checkTargetExistence,
-  findFreeTarget,
-} from '../api/importRegistration.api';
 import type { ImportScope } from '../api/importRegistration.api';
 import type { ImportRegistrationSession } from '../model/ImportRegistrationSession';
 import { importDocumentSchema } from '../model/importDocument.schema';
 import type { ImportDocumentValues } from '../model/importDocument.schema';
 import { importProcessingSession } from '../model/importProcessingSessions';
-import {
-  baseNameFromTitle,
-  targetWithNumber,
-  titleFromFilename,
-} from '../model/importTargetName';
+import { titleFromFilename } from '../model/importTargetName';
 import styles from './ImportDocumentContent.module.scss';
 import { CircleAlertIcon, RefreshCwIcon } from 'lucide-react';
 import {
@@ -60,22 +52,17 @@ export function ImportDocumentForm({
   const content = useWatch({ control: form.control, name: 'content' });
   const title = useWatch({ control: form.control, name: 'title' });
   const replacement = session.replacement;
-  const [checking, setChecking] = useState(false);
+  const checking = state.nameCheck?.status === 'checking';
+  const conflict =
+    state.nameCheck?.status === 'conflict' ? state.nameCheck : null;
   const locked =
-    checking ||
+    form.formState.isSubmitting ||
     state.busy ||
     state.requestId !== null ||
     !scope.canRegister ||
     !scope.canPrepare;
   const errors = form.formState.errors;
   const fileButton = useRef<HTMLButtonElement>(null);
-  /** 같은 이름의 문서가 있을 때 사용자의 선택을 기다리는 등록 값입니다. */
-  const [conflict, setConflict] = useState<{
-    values: ImportDocumentValues;
-    existing: string;
-    numbered: string;
-  } | null>(null);
-
   /** 숨긴 파일 참조에 오류가 나면 실제 파일 선택 행동으로 초점을 보냅니다. */
   function focusMissingFile(errors: FieldErrors<ImportDocumentValues>): void {
     if (errors.fileId && kind === 'file') fileButton.current?.focus();
@@ -91,7 +78,6 @@ export function ImportDocumentForm({
   async function chooseFile(): Promise<void> {
     const selected = await session.chooseFile();
     if (!selected) return;
-    setConflict(null);
     form.setValue('fileId', selected.fileId, { shouldValidate: true });
     session.updateDraft(form.getValues());
   }
@@ -102,49 +88,20 @@ export function ImportDocumentForm({
       : values.kind === 'file' && state.file
         ? titleFromFilename(state.file.filename)
         : values.title.trim();
-    const base = baseNameFromTitle(documentTitle);
-    const resolved: ImportDocumentValues = {
+    if (locked || checking || conflict) return;
+    const completed = await session.checkAndSubmit(state.draft, {
       ...values,
       title: documentTitle,
-      targetDocument: targetWithNumber(base, 1),
-    };
-    if (locked) return;
-    setChecking(true);
-    const existence = await checkTargetExistence(
-      scope,
-      resolved.targetDocument,
-    );
-    if (existence === 'exists') {
-      const numbered = await findFreeTarget(scope, base, targetWithNumber);
-      setChecking(false);
-      if (numbered) {
-        setConflict({
-          values: resolved,
-          existing: resolved.targetDocument,
-          numbered,
-        });
-        return;
-      }
-      form.setError('root', {
-        message:
-          '같은 이름의 문서가 있고 번호를 붙일 이름을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
-      });
-      return;
-    }
-    setChecking(false);
-    if (existence === 'unknown') {
-      form.setError('root', {
-        message:
-          '저장할 이름을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
-      });
-      return;
-    }
-    await register(resolved);
+    });
+    if (completed) startPreparation();
   }
-  /** 확정한 값으로 원본을 등록하고 이어서 변환·추출을 자동으로 시작합니다. */
-  async function register(values: ImportDocumentValues): Promise<void> {
-    setConflict(null);
-    await session.submit(values);
+  /** 현재 초안에 제안한 번호만 사용합니다. */
+  async function registerNumbered(): Promise<void> {
+    if (!conflict || session.getSnapshot().nameCheck !== conflict) return;
+    await session.submit({
+      ...conflict.values,
+      targetDocument: conflict.numbered,
+    });
     startPreparation();
   }
   /** 사용자가 요청한 등록의 완료 영수증에만 후속 변환을 연결합니다. */
@@ -171,7 +128,6 @@ export function ImportDocumentForm({
         void form.handleSubmit(submit, focusMissingFile)(event);
       }}
       onChange={(): void => {
-        setConflict(null);
         session.updateDraft(form.getValues());
       }}
       noValidate
@@ -342,9 +298,9 @@ export function ImportDocumentForm({
           )}
         </WorkspaceSection>
       </fieldset>
-      {errors.root && (
+      {state.nameCheck?.status === 'error' && (
         <p className={styles.error} role="alert">
-          {errors.root.message}
+          {state.nameCheck.message}
         </p>
       )}
       {conflict && (
@@ -352,18 +308,15 @@ export function ImportDocumentForm({
           <CircleAlertIcon />
           <AlertTitle>이름이 겹칩니다</AlertTitle>
           <AlertDescription>
-            ‘{conflict.existing.replace(/\.md$/, '')}’ 문서가 이미 있습니다.
-            기존 문서는 덮어쓰지 않습니다.
+            ‘{conflict.values.targetDocument.replace(/\.md$/, '')}’ 문서가 이미
+            있습니다. 기존 문서는 덮어쓰지 않습니다.
           </AlertDescription>
           <AlertActions>
             <KitButton
               size="sm"
               disabled={locked}
               onClick={(): void => {
-                void register({
-                  ...conflict.values,
-                  targetDocument: conflict.numbered,
-                });
+                void registerNumbered();
               }}
             >
               번호를 붙여 등록 ({conflict.numbered.replace(/\.md$/, '')})
@@ -371,7 +324,7 @@ export function ImportDocumentForm({
             <KitButton
               size="sm"
               variant="ghost"
-              onClick={(): void => setConflict(null)}
+              onClick={session.dismissConflict}
             >
               취소
             </KitButton>
@@ -407,6 +360,7 @@ export function ImportDocumentForm({
           type="submit"
           disabled={
             locked ||
+            checking ||
             !!conflict ||
             (kind === 'file' ? !state.file : !title.trim() || !content.trim())
           }

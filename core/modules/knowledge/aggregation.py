@@ -14,6 +14,7 @@ from core.modules.documents.listing import (
 )
 from core.modules.documents.store import StorageBusyError
 from core.modules.documents.history import list_versions
+from core.modules.reviews.state import _scope
 from core.modules.reviews.store import ReviewStore
 from core.modules.correspondences.store import CorrespondenceStore
 from core.modules.correspondences.schema import identifier
@@ -119,10 +120,16 @@ def _queue_items(resources, skipped, states):
                 if decision in states and claim["needs_review"]:
                     items.append({"key": f"document:{reference}:claim:{claim['claim_id']}",
                         "kind": "document_claim", "status": decision, "ref": ref, "claim": claim})
-            for event_id in value.get("current_pending_history", value["pending_history"]):
-                if "pending" in states:
-                    items.append({"key": f"document:{reference}:pending:{event_id}",
-                        "kind": "pending_document_event", "status": "pending", "ref": ref, "event_id": event_id})
+            if "pending" in states:
+                pending = value.get("current_pending_history", value["pending_history"])
+                # 재추출 뒤에는 다른 관점의 정책도 pending이므로 적용 범위를 따로 확인한다.
+                additions = [item["event_id"] for item in value.get("authored_relations", [])
+                             if item["status"] == "pending"
+                             and (item["kind"] != "policy" or item["scope"] == _scope(value["selection"]))]
+                for ledger, events in (("pending", pending), ("pending_relation", additions)):
+                    for event_id in dict.fromkeys(events):
+                        items.append({"key": f"document:{reference}:{ledger}:{event_id}",
+                            "kind": "pending_document_event", "status": "pending", "ref": ref, "event_id": event_id})
             if value["status"] != "ready" and "pending" in states:
                 items.append({"key": f"document:{reference}:graph", "kind": "document_graph",
                     "status": "pending", "ref": ref, "graph_status": value["status"]})
@@ -167,13 +174,17 @@ def _history_items(store, actor, resources, skipped, job_ids):
                 "kind": resource["kind"] + "_event", "ref": ref, "event": event})
         if resource["kind"] != "document":
             continue
+        for event in value.get("relation_history", []):
+            items.append({"key": f"document:{reference}:relation_event:{event['id']}",
+                "kind": "document_event", "ref": ref, "event": event})
+        version_items = []
         position, scanned = None, 0
         try:
             while True:
                 versions = list_versions(store, reference, tenant=actor["tenant"],
                     scope_key=canonical_json_hash(actor_basis(actor)), limit=50, cursor=position)
                 for version in versions["items"]:
-                    items.append({"key": f"document:{reference}:version:{version['history_id']}",
+                    version_items.append({"key": f"document:{reference}:version:{version['history_id']}",
                         "kind": "document_version", "ref": ref, "version": version})
                 scanned += len(versions["items"])
                 position = versions["next_cursor"]
@@ -183,9 +194,15 @@ def _history_items(store, actor, resources, skipped, job_ids):
                 if scanned >= MAX_HISTORY_ITEMS:
                     skipped.append({"kind": "document_history", "reference": reference, "code": "history_scan_limit"})
                     break
+            # 저장 뒤 같은 본문으로 복원해도 보관 이력은 달라진다.
+            with store._write_lock():
+                if (store.read(reference).revision != ref["source_revision"]
+                        or ReviewStore(store)._history_revision(reference) != ref["history_revision"]):
+                    raise CatalogChangedError()
+            items.extend(version_items)
         except StorageBusyError:
             raise
-        except (OSError, ValueError, CatalogChangedError) as error:
+        except (OSError, ValueError) as error:
             skipped.append({"kind": "document_history", "reference": reference, "code": _error_code(error)})
     jobs = JobStore(store)
     for job_id in job_ids:
@@ -252,6 +269,8 @@ def lookup_question(store, actor, *, question, documents, max_documents):
     retrieval.update(selected_documents=selected, candidates_not_prepared=candidates[max_documents:],
                      prepared_limit=max_documents, question_sha256=sha256(question.encode()).hexdigest(),
                      query_prefix_length=len(question))
+    if retrieval["candidates_not_prepared"]:
+        retrieval.update(complete=False, truncated=True)
     value = {**value, "retrieval": retrieval}
     return lookup_view({**value, "snapshot_revision": canonical_json_hash(value)}, question)
 
@@ -285,11 +304,38 @@ def lookup_view(value, question):
                        "line_count": len(_lines(item["content"])), "bytes": len(item["content"].encode()),
                        "claim_decisions": decisions, "policies": len(knowledge.get("policies", []))})
     evidence = lookup_evidence(mask_basis(value), question)
-    view = {"kind": "question_lookup", "scope": value["scope"], "retrieval": value["retrieval"],
+    retrieval = value["retrieval"]
+    view = {"kind": "question_lookup", "scope": value["scope"], "retrieval": retrieval,
             "documents": listed, "evidence": evidence, "can_prepare": value["can_prepare"],
-            "complete": value["complete"] and evidence["complete"], "truncated": value["truncated"],
+            "complete": value["complete"] and retrieval.get("complete", True) and evidence["complete"],
+            "truncated": value["truncated"] or retrieval.get("truncated", False) or evidence["truncated"],
             "skipped": value["skipped"], "read_only": True, "ai_executed": False, "persisted": False}
     return {**view, "snapshot_revision": canonical_json_hash(view)}
+
+
+def _question_snapshots(store, resources, skipped, used=0):
+    """남은 근거 용량에 들어가는 문서를 순위대로 담는다."""
+    snapshots = []
+    for resource in resources:
+        reference, knowledge = resource["reference"], resource["value"]
+        try:
+            source = store.read(reference)
+            if source.revision != knowledge["source_revision"]:
+                skipped.append({"kind": "document", "reference": reference, "code": "snapshot_changed"})
+                continue
+            snapshot = {"document": reference, "source_revision": source.revision,
+                "content": source.content, "knowledge": knowledge}
+            size = len(canonical_json_bytes(snapshot))
+            if used + size > MAX_AGGREGATE_BYTES:
+                skipped.append({"kind": "document", "reference": reference, "code": "capture_limit"})
+                continue
+            used += size
+            snapshots.append(snapshot)
+        except StorageBusyError:
+            raise
+        except (OSError, ValueError) as error:
+            skipped.append({"kind": "document", "reference": reference, "code": _error_code(error)})
+    return snapshots, used
 
 
 def prepare_question(store, actor, *, documents, required_documents, claims, source_refs, allow_empty=False, web=None,
@@ -344,31 +390,19 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
     if len({(value["source_id"], value["source_version"]) for value in source_refs}) != len(source_refs):
         raise ValueError("Select unique original versions")
     resources, skipped = _capture(store, actor, selected, [])
-    snapshots, selected_claims, originals = [], [], []
-    used = 0
-    for resource in resources:
-        reference, knowledge = resource["reference"], resource["value"]
-        try:
-            source = store.read(reference)
-            if source.revision != knowledge["source_revision"]:
-                skipped.append({"kind": "document", "reference": reference, "code": "snapshot_changed"})
-                continue
-            snapshot = {"document": reference, "source_revision": source.revision,
-                "content": source.content, "knowledge": knowledge}
-            size = len(canonical_json_bytes(snapshot))
-            if used + size > MAX_AGGREGATE_BYTES:
-                skipped.append({"kind": "document", "reference": reference, "code": "capture_limit"})
-                continue
-            used += size
-            snapshots.append(snapshot)
-        except StorageBusyError:
-            raise
-        except (OSError, ValueError) as error:
-            skipped.append({"kind": "document", "reference": reference, "code": _error_code(error)})
+    # 필수 문서와 선택한 주장의 출처는 discover가 상위 8개에 고정한다(D-182).
+    extra = documents[MAX_LOOKUP_DOCUMENTS:] if retrieval_scope == "workspace" else []
+    primary = [resource for resource in resources if resource["reference"] not in extra]
+    snapshots, used = _question_snapshots(store, primary, skipped)
+    selected_claims, originals = [], []
     by_document = {item["document"]: item["knowledge"] for item in snapshots}
     for selection in claims:
         knowledge = by_document.get(selection["document"])
         claim = next((item for item in knowledge["claims"] if item["claim_id"] == selection["claim_id"]), None) if knowledge else None
+        if knowledge and claim is None:
+            # 독립 추가는 현재 관점에서 활성인 경우에만 current_claims에 들어간다.
+            claim = next((item for item in knowledge["current_claims"]
+                          if item.get("authored_event_id") and item["claim_id"] == selection["claim_id"]), None)
         current = bool(knowledge and knowledge["state_revision"] == selection["state_revision"] and claim)
         selected_claims.append({"selection": selection, "status": "current" if current else "changed_or_unavailable",
             "claim": claim if current else None})
@@ -430,11 +464,14 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
             skipped.append({"kind": "source", "reference": reference, "code": error.code})
         except (OSError, ValueError) as error:
             skipped.append({"kind": "source", "reference": reference, "code": _error_code(error)})
-    if retrieval_scope == "workspace":
-        # 기존 8개를 넘어 넓힌 후보가 전체 크기 한도를 넘으면 실패로 만들지 않고 빼고 남긴다(D-182).
-        extra = set(documents[8:]) - set(required_documents)
-        dropped = [item["reference"] for item in skipped
-                   if item["kind"] == "document" and item["code"] == "capture_limit" and item["reference"] in extra]
+    if extra:
+        # 선택한 원본까지 담은 뒤 남은 용량만 추가 후보에 쓴다.
+        optional = [resource for resource in resources if resource["reference"] in extra]
+        additional, _ = _question_snapshots(store, optional, skipped, used)
+        snapshots.extend(additional)
+        limited = {item["reference"] for item in skipped
+                   if item["kind"] == "document" and item["code"] == "capture_limit"}
+        dropped = [document for document in extra if document in limited]
         if dropped:
             skipped = [item for item in skipped if not (item["kind"] == "document" and item["reference"] in dropped)]
             documents = [document for document in documents if document not in dropped]

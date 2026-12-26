@@ -20,7 +20,7 @@ from . import source_conversion_xlsx as xlsx_view
 from . import source_conversion_presentation as presentation_view
 from . import source_conversion_relations as relations_view
 from . import source_conversion_tables as tables_view
-from .source_conversion_report import Conversion, OutputLimit, LOW_CONFIDENCE, MAX_TEXT, MAX_UNITS
+from .source_conversion_report import CheckpointError, Conversion, OutputLimit, LOW_CONFIDENCE, MAX_TEXT, MAX_UNITS
 
 MAX_PAGES = 500
 MAX_PIXELS = 40_000_000
@@ -134,7 +134,6 @@ def ocr_image(image, *, note=None, pictures=None):
     """스캔한 쪽·이미지 파일 전체를 읽는다. 방향을 확인하고, 짧거나 자신 없는 결과는 확인 대상으로 남긴다."""
     from PIL import ImageOps
     note = note or (lambda code, **kwargs: None)
-    engine = ocr_engine()
     if image.width * image.height > MAX_PIXELS:
         raise OutputLimit()
     # 카메라의 방향 메타데이터를 적용하고 투명 영역은 종이색으로 합성한다.
@@ -142,7 +141,7 @@ def ocr_image(image, *, note=None, pictures=None):
     page = _white_background(ImageOps.exif_transpose(image))
 
     def read():
-        lines, turned = _read(picture_ocr.upright, engine, page)
+        lines, turned = _read(picture_ocr.upright, ocr_engine(), page)
         state = picture_ocr.assess(lines)
         # 짧은 표제·접수 번호는 앞뒤 글로 오류를 알아채기 어려우므로 신뢰도가 높아도 다시 확인할 대상이다.
         return {**state, "text": picture_ocr.reading_text(lines), "applied": turned,
@@ -188,9 +187,7 @@ def picture_reader(pictures=None):
             # EMF·WMF·SVG 등 그림 형식을 읽지 못하면 미독으로 남긴다.
             return {"failure": "picture_format_not_read"}
         try:
-            if "engine" not in state:
-                state["engine"] = ocr_engine()
-            found = _region(pictures, "picture:" + key, picture, state["engine"])
+            found = _region(pictures, "picture:" + key, picture, state)
         except DependencyMissing as error:
             return {"failure": "dependency_missing:" + error.name}
         except OcrFailure as error:
@@ -202,11 +199,16 @@ def picture_reader(pictures=None):
     return read
 
 
-def _region(pictures, key, image, engine):
+def _region(pictures, key, image, state):
     """그림 한 장을 읽고, 기록이 있으면 다시 읽을 그림을 남기거나 이미 받은 AI 답을 쓴다."""
+    def read():
+        if "engine" not in state:
+            state["engine"] = ocr_engine()
+        return ocr_region_text(image, state["engine"])
+
     if pictures is None:
-        return ocr_region_text(image, engine)
-    return pictures.settle(key, lambda found: _white_background(image), lambda: ocr_region_text(image, engine))
+        return read()
+    return pictures.settle(key, lambda found: _white_background(image), read)
 
 
 def pdf_text_problem(text):
@@ -237,7 +239,12 @@ def pdf_image_regions(document, index, minimum=PDF_IMAGE_OCR_MIN_FRACTION):
             raise ValueError("empty page box")
         regions = []
         for item in page.get_objects(filter=(pdfium_c.FPDF_PAGEOBJ_IMAGE,)):
-            x0, y0, x1, y1 = item.get_bounds()
+            # 그림의 단위 사각형에 안쪽 서식부터 차례로 적용한 뒤 쪽 경계로 자른다.
+            matrix, parent = item.get_matrix(), item.container
+            while parent is not None:
+                matrix = matrix.multiply(parent.get_matrix())
+                parent = parent.container
+            x0, y0, x1, y1 = matrix.on_rect(0, 0, 1, 1)
             shown_width = max(0.0, min(x1, right) - max(x0, left))
             shown_height = max(0.0, min(y1, top) - max(y0, bottom))
             region = {"fraction": shown_width * shown_height / (width * height),
@@ -272,9 +279,7 @@ def pdf(path, result, ocr, *, selected_page=None, pictures=None):
         # 같은 그림(장 구분 배경 등)은 문서 안에서 한 번만 읽는다.
         key = sha256(image.tobytes()).hexdigest() + f":{image.size}"
         if key not in state["cache"]:
-            if "engine" not in state:
-                state["engine"] = ocr_engine()
-            state["cache"][key] = _region(pictures, "region:" + key, image, state["engine"])
+            state["cache"][key] = _region(pictures, "region:" + key, image, state)
         return state["cache"][key]
 
     def relations(index, boxes):
@@ -329,7 +334,7 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
                     problem = pdf_text_problem(text)
                 needs_ocr = problem is not None
                 # 정상 내장 문자를 기본으로 쓰고 그림은 영역만 따로 읽어 덧붙인다(D-157·D-159).
-                if not needs_ocr and ocr == "auto" and page.get("/Resources", {}).get("/XObject"):
+                if not needs_ocr and ocr == "auto":
                     try:
                         image_regions = regions(index)
                     except DependencyMissing:
@@ -383,6 +388,8 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
             result.note(str(error), scope)
         except OutputLimit:
             result.note("page_render_or_text_limit", scope)
+        except CheckpointError:
+            raise
         except Exception:
             result.note("pdf_page_or_ocr_failed", scope)
         if selected_page is None and method == "pdf_text" and text.strip():
@@ -498,7 +505,7 @@ def xlsx(path, result, *, picture_text=None):
     raw = Path(path).read_bytes()
     formulas = load_workbook(BytesIO(raw), read_only=True, data_only=False, keep_links=False)
     values = load_workbook(BytesIO(raw), read_only=True, data_only=True, keep_links=False)
-    raw_formulas = {}
+    raw_formulas, populated_bounds = {}, {}
     structure, structure_text = None, ""
     safe_view = True
     result.result["execution"]["converter"] = "openpyxl"
@@ -509,21 +516,27 @@ def xlsx(path, result, *, picture_text=None):
             result.note("original_formula_cache_metadata_not_read", "workbook")
             safe_view = False
         try:
-            structure = xlsx_view.read_structure(path)
+            structure = xlsx_view.read_structure(path, populated_bounds=populated_bounds)
             structure_text = xlsx_view.structure_markdown(structure)
             for issue in structure["issues"]:
                 result.note(issue["code"], issue["scope"])
                 safe_view = False
+        except CheckpointError:
+            raise
         except (OSError, ValueError, KeyError, ElementTree.ParseError, StopIteration):
             result.note("original_workbook_structure_not_read", "workbook")
             safe_view = False
         for sheet_index, sheet in enumerate(formulas, 1):
-            if len(sheet.title) > 200 or (sheet.max_row or 0) * (sheet.max_column or 0) > 1_000_000:
+            # 저장된 dimension이 실제 값보다 작아도 수식과 캐시를 같은 범위로 읽는다.
+            rows, columns = populated_bounds.get(sheet.title, (sheet.max_row, sheet.max_column))
+            if len(sheet.title) > 200 or (rows or 0) * (columns or 0) > 1_000_000:
                 result.note("worksheet_dimension_limit", f"sheet {sheet_index}")
                 safe_view = False
                 continue
-            cached_rows = values[sheet.title].iter_rows()
-            for row, cached_row in zip(sheet.iter_rows(), cached_rows):
+            if rows == 0:
+                continue
+            cached_rows = values[sheet.title].iter_rows(max_row=rows, max_col=columns)
+            for row, cached_row in zip(sheet.iter_rows(max_row=rows, max_col=columns), cached_rows):
                 for cell, cached in zip(row, cached_row):
                     if cell.value is None:
                         continue
@@ -552,6 +565,8 @@ def xlsx(path, result, *, picture_text=None):
         try:
             from . import source_conversion_xlsx_drawings as drawings_view
             notes = drawings_view.notes(path, result, picture_text)
+        except CheckpointError:
+            raise
         except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError, StopIteration):
             result.note("embedded_images_charts_drawings_not_read", "workbook")
             notes = ""
@@ -725,6 +740,8 @@ def image(path, result, ocr, pictures=None):
                 result.note("dependency_missing:" + error.name, f"frame {index + 1}")
             except OcrFailure as error:
                 result.note(str(error), f"frame {index + 1}")
+            except CheckpointError:
+                raise
             except Exception:
                 result.note("image_ocr_failed_or_limit", f"frame {index + 1}")
             result.add(f"frame-{index + 1}", location("pages", start=index + 1, end=index + 1), text, "ocr")
@@ -779,6 +796,8 @@ def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, s
         result.note("dependency_missing:" + error.name, "remaining source")
     except OutputLimit:
         result.note("conversion_output_or_archive_limit", "remaining source")
+    except CheckpointError:
+        raise
     except Exception:
         result.note("parser_failed", "remaining source")
     if "ocr" in result.result["unit_methods"].values():

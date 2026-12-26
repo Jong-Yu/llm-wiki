@@ -6,7 +6,7 @@
 from core.modules.correspondences.contracts import CorrespondenceLimitError
 from core.modules.correspondences.capture import _Capture
 from .capture_errors import _error_code
-from core.modules.correspondences.state import _states
+from core.modules.correspondences.state import _provenance, _states
 from . import contracts
 from copy import deepcopy
 from core.modules.correspondences.schema import identifier
@@ -58,13 +58,13 @@ def correspondence(self, correspondence_id, purpose="content", required_by=None,
             self._skip("correspondence", correspondence_id, error, phase="evaluation")
     source = None
     policies = []
+    by_id = {event["id"]: event for event in ledger["events"]}
     for event in _states(ledger).values():
         state = deepcopy(event["after"])
         item = {**state, "event_id": event["id"], "lane": event["lane"], "judgment_id": event["judgment_id"],
                 "applicability": "unavailable" if state["decision"] in {"accepted", "active"} else "inactive",
                 "reasons": ["evaluation_not_requested" if error is None else _error_code(error)], "conflict_refs": [],
-                "provenance": {"kind": "action_log" if event["lane"] == "expert" else state["value"]["basis"]["kind"],
-                               "event_id": state["origin_event_id"], "state_revision": event["base_state_revision"]}}
+                "provenance": _provenance(event, by_id)}
         if event["lane"] == "source":
             source = item
         else:

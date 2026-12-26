@@ -1,9 +1,12 @@
 """소식: 다른 사람이 저장한 문서·관계 추출 요약을 7일 안에서 사람마다 모으고, 읽음·지움은 본인에게만 남는다."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 from core.api.dependencies import access_value
+from core.modules.documents import changes
 from core.modules.knowledge.news import NewsStore
+from core.modules.knowledge.tenant_aggregation import tenant_collect
 from core.modules.ontology.store import OntologyStore
 from core.tests.poc_knowledge.test_storage import CANDIDATES, ENTITIES, RELATIONS
 from core.tests.poc_mcp.test_server_integration import ServerFixture
@@ -62,6 +65,85 @@ class NewsTests(ServerFixture):
                          {(item["kind"], item["document"]) for item in colleague["items"]})
         self.assertIn(("document_saved", "mine.md"),
                       {(item["kind"], item["document"]) for item in colleague["items"]})
+
+    def test_published_pending_save_is_counted_without_repairing_the_journal(self):
+        current = self.store.read("example.md")
+        with patch.object(changes, "finish", side_effect=OSError):
+            saved = self.store.save("example.md", current.content + "추가\n", expected_revision=current.revision,
+                                    actor=self.other, origin="human")
+        self.assertEqual(saved.audit_status, "pending_reconcile")
+        ledger = changes.load(self.store, "example.md")
+        news = NewsStore(self.store, self.actor)
+        result = news.query()
+        self.assertEqual(result["unread_count"], 1)
+        self.assertEqual([(item["actor_name"], item["count"]) for item in result["items"]], [("김동료", 1)])
+        self.assertTrue(result["complete"])
+        with patch("core.modules.documents.history._read", side_effect=OSError):
+            unverifiable = news.query()
+        self.assertEqual(unverifiable["items"], [])
+        self.assertFalse(unverifiable["complete"])
+        self.assertIn({"kind": "document_saved", "reference": "example.md", "code": "unreadable"},
+                      unverifiable["skipped"])
+        self.assertEqual(changes.load(self.store, "example.md"), ledger)
+
+    def test_pending_save_aborted_before_publish_is_not_news(self):
+        begin = changes.begin
+
+        def interrupt(*args):
+            begin(*args)
+            raise OSError
+
+        current = self.store.read("example.md")
+        with patch.object(changes, "begin", interrupt), self.assertRaises(OSError):
+            self.store.save("example.md", current.content + "추가\n", expected_revision=current.revision,
+                            actor=self.other, origin="human")
+        result = NewsStore(self.store, self.actor).query()
+        self.assertEqual(result["items"], [])
+        self.assertTrue(result["complete"])
+        self.assertEqual(changes.load(self.store, "example.md")["entries"][-1]["status"], "pending")
+
+    def test_regenerated_graph_does_not_inherit_previous_relation_count(self):
+        ontology = OntologyStore(self.store)
+        revision = self.store.read("example.md").revision
+        ontology.generate("example.md", revision, deepcopy(ENTITIES), deepcopy(RELATIONS), deepcopy(CANDIDATES))
+        captured = tenant_collect(self.store, self.actor, kind="review_queue", states=["unreviewed"])
+        ontology.generate("example.md", revision, deepcopy(ENTITIES), deepcopy(RELATIONS), [])
+        news = NewsStore(self.store, self.actor)
+        with patch("core.modules.knowledge.news.tenant_collect", return_value=captured):
+            result = news.query()
+        self.assertEqual(result["items"], [])
+        self.assertFalse(result["complete"])
+        self.assertIn({"kind": "relations_ready", "reference": "example.md", "code": "snapshot_changed"},
+                      result["skipped"])
+        fresh = news.query()
+        self.assertTrue(fresh["complete"])
+        self.assertEqual(fresh["items"], [])
+
+    def test_unreadable_graph_after_queue_capture_marks_news_incomplete(self):
+        OntologyStore(self.store).generate("example.md", self.store.read("example.md").revision,
+                                           deepcopy(ENTITIES), deepcopy(RELATIONS), deepcopy(CANDIDATES))
+        captured = tenant_collect(self.store, self.actor, kind="review_queue", states=["unreviewed"])
+        news = NewsStore(self.store, self.actor)
+        with patch("core.modules.knowledge.news.tenant_collect", return_value=captured), \
+                patch.object(OntologyStore, "_path", side_effect=OSError):
+            result = news.query()
+        self.assertEqual(result["items"], [])
+        self.assertFalse(result["complete"])
+        self.assertIn({"kind": "relations_ready", "reference": "example.md", "code": "unreadable"},
+                      result["skipped"])
+        self.assertEqual(news.query()["items"][0]["count"], len(CANDIDATES))
+
+    def test_older_seen_request_finishing_last_does_not_restore_unread(self):
+        earlier = datetime.now(timezone.utc) - timedelta(minutes=1)
+        self.store.save("team.md", "새 문서\n", expected_revision=None, actor=self.other, origin="human")
+        news = NewsStore(self.store, self.actor)
+        seen = news.mark_seen()
+        self.assertEqual(news.query()["unread_count"], 0)
+        delayed = NewsStore(self.store, self.actor, clock=lambda: earlier)
+        self.assertEqual(delayed.mark_seen(), seen)
+        result = news.query()
+        self.assertEqual(result["seen_until"], seen["seen_until"])
+        self.assertEqual(result["unread_count"], 0)
 
     def test_items_older_than_seven_days_drop_out(self):
         self.store.save("team.md", "A uses C.\n", expected_revision=None, actor=self.other, origin="ai")

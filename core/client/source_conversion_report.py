@@ -47,6 +47,10 @@ class OutputLimit(Exception):
     pass
 
 
+class CheckpointError(OSError):
+    """변환 도중 발생한 저장 오류는 파서나 OCR의 실패와 구분한다."""
+
+
 def _new_report(format, method):
     return {"format": format, "method": method,
         "units": [], "complete": False, "unread_ranges": [], "warnings": [],

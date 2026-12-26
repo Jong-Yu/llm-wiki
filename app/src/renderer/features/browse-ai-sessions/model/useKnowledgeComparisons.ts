@@ -50,15 +50,29 @@ export function useKnowledgeComparisons(
   const [incomplete, setIncomplete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [operationError, setOperationError] = useState<string | null>(null);
   const selected = useRef(initialComparisonId ?? null);
   const generation = useRef(0);
-  const pending = useRef(false);
-  const operation = useRef(false);
+  const pending = useRef<'poll' | 'read' | null>(null);
+  // 화면 전환은 조회만 무효화합니다. 실행 요청은 대상과 연결이 유지되는 동안 계속 추적합니다.
+  const operation = useRef<{ refresh: boolean } | null>(null);
+  useEffect((): (() => void) => {
+    return (): void => {
+      operation.current = null;
+    };
+  }, [jobId, documentPath]);
   const read = useCallback(
     async (quiet: boolean = false): Promise<void> => {
-      if (!active || pending.current || operation.current) return;
+      // 사용자가 요청한 조회는 진행 중인 자동 조회를 대체합니다.
+      if (
+        !active ||
+        operation.current ||
+        pending.current === 'read' ||
+        (quiet && pending.current)
+      )
+        return;
       const serial = ++generation.current;
-      pending.current = true;
+      pending.current = quiet ? 'poll' : 'read';
       if (!quiet) setBusy(true);
       try {
         const scope = await readSessionScope();
@@ -68,6 +82,7 @@ export function useKnowledgeComparisons(
           document: documentPath,
           cursor: null,
         });
+        if (serial !== generation.current) return;
         const id = selected.current ?? page.latestId;
         const result = id
           ? await readComparison({ ...scope, comparisonId: id })
@@ -83,6 +98,7 @@ export function useKnowledgeComparisons(
       } catch (cause: unknown) {
         if (serial !== generation.current) return;
         if (cause instanceof SessionScopeError) {
+          setOperationError(null);
           setItems([]);
           setDetail(null);
           setLocal(null);
@@ -94,7 +110,7 @@ export function useKnowledgeComparisons(
         );
       } finally {
         if (serial === generation.current) {
-          pending.current = false;
+          pending.current = null;
           setBusy(false);
         }
       }
@@ -103,14 +119,17 @@ export function useKnowledgeComparisons(
   );
   useEffect((): (() => void) => {
     generation.current += 1;
-    pending.current = false;
+    pending.current = null;
+    if (operation.current) operation.current.refresh = active;
     const serial = generation.current;
     queueMicrotask((): void => {
       if (serial === generation.current) void read();
     });
     const changed = (): void => {
       generation.current += 1;
-      pending.current = false;
+      pending.current = null;
+      operation.current = null;
+      setOperationError(null);
       selected.current = null;
       setSelectedId(null);
       setItems([]);
@@ -122,10 +141,10 @@ export function useKnowledgeComparisons(
     window.addEventListener('wiki-connection-changed', changed);
     return (): void => {
       generation.current += 1;
-      pending.current = false;
+      pending.current = null;
       window.removeEventListener('wiki-connection-changed', changed);
     };
-  }, [read]);
+  }, [active, read]);
   const poll = useEffectEvent((): void => {
     void read(true);
   });
@@ -154,13 +173,18 @@ export function useKnowledgeComparisons(
   }, [active, detail?.status, local?.status, watch]);
   /** 조회·시작·중단 요청이 선택 전환과 섞이지 않도록 대상과 판본을 고정합니다. */
   async function act(kind: 'restart' | 'stop'): Promise<void> {
-    if (!detail || pending.current || operation.current) return;
-    const serial = ++generation.current;
-    operation.current = true;
+    if (!active || !detail || pending.current === 'read' || operation.current)
+      return;
+    generation.current += 1;
+    pending.current = null;
+    const owner = { refresh: false };
+    operation.current = owner;
     setBusy(true);
     setError(null);
+    setOperationError(null);
     try {
       const scope = await readSessionScope();
+      if (operation.current !== owner) return;
       const request = { ...scope, comparisonId: detail.record.id };
       const result =
         kind === 'restart'
@@ -169,25 +193,30 @@ export function useKnowledgeComparisons(
               expectedRevision: detail.revision,
             })
           : await stopComparison(request);
-      if (serial !== generation.current) return;
+      if (operation.current !== owner) return;
       setDetail(result.comparison);
       setLocal(result.local);
     } catch (cause: unknown) {
-      if (serial === generation.current) {
+      if (operation.current === owner) {
         if (cause instanceof SessionScopeError) {
+          owner.refresh = false;
           setItems([]);
           setDetail(null);
           setLocal(null);
         }
-        setError(
+        setOperationError(
           cause instanceof Error
             ? cause.message
             : '대조 요청 결과를 확인하지 못했습니다.',
         );
       }
     } finally {
-      operation.current = false;
-      if (serial === generation.current) setBusy(false);
+      if (operation.current === owner) {
+        operation.current = null;
+        setBusy(false);
+        // 복귀 시 건너뛴 조회만 다시 하며 실행 오류는 명시적으로 확인할 때까지 유지합니다.
+        if (owner.refresh) void read();
+      }
     }
   }
   return {
@@ -197,12 +226,14 @@ export function useKnowledgeComparisons(
     local,
     incomplete,
     busy,
-    error,
+    error: error ?? operationError,
     reload: (): void => {
+      setOperationError(null);
       void read();
     },
     select: (id: string): void => {
-      if (pending.current || operation.current) return;
+      if (!active || pending.current === 'read' || operation.current) return;
+      setOperationError(null);
       selected.current = id;
       setSelectedId(id);
       setDetail(null);

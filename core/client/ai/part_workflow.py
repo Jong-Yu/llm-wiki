@@ -11,10 +11,12 @@ from hashlib import sha256
 
 from core.client.inputs import load_input
 from core.client.transport import AnalysisClientError
-from core.common.json_codec import canonical_json_hash
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.modules.analysis_results.diagnostics import MAX_DIAGNOSTIC_BYTES
 from core.runtime.client_platform import private_directory
 from . import candidate_recheck, conflicts, part_links, segmented_input, segmented_diagnostics
 from .draft_validation import fixed_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
+from .part_reuse import extraction_binding, read_auxiliary, save_auxiliary
 from .segmented_workflow import (COLLECTIONS, _EXECUTION_FIELDS, _REJECT_CACHE, _write, _generation, _cache,
                                  _inspect, MAX_ARTIFACT_BYTES)
 from core.client.inputs import _local_bytes
@@ -90,7 +92,7 @@ def _rename(item, names, fields):
 
 def merge_parts(payloads):
     """묶음 결과를 순서대로 합친다. 서버 기준으로 같은 개체·주장은 하나만 남기고,
-    진단의 대상 번호도 합친 목록 기준으로 옮긴다."""
+    진단의 대상 목록과 번호도 먼저 남긴 항목으로 옮긴다."""
     versions = {payload["submission"]["schema_version"] for payload in payloads}
     if not versions <= {3, 4, 5, 6}:
         raise AnalysisClientError("segmented_schema_mismatch")
@@ -101,59 +103,59 @@ def merge_parts(payloads):
     reports = []
     for index, payload in enumerate(payloads):
         submission = deepcopy(payload["submission"])
-        positions = {name: {} for name in COLLECTIONS}
+        positions = {}
         names = {}
         for at, item in enumerate(submission["entities"]):
             key = _entity_key(item)
             if key in entity_at:
                 names[item["id"]] = merged["entities"][entity_at[key]]["id"]
-                positions["entities"][at] = entity_at[key]
+                positions["entities", at] = ("entities", entity_at[key])
                 continue
             names[item["id"]] = part_id(index, item["id"])
             item["id"] = names[item["id"]]
-            entity_at[key] = positions["entities"][at] = len(merged["entities"])
+            entity_at[key] = len(merged["entities"])
+            positions["entities", at] = ("entities", entity_at[key])
             merged["entities"].append(item)
         for at, item in enumerate(submission["relations"]):
             _rename(item, names, ("subject", "object"))
             key = _claim_key(item)
-            if key in claim_at:
-                positions["relations"][at] = claim_at[key][1]
-                continue
-            claim_at[key] = ("relations", len(merged["relations"]))
-            positions["relations"][at] = len(merged["relations"])
-            merged["relations"].append(item)
+            if key not in claim_at:
+                claim_at[key] = ("relations", len(merged["relations"]))
+                merged["relations"].append(item)
+            positions["relations", at] = claim_at[key]
         for at, item in enumerate(submission["relation_candidates"]):
             _rename(item, names, ("subject", "object"))
             key = _claim_key(item)
-            if key in claim_at:
-                positions["relation_candidates"][at] = None
-                continue
-            item["id"] = part_id(index, item["id"])
-            claim_at[key] = ("relation_candidates", len(merged["relation_candidates"]))
-            positions["relation_candidates"][at] = len(merged["relation_candidates"])
-            merged["relation_candidates"].append(item)
+            if key not in claim_at:
+                item["id"] = part_id(index, item["id"])
+                claim_at[key] = ("relation_candidates", len(merged["relation_candidates"]))
+                merged["relation_candidates"].append(item)
+            positions["relation_candidates", at] = claim_at[key]
         for at, item in enumerate(submission["attributes"]):
             _rename(item, names, ("subject",))
             key = _attribute_key(item)
             if key in attribute_at:
-                positions["attributes"][at] = attribute_at[key]
+                positions["attributes", at] = ("attributes", attribute_at[key])
                 continue
             item["id"] = part_id(index, item["id"])
-            attribute_at[key] = positions["attributes"][at] = len(merged["attributes"])
+            attribute_at[key] = len(merged["attributes"])
+            positions["attributes", at] = ("attributes", attribute_at[key])
             merged["attributes"].append(item)
-        report = deepcopy(payload["diagnostics"])
-        for finding in report["findings"]:
-            target = finding.get("target")
-            if type(target) is dict and target.get("collection") in positions:
-                moved = positions[target["collection"]].get(target["index"])
-                # 합치며 빠진 중복 후보를 가리키면 대상 없이 판정만 남긴다.
-                finding["target"] = None if moved is None else {**target, "index": moved}
-        reports.append(report)
+        reports.append(candidate_recheck.retarget(deepcopy(payload["diagnostics"]), positions))
     return merged, reports
 
 
 def accept_reported(report, *, submission=None):
     """한 번에 추출할 때와 같은 기준(D-191): 누락·미독·애매함은 막지 않고 진단으로 저장한다."""
+
+
+def _add_warnings(diagnostics, warnings):
+    """기존 진단을 보존한다. 추가 경고가 들어가지 않아도 실행 요약에는 미완료로 남긴다."""
+    if not warnings or len(diagnostics["warnings"]) + len(warnings) > 100:
+        return
+    combined = diagnostics["warnings"] + warnings
+    if len(canonical_json_bytes({**diagnostics, "warnings": combined})) <= MAX_DIAGNOSTIC_BYTES:
+        diagnostics["warnings"] = combined
 
 
 def _part_review(payload, basis, part):
@@ -206,6 +208,12 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     binding = segmented_input.cache_binding(captured["manifest"], source_revision=basis["expected_revision"],
         execution_config_sha256=execution_config_sha256, input_view=input_view, rules_view=rules_view,
         policy=segmented_input.part_configuration(part_characters))
+    profile = extraction_binding(adapter)
+    binding.update(profile)
+    extraction_options = {"extraction_profile": True} if profile else {}
+    # 이전 재사용 기준으로 만든 분할 계획과 묶음 결과를 이어 쓰지 않는다.
+    if reuse:
+        binding["document_reuse_sha256"] = canonical_json_hash(reuse.key)
     parent = private_directory(job_directory / "segmented")
     await current()
     lease.check()
@@ -294,7 +302,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                 attempt = private_directory(attempt_root / f"attempt-{repair}", exist_ok=False)
                 result = await timings.parallel("ai_initial" if repair == 0 else "ai_repair",
                     lease.guard(adapter.run(prompt=prompt, schema=assembled["schema"],
-                        output_schema=assembled["cli_schema"], directory=attempt / "invocation")),
+                        output_schema=assembled["cli_schema"], directory=attempt / "invocation", **extraction_options)),
                     stage="extract_ontology", segment_phase="part", segment=part["index"], attempt=repair)
                 execution = {key: result["execution"].get(key) for key in _EXECUTION_FIELDS}
                 execution.update(published_schema_sha256=assembled["assembly"]["published_schema_sha256"])
@@ -314,8 +322,7 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
                                        "adjacent source text to identify one full-file occurrence."}]}
                 _write(attempt / "validation.json", validation)
                 if validation["passed"]:
-                    # 묶음마다 범위 전체 검토·미독 없음을 확인한다. 미독을 합친 뒤로 미루지 않는다.
-                    # 형식이 맞은 결과는 먼저 남긴다. 미독으로 멈춰도 다시 시작할 때 AI를 또 부르지 않는다.
+                    # 검토 범위에서 빠진 줄을 미독으로 표시하기 전에 원래 판정을 보관한다.
                     keep(filename, part, payload, execution)
                     original = deepcopy(payload)
                     _part_review(payload, basis, part)
@@ -355,26 +362,35 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             return inspect({"submission": submission, "document": document,
                             "diagnostics": candidate_recheck.retarget(diagnostics, places)}, basis)
 
+        source = parse_document(basis["source"]).body
+
+        def valid(value):
+            checks = value["checks"]
+            if type(checks) is not dict:
+                return False
+            response = {"checks": [{**row, "id": key} for key, row in checks.items()]}
+            return (Draft202012Validator(candidate_recheck.SCHEMA).is_valid(response)
+                    and candidate_recheck.accept(response, graph["relation_candidates"], source) == checks)
+
         path = cache / f"recheck-{basis_sha256}.json"
-        done = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES)) if path.exists() else None
+        done = read_auxiliary(path, valid, basis_sha256=basis_sha256)
         warnings = []
         if done is None:
             root = private_directory(directory / "recheck", exist_ok=False)
-            checks, warnings = await candidate_recheck.find(graph, source=basis["source"],
+            checks, warnings = await candidate_recheck.find(graph, source=source,
                 call=lambda name, prompt, schema: ask(root, name, prompt, schema, "recheck"))
             done = {"basis_sha256": basis_sha256, "checks": checks}
-            if warnings:
-                diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
-            else:
-                _write(path, done)
-        settled, applied, places = candidate_recheck.apply(graph, done["checks"], check)
+            if not warnings:
+                save_auxiliary(path, done)
+        settled, applied, places = candidate_recheck.apply(graph, done["checks"], check, displaced=displaced)
         if not applied and any(row["verdict"] != "unresolved" for row in done["checks"].values()):
-            warnings = ["문서 전체와 다시 대조한 판정이 저장 전 검사를 통과하지 못해 반영하지 않았다. 남은 관계는 직접 확인할 목록에 둔다."]
-            diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
+            warnings.append("문서 전체와 다시 대조한 판정이 저장 전 검사를 통과하지 못해 반영하지 않았다. 남은 관계는 직접 확인할 목록에 둔다.")
+        diagnostics = candidate_recheck.retarget(diagnostics, places)
+        _add_warnings(diagnostics, warnings)
         # 뺀 후보와 확인 이유는 실행 기록에 남긴다.
         _write(directory / "rechecked-candidates.json", {"policy": candidate_recheck.POLICY, "applied": applied,
             "candidates": [item for item in graph["relation_candidates"] if item["id"] in applied], "human_approval": False})
-        return settled, candidate_recheck.retarget(diagnostics, places), {
+        return settled, diagnostics, {
             **candidate_recheck.counts(applied), "complete": not warnings}
 
     async def separate(graph, diagnostics):
@@ -386,53 +402,73 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
             return inspect({"submission": submission, "document": document,
                             "diagnostics": candidate_recheck.retarget(diagnostics, places)}, basis)
 
+        def valid(value):
+            found = value["found"]
+            if type(found) is not dict:
+                return False
+            response = {"conflicts": [{**row, "relations": [int(at)]} for at, row in found.items()]}
+            if not Draft202012Validator(conflicts.SCHEMA).is_valid(response):
+                return False
+            accepted = conflicts.accept(response, graph["relations"], basis["source"])
+            return {str(at): row for at, row in accepted.items()} == found
+
         path = cache / f"conflicts-{basis_sha256}.json"
         warnings = []
-        if path.exists():
-            value = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES))["found"]
-            found = {int(at): row for at, row in value.items()}
+        done = read_auxiliary(path, valid, basis_sha256=basis_sha256)
+        if done is not None:
+            found = {int(at): row for at, row in done["found"].items()}
         else:
             root = private_directory(directory / "conflicts", exist_ok=False)
             found, warnings = await conflicts.find(graph, source=basis["source"],
                 call=lambda name, prompt, schema: ask(root, name, prompt, schema, "conflicts"))
             if not warnings:
-                _write(path, {"basis_sha256": basis_sha256, "found": {str(at): row for at, row in found.items()}})
+                save_auxiliary(path, {"basis_sha256": basis_sha256, "found": {str(at): row for at, row in found.items()}})
         separated, moved, places = conflicts.apply(graph, found, check)
         if found and not moved:
             warnings = [conflicts.NOT_MOVED]
-        if warnings:
-            diagnostics = {**diagnostics, "warnings": (diagnostics["warnings"] + warnings)[-100:]}
+        diagnostics = candidate_recheck.retarget(diagnostics, places)
+        _add_warnings(diagnostics, warnings)
         _write(directory / "conflicting-relations.json", {"policy": conflicts.POLICY, "moved": moved,
             "found": {str(at): row for at, row in found.items()}, "human_approval": False})
-        return separated, candidate_recheck.retarget(diagnostics, places), {"moved": len(moved), "complete": not warnings}
+        return separated, diagnostics, {"moved": len(moved), "complete": not warnings}
 
     async def connect(graph, diagnostics):
         """묶음 사이 연결을 붙인다(D-194). 같은 그래프로 끝낸 결과가 있으면 AI를 부르지 않는다."""
-        basis_sha256 = canonical_json_hash({"policy": part_links.POLICY, "graph": graph})
+        # ID가 겹쳐 일부 후보가 빠졌을 수 있는 이전 결과는 이어 쓰되 완료로 보지 않는다.
+        basis_sha256 = canonical_json_hash({"policy": part_links.POLICY, "graph": graph, "candidate_ids": "unique"})
 
         def check(submission):
             return inspect({"submission": submission, "diagnostics": diagnostics, "document": document}, basis)
 
+        def valid(value):
+            # 같은 작업의 판정은 이전 판본과 달리 모든 개체와 인용이 그대로 있어야 한다.
+            return (part_links.valid_cache(value)
+                    and len(part_links._carried(value["items"], graph, basis["source"])) == len(value["items"]))
+
         path = cache / f"links-{basis_sha256}.json"
-        done = json.loads(_local_bytes(cache, path.name, MAX_ARTIFACT_BYTES)) if path.exists() else None
+        done = read_auxiliary(path, valid, basis_sha256=basis_sha256)
         previous = reuse.links() if reuse else None
         if done is None and previous and previous["basis_sha256"] == basis_sha256:
             done = previous
         if done is not None:
-            linked, _ = part_links.add(graph, part_links._carried(done["items"], graph, basis["source"]), check)
-            return linked, {**part_links.counts(done["items"]), "reused": True}
+            linked, kept = part_links.add(graph, part_links._carried(done["items"], graph, basis["source"]), check,
+                                          displaced=displaced)
+            if reuse:
+                entities = {item["id"]: item for item in graph["entities"]}
+                reuse.save_links({"basis_sha256": basis_sha256, "items": part_links._portable(kept, entities)})
+            return linked, {**part_links.counts(kept), "reused": True}
         root = private_directory(directory / "links", exist_ok=False)
 
         async def call(name, prompt, schema):
             return await ask(root, name, prompt, schema, "links")
 
         linked, items, warnings = await part_links.find(graph, source=basis["source"], parts=parts, call=call, check=check,
-                                                        saved=previous["items"] if previous else None)
+                                                        saved=previous["items"] if previous else None, displaced=displaced)
         if warnings:
-            diagnostics["warnings"] = (diagnostics["warnings"] + warnings)[-100:]
+            _add_warnings(diagnostics, warnings)
         else:
             value = {"basis_sha256": basis_sha256, "items": items}
-            _write(path, value)
+            save_auxiliary(path, value)
             if reuse:
                 reuse.save_links(value)
         return linked, {**part_links.counts(items), "reused": False, "complete": not warnings}
@@ -449,6 +485,8 @@ async def _run(*, fixed, directory, job_directory, document, adapter, lease, cur
     state["merging"] = True
     graph, reports = merge_parts(payloads)
     diagnostics = segmented_diagnostics.merge(reports, submission=graph, check=accept_reported)
+    # 첫 인용 밖에 있어 후보의 이유에만 적은 조건·범위·시점을 재대조까지 ID별로 보존한다.
+    displaced = {}
     found = None
     if part_links.crosses(graph) and inspect({"submission": graph, "diagnostics": diagnostics, "document": document}, basis)["passed"]:
         graph, found = await connect(graph, diagnostics)

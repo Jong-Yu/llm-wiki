@@ -17,7 +17,7 @@ from core.common.json_codec import canonical_json_bytes
 from . import content, files
 from .contracts import (ID, MAX_POLICY_BYTES, RulesetCompatibilityError,
                         RulesetConfigurationError, RulesetConflictError, RulesetBusyError)
-from .store import read_release, reference, validate_policy
+from .store import read_release, reference, retained_reference, validate_policy
 
 
 EMPTY = {"version": 1, "tenants": {}}
@@ -73,9 +73,12 @@ class RulesetAdministration:
             raise RulesetConfigurationError("The current policy is invalid.") from error
         return raw, policy, digest(raw)
 
-    def release(self, key):
+    def _check_validator(self):
         if content.validator_fingerprint() != self.registry.validator_revision:
             raise RulesetCompatibilityError("Restart after validator changes.")
+
+    def release(self, key):
+        self._check_validator()
         return read_release(self.registry.root, key["ruleset_id"], key["ruleset_version"],
                             expected_schema=self.registry.expected_schema,
                             validator_revision=self.registry.validator_revision)
@@ -120,13 +123,20 @@ class RulesetAdministration:
         policy = validate_policy(files.json_bytes(after))
         if len(after) > MAX_POLICY_BYTES:
             raise RulesetConfigurationError("Policy byte limit exceeded.")
-        # Bind releases newly enabled or selected, including the rollback default.
         entry = policy["tenants"].get(tenant)
         releases = []
         if entry:
+            previous = files.json_bytes(before)["tenants"].get(tenant) if before is not None else None
             for key in entry["allowed"]:
-                if key not in entry["revoked"]:
+                if key in entry["revoked"]:
+                    continue
+                # 되돌림도 새로 허용하거나 기본값으로 바꾸는 규약만 현재 검증기와 대조한다.
+                if (previous is None or key not in previous["allowed"] or key in previous["revoked"]
+                        or (key == entry["default"] and key != previous["default"])):
                     releases.append(reference(self.release(key)))
+                else:
+                    self._check_validator()
+                    releases.append(retained_reference(self.registry.root, **key))
             if entry["default"] in entry["revoked"]:
                 raise RulesetConfigurationError("The planned default is revoked.")
         return {"format_version": 1, "root": str(self.registry.root), "policy": str(self.path),

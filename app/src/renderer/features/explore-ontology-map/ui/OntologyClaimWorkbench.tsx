@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
+import { sameScope } from '../api/ontologyMap.api';
 import { valueObject } from '../model/buildOntologyGraph';
 import type { CorrectionBasis } from '../model/ontologyMap.types';
 import { useClaimBasis } from '../model/useClaimBasis';
@@ -98,6 +99,7 @@ export function OntologyClaimWorkbench({
   displayNumber,
 }: OntologyClaimWorkbenchProps): JSX.Element {
   const state = useClaimBasis(document, claimId);
+  const [draft, setDraft] = useState<CorrectionBasis | null>(null);
   const [scopeLost, setScopeLost] = useState(false);
   // 처리된 항목은 저장 완료 안내를 띄우지 않고 목록만 갱신합니다.
   const refreshMissing = useEffectEvent((): void => onMissing?.());
@@ -105,24 +107,30 @@ export function OntologyClaimWorkbench({
     if (state.phase === 'missing') refreshMissing();
   }, [state.phase]);
 
-  if (state.phase === 'loading')
-    return <WorkbenchState>원문을 불러오고 있습니다…</WorkbenchState>;
   if (state.phase === 'missing')
     return (
       <WorkbenchState>
         이미 처리되었거나 현재 목록에 없는 항목입니다. 목록을 새로고침해 주세요.
       </WorkbenchState>
     );
-  if (state.phase === 'error')
+  if (state.phase === 'error' && (!draft || state.invalidatesScope))
     return <WorkbenchState alert>{state.message}</WorkbenchState>;
-  if (scopeLost)
+  const latest = state.phase === 'ready' ? state.basis : null;
+  if (scopeLost || (draft && latest && !sameScope(draft.scope, latest.scope)))
     return (
       <WorkbenchState alert>
         연결 또는 작업 공간이 변경되었습니다. 목록을 새로고침해 주세요.
       </WorkbenchState>
     );
 
-  const basis = state.basis;
+  const basis = draft ?? latest;
+  if (!basis) return <WorkbenchState>원문을 불러오고 있습니다…</WorkbenchState>;
+  const changed =
+    latest !== null &&
+    (basis.assertion.knowledge.stateRevision !==
+      latest.assertion.knowledge.stateRevision ||
+      basis.assertion.knowledge.sourceRevision !==
+        latest.assertion.knowledge.sourceRevision);
   const lines = basis.body.split('\n');
   const range = evidenceRange(basis, lines);
   const hasQuote = !!valueObject(
@@ -144,7 +152,16 @@ export function OntologyClaimWorkbench({
         : `${range.start}행`;
   return (
     <OntologyClaimJudgment
+      key={JSON.stringify([
+        basis.assertion.knowledge.stateRevision,
+        basis.assertion.knowledge.sourceRevision,
+      ])}
       basis={basis}
+      onChoose={(): void => setDraft(basis)}
+      checking={!latest}
+      readError={state.phase === 'error' ? state.message : null}
+      changed={changed}
+      onRestart={(): void => setDraft(null)}
       displayNumber={displayNumber}
       remaining={remaining}
       onDecided={onDecided}

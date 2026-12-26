@@ -3,7 +3,7 @@
 from copy import deepcopy
 import unittest
 
-from core.client.ai import candidate_recheck as recheck
+from core.client.ai import candidate_recheck as recheck, part_links
 from core.client.transport import AnalysisClientError
 from core.tests.poc_analysis.test_part_links import GRAPH, Q, SOURCE, check
 
@@ -56,6 +56,29 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(places, {("relation_candidates", 0): ("relations", 0),
                                   ("relation_candidates", 1): ("relations", 1), ("relation_candidates", 2): None})
 
+    def test_confirmation_needs_one_quote_with_all_original_qualifiers(self):
+        short = "알림 서비스는 Kafka를 쓴다."
+        full = "야간에 " + USES
+        source = SOURCE + full
+        qualifiers = {**Q, "condition": "장애가 나면", "scope": "알림 서비스", "time": "야간에"}
+        link = {"subject": "s00-notify", "predicate": "uses", "object": "s01-kafka", "kind": "combined",
+                "quotes": [short, "야간에 장애가 나면"], "qualifiers": qualifiers, "why": "확인"}
+        displaced = {}
+        graph, _ = part_links.add(GRAPH, [link], lambda value: check(value, source), displaced=displaced)
+        [item] = graph["relation_candidates"]
+        before = deepcopy(graph)
+
+        def confirm(*quotes):
+            checks = recheck.accept({"checks": [row(item["id"], "confirmed", *quotes)]}, [item], source)
+            return recheck.apply(graph, checks, lambda value, places: check(value, source), displaced=displaced)
+
+        settled, applied, _ = confirm(short, full)
+        [relation] = settled["relations"]
+        self.assertEqual((relation["qualifiers"], relation["evidence"]), (qualifiers, full))
+        self.assertEqual(list(applied), [item["id"]])
+        pending, applied, _ = confirm(USES, "야간에 장애가 나면")
+        self.assertEqual((pending, applied, graph), (before, {}, before))
+
     def test_diagnostics_follow_the_candidates_they_point_at(self):
         """후보가 빠지면 번호가 밀린다. 진단이 없는 번호나 다른 후보를 가리키면 재대조 전체가 버려지거나 뜻이 바뀐다."""
         def target(index, collection="relation_candidates"):
@@ -103,6 +126,17 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
 
             with self.assertRaisesRegex(AnalysisClientError, code):
                 await recheck.find(START, source=SOURCE, call=stopped)
+
+    async def test_timeout_in_second_batch_discards_first_batch_verdicts(self):
+        many = [{**CANDIDATES[0], "id": f"link-{number:03}"} for number in range(recheck.BATCH + 1)]
+
+        async def call(name, prompt, schema):
+            if name == "recheck-01":
+                raise AnalysisClientError("ai_timeout")
+            return {"checks": [row(item["id"], "rejected", SAME) for item in many[:recheck.BATCH]]}
+
+        checks, warnings = await recheck.find({**START, "relation_candidates": many}, source=SOURCE, call=call)
+        self.assertEqual((checks, len(warnings)), ({}, 1))
 
     async def test_whole_document_goes_with_every_batch(self):
         seen = []

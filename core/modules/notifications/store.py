@@ -5,6 +5,7 @@ references, page decisions and execution grants are copied here, never source te
 """
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from heapq import nsmallest
 import base64
 import json
 import os
@@ -13,9 +14,11 @@ import sqlite3
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.read_metrics import increment, span
 from core.modules.analysis_jobs import contracts as limits, records
 from core.modules.analysis_jobs.contracts import JobConflictError, JobValidationError
 from core.modules.sources import files
+from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 from core.modules.analysis_plans.corrections import target, target_key, review_targets, selection_revision
 
@@ -32,6 +35,29 @@ def identity(*values):
 
 def claim_expiry(execution):
     return datetime.fromisoformat(execution['claimed_at']) + timedelta(minutes=5)
+
+
+def interrupted_start(job, grant):
+    return job['state'] == 'awaiting_cli' and grant.get('consumed') and grant.get('run_id') != job['run_id']
+
+
+def completion_time(jobs, job, summary):
+    # 현재 기준에서 저장이 확인된 결과만 작업 이력 순서로 대조한다.
+    saved = {item['request_id']: item for item in summary['results']
+             if item['basis_current'] and item['state'] == 'complete' and item['saved']}
+    remaining = {(target['document'], output) for target in job['targets'] for output in job['outputs']}
+    for event in job['events']:
+        details = event['details']
+        if details.get('operation') != 'result_saved':
+            continue
+        item = saved.get(details['request_id'])
+        if item is None:
+            continue
+        remaining.discard((item['document'], 'wiki' if item['stage'] == 'prepare_wiki' else 'ontology'))
+        if not remaining:
+            path = jobs.job_root(job['job_id']) / 'results' / item['request_id'] / 'saved.json'
+            return records.read(jobs, path)['receipt'].get('recorded_at')
+    return None
 
 
 def report_only(value):
@@ -200,7 +226,7 @@ class NotificationStore:
             # This tiny publication pointer is written before the report. Even if
             # SQLite delivery is down/backlogged, a newer published report blocks
             # approval of an older report. An unpublished intent changes nothing.
-            head_path = self.root / 'heads' / identity(*self.scope, value['source_ref']['source_id'])
+            head_path = self._head_path(value['source_ref'])
             key = ('head', str(head_path))
             if key not in cache:
                 try:
@@ -429,7 +455,7 @@ class NotificationStore:
     def content(self, workflow_id, query):
         """한 workflow 판본의 원문/선택 문자를 잘라 읽는다. 보관 내용은 절단하지 않는다."""
         from hashlib import sha256
-        from core.modules.analysis_plans.corrections import binding
+        from core.modules.analysis_plans.corrections import binding, effective_units, unit_target
         with self.sources._coordination_lock(create=True):
             self.reconcile_locked()
             with self.database() as db:
@@ -439,20 +465,30 @@ class NotificationStore:
                 raise JobConflictError('conflict', current_revision=value['revision'])
             selected_target = target(query)
             report = self._conversion(value['conversion_ref'])
-            bound = binding(report, selected_target, allow_page_unit=True)
-            text = ('\n\n'.join(report['components'][unit['unit_id']] for unit in report['manifest']['units'])
-                    if selected_target.get('whole_document') else report['components'].get(bound['unit_id'], ''))
             correction_ref = None
-            exists = bool(selected_target.get('whole_document') or bound['unit_id'] is not None)
-            if query.variant == 'selected':
-                item = next((item for item in value['pages'] if target_key(item) == target_key(selected_target)), None)
-                if item and item.get('correction_ref'):
-                    from core.modules.analysis_plans.store import PlanStore
-                    from core.modules.analysis_plans.corrections import load
-                    correction = load(PlanStore(self.store, self.actor), item['correction_ref'],
-                        workflow_id=workflow_id, source_ref=value['source_ref'], conversion_ref=value['conversion_ref'],
-                        report=report, selected_target=selected_target)
-                    text, correction_ref, exists = correction['content'], correction['correction_ref'], True
+            if selected_target.get('whole_document'):
+                units, parts = report['manifest']['units'], report['components']
+                if query.variant == 'selected':
+                    corrections = self._corrections(value, report)
+                    units, parts = effective_units(report, corrections)
+                    correction_ref = next((item['correction_ref'] for item in corrections if item.get('whole_document')), None)
+                text = '\n\n'.join(parts[unit['unit_id']] for unit in units)
+                exists = True
+            else:
+                bound = binding(report, selected_target, allow_page_unit=True)
+                text = report['components'].get(bound['unit_id'], '')
+                exists = bound['unit_id'] is not None
+                if query.variant == 'selected':
+                    correction_target = unit_target(bound)
+                    key = target_key(correction_target)
+                    item = next((item for item in value['pages'] if target_key(item) == key), None)
+                    if item and item.get('correction_ref'):
+                        from core.modules.analysis_plans.store import PlanStore
+                        from core.modules.analysis_plans.corrections import load
+                        correction = load(PlanStore(self.store, self.actor), item['correction_ref'],
+                            workflow_id=workflow_id, source_ref=value['source_ref'], conversion_ref=value['conversion_ref'],
+                            report=report, selected_target=correction_target)
+                        text, correction_ref, exists = correction['content'], correction['correction_ref'], True
             if query.offset > len(text):
                 raise JobValidationError('The content offset exceeds this exact text.')
             end = min(len(text), query.offset + query.limit)
@@ -525,7 +561,7 @@ class NotificationStore:
             value['pages'] = [dict(**selected_target, state='pending', correction_ref=reference, input_required=False)]
         else:
             pages = value['pages']
-            if any(item.get('whole_document') for item in pages):
+            if any(item.get('whole_document') and item.get('correction_ref') for item in pages):
                 pages = [dict(**item, state='pending', input_required=corrections.needs_input(report, item))
                          for item in review_targets(report['manifest'], report['components'])]
             found = any(target_key(item) == key for item in pages)
@@ -673,7 +709,11 @@ class NotificationStore:
                 if previous:
                     if previous['payload_hash'] != digest:
                         raise JobConflictError('request_conflict')
-                    return dict(workflow=self._get(db, workflow_id), replayed=True)
+                    value = self._get(db, workflow_id)
+                    if (operation in ('corrections', 'pages')
+                            and json.loads(previous['response'])['workflow']['revision'] != value['revision']):
+                        raise JobConflictError('conflict', current_revision=value['revision'])
+                    return dict(workflow=value, replayed=True)
                 value = self._get(db, workflow_id)
                 self._check(value, db=db)
                 if value['revision'] != body.expected_revision:
@@ -730,6 +770,8 @@ class NotificationStore:
                         pass
                     elif body.reclaim and value['state'] in ('claimed', 'failed', 'stopped', 'running'):
                         execution = value.get('execution') or {}
+                        if not value.get('approval') or not execution.get('claim_id') or not execution.get('claimed_at'):
+                            raise JobConflictError('approval_required')
                         if execution.get('job_id'):
                             from core.modules.analysis_jobs.store import JobStore
                             from core.modules.analysis_jobs import queries
@@ -742,9 +784,8 @@ class NotificationStore:
                                 raise JobConflictError('already_completed')
                             if status['lease_status'] == 'active' and job['reported_status'] not in ('failed', 'stopped'):
                                 raise JobConflictError('already_claimed')
-                        else:
-                            if claim_expiry(execution) > self.clock():
-                                raise JobConflictError('already_claimed')
+                        if not execution.get('consumed') and claim_expiry(execution) > self.clock():
+                            raise JobConflictError('already_claimed')
                     else:
                         raise JobConflictError('already_claimed' if value.get('execution') else 'approval_required')
                     prior = value.get('execution') or {}
@@ -838,9 +879,11 @@ class NotificationStore:
             self._put(db, value)
             self._event(db, value, 'execution_started', identity(claim_id, run_id), details=dict(execution))
 
+    def _head_path(self, source_ref):
+        return self.root / 'heads' / identity(*self.scope, source_ref['source_id'])
+
     def stage_conversion_head_locked(self, source_ref, conversion_id):
-        path = self.root / 'heads' / identity(*self.scope, source_ref['source_id'])
-        files.write_json(self.store, path, dict(conversion_id=conversion_id))
+        files.write_json(self.store, self._head_path(source_ref), dict(conversion_id=conversion_id))
 
     def pending_path(self, kind, identifier, event_id=None):
         key = identity(*self.scope, kind, identifier, event_id or '')
@@ -896,16 +939,26 @@ class NotificationStore:
 
     def reconcile_locked(self):
         directory = self.root / 'outbox' / identity(*self.scope)
-        # Only pending metadata is scanned; canonical reports/history are never scanned.
-        names = files.entries(self.store, directory, maximum=10001)
-        names.sort(key=lambda name: (directory / name).stat(follow_symlinks=False).st_mtime_ns)
-        for name in names[:100]:
-            if re.fullmatch(r'[a-f0-9]{32}\.json', name):
-                path = directory / name
-                pointer = files.read_json(self.store, path)
-                actor = pointer['actor']
-                if (actor['tenant'], actor['user_id'], actor['profile_id']) == self.scope:
-                    self.deliver_locked(path)
+
+        def pending():
+            try:
+                with span('scan'), os.scandir(files.checked(self.store, directory)) as entries:
+                    for entry in entries:
+                        increment('scanned')
+                        if entry.is_symlink():
+                            raise SourceCorruptError('알림 전달 대기 폴더에 심볼릭 링크가 있습니다.')
+                        if re.fullmatch(r'[a-f0-9]{32}\.json', entry.name) and entry.is_file(follow_symlinks=False):
+                            yield entry.stat(follow_symlinks=False).st_mtime_ns, entry.name
+            except FileNotFoundError:
+                return
+
+        # 대기 건수와 관계없이 가장 오래된 100건만 메모리에 둔다.
+        for _, name in nsmallest(100, pending()):
+            path = directory / name
+            pointer = files.read_json(self.store, path)
+            actor = pointer['actor']
+            if (actor['tenant'], actor['user_id'], actor['profile_id']) == self.scope:
+                self.deliver_locked(path)
 
         self._reconcile_approvals_locked()
         with self.database() as db:
@@ -915,7 +968,7 @@ class NotificationStore:
                                   "AND w.state IN ('failed','stopped') AND w.job_id IS NULL", self.scope).fetchall()
             cursor = db.execute('SELECT after_workflow FROM reconciliation WHERE tenant=? AND user_id=? AND profile=?', self.scope).fetchone()
             after = cursor['after_workflow'] if cursor else ''
-            query = ("SELECT workflow_id,job_id FROM workflows WHERE tenant=? AND user_id=? AND profile=? "
+            query = ("SELECT workflow_id,job_id,value FROM workflows WHERE tenant=? AND user_id=? AND profile=? "
                      "AND state IN ('running','claimed') AND job_id IS NOT NULL AND workflow_id>? ORDER BY workflow_id LIMIT 100")
             active = db.execute(query, (*self.scope, after)).fetchall()
             if not active and after:
@@ -929,7 +982,8 @@ class NotificationStore:
         for row in active:
             job = records.owned_state(jobs, row['job_id'], *self.scope[:2])
             lease = records.lease(jobs, job)
-            if lease and limits.instant(lease['expires_at']) <= self.clock():
+            if ((lease and limits.instant(lease['expires_at']) <= self.clock())
+                    or (not lease and interrupted_start(job, json.loads(row['value'])['execution']))):
                 self.sync_job_locked(row['job_id'])
 
     def _deliver(self, pointer):
@@ -939,11 +993,17 @@ class NotificationStore:
                 manifest, revision, _ = PlanStore(self.store, self.actor)._load_locked('conversions', pointer['identifier'])
             except FileNotFoundError:
                 return  # Interrupted before publication; a retry stages its own intent.
-            with self.database() as db:
-                db.execute('INSERT INTO conversion_heads VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant,user_id,profile,source_id,source_version) '
-                           'DO UPDATE SET conversion_id=excluded.conversion_id,created_at=excluded.created_at '
-                           'WHERE excluded.created_at>conversion_heads.created_at', (*self.scope, manifest['source_ref']['source_id'],
-                           manifest['source_ref']['source_version'], manifest['id'], manifest.get('created_at', self.now())))
+            # 원본 잠금 안에서 발행을 확인한 최신 보고만 색인한다. 서버 시각은 발행 순서를 보장하지 않는다.
+            try:
+                head = files.read_json(self.store, self._head_path(manifest['source_ref']))
+            except FileNotFoundError:
+                head = None
+            if head and head['conversion_id'] == manifest['id']:
+                with self.database() as db:
+                    db.execute('INSERT INTO conversion_heads VALUES(?,?,?,?,?,?,?) ON CONFLICT(tenant,user_id,profile,source_id,source_version) '
+                               'DO UPDATE SET conversion_id=excluded.conversion_id,created_at=excluded.created_at',
+                               (*self.scope, manifest['source_ref']['source_id'], manifest['source_ref']['source_version'],
+                                manifest['id'], manifest.get('created_at', self.now())))
             if manifest.get('approval_workflow_id'):
                 self.ensure_locked(dict(conversion_id=manifest['id'], conversion_revision=revision), origin='conversion_published')
             self._reconcile_approvals_locked()
@@ -996,7 +1056,8 @@ class NotificationStore:
         if not registered:
             return
         observed = queries.project(jobs, job)
-        expired = job['state'] == 'claimed' and observed['lease_status'] == 'expired'
+        expired = (job['state'] == 'claimed' and observed['lease_status'] == 'expired'
+                   and job['reported_status'] not in ('failed', 'stopped'))
         state = ('complete' if observed['result_summary']['status'] == 'complete' else
                  'stopped' if expired or job['state'] == 'cancelled' or job['reported_status'] == 'stopped' else
                  'failed' if job['reported_status'] == 'failed' else 'running')
@@ -1008,7 +1069,7 @@ class NotificationStore:
             if value['pages'] and value['state'] == 'claimed' and not grant.get('job_id'):
                 return
             previous = canonical_json_hash(value)
-            interrupted = grant.get('consumed') and grant.get('run_id') != job['run_id'] and job['state'] == 'awaiting_cli'
+            interrupted = interrupted_start(job, grant)
             if interrupted:
                 state = 'stopped'
             execution = value.get('execution') or dict(claim_id=None, device_id=None, device_name=None,
@@ -1016,7 +1077,7 @@ class NotificationStore:
             execution['job_id'] = job_id
             value['execution'] = execution
             # Job registration before CLI claim retains the server-issued grant state.
-            awaiting_current_executor = value['pages'] and not execution.get('consumed')
+            awaiting_current_executor = value['pages'] and not execution.get('consumed') and job['state'] != 'cancelled'
             if value.get('blocked_reason') or awaiting_current_executor:
                 state = value['state']
             elif value['state'] not in ('review', 'approved', 'claimed') or state in ('complete', 'failed', 'stopped'):
@@ -1025,14 +1086,19 @@ class NotificationStore:
                 value['updated_at'] = self.now()
                 self._put(db, value)
             event = next((e for e in job['events'] if e['event_id'] == event_id), None)
-            kind = ('stopped' if event and (event['kind'] == 'cancelled' or event['details'].get('reported_status') == 'stopped') else
-                    'failed' if event and event['details'].get('reported_status') == 'failed' else
-                    'completed' if state == 'complete' else 'stopped' if expired or interrupted else None)
-            if kind:
-                self._event(db, value, kind, (identity(job_id, 'complete') if kind == 'completed' else
-                            identity(job_id, execution.get('claim_id'), 'start_unconfirmed') if interrupted else
-                            event_id or identity(job_id, job['run_id'], 'expired')),
-                            timestamp=event['timestamp'] if event else observed.get('lease_expires_at') if expired else None, notify=True)
+            reported = event and event['details'].get('reported_status')
+            if event and (event['kind'] == 'cancelled' or reported in ('failed', 'stopped')):
+                self._event(db, value, 'stopped' if event['kind'] == 'cancelled' else reported,
+                            event_id, timestamp=event['timestamp'], notify=True)
+            elif state == 'complete':
+                self._event(db, value, 'completed', identity(job_id, 'complete'),
+                            timestamp=completion_time(jobs, job, observed['result_summary']), notify=True)
+            elif interrupted:
+                self._event(db, value, 'stopped', identity(job_id, execution.get('claim_id'), 'start_unconfirmed'),
+                            notify=True)
+            elif expired:
+                self._event(db, value, 'stopped', identity(job_id, job['run_id'], 'expired'),
+                            timestamp=observed['lease_expires_at'], notify=True)
 
     def reported_event(self, body, authorize):
         """Client failure reports remain labeled reports, never evidence of completion."""
@@ -1042,16 +1108,6 @@ class NotificationStore:
             payload.pop('diagnostic_codes', None)
         with self.sources._coordination_lock(create=True):
             self.actor = records.authorized(authorize, *self.scope[:2])
-            self._source(payload['source_ref'])
-            if payload.get('job_id'):
-                from core.modules.analysis_jobs.store import JobStore
-                job = records.owned_state(JobStore(self.store), payload['job_id'], *self.scope[:2])
-                if {key: job['source_ref'][key] for key in SOURCE_KEYS} != payload['source_ref']:
-                    raise JobConflictError('execution_basis_changed')
-            if payload.get('conversion_ref'):
-                report = self._conversion(payload['conversion_ref'])
-                if report['manifest']['source_ref'] != payload['source_ref']:
-                    raise JobConflictError('conversion_basis_changed')
             with self.database() as db:
                 digest = canonical_json_hash(payload)
                 previous = db.execute('SELECT payload_hash FROM requests WHERE tenant=? AND user_id=? AND profile=? AND request_id=?',
@@ -1060,6 +1116,17 @@ class NotificationStore:
                     if previous['payload_hash'] != digest:
                         raise JobConflictError('request_conflict')
                     return dict(replayed=True)
+                # 새 신고에만 현재 원본·작업·변환 기준을 적용한다.
+                self._source(payload['source_ref'])
+                if payload.get('job_id'):
+                    from core.modules.analysis_jobs.store import JobStore
+                    job = records.owned_state(JobStore(self.store), payload['job_id'], *self.scope[:2])
+                    if {key: job['source_ref'][key] for key in SOURCE_KEYS} != payload['source_ref']:
+                        raise JobConflictError('execution_basis_changed')
+                if payload.get('conversion_ref'):
+                    report = self._conversion(payload['conversion_ref'])
+                    if report['manifest']['source_ref'] != payload['source_ref']:
+                        raise JobConflictError('conversion_basis_changed')
                 workflow_id = payload['conversion_ref']['conversion_id'] if payload.get('conversion_ref') else identity('reported', body.request_id)
                 try:
                     value = self._get(db, workflow_id)

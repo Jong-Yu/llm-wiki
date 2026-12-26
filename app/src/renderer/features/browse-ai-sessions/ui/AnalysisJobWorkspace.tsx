@@ -13,6 +13,7 @@ import type {
   AnalysisDetail,
   AnalysisExecutionInspection,
   AnalysisDetailResult,
+  AnalysisReceipt,
 } from '@contracts/analysis.contract';
 import type { QuestionSession } from '@contracts/questionRuns.contract';
 import { analysisGateway } from '@renderer/platform/analysis';
@@ -59,6 +60,44 @@ type AnalysisJobWorkspaceProps = {
   allowExecution?: boolean;
 };
 type JobOperation = 'prepare' | 'execute' | 'stop' | 'cancel';
+
+/** 같은 분석 기준의 저장 요청과 영수증을 맞춰 문서별 필수 결과를 확인합니다. */
+function outputStatus({ job, receipts }: AnalysisDetail): string {
+  const required = new Set<string>();
+  for (const target of job.targets)
+    for (const output of job.outputs)
+      required.add(`${output}:${target.document}`);
+  const byRequest = new Map(
+    receipts.map((entry: AnalysisReceipt): [string, AnalysisReceipt] => [
+      entry.request_id,
+      entry,
+    ]),
+  );
+  const current = new Set<string>();
+  for (const result of job.result_summary.results) {
+    const entry = byRequest.get(result.request_id);
+    if (
+      result.current_scope === false ||
+      (result.basis_current !== undefined && result.basis_current !== true) ||
+      result.state !== 'complete' ||
+      !result.saved ||
+      entry?.state !== 'complete' ||
+      !entry.saved
+    )
+      continue;
+    const output = result.stage === 'prepare_wiki' ? 'wiki' : 'ontology';
+    const key = `${output}:${result.document}`;
+    if (!required.has(key)) continue;
+    if (entry.current_output?.status === 'changed')
+      return '저장 후 문서가 바뀌었습니다';
+    if (entry.current_output?.status === 'current') current.add(key);
+  }
+  return required.size > 0 &&
+    required.size === job.result_summary.required_count &&
+    current.size === required.size
+    ? '지금 문서에 반영된 결과'
+    : '현재 반영 여부 확인 필요';
+}
 
 /** 저장된 분석 작업을 직접 열고 조회·실행 준비·명시 실행·결과 확인을 같은 화면에서 처리합니다. */
 export function AnalysisJobWorkspace({
@@ -295,17 +334,6 @@ export function AnalysisJobWorkspace({
       current = false;
     };
   }, [active, detail, finished, jobId]);
-  const saved =
-    detail?.receipts.filter(
-      (entry: AnalysisDetail['receipts'][number]): boolean =>
-        entry.saved === true && entry.state === 'complete',
-    ) ?? [];
-  const activeOutput =
-    saved.length > 0 &&
-    saved.every(
-      (entry: AnalysisDetail['receipts'][number]): boolean =>
-        entry.current_output?.status === 'current',
-    );
   useRouteTitle(
     `job:${jobId}`,
     !embedded && detail
@@ -416,18 +444,7 @@ export function AnalysisJobWorkspace({
                   {finished && (
                     <>
                       <dt className="text-muted-foreground">반영</dt>
-                      <dd className="m-0">
-                        {activeOutput
-                          ? '지금 문서에 반영된 결과'
-                          : saved.some(
-                                (
-                                  entry: AnalysisDetail['receipts'][number],
-                                ): boolean =>
-                                  entry.current_output?.status === 'changed',
-                              )
-                            ? '저장 후 문서가 바뀌었습니다'
-                            : '현재 반영 여부 확인 필요'}
-                      </dd>
+                      <dd className="m-0">{outputStatus(detail)}</dd>
                     </>
                   )}
                 </dl>

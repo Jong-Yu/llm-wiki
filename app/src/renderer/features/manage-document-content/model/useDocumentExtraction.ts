@@ -131,7 +131,7 @@ export function useDocumentExtraction({
       previous,
     });
   }
-  /** 준비 요청 유실 뒤에는 같은 추출 결과을 읽으며 새 prepare를 보내지 않습니다. */
+  /** 준비 요청 유실 뒤에는 같은 추출 결과를 읽으며 새 prepare를 보내지 않습니다. */
   async function recover(): Promise<void> {
     const before = snapshot();
     if (before.pending || !before.recoveryId) return;
@@ -140,17 +140,39 @@ export function useDocumentExtraction({
       before.basis,
       before.recoveryId,
     );
-    update(
-      result.ok
-        ? {
-            ...before,
-            prepared: result.data,
-            recoveryId: null,
-            error: null,
-            pending: false,
-          }
-        : { ...before, error: result.error, pending: false },
-    );
+    if (!result.ok) {
+      update({ ...before, error: result.error, pending: false });
+      return;
+    }
+    // 원래 준비와 다른 본문 판본을 모두 확인해야 미확정 잠금을 풉니다.
+    if (result.data === 'obsolete') {
+      if (current.revision === before.basis.revision) {
+        update({ ...before, pending: false });
+        return;
+      }
+      update({
+        ...before,
+        recoveryId: null,
+        error: null,
+        pending: false,
+        previous: [
+          ...before.previous,
+          {
+            proposalId: before.recoveryId,
+            executionId: null,
+            sourceRevision: before.basis.revision,
+          },
+        ],
+      });
+      return;
+    }
+    update({
+      ...before,
+      prepared: result.data,
+      recoveryId: null,
+      error: null,
+      pending: false,
+    });
   }
   /** CLI 실행 ID를 전송 전에 보존하고 선택된 개인 모델을 한 번만 요청합니다. */
   async function start(): Promise<void> {

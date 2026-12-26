@@ -8,6 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const app = resolve(here, '../..');
 const result = await build({
   configFile: false,
+  envDir: false,
   root: here,
   plugins: [react(), tailwindcss()],
   resolve: {

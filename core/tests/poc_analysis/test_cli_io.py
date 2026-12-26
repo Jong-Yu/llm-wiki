@@ -2,10 +2,16 @@
 
 import argparse
 import asyncio
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from io import StringIO
 import json
+import os
+from pathlib import Path
 import signal
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +19,41 @@ from tools.cli_io import add_ai_arguments, cancellable, cancellation_handler, em
 
 
 class CliIoTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix", "POSIX 프로세스 그룹 검사")
+    def test_search_cancel_reaps_separate_provider_group_before_returning(self):
+        for module in ("search_terms_cli", "web_search_cli"):
+            with self.subTest(module=module), TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                question = root / "question.txt"
+                question.write_text("검색", encoding="utf-8")
+                # 실제 제공자 대신 버전 확인 단계에서 대기하는 별도 그룹을 띄운다.
+                stub = root / "fixture"
+                stub.write_text('#!/bin/sh\necho $$ > "$0.pid"\nexec /bin/sleep 15\n')
+                stub.chmod(0o700)
+                marker = root / "fixture.pid"
+                with subprocess.Popen([sys.executable, "-B", "-m", "tools." + module,
+                        "--work-dir", str(root), "--question-file", str(question), "--ai-cli", str(stub)],
+                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        text=True, env={"HOME": directory, "PATH": os.defpath}) as helper:
+                    try:
+                        for _ in range(500):
+                            if helper.poll() is not None or (marker.exists() and marker.stat().st_size):
+                                break
+                            time.sleep(0.01)
+                        pid = int(marker.read_text())
+                        self.assertEqual(os.getpgid(pid), pid)
+                        output, errors = helper.communicate('{"type":"cancel"}\n', timeout=5)
+                        self.assertEqual(helper.returncode, 130, errors)
+                        self.assertEqual(json.loads(output)["error"]["code"], "ai_cancelled")
+                        with self.assertRaises(ProcessLookupError):
+                            os.killpg(pid, 0)
+                    except BaseException:
+                        helper.kill()
+                        if marker.exists() and marker.stat().st_size:
+                            with suppress(ProcessLookupError):
+                                os.killpg(int(marker.read_text()), signal.SIGKILL)
+                        raise
+
     def test_standard_ai_arguments_keep_defaults_and_accept_explicit_selection(self):
         parser = argparse.ArgumentParser()
         add_ai_arguments(parser)

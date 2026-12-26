@@ -16,7 +16,7 @@ from core.modules.analysis_jobs import contracts, queries, records
 from core.modules.analysis_jobs.store import JobStore
 from core.modules.documents.listing import CatalogChangedError
 from core.modules.documents.store import WikiStore
-from core.modules.sources import files
+from core.modules.sources import files, trash
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 
@@ -168,6 +168,21 @@ class JobReadTrackingTests(unittest.TestCase):
         self.assertEqual(self.listing()["items"][-1]["lease_status"], "expired")
         self.assertEqual(self.listing(), self.strict())
         self.assertEqual(self.snapshot(), before)
+
+    def test_source_trash_and_restore_refresh_basis_and_invalidate_cursors(self):
+        jobs = self.create_jobs(2)
+        for listing in (self.listing, self.strict):
+            page = listing(limit=1)
+            self.assertEqual(page["items"][0]["basis_status"], "current")
+            for restore, status in ((False, "missing"), (True, "current")):
+                trash.set_state(self.sources, self.source["source_id"], self.source["registration_revision"],
+                                restore=restore, authorize=lambda: dict(ACTOR))
+                with self.assertRaises(CatalogChangedError):
+                    listing(limit=1, cursor=page["next_cursor"])
+                page = listing(limit=1)
+                self.assertEqual(page["items"][0]["basis_status"], status)
+                direct = self.jobs.query(jobs[0]["job_id"], tenant="tenant", user_id="alice")
+                self.assertEqual(page["items"][0]["basis_status"], direct["basis_status"])
 
     def test_related_source_checks_one_catalog_but_unrelated_sources_do_not_invalidate(self):
         self.create_jobs(3)

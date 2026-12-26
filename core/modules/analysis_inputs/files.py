@@ -30,10 +30,12 @@ def read_text(store, path, *, maximum):
         raise limits.InputCorruptError("An input component is not UTF-8.") from error
 
 
-def write_text(store, path, text):
+def write_text(store, path, text, *, created_paths=None):
     # O_EXCL은 이미 있는 파일을 덮어쓰지 않게 한다. fsync 뒤 완성한 파일만 공개 대상으로 삼는다.
     raw = text.encode("utf-8")
     fd = os.open(source_files.checked(store, path), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    if created_paths is not None:
+        created_paths.append(path)
     with os.fdopen(fd, "wb") as stream:
         stream.write(raw)
         stream.flush()
@@ -90,11 +92,9 @@ def publish(store, destination, manifest, components, *, maximum=None):
                 continue
             # 논리적 구성 이름을 로컬 경로로 직접 쓰지 않고, 정렬한 순서의 번호 파일에 대응시킨다.
             path = pending / f"component-{index}.txt"
-            write_text(store, path, value)
-            paths.append(path)
+            write_text(store, path, value, created_paths=paths)
         path = pending / "manifest.json"
-        write_text(store, path, raw_manifest.decode("utf-8"))
-        paths.append(path)
+        write_text(store, path, raw_manifest.decode("utf-8"), created_paths=paths)
         source_files.checked(store, destination)
         if destination.exists():
             raise limits.InputCorruptError("An immutable input ID already exists.")
@@ -175,7 +175,7 @@ def descriptors(components):
 
 def document_revision(store, document, revision):
     """정확한 현재/전체 이력 판본만 읽는다. 최신 판본으로 바꿔 끼우지 않는다."""
-    from core.modules.documents.history import validate_history_id
+    from core.modules.documents.history import MAX_HISTORY_ENTRIES, validate_history_id
     limits.revision(revision)
     try:
         snapshot = store.read(document)
@@ -186,9 +186,8 @@ def document_revision(store, document, revision):
     except FileNotFoundError:
         pass
     directory = store._document_path(store.history_dir, document)
-    for name in source_files.entries(store, directory, maximum=1001):
-        if name == "changes.json":
-            continue
+    for name in source_files.entries(store, directory, maximum=MAX_HISTORY_ENTRIES,
+                                     exclude=lambda entry: entry.name == "changes.json"):
         validate_history_id(name)
         # 다른 큰 이력을 자르거나 한도 오류로 가리지 않고 먼저 지문만 순차 계산한다.
         fingerprint = sha256()

@@ -19,6 +19,17 @@ REGISTRY = {"s1:2:2": {"kind": "document", "quote": QUOTE},
 
 
 class ExcerptMatchingTests(unittest.TestCase):
+    def test_range_separator_is_literal_even_inside_strikethrough(self):
+        exact = "검토 기간은 10~20일입니다"
+        changed = "검토 기간은 1020일입니다"
+        for quote in (exact, "검토 기간은 ~~10~20일~~입니다", changed):
+            registry = {"s1:2:2": {"kind": "document", "quote": quote}}
+            for excerpt in (exact, changed):
+                with self.subTest(quote=quote, excerpt=excerpt):
+                    _, report = check_excerpts(f"[[s1:2:2|{excerpt}]]", registry)
+                    status = "verified" if quote.replace("~~", "") == excerpt else "not_found"
+                    self.assertEqual(report["counts"], {status: 1})
+
     def test_verbatim_excerpt_is_verified_and_removed(self):
         content, report = check_excerpts("키가 있어야 합니다. [[s1:2:2|enabled only when a key]]", REGISTRY)
         self.assertEqual(content, "키가 있어야 합니다. [[s1:2:2]]")

@@ -111,6 +111,34 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.assertTrue(result["saved"], result)
         return result
 
+    def test_rejected_turns_do_not_publish_question_bases_or_parts(self):
+        conversation = self.conversation()
+        path = f"/conversations/{conversation['record']['id']}/turns"
+        body = {"request_id": uuid4().hex, "expected_revision": conversation["revision"], "role": "user",
+                "content": "A의 역할은?", "context_request": {**self.context, "retrieval_scope": "selected"}}
+        saved = self.post(path, body)
+        bases = QuestionBasisStore(self.scope)
+        def files():
+            return {p: p.read_bytes() for root in (bases.root, bases.parts_root)
+                    for p in root.rglob("*") if p.is_file()}
+        before = files()
+        self.assertTrue(before)
+        self.assertTrue(self.post(path, body)["replayed"])
+        for question in ("B의 역할은?", "종료 조건은?"):
+            self.post(path, {**body, "request_id": uuid4().hex, "content": question}, 409)
+        next_turn = {**body, "request_id": uuid4().hex, "content": "다음 질문", "expected_revision": saved["revision"]}
+        record = bases.personal._path("conversations", conversation["record"]["id"])
+        with patch("core.modules.personal.store.MAX_CONVERSATION_BYTES", record.stat().st_size + 1):
+            self.post(path, next_turn, 413)
+        def revoke_after_prepare(*args, **kwargs):
+            basis = prepare_question(*args, **kwargs)
+            self.change_policy(lambda value: value["users"][self.user["user_id"]]["memberships"][self.tenant].update(permissions=["read"]))
+            return basis
+        with patch("core.api.v1.personal.router.prepare_question", side_effect=revoke_after_prepare):
+            self.post(path, next_turn, 403)
+        self.assertEqual(files(), before)
+        self.assertTrue(bases.load(saved["record"]["events"][0]["basis"])["complete"])
+
     def test_prepare_is_readonly_and_append_ref_preserves_large_basis(self):
         for name in ("large-a.md", "large-b.md"):
             self.store.save(name, "# Large material\n" + "bounded source data\n" * 30000, expected_revision=None)
@@ -150,6 +178,76 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.assertEqual(answer["citations"][0]["quote"], payload["citations"][0]["quote"])
         self.assertEqual(self.post(f"/question-runs/{execution['run_id']}/answers", payload), receipt)
         self.assertEqual(self.canonical_source_files(), before)
+
+    def test_answer_cannot_reuse_claim_request_before_saving(self):
+        execution = self.start()
+        claim_id = execution["active"]["record"]["events"][0]["id"]
+        payload = self.answer_payload(execution)
+        path = f"/question-runs/{execution['run_id']}"
+        self.post(path + "/answers", {**payload, "request_id": claim_id}, 409)
+        self.assertEqual(self.get(path)["answer_requests"], [])
+        conversation = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+        self.assertEqual(conversation["revision"], execution["conversation"]["revision"])
+        self.assertEqual(self.submit(execution, payload)["state"], "complete")
+
+    def test_saved_answer_ends_lease_even_if_run_publication_fails(self):
+        execution = self.start()
+        payload = self.answer_payload(execution)
+        path = f"/question-runs/{execution['run_id']}"
+        publish = PersonalStore._publish
+
+        def fail_completion(personal, kind, record_id, value):
+            if kind == "question-runs":
+                raise OSError("실행 완료 기록 실패")
+            publish(personal, kind, record_id, value)
+
+        with patch.object(PersonalStore, "_publish", fail_completion):
+            saved = self.submit(execution, payload)
+        self.assertEqual(saved["run_state_update"], "unconfirmed")
+        self.assertEqual(self.submit(execution, payload), saved)
+        run = self.get(path)
+        self.assertEqual(run["runtime"]["status"], "complete")
+        self.assertEqual(run["runtime"]["answer_turn_id"], payload["request_id"])
+        self.assertEqual(run["lease_status"], "none")
+        self.assertEqual(run["record"], execution["active"]["record"])
+        self.post(path + "/heartbeat", {"request_id": uuid4().hex, "run_id": payload["run_id"],
+            "expected_lease_revision": execution["active"]["lease_revision"]}, 409)
+        self.post(path + "/cancel", {"request_id": uuid4().hex,
+            "expected_state_revision": payload["expected_state_revision"]}, 409)
+        self.post(path + "/answers", {**payload, "request_id": uuid4().hex,
+            "expected_conversation_revision": saved["receipt"]["conversation_revision"]}, 409)
+        self.assertEqual(len(self.get(f"/conversations/{execution['conversation']['record']['id']}")["record"]["events"]), 2)
+
+    def test_last_run_event_is_reserved_for_completion(self):
+        execution = self.start(context={**self.context, "retrieval_scope": "workspace"})
+        _, initial = self.evidence(execution, action="initial")
+        payload = self.answer_payload(execution, initial)
+        path = f"/question-runs/{execution['run_id']}"
+        # 접수와 근거 조회 뒤 한 칸만 남은 실행이다.
+        with patch("core.modules.personal.store.MAX_EVENTS", 3):
+            self.post(path + "/heartbeat", {"request_id": uuid4().hex, "run_id": payload["run_id"],
+                "expected_lease_revision": initial["lease_revision"]}, 413)
+            self.post(path + "/evidence", self.evidence_payload(execution), 413)
+            self.assertEqual(self.submit(execution, payload)["state"], "complete")
+            run = self.get(path)
+            self.assertEqual(run["runtime"]["status"], "complete")
+            self.assertEqual(run["lease_status"], "none")
+
+    def test_full_legacy_run_cannot_save_another_answer_after_unconfirmed_completion(self):
+        execution = self.start()
+        payload = self.answer_payload(execution)
+        path = f"/question-runs/{execution['run_id']}"
+        # 이미 마지막 칸까지 쓴 과거 실행은 답변 저장 후 완료 이벤트만 실패한다.
+        with patch("core.modules.personal.store.MAX_EVENTS", 2):
+            saved = self.submit(execution, payload)
+            self.assertEqual(saved["run_state_update"], "unconfirmed")
+            self.post(path + "/answers", {**payload, "request_id": uuid4().hex,
+                "expected_conversation_revision": saved["receipt"]["conversation_revision"]}, 409)
+            self.assertEqual(self.submit(execution, payload), saved)
+            self.assertEqual(self.get(path + "/answers/" + payload["request_id"]), saved)
+            self.assertEqual(self.get(path)["answer_requests"], [{k: v for k, v in saved.items() if k != "access"}])
+            conversation = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+            self.assertEqual(len(conversation["record"]["events"]), 2)
 
     def test_same_profile_definition_change_preserves_old_basis_read(self):
         execution = self.start()

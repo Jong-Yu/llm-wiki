@@ -83,6 +83,9 @@ type PreparedSource = {
 };
 type Attempt = {
   scope: string;
+  fileId?: string;
+  fileScope?: string;
+  expectedRegistrationRevision?: string;
   title: string;
   format: SourceFormat;
   sourceSha256: string;
@@ -189,7 +192,7 @@ function selectedSourceFormat(filename: string): SourceFormat | null {
 
 /** 원본 등록은 main의 파일 snapshot·요청 영수증만 소유하고 화면 상태는 보관하지 않습니다. */
 export class SourceRegistrationService {
-  /** 고른 파일 snapshot입니다. 여러 파일 등록을 위해 최근 것부터 정해진 개수만 둡니다. */
+  /** 대기 중이거나 다시 올릴 수 있는 파일은 추가 선택으로 밀어내지 않습니다. */
   #files = new Map<string, SelectedFile>();
   #choosing = false;
   #busy = false;
@@ -217,6 +220,18 @@ export class SourceRegistrationService {
   cancel(): void {
     for (const controller of this.#controllers) controller.abort();
     this.#files.clear();
+  }
+
+  /** 같은 범위에서 명시적으로 뺀 파일만 해제하며 미확정 요청의 입력은 보존합니다. */
+  #discard(session: RegistrationSession, request: SourceSessionRequest): void {
+    if (!request.discardedFileIds) return;
+    const pending = new Set<string>();
+    for (const attempt of this.#attempts.values())
+      if (attempt.fileId && attempt.state !== 'complete')
+        pending.add(attempt.fileId);
+    for (const id of request.discardedFileIds)
+      if (!pending.has(id) && this.#files.get(id)?.scope === scopeKey(session))
+        this.#files.delete(id);
   }
 
   /** await 뒤에는 선택뿐 아니라 연결 세대도 대조해 이전 완료를 차단합니다. */
@@ -308,6 +323,7 @@ export class SourceRegistrationService {
     try {
       const allowed = await this.#authorize(session, true, controller);
       if ('ok' in allowed) return allowed;
+      this.#discard(session, request);
       const selected = await this.#choose(parent, {
         title: '원본 파일 선택',
         properties: request.multiple
@@ -348,13 +364,6 @@ export class SourceRegistrationService {
       const rejected: { filename: string; message: string }[] = [];
       for (const path of selected.filePaths.slice(0, 100)) {
         const filename = basename(path).slice(0, 255) || '이름 없는 파일';
-        if (files.length >= MAX_CHOSEN_SOURCES) {
-          rejected.push({
-            filename,
-            message: `한 번에 ${MAX_CHOSEN_SOURCES}개까지 고를 수 있습니다.`,
-          });
-          continue;
-        }
         const result = await this.#readPath(session, path);
         if (!this.#current(session)) return sessionChanged();
         if (result.ok && result.data) files.push(result.data);
@@ -378,6 +387,11 @@ export class SourceRegistrationService {
     session: RegistrationSession,
     path: string,
   ): Promise<ChooseSourceFileResult> {
+    if (this.#files.size >= MAX_CHOSEN_SOURCES)
+      return apiFailure(
+        'source_limit',
+        `등록 대기 중인 파일을 포함해 ${MAX_CHOSEN_SOURCES}개까지 고를 수 있습니다.`,
+      );
     try {
       const filename = basename(path);
       const format = selectedSourceFormat(filename);
@@ -452,6 +466,9 @@ export class SourceRegistrationService {
       const snapshot = Buffer.from(bytes);
       const allowed = await this.#authorize(session, true, controller);
       if ('ok' in allowed) return allowed;
+      this.#discard(session, request);
+      if (this.#files.size >= MAX_CHOSEN_SOURCES)
+        return apiFailure('source_limit', '먼저 고른 파일을 등록해 주세요.');
       return this.#retainFile(session, filename, snapshot);
     } catch {
       return apiFailure(
@@ -492,11 +509,6 @@ export class SourceRegistrationService {
       sizeBytes: bytes.byteLength,
     };
     this.#files.set(data.fileId, { ...data, bytes, scope: scopeKey(session) });
-    while (this.#files.size > MAX_CHOSEN_SOURCES) {
-      const oldest = this.#files.keys().next().value;
-      if (oldest === undefined) break;
-      this.#files.delete(oldest);
-    }
     return { ok: true, data };
   }
 
@@ -745,10 +757,29 @@ export class SourceRegistrationService {
         'registration_busy',
         '진행 중인 원본 작업을 기다려 주세요.',
       );
+    const prior = this.#attempts.get(request.requestId);
+    // 완료 후 파일 바이트를 비워도 같은 요청의 재호출은 영수증만 조회합니다.
+    if (
+      prior?.state === 'complete' &&
+      request.kind === 'file' &&
+      prior.fileId === request.fileId &&
+      prior.fileScope === scopeKey(session)
+    ) {
+      if (
+        prior.title !== request.title ||
+        prior.sourceId !== (request.target?.sourceId ?? null) ||
+        prior.expectedRegistrationRevision !==
+          request.target?.expectedRegistrationRevision
+      )
+        return apiFailure(
+          'request_conflict',
+          '같은 등록 요청의 내용이 다릅니다. 기존 등록 상태를 확인해 주세요.',
+        );
+      return this.receipt(request);
+    }
     let prepared = this.#prepare(request, session);
     if ('ok' in prepared) return prepared;
     const fingerprint = prepared.fingerprint;
-    const prior = this.#attempts.get(request.requestId);
     if (
       prior &&
       (prior.scope !== ownerKey(session) || prior.fingerprint !== fingerprint)
@@ -799,6 +830,10 @@ export class SourceRegistrationService {
       }
       attempt = {
         scope: ownerKey(session),
+        fileId: request.kind === 'file' ? request.fileId : undefined,
+        fileScope: request.kind === 'file' ? scopeKey(session) : undefined,
+        expectedRegistrationRevision:
+          request.target?.expectedRegistrationRevision,
         title: request.title,
         format: prepared.format,
         sourceSha256: prepared.sourceSha256,
@@ -836,6 +871,8 @@ export class SourceRegistrationService {
       );
       attempt.state = data.state;
       attempt.result = data;
+      if (data.state === 'complete' && attempt.fileId)
+        this.#files.delete(attempt.fileId);
       // 완료된 작은 영수증만 제한 개수 보존하며 미확정 요청은 정리하지 않습니다.
       if (this.#attempts.size > 20) {
         const old = [...this.#attempts.entries()].find(
@@ -896,6 +933,8 @@ export class SourceRegistrationService {
       );
       attempt.result = data;
       attempt.state = data.state;
+      if (data.state === 'complete' && attempt.fileId)
+        this.#files.delete(attempt.fileId);
       return { ok: true, data };
     } catch {
       return registrationUnknown();

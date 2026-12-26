@@ -44,15 +44,19 @@ def storage_busy(response):
         return False
 
 
-async def request_when_free(http, method, path, body=None):
+async def request_when_free(http, method, path, body=None, *, check_cancel=None):
     """조회(GET)와 저장(POST)에 쓴다. 저장소가 바쁘면 같은 요청을 간격을 늘려 다시 보내고 마지막 응답을 반환한다. 다른 오류는 다시 보내지 않는다."""
     async def send():
+        if check_cancel:
+            check_cancel()
         return await (http.get(path) if method == "GET" else http.post(path, json=body))
 
     for pause in BUSY_PAUSES:
         response = await send()
         if not storage_busy(response):
             return response
+        if check_cancel:
+            check_cancel()
         await asyncio.sleep(pause)
     return await send()
 

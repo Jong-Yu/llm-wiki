@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join, basename, dirname } from 'node:path';
 import { z } from 'zod';
@@ -29,10 +30,175 @@ import { initialImportValues } from '@renderer/features/import-document-content/
 import { importProcessingSession } from '@renderer/features/import-document-content/model/importProcessingSessions';
 import { targetWithNumber } from '@renderer/features/import-document-content/model/importTargetName';
 import { verifyResumableConversion } from './conversion-parts';
+import { ImportBatch } from '@renderer/features/import-document-content/model/ImportBatch';
+import type { SourceRegistrationRequest } from '@contracts/sources.contract';
+import {
+  MAX_CHOSEN_SOURCES,
+  parseChooseSourceFileResult,
+  sourceChooseRequestSchema,
+} from '@contracts/sources.contract';
+
+/** 두 번에 나누어 골라도 먼저 받은 파일과 실패 후 다시 올릴 파일을 보존합니다. */
+async function verifyBatchCapacity(directory: string): Promise<void> {
+  const revision = 'a'.repeat(64);
+  const access = {
+    user_id: 'tester',
+    tenant: 'fixture',
+    profile_id: 'default',
+    policy_revision: revision,
+    domain: null,
+    viewpoint: null,
+    memberships: {
+      fixture: {
+        permissions: ['read', 'write', 'source_write', 'ontology_write'],
+        default_profile: 'default',
+        profiles: { default: { domain: null, viewpoint: null } },
+      },
+    },
+  };
+  const envelope = (data: unknown): Response =>
+    Response.json({ data, meta: { trace_id: '1'.repeat(32) } });
+  const connected = {
+    ...parseAccessContext(await envelope(access).json()),
+    status: 'connected' as const,
+    connectionId: 'offline-batch',
+    serverUrl: 'https://fixture.invalid/api/v1/',
+    selection: { tenant: 'fixture', profile: 'default' },
+    checkedAt: new Date().toISOString(),
+  };
+  const paths = Array.from(
+    { length: MAX_CHOSEN_SOURCES + 1 },
+    (_, index: number): string => join(directory, `item${index}.txt`),
+  );
+  for (const path of paths) await writeFile(path, basename(path));
+  let selected = paths.slice(0, -1);
+  const service = new SourceRegistrationService(
+    () => ({ ...connected, generation: 1, token: 'fixture' }),
+    () => {},
+    async () => ({ canceled: false, filePaths: selected }),
+  );
+  const original = globalThis.fetch;
+  const getState = connectionGateway.getState;
+  const content = documentsGateway.content;
+  const { chooseFile, register } = sourcesGateway;
+  const uploads: string[] = [];
+  const submissions: SourceRegistrationRequest[] = [];
+  let lastReceipt: Response | undefined;
+  globalThis.fetch = async (input, options): Promise<Response> => {
+    if (String(input).endsWith('/access-context')) return envelope(access);
+    if (String(input).includes('/requests/') && lastReceipt) return lastReceipt;
+    const form = options?.body;
+    assert.ok(form instanceof FormData);
+    const file = form.get('file');
+    assert.ok(file instanceof File);
+    uploads.push(await file.text());
+    if (uploads.length === 1) return Response.json({}, { status: 422 });
+    const receipt = {
+      request_id: form.get('request_id'),
+      source_id: form.get('request_id'),
+      source_version: '2'.repeat(32),
+      registration_revision: revision,
+      source_sha256: createHash('sha256').update(file.name).digest('hex'),
+      size_bytes: file.size,
+    };
+    const response = envelope({
+      ...receipt,
+      access,
+      state: 'complete',
+      cleanup_failures: [],
+      replayed: false,
+      receipt: {
+        ...receipt,
+        actor: access,
+        storage_status: 'stored',
+        analysis_status: 'not_started',
+      },
+    });
+    lastReceipt = response.clone();
+    return response;
+  };
+  connectionGateway.getState = async () => ({ ok: true, data: connected });
+  documentsGateway.content = async () => ({
+    ok: false,
+    error: { code: 'not_found', message: '빈 경로' },
+  });
+  sourcesGateway.chooseFile = async (request) =>
+    parseChooseSourceFileResult(
+      await service.chooseFile(sourceChooseRequestSchema.parse(request)),
+    );
+  sourcesGateway.register = (request) => {
+    submissions.push(request);
+    return service.register(request);
+  };
+  try {
+    const ready = await readImportScope();
+    assert.ok(ready.status === 'ready');
+    const batch = new ImportBatch(ready.scope);
+    await batch.choose();
+    const first = batch.getSnapshot().rows[0];
+    selected = paths.slice(-1);
+    await batch.choose();
+    assert.equal(batch.getSnapshot().rows.length, MAX_CHOSEN_SOURCES);
+    assert.deepEqual(
+      batch.getSnapshot().rejected.map((row) => row.filename),
+      [basename(selected[0])],
+    );
+    const full = await service.acceptFile(
+      { connectionId: connected.connectionId },
+      'extra.txt',
+      Buffer.from('추가'),
+    );
+    assert.ok(!full.ok && full.error.code === 'source_limit');
+    await batch.submitAll();
+    assert.deepEqual(
+      uploads,
+      paths.slice(0, -1).map((path) => basename(path)),
+    );
+    assert.equal(batch.getSnapshot().rows[0].phase, 'failed');
+    await batch.retry(first.key);
+    assert.equal(uploads.at(-1), first.file.filename);
+    assert.equal(batch.getSnapshot().completed.length, MAX_CHOSEN_SOURCES);
+    // 완료한 선택의 바이트를 해제한 뒤에도 같은 요청은 GET으로만 확인합니다.
+    const replay = submissions.at(-1);
+    assert.ok(replay?.kind === 'file' && replay.fileId === first.file.fileId);
+    assert.ok((await service.register(replay)).ok);
+    const changed = await service.register({ ...replay, title: '다른 제목' });
+    assert.ok(!changed.ok && changed.error.code === 'request_conflict');
+    assert.equal(uploads.length, MAX_CHOSEN_SOURCES + 1);
+    await batch.choose();
+    assert.equal(
+      batch.getSnapshot().rows.at(-1)?.file.filename,
+      basename(selected[0]),
+    );
+    // 목록에서 뺀 파일은 다음 선택의 자리를 차지하지 않습니다.
+    const next = new ImportBatch(ready.scope);
+    selected = paths.slice(0, -2);
+    await next.choose();
+    assert.equal(next.getSnapshot().rows.length, MAX_CHOSEN_SOURCES - 1);
+    next.remove(next.getSnapshot().rows[1].key);
+    selected = paths.slice(-2);
+    await next.choose();
+    assert.equal(
+      next.getSnapshot().rows.at(-1)?.file.filename,
+      basename(selected[0]),
+    );
+    assert.deepEqual(
+      next.getSnapshot().rejected.map((row) => row.filename),
+      [basename(selected[1])],
+    );
+  } finally {
+    globalThis.fetch = original;
+    connectionGateway.getState = getState;
+    documentsGateway.content = content;
+    sourcesGateway.chooseFile = chooseFile;
+    sourcesGateway.register = register;
+  }
+}
 
 const root = process.env.WIKI_REPLACEMENT_ROOT ?? '';
 assert.equal(dirname(root), '/private/tmp');
 assert.ok(basename(root).startsWith('wiki-source-replacement-'));
+await verifyBatchCapacity(root);
 const fixture: unknown = JSON.parse(
   await readFile(join(root, 'fixture.json'), 'utf8'),
 );

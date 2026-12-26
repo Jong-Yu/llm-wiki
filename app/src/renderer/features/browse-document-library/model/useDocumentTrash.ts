@@ -30,6 +30,8 @@ function restoreMessage(result: RestoreManyResult): string {
   if (result.unknown > 0)
     return '복원 결과를 확인하지 못했습니다. 다시 실행하기 전에 휴지통을 새로 고쳐 확인해 주세요.';
   if (result.interruption) return result.interruption.message;
+  if (result.codes.has('access_unavailable'))
+    return '권한 설정을 확인할 수 없어 복원을 중단했습니다. 잠시 후 휴지통을 새로 고쳐 다시 시도해 주세요.';
   if (result.codes.has('forbidden'))
     return '권한이 바뀌어 복원을 중단했습니다. 연결 상태를 확인해 주세요.';
   if (result.codes.has('conflict'))

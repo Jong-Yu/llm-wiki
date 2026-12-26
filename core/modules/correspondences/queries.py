@@ -69,6 +69,29 @@ def query(owner, correspondence_id=None, draft=None, application_context=None, a
         return owner._result(correspondence_id, raw, ledger, ctx)
 
 
+def _judgment_documents(ctx, value, documents, stack, reached):
+    # 참조 원장에 나중에 추가된 다른 판단은 제외하고, 사용한 이벤트의 근거만 따라간다.
+    complete = True
+    for anchor in [value["condition"], value["concept"], *value["basis"]["link_evidence"]]:
+        documents.add(anchor["document"])
+    for ref in value["references"]:
+        if ref["kind"] != "correspondence":
+            documents.add(ref["document"])
+            continue
+        cid = ref["correspondence_id"]
+        _, ledger = ctx.referenced_ledger(cid, stack, reached)
+        event = None if ledger is None else next((item for item in ledger["events"] if item["id"] == ref["event_id"]), None)
+        if (event is None or event["after"] != ref["snapshot"] or event["after"]["policy_scope"] != ref["scope"]
+                or event["after"]["decision"] not in {"accepted", "active"}):
+            complete = False
+            continue
+        if not _judgment_documents(ctx, event["after"]["value"], documents, [*stack, cid], reached):
+            complete = False
+    if len(documents) > limits.MAX_DEPENDENCY_DOCUMENTS:
+        raise CorrespondenceLimitError("Dependency closure exceeds eight documents")
+    return complete
+
+
 def find(owner, documents, text=None, application_context=None, as_of=None, limit=20):
     # 조건에 맞는 대응 후보를 한도 안에서 발견한다. 불완전 탐색을 전체 tenant에 대응 없음으로 표시하지 않는다.
     if not isinstance(documents, list) or not 1 <= len(documents) <= 8 or len(set(documents)) != len(documents):
@@ -103,18 +126,24 @@ def find(owner, documents, text=None, application_context=None, as_of=None, limi
                     raw, ledger = ctx.ledger(cid)
                     if ledger is None:
                         raise FileNotFoundError("ledger disappeared")
-                    # Match explicit current/history endpoint, evidence, reference and precedent docs.
+                    # 현재·과거 판단의 근거와 단순 선례의 끝점을 구분한다.
                     related_docs = set(ledger["documents"].values())
+                    resolved = True
                     for event in ledger["events"]:
                         value = event["after"]["value"]
                         if value is None:
                             continue
-                        related_docs.update(anchor["document"] for anchor in value["basis"]["link_evidence"])
-                        related_docs.update(ref["document"] for ref in value["references"] if "document" in ref)
+                        judgment_docs = set()
+                        if not _judgment_documents(ctx, value, judgment_docs, [cid], set()):
+                            resolved = False
+                        related_docs.update(judgment_docs)
                         for related in value["related_to"]:
                             _, precedent = ctx.ledger(related["correspondence_id"])
                             if precedent is not None:
                                 related_docs.update(precedent["documents"].values())
+                    if not resolved:
+                        result["complete"] = False
+                        result["skipped"].append({"correspondence_id": cid, "reason": "missing_dependency"})
                     if not related_docs.intersection(documents):
                         continue
                     if needle is not None:
@@ -130,7 +159,7 @@ def find(owner, documents, text=None, application_context=None, as_of=None, limi
                         result["skipped"].append({"reason": "result_limit"})
                         break
                     result["results"].append(summary)
-                    if not detail["complete"]:
+                    if resolved and not detail["complete"]:
                         result["complete"] = False
                         result["skipped"].append({"correspondence_id": cid, "reason": "missing_dependency"})
                 except (OSError, ValueError, UnicodeError) as error:
@@ -138,4 +167,6 @@ def find(owner, documents, text=None, application_context=None, as_of=None, limi
                     result["skipped"].append({"path": entry.name, "reason": type(error).__name__})
                     if isinstance(error, CorrespondenceLimitError):
                         result["truncated"] = True
+                    if ctx.budget_exhausted:
+                        break
         return result

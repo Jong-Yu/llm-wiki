@@ -2,6 +2,7 @@ import {
   editableMetadataSchema,
   draftParts,
   draftMetadataFields,
+  metadataFields,
   replaceMetadata,
 } from './documentMetadata';
 import type { EditableMetadata } from './documentMetadata';
@@ -42,6 +43,79 @@ import {
 } from './documentRestoration';
 import type { DocumentRestoration } from './documentRestoration';
 
+type InfoDraft = { base: DocumentContent; fields: EditableMetadata };
+export type DocumentInfoEditing = {
+  draft: InfoDraft | null;
+  dirty: boolean;
+  busy: boolean;
+  error: string;
+  begin: (base: DocumentContent) => void;
+  change: (fields: EditableMetadata) => void;
+  cancel: () => void;
+  save: () => Promise<void>;
+};
+
+/** 패널을 닫거나 배경에서 다시 읽어도 편집 시작 시점의 전체 파일과 판본을 함께 보존합니다. */
+export function useDocumentInfoEditing(
+  onSaved: (receipt: SaveReceipt) => Promise<void>,
+  initial: DocumentContent | null = null,
+): DocumentInfoEditing {
+  const [draft, setDraft] = useState<InfoDraft | null>((): InfoDraft | null =>
+    initial ? { base: initial, fields: metadataFields(initial) } : null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const original = draft && metadataFields(draft.base);
+  const dirty =
+    !!draft &&
+    !!original &&
+    (draft.fields.title !== original.title ||
+      draft.fields.description !== original.description ||
+      JSON.stringify(draft.fields.tags) !== JSON.stringify(original.tags));
+  /** 편집을 시작한 문서를 기준으로 새 입력을 만듭니다. */
+  function begin(base: DocumentContent): void {
+    setDraft({ base, fields: metadataFields(base) });
+  }
+  /** 검증을 통과하지 못한 입력도 그대로 둡니다. */
+  function change(fields: EditableMetadata): void {
+    if (draft && !busy) setDraft({ ...draft, fields });
+  }
+  /** 명시적으로 취소하면 입력과 해당 오류를 함께 지웁니다. */
+  function cancel(): void {
+    if (busy) return;
+    setDraft(null);
+    setError('');
+  }
+  /** 충돌 시 원래 기준과 입력을 유지하고 성공 영수증을 받은 뒤에만 편집을 마칩니다. */
+  async function save(): Promise<void> {
+    if (!draft) return;
+    const { base: current, fields } = draft;
+    const parsed = editableMetadataSchema.safeParse(fields);
+    if (!parsed.success || busy) return;
+    const content = replaceMetadata(current, current.content, parsed.data);
+    if (content === current.content) {
+      cancel();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const result = await saveDocumentContent(current, content);
+    if (!result.ok) {
+      setBusy(false);
+      setError(
+        result.error.code === 'conflict'
+          ? '그사이 문서가 바뀌었습니다. 최신 내용을 다시 읽은 뒤 고쳐 주세요.'
+          : result.error.message,
+      );
+      return;
+    }
+    await onSaved(result.data);
+    setDraft(null);
+    setBusy(false);
+  }
+  return { draft, busy, dirty, error, begin, change, cancel, save };
+}
+
 type DocumentEditingInput = {
   current: DocumentContent;
   onInvalidated: () => void;
@@ -61,6 +135,7 @@ export type DocumentEditingModel = {
   compare: () => void;
   edit: () => void;
   save: () => Promise<void>;
+  info: DocumentInfoEditing;
   loadLatest: () => Promise<void>;
   refreshCurrent: (reason: 'return' | 'history') => Promise<string | null>;
   changeMerge: (content: string) => void;
@@ -100,6 +175,7 @@ export function useDocumentEditing({
   const [receipt, setReceipt] = useState<SaveReceipt | null>(
     draft.savedReceipt ?? null,
   );
+  const info = useDocumentInfoEditing(metadataSaved);
   const restorationRecord = useSyncExternalStore(
     subscribeDocumentRestoration,
     (): DocumentRestoration | null => readDocumentRestoration(initial),
@@ -108,6 +184,7 @@ export function useDocumentEditing({
   const pending = useRef(false);
   const alive = useRef(false);
   const latestDraft = useRef(draft);
+  const localSaveRevision = useRef<string | null>(null);
   const observeCurrent = useEffectEvent((value: DocumentContent): void => {
     adoptPristineContent(value);
   });
@@ -118,6 +195,8 @@ export function useDocumentEditing({
       const value = latestDraft.current;
       if (
         pending.current ||
+        info.dirty ||
+        info.busy ||
         readDocumentRestoration(initial) !== null ||
         value.content !== value.base.content ||
         value.metadata !== undefined ||
@@ -133,7 +212,7 @@ export function useDocumentEditing({
       alive.current = false;
       window.removeEventListener('beforeunload', beforeUnload);
     };
-  }, [initial]);
+  }, [initial, info.dirty, info.busy]);
   useEffect((): (() => void) => {
     const key = cache.key('document-content', initial.document);
     const observe = (): void => {
@@ -181,11 +260,22 @@ export function useDocumentEditing({
       !alive.current ||
       pending.current ||
       readDocumentRestoration(initial) !== null ||
-      !isPristine(baseline) ||
-      contentDraftKey(value) !== contentDraftKey(baseline.base) ||
-      value.revision === baseline.base.revision
+      contentDraftKey(value) !== contentDraftKey(baseline.base)
     )
       return;
+    // 저장 영수증에는 작성 기록이 없습니다. 같은 판본을 다시 읽으면 새 초안의 기준은 건드리지 않습니다.
+    if (value.revision === baseline.base.revision) {
+      if (
+        value.revision !== localSaveRevision.current ||
+        value.content !== baseline.base.content
+      )
+        return;
+      localSaveRevision.current = null;
+      if (!isPristine(baseline)) {
+        setCurrent(structuredClone(value));
+        return;
+      }
+    } else if (!isPristine(baseline)) return;
     const received = structuredClone(value);
     const refreshed: DocumentDraft = {
       base: received,
@@ -199,7 +289,9 @@ export function useDocumentEditing({
     latestDraft.current = refreshed;
     setDraft(refreshed);
     setCurrent(received);
-    setReceipt(null);
+    setReceipt((saved: SaveReceipt | null): SaveReceipt | null =>
+      saved?.revision === received.revision ? saved : null,
+    );
     setError(null);
   }
   /** 접근 거부는 일반 재시도와 구별하여 이전 범위를 숨깁니다. */
@@ -243,6 +335,11 @@ export function useDocumentEditing({
     if (reason === 'history') setCurrent(result.data.current);
     adoptPristineContent(result.data.current);
     return result.data.current.revision;
+  }
+  /** 재조회 오류와 별개로 저장이 끝난 문서 정보의 정리·작성 기록 경고를 남깁니다. */
+  async function metadataSaved(saved: SaveReceipt): Promise<void> {
+    await refreshCurrent('history');
+    if (alive.current) setReceipt(saved);
   }
   /** 원래 기준을 유지하며 편집 내용만 바꿉니다. */
   function change(content: string): void {
@@ -382,16 +479,17 @@ export function useDocumentEditing({
             ...sent.base,
             content: sent.content,
             revision: result.data.revision,
+            ...(result.data.changed
+              ? {
+                  authorship: undefined,
+                  bodyRevision: undefined,
+                  bodyStartLine: undefined,
+                }
+              : {}),
             body: draftParts(sent.base, sent.content).body,
             metadata: {
               ...sent.base.metadata,
-              title: draftMetadataFields(sent.base, sent.content).title,
-              tags: draftMetadataFields(sent.base, sent.content)
-                .tags.split(',')
-                .map((tag: string): string => tag.trim())
-                .filter(Boolean),
-              description: draftMetadataFields(sent.base, sent.content)
-                .description,
+              ...draftMetadataFields(sent.base, sent.content),
             },
           },
           phase: 'edit',
@@ -416,6 +514,7 @@ export function useDocumentEditing({
     latestDraft.current = next;
     setDraft(next);
     if (result.ok) {
+      localSaveRevision.current = next.base.revision;
       setCurrent(next.base);
       setReceipt(result.data);
     } else fail(result.error);
@@ -426,6 +525,8 @@ export function useDocumentEditing({
     if (
       pending.current ||
       readDocumentRestoration(initial) !== null ||
+      info.dirty ||
+      info.busy ||
       baseline.phase !== 'edit' ||
       baseline.content !== baseline.base.content ||
       baseline.metadata !== undefined ||
@@ -581,7 +682,7 @@ export function useDocumentEditing({
   return {
     current,
     draft,
-    busy: busy || restoration === 'pending',
+    busy: busy || info.busy || restoration === 'pending',
     error: restorationRecord?.error ?? error,
     receipt: restorationRecord?.receipt ?? receipt,
     restoration,
@@ -592,6 +693,7 @@ export function useDocumentEditing({
     compare,
     edit,
     save,
+    info,
     loadLatest,
     refreshCurrent,
     changeMerge,

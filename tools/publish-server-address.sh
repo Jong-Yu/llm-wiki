@@ -15,6 +15,44 @@ description='LLM Wiki 서버 주소 (서버를 다시 시작하면 자동으로 
 [[ -f "$id_file" ]] || exit 0
 fail() { printf '\n주소 메모를 바꾸지 못했습니다: %s\n' "$*" >&2; exit 1; }
 
+# 주소 파일 교체와 별도로, 메모 ID 읽기부터 최초 생성 결과 저장까지 한 번에 한 실행만 허용한다.
+# 잠금을 가진 부모가 아래 게시 절차를 한 번 실행하고 종료 시간도 제한한다.
+if [[ "${WIKI_ADDRESS_LOCK_PID:-}" != "$PPID" ]]; then
+    python="$project_dir/.venv/bin/python3"
+    [[ -x "$python" ]] || python=python3
+    exec "$python" -B - "$id_file" "$0" "$@" <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+
+def timeout(*_):
+    sys.exit("주소 메모를 바꾸지 못했습니다: 게시 대기 시간이 초과되었습니다.")
+
+with Path(sys.argv[1]).with_suffix(".lock").open("a") as lock:
+    signal.signal(signal.SIGALRM, timeout)
+    signal.alarm(12)
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    signal.alarm(0)
+    # 창을 닫아도 요청이 끝나거나 제한 시간에 도달할 때까지 잠금을 유지한다.
+    if os.environ.get("WIKI_ADDRESS_OWNER"):
+        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    process = subprocess.Popen(["/bin/bash", *sys.argv[2:]], start_new_session=True,
+                               env=dict(os.environ, WIKI_ADDRESS_LOCK_PID=str(os.getpid())))
+    try:
+        sys.exit(process.wait(timeout=10))
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        timeout()
+PY
+fi
+
+# 잠금을 기다리는 동안 다른 실행이 같은 주소를 게시했어도 소유 파일은 다르다.
+if [[ -n "${WIKI_ADDRESS_OWNER:-}" && ! "$url_file" -ef "$WIKI_ADDRESS_OWNER" ]]; then exit 0; fi
 url="${1:-}"
 if [[ -z "$url" && -f "$url_file" ]]; then url="$(head -1 "$url_file")"; fi
 [[ "$url" =~ ^https://[a-z0-9.-]+$ ]] || fail '서버 주소 형식이 올바르지 않습니다.'

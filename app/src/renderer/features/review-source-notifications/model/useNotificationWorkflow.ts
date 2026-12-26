@@ -31,7 +31,7 @@ import type {
 } from './RegistrationContentSubmission';
 
 type Inspection = Extract<NotificationInspectionResult, { ok: true }>['data'];
-type Phase = 'loading' | 'recovering' | SubmissionPhase | null;
+type Phase = 'loading' | 'recovering' | 'discarding' | SubmissionPhase | null;
 type ImageRecoveryData = Extract<
   NotificationRecoverImagesResult,
   { ok: true }
@@ -122,7 +122,9 @@ export function useNotificationWorkflow(
   const recovery = useRef<{ requestId: string; cancelled: boolean } | null>(
     null,
   );
-  const pending = useRef(false);
+  const pending = useRef<
+    'loading' | 'recovering' | 'submitting' | 'discarding' | null
+  >(null);
   const live = useRef(true);
   const accessGeneration = useRef(0);
   const accessBlocked = useRef(false);
@@ -189,6 +191,8 @@ export function useNotificationWorkflow(
         submission: null,
       };
       currentDraft.current = value;
+      // 취소 직전 입력의 effect가 늦게 실행돼도 삭제 뒤에 자동 저장을 예약하지 않습니다.
+      if (pending.current === 'discarding') return;
       const sequence = editSequence.current;
       const timer = window.setTimeout((): void => {
         void saveDraft(value)
@@ -205,15 +209,28 @@ export function useNotificationWorkflow(
 
   /** 보호 저장이 확인된 뒤에만 편집 기준을 비웁니다. 등록 뒤에는 고정 제출을 유지합니다. */
   async function clearDraft(reason: 'registered' | 'discarded'): Promise<void> {
+    if (reason === 'discarded' && pending.current)
+      throw new Error('진행 중인 작업이 끝난 뒤 다시 시도해 주세요.');
     if (autoSaveTimer.current !== null)
       window.clearTimeout(autoSaveTimer.current);
-    await clearSavedDraft(reason);
-    if (reason === 'discarded') {
+    if (reason === 'registered') return clearSavedDraft(reason);
+    // 취소 결과를 기다리는 동안 새 입력이나 제출이 초기화되지 않도록 막습니다.
+    pending.current = 'discarding';
+    setPhase('discarding');
+    try {
+      await clearSavedDraft(reason);
+      // 충돌을 비교하고 초안을 취소한 뒤에는 이전 제출을 이어서 보내지 않습니다.
+      submission.current = null;
+      savedSubmission.current = null;
+      setSubmissionState('editing');
       setBasis(null);
       setConflict(false);
       currentDraft.current = null;
       lastEditedUnit.current = undefined;
       unsaved.current = false;
+    } finally {
+      pending.current = null;
+      if (live.current) setPhase(null);
     }
   }
 
@@ -247,7 +264,7 @@ export function useNotificationWorkflow(
   /** 미확정 저장 뒤 재조회해도 초안이나 최초 제출 요청을 새 기준으로 바꾸지 않습니다. */
   const load = useCallback(async (): Promise<void> => {
     if (pending.current) return;
-    pending.current = true;
+    pending.current = 'loading';
     setPhase('loading');
     const access = accessGeneration.current;
     try {
@@ -272,7 +289,7 @@ export function useNotificationWorkflow(
             : '작업 상태를 확인하지 못했습니다.',
         );
     } finally {
-      pending.current = false;
+      pending.current = null;
       if (live.current) setPhase(null);
     }
   }, [invalidate, requestScope, workflowId]);
@@ -358,7 +375,7 @@ export function useNotificationWorkflow(
       return null;
     const request = { requestId: notificationRequestId(), cancelled: false };
     recovery.current = request;
-    pending.current = true;
+    pending.current = 'recovering';
     setPhase('recovering');
     setRecoveryMessage(null);
     const access = accessGeneration.current;
@@ -410,7 +427,7 @@ export function useNotificationWorkflow(
     } finally {
       if (recovery.current === request && !request.cancelled) {
         recovery.current = null;
-        pending.current = false;
+        pending.current = null;
         if (live.current) setPhase(null);
       }
     }
@@ -445,7 +462,7 @@ export function useNotificationWorkflow(
     } finally {
       if (recovery.current === request) {
         recovery.current = null;
-        pending.current = false;
+        pending.current = null;
         if (live.current) setPhase(null);
       }
     }
@@ -476,7 +493,7 @@ export function useNotificationWorkflow(
       accessBlocked.current
     )
       return null;
-    pending.current = true;
+    pending.current = 'submitting';
     const access = accessGeneration.current;
     let readAfterConflict = false;
     const basisRevision = basis?.revision ?? detail.workflow.revision;
@@ -566,7 +583,7 @@ export function useNotificationWorkflow(
       }
       return null;
     } finally {
-      pending.current = false;
+      pending.current = null;
       if (live.current) setPhase(null);
       // 비교에만 쓸 최신 내용을 읽습니다. 최초 제출과 초안은 새 판본으로 덮지 않습니다.
       if (

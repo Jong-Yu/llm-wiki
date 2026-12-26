@@ -400,6 +400,38 @@ try {
     expectedRevision: revision,
   });
   assert.equal(unresolved.ok ? '' : unresolved.error.code, 'outcome_unknown');
+  // 종료 전후 어느 쪽에서 영수증을 받아도 같은 결과로 남아야 합니다.
+  const restarted = await service.restart({
+    ...session,
+    comparisonId: one,
+    expectedRevision: revision,
+  });
+  assert.ok(restarted.ok);
+  for (const comparisonId of [two, one]) {
+    const request = { ...session, comparisonId };
+    const pending = await service.read(request);
+    assert.ok(pending.ok && pending.data.local.requestId);
+    assert.equal(
+      pending.data.local.status,
+      comparisonId === two ? 'unconfirmed' : 'running',
+    );
+    const id = comparisonId === two ? '8'.repeat(32) : '9'.repeat(32);
+    const original = records.get(comparisonId)!;
+    const result = fixture(id, original.record.data.session_id);
+    result.record.data.document = original.record.data.document;
+    result.record.events.push({ kind: 'result' });
+    records.set(id, result);
+    receipts.set(pending.data.local.requestId, id);
+    const confirmed = await service.read(request);
+    assert.ok(confirmed.ok && !journal.has(`compare:${comparisonId}`));
+    assert.equal(confirmed.data.local.requestId, null);
+    if (comparisonId === one) await service.shutdown();
+    const closed = await service.read(request);
+    assert.ok(closed.ok);
+    assert.equal(closed.data.local.status, 'exited');
+    assert.equal(closed.data.local.resultId, id);
+    assert.equal(closed.data.local.message, confirmed.data.local.message);
+  }
   console.log(
     'PASS abandoned comparison cancellation, lost-before/after-save recovery, exact request replay and unresolved-start duplicate protection',
   );

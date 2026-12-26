@@ -88,6 +88,7 @@ export type DocumentTaskView = {
   hasUnreadParts: boolean;
   /** 보관한 원본은 그대로이고 변환한 글에서만 값을 가렸습니다. */
   maskedInConversion: boolean;
+  cleanupWarningCount?: number;
   textReviewScopes: readonly string[];
   textReviewUnits: readonly { label: string; content: string }[];
   primaryAction: { id: DocumentTaskAction; label: string } | null;

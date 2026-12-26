@@ -26,6 +26,17 @@ export type DocumentHistoryModel = {
   select: (historyId: string) => Promise<void>;
 };
 type HistoryInput = { current: DocumentContent; onInvalidated: () => void };
+
+/** 다음 페이지가 남은 것만으로는 이미 읽은 구간의 연속성이 끊기지 않습니다. */
+export function hasHistoryGaps(page: HistoryPage): boolean {
+  return (
+    page.skipped.length > 0 ||
+    page.truncated ||
+    page.requires_refresh ||
+    (!page.complete && page.next_cursor === null)
+  );
+}
+
 /** 목록과 선택 전체 본문을 개별 조회하며 늦은 판본 응답을 버립니다. */
 export function useDocumentHistory({
   current,
@@ -98,11 +109,23 @@ export function useDocumentHistory({
       });
       return;
     }
-    setPage(
+    const next = result.data;
+    const combined =
       cursor && page
-        ? { ...result.data, items: [...page.items, ...result.data.items] }
-        : result.data,
-    );
+        ? {
+            ...next,
+            items: [...page.items, ...next.items],
+            skipped: [...page.skipped, ...next.skipped],
+            truncated: page.truncated || next.truncated,
+            requires_refresh: page.requires_refresh || next.requires_refresh,
+          }
+        : next;
+    setPage({
+      ...combined,
+      complete: combined.next_cursor === null && !hasHistoryGaps(combined),
+    });
+    if (hasHistoryGaps(combined) && selected)
+      setPrevious({ status: 'unavailable' });
   }
   /** 선택 버전과 바로 앞 버전을 함께 읽으며 실패는 목록과 현재 본문을 바꾸지 않습니다. */
   async function select(historyId: string): Promise<void> {
@@ -117,7 +140,10 @@ export function useDocumentHistory({
     const index = items.findIndex(
       (item: (typeof items)[number]): boolean => item.history_id === historyId,
     );
-    const older = index >= 0 ? items[index + 1] : undefined;
+    const older =
+      page && !hasHistoryGaps(page) && index >= 0
+        ? items[index + 1]
+        : undefined;
     const [result, olderResult] = await Promise.all([
       readHistoricalContent(current, historyId),
       older ? readHistoricalContent(current, older.history_id) : null,
@@ -136,7 +162,7 @@ export function useDocumentHistory({
         ? olderResult.ok
           ? { status: 'content', content: olderResult.data.content }
           : { status: 'unavailable' }
-        : page?.next_cursor || index < 0
+        : !page?.complete || index < 0
           ? { status: 'unavailable' }
           : { status: 'none' },
     );

@@ -9,6 +9,61 @@ import {
   slidesFrom,
 } from '../../src/shared/slideOutline.ts';
 
+test('표지에 안 들어가는 첫 문단과 긴 본문은 문자 묶음을 보존해 이어 싣는다', () => {
+  const text = '한'.repeat(1000);
+  const paragraph = { kind: 'paragraph', text };
+  const deck = slidesFrom([paragraph], '소개');
+  assert.equal(deck.subtitle, '');
+  assert.ok(deck.slides.length > 1);
+  assert.equal(deck.slides[0].title, '개요');
+  assert.equal(deck.slides[1].title, '개요 (계속)');
+  assert.equal(
+    deck.slides
+      .flatMap((s) => s.blocks)
+      .map((b) => b.text.replaceAll('\n', ''))
+      .join(''),
+    text,
+  );
+  assert.equal(
+    slidesFrom([{ ...paragraph, text: '짧은 소개' }], '').subtitle,
+    '짧은 소개',
+  );
+  for (const kind of ['paragraph', 'quote', 'heading', 'item', 'code']) {
+    const value = '각👩🏽‍💻'.repeat(500);
+    const { slides } = slidesFrom(
+      [
+        { kind: 'heading', level: 2, text: '내용' },
+        { kind, level: 3, ordered: true, text: value },
+      ],
+      '',
+    );
+    assert.ok(slides.length > 1);
+    const lines = slides
+      .flatMap((s) => s.blocks)
+      .flatMap((b) => b.text.split('\n'));
+    assert.equal(lines.join(''), value);
+    for (const line of lines) assert.match(line, /^(?:각|👩🏽‍💻)*$/u);
+  }
+});
+
+test('100줄 코드와 다음 블록은 본문 높이 안에서 원래 순서로 나뉜다', () => {
+  const lines = Array.from({ length: 100 }, (_, i) => `줄 ${i}`);
+  const { slides } = slidesFrom(
+    [
+      { kind: 'code', text: lines.join('\n') },
+      { kind: 'code', text: '마지막' },
+    ],
+    '',
+  );
+  assert.ok(slides.length > 1);
+  const actual = slides.flatMap(({ blocks }) => {
+    const page = blocks.flatMap((b) => b.text.split('\n'));
+    assert.ok(page.length <= 11);
+    return page;
+  });
+  assert.deepEqual(actual, [...lines, '마지막']);
+});
+
 function pagesFor(blocks) {
   return slidesFrom(blocks, '표 확인').slides.flatMap((slide) => {
     const grid = slide.blocks.find((block) => block.kind === 'table');

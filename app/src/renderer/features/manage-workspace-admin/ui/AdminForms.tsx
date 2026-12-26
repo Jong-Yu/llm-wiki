@@ -1,16 +1,21 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { ChangeEvent, SubmitEvent, JSX } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
 import {
   ADMIN_PERMISSIONS,
   adminDisplayNameSchema,
   adminWorkspaceIdSchema,
 } from '@contracts/admin.contract';
-import type { AdminOverview, AdminPermission } from '@contracts/admin.contract';
+import type {
+  AdminChange,
+  AdminOverview,
+  AdminPermission,
+} from '@contracts/admin.contract';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   Alert,
   AlertActions,
@@ -52,17 +57,17 @@ type Workspace = AdminOverview['tenants'][number];
 
 type ChangeErrorProps = {
   error: AdminError | null;
-  historyMissing?: boolean;
+  onAcknowledgeHistory?: () => void;
   onReload: () => void;
 };
 
 /** 저장 실패를 보입니다. 다른 관리자가 먼저 바꿨으면 입력을 남긴 채 새로 읽기를 권합니다. */
 export function ChangeError({
   error,
-  historyMissing = false,
+  onAcknowledgeHistory,
   onReload,
 }: ChangeErrorProps): JSX.Element | null {
-  if (historyMissing)
+  if (onAcknowledgeHistory)
     return (
       <Alert variant="warning" role="status">
         <TriangleAlertIcon />
@@ -70,6 +75,11 @@ export function ChangeError({
         <AlertDescription>
           바뀐 내용은 이미 적용되었습니다. 같은 저장을 다시 하지 않아도 됩니다.
         </AlertDescription>
+        <AlertActions>
+          <Button size="sm" variant="outline" onClick={onAcknowledgeHistory}>
+            기록 누락 확인
+          </Button>
+        </AlertActions>
       </Alert>
     );
   if (!error) return null;
@@ -107,7 +117,11 @@ type AdminDialogProps = {
   overview: AdminOverview;
   /** 창을 닫을 때(취소·저장 뒤) 돌아갈 주소입니다. */
   closeTo: string;
-  onReload: () => void;
+  onReload: (change?: AdminChange) => void;
+};
+
+type NewWorkspaceDialogProps = AdminDialogProps & {
+  onBackgroundCreated: (workspace: string) => void;
 };
 
 /** 새 공간 만들기 창입니다. 빈 공간이 생기고 사람은 상세에서 따로 넣습니다. */
@@ -115,7 +129,8 @@ export function NewWorkspaceDialog({
   overview,
   closeTo,
   onReload,
-}: AdminDialogProps): JSX.Element {
+  onBackgroundCreated,
+}: NewWorkspaceDialogProps): JSX.Element {
   const navigate = useNavigate();
   return (
     <Dialog
@@ -135,6 +150,7 @@ export function NewWorkspaceDialog({
           overview={overview}
           closeTo={closeTo}
           onReload={onReload}
+          onBackgroundCreated={onBackgroundCreated}
         />
       </DialogContent>
     </Dialog>
@@ -146,8 +162,19 @@ function NewWorkspaceForm({
   overview,
   closeTo,
   onReload,
-}: AdminDialogProps): JSX.Element {
+  onBackgroundCreated,
+}: NewWorkspaceDialogProps): JSX.Element {
   const navigate = useNavigate();
+  const { key } = useLocation();
+  const active = useWorkspaceActivity();
+  const currentRoute = useRef<string | null>(null);
+  // 주소가 같아도 다시 연 창은 다른 작업입니다. 닫거나 숨긴 창은 완료 후 이동하지 않습니다.
+  useLayoutEffect((): (() => void) => {
+    currentRoute.current = active ? key : null;
+    return (): void => {
+      currentRoute.current = null;
+    };
+  }, [active, key]);
   const change = useAdminChange(onReload);
   const {
     register,
@@ -165,10 +192,12 @@ function NewWorkspaceForm({
         fields.displayName.trim(),
       ),
     );
-    if (saved)
-      void navigate(
-        `/admin?workspace=${encodeURIComponent(fields.workspaceId)}`,
-      );
+    if (!saved) return;
+    if (currentRoute.current !== key) {
+      onBackgroundCreated(`${fields.displayName}(${fields.workspaceId})`);
+      return;
+    }
+    void navigate(`/admin?workspace=${encodeURIComponent(fields.workspaceId)}`);
   };
   return (
     <form
@@ -190,6 +219,7 @@ function NewWorkspaceForm({
           autoComplete="off"
           aria-invalid={errors.displayName ? true : undefined}
           {...register('displayName')}
+          disabled={change.pending}
         />
       </Field>
       <Field
@@ -208,6 +238,7 @@ function NewWorkspaceForm({
           spellCheck={false}
           aria-invalid={errors.workspaceId ? true : undefined}
           {...register('workspaceId')}
+          disabled={change.pending}
         />
       </Field>
       <ChangeError error={change.error} onReload={onReload} />
@@ -273,18 +304,25 @@ function RenameForm({
 }: RenameWorkspaceDialogProps): JSX.Element {
   const navigate = useNavigate();
   const [name, setName] = useState<string>(workspace.display_name);
+  const [basis, setBasis] = useState({
+    revision: overview.revision,
+    name: workspace.display_name,
+  });
   const change = useAdminChange(onReload);
+  const stale = basis.revision !== overview.revision;
   const valid = adminDisplayNameSchema.safeParse(name).success;
+  const canSave =
+    valid && !stale && !change.pending && change.error?.code !== 'conflict';
   return (
     <form
       className="grid gap-4"
       aria-label="공간 이름 바꾸기"
       onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {
         event.preventDefault();
-        if (!valid) return;
+        if (!canSave) return;
         void change
           .run((): ReturnType<typeof renameWorkspace> =>
-            renameWorkspace(overview.revision, workspace.id, name.trim()),
+            renameWorkspace(basis.revision, workspace.id, name.trim()),
           )
           .then((saved: boolean): void => {
             if (saved) void navigate(closeTo, { replace: true });
@@ -299,6 +337,7 @@ function RenameForm({
         <Input
           id="admin-rename"
           value={name}
+          disabled={change.pending}
           autoComplete="off"
           aria-invalid={valid ? undefined : true}
           onChange={(event: ChangeEvent<HTMLInputElement>): void =>
@@ -306,7 +345,37 @@ function RenameForm({
           }
         />
       </Field>
-      <ChangeError error={change.error} onReload={onReload} />
+      {stale ? (
+        <Alert variant="warning" role="alert">
+          <TriangleAlertIcon />
+          <AlertTitle>공간 이름을 다시 확인해 주세요</AlertTitle>
+          <AlertDescription>
+            <p>편집을 시작할 때 이름은 ‘{basis.name}’입니다.</p>
+            <p>
+              최신 이름은 ‘{workspace.display_name}’입니다. 위에 입력한 이름으로
+              바꿀지 확인해 주세요.
+            </p>
+          </AlertDescription>
+          <AlertActions>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={change.pending}
+              onClick={(): void => {
+                setBasis({
+                  revision: overview.revision,
+                  name: workspace.display_name,
+                });
+                change.clear();
+              }}
+            >
+              최신 이름을 확인했습니다
+            </Button>
+          </AlertActions>
+        </Alert>
+      ) : (
+        <ChangeError error={change.error} onReload={onReload} />
+      )}
       <DialogFooter>
         <Button
           type="button"
@@ -317,7 +386,7 @@ function RenameForm({
         >
           취소
         </Button>
-        <Button type="submit" disabled={!valid || change.pending}>
+        <Button type="submit" disabled={!canSave}>
           {change.pending ? '저장 중…' : '저장'}
         </Button>
       </DialogFooter>

@@ -28,8 +28,8 @@ export type ReviewFormProps = {
   basis: CorrectionBasis;
   blocked: boolean;
   onSubmit: (command: DecisionCommand) => Promise<void>;
-  /** 지도 관계선 창에서 ‘승인’·‘반려’로 들어오면 그 결과를 미리 고릅니다(이유는 여전히 필수). */
-  initialAction?: 'accept' | 'reject';
+  /** 지도 관계선 창에서 ‘정정 후 수용’·‘반려’로 들어오면 그 결과를 미리 고릅니다(이유는 여전히 필수). */
+  initialAction?: 'accept' | 'edit' | 'reject';
   /** 머리줄 ‘판단 저장’ 단추가 이 양식을 제출할 때 씁니다(시안 OD-04). */
   formId?: string;
 };
@@ -58,6 +58,8 @@ function AssertionForm({
   const [error, setError] = useState<string | null>(null);
   const claim = basis.assertion.claim;
   const candidate = claim?.collection === 'relation_candidates';
+  const needsQuote =
+    candidate && (typeof base.evidence !== 'string' || !base.evidence.trim());
   const permission = mode === 'policy' ? 'ontology_policy' : 'ontology_review';
   const locked =
     blocked ||
@@ -74,6 +76,14 @@ function AssertionForm({
         replacement = valueObject(editedValue(base, leaves, values));
         if (!replacement) throw new Error('입력 형식을 확인해 주세요.');
       }
+      if (
+        (values.action === 'accept' && needsQuote) ||
+        (candidate &&
+          edit &&
+          (typeof replacement?.evidence !== 'string' ||
+            !replacement.evidence.trim()))
+      )
+        throw new Error('정정 후 수용에서 원문 인용을 입력해 주세요.');
       setError(null);
     } catch (caught: unknown) {
       setError(
@@ -163,6 +173,7 @@ function AssertionForm({
                   <ToggleGroupItem
                     key={value}
                     value={value}
+                    disabled={value === 'accept' && needsQuote}
                     data-action={value}
                     className="flex-1"
                   >

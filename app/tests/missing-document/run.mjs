@@ -83,10 +83,10 @@ try {
   });
   const failures = [];
   page.on('pageerror', (error) => failures.push(error.message));
-  async function prepare(target, recent) {
+  async function prepare(target, recent, execute = fixture.execute) {
     await target.exposeFunction('fixtureState', fixture.state);
     await target.exposeFunction('fixtureList', fixture.listDocuments);
-    await target.exposeFunction('fixtureExecute', fixture.execute);
+    await target.exposeFunction('fixtureExecute', execute);
     const state = fixture.state();
     assert(state.ok && state.data.status === 'connected');
     await target.addInitScript(
@@ -163,6 +163,33 @@ try {
   await expect(page.getByTestId('where')).toHaveText('/documents');
   assert.deepEqual(failures, []);
   console.log('PASS open similar document and search hand-off');
+  // 비슷한 주소의 복원이 늦게 끝나도 현재 보고 있는 페이지를 유지합니다.
+  for (const leave of [true, false]) {
+    const retained = await browser.newPage();
+    const document = '온도센서-인터페이스-v2.md';
+    const release = Promise.withResolvers();
+    await prepare(retained, [], async ({ operation, connectionId, expectedScope }) => {
+      const restore = operation === 'restoreTrashMany';
+      if (restore) await release.promise;
+      const item = { kind: 'wiki', document, title: document, revision: 'a'.repeat(64), deleted_at: '2026-12-06T09:00:00Z' };
+      const data = restore
+        ? { items: [{ kind: 'wiki', document, ok: true }], restored: 1, failed: 0 }
+        : { items: operation === 'documentTrash' ? [item] : [], complete: true, truncated: false, skipped: [] };
+      return { ok: true, data: { operation, connectionId, access: expectedScope, data } };
+    });
+    await retained.goto(page.url());
+    await retained.getByRole('button', { name: '복원', exact: true }).click();
+    if (leave) {
+      await retained.getByRole('link', { name: '문서 목록' }).click();
+      await expect(retained.getByTestId('where')).toHaveText('/documents');
+    }
+    release.resolve();
+    await expect.poll(() => retained.evaluate(() => window.restoredCalls)).toBe(1);
+    await expect(retained.getByTestId('where')).toHaveText(
+      leave ? '/documents' : '/document?path=' + encodeURIComponent(document),
+    );
+    await retained.close();
+  }
 } finally {
   await browser?.close();
   await vite?.close();

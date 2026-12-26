@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
@@ -323,6 +325,42 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(changes.load(self.store, 'a.md')['entries'][0]['status'], 'committed')
         self.assertEqual(list((self.root / '_history/a.md').glob('*.md')), [])
 
+    def test_authorship_reserves_the_exact_committed_size_before_publication(self):
+        # 같은 길이의 경로와 고정 시각으로 실제 pending 크기를 재고 한도만 옮긴다.
+        with patch.object(changes, 'datetime', wraps=changes.datetime) as clock:
+            clock.now.return_value = changes.datetime.fromisoformat('2026-01-01T00:00:00.123456+00:00')
+            with patch.object(changes, 'finish', side_effect=OSError()):
+                self.store.save('a.md', '본문', expected_revision=None, reason='작성')
+            size = (self.root / '_history/a.md/changes.json').stat().st_size
+            for name, offset in [('b.md', -2), ('c.md', -1), ('d.md', 0), ('e.md', 1)]:
+                with self.subTest(offset=offset), patch.object(changes, 'MAX_LEDGER_BYTES', size - offset):
+                    path = self.store.history_dir / name / 'changes.json'
+                    if offset == -2:
+                        saved = self.store.save(name, '본문', expected_revision=None, reason='작성')
+                        self.assertEqual(saved.audit_status, 'recorded')
+                        self.assertEqual(path.stat().st_size, changes.MAX_LEDGER_BYTES)
+                    else:
+                        with self.assertRaises(changes.AuthorshipCorruptError):
+                            self.store.save(name, '본문', expected_revision=None, reason='작성')
+                        self.assertFalse(path.exists())
+                        self.assertFalse((self.store.wiki_dir / name).exists())
+
+    def test_published_boundary_intent_recovers_with_matching_history(self):
+        for name, spare in [('a.md', 0), ('b.md', 1)]:
+            first = self.store.save(name, '이전', expected_revision=None)
+            with patch.object(changes, 'finish', side_effect=OSError()):
+                saved = self.store.save(name, '최신', expected_revision=first.revision)
+            path = self.store.history_dir / name / 'changes.json'
+            size = path.stat().st_size
+            with self.subTest(spare=spare), patch.object(changes, 'MAX_LEDGER_BYTES', size + spare):
+                reopened = WikiStore(self.root)
+                self.assertFalse(reopened.save(name, '최신', expected_revision=saved.revision).changed)
+                self.assertEqual(path.stat().st_size, size + 2)
+                self.assertEqual([e['status'] for e in changes.load(reopened, name)['entries']],
+                                 ['committed', 'committed'])
+                trash.move_to_trash(reopened, name, saved.revision)
+                self.assertEqual(saved.history_path.read_text(), '이전')
+
     def test_unknown_pending_revision_and_corrupt_ledger_block_writes(self):
         with patch.object(changes, 'finish', side_effect=OSError()):
             self.store.save('a.md', 'one', expected_revision=None)
@@ -383,6 +421,46 @@ class StoreCase(unittest.TestCase):
         self.assertNotIn('access_revision',catalog['versions'][0]['actor'])
         self.assertIn('access_revision',catalog['versions'][1]['actor'])
         self.assertEqual(old_path.read_bytes(),before)
+
+    def test_staging_scan_tolerates_discard_after_enumeration(self):
+        staged = self.sources.stage(io.BytesIO(b'old'), kind='text', title='Title', format='txt')
+        entries = files.entries
+
+        def discard_after_scan(store, directory, **kwargs):
+            names = entries(store, directory, **kwargs)
+            if directory == staged.directory and 'original' in names:
+                self.assertEqual(self.sources.discard(staged), [])
+            return names
+
+        with patch.object(files, 'entries', side_effect=discard_after_scan):
+            self.assertEqual(self.source(b'new')['state'], 'complete')
+        self.assertFalse(staged.directory.exists())
+
+    def test_staging_reclaims_crashed_upload_but_counts_live_and_legacy_uploads(self):
+        live = self.sources.stage(io.BytesIO(b'ab'), kind='text', title='Title', format='txt')
+        self.addCleanup(self.sources.discard, live)
+        legacy = live.directory.parent / uuid4().hex
+        legacy.mkdir()
+        (legacy / 'original').write_bytes(b'cd')
+        # 정리 코드를 실행하지 않고 수신 직후 종료한다.
+        subprocess.run([sys.executable, '-B', '-c', """
+import io, os, sys
+from pathlib import Path
+from core.modules.documents.store import WikiStore
+from core.modules.sources.store import SourceStore
+store = SourceStore(WikiStore(Path(sys.argv[1])))
+staged = store.stage(io.BytesIO(b'ef'), kind='text', title='Title', format='txt')
+os._exit(0)
+""", str(self.root)], check=True, timeout=20)
+        self.assertEqual(files.incoming_usage(self.store), 6)
+        self.sources = SourceStore(WikiStore(self.root))
+        with patch.object(files.limits, 'MAX_STAGING_BYTES', 5):
+            self.assertEqual(self.source(b'x')['state'], 'complete')
+            with self.assertRaises(SourceLimitError):
+                self.source(b'xx')
+        self.assertEqual((live.directory / 'original').read_bytes(), b'ab')
+        self.assertEqual((legacy / 'original').read_bytes(), b'cd')
+        self.assertEqual(files.incoming_usage(self.store), 4)
 
     def test_source_concurrent_versions_keep_one_winner_and_both_originals(self):
         one = self.source()
@@ -575,6 +653,30 @@ class StoreCase(unittest.TestCase):
         with self.assertRaises(PersonalCorruptError): person.read('conversations',record)
         with self.assertRaises(PersonalCorruptError): person.list('conversations',scope_key='scope')
 
+    def test_abandoned_personal_write_does_not_break_conversation_pages(self):
+        person = self.personal()
+        first, second = [person.create('conversations',uuid4().hex,{}, {'title':title},actor(),
+            before_commit=lambda:None) for title in ('첫 대화','다음 대화')]
+        before = person.list('conversations',scope_key='scope')
+        with patch.object(os,'replace',side_effect=OSError('교체 실패')), \
+                patch.object(Path,'unlink',side_effect=OSError('정리 실패')):
+            with self.assertRaises(OSError) as raised:
+                person.append('conversations',first['record']['id'],uuid4().hex,first['revision'],{},
+                    {'role':'user','content':'질문'},actor(),before_commit=lambda:None)
+        abandoned = self.root / raised.exception.cleanup_failures[0]['path']
+        records = person.root / 'conversations'
+        self.assertNotEqual(abandoned.parent,records)
+        self.assertEqual(person.list('conversations',scope_key='scope'),before)
+        # 이전 버전에서 목록 폴더에 남긴 임시 파일은 보존하되 목록에 섞지 않는다.
+        old = abandoned.rename(records / abandoned.name)
+        page = person.list('conversations',scope_key='scope',limit=1)
+        following = person.list('conversations',scope_key='scope',limit=1,cursor=page['next_cursor'])
+        self.assertEqual(page['items']+following['items'],before['items'])
+        self.assertTrue(old.exists())
+        (records / '.source-unexpected.tmp').write_bytes(b'')
+        with self.assertRaises(PersonalCorruptError):
+            person.list('conversations',scope_key='scope')
+
     def test_personal_corruption_and_symlink_are_preserved(self):
         person = self.personal()
         value = person.create('saved-results',uuid4().hex,{}, {'title':'R'},actor(),before_commit=lambda:None)
@@ -585,6 +687,39 @@ class StoreCase(unittest.TestCase):
         self.assertEqual(self.snapshot_files(),before)
         (self.root / '_personal/bob').symlink_to(person.root,target_is_directory=True)
         with self.assertRaises(SourceCorruptError): self.personal('bob').read('saved-results',value['record']['id'])
+
+    def test_initial_intent_failure_allows_retry_and_preserves_independent_evidence(self):
+        person = self.personal()
+        replace = os.replace
+
+        def fail_intent(source, target):
+            if Path(target).name == 'intent.json':
+                raise OSError('요청 기록 실패')
+            replace(source,target)
+
+        with person._coordination(create=True):
+            for kind in ('draft-applications','question-answers'):
+                for reuse_id in (True,False):
+                    with self.subTest(kind=kind,reuse_id=reuse_id):
+                        record,request = uuid4().hex,uuid4().hex
+                        path = workflow_io.request_path(person,kind,record,request)
+                        with patch.object(os,'replace',fail_intent), self.assertRaises(OSError):
+                            workflow_io.start_request(person,kind,record,request,{})
+                        self.assertFalse(path.exists())
+                        # 이전 저장 방식에서 남은 빈 폴더도 실제 요청이 아니다.
+                        path.mkdir(parents=True)
+                        self.assertEqual(workflow_io.request_ids(person,kind,record),[])
+                        retry = request if reuse_id else uuid4().hex
+                        _,intent = workflow_io.start_request(person,kind,record,retry,{})
+                        self.assertEqual(workflow_io.receipt(person,kind,record,retry),intent)
+                        self.assertEqual(workflow_io.request_ids(person,kind,record),[retry])
+                record,request = uuid4().hex,uuid4().hex
+                path = workflow_io.request_path(person,kind,record,request)
+                files.write_json(self.store,path / 'saved.json',{'saved':True})
+                before = self.snapshot_files()
+                with self.assertRaises(PersonalCorruptError):
+                    workflow_io.start_request(person,kind,record,request,{})
+                self.assertEqual(self.snapshot_files(),before)
 
     def test_workflow_requests_migrate_by_new_write_without_hiding_old_pending(self):
         person = self.personal()

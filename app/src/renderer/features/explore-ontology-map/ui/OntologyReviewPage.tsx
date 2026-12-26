@@ -11,10 +11,8 @@ import {
 } from '@renderer/shared/ui/kit';
 import { CheckCircle2, TriangleAlert } from 'lucide-react';
 import { Tabs } from '@renderer/shared/ui/Tabs';
-import type {
-  CorrectionBasis,
-  CorrectionReceipt,
-} from '../model/ontologyMap.types';
+import type { CorrectionBasis } from '../model/ontologyMap.types';
+import type { DecisionSaved } from '../model/useOntologyDecision';
 import { useOntologyDecision } from '../model/useOntologyDecision';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
 import { OntologyReferencePane } from './OntologyReferencePane';
@@ -31,10 +29,10 @@ type OntologyReviewPageProps = {
   basis: CorrectionBasis;
   open: boolean;
   onClose: () => void;
-  onSaved: (receipt: CorrectionReceipt) => void;
+  onSaved: DecisionSaved;
   onInvalidate: () => void;
   onDiscard: () => void;
-  initialAction?: 'accept' | 'reject';
+  initialAction?: 'accept' | 'edit' | 'reject';
 };
 
 /** 읽은 근거·초안은 닫기와 탭 전환에도 유지하고 저장 후 새 검토는 다시 읽게 합니다. */

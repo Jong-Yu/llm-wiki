@@ -107,6 +107,25 @@ class TemplateRenderTests(unittest.TestCase):
         self.assertIn(b"&lt;&amp;", xml)
         self.assertIn("<&고객>", "".join(root.itertext()))
 
+    def test_word_replacement_consumes_manual_breaks_and_keeps_layout_breaks(self):
+        for manual in ("<w:br/>", '<w:br w:type="textWrapping"/>', "<w:cr/>"):
+            with self.subTest(manual=manual):
+                original = package({"word/document.xml": (
+                    f'<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:br w:type="page"/>'
+                    f'<w:t>첫줄</w:t>{manual}</w:r><w:r><w:rPr><w:b/></w:rPr>'
+                    '<w:t>둘째줄</w:t><w:br w:type="column"/></w:r></w:p></w:body></w:document>')})
+                fields = inspect_template("break.docx", original)["fields"]
+                self.assertEqual(fields[0]["text"], "첫줄\n둘째줄")
+                for value in ("새글\n우리말", "새글우리말", "첫줄둘째줄"):
+                    updated = render_template("break.docx", original, result(("f0001", value)))
+                    xml = read_file(updated, "word/document.xml")
+                    self.assertIn(b'<w:rPr><w:b/></w:rPr>', xml)
+                    self.assertIn(b'<w:br w:type="page"/>', xml)
+                    self.assertIn(b'<w:br w:type="column"/>', xml)
+                    self.assertNotIn(b"<w:cr", xml)
+                    self.assertEqual(xml.count(b"<w:br"), 2 + value.count("\n"))
+                    self.assertEqual(inspect_template("break.docx", updated)["fields"][0]["text"], value)
+
     def test_pptx_preserves_master_logo_style_and_creates_break(self):
         original = slides()
         self.assertEqual(inspect_template("screen.pptx", original)["fields"][0]["text"], "{{화면 이름}}")
@@ -134,6 +153,59 @@ class TemplateRenderTests(unittest.TestCase):
         for name in ("xl/sharedStrings.xml", "xl/styles.xml", "xl/calcChain.xml"):
             self.assertEqual(read_file(updated, name), read_file(original, name))
 
+    def test_xlsx_bordered_merge_only_allows_anchor_and_keeps_styled_blank_id(self):
+        try:
+            from openpyxl import Workbook, load_workbook
+            from openpyxl.styles import Border, Side
+        except ImportError:
+            self.skipTest("openpyxl is not installed")
+        book = Workbook()
+        sheet = book.active
+        sheet["A1"] = "칸"
+        sheet["A1"].border = Border(right=Side(style="thin"))
+        sheet.merge_cells("A1:B1")
+        sheet["C1"].number_format = "@"
+        original = BytesIO()
+        book.save(original)
+        raw = original.getvalue()
+        fields = inspect_template("merged.xlsx", raw)["fields"]
+        self.assertEqual([(item["id"], item["text"]) for item in fields], [("f0001", "칸"), ("f0003", "")])
+        with self.assertRaisesRegex(TemplateRenderError, "template_result_invalid"):
+            render_template("merged.xlsx", raw, result(("f0002", "숨은 값")))
+        updated = render_template("merged.xlsx", raw, result(("f0001", "서울"), ("f0003", "기타")))
+        reopened = load_workbook(BytesIO(updated)).active
+        self.assertEqual([reopened[key].value for key in ("A1", "B1", "C1")], ["서울", None, "기타"])
+        self.assertEqual(reopened["B1"].border.right.style, "thin")
+        self.assertEqual(reopened["C1"].number_format, "@")
+
+    def test_xlsx_array_outputs_keep_cached_values_and_reserve_ids(self):
+        formula = '<c r="A1"><f t="array" ref="A1:A2">ROW(D1:D2)</f><v>1</v></c>'
+        cached = '<c r="A2"><v>2</v></c>'
+        original = package({"xl/workbook.xml": f'<workbook xmlns="{S}"/>',
+            "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{S}"><sheetData><row r="1">{formula}</row>'
+                f'<row r="2">{cached}<c r="B2"><v>2</v></c></row></sheetData></worksheet>'})
+        fields = inspect_template("array.xlsx", original)["fields"]
+        self.assertEqual(fields, [{"id": "f0002", "text": "2", "location": "시트 1 · B2"}])
+        with self.assertRaisesRegex(TemplateRenderError, "template_result_invalid"):
+            render_template("array.xlsx", original, result(("f0001", "오류")))
+        updated = render_template("array.xlsx", original, result(("f0002", "3")))
+        xml = read_file(updated, "xl/worksheets/sheet1.xml")
+        self.assertIn(formula.encode(), xml)
+        self.assertIn(cached.encode(), xml)
+        self.assertIn(b'<c r="B2" t="n"><v>3</v></c>', xml)
+
+    def test_xlsx_ranges_cover_implicit_coordinates_only_on_their_sheet(self):
+        original = package({"xl/workbook.xml": f'<workbook xmlns="{S}"/>',
+            "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{S}"><sheetData><row>'
+                '<c r="Z1"><f t="array" ref="$Z$1:$AA$1">COLUMN(Z1:AA1)</f></c><c><v>27</v></c>'
+                '<c><v>28</v></c></row><row><c/><c/></row></sheetData>'
+                '<mergeCells><mergeCell ref="A2:B2"/></mergeCells></worksheet>',
+            "xl/worksheets/sheet2.xml": f'<worksheet xmlns="{S}"><sheetData><row>'
+                '<c r="AA1"><v>29</v></c></row></sheetData></worksheet>'})
+        fields = inspect_template("ranges.xlsx", original)["fields"]
+        self.assertEqual([(item["id"], item["text"]) for item in fields],
+                         [("f0002", "28"), ("f0003", ""), ("f0005", "29")])
+
     def test_xlsx_numeric_inputs_stay_numeric_for_protected_formulas(self):
         original = workbook()
         updated = render_template("numbers.xlsx", original, result(("f0003", "12.5"), ("f0004", "7")))
@@ -144,9 +216,69 @@ class TemplateRenderTests(unittest.TestCase):
         self.assertEqual(cells["E1"].attrib["t"], "n")
         self.assertIn(b'<f>SUM(D1:E1)</f>', xml)
 
+    def test_xlsx_blank_text_cell_keeps_leading_zeros(self):
+        try:
+            from openpyxl import Workbook, load_workbook
+        except ImportError:
+            self.skipTest("openpyxl is not installed")
+        book = Workbook()
+        sheet = book.active
+        sheet["A1"].number_format = "@"
+        sheet["B1"].number_format = "0"
+        sheet["C1"] = "=B1+1"
+        original = BytesIO()
+        book.save(original)
+        raw = original.getvalue()
+        fields = inspect_template("codes.xlsx", raw)["fields"]
+        self.assertEqual([item["text"] for item in fields], ["", ""])
+        updated = render_template("codes.xlsx", raw, result(("f0001", "00123"), ("f0002", "00123")))
+        reopened = load_workbook(BytesIO(updated)).active
+        self.assertEqual((reopened["A1"].value, reopened["A1"].data_type, reopened["A1"].number_format),
+                         ("00123", "s", "@"))
+        self.assertEqual((reopened["B1"].value, reopened["B1"].data_type), (123, "n"))
+        self.assertEqual(reopened["C1"].value, "=B1+1")
+
+    def test_xlsx_custom_and_inherited_text_formats(self):
+        original = package({"xl/workbook.xml": f'<workbook xmlns="{S}"/>',
+            "xl/styles.xml": f'<styleSheet xmlns="{S}"><numFmts><numFmt numFmtId="164" formatCode="@"/></numFmts>'
+                '<cellStyleXfs><xf numFmtId="49"/></cellStyleXfs><cellXfs><xf numFmtId="164"/>'
+                '<xf xfId="0" numFmtId="0" applyNumberFormat="0"/><xf xfId="0" numFmtId="1" applyNumberFormat="1"/>'
+                '</cellXfs></styleSheet>',
+            "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{S}"><sheetData><row>'
+                '<c r="A1"/><c r="B1" s="1"/><c r="C1" s="2"/></row></sheetData></worksheet>'})
+        updated = render_template("codes.xlsx", original, result(("f0001", "01"), ("f0002", "02"), ("f0003", "03")))
+        root = ET.fromstring(read_file(updated, "xl/worksheets/sheet1.xml"))
+        self.assertEqual([cell.attrib["t"] for cell in root.iter(f"{{{S}}}c")], ["inlineStr", "inlineStr", "n"])
+
     def test_xlsx_cell_length_limit_is_checked_before_publishing(self):
         with self.assertRaises(TemplateRenderError):
             render_template("long.xlsx", workbook(), result(("f0001", "x" * 32768)))
+
+    def test_xlsx_phonetic_guides_are_excluded_from_visible_text_and_replacements(self):
+        guide = '<rPh sb="0" eb="2"><t>トウキョウ</t></rPh><phoneticPr fontId="1"/>'
+        rich = '<r><rPr><b/></rPr><t>東</t></r><r><t>京</t></r>' + guide
+        untouched = f'<c r="D1" t="inlineStr"><is><t>東京</t>{guide}</is></c>'
+        original = package({"xl/workbook.xml": f'<workbook xmlns="{S}"/>',
+            "xl/sharedStrings.xml": f'<sst xmlns="{S}"><si>{rich}</si></sst>',
+            "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{S}"><sheetData><row>'
+                f'<c r="A1" t="inlineStr"><is><t>東京</t>{guide}</is></c>'
+                f'<c r="B1" t="inlineStr"><is>{rich}</is></c><c r="C1" t="s"><v>0</v></c>'
+                f'{untouched}<c r="E1" t="s"><v>0</v></c></row></sheetData></worksheet>'})
+        fields = inspect_template("guide.xlsx", original)["fields"]
+        self.assertEqual([item["text"] for item in fields], ["東京"] * 5)
+        updated = render_template("guide.xlsx", original, result(*[(item["id"], "New York") for item in fields[:3]]))
+        xml = read_file(updated, "xl/worksheets/sheet1.xml")
+        cells = list(ET.fromstring(xml).iter(f"{{{S}}}c"))
+        for cell in cells[:3]:
+            self.assertEqual("".join(cell.itertext()), "New York")
+            self.assertIsNone(cell.find(f".//{{{S}}}rPh"))
+            self.assertIsNone(cell.find(f".//{{{S}}}phoneticPr"))
+        for cell in cells[1:3]:
+            self.assertIsNotNone(cell.find(f".//{{{S}}}b"))
+            self.assertEqual([run.text for run in cell.iter(f"{{{S}}}t")], ["N", "ew York"])
+        self.assertIn(untouched.encode(), xml)
+        self.assertIn(b'<c r="E1" t="s"><v>0</v></c>', xml)
+        self.assertEqual(read_file(updated, "xl/sharedStrings.xml"), read_file(original, "xl/sharedStrings.xml"))
 
     def test_xlsx_shared_rich_text_retains_run_styles_and_namespaces(self):
         original = workbook()
@@ -249,6 +381,34 @@ class TemplateRenderTests(unittest.TestCase):
             f'<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/>'
             '<w:instrText> PAGE </w:instrText><w:t>1</w:t></w:r></w:p></w:body></w:document>')})
         self.assertFalse(inspect_template("page.docx", original)["supported"])
+
+    def test_nested_word_fields_protect_middle_and_empty_paragraphs_without_reusing_ids(self):
+        begin = '<w:fldChar w:fldCharType="begin"/>'
+        end = '<w:fldChar w:fldCharType="end"/>'
+        toc = (f'<w:p><w:r>{begin}<w:instrText> TOC </w:instrText><w:fldChar w:fldCharType="separate"/></w:r></w:p>'
+               f'<w:p><w:r>{begin}<w:instrText> PAGE </w:instrText>{end}</w:r></w:p>'
+               '<w:p><w:r><w:t>요구사항</w:t></w:r></w:p><w:p/>'
+               f'<w:p><w:r>{end}</w:r></w:p>')
+        original = package({"word/document.xml": (
+            f'<w:document xmlns:w="{W}"><w:body>{toc}<w:p><w:r><w:t>본문</w:t></w:r></w:p></w:body></w:document>')})
+        fields = inspect_template("toc.docx", original)["fields"]
+        self.assertEqual(fields, [{"id": "f0003", "text": "본문", "location": "본문 · 문단 3"}])
+        for hidden in ("f0001", "f0002"):
+            with self.assertRaisesRegex(TemplateRenderError, "template_result_invalid"):
+                render_template("toc.docx", original, result((hidden, "오류")))
+        updated = render_template("toc.docx", original, result(("f0003", "수정")))
+        xml = read_file(updated, "word/document.xml")
+        self.assertIn(toc.encode(), xml)
+        self.assertIn("수정".encode(), xml)
+
+    def test_word_textbox_has_its_own_field_depth(self):
+        original = package({"word/document.xml": (
+            f'<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:fldChar w:fldCharType="begin"/>'
+            '<w:fldChar w:fldCharType="separate"/></w:r></w:p><w:p><w:r><w:t>목차</w:t>'
+            '<w:drawing><w:txbxContent><w:p><w:r><w:t>상자</w:t></w:r></w:p></w:txbxContent></w:drawing>'
+            '</w:r></w:p><w:p/><w:p><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p></w:body></w:document>')})
+        fields = inspect_template("box.docx", original)["fields"]
+        self.assertEqual([(item["id"], item["text"]) for item in fields], [("f0002", "상자")])
 
     def test_nested_textbox_paragraphs_are_separate_fields(self):
         original = package({"word/document.xml": (

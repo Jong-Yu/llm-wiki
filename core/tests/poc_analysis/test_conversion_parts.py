@@ -227,6 +227,84 @@ class ConversionPartsTest(unittest.IsolatedAsyncioTestCase):
         result=await submit(self.http,base,'',changed,self.user['user_id'],lambda *args,**kwargs:None)
         self.assertNotEqual(result['state'],'saved')
 
+    async def test_initial_cancellation_stops_parts_and_busy_retries_but_keeps_verified_receipts(self):
+        from core.client.source_conversion import convert_source
+        from core.client.source_conversion_resume import resume_report
+        from core.client.source_conversion_worker import atomic_json
+        root = Path(self.temporary.name).resolve()
+        post = self.http.post
+        for stage in ('first', 'busy', 'last', 'final'):
+            with self.subTest(stage=stage):
+                body = self.body()
+                cancel = root / stage
+                writes = []
+                options = dict(base_url='http://127.0.0.1:8766', tenant=self.tenant, token=self.user['token'],
+                    source_ref=body['source_ref'], work_dir=root / 'work', request_id=body['request_id'], http=self.http)
+
+                async def worker(path, format, result_path, **kwargs):
+                    value = {key: body[key] for key in ('method', 'units', 'complete', 'warnings', 'unread_ranges')}
+                    value.update(format='pdf', state='complete', diagnostics=[])
+                    atomic_json(result_path, value)
+                    return value
+
+                async def send(url, *, json):
+                    index = json.get('part_index', 'final')
+                    writes.append(index)
+                    if not cancel.exists() and index == {'first': 0, 'busy': 0, 'last': 1, 'final': 'final'}[stage]:
+                        cancel.touch()
+                        if stage == 'busy':
+                            return httpx2.Response(503, json={'error': {'code': 'storage_busy'}})
+                    return await post(url, json=json)
+
+                with patch('core.client.source_conversion.run_worker', side_effect=worker), \
+                        patch.object(self.http, 'post', side_effect=send), patch('core.client.transport.BUSY_PAUSES', (0,)):
+                    result = await convert_source(**options, submit=True, cancel_file=cancel)
+                    if stage == 'final':
+                        self.assertEqual((result['ok'], result['receipt']['state']), (True, 'saved'))
+                        continue
+                    self.assertEqual(writes, [0, 1] if stage == 'last' else [0])
+                    self.assertEqual((result['ok'], result['state'], result['receipt']['state']),
+                                     (False, 'cancelled', 'unconfirmed'))
+                    resumed = await resume_report(**options, report_sha256=result['report_sha256'])
+                    self.assertEqual(resumed['receipt']['state'], 'saved')
+                    self.assertEqual(writes, ([0] if stage == 'busy' else []) + [0, 1, 'final'])
+
+    async def test_resume_uses_verified_partial_attempt_after_final_checkpoint_read_failure(self):
+        from core.client import source_conversion as conversion
+        from core.client.source_conversion_report import Conversion, interrupt_conversion
+        from core.client.source_conversion_resume import resume_report
+        from core.client.transport import AnalysisClientError
+        body = self.body(count=2)
+        options = dict(base_url='http://127.0.0.1:8766', tenant=self.tenant, token=self.user['token'],
+            source_ref=body['source_ref'], work_dir=Path(self.temporary.name).resolve() / 'work',
+            request_id=body['request_id'], http=self.http)
+
+        async def worker(path, format, result_path, **kwargs):
+            report = Conversion(format)
+            report.add('one', dict(kind='pages', start=1, end=1), '첫 쪽', 'pdf_text')
+            attempt = interrupt_conversion(deepcopy(report.result), 'conversion_checkpoint_read_failed')
+            attempt['_checkpoint_unread'] = True
+            report.add('two', dict(kind='pages', start=2, end=2), '둘째 쪽', 'pdf_text')
+            conversion.atomic_json(result_path, report.finish())
+            return attempt
+
+        with patch.object(conversion, 'run_worker', side_effect=worker), \
+                patch.object(conversion, 'submit_report', return_value=dict(state='unconfirmed')):
+            first = await conversion.convert_source(**options, submit=True)
+        self.assertEqual(first['state'], 'report_unconfirmed')
+        checkpoint = Path(first['work_dir']) / 'conversion.json'
+        original = checkpoint.read_bytes()
+        resumed = await resume_report(**options, report_sha256=first['report_sha256'])
+        self.assertEqual(resumed['receipt']['state'], 'saved')
+        self.assertEqual(resumed['conversion'], first['conversion'])
+        self.assertEqual(len(resumed['conversion']['units']), 1)
+        self.assertEqual(checkpoint.read_bytes(), original)
+        first['conversion']['units'][0]['content'] = '달라진 내용'
+        conversion.atomic_json(first['result_file'], first['conversion'])
+        with self.assertRaises(AnalysisClientError) as error:
+            await resume_report(**options, report_sha256=first['report_sha256'])
+        self.assertEqual(error.exception.code, 'conversion_report_basis_changed')
+
     async def test_interrupted_upload_resumes_saved_report_without_download_or_conversion(self):
         from core.client.source_conversion import convert_source
         from core.client.source_conversion_resume import resume_report

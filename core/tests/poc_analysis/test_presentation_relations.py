@@ -7,6 +7,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 import unittest
 
@@ -110,6 +111,43 @@ class PresentationRelationTests(unittest.TestCase):
                                + line(51, 2000, 1300, 1000, start=41, end=42, tail=None))
         self.assertIn('- 모듈 [id=41] — 모듈 [id=42] · 연결선 id=51', text)
         self.assertNotIn('→', text)
+
+    def test_text_and_numeric_flips_give_the_same_estimated_direction(self):
+        for axis, target, segment in (('flipH', (3000, 1000), (2000, 1300, 1000, 0)),
+                                      ('flipV', (500, 2600), (1250, 1600, 0, 1000))):
+            shapes = box(1, '입력', 500, 1000) + box(2, '출력', *target)
+            for flag in ('1', 'true', '0', 'false'):
+                with self.subTest(axis=axis, flag=flag):
+                    _, text = self.convert(shapes + line(3, *segment, flip=f' {axis}="{flag}"'))
+                    direction = '출력 → 입력' if flag in ('1', 'true') else '입력 → 출력'
+                    self.assertIn(f'- {direction} · 끝은 위치로 추정', text)
+            _, text = self.convert(shapes + line(3, *segment, flip=f' {axis}="true"', start=1, end=2))
+            self.assertIn('- 입력 → 출력 · 연결선 id=3', text)
+
+    def test_coincident_blank_shapes_keep_readable_slide_and_request_review(self):
+        shapes = (box(1, '입력', 500, 1000) + blank(2, 3000, 1000, 700, 500)
+                  + blank(3, 3000, 1000, 700, 500) + line(4, 2000, 1300, 1000, start=1, end=2))
+        self.path.write_bytes(package(shapes))
+        value = formats.convert_file(self.path, 'pptx', ocr='never')
+        self.assertTrue(value['complete'], value['unread_ranges'])
+        self.assertIn('입력', value['units'][0]['content'])
+        self.assertIn('slides 1: pptx_diagram_relations_need_review', value['warnings'])
+        # 오류 복구에 기대지 않고 관계 계산 자체가 끝나야 한다.
+        tree = ET.fromstring(f'<p:spTree xmlns:p="{P}" xmlns:a="{A}">{shapes}</p:spTree>')
+        nodes, lines = formats.relations_view.pptx_shapes(tree, formats.presentation_view._paragraphs)
+        block, _, unresolved = formats.relations_view.pptx_relation_lines(nodes, lines, (9144000, 5143500))
+        self.assertEqual(formats.relations_view.review_status(block, unresolved), 'review')
+
+    def test_relation_error_keeps_slide_but_output_limit_still_stops_conversion(self):
+        shapes = box(1, '입력', 500, 1000) + line(2, 2000, 1300, 1000)
+        with patch.object(formats.relations_view, 'pptx_relation_lines', side_effect=KeyError('도형')):
+            value, text = self.convert(shapes)
+        self.assertIn('입력', text)
+        self.assertEqual(value['unread_ranges'], [])
+        self.assertIn('slides 1: pptx_diagram_relations_need_review', value['warnings'])
+        with patch.object(formats.relations_view, 'pptx_relation_lines', side_effect=formats.OutputLimit):
+            limited = formats.convert_file(self.path, 'pptx', ocr='never')
+        self.assertIn('remaining source: conversion_output_or_archive_limit', limited['unread_ranges'])
 
     def test_unreachable_free_line_is_an_ai_candidate_not_unread(self):
         # D-167: 글자는 모두 보존했으므로 끝을 못 찾은 연결은 미독이 아니라 AI 해석 후보다(PDF와 같은 기준).

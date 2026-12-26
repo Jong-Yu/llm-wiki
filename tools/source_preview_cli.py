@@ -41,7 +41,8 @@ def sanitize_package(original: Path, target: Path) -> bool:
                "connections.xml", "querytables/", "customui/", "attachedtemplate",
                ".svg", ".wmf", ".emf", ".bin")
     changed = False
-    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False)
+    parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False,
+                             remove_comments=True, remove_pis=True)
     with ZipFile(original) as source, ZipFile(target, "x", ZIP_DEFLATED) as output:
         entries = source.infolist()
         if len(entries) > 20000 or sum(item.file_size for item in entries) > 256 * 1024 * 1024:

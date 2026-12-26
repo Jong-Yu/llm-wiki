@@ -6,6 +6,7 @@
 
 # _render는 기계 그래프에 같은 원문/생성 세대의 검토 결과를 겹쳐 보여 준다.
 # _apply_policies는 선택한 정확한 업무 관점에 해당하는 정책을 따로 반영한다. 옛 판단은 pending 이력으로 남긴다.
+from contextlib import nullcontext
 from core.modules.ontology.errors import OntologyCorruptError
 from core.modules.ontology.constants import VIEWPOINTS
 from core.modules.ontology.snapshots import _query_snapshot
@@ -165,7 +166,7 @@ def _apply_policies(self, result, ledger, domain, viewpoint):
     result["selection"]["effective"] = _context_selection(effective, domain, viewpoint)
 
 
-def query(self, document, *, domain=None, viewpoint=None):
+def query(self, document, *, domain=None, viewpoint=None, wiki_locked=False):
     """같은 잠금에서 원문·그래프·전체 원장을 읽어 현재 유효값과 보류 이력을 함께 반환한다."""
     # 외부에서 부르는 조회 입구다. 같은 잠금에서 캡처하고 유효 그래프를 검증해 반환하며 파일을 저장하지 않는다.
     if domain is not None and (not isinstance(domain, str) or not domain.strip() or len(domain) > 4000):
@@ -173,7 +174,7 @@ def query(self, document, *, domain=None, viewpoint=None):
     if viewpoint is not None and (not isinstance(viewpoint, str) or viewpoint not in VIEWPOINTS):
         raise ReviewValidationError("viewpoint filter is invalid")
     self._path(document)
-    with self.store._write_lock():
+    with nullcontext() if wiki_locked else self.store._write_lock():
         source, graph_raw, ledger, tokens = self._snapshot_locked(document)
         result = self._render(source, graph_raw, ledger, tokens, domain, viewpoint)
         if result["status"] == "ready" and result["machine_graph"].get("schema_version") in (3, 4, 5, 6):

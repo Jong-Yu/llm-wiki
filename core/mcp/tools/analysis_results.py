@@ -10,7 +10,7 @@ from typing import Annotated, Literal
 
 from core.mcp.request_context import _authorized_scope
 from core.mcp.results import _access_error, _invoke
-from core.mcp.schemas import SourceRevisionInput
+from core.mcp.schemas import NullableTextInput, SourceRevisionInput
 from core.mcp.validation import validate_model_arguments
 from core.mcp.tools.extraction import Identifier, InputModel, MAX_TOOL_BYTES, _authorize
 from core.modules.access.policy import AccessDenied, PolicyError
@@ -105,7 +105,7 @@ def _register_result_tools(server, get_store):
     def analysis_job_wiki_write(job_id: Identifier, run_id: Identifier,
             expected_job_revision: SourceRevisionInput, bundle_id: Identifier,
             bundle_revision: SourceRevisionInput, request_id: Identifier, document: Document,
-            expected_revision: SourceRevisionInput | None, content: StrictStr | None = None,
+            expected_revision: SourceRevisionInput | None, content: NullableTextInput = None,
             content_ref: dict[str, JsonValue] | None = None,
             execution: dict[str, JsonValue] | None = None,
             diagnostics: dict[str, JsonValue] | None = None, save: StrictBool = True,

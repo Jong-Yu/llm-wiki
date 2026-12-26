@@ -312,7 +312,7 @@ export function DocumentEditor({ model }: DocumentEditorProps): JSX.Element {
                 <dt>제목</dt>
                 <dd>{value.metadata.title}</dd>
                 <dt>태그</dt>
-                <dd>{value.metadata.tags || '없음'}</dd>
+                <dd>{value.metadata.tags.join(' · ') || '없음'}</dd>
                 <dt>설명</dt>
                 <dd>{value.metadata.description || '없음'}</dd>
               </dl>

@@ -127,6 +127,16 @@ class SlideTests(unittest.TestCase):
         body = pages([text], corrected={"slide-1"})
         self.assertEqual(body, text + "\n```\n")
 
+    def test_shape_heading_in_a_correction_is_parsed_only_for_recovery_or_legacy_replay(self):
+        units = [{"unit_id": "slide-1", "location": {"kind": "slides", "start": 1, "end": 1}}]
+        text = "## 화면\n### 도형: 상자\n- 확인 절차"
+        parts = {"slide-1": text}
+        args = dict(method="pptx_text", corrected={"slide-1"})
+        self.assertEqual(render(units, parts, **args), text + "\n")
+        legacy = "## 슬라이드 1 · 화면\n\n\\## 화면\n\n- 확인 절차\n"
+        self.assertEqual(render(units, parts, version=5, **args), legacy)
+        self.assertEqual(render(units, parts, recovered={"slide-1"}, **args), legacy)
+
     def test_close_fences_keeps_closed_text(self):
         for text in ("앞\n```\ncode\n```\n뒤", "````\n```\n````"):
             self.assertEqual(close_fences(text), text)
@@ -174,6 +184,13 @@ class PdfTableTests(unittest.TestCase):
 
 
 class WorkbookTests(unittest.TestCase):
+    def test_ranges_keep_each_sheet_and_multiline_text_without_inventing_cells(self):
+        units = [{"unit_id": name, "location": {"kind": "cells", "sheet": name, "cells": "A1:B2"}}
+                 for name in ("현황", "계획")]
+        body = render(units, {"현황": "가동\n점검", "계획": "보류"}, method="xlsx_values")
+        self.assertEqual(body, "## 시트 · 현황\n\n### 범위 · A1:B2\n\n가동\n점검\n\n"
+                               "## 시트 · 계획\n\n### 범위 · A1:B2\n\n보류\n")
+
     def test_only_numeric_formula_noise_is_shortened(self):
         literal = "100000000000.5000000000"
         noise = "0.01999999999999602"
@@ -201,10 +218,11 @@ class CleanupVersionTests(unittest.TestCase):
             target = root / "job"
             target.mkdir()
             jobs = SimpleNamespace(job_root=lambda _: target, store=SimpleNamespace(data_dir=root))
-            self.assertEqual(registration._cleanup_version(jobs, job), 5)
+            self.assertEqual(registration._cleanup_version(jobs, job), 6)
             for saved, expected in (({}, 2), ({"wiki_cleanup": {"version": 1}}, 2),
                                     ({"wiki_cleanup": {"version": 2}}, 2), ({"wiki_cleanup": {"version": 3}}, 3),
-                                    ({"wiki_cleanup": {"version": 4}}, 4), ({"wiki_cleanup": {"version": 5}}, 5)):
+                                    ({"wiki_cleanup": {"version": 4}}, 4), ({"wiki_cleanup": {"version": 5}}, 5),
+                                    ({"wiki_cleanup": {"version": 6}}, 6)):
                 with unittest.mock.patch("core.modules.analysis_jobs.records.read", return_value=saved):
                     (target / "conversion.json").write_text(json.dumps(saved), encoding="utf-8")
                     self.assertEqual(registration._cleanup_version(jobs, job), expected)

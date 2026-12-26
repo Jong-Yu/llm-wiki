@@ -13,10 +13,10 @@ import { defaultRuntime } from './QuestionRunService';
 import type { QuestionRuntime } from './QuestionRunService';
 import {
   assertPersonalRuntime,
-  createPrivateExecution,
+  createLocalExecution,
   runPersonalCommand,
 } from './personalProcess';
-import type { PrivateExecution } from './personalProcess';
+import type { LocalExecution } from './personalProcess';
 
 const EXTENSIONS = [
   'docx',
@@ -117,7 +117,7 @@ export class AttachmentReader {
     if (this.#reading) return failure('read_unavailable');
     this.#reading = true;
     let source: FileHandle | undefined;
-    let execution: PrivateExecution | null = null;
+    let execution: LocalExecution | null = null;
     try {
       const chosen = await select();
       if (chosen === null) return { ok: true, data: null };
@@ -130,12 +130,7 @@ export class AttachmentReader {
       if (info.size > MAX_FILE_BYTES) return failure('file_too_large');
       const runtime = await this.#runtime();
       await assertPersonalRuntime(runtime);
-      // 서버에 접속하지 않으므로 인증정보 자리에는 자리표시 값을 둡니다.
-      execution = await createPrivateExecution(
-        runtime,
-        runtime.privateRoot,
-        'unused',
-      );
+      execution = await createLocalExecution(runtime, runtime.privateRoot);
       // 원본은 읽기만 하고 앱 전용 작업 폴더의 사본을 변환합니다.
       const copy = join(execution.workDirectory, `attachment.${extension}`);
       const destination = createWriteStream(copy, { flags: 'wx', mode: 0o600 });
@@ -191,7 +186,6 @@ export class AttachmentReader {
     } finally {
       await source?.close().catch((): void => {});
       if (execution) {
-        await execution.cleanupAuth().catch((): void => {});
         await rm(execution.directory, { recursive: true, force: true }).catch(
           (): void => {},
         );

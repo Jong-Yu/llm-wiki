@@ -108,7 +108,7 @@ def read_attachment(path, extension, *, limit, ocr="auto", language="kor+eng"):
         if path.stat().st_size > MAX_FILE_BYTES:
             raise AttachmentError("file_too_large")
         if fmt in {"md", "txt"}:
-            text, notes = path.read_bytes().decode("utf-8", errors="replace").lstrip("﻿"), set()
+            text, notes = path.read_bytes().decode("utf-8-sig"), set()
         elif fmt == "xlsx":
             text, notes = _xlsx_text(path, limit)
         else:

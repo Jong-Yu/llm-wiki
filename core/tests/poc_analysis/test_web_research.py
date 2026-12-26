@@ -4,13 +4,14 @@ import asyncio
 from contextlib import redirect_stdout
 from email.message import Message
 from hashlib import sha256
+from http.client import HTTPResponse
 import json
-from io import StringIO
+from io import BytesIO, StringIO
 from pathlib import Path
 import socket
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from core.client.ai.codex import CodexAdapter, _events
 from core.client.ai.claude import ClaudeAdapter, _Events
@@ -174,6 +175,18 @@ class PublicReadTests(unittest.TestCase):
         self.assertEqual(content, "First sentence.\nSecond sentence.")
         self.assertFalse(truncated)
 
+    def test_adjacent_table_cells_are_separate_but_inline_text_stays_together(self):
+        raw = ("<table><tr><th>수량</th><th>단가</th></tr>"
+               "<tr><td>10</td><td>500원</td></tr></table><p><b>10</b>원</p>")
+        _, content, _ = _text(raw.encode(), "text/html", "utf-8", "public.example")
+        self.assertEqual(content, "수량 단가\n10 500원\n10원")
+
+    def test_html_preserves_trailing_text_with_an_ampersand(self):
+        raw = "<p>알림</p>AT&T".encode()
+        _, content, truncated = _text(raw, "text/html", "utf-8", "public.example")
+        self.assertEqual(content, "알림\nAT&T")
+        self.assertFalse(truncated)
+
     def fake_connection(self, responses):
         owner = self
         class Connection:
@@ -191,6 +204,8 @@ class PublicReadTests(unittest.TestCase):
 
     def response(self, body=b"plain public text", status=200, **headers):
         class Response:
+            length = None
+
             def __init__(self):
                 self.status, self.body = status, body
                 self.headers = Message()
@@ -279,6 +294,23 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["status"], "partial")
         self.assertEqual(len(result["sources"]), 1)
         self.assertEqual(result["warnings"], ["page_timeout"])
+
+    async def test_only_premature_http_eof_marks_retained_text_as_partial(self):
+        body = "읽은 본문".encode()
+        for length, status, warnings in ((1000, "partial", ["content_truncated"]),
+                (len(body), "complete", []), (None, "complete", [])):
+            header = b"" if length is None else f"Content-Length: {length}\r\n".encode()
+            sock = Mock()
+            sock.makefile.return_value = BytesIO(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n" + header + b"\r\n" + body)
+            with self.subTest(length=length), HTTPResponse(sock) as response, patch(
+                    "core.client.web_research._public_addresses", return_value=["8.8.8.8"]), patch(
+                    "core.client.web_research._PinnedConnection") as connection:
+                response.begin()
+                connection.return_value.getresponse.return_value = response
+                result = await research("public topic", directory="unused", adapter=self.adapter(["https://public.example/a"]))
+                self.assertEqual(result["status"], status)
+                self.assertEqual(result["warnings"], warnings)
+                self.assertEqual(result["sources"][0]["content"], body.decode())
 
     async def test_no_search_event_and_no_results_are_different(self):
         result = await research("public topic", directory="unused", adapter=self.adapter([], completed=0), reader=self.reader)

@@ -225,6 +225,16 @@ class QuestionBasisStore:
 
     def freeze(self, full_basis):
         """전체 준비 완료 근거를 한 번 공개한다. 기존 묶음과 사용자 자료는 덮어쓰지 않는다."""
+        reference, publish_locked = self.prepare_freeze(full_basis)
+        try:
+            with self.personal._coordination(create=True):
+                publish_locked()
+        except SourceCorruptError as error:
+            raise _mapped(error, PersonalCorruptError, "The immutable question basis could not be stored") from error
+        return reference
+
+    def prepare_freeze(self, full_basis):
+        """참조와 조각을 메모리에 준비한다. 공개 함수는 개인 조정 잠금 안에서만 호출한다."""
         basis = _basis(deepcopy(full_basis))
         if basis.get("can_prepare") is not True or basis.get("complete") is not True or basis.get("truncated") or basis.get("skipped"):
             raise ValueError("Only a complete ready question basis can be frozen")
@@ -243,13 +253,14 @@ class QuestionBasisStore:
         manifest_size = len(canonical_json_bytes(manifest))
         if manifest_size > _MAX_MANIFEST_BYTES:
             raise PersonalLimitError("The question basis manifest exceeds its byte limit")
-        try:
-            with self.personal._coordination(create=True):
+
+        def publish_locked():
+            try:
                 destination = self._path(reference["basis_id"])
                 if destination.exists():
                     if self.load(reference) != basis:
                         raise PersonalCorruptError("The existing immutable question basis differs")
-                    return reference
+                    return
                 files.mkdir(self.store, self.parts_root)
                 # 조각을 모두 공개한 뒤 설명서를 공개한다. 중간에 멈춰도 읽을 수 없는 묶음은 생기지 않는다.
                 # 이미 있는 조각은 내용이 그대로인지 확인하고 함께 쓴다.
@@ -259,11 +270,12 @@ class QuestionBasisStore:
                     else:
                         self._write_part(row["sha256"], value)
                 immutable_files.publish(self.store, destination, manifest, {}, maximum=_MAX_STORED_BYTES)
-            return reference
-        except (InputLimitError, SourceLimitError) as error:
-            raise _mapped(error, PersonalLimitError, "The question basis storage limit was reached") from error
-        except (InputCorruptError, SourceCorruptError) as error:
-            raise _mapped(error, PersonalCorruptError, "The immutable question basis could not be stored") from error
+            except (InputLimitError, SourceLimitError) as error:
+                raise _mapped(error, PersonalLimitError, "The question basis storage limit was reached") from error
+            except (InputCorruptError, SourceCorruptError) as error:
+                raise _mapped(error, PersonalCorruptError, "The immutable question basis could not be stored") from error
+
+        return reference, publish_locked
 
     def file_states(self, reference):
         """보관한 근거를 이루는 파일의 상태. 내용은 설명서만 읽는다."""

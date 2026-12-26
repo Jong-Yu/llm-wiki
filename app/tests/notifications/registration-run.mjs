@@ -264,6 +264,292 @@ try {
     '알림 삭제는 아이콘 전용 / 키보드 설명·Escape / 긴 문서명에도 행·행동 위치 유지',
   );
 
+  const search = list().getByRole('searchbox', { name: '소식 찾기' });
+  const mark = list().getByRole('button', { name: '표시된 알림 읽음' });
+  const refreshList = list().getByRole('button', {
+    name: '새로고침',
+    exact: true,
+  });
+  const entries = list().locator('[data-notification-row]');
+  await action('이전 알림 더 보기').click();
+  await expect(entries).toHaveCount(9);
+  await search.fill('처리 기록 9');
+  await expect(entries).toHaveCount(1);
+  const reads = (await snapshot()).calls.list;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect
+    .poll(async () => (await snapshot()).calls.list)
+    .toBeGreaterThan(reads);
+  await expect(refreshList).toBeEnabled();
+  await expect(entries).toHaveCount(1);
+  await search.fill('');
+  await list()
+    .getByRole('button', { name: '합성 처리 기록 8 알림 삭제' })
+    .click();
+  await expect(refreshList).toBeEnabled();
+  await expect(entries).toHaveCount(8);
+  await search.fill('처리 기록 9');
+  // 두 번째 쪽이 실패하면 앞쪽만 교체하지 않고, 접근 거부 때는 보관한 줄도 지웁니다.
+  await page.evaluate(() => {
+    const bridge = window.wiki.notifications;
+    const read = bridge.list;
+    bridge.list = async (request) => {
+      if (request.cursor) throw new Error('두 번째 쪽 실패');
+      return read(request);
+    };
+  });
+  await refreshList.click();
+  await expect(list().getByRole('alert')).toContainText('두 번째 쪽 실패');
+  await expect(entries).toHaveCount(1);
+  await control('deny');
+  await refreshList.click();
+  await expect(entries).toHaveCount(0);
+  pass('포커스 갱신과 부분 실패 때 이전 쪽 검색 결과 유지 / 권한 회수 때 제거');
+
+  // 읽던 목록을 갱신하는 사이 이동해도 같은 접근 범위에서 읽음을 한 번 저장합니다.
+  async function openDuringRefresh() {
+    await reset('/notifications');
+    await expect(entries).toHaveCount(5);
+    await page.evaluate(() => {
+      const bridge = window.wiki.notifications;
+      const read = bridge.list;
+      bridge.list = async (request) => {
+        if (request.filter !== 'all') return read(request);
+        bridge.list = read;
+        await new Promise((resolve) => (window.releaseList = resolve));
+        return read(request);
+      };
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect(refreshList).toBeDisabled();
+    await entries.first().getByRole('button', { name: '내용 확인' }).click();
+    await available();
+  }
+  await openDuringRefresh();
+  await page.evaluate(() => window.releaseList());
+  await expect.poll(async () => (await snapshot()).calls.markRead).toBe(1);
+  await page.goBack();
+  await expect(entries).toHaveCount(5);
+  await expect(
+    entries.first().getByRole('img', { name: '읽지 않음' }),
+  ).toHaveCount(0);
+  assert.ok((await snapshot()).items[0].read_at);
+  pass('갱신 중 연 알림도 이동 후 읽음 저장 및 목록 반영');
+
+  await openDuringRefresh();
+  await control('deny');
+  await page.evaluate(() => window.releaseList());
+  await page.goBack();
+  await expect(list().getByText('소식을 불러오지 못했습니다')).toBeVisible();
+  await expect(entries).toHaveCount(0);
+  assert.equal((await snapshot()).calls.markRead ?? 0, 0);
+  pass('갱신 중 접근 회수 시 대기하던 읽음 요청 폐기');
+
+  // 100건씩 나눠 쓰는 중 마지막 요청만 실패하고 목록 재조회는 성공합니다.
+  await reset('/notifications');
+  await expect(entries).toHaveCount(5);
+  await page.evaluate(() => {
+    const bridge = window.wiki.notifications;
+    const read = bridge.list;
+    const template = window.__notifications.snapshot().items[0];
+    const items = Array.from({ length: 101 }, (_, index) => ({
+      ...template,
+      notification_id: index.toString(16).padStart(32, '0'),
+      title: `읽음 확인 ${index + 1}`,
+    }));
+    window.readChunks = [];
+    bridge.list = async (request) => {
+      const result = await read(request);
+      const offset = Number(request.cursor);
+      const next = offset + request.limit;
+      return {
+        ok: true,
+        data: {
+          ...result.data,
+          items: structuredClone(items.slice(offset, next)),
+          total_count: items.length,
+          next_cursor: next < items.length ? String(next) : null,
+          unread_count: items.filter((item) => !item.read_at).length,
+        },
+      };
+    };
+    bridge.markRead = async ({ notificationIds }) => {
+      window.readChunks.push(notificationIds.length);
+      if (window.readChunks.length === 2)
+        return {
+          ok: false,
+          error: {
+            code: 'storage_busy',
+            message: '읽음 상태를 저장하지 못했습니다.',
+          },
+        };
+      for (const item of items) {
+        if (notificationIds.includes(item.notification_id))
+          item.read_at = new Date().toISOString();
+      }
+      return { ok: true, data: { updated: notificationIds.length } };
+    };
+  });
+  await refreshList.click();
+  await expect(entries).toHaveCount(50);
+  await action('이전 알림 더 보기').click();
+  await expect(entries).toHaveCount(100);
+  await action('이전 알림 더 보기').click();
+  await expect(entries).toHaveCount(101);
+  const anchor = entries.nth(71);
+  await anchor.scrollIntoViewIfNeeded();
+  const position = await anchor.boundingBox();
+  const beforeFocus = (await snapshot()).calls.list;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect
+    .poll(async () => (await snapshot()).calls.list)
+    .toBeGreaterThan(beforeFocus);
+  await expect(refreshList).toBeEnabled();
+  await expect(entries).toHaveCount(101);
+  assert.deepEqual(await anchor.boundingBox(), position);
+  await expect(action('이전 알림 더 보기')).toHaveCount(0);
+  pass('포커스 갱신 뒤에도 세 쪽의 알림과 읽던 행 위치 유지');
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(1);
+  await refreshList.click();
+  await expect(refreshList).toBeEnabled();
+  await expect(list().getByRole('alert')).toContainText(
+    '읽음 상태를 저장하지 못했습니다.',
+  );
+  await expect(list().getByRole('alert')).toContainText('100건');
+  assert.deepEqual(await page.evaluate(() => window.readChunks), [100, 1]);
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(0);
+  await expect(list().getByRole('alert')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => window.readChunks), [100, 1, 1]);
+  pass('읽음 일부 실패는 재조회 뒤에도 안내하고 다시 시도할 때 남은 건만 저장');
+
+  await reset('/notifications');
+  await expect(entries).toHaveCount(5);
+  await page.evaluate(() => {
+    window.newsSeen = 0;
+    window.newsKeys = ['설계', '검토'];
+    window.wiki.workspace = {
+      execute: async ({ operation, input }) => {
+        if (operation === 'newsSeen') window.newsSeen++;
+        if (operation === 'newsDismiss')
+          window.newsKeys = window.newsKeys.filter(
+            (key) => !input.keys.includes(key),
+          );
+        const items = window.newsKeys.map((key) => ({
+          kind: 'relations_ready',
+          key,
+          document: key + '.md',
+          time: new Date().toISOString(),
+          count: 1,
+          unread: !window.newsSeen,
+        }));
+        if (operation === 'newsQuery' && window.delayNews) {
+          window.delayNews = false;
+          await new Promise((resolve) => (window.releaseNews = resolve));
+        }
+        return {
+          ok: true,
+          data: {
+            data: {
+              items,
+              total_count: items.length,
+              unread_count: window.newsSeen ? 0 : items.length,
+              window_days: 7,
+              complete: !window.partialNews,
+            },
+          },
+        };
+      },
+    };
+  });
+  await refreshList.click();
+  await expect(list().locator('[data-news-row]')).toHaveCount(2);
+  await search.fill('처리 기록 2');
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(0);
+  assert.deepEqual(
+    (await snapshot()).items
+      .filter((item) => item.read_at)
+      .map((item) => item.title),
+    ['합성 처리 기록 2'],
+  );
+  assert.equal(await page.evaluate(() => window.newsSeen), 0);
+  await search.fill('설계');
+  await expect(list().locator('[data-news-row]')).toHaveCount(1);
+  await expect(mark).toBeDisabled();
+  const markNews = list().getByRole('button', { name: '문서 소식 모두 읽음' });
+  await expect(markNews).toBeDisabled();
+  await search.fill('관계 추출 결과');
+  await expect(mark).toBeDisabled();
+  await markNews.click();
+  assert.equal(await page.evaluate(() => window.newsSeen), 1);
+  assert.equal((await snapshot()).calls.markRead, 1);
+  pass('검색된 미독 알림만 저장 / 미독 소식 전체가 보일 때만 소식 읽음');
+
+  await search.fill('');
+  await page.evaluate(() => (window.newsSeen = 0));
+  await refreshList.click();
+  await expect(markNews).toBeEnabled();
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(0);
+  assert.equal(await page.evaluate(() => window.newsSeen), 0);
+  pass('전체 목록에서도 표시된 알림 읽음과 문서 소식 모두 읽음 분리');
+
+  await page.evaluate(() => (window.delayNews = true));
+  await refreshList.click();
+  await page.waitForFunction(() => !!window.releaseNews);
+  const newsRows = list().locator('[data-news-row]');
+  await newsRows.first().getByRole('button', { name: /소식 지우기/ }).click();
+  await expect(newsRows).toHaveCount(1);
+  await page.evaluate(() => window.releaseNews());
+  await settle();
+  await expect(newsRows).toHaveCount(1);
+  pass('삭제 전 시작한 조회가 늦게 끝나도 지운 소식은 다시 표시하지 않음');
+
+  await page.evaluate(() => {
+    window.partialNews = true;
+    const bridge = window.wiki.notifications;
+    const read = bridge.list;
+    bridge.list = async (request) => {
+      const result = await read(request);
+      return {
+        ok: true,
+        data: {
+          ...result.data,
+          items: [],
+          total_count: 0,
+          unread_count: 0,
+          next_cursor: null,
+        },
+      };
+    };
+  });
+  await refreshList.click();
+  const partial = list().getByRole('alert');
+  await expect(partial).toContainText('일부 문서');
+  await expect(newsRows).toHaveCount(1);
+  await search.fill('없는 문서');
+  await expect(
+    list().getByText('찾는 소식이 없습니다', { exact: true }),
+  ).toHaveCount(0);
+  await expect(list()).toContainText('확인한 범위');
+  await search.fill('');
+  await page.evaluate(() => (window.newsKeys = []));
+  await partial.getByRole('button', { name: '소식 다시 불러오기' }).click();
+  await expect(list().locator('[data-news-row]')).toHaveCount(0);
+  await expect(partial).toBeVisible();
+  await expect(list()).toContainText('확인한 범위');
+  await page.evaluate(() => (window.partialNews = false));
+  await partial.getByRole('button', { name: '소식 다시 불러오기' }).click();
+  await expect(partial).toHaveCount(0);
+  await expect(list().getByText('새 소식이 없습니다')).toBeVisible();
+  pass(
+    '일부 문서 누락은 조회와 검색 및 빈 결과에 표시하고 완전한 재조회 뒤 해제',
+  );
+  await reset('/notifications');
+  await expect(entries).toHaveCount(5);
+
   const toolbarPositions = () =>
     list()
       .getByRole('button', { name: /^(표시된 알림 읽음|새로고침)$/ })
@@ -435,6 +721,50 @@ try {
     '여러 페이지 초안 유지 / 보정 저장 확인 뒤 전 페이지 선택 / 한 번의 등록 계속 / 원 보고 보존',
   );
 
+  await expect(page).toHaveURL(/#\/documents\?jobId=9{32}$/);
+  for (const stage of ['continue', 'clear']) {
+    await reset();
+    await available();
+    await editor().fill('다른 화면에서 등록 완료');
+    await page.evaluate((stage) => {
+      const bridge =
+        stage === 'continue'
+          ? window.wiki.notifications
+          : window.wiki.registrationDrafts;
+      const run = bridge[stage];
+      bridge[stage] = async (request) => {
+        await new Promise((resolve) => {
+          window.releaseRegistration = resolve;
+        });
+        return run(request);
+      };
+    }, stage);
+    await action('이 내용으로 등록 계속').click();
+    await page.waitForFunction(() => !!window.releaseRegistration);
+    await page.evaluate(() => {
+      location.hash = '/chat';
+    });
+    await expect(
+      page.locator('[data-active=false] [data-workflow-detail]'),
+    ).toHaveCount(1);
+    await page.evaluate(() => window.releaseRegistration());
+    await continued();
+    await expect
+      .poll(async () =>
+        Object.values((await snapshot()).drafts).some(
+          ({ data }) => data.cleared === 'registered',
+        ),
+      )
+      .toBe(true);
+    await settle();
+    await expect(page).toHaveURL(/#\/chat$/);
+    assert.equal(
+      (await snapshot()).detail.workflow.execution.job_id,
+      '9'.repeat(32),
+    );
+    pass(stage + ' 응답 전 화면 이동 시 등록과 초안 정리만 완료');
+  }
+
   for (const mode of ['fail', 'lose']) {
     await reset();
     await available();
@@ -533,6 +863,59 @@ try {
   await expect(action('비교 닫기')).toBeVisible();
   assert.equal((await snapshot()).calls.correct, 1);
   pass('다른 변경과 충돌하면 입력 보존하고 등록 중단');
+
+  // 보정 성공 직후 다른 기기에서 판본 또는 같은 위치의 내용을 바꿉니다.
+  for (const mismatch of ['revision', 'content']) {
+    await reset();
+    await available();
+    const basis = (await snapshot()).detail.workflow.revision;
+    await editor().fill('내가 제출한 내용');
+    await page.evaluate((mismatch) => {
+      const bridge = window.wiki.notifications;
+      const correct = bridge.correct;
+      const read = bridge.read;
+      bridge.correct = async (request) => {
+        const result = await correct(request);
+        bridge.correct = correct;
+        if (mismatch === 'revision') window.__notifications.otherEdit();
+        else
+          bridge.read = async (request) => {
+            const latest = await read(request);
+            latest.data.corrections[0].content = '다른 기기의 내용';
+            return latest;
+          };
+        return result;
+      };
+    }, mismatch);
+    await action('이 내용으로 등록 계속').click();
+    await action('최신 내용과 비교').click({ timeout: 5000 });
+    await expect(action('이 내용으로 등록 계속')).toBeDisabled();
+    await expect(editor()).toHaveValue('내가 제출한 내용');
+    if (mismatch === 'content')
+      await expect(work()).toContainText('다른 기기의 내용');
+    state = await snapshot();
+    assert.equal(
+      Object.values(state.drafts)[0].data.draft.basisRevision,
+      basis,
+    );
+    assert.equal(state.calls.correct, 1);
+    for (const step of ['decide', 'approve', 'continue'])
+      assert.equal(state.calls[step] ?? 0, 0);
+    await action('초안 버리고 다시 작성').click();
+    await expect(editor()).toBeEditable();
+    if (mismatch === 'content')
+      await expect(editor()).toHaveValue('다른 기기의 내용');
+    await editor().fill('비교 후 다시 작성한 내용');
+    assert.equal((await snapshot()).calls.correct, 1);
+    if (mismatch === 'revision') {
+      await action('이 내용으로 등록 계속').click();
+      await continued();
+      state = await snapshot();
+      assert.equal(state.calls.correct, 2);
+      assert.equal(state.detail.corrections[0].content, '비교 후 다시 작성한 내용');
+    }
+    pass(`보정 확인 중 ${mismatch} 불일치 시 최초 입력·판본 보존과 비교`);
+  }
 
   await reset();
   await available();
@@ -938,6 +1321,65 @@ try {
   await available();
   await expect(editor()).toHaveValue('저장 직전 마지막 편집');
   pass('보호 초안 읽기 실패 후 같은 화면의 상태 확인으로 재조회·복원');
+
+  await reset();
+  await available();
+  const original = await editor().inputValue();
+  const discard = action('수정 취소');
+  await editor().fill('취소할 초안');
+  await expect(work().getByText('이 기기에 초안 저장됨')).toBeVisible();
+  await page.evaluate(() => {
+    const bridge = window.wiki.registrationDrafts;
+    const clear = bridge.clear;
+    bridge.clear = async (request) => {
+      const success = await new Promise((resolve) => {
+        window.finishDiscard = resolve;
+      });
+      if (!success) throw new Error('초안 취소 실패');
+      return clear(request);
+    };
+  });
+  // 자동 저장 타이머가 실행되기 전에 마지막 입력과 취소를 연달아 보냅니다.
+  await discard.evaluate((button) => {
+    const input = document.querySelector('#registration-content');
+    input.value = '취소 실패 시 남길 입력';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    button.click();
+  });
+  await page.waitForFunction(() => !!window.finishDiscard);
+  await expect(editor()).not.toBeEditable();
+  await expect(discard).toBeDisabled();
+  await expect(action('이 내용으로 등록 계속')).toBeDisabled();
+  // 자동 저장 주기(250ms)를 넘겨도 취소 뒤에 이전 입력을 다시 저장하지 않아야 합니다.
+  await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    window.finishDiscard(false);
+    delete window.finishDiscard;
+  });
+  await expect(work().getByText('초안 취소 실패')).toBeVisible();
+  await expect(editor()).toBeEditable();
+  await expect(editor()).toHaveValue('취소 실패 시 남길 입력');
+  assert.equal(
+    await page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+    true,
+  );
+  await discard.click();
+  await page.waitForFunction(() => !!window.finishDiscard);
+  await expect(editor()).not.toBeEditable();
+  await page.evaluate(() => window.finishDiscard(true));
+  await expect(editor()).toHaveValue(original);
+  await editor().fill('취소 후 새로 입력한 내용');
+  await expect(work().getByText('이 기기에 초안 저장됨')).toBeVisible();
+  await page.reload();
+  await available();
+  await expect(editor()).toHaveValue('취소 후 새로 입력한 내용');
+  pass(
+    '수정 취소 중 편집·중복 취소·등록 차단 / 실패 시 입력 보호 / 성공 후 새 초안 저장',
+  );
 
   await reset();
   await available();

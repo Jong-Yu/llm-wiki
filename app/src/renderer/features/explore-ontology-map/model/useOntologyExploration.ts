@@ -74,6 +74,7 @@ export type OntologyExplorationModel = {
   expand: () => void;
   refresh: (seed: ExplorationSeed) => void;
   remove: (key: string) => void;
+  clear: () => void;
 };
 
 /** 의미 한정어는 짧은 지도 이름에도 남겨 가능·부정을 확정 주장으로 보이지 않게 합니다. */
@@ -676,6 +677,15 @@ export function useOntologyExploration(
       );
     });
   }
+  /** 아직 지도에 나타나지 않은 추가 요청도 무효화해 늦은 응답이 지도를 다시 열지 않게 합니다. */
+  function clear(): void {
+    movementGeneration.current += 1;
+    for (const [key, generation] of seedGeneration.current)
+      seedGeneration.current.set(key, generation + 1);
+    loading.current.clear();
+    setBusy([]);
+    setSeeds([]);
+  }
   function remove(key: string): void {
     movementGeneration.current += 1;
     seedGeneration.current.set(key, (seedGeneration.current.get(key) ?? 0) + 1);
@@ -714,5 +724,6 @@ export function useOntologyExploration(
     more,
     refresh,
     remove,
+    clear,
   };
 }

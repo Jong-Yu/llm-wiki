@@ -146,13 +146,16 @@ export function useProposalWorkspace(
     executionState?.detail?.local.status === 'stopping';
   const executionUnresolved =
     !!executionState?.request && !executionState.detail;
-  const sentenceRequest = executionState?.request?.sentence
-    ? executionState.request
-    : null;
-  const awaitingSentence =
-    !!sentenceRequest &&
-    sentenceRequest.proposalId === record?.proposal_id &&
-    sentenceRequest.expectedStateRevision === record.state_revision;
+  const refreshRequest =
+    executionState?.request?.sentence ||
+    (executionState?.detail?.server?.state === 'ready' &&
+      session.execution?.canPrepareNext())
+      ? executionState.request
+      : null;
+  const awaitingRevision =
+    !!refreshRequest &&
+    refreshRequest.proposalId === record?.proposal_id &&
+    refreshRequest.expectedStateRevision === record.state_revision;
   const locked =
     state.busy ||
     !!state.pending ||
@@ -160,7 +163,7 @@ export function useProposalWorkspace(
     hasUncertainApplication ||
     !!executing ||
     executionUnresolved ||
-    awaitingSentence;
+    awaitingRevision;
   const canWrite = session.scope.permissions.includes('ontology_write');
   const canReview = session.scope.permissions.includes('ontology_review');
   const editLocked =
@@ -208,55 +211,59 @@ export function useProposalWorkspace(
   useEffect((): void => {
     const server = executionState?.detail?.server;
     if (
-      !sentenceRequest ||
-      !awaitingSentence ||
+      !refreshRequest ||
+      !awaitingRevision ||
       !session.execution?.canPrepareNext() ||
       !server ||
       executing ||
       state.busy ||
       state.pending ||
       state.blocked ||
-      refreshed.current === sentenceRequest.requestId
+      refreshed.current === refreshRequest.requestId
     )
       return;
-    refreshed.current = sentenceRequest.requestId;
+    refreshed.current = refreshRequest.requestId;
     void session
       .run({
         ...session.requestFields(),
         operation: 'read',
-        input: { proposal_id: sentenceRequest.proposalId },
+        input: { proposal_id: refreshRequest.proposalId },
       })
       .then((): void => {
-        const next = session.snapshot().observed;
+        const { observed: next, error } = session.snapshot();
+        if (!refreshRequest.sentence) {
+          if (!error && next && session.execution?.canRetryDocument(next))
+            session.adoptObserved();
+          return;
+        }
         const latest = next?.events.at(-1);
-        const chosen = sentenceRequest.sentence?.target;
+        const chosen = refreshRequest.sentence.target;
         if (
           next &&
-          next.proposal_id === sentenceRequest.proposalId &&
+          next.proposal_id === refreshRequest.proposalId &&
           next.state_revision === server.state_revision &&
-          next.active_execution_id === sentenceRequest.requestId &&
+          next.active_execution_id === refreshRequest.requestId &&
           next.basis_status === 'current' &&
-          chosen &&
-          latest?.execution_id === sentenceRequest.requestId &&
+          latest?.execution_id === refreshRequest.requestId &&
           (server.state === 'candidate_ready'
             ? latest.kind === 'result_linked' &&
               sameSentenceTarget(
                 chosen,
-                sentenceLink(next, sentenceRequest.requestId)?.result_ref
+                sentenceLink(next, refreshRequest.requestId)?.result_ref
                   .sentence_target,
               )
             : latest.kind === 'execution_requested' &&
               next.candidate_ref?.candidate_revision ===
-                sentenceRequest.candidateRevision)
+                refreshRequest.candidateRevision)
         ) {
           // 실패·빈 결과에서는 같은 원문의 같은 후보만 사용하므로 사용자가 고른 위치와 이유를 남깁니다.
           if (
             next.candidate_ref?.candidate_revision ===
-            sentenceRequest.candidateRevision
+            refreshRequest.candidateRevision
           ) {
             const key = `${next.proposal_id}:${next.state_revision}:${chosen.old_claim_id}`;
             const previous = session.forms.decision.get(
-              `${next.proposal_id}:${sentenceRequest.expectedStateRevision}:${chosen.old_claim_id}`,
+              `${next.proposal_id}:${refreshRequest.expectedStateRevision}:${chosen.old_claim_id}`,
             );
             if (
               previous?.action === 'sentence' &&
@@ -272,10 +279,10 @@ export function useProposalWorkspace(
         }
       });
   }, [
-    awaitingSentence,
+    awaitingRevision,
     executing,
     executionState,
-    sentenceRequest,
+    refreshRequest,
     session,
     state.blocked,
     state.busy,
@@ -289,7 +296,7 @@ export function useProposalWorkspace(
       state.busy ||
       state.pending ||
       state.blocked ||
-      awaitingSentence ||
+      awaitingRevision ||
       automaticPassed
     )
       return;
@@ -310,7 +317,7 @@ export function useProposalWorkspace(
     state.blocked,
     state.validation,
     automaticPassed,
-    awaitingSentence,
+    awaitingRevision,
     session,
   ]);
 

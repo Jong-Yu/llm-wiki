@@ -21,6 +21,7 @@ from core.client.ai.assembly import assemble_input
 from core.client.ai.conflicts import separate
 from core.client.ai.draft_validation import fixed_basis, inspect
 from core.client.ai.lease import LeaseKeeper
+from core.client.ai.observations import execution_configuration
 from core.client.ai.part_reuse import PartStore, scope
 from core.client.ai.part_workflow import run as run_parts
 from core.client.ai.segmented_input import needs_parts, part_characters_for
@@ -28,8 +29,8 @@ from core.client.ai.timings import StageTimings
 from core.client.inputs import receive_input, load_input
 from core.client.transport import AnalysisClientError, tool_call, client_error_code
 from core.client.supervision import supervise
-from core.client.proposal_records import (PROTOCOL, CandidatePreview, checked_result, record,
-                                         read_record, result_reference)
+from core.client.proposal_records import (MAX_PROPOSAL_RESPONSE_BYTES, PROTOCOL, CandidatePreview,
+                                         checked_result, record, read_record, result_reference)
 from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
 
@@ -42,7 +43,7 @@ async def _call(http, method, path, body=None):
     """서버 오류 본문/토큰/주소를 출력하지 않으며 실패한 POST를 재전송하지 않는다."""
     try:
         response = await http.request(method, path, json=body)
-        if len(response.content) > 20 * 1024 * 1024:
+        if len(response.content) > MAX_PROPOSAL_RESPONSE_BYTES:
             raise AnalysisClientError("proposal_response_limit")
         value = response.json()
         if response.status_code not in {200, 201, 202}:
@@ -63,6 +64,7 @@ class ProposalExecution:
     def __init__(self, http, *, base, tenant, proposal_id, profile, directory, on_event, cancel_event,
                  part_cache=None):
         self.part_cache = part_cache
+        self.preflight = None
         self.http, self.base, self.tenant = http, base, tenant
         self.proposal_id, self.profile, self.directory = proposal_id, profile, directory
         self.on_event, self.cancel_event = on_event, cancel_event or asyncio.Event()
@@ -133,6 +135,7 @@ class ProposalExecution:
         if self.profile not in membership.get("profiles", []):
             raise AnalysisClientError("access_denied")
         value = await self.read_execution()
+        self.check_cancel()
         if value.get("state") not in {"ready", "candidate_ready"}:
             raise AnalysisClientError("proposal_execution_" + value["state"] if value.get("state") in {
                 "cancelled", "superseded", "basis_changed", "pending_reconcile"} else "proposal_execution_changed")
@@ -157,10 +160,12 @@ class ProposalExecution:
         if prior is not None:
             arguments = prior
         else:
-            record(self.directory, name + "-result-request.json", arguments)
-            self.pending = "result"
             self.request_id = arguments["request_id"]
             self.emit("progress", phase="submitting_" + name)
+            # 진행 알림 중 취소되면 보내지 않은 요청을 재개용 기록에 남기지 않는다.
+            self.check_cancel()
+            record(self.directory, name + "-result-request.json", arguments)
+            self.pending = "result"
             try:
                 # 이미 전송한 요청의 응답 확인은 취소 입력보다 먼저 끝낸다.
                 await tool_call(self.client, "analysis_job_ontology_generate", arguments)
@@ -176,7 +181,12 @@ class ProposalExecution:
                 "tenant": self.tenant, "job_id": arguments["job_id"], "request_id": arguments["request_id"]})
         except Exception:
             raise AnalysisClientError("proposal_result_unconfirmed") from None
-        value = checked_result(value, arguments)
+        try:
+            value = checked_result(value, arguments)
+        except AnalysisClientError as error:
+            if error.code == "proposal_result_rejected":
+                self.pending = None
+            raise
         self.pending = None
         self.job_revision = value["job_revision"]
         record(self.directory, name + "-result-receipt.json", {
@@ -206,16 +216,17 @@ class ProposalExecution:
         if body is None:
             if read_only:
                 raise AnalysisClientError("proposal_link_not_submitted")
-            self.check_cancel()
             await self.current()
             # 대상 판본은 처음 읽은 proposal 또는 확인된 자기 candidate 연결 결과다.
             body = {"request_id": uuid4().hex, "expected_state_revision": self.proposal["state_revision"],
                 "candidate_revision": (self.proposal.get("candidate_ref") or {}).get("candidate_revision"),
                 "execution_id": self.execution_id, "mode": "candidate" if name == "candidate" else "diagnostics",
                 "result_ref": result_reference(arguments), "resolves_decision_ids": [], "resolution_bindings": []}
-            record(self.directory, filename, body)
-            self.request_id, self.pending = body["request_id"], "link"
+            self.request_id = body["request_id"]
             self.emit("progress", phase="linking_" + name)
+            self.check_cancel()
+            record(self.directory, filename, body)
+            self.pending = "link"
             try:
                 await _call(self.http, "POST", self.endpoint("/result-links", query=False), self.selected(body))
             except asyncio.CancelledError:
@@ -269,14 +280,16 @@ class ProposalExecution:
 
     @asynccontextmanager
     async def _running_client(self):
-        """문장 실행이 제출 전에 실패하면 연결이 닫히기 전에 기존 실행의 중단을 보고한다."""
+        """문장 추출 실패나 제출 전 사용 한도 초과는 연결이 닫히기 전에 중단을 보고한다."""
         async with Client(streamable_http_client(self.base + "/mcp", http_client=self.http), mode="legacy") as client:
             self.client = client
             try:
                 yield client
             except Exception as error:
-                if (self.execution.get("sentence_target") and self.job_revision and not self.pending
-                        and client_error_code(error) not in {"proposal_cancelled", "proposal_execution_cancelled"}):
+                code = client_error_code(error)
+                limited = code == "ai_rate_limited" and self.candidate_saved is False and self.result_ref is None
+                if ((self.execution.get("sentence_target") or limited) and self.job_revision and not self.pending
+                        and code not in {"proposal_cancelled", "proposal_execution_cancelled"}):
                     await self.stop()
                 raise
             finally:
@@ -382,21 +395,12 @@ class ProposalExecution:
                 if self.execution["state"] != "ready":
                     raise AnalysisClientError("proposal_new_execution_required")
                 await self.current(exact_job=False)
-                await adapter.preflight()
+                self.preflight = await adapter.preflight()
                 self.check_cancel()
                 claimed = await tool_call(client, "analysis_job_claim", {"tenant": self.tenant, "job_id": self.job_id,
                     "expected_job_revision": job["job_revision"], "reclaim": False})
                 self.run_id, self.job_revision = claimed["run_id"], claimed["job_revision"]
-                record(self.directory, "claim.json", claimed)
-                self.emit("progress", phase="claimed")
-                self.fixed = await receive_input(client, tenant=self.tenant, job_id=self.job_id, run_id=self.run_id,
-                    expected_job_revision=self.job_revision, directory=self.directory, stage="extract_ontology",
-                    target_document=self.proposal["basis"]["target_document"], profile=self.profile,
-                    ruleset_ref=self.proposal["basis"]["ruleset_ref"] if "origin" not in self.proposal["basis"]["ruleset_ref"]
-                    else {key: self.proposal["basis"]["ruleset_ref"][key] for key in ("ruleset_id", "ruleset_version", "ruleset_revision")})
-                self.job_revision = self.fixed["job_revision"]
-                record(self.directory, "fixed.json", self.fixed)
-                return await self.run_stages(adapter, claimed["lease_revision"])
+                return await self.run_stages(adapter, claimed["lease_revision"], claimed=claimed)
         except BaseException as error:
             if isinstance(error, (KeyboardInterrupt, SystemExit)):
                 raise
@@ -432,11 +436,13 @@ class ProposalExecution:
             raise AnalysisClientError("proposal_new_execution_required")
         return await self.run_stages(adapter, job["lease_revision"])
 
-    def part_store(self, manifest, document, adapter):
+    def part_store(self, basis, document, adapter):
         if self.part_cache is None:
             return None
-        return PartStore(self.part_cache, scope(manifest, document=document, adapter=adapter,
-            part_characters=part_characters_for(adapter), input_view="full", rules_view="full"))
+        _, config_hash = execution_configuration(adapter, self.preflight, input_view="full", semantic_check=False)
+        return PartStore(self.part_cache, scope(basis["manifest"], document=document, adapter=adapter,
+            part_characters=part_characters_for(adapter), input_view="full", rules_view="full",
+            components=basis["components"], execution_config_sha256=config_hash))
 
     async def extract_parts(self, adapter, document, lease, store):
         """큰 문서는 처음 등록과 같은 나눠 추출을 쓰고, 글이 그대로인 묶음은 이전 결과를 쓴다(D-193)."""
@@ -449,24 +455,46 @@ class ProposalExecution:
         self.emit("progress", phase="extracting", part_count=result["part_count"], reused_count=result["reused_count"])
         return {"value": result["payload"], "execution": {**result["execution"], "status": "completed"}}
 
-    async def run_stages(self, adapter, lease_revision):
-        document = self.proposal["basis"]["target_document"]
-        sentence = self.execution.get("sentence_target")
-        if sentence is not None and self.semantic_check:
-            # 기존 의미 검사에는 전체 문서가 필요하므로 문장 요청에 이어 실행할 수 없다.
-            raise AnalysisClientError("proposal_sentence_scope_invalid")
-        assembled = assemble_input(self.fixed, self.directory, stage="extract_ontology", target_document=document,
-            sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
-        record(self.directory, "assembly.json", assembled["assembly"])
-        target = next(item for item in assembled["manifest"]["dependency"]["documents"] if item["document"] == document)
-        parts = sentence is None and needs_parts(assembled["prompt"],
-            fixed_basis(self.fixed, self.directory, document)["source"], adapter)
-        if parts and self.semantic_check:
-            # 별도 의미 검사는 전체 문서를 한 번에 읽어야 한다. AI를 부르기 전에 알린다.
-            raise AnalysisClientError("segmented_semantic_check_unavailable")
-        store = self.part_store(assembled["manifest"], document, adapter) if parts else None
+    async def run_stages(self, adapter, lease_revision, *, claimed=None):
         async with LeaseKeeper(self.http, tenant=self.tenant, job_id=self.job_id, run_id=self.run_id,
                                lease_revision=lease_revision) as lease:
+            if claimed is not None:
+                record(self.directory, "claim.json", claimed)
+                self.emit("progress", phase="claimed")
+                self.check_cancel()
+                rules = self.proposal["basis"]["ruleset_ref"]
+                transfer = receive_input(self.client, tenant=self.tenant, job_id=self.job_id, run_id=self.run_id,
+                    expected_job_revision=self.job_revision, directory=self.directory, stage="extract_ontology",
+                    target_document=self.proposal["basis"]["target_document"], profile=self.profile,
+                    ruleset_ref=rules if "origin" not in rules else {
+                        key: rules[key] for key in ("ruleset_id", "ruleset_version", "ruleset_revision")})
+                # 입력 준비 자체가 작업 판본을 바꾸므로 수신 중에는 사용권과 취소만 감시한다.
+                self.fixed = await supervise(lease.guard(transfer), self.cancel_event.wait(), check=self.check_cancel)
+                self.job_revision = self.fixed["job_revision"]
+                record(self.directory, "fixed.json", self.fixed)
+            document = self.proposal["basis"]["target_document"]
+            sentence = self.execution.get("sentence_target")
+            if sentence is not None and self.semantic_check:
+                # 기존 의미 검사에는 전체 문서가 필요하므로 문장 요청에 이어 실행할 수 없다.
+                raise AnalysisClientError("proposal_sentence_scope_invalid")
+            try:
+                assembled = assemble_input(self.fixed, self.directory, stage="extract_ontology", target_document=document,
+                    sentence_target=sentence, sentence_sha256=self.execution.get("sentence_sha256"))
+            except AnalysisClientError as error:
+                if sentence is not None or error.code != "analysis_prompt_limit":
+                    raise
+                # 고정 입력이 JSON 직렬화로 한도를 넘으면 전체 프롬프트 없이 나눠 추출한다.
+                assembled = None
+            else:
+                record(self.directory, "assembly.json", assembled["assembly"])
+            basis = fixed_basis(self.fixed, self.directory, document) if sentence is None else None
+            manifest = basis["manifest"] if sentence is None else assembled["manifest"]
+            target = next(item for item in manifest["dependency"]["documents"] if item["document"] == document)
+            parts = sentence is None and (assembled is None or needs_parts(assembled["prompt"], basis["source"], adapter))
+            if parts and self.semantic_check:
+                # 별도 의미 검사는 전체 문서를 한 번에 읽어야 한다. AI를 부르기 전에 알린다.
+                raise AnalysisClientError("segmented_semantic_check_unavailable")
+            store = self.part_store(basis, document, adapter) if parts else None
             draft = read_record(self.directory, "draft.json")
             if draft is None:
                 await self.current()
@@ -512,7 +540,7 @@ class ProposalExecution:
                     raise AnalysisClientError("proposal_sentence_evidence_invalid") from None
             execution = {key: observed.get(key) for key in ("provider", "cli_version", "requested_model", "reported_model",
                         "prompt_sha256", "schema_sha256", "output_sha256")}
-            execution["published_schema_sha256"] = assembled["assembly"]["published_schema_sha256"]
+            execution["published_schema_sha256"] = manifest["components"]["rules/submission.schema.json"]["sha256"]
             async def submit(name, report):
                 await self.current()
                 lease.check()

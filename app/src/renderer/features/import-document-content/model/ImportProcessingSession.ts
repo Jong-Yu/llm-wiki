@@ -6,6 +6,7 @@ import type {
 import type {
   ConversionSource,
   SourceConversionScope,
+  SourceConversionResult,
   SourceConversionRun,
 } from '@contracts/sourceConversion.contract';
 import { conversionNeedsTextReview } from '@contracts/sourceConversion.contract';
@@ -33,6 +34,7 @@ export class ImportProcessingSession {
   #registrationUnconfirmed = false;
   #jobId: string | null = null;
   #mode: 'start' | 'resume' | null = null;
+  #inspectionFailed = false;
   #conversionRequested = false;
   #preparationRequested = false;
   #autoExecuted = false;
@@ -174,15 +176,32 @@ export class ImportProcessingSession {
 
   /** React 외부 저장소는 변경이 없을 때 같은 snapshot 참조를 반환합니다. */
   getSnapshot = (): ImportProcessingSnapshot => this.#snapshot;
-  /** 복원한 세션만 새 읽기 결과를 반영하고 진행 중인 등록 흐름은 덮지 않습니다. */
+  /** 실행 조건 조회만 실패한 경우에는 기존 접수를 유지하고 같은 작업만 다시 검사합니다. */
   observeTask = (detail: RestoredTask): void => {
+    if (this.#snapshot.busy || this.#snapshot.scopeInvalid) return;
+    if (this.#inspectionFailed) {
+      const { task } = detail;
+      if (
+        task.taskId === this.#snapshot.taskId &&
+        task.registration.requestId === this.#registrationRequestId &&
+        task.registration.jobId === this.#jobId &&
+        task.targetDocument === this.#targetDocument &&
+        this.#sameSource(task.source) &&
+        detail.analysis?.job.job_id === this.#jobId &&
+        detail.errors.every(
+          (error: RestoredTask['errors'][number]): boolean =>
+            error.code === 'task_history_write_failed',
+        )
+      )
+        void this.#run((): Promise<void> => this.#inspect());
+      return;
+    }
     if (
-      this.#snapshot.busy ||
-      (this.#snapshot.taskId !== null &&
-        !this.#restored &&
-        !['conversion_unconfirmed', 'planning_unconfirmed'].includes(
-          this.#snapshot.phase,
-        ))
+      this.#snapshot.taskId !== null &&
+      !this.#restored &&
+      !['conversion_unconfirmed', 'planning_unconfirmed'].includes(
+        this.#snapshot.phase,
+      )
     )
       return;
     // 복원 후에는 실행 조건만 읽고 사용자가 재개할 때까지 기다립니다.
@@ -265,13 +284,13 @@ export class ImportProcessingSession {
       void this.refresh();
     }, 1500);
   }
-  /** 서버가 읽어 준 변환을 원래 원본 판본과 대조합니다. */
-  #sameConversion(run: SourceConversionRun): boolean {
+  /** 새로 읽은 작업과 변환을 원래 원본 판본과 대조합니다. */
+  #sameSource(source: ConversionSource): boolean {
     return (
-      run.source.sourceId === this.#source.sourceId &&
-      run.source.sourceVersion === this.#source.sourceVersion &&
-      run.source.sourceSha256 === this.#source.sourceSha256 &&
-      run.source.registrationRevision === this.#source.registrationRevision
+      source.sourceId === this.#source.sourceId &&
+      source.sourceVersion === this.#source.sourceVersion &&
+      source.sourceSha256 === this.#source.sourceSha256 &&
+      source.registrationRevision === this.#source.registrationRevision
     );
   }
   /** 보관 영수증의 원본·요청·불변 보고 식별자가 현재 변환과 일치해야 사용합니다. */
@@ -365,7 +384,7 @@ export class ImportProcessingSession {
       });
       return false;
     }
-    if (!this.#sameConversion(run)) {
+    if (!this.#sameSource(run.source)) {
       this.#fail({
         code: 'scope_changed',
         message:
@@ -566,11 +585,14 @@ export class ImportProcessingSession {
       });
       return false;
     }
-    const saved = detail.receipts.filter(
+    const committed = detail.receipts.filter(
       (receipt: AnalysisDetail['receipts'][number]): boolean =>
         receipt.state === 'complete' &&
         receipt.saved === true &&
-        receipt.receipt?.document === this.#targetDocument &&
+        receipt.receipt?.document === this.#targetDocument,
+    );
+    const saved = committed.filter(
+      (receipt: AnalysisDetail['receipts'][number]): boolean =>
         receipt.current_output?.status === 'current',
     );
     const wikiSaved = saved.some(
@@ -622,7 +644,7 @@ export class ImportProcessingSession {
       cleanupWarningCount:
         this.#registered.cleanupWarningCount +
         (this.#snapshot.conversion?.cleanupWarning ? 1 : 0) +
-        detail.receipts.reduce(
+        committed.reduce(
           (
             count: number,
             receipt: AnalysisDetail['receipts'][number],
@@ -669,14 +691,33 @@ export class ImportProcessingSession {
   async #inspect(): Promise<void> {
     if (!this.#jobId) return;
     const result = await this.#api.inspectJob(this.#scope, this.#jobId);
+    this.#inspectionFailed = !result.ok;
     if (!result.ok) {
+      this.#mode = null;
+      this.#autoExecuted = true;
+      this.#preparationRequested = false;
       this.#fail(result.error);
       return;
     }
     this.#applyInspection(result.data);
   }
+  /** 묶음에서는 변환 시작 응답 뒤에도 실행·취소가 끝날 때까지 차례를 유지합니다. */
+  beginBatch = async (): Promise<void> => {
+    await this.#begin(true);
+    if (this.#snapshot.phase !== 'converting') return;
+    await new Promise<void>((resolve: () => void): void => {
+      const unsubscribe = this.subscribe((): void => {
+        if (this.#snapshot.phase === 'converting') return;
+        unsubscribe();
+        resolve();
+      });
+    });
+  };
+  /** 단일 등록에서는 변환 시작 응답을 바로 돌려줍니다. */
+  begin = (): Promise<void> => this.#begin(false);
+
   /** 명시 시작에서만 새 로컬 변환을 시작하며 이미 있는 처리 기록은 먼저 읽습니다. */
-  begin = async (): Promise<void> => {
+  async #begin(batch: boolean): Promise<void> {
     await this.#run(async (): Promise<void> => {
       if (!(await this.#ensureTask())) return;
       if (this.#restored && (this.#registrationUnconfirmed || this.#jobId)) {
@@ -756,11 +797,30 @@ export class ImportProcessingSession {
         canRefresh: true,
         message: '보관한 원본에서 본문을 변환합니다.',
       });
-      const started = await this.#api.conversionStart(
-        this.#scope,
-        this.#source,
-        this.#snapshot.taskId ?? undefined,
-      );
+      const taskId = this.#snapshot.taskId ?? undefined;
+      const start = (): Promise<SourceConversionResult> =>
+        this.#api.conversionStart(this.#scope, this.#source, taskId);
+      let started = await start();
+      // 종료 보고 뒤에도 변환기 정리가 남을 수 있습니다. 시작 전 거절만 기다렸다가 다시 확인합니다.
+      while (batch && !started.ok && started.error.code === 'conversion_busy') {
+        this.#update({ message: '앞선 변환이 끝나기를 기다리고 있습니다.' });
+        await new Promise<void>((resolve: () => void): void => {
+          setTimeout(resolve, 1500);
+        });
+        const current = await this.#api.conversionRead(
+          this.#scope,
+          this.#source,
+          taskId,
+        );
+        if (!current.ok) {
+          this.#conversionRequested = false;
+          this.#stopAutomaticPreparation();
+          this.#update({ canPrepare: true });
+          this.#fail(current.error);
+          return;
+        }
+        started = current.data ? current : await start();
+      }
       if (!started.ok) {
         this.#conversionFailure(started.error);
         return;
@@ -770,7 +830,7 @@ export class ImportProcessingSession {
         await this.#autoExecute();
       }
     });
-  };
+  }
   /** 알 수 없는 변환 시작 결과는 읽기로 확인하며 확정 실패만 재시도를 엽니다. */
   #conversionFailure(error: ImportProcessingError): void {
     this.#stopAutomaticPreparation();

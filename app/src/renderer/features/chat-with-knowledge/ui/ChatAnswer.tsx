@@ -2,6 +2,7 @@ import { createContext, useContext, useMemo } from 'react';
 import type { ComponentPropsWithoutRef, JSX } from 'react';
 import Markdown from 'react-markdown';
 import type { Components } from 'react-markdown';
+import type { Root, RootContent } from 'mdast';
 import remarkGfm from 'remark-gfm';
 import { MarkdownPre } from '@renderer/shared/ui';
 import styles from './ChatAnswer.module.scss';
@@ -136,6 +137,27 @@ const components: Components = {
   table: AnswerTable,
 };
 const linkedComponents: Components = { ...components, a: CitationLink };
+/** 위치 기록이 없는 답변은 Markdown 해석 뒤 코드와 링크를 제외한 글에서만 인용 번호를 숨깁니다. */
+function hideProseCitations(limit: number): (tree: Root) => void {
+  function visit(node: Root | RootContent): void {
+    if (node.type === 'link' || node.type === 'linkReference') return;
+    if (node.type === 'text')
+      node.value = node.value.replace(
+        /(?:[ \t]*\[(\d{1,3})\])+/g,
+        (run: string): string =>
+          [...run.matchAll(/\[(\d{1,3})\]/g)].every(
+            (match: RegExpMatchArray): boolean =>
+              Number(match[1]) >= 1 && Number(match[1]) <= limit,
+          )
+            ? ''
+            : run,
+      );
+    else if ('children' in node)
+      for (const child of node.children) visit(child);
+  }
+  return visit;
+}
+
 /** 모델 출력의 HTML을 실행하지 않는 읽기 전용 Markdown 본문입니다. */
 export function ChatAnswer({
   content,
@@ -152,23 +174,9 @@ export function ChatAnswer({
   const source = useMemo(
     (): string =>
       markUnverified(
-        clickable
-          ? linkCitationUses(content, citationUses)
-          : hideCitationNumbers > 0
-            ? content.replace(
-                /(?:[ \t]*\[(\d{1,3})\])+/g,
-                (run: string): string =>
-                  [...run.matchAll(/\[(\d{1,3})\]/g)].every(
-                    (match: RegExpMatchArray): boolean =>
-                      Number(match[1]) >= 1 &&
-                      Number(match[1]) <= hideCitationNumbers,
-                  )
-                    ? ''
-                    : run,
-              )
-            : content,
+        clickable ? linkCitationUses(content, citationUses) : content,
       ),
-    [clickable, content, citationUses, hideCitationNumbers],
+    [clickable, content, citationUses],
   );
   const citation = useMemo(
     (): CitationContext => ({
@@ -196,7 +204,11 @@ export function ChatAnswer({
       <CitationUses.Provider value={citation}>
         <Markdown
           skipHtml
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={
+            !clickable && hideCitationNumbers > 0
+              ? [remarkGfm, [hideProseCitations, hideCitationNumbers]]
+              : [remarkGfm]
+          }
           components={clickable ? linkedComponents : components}
         >
           {source}

@@ -22,7 +22,11 @@ import {
   Button as KitButton,
   Textarea,
 } from '@renderer/shared/ui/kit';
-import { ATTACHMENT_ITEM_LIMIT } from '../model/attachments';
+import {
+  ATTACHMENT_FULL_MESSAGE,
+  ATTACHMENT_ITEM_LIMIT,
+} from '../model/attachments';
+import type { AddResult } from '../model/attachments';
 
 type ComposerMenuProps = {
   disabled: boolean;
@@ -30,7 +34,7 @@ type ComposerMenuProps = {
   registeredTemplates?: readonly TemplateSummary[];
   templateNotice?: string;
   onTemplate: (id: string) => void;
-  onPasteText: (text: string, name?: string) => void;
+  onPasteText: (text: string, name?: string) => AddResult;
   onPickFile?: () => void;
   /** 있으면 템플릿을 메뉴 안 목록 대신 옆 칸(시안 CH-06)에서 고릅니다. */
   onOpenTemplates?: () => void;
@@ -58,6 +62,7 @@ export function ComposerMenu({
   const [pasteName, setPasteName] = useState('');
   // 시안 CH-07: 자료 붙여넣기는 메뉴 안 칸이 아니라 가운데 대화상자입니다.
   const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteFull, setPasteFull] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -236,6 +241,7 @@ export function ComposerMenu({
                 className={styles.menuRow}
                 onClick={(): void => {
                   close();
+                  setPasteFull(false);
                   setPasteOpen(true);
                 }}
               >
@@ -309,6 +315,7 @@ export function ComposerMenu({
               }
             />
           </Field>
+          {pasteFull && <p role="alert">{ATTACHMENT_FULL_MESSAGE}</p>}
           <DialogFooter>
             <KitButton
               variant="outline"
@@ -321,7 +328,13 @@ export function ComposerMenu({
               type="button"
               disabled={!pasteText.trim()}
               onClick={(): void => {
-                onPasteText(pasteText, pasteName.trim() || undefined);
+                if (
+                  onPasteText(pasteText, pasteName.trim() || undefined) ===
+                  'full'
+                ) {
+                  setPasteFull(true);
+                  return;
+                }
                 setPasteText('');
                 setPasteName('');
                 setPasteOpen(false);

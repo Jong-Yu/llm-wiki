@@ -1,12 +1,13 @@
 """문서를 고친 뒤 글이 그대로인 묶음만 다시 쓰는지, 줄 번호와 회차 규칙을 확인한다(D-193)."""
 from copy import deepcopy
 from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from core.client.ai import segmented_input as inputs
-from core.client.ai.part_reuse import PartStore, rebase
+from core.client.ai.part_reuse import PartStore, rebase, scope
 
 SIZE = 600
 
@@ -59,6 +60,57 @@ class PartReuseTests(unittest.TestCase):
         self.assertEqual("".join(source[p["start"]:p["end"]] for p in parts), source)
         self.assertEqual([p["index"] for p in parts], list(range(len(parts))))
 
+    def reuse_key(self, source, *, glossary="terms.md", meaning="서비스", reason="용어", review=None, config="v1"):
+        review = review or {}
+        manifest = {"tenant": "test", "actor": {"user_id": "user"}, "ruleset_ref": {"ruleset_revision": "v1"},
+            "selection": [{"document": glossary, "required": True, "reason": reason},
+                          {"document": "a.md", "required": True, "reason": "target_document"}],
+            "dependency": {"documents": [
+                {"document": glossary, "status": "captured", "source_revision": revision(meaning)},
+                {"document": "a.md", "source_revision": revision(source), "state_revision": revision(source),
+                 "review_revision": review.get("review_revision")}]}}
+        context = {"documents": [{"document": glossary, "source": {"content": meaning}},
+                                 {"document": "a.md", "source": {"content": source}, "review": review}]}
+        return scope(manifest, document="a.md", adapter=object(), part_characters=SIZE,
+                     input_view="full", rules_view="full", components={"data/context.json": json.dumps(context)},
+                     execution_config_sha256=revision(config))
+
+    def test_changed_context_does_not_reuse_unchanged_parts(self):
+        old = document()
+        first = self.store(old, self.reuse_key(old))
+        before = self.fill(first, old)
+        first.complete()
+        new = old.replace("본문20", "수정20")
+        same = self.store(new, self.reuse_key(new))
+        self.assertEqual(sum(bool(item) for item in self.reusable(same, new)), len(before) - 1)
+        for change in ({"glossary": "other.md"}, {"meaning": "팀"}, {"reason": "조직명"}, {"config": "v2"}):
+            with self.subTest(change=change):
+                store = self.store(new, self.reuse_key(new, **change))
+                self.assertFalse(any(self.reusable(store, new)))
+
+    def test_review_history_and_current_decisions_change_reuse_scope(self):
+        old = document()
+        new = old.replace("본문20", "수정20")
+        review = {"review_revision": "r1", "history": [{"id": "e1"}], "policies": [],
+                  "claims": [{"decision": "accept", "review_event_id": "e1"}]}
+        key = self.reuse_key(old, review=review)
+        machine = {"decision": "unreviewed", "review_event_id": None}
+        self.assertEqual(key, self.reuse_key(new, review={**review, "claims": [*review["claims"], machine]}))
+        for change in ({"review_revision": "r2"}, {"history": [{"id": "e1"}, {"id": "e2"}]},
+                       {"policies": [{"event_id": "e1", "status": "pending"}]}, {"claims": []}):
+            with self.subTest(change=change):
+                self.assertNotEqual(key, self.reuse_key(new, review={**review, **change}))
+
+    def test_appended_negation_is_extracted_with_the_original_sentence(self):
+        old = "앞" * SIZE + "장비는 부품을 사용한다"
+        first = self.store(old)
+        self.fill(first, old)
+        first.complete()
+        new = old + "는 주장은 거짓이다."
+        store = self.store(new)
+        self.assertEqual(self.plan(store, new), inputs.plan_parts(new, part_characters=SIZE))
+        self.assertEqual([bool(item) for item in self.reusable(store, new)], [True, False])
+
     def test_edit_reruns_only_the_changed_part_even_when_boundaries_would_move(self):
         old = document()
         first = self.store(old)
@@ -108,6 +160,40 @@ class PartReuseTests(unittest.TestCase):
         # 저장까지 끝난 같은 판본을 다시 추출하면 사용자가 새 결과를 원한 것이다.
         self.assertFalse(any(self.reusable(self.store(source), source)))
 
+    def test_table_dimensions_within_the_part_are_not_line_numbers(self):
+        value = payload(1)
+        value["diagnostics"]["warnings"] = ["1~3행의 표는 2행 3열이다.", "표는 총 2행이다.",
+                                            "원문 2행에 설명이 있다.", "원문 2행 × 3열 표"]
+        entry = {"payload": value, "lines": {"number": 1, "last": 3, "anchor": 1}}
+        moved = rebase(entry, identity={"source_revision": "b" * 64}, lines={"number": 5, "last": 7, "anchor": 5})
+        self.assertEqual(moved["diagnostics"]["warnings"],
+                         ["5~7행의 표는 2행 3열이다.", "표는 총 2행이다.", "원문 6행에 설명이 있다.", "원문 2행 × 3열 표"])
+        self.assertEqual(moved["diagnostics"]["reviewed_ranges"], [{"start_line": 5, "end_line": 7}])
+
+    def test_row_counts_and_ambiguous_references_when_a_part_moves(self):
+        source = "본문\n" * 100
+        moved = "추가\n" * 5 + source
+        part = inputs.part_range(moved, 1, len(moved) - len(source), len(moved))
+        store = self.store(source)
+        value = payload(42)
+        value["diagnostics"]["warnings"] = ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
+                                            "원문 42행에 9000행 자료가 있다."]
+        store.save(self.plan(store, source)[0], source=source, coordinates=inputs.source_coordinates(source),
+                   payload=value, execution={})
+        store.complete()
+        current = self.store(moved)
+
+        def find():
+            return current.find(part, source=moved, coordinates=inputs.source_coordinates(moved),
+                                identity={"source_revision": revision(moved)})
+
+        report = find()["payload"]["diagnostics"]
+        self.assertEqual(report["warnings"], ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
+                                              "원문 47행에 9000행 자료가 있다."])
+        self.assertEqual(report["findings"][0]["source"]["start_line"], 47)
+        current.entries[part["sha256"]]["payload"]["diagnostics"]["warnings"] = ["42행에 설명이 있다."]
+        self.assertIsNone(find())
+
     def test_edit_after_a_failed_run_keeps_the_older_finished_parts(self):
         old = document()
         store = self.store(old)
@@ -127,6 +213,23 @@ class PartReuseTests(unittest.TestCase):
         self.assertEqual(sum(item is not None for item in self.reusable(self.store(source), source)), len(parts) - 1)
         (store.round / "round.json").write_bytes(b"{")
         self.assertFalse(any(self.reusable(self.store(source), source)))
+
+    def test_link_cache_preserves_original_and_quarantines_invalid_record(self):
+        source = document()
+        store = self.store(source)
+        self.fill(store, source)
+        value = {"basis_sha256": "a" * 64, "items": []}
+        store.save_links(value)
+        store.save_links({**value, "basis_sha256": "b" * 64})
+        self.assertEqual(self.store(source).links(), value)
+        path = store.round / "links.json"
+        path.write_bytes(b"{")
+        resumed = self.store(source)
+        self.assertIsNone(resumed.links())
+        self.assertTrue(all(self.reusable(resumed, source)))
+        resumed.save_links(value)
+        self.assertEqual(self.store(source).links(), value)
+        self.assertEqual([item.read_bytes() for item in store.round.glob("links.json.*")], [b"{"])
 
 
 if __name__ == "__main__":

@@ -945,7 +945,7 @@ def _sheet(name, cells, info, version):
 
 
 def _workbook(units, parts, version):
-    structure, sheets, order, extras = {}, {}, [], []
+    structure, sheets, ranges, order, extras = {}, {}, {}, [], []
     for unit in units:
         where, text = unit["location"], parts[unit["unit_id"]]
         if version >= 4 and unit["unit_id"] == "workbook-notes":
@@ -965,10 +965,19 @@ def _workbook(units, parts, version):
             continue
         if where["sheet"] not in sheets:
             order.append(where["sheet"])
+        cells = sheets.setdefault(where["sheet"], {})
+        if ":" in where["cells"]:
+            # 범위 전체의 글을 개별 칸에 배분하거나 겹치는 칸의 값으로 덮어쓰지 않는다.
+            ranges.setdefault(where["sheet"], []).extend([f"### 범위 · {where['cells']}", close_fences(text)])
+            continue
         literal = _LITERAL_CELL.fullmatch(text)
-        sheets.setdefault(where["sheet"], {})[_address(where["cells"])] = literal[2] if literal else text
+        cells[_address(where["cells"])] = literal[2] if literal else text
     info = {sheet["name"]: sheet for sheet in structure.get("sheets", [])}
-    output = [_sheet(name, sheets[name], info.get(name, {}), version) for name in order]
+    output = []
+    for name in order:
+        blocks, title = _sheet(name, sheets[name], info.get(name, {}), version)
+        blocks.extend(ranges.get(name, []))
+        output.append((blocks, title))
     empty = [name for name in info if name not in sheets]
     if empty:
         output.append((["내용이 없는 시트: " + ", ".join(empty)], ""))
@@ -993,8 +1002,8 @@ def _workbook_notes(text):
 
 # ---- 조립 --------------------------------------------------------------------
 
-def render(units, parts, *, method, warnings=(), corrected=(), version=5):
-    """단위를 순서대로 조립한 본문. corrected는 사용자가 고친 단위 ID이며 그 글의 Markdown은 그대로 둔다.
+def render(units, parts, *, method, warnings=(), corrected=(), recovered=(), version=6):
+    """단위를 순서대로 조립한 본문. corrected 중 recovered로 표시한 그림 문자 복구만 도형을 해석한다.
 
     version은 위키 정리 판본이다. 이미 접수한 3판 작업은 같은 본문으로 복원해야 하므로 결과가 달라지는 변경은 판본으로 나눈다.
     """
@@ -1016,7 +1025,10 @@ def render(units, parts, *, method, warnings=(), corrected=(), version=5):
                                         and unit["unit_id"] not in corrected], version), set())
         for unit in units:
             where, text = unit["location"], parts[unit["unit_id"]]
-            if where["kind"] == "slides" and (unit["unit_id"] not in corrected or re.search(r"^### 도형: ", text, re.M)):
+            if (version >= 6 and where["kind"] == "slides" and unit["unit_id"] in corrected
+                    and unit["unit_id"] not in recovered):
+                sections.append(([close_fences(text)], ""))
+            elif where["kind"] == "slides" and (unit["unit_id"] not in corrected or re.search(r"^### 도형: ", text, re.M)):
                 sections.append(_slide(where["start"], text, version))
             elif where["kind"] == "pages" and unit["unit_id"] not in corrected and len(units) > 1:
                 sections.append(_page("쪽" if method == "pdf_text" or unit["unit_id"].startswith("page-") else "이미지",

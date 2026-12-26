@@ -19,7 +19,8 @@ import threading
 import uuid
 
 from .client_platform import ClientPlatformError, private_directory, read_private, write_new, is_windows
-from .client_process import WindowsJob, process_arguments, spawn_options, stop_windows, start_owned_process
+from .client_process import (WindowsJob, process_arguments, signal_owned_group, spawn_options,
+                             stop_windows, start_owned_process)
 
 # Electron이 사용하는 고정 진입점만 허용하며 사용자 입력으로 모듈을 추가하지 않는다.
 MODULES = frozenset({
@@ -152,32 +153,42 @@ def _probe_job():
             child.wait(timeout=5)
 
 
-def prepare(root, name, token):
+def prepare(root, name, token, *, local=False):
     if re.fullmatch(r"exec-[A-Za-z0-9-]{8,100}", name) is None:
         raise ValueError("invalid_execution_name")
     # 토큰은 argv/environment에 들어가지 않으며 파일 생성 전에 한도를 검증한다.
-    if re.fullmatch(rb"[A-Za-z0-9_-]{32,256}\n?", token) is None:
+    if local:
+        if token != b"":
+            raise ValueError("invalid_token_input")
+    elif re.fullmatch(rb"[A-Za-z0-9_-]{32,256}\n?", token) is None:
         raise ValueError("invalid_token_input")
     token = token.rstrip(b"\n")
     _probe_job()
     root = private_directory(root)
     directory = private_directory(root / name, exist_ok=False)
     try:
-        auth = private_directory(directory / "auth", exist_ok=False)
         work = private_directory(directory / "work", exist_ok=False)
-        token_file = auth / "token"
-        write_new(token_file, token)
-        if read_private(token_file, 256) != token:
+        # 로컬 도구도 매번 파일 보호를 확인하되 인증 파일은 만들지 않는다.
+        if local:
+            path, content = work / "probe", b"non-secret-runtime-probe"
+        else:
+            auth = private_directory(directory / "auth", exist_ok=False)
+            path, content = auth / "token", token
+        write_new(path, content)
+        if read_private(path, 256) != content:
             raise OSError("private_file_check_failed")
+        if local:
+            path.unlink()
     except BaseException:
         # 이름을 추정한 재귀 삭제는 하지 않는다. 이번에 생성한 파일/빈 폴더만 회수한다.
-        for item in (directory / "auth/token", directory / "auth", directory / "work", directory):
+        for item in (directory / "auth/token", directory / "auth", directory / "work/probe",
+                     directory / "work", directory):
             try:
                 item.rmdir() if item.is_dir() else item.unlink(missing_ok=True)
             except OSError:
                 pass
         raise
-    return {"ok": True, "directory": str(directory), "token_file": str(token_file),
+    return {"ok": True, "directory": str(directory), "token_file": None if local else str(path),
             "work_directory": str(work), "capabilities": {**capabilities(),
                 "probe": "job_assignment_and_private_file" if is_windows() else "private_file"}}
 
@@ -199,18 +210,12 @@ async def _reap(process):
         await stop_windows(process)
         return
     # 정상 종료 뒤에도 같은 실행 그룹의 도구 자식이 남지 않게 회수한다.
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    await signal_owned_group(process, signal.SIGTERM)
     try:
         await asyncio.wait_for(process.wait(), 2)
     except TimeoutError:
         pass
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    await signal_owned_group(process, signal.SIGKILL)
     await process.wait()
 
 
@@ -304,7 +309,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="operation", required=True)
     sub.add_parser("capabilities")
     sub.add_parser("probe", help="현재 PC의 보호 기능을 비밀 없는 임시 파일/프로세스로 확인")
-    prep = sub.add_parser("prepare")
+    prep = sub.add_parser("prepare", allow_abbrev=False)
+    prep.add_argument("--local", action="store_true", help="인증이 필요 없는 로컬 도구의 작업 폴더만 준비")
     prep.add_argument("--root", type=Path, required=True)
     prep.add_argument("--name", required=True)
     run = sub.add_parser("launch")
@@ -318,7 +324,7 @@ def main(argv=None):
             result = probe()
         else:
             result = {"ok": True, "capabilities": capabilities()} if args.operation == "capabilities" else prepare(
-                args.root, args.name, sys.stdin.buffer.read(258))
+                args.root, args.name, sys.stdin.buffer.read(258), local=args.local)
     except Exception:
         # Native exceptions may contain paths/input; do not leak raw errors to app logs.
         result = {"ok": False, "error": {"code": "desktop_runtime_boundary_failed"}}

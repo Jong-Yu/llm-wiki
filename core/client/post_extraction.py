@@ -23,6 +23,8 @@ async def compare_stored_extraction(http, observed_adapter, *, tenant, profile, 
             session_id=session_id, provider=session["provider"], directory=directory / "comparison")
         summary = {"status": result["status"], "comparison_id": result["record"]["id"],
             "lookup_count": result["lookup_count"], "extraction_saved": True}
+        if result.get("local_record_error"):
+            summary["local_record_error"] = result["local_record_error"]
     except asyncio.CancelledError:
         raise
     except Exception as error:

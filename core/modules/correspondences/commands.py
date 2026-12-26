@@ -12,6 +12,7 @@ from . import schema
 from .capture import _Capture
 from .contracts import CorrespondenceConflictError
 from .contracts import CorrespondenceValidationError
+from .preparation import _SupersededTarget
 from .state import _states
 from .state import _values
 from copy import deepcopy
@@ -62,7 +63,10 @@ def _mutate(owner, cid, operation, change, expected):
             if ledger is None:
                 raise FileNotFoundError("Correspondence not found")
             # Recompute both permitted token forms; never guess token kind from a hash.
-            plan, deps, prepared = owner._prepared(cid, raw, ledger, operation, change, ctx, validate=False)
+            try:
+                plan, deps, prepared = owner._prepared(cid, raw, ledger, operation, change, ctx, validate=False)
+            except _SupersededTarget as error:
+                raise CorrespondenceConflictError(cid, expected, None) from error
             allowed = [prepared] if prepared is not None else []
             if operation == "review" and change["action"] in {"accept", "reject", "defer"}:
                 snapshot_deps = ctx.collect(_values(_states(ledger)), cid)

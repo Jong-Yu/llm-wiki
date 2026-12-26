@@ -152,11 +152,13 @@ export function TemplateEditor({
         );
         return;
       }
-      setBasis(result.data.template);
+      // 등록 화면은 복귀 시에도 새 양식으로 시작하고 편집 화면만 저장한 판본을 이어 씁니다.
+      const nextBasis = initial ? result.data.template : undefined;
+      setBasis(nextBasis);
       setFile(null);
       setLatest(null);
       attempt.current = null;
-      form.reset(templateFormValues(result.data.template));
+      form.reset(templateFormValues(nextBasis));
       onSaved(result.data);
     } catch (reason: unknown) {
       if (alive.current)
@@ -371,6 +373,10 @@ export function TemplateEditor({
             <dd className={styles.preservedText}>
               {latest.instructions || '지침 없음'}
             </dd>
+            <dt>최신 예시 질문</dt>
+            <dd className={styles.preservedText}>
+              {latest.exampleQuestions.join('\n') || '예시 질문 없음'}
+            </dd>
           </dl>
           <p>
             현재 입력은 아래에 유지됩니다. 변경한 항목은 현재 입력으로, 수정하지
@@ -382,6 +388,10 @@ export function TemplateEditor({
             disabled={busy || latest.archived}
             onClick={(): void => {
               const draft = form.getValues();
+              // 저장할 질문 목록이 기준과 다르면 삭제·순서 변경까지 초안대로 유지합니다.
+              const examplesChanged =
+                JSON.stringify(exampleQuestions(draft)) !==
+                JSON.stringify(basis?.exampleQuestions);
               const merged = {
                 name: draft.name === basis?.name ? latest.name : draft.name,
                 instructions:
@@ -391,6 +401,7 @@ export function TemplateEditor({
                 filename: file ? file.filename : latest.filename,
               };
               form.reset(templateFormValues(latest));
+              if (examplesChanged) examples.replace(draft.examples);
               form.setValue('name', merged.name, { shouldDirty: true });
               form.setValue('instructions', merged.instructions, {
                 shouldDirty: true,

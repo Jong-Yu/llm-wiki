@@ -12,6 +12,7 @@ import { isAppSender } from './isAppSender';
 export function registerAppHandlers(
   getWindow: () => BrowserWindow | null,
   rendererLocation: string,
+  requestRestart: () => void,
 ): void {
   ipcMain.handle(
     IPC_CHANNELS.appGetInfo,
@@ -51,11 +52,8 @@ export function registerAppHandlers(
           ok: false,
           error: { code: 'forbidden', detail: '허용되지 않은 앱 요청입니다.' },
         };
-      // 응답을 보낸 뒤 닫히도록 다음 차례에 다시 엽니다. 닫기 전 정리는 평소 종료와 같습니다.
-      setTimeout((): void => {
-        app.relaunch();
-        app.quit();
-      }, 0);
+      // IPC 응답을 보낸 뒤 일반 종료와 같은 확인·정리 절차를 요청합니다.
+      setTimeout(requestRestart, 0);
       return { ok: true };
     },
   );

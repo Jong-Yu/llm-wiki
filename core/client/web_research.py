@@ -147,6 +147,8 @@ class _PageText(HTMLParser):
             self.in_title = True
         if tag in {"p", "div", "br", "li", "h1", "h2", "h3", "tr", "section", "article"}:
             self.parts.append("\n")
+        elif tag in {"td", "th"}:
+            self.parts.append(" ")
 
     def handle_startendtag(self, tag, attrs):
         if tag == "br":
@@ -159,6 +161,8 @@ class _PageText(HTMLParser):
             self.in_title = False
         if tag in {"p", "div", "li", "h1", "h2", "h3", "tr", "section", "article"}:
             self.parts.append("\n")
+        elif tag in {"td", "th"}:
+            self.parts.append(" ")
 
     def handle_data(self, data):
         if self.in_title:
@@ -177,6 +181,7 @@ def _text(raw, content_type, charset, host):
     if content_type in {"text/html", "application/xhtml+xml"}:
         parser = _PageText()
         parser.feed(decoded)
+        parser.close()
         decoded = "".join(parser.parts)
         title = " ".join("".join(parser.title_parts).split()) or host
     content = "\n".join(line for line in (" ".join(line.split()) for line in decoded.splitlines()) if line)
@@ -228,7 +233,8 @@ def read_page(url):
                 if not block:
                     break
                 raw.extend(block)
-            byte_truncated = len(raw) > MAX_PAGE_BYTES
+            # read1은 Content-Length만큼 읽기 전에 연결이 끊겨도 빈 바이트를 반환한다.
+            byte_truncated = len(raw) > MAX_PAGE_BYTES or (response.length is not None and response.length > 0)
             title, content, truncated = _text(bytes(raw[:MAX_PAGE_BYTES]), content_type,
                 response.headers.get_content_charset(), parts.hostname)
             if not content:

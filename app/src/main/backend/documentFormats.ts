@@ -3,6 +3,9 @@ import writeXlsxFile from 'write-excel-file/node';
 import { outline } from '../../shared/markdownOutline';
 import {
   slidesFrom,
+  bodyTextStyle,
+  SLIDE_BODY,
+  SLIDE_SUBTITLE,
   displayWidth,
   SLIDE_HEADING,
   SLIDE_TABLE,
@@ -29,8 +32,16 @@ type XlsxCell = {
 
 /** 앞자리 0이 없는 일반 숫자만 숫자 셀로 두어 식별번호·전화번호가 바뀌지 않게 합니다. */
 export function cellValue(text: string): string | number {
-  if (/^-?(0|[1-9]\d{0,14})(\.\d{1,10})?$/.test(text)) return Number(text);
-  return text;
+  const match = /^-?(0|[1-9]\d{0,14})(?:\.(\d{1,10}))?$/.exec(text);
+  if (!match) return text;
+  if (!match[2]) return Number(text);
+
+  // 소수부 끝의 0을 빼고 Excel의 유효 숫자 15자리와 변환 후 값을 확인합니다.
+  const fraction = match[2].replace(/0+$/, '');
+  if (match[1].length + fraction.length > 15) return text;
+  const value = Number(text);
+  const normalized = fraction ? `${match[1]}.${fraction}` : match[1];
+  return Math.abs(value).toFixed(fraction.length) === normalized ? value : text;
 }
 
 /** 시트 이름은 31자 이하이며 `\ / ? * [ ] :`를 쓰지 않고 서로 달라야 합니다. */
@@ -43,12 +54,14 @@ export function sheetName(
     raw
       .replace(/[\\/?*[\]:]/g, ' ')
       .replace(/\s+/g, ' ')
-      .trim()
-      .slice(0, 31) || fallback;
-  let name = base;
+      .trim() || fallback;
+  // UTF-16 길이 제한에 걸려 짝을 잃은 서로게이트는 중복 검사 전에 제거합니다.
+  const prefix = (limit: number): string =>
+    base.slice(0, limit).replace(/\p{Surrogate}/gu, '');
+  let name = prefix(31);
   for (let count = 2; used.has(name.toLowerCase()); count += 1) {
     const suffix = ` (${count})`;
-    name = base.slice(0, 31 - suffix.length) + suffix;
+    name = prefix(31 - suffix.length) + suffix;
   }
   used.add(name.toLowerCase());
   return name;
@@ -192,7 +205,7 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
           text: block.text,
           options: {
             bold: true,
-            fontSize: 18,
+            ...bodyTextStyle(block),
             breakLine: true,
             fontFace: FONT,
           },
@@ -204,7 +217,7 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
           options: {
             bullet: block.ordered ? { type: 'number' } : true,
             indentLevel: Math.min(block.level, 4),
-            fontSize: 16,
+            ...bodyTextStyle(block),
             breakLine: true,
             fontFace: FONT,
           },
@@ -215,7 +228,7 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
           text: block.text,
           options: {
             italic: true,
-            fontSize: 16,
+            ...bodyTextStyle(block),
             breakLine: true,
             fontFace: FONT,
           },
@@ -226,13 +239,17 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
         for (const line of block.text.split('\n'))
           output.push({
             text: line,
-            options: { fontSize: 12, breakLine: true, fontFace: MONO },
+            options: {
+              ...bodyTextStyle(block),
+              breakLine: true,
+              fontFace: MONO,
+            },
           });
         break;
       case 'paragraph':
         output.push({
           text: block.text,
-          options: { fontSize: 16, breakLine: true, fontFace: FONT },
+          options: { ...bodyTextStyle(block), breakLine: true, fontFace: FONT },
         });
         break;
       case 'table':
@@ -270,9 +287,7 @@ export async function markdownToPptx(
       cover.addText(deck.subtitle, {
         x: 0.7,
         y: 3.1,
-        w: 8.6,
-        h: 1,
-        fontSize: 18,
+        ...SLIDE_SUBTITLE,
         color: '555555',
         fontFace: FONT,
         valign: 'top',
@@ -379,13 +394,11 @@ export async function markdownToPptx(
         slide.addText(runs(value.blocks), {
           x: 0.6,
           y: 1.3,
-          w: 8.8,
-          h: 3.9,
+          ...SLIDE_BODY,
           valign: 'top',
           // 그리지 못한 그림의 원문은 한 장에 남기므로 글자를 줄여 맞춥니다.
           ...(only?.kind === 'diagram' ? { fit: 'shrink' as const } : {}),
           color: '222222',
-          paraSpaceAfter: 6,
         });
       }
     }

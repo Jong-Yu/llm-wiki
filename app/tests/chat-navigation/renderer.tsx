@@ -3,7 +3,13 @@ import type { JSX } from 'react';
 import { WorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
 import { createRoot } from 'react-dom/client';
-import { HashRouter } from 'react-router';
+import { HashRouter, Route, Routes } from 'react-router';
+import type { Location } from 'react-router';
+import type { TemplateSaveRequest } from '@contracts/templates.contract';
+import type { ResultDraftRequest } from '@contracts/resultDrafts.contract';
+import { RetainedWorkspace } from '@renderer/app/RetainedWorkspace';
+import { TemplatesPage } from '@renderer/pages/templates/TemplatesPage';
+import { ArtifactPreviewPage } from '@renderer/pages/artifact/ArtifactPreviewPage';
 import {
   workspaceRequestSchema,
   type WorkspaceRequest,
@@ -33,6 +39,9 @@ import { AppShell } from '@renderer/app/AppShell';
 import { TooltipProvider } from '@renderer/shared/ui/kit';
 import { visualActivity } from '../ai-sessions/visualFixtures';
 const visual = new URLSearchParams(location.search).has('visual');
+const followUp = new URLSearchParams(location.search).get('follow-up');
+const templateEdit = new URLSearchParams(location.search).get('template-edit');
+const preview = new URLSearchParams(location.search).has('preview');
 const clarificationMode = new URLSearchParams(location.search).has(
   'clarification',
 );
@@ -83,7 +92,32 @@ let entry: RecoveryEntry = {
         conversationId: a,
         title: visual ? '센서 경고 조건 정리' : '대화 A',
         draft: visual || clarificationMode ? '' : 'A의 초안',
-        runId: visual ? null : '7'.repeat(32),
+        runId: visual || followUp === 'citation' ? null : '7'.repeat(32),
+        ...(followUp === 'receipt'
+          ? {
+              template: 'tpl-' + b,
+              attachments: [
+                {
+                  id: t2,
+                  kind: 'text',
+                  name: '자료',
+                  text: '점검 항목',
+                  truncated: false,
+                },
+              ],
+            }
+          : {}),
+        questionTurnId: followUp ? '4'.repeat(32) : null,
+        ...(followUp === 'scope'
+          ? {
+              retrievalScope: 'selected',
+              documents: Array.from(
+                { length: 8 },
+                (_: unknown, i: number): string => `doc${i}.md`,
+              ),
+              searchNotice: '검색 범위 일부만 확인했습니다.',
+            }
+          : {}),
       },
       {
         ...emptyChat(),
@@ -95,6 +129,22 @@ let entry: RecoveryEntry = {
     ],
   }),
 };
+// 이전 버전에서 빈 대화로 가득 찬 복구함에도 초안과 질문 설정은 남아 있어야 합니다.
+if (new URLSearchParams(location.search).has('full-recovery'))
+  entry.payload = JSON.stringify({
+    activeId: t1,
+    pending: null,
+    threads: [
+      { ...emptyChat(), id: t1 },
+      { ...emptyChat(), draft: '보존할 질문' },
+      { ...emptyChat(), documents: ['자료.md'] },
+      { ...emptyChat(), template: 'tpl-' + b },
+      { ...emptyChat(), webEnabled: true },
+      { ...emptyChat(), material: '보존할 첨부' },
+      { ...emptyChat(), conversationId: b },
+      ...Array.from({ length: 93 }, emptyChat),
+    ],
+  });
 const connection = {
   ok: true,
   data: {
@@ -110,7 +160,12 @@ const connection = {
       {
         id: 'test',
         displayName: '제품 연구',
-        permissions: ['read', 'conversation_write', 'result_write'],
+        permissions: [
+          'read',
+          'conversation_write',
+          'result_write',
+          ...(templateEdit ? ['source_write'] : []),
+        ],
         profiles: [{ id: 'default' }],
       },
     ],
@@ -139,11 +194,19 @@ const run: {
   errorCode: null,
 };
 const checks = {
+  templateSaves: [] as TemplateSaveRequest[],
+  releaseSave: null as (() => void) | null,
+  externalQuestion: false,
+  recovery: (): string => entry.payload,
   failSave: false,
+  failDraftRead: true,
+  draftRequests: [] as ResultDraftRequest[],
+  exportResult: { started: true },
   answerMode: 'ordinary' as 'ordinary' | 'file' | 'empty' | 'failed',
   forgetSaved: (): void => savedResults.clear(),
   calls,
   activeRun: !visual,
+  backgroundAnswered: false,
   run,
   cancels: 0,
   cancelEnabled: false,
@@ -160,12 +223,15 @@ const checks = {
   releaseExport: (): void => {},
   delayContext: false,
   releaseContext: (): void => {},
+  appendError: '',
+  creationError: '',
   clarificationOptions: ['상한 초과', '하한 미달'],
   clarificationOptionDetails: optionDetails,
   clarificationRevision: rev,
   replyId: '',
   replyContent: '',
   replyStarted: false,
+  holdRetry: followUp === 'retry',
   replyFinal: false,
   loseReplyResponse: false,
   delayReply: false,
@@ -178,7 +244,7 @@ const checks = {
     connection.data.workspaces[0].permissions = ['read'];
   },
 };
-/** 추가 질문의 대기·응답·최종 결과를 서버 저장 기록으로 모의합니다. */
+/** 추가 질문과 재시도의 질문·답변을 서버 저장 기록으로 모의합니다. */
 function clarificationRecord(): ChatEnvelope {
   const events: ChatTurn[] = [
     {
@@ -200,12 +266,73 @@ function clarificationRecord(): ChatEnvelope {
       },
     },
   ];
+  if (followUp === 'retry') events.pop();
+  else if (followUp === 'citation')
+    events[1] = {
+      id: 'e'.repeat(32),
+      role: 'assistant',
+      reply_to: '4'.repeat(32),
+      content: '가 [1] 😀 [1]',
+      citations: [
+        {
+          kind: 'document',
+          quote: '😀 센서경고발생 Straße 끝'.normalize('NFD'),
+        },
+      ],
+      citation_uses: [
+        {
+          at: 2,
+          citation: 1,
+          match: 'verified',
+          excerpt: '센서경고발생 STRASSE',
+        },
+        {
+          at: 8,
+          citation: 1,
+          match: 'verified',
+          excerpt: '대조할 수 없는 구절',
+        },
+      ],
+    };
+  else if (followUp === 'scope') {
+    events[1] = {
+      id: 'e'.repeat(32),
+      role: 'assistant',
+      reply_to: '4'.repeat(32),
+      content: '확인한 값은 `items[1]`입니다. [1]\n\n```js\nitems[1]\n```\n\n[목록[1]](#list)',
+      citations: [{ kind: 'document', document: 'doc0.md', quote: '값' }],
+      basis: { retrieval: { complete: true, left_out: ['size_budget'] } },
+    };
+    events.unshift(
+      { id: '5'.repeat(32), role: 'user', content: '이전 서버의 검색' },
+      {
+        id: '6'.repeat(32),
+        role: 'assistant',
+        content: '일부 자료를 검색했습니다.',
+        basis: { retrieval: { complete: false } },
+      },
+      { id: '7'.repeat(32), role: 'user', content: '순위로 고른 자료' },
+      {
+        id: '8'.repeat(32),
+        role: 'assistant',
+        content: '순위로 고른 자료입니다.',
+        basis: { retrieval: { complete: false, left_out: [] } },
+      },
+    );
+  } else if (followUp)
+    events[1] = {
+      id: 'e'.repeat(32),
+      role: 'assistant',
+      reply_to: '4'.repeat(32),
+      content: '자료에서 확인되지 않음',
+      support: { level: 'none', gaps: [] },
+    };
   if (checks.replyId)
     events.push({
       id: checks.replyId,
       role: 'user',
       content: checks.replyContent,
-      clarification_turn_id: 'e'.repeat(32),
+      ...(!followUp ? { clarification_turn_id: 'e'.repeat(32) } : {}),
       status: 'complete',
     });
   if (checks.replyFinal)
@@ -213,12 +340,18 @@ function clarificationRecord(): ChatEnvelope {
       id: 'd'.repeat(32),
       role: 'assistant',
       content: '하한 미달 조건을 원래 자료에서 확인했습니다.',
-      reply_to: checks.replyId,
+      reply_to: checks.replyId || '4'.repeat(32),
       status: 'complete',
       citations: [],
     });
+  if (checks.externalQuestion)
+    events.push({ id: b, role: 'user', content: '다른 기기에서 보낸 질문' });
   return {
-    revision: checks.clarificationRevision,
+    revision: checks.externalQuestion
+      ? '5'.repeat(64)
+      : followUp && checks.replyFinal
+        ? '3'.repeat(64)
+        : checks.clarificationRevision,
     record: {
       id: a,
       kind: 'conversations',
@@ -236,20 +369,51 @@ function clarificationRecord(): ChatEnvelope {
 function clarificationDetail(runId: string): QuestionDetail {
   const continued = runId === '8'.repeat(32);
   const complete = !continued || checks.replyFinal;
+  const failed = !continued && followUp === 'retry';
+  const hasAnswer = complete && (continued || !followUp);
   return {
     id: runId,
     conversationId: a,
-    questionTurnId: continued ? checks.replyId : '4'.repeat(32),
+    questionTurnId:
+      continued && checks.replyId ? checks.replyId : '4'.repeat(32),
     question: '센서 경고',
     profileId: 'default',
     basisRevision: rev,
     evidence: [],
     stateRevision: rev,
-    status: complete ? 'complete' : checks.replyStarted ? 'running' : 'queued',
+    status: failed
+      ? 'failed'
+      : complete
+        ? 'complete'
+        : checks.replyStarted
+          ? 'running'
+          : 'queued',
     progress: '',
     leaseStatus: !complete && checks.replyStarted ? 'active' : 'none',
-    receipts: [],
-    answers: complete
+    receipts:
+      followUp && continued && complete
+        ? [
+            {
+              record_id: runId,
+              request_id: answer,
+              state: 'complete',
+              saved: true,
+              cleanup_failures: [],
+              receipt: {
+                conversation_id: a,
+                conversation_revision: '3'.repeat(64),
+                question_run_id: runId,
+                answer_turn_id: 'd'.repeat(32),
+                basis_snapshot_revision: rev,
+                human_approval: false,
+                semantic_validation: 'not_run',
+                citation_validation: 'checked',
+                execution: {},
+              },
+            },
+          ]
+        : [],
+    answers: hasAnswer
       ? [
           {
             turnId: continued ? 'd'.repeat(32) : 'e'.repeat(32),
@@ -274,9 +438,9 @@ function clarificationDetail(runId: string): QuestionDetail {
     local: {
       status: !complete && checks.replyStarted ? 'running' : 'exited',
       phase: '',
-      preview: '',
+      preview: failed ? '이전 질문의 미완성 답변' : '',
       requestId: null,
-      errorCode: null,
+      errorCode: failed ? 'ai_timeout' : null,
       cleanupWarning: false,
     },
   };
@@ -324,6 +488,62 @@ Object.defineProperty(window, 'wiki', {
         }
       : {}),
     connection: { getState: async (): Promise<unknown> => connection },
+    ...(followUp === 'receipt' || templateEdit
+      ? {
+          templates: {
+            list: async (): Promise<unknown> => ({
+              ok: true,
+              data: { items: [], complete: true, truncated: false },
+            }),
+            async save(request: TemplateSaveRequest): Promise<unknown> {
+              checks.templateSaves.push(request);
+              if (templateEdit === 'background')
+                await new Promise<void>((done: () => void): void => {
+                  checks.releaseSave = done;
+                });
+              else if (checks.templateSaves.length === 1)
+                return {
+                  ok: false,
+                  error: {
+                    code: 'conflict',
+                    status: 409,
+                    message: '저장 충돌',
+                  },
+                };
+              return this.read();
+            },
+            read: async (): Promise<unknown> => ({
+              ok: true,
+              data: {
+                template: {
+                  id: b,
+                  revision: checks.templateSaves.length ? '2'.repeat(64) : rev,
+                  name: '점검표',
+                  instructions: checks.templateSaves.length
+                    ? '최신 지침'
+                    : '항목 작성',
+                  exampleQuestions:
+                    checks.templateSaves.length && templateEdit !== 'local'
+                      ? ['최신 질문']
+                      : ['기존 질문'],
+                  filename: '점검표.docx',
+                  sizeBytes: 100,
+                  sha256: rev,
+                  createdAt: '',
+                  updatedAt: '',
+                  archived: false,
+                },
+                generation: {
+                  supported: true,
+                  format: 'docx',
+                  reason: null,
+                  fields: [],
+                },
+              },
+            }),
+          },
+        }
+      : {}),
     // 내려받기는 파일 저장 창을 여는 호스트 기능이므로 요청만 기록합니다.
     fileExports: {
       exportMarkdown: async (request: {
@@ -335,7 +555,46 @@ Object.defineProperty(window, 'wiki', {
             checks.releaseExport = done;
           });
         checks.exports.push({ title: request.title, content: request.content });
-        return { ok: true, data: { started: true } };
+        return { ok: true, data: checks.exportResult };
+      },
+    },
+    resultDrafts: {
+      execute: async (request: ResultDraftRequest): Promise<unknown> => {
+        checks.draftRequests.push(request);
+        if (
+          request.operation !== 'read' ||
+          (request.input.draft_id === t2 && checks.failDraftRead)
+        )
+          return {
+            ok: false,
+            error: { code: 'unavailable', message: '초안 조회 실패' },
+          };
+        const id = request.input.draft_id;
+        return {
+          ok: true,
+          data: {
+            connectionId: 'fixture',
+            access: scope,
+            operation: request.operation,
+            traceId: a,
+            data: {
+              revision: rev,
+              record: {
+                id,
+                kind: 'result-drafts',
+                tenant: scope.tenant,
+                user_id: scope.userId,
+                created_at: '',
+                requests: {},
+                data: { source_result_id: a, source_result_revision: rev },
+              },
+              draft: {
+                title: '온도 기준',
+                content: id === t1 ? '초안 A' : '초안 B',
+              },
+            },
+          },
+        };
       },
     },
     recovery: {
@@ -351,14 +610,30 @@ Object.defineProperty(window, 'wiki', {
         data: {
           activeProvider: 'codex',
           checks: [],
-          settings: {},
-          cliConnection: { status: 'connected' },
+          settings: { provider: 'codex' },
+          cliConnection: {
+            provider: 'codex',
+            status: 'connected',
+            verifiedAt: new URLSearchParams(location.search).has('verified')
+              ? '2026-11-01T00:00:00Z'
+              : null,
+          },
         },
       }),
     },
     questionRuns: {
+      webSearch: async (): Promise<unknown> => ({ web: null }),
+      searchTerms: async (): Promise<unknown> => ({ terms: [] }),
       create: async (request: QuestionCreateRequest): Promise<unknown> => {
         checks.creates.push(request);
+        if (checks.creationError)
+          return {
+            ok: false,
+            error: {
+              code: checks.creationError,
+              message: '질문 접수 기록 저장 실패',
+            },
+          };
         return { ok: true, data: clarificationDetail('8'.repeat(32)) };
       },
       start: async (request: QuestionStartRequest): Promise<unknown> => {
@@ -370,7 +645,7 @@ Object.defineProperty(window, 'wiki', {
         questionRunId: string;
       }): Promise<unknown> => {
         checks.localReads += 1;
-        if (clarificationMode) return { ok: true, data: null };
+        if (clarificationMode || followUp) return { ok: true, data: null };
         const result = {
           ok: true,
           data: {
@@ -408,8 +683,8 @@ Object.defineProperty(window, 'wiki', {
       },
       read: async (request: { questionRunId: string }): Promise<unknown> => (
         (checks.runReads += 1),
-        clarificationMode
-          ? ((checks.replyFinal = checks.replyStarted),
+        clarificationMode || followUp
+          ? ((checks.replyFinal = checks.replyStarted && !checks.holdRetry),
             { ok: true, data: clarificationDetail(request.questionRunId) })
           : {
               ok: true,
@@ -475,11 +750,138 @@ Object.defineProperty(window, 'wiki', {
             }
       ),
     },
+    documents: {
+      content: async (): Promise<unknown> => ({
+        ok: true,
+        data: {
+          connectionId: 'fixture',
+          access: scope,
+          document: '기준.md',
+          revision: '2'.repeat(64),
+          content: '냉각수 105℃',
+        },
+      }),
+    },
     workspace: {
       execute: async (request: WorkspaceRequest): Promise<unknown> => {
         workspaceRequestSchema.parse(request);
         calls.push(request);
-        if (clarificationMode && request.operation === 'appendTurn') {
+        if (preview) {
+          const document = '기준.md';
+          const version = {
+            history_id: 'old.md',
+            revision: rev,
+            size_bytes: 16,
+            archived_at: null,
+            author: null,
+            reason: null,
+          };
+          const result = (data: unknown): unknown => ({
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data,
+            },
+          });
+          if (request.operation === 'savedResult')
+            return result({
+              revision: rev,
+              record: {
+                id: a,
+                kind: 'saved-results',
+                user_id: scope.userId,
+                tenant: scope.tenant,
+                created_at: '',
+                requests: {},
+                data: {
+                  title: '온도 기준',
+                  content: '냉각수 **110℃**',
+                  basis: { documents: [{ document, source_revision: rev }] },
+                  answer_provenance: null,
+                },
+              },
+            });
+          if (request.operation === 'documentVersions')
+            return result({
+              document,
+              current: { revision: '2'.repeat(64) },
+              items: [version],
+              catalog_revision: rev,
+              next_cursor: null,
+              complete: true,
+              truncated: false,
+              skipped: [],
+              requires_refresh: false,
+            });
+          if (request.operation === 'documentVersion')
+            return result({ ...version, document, content: '냉각수 110℃' });
+        }
+        if (
+          request.operation === 'conversations' &&
+          (followUp === 'retry' || followUp === 'history')
+        ) {
+          const answered = checks.backgroundAnswered || checks.replyFinal;
+          return {
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data: {
+                items: [
+                  {
+                    id: a,
+                    status: answered ? 'answered' : 'waiting',
+                    updated_at: '2026-10-29T00:00:00.000Z',
+                    last_answer_id: checks.replyFinal
+                      ? 'd'.repeat(32)
+                      : answered ? answer : null,
+                    unread: answered,
+                  },
+                ],
+                next_cursor: null,
+              },
+            },
+          };
+        }
+        if (
+          followUp &&
+          !checks.delayContext &&
+          request.operation === 'questionContext'
+        )
+          return {
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data: {
+                can_prepare: true,
+                complete: true,
+                truncated: false,
+                skipped: [],
+              },
+            },
+          };
+        if (
+          (clarificationMode || followUp) &&
+          request.operation === 'appendTurn'
+        ) {
+          if (checks.appendError) {
+            const conflict = checks.appendError === 'conflict';
+            checks.externalQuestion = conflict;
+            return {
+              ok: false,
+              error: {
+                code: checks.appendError,
+                status: conflict ? 409 : 503,
+                retry: conflict ? 'reconcile' : 'same_basis',
+                message: '질문 저장 거절',
+              },
+            };
+          }
           if (checks.delayReply) {
             checks.replyDelayed = true;
             await new Promise<void>((done: () => void): void => {
@@ -509,7 +911,7 @@ Object.defineProperty(window, 'wiki', {
           };
         }
         if (
-          clarificationMode &&
+          (clarificationMode || followUp === 'receipt') &&
           request.operation === 'personalReceipt' &&
           request.input.request_id === checks.replyId
         )
@@ -608,7 +1010,7 @@ Object.defineProperty(window, 'wiki', {
         }
         if (request.operation === 'conversation') {
           const id = request.input.record_id;
-          if (clarificationMode && id === a)
+          if ((clarificationMode || followUp) && id === a)
             return {
               ok: true,
               data: {
@@ -758,7 +1160,19 @@ createRoot(root).render(
         ) : (
           // 앱 틀 없이 띄울 때도 말풍선 도움말(Tooltip)이 쓰는 제공자를 둡니다.
           <TooltipProvider>
-            <TestActivity />
+            {templateEdit || preview ? (
+              <RetainedWorkspace
+                render={(route: Location): JSX.Element => (
+                  <Routes location={route}>
+                    <Route path="/artifact" element={<ArtifactPreviewPage />} />
+                    <Route path="/templates" element={<TemplatesPage />} />
+                    <Route path="/documents" element={<p>문서 목록</p>} />
+                  </Routes>
+                )}
+              />
+            ) : (
+              <TestActivity />
+            )}
           </TooltipProvider>
         )}
       </HashRouter>

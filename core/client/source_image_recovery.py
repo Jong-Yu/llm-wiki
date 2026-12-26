@@ -450,9 +450,10 @@ async def _supervise(operation, cancel_file, timeout):
         deadline = asyncio.get_running_loop().time() + timeout
         while not task.done():
             _check_cancel(cancel_file)
-            if asyncio.get_running_loop().time() >= deadline:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
                 raise AnalysisClientError("image_recovery_timeout")
-            await asyncio.wait({task}, timeout=0.1)
+            await asyncio.wait({task}, timeout=min(0.1, remaining))
         _check_cancel(cancel_file)
         return await task
     finally:

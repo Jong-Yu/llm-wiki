@@ -5,6 +5,7 @@ import json
 import asyncio
 from datetime import datetime, timezone, timedelta
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -16,12 +17,13 @@ from core.client.question_grounding import run_grounded_model
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.read_index import read_index, CanonicalIndexUnavailable
 from core.modules.documents.store import StorageBusyError, WikiStore
-from core.modules.knowledge.aggregation import prepare_question
-from core.modules.knowledge.question_evidence import initial_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
+from core.modules.knowledge.aggregation import lookup_question, prepare_question
+from core.modules.knowledge.question_evidence import initial_evidence, read_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
 from core.modules.knowledge.question_index import discover, NAMESPACE, _scope
 from core.modules.ontology.store import OntologyStore
 from core.modules.personal.workflow_io import observe_basis
 from core.modules.reviews.store import ReviewStore
+from core.modules.sources.store import SourceStore
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTITIES, RELATIONS
 from core.tests.poc_knowledge import test_question_grounding as grounding_tests
 from core.tests.poc_knowledge.test_question_grounding_client import FakeAdapter, FakeOwner, step
@@ -46,6 +48,17 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         entities = [{**e, "evidence": quote} for e in ENTITIES]
         OntologyStore(self.wiki).generate("exception.md", source.revision, entities,
             [{**RELATIONS[0], "evidence": quote, "qualifiers": {"polarity": "negative", "condition": "during drydock"}}])
+
+    def test_initial_and_lookup_use_validated_body_lines_when_title_repeats_quote(self):
+        question = "Does A use B?"
+        basis = self.basis(question)
+        evidence = basis["documents"][0]["knowledge"]["claims"][0]["value"]["evidence"]
+        expected = f"s1:{evidence['start_line']}:{evidence['end_line']}"
+        lookup = lookup_question(self.wiki, ACTOR, question=question, documents=["a.md"], max_documents=1)
+        for result in (initial_evidence(basis, question), lookup["evidence"]["knowledge"]):
+            claim = next(item for item in result["items"] if item["kind"] == "claim")
+            self.assertEqual(claim["source_evidence_ids"], [expected])
+            self.assertEqual(resolve_evidence_ids(basis, [expected])[0]["quote"], "A uses B.")
 
     def test_other_document_negative_and_condition_are_served_with_exact_citations(self):
         self.exception()
@@ -170,6 +183,48 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
             prepare_question(self.wiki, ACTOR, documents=["a.md"], required_documents=[], claims=[], source_refs=[],
                 retrieval_scope="selected", lookup_question="A B", search_terms="A")
 
+    def test_lookup_reports_both_preparation_and_discovery_limits(self):
+        for n in range(9):
+            name = f"match-{n}.md"
+            self.document(name, body="A uses B.\n대시보드\n")
+            self.generate(name)
+            if n not in (1, 8):
+                continue
+            with self.subTest(limit=n):
+                result = lookup_question(self.wiki, ACTOR, question="대시보드", documents=[], max_documents=n)
+                retrieval = result["retrieval"]
+                self.assertEqual(retrieval["matched_documents"], n + 1)
+                self.assertEqual(retrieval["candidates_not_prepared"], ["match-1.md"] if n == 1 else [])
+                self.assertEqual(retrieval["left_out"], [])
+                for part in (retrieval, result["evidence"], result):
+                    self.assertFalse(part["complete"])
+                    self.assertTrue(part["truncated"])
+
+    def test_workspace_reserves_selected_original_before_extra_matches(self):
+        sources = SourceStore(self.wiki)
+        staged = sources.stage(BytesIO(b"x" * 20000), kind="file", title="원본", format="txt", filename="a.txt")
+        saved = sources.commit(staged, tenant="team", user_id="alice", request_id=uuid4().hex, authorize=lambda: ACTOR)
+        source = {key: saved[key] for key in ("source_id", "source_version", "source_sha256")}
+        for n in range(9):
+            name = f"match-{n}.md"
+            self.document(name, body="A uses B.\n대시보드\n" + "x" * 10000)
+            self.generate(name)
+        args = dict(documents=[], required_documents=["a.md"], claims=[], source_refs=[source],
+                    retrieval_scope="workspace", lookup_question="대시보드")
+        full = prepare_question(self.wiki, ACTOR, **args)
+        # 상위 8개와 원본만 정확히 들어가는 경계에서 확인한다.
+        limit = sum(len(canonical_json_bytes(item)) for item in full["documents"][:8] + full["originals"])
+        with patch("core.modules.knowledge.aggregation.MAX_AGGREGATE_BYTES", limit):
+            basis = prepare_question(self.wiki, ACTOR, **args)
+        self.assertTrue(basis["can_prepare"], basis["skipped"])
+        self.assertEqual(basis["originals"], full["originals"])
+        self.assertEqual(basis["documents"], full["documents"][:8])
+        self.assertEqual(basis["scope"]["documents"], full["scope"]["documents"][:8])
+        self.assertEqual(basis["retrieval"]["not_prepared_over_budget"], ["match-7.md", "match-8.md"])
+        self.assertEqual(basis["retrieval"]["left_out"], ["size_budget"])
+        with patch("core.modules.knowledge.aggregation.MAX_AGGREGATE_BYTES", limit - 1):
+            self.assertFalse(prepare_question(self.wiki, ACTOR, **args)["can_prepare"])
+
     def test_extra_candidates_over_size_budget_are_left_out_not_failed(self):
         from core.modules.knowledge import aggregation
         for n in range(15):
@@ -272,6 +327,40 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         self.assertTrue(any(i.get("value", {}).get("status") == "pending" for i in result["items"]))
         self.assertFalse(any(c["citation"]["kind"] == "policy" for c in result["citations"]))
 
+    def test_pending_additions_keep_original_entities_when_ids_are_reused(self):
+        from core.modules.reviews.relations import RelationStore
+        from core.modules.reviews.values import _input
+        source = self.document("cities.md", body="A uses B.\nB depends on A.\n")
+        self.generate("cities.md")
+        for kind in ("source", "policy"):
+            state = self.reviews.query("cities.md")
+            replacement = _input(state["machine_graph"]["relations"][0])
+            replacement.update(subject="b", object="a", predicate="depends_on", evidence="B depends on A.")
+            if kind == "policy":
+                replacement.pop("evidence")
+                replacement.pop("provenance")
+            RelationStore(self.wiki, ACTOR).create("cities.md", kind=kind, replacement=replacement,
+                request_id=uuid4().hex, expected_state_revision=state["state_revision"], reason="관계 추가")
+        updated = source.content.replace("A uses B.\nB depends on A.", "서울과 부산")
+        saved = self.wiki.save("cities.md", updated, expected_revision=source.revision)
+        entities = [dict(id=key, label=name, type="place", evidence="서울과 부산")
+                    for key, name in (("a", "서울"), ("b", "부산"))]
+        self.ontology.generate("cities.md", saved.revision, entities, [],
+            expected_state_revision=self.reviews.query("cities.md")["state_revision"])
+        basis = self.basis("서울", ["cities.md"])
+        additions = [row for row in read_evidence(basis, {"action": "claims"})["items"]
+                     if row["kind"] == "authored_relation"]
+        self.assertEqual({row["value"]["kind"] for row in additions}, {"source", "policy"})
+        for row in additions:
+            self.assertEqual(row["value"]["status"], "pending")
+            self.assertEqual({e["id"]: e["label"] for e in row["entities"]}, {"a": "A", "b": "B"})
+        self.assertEqual(basis["retrieval"]["relation_lookup_rows"], 0)
+        self.assertFalse(any(i["kind"] == "authored_relation" for i in initial_evidence(basis, "서울")["items"]))
+        # a.md의 현재 관계 하나와 cities.md의 과거 추가 두 건 모두 A에 연결된다.
+        self.assertEqual(discover(self.wiki, ACTOR, "A", [], [])["relation_lookup_rows"], 3)
+        old = initial_evidence(basis, "A")
+        self.assertEqual(sum(i["kind"] == "authored_relation" for i in old["items"]), 2)
+
     def test_independent_source_relation_and_undo_keep_ledger_and_applicability(self):
         from core.modules.reviews.relations import RelationStore
         from core.modules.reviews.values import _input
@@ -341,6 +430,28 @@ class QuestionPrefetchHTTPTests(ServerFixture):
         selected = self.start(context=self.context_for("selected"))
         self.store.save("unrelated.md", "Separate material.\n", expected_revision=None)
         self.evidence(selected, action="initial")
+
+    def test_draft_acknowledgment_expires_on_second_workspace_change(self):
+        for mode in ("on_demand", "full"):
+            with self.subTest(mode=mode):
+                saved = self.post("/saved-results", {"request_id": uuid4().hex, "title": "검토 결과",
+                    "content": "A는 B를 사용한다.", "context_request": {**self.context_for(), "mode": mode}}, 201)
+                draft = self.post("/result-drafts", {"request_id": uuid4().hex,
+                    "saved_result_id": saved["record"]["id"]}, 201)
+                path = f"/result-drafts/{draft['record']['id']}"
+                self.store.save(f"b-{mode}.md", "추가 문서", expected_revision=None)
+                first = self.get(path)["basis_observation"]
+                self.assertTrue(first["discovery_changed"])
+                self.store.save(f"c-{mode}.md", "다음 문서", expected_revision=None)
+                apply = {"request_id": uuid4().hex, "expected_revision": draft["revision"],
+                    "document": f"out-{mode}.md", "expected_document_revision": None,
+                    "expected_basis_observation": first["observation_revision"], "acknowledge_changed_basis": True}
+                self.post(path + "/applications", apply, 409)
+                latest = self.get(path)["basis_observation"]
+                self.assertNotEqual(first["observation_revision"], latest["observation_revision"])
+                result = self.post(path + "/applications", {**apply, "request_id": uuid4().hex,
+                    "expected_basis_observation": latest["observation_revision"]})
+                self.assertTrue(result["saved"])
 
     def test_initial_query_is_v6_only_and_unserved_ids_are_rejected(self):
         from core.api.v1.knowledge.schemas import QuestionContextRequest

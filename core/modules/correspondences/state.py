@@ -26,6 +26,14 @@ def _states(ledger):
     return latest
 
 
+def _provenance(event, by_id):
+    # 되돌림 이벤트와 복원된 판단의 출처를 구분한다. 최초 정책을 철회하면 출처가 없다.
+    snapshot = event["after"]
+    origin = snapshot["origin_event_id"]
+    return {"kind": "action_log" if event["lane"] == "expert" else snapshot["value"]["basis"]["kind"],
+            "event_id": origin, "state_revision": None if origin is None else by_id[origin]["base_state_revision"]}
+
+
 def _values(states):
     return [event["after"]["value"] for event in states.values() if event["after"]["value"] is not None]
 

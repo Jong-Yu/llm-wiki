@@ -86,6 +86,8 @@ class _ComparisonExecution:
         self.profile = _profile(profile)
         self.directory, self.on_event = Path(directory), on_event
         self.record_id = None
+        self.confirmed = None
+        self.local_record_error = None
         self.sequence = 0
 
     def emit(self, kind, **fields):
@@ -101,11 +103,20 @@ class _ComparisonExecution:
         value = self.base + "/knowledge-comparisons" + ("/" + self.record_id if self.record_id else "") + suffix
         return value + ("?" + urlencode(query) if query else "")
 
-    async def command(self, suffix, fields):
+    def record(self, kind, value, *, required=True):
+        try:
+            write_new(self.directory / f"{kind}-{self.sequence:02d}.json", canonical_json_bytes(value))
+        except OSError:
+            self.local_record_error = "comparison_local_record_failed"
+            if required:
+                raise AnalysisClientError(self.local_record_error) from None
+
+    async def command(self, suffix, fields, *, closing=False):
         """전송을 기록하고 응답 유실은 영수증과 읽기만으로 확인한다."""
         self.sequence += 1
         request = {**fields, **({"profile": self.profile} if self.profile else {})}
-        write_new(self.directory / f"request-{self.sequence:02d}.json", canonical_json_bytes(request))
+        # 로컬 저장 공간이 부족해도 이미 시작한 대조의 실패 보고는 보낸다.
+        self.record("request", request, required=not closing)
         path = self.base + "/knowledge-comparisons" + ("/" + self.record_id if self.record_id else "") + suffix
         try:
             value = await _call(self.http, "POST", path, request)
@@ -124,12 +135,25 @@ class _ComparisonExecution:
                 if record["requests"].get(fields["request_id"]) != canonical_json_hash(fingerprint):
                     raise AnalysisClientError("comparison_receipt_mismatch")
                 self.record_id = record["id"]
-                value = await _call(self.http, "GET", self.endpoint(step_id=fields["request_id"] if suffix == "/steps" else None,
-                                                                   include_target=suffix == ""))
+                try:
+                    value = await _call(self.http, "GET", self.endpoint(step_id=fields["request_id"] if suffix == "/steps" else None,
+                                                                       include_target=suffix == ""))
+                except AnalysisClientError as error:
+                    if suffix != "" or error.code != "conflict":
+                        raise
+                    # 생성이 확인됐지만 기준이 바뀌면 대상 없이 실행 상태만 복구한다.
+                    value = await _call(self.http, "GET", self.endpoint())
+                    if value["currentness"]["status"] != "needs_recheck":
+                        raise
             except Exception:
                 raise original
         self.record_id = value["record"]["id"]
-        write_new(self.directory / f"receipt-{self.sequence:02d}.json", canonical_json_bytes(value))
+        self.confirmed = value
+        # 유실된 생성 응답을 다시 읽었을 때 이미 조회가 있으면 다른 실행을 끝내지 않는다.
+        active = value["status"] == "running" and not value.get("replayed") and (suffix != "" or not value["lookup_count"])
+        self.record("receipt", value, required=active)
+        if self.local_record_error:
+            return {**value, "local_record_error": self.local_record_error}
         return value
 
 
@@ -142,13 +166,16 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
     directory = Path(directory)
     private_directory(directory, exist_ok=False)
     execution = _ComparisonExecution(http, base_url, tenant, profile, directory, on_event)
-    state = await execution.command("", dict(request_id=request_id or uuid4().hex, document=document,
-        source_revision=source_revision, graph_revision=graph_revision, session_id=session_id, job_id=job_id, provider=provider))
-    if state["status"] != "running":
-        return state
-    current_target = state["target_input"] if refresh_target else None
-    execution.emit("started", document=document)
     try:
+        state = await execution.command("", dict(request_id=request_id or uuid4().hex, document=document,
+            source_revision=source_revision, graph_revision=graph_revision, session_id=session_id, job_id=job_id, provider=provider))
+        # 생성 응답을 다시 받았거나 이미 조회한 실행은 진행 중인 기기에 맡긴다.
+        if state["status"] != "running" or state.get("replayed") or state["lookup_count"]:
+            return state
+        execution.emit("started", document=document)
+        if state["currentness"]["status"] == "needs_recheck":
+            raise AnalysisClientError("conflict")
+        current_target = state["target_input"] if refresh_target else None
         terms = state["record"]["data"]["seed_terms"]
         if not terms:
             return await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
@@ -187,17 +214,28 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
         raise AnalysisClientError("comparison_lookup_limit")
     except (Exception, asyncio.CancelledError) as error:
         # 검색 중 실패해도 이미 보관한 조회와 원래 추출은 남긴다. 모델을 자동 재호출하지 않는다.
+        state = execution.confirmed
+        if state is None:
+            raise
         code = error.code if isinstance(error, AnalysisClientError) else "comparison_cancelled" if isinstance(error, asyncio.CancelledError) else "comparison_execution_failed"
         try:
             current = await _call(http, "GET", execution.endpoint())
-            if current["status"] == "running":
-                state = await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=current["revision"],
-                    status="incomplete", candidates=[], excluded=[], unconfirmed=["대조가 완료되지 않았습니다. 조회 이력과 근거를 확인해 주세요."], failure=code))
-            else:
-                state = current
+            # 다른 실행이 추가한 조회를 내 실패로 끝내지 않는다. 조회 직후의 경합도 같은 판본으로 막는다.
+            if current["status"] == "running" and current["revision"] == state["revision"]:
+                try:
+                    current = await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
+                        status="incomplete", candidates=[], excluded=[], unconfirmed=["대조가 완료되지 않았습니다. 조회 이력과 근거를 확인해 주세요."], failure=code),
+                        closing=True)
+                except AnalysisClientError as conflict:
+                    if conflict.code != "conflict":
+                        raise
+                    current = await _call(http, "GET", execution.endpoint())
+            state = current
         except Exception as store_error:
             raise AnalysisClientError("comparison_result_unconfirmed") from store_error
         if isinstance(error, asyncio.CancelledError):
             raise
         execution.emit("finished", status=state["status"], failure=code)
+        if execution.local_record_error:
+            return {**state, "local_record_error": execution.local_record_error}
         return state

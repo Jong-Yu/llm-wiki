@@ -3,15 +3,16 @@
 from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import replace
+import errno
 from hashlib import sha256
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes
 from core.modules.documents.store import DocumentSnapshot
-from core.modules.knowledge import contracts
+from core.modules.knowledge import contracts, impact_links
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.ontology import connections, constants
 from core.modules.ontology.validation import _graph
@@ -167,6 +168,36 @@ class ImpactCaptureReuseTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(result["restoration"]["graph"], "validated_matching_cache")
         self.assertTrue(any(link["change"] == "removed" for link in result["explicit_links"]))
         self.assertEqual(saved.history_path.read_text(), old.content)
+
+    def test_link_stat_failure_cannot_prove_removal_or_complete_coverage(self):
+        collect = impact_links.collect_links
+        target = self.wiki.wiki_dir / "b.md"
+        failed = Mock()
+        failed.stat.side_effect = OSError(errno.EIO, "링크 대상 확인 실패")
+
+        def fail_first_target(ctx):
+            # 연결 목록을 정상적으로 캡처한 뒤 원문 대조에서만 첫 대상 확인에 실패한다.
+            with patch.object(self.wiki, "_document_path", side_effect=[failed, target]):
+                collect(ctx)
+
+        for component, kept in (("current_source", True), ("baseline_source", False)):
+            with self.subTest(component=component):
+                name = component + ".md"
+                old = self.document(name, body="A uses B.\n[대상](b.md)\n")
+                baseline = self.baseline(name)
+                content = old.content + "수정\n" if kept else old.content.replace("[대상](b.md)", "삭제")
+                self.wiki.save(name, content, expected_revision=old.revision)
+                self.generate(name)
+                control = self.impact.query(name, baseline=baseline)
+                self.assertTrue(control["complete"])
+                self.assertEqual([link["change"] for link in control["explicit_links"]],
+                                 ["current"] if kept else ["removed"])
+                with patch.object(impact_links, "collect_links", fail_first_target):
+                    result = self.impact.query(name, baseline=baseline)
+                self.assertFalse(result["complete"])
+                self.assertIn({"document": "b.md", "code": "storage_error", "component": component},
+                              result["skipped"])
+                self.assertEqual([link["change"] for link in result["explicit_links"]], ["current"] if kept else [])
 
     def test_authored_relation_and_other_document_latest_source_are_revalidated(self):
         current = self.reviews.query("b.md")

@@ -51,7 +51,8 @@ def execution(root):
 
 
 def handoff(preceding):
-    turns = [{"role": "user" if index % 2 == 0 else "assistant", "content": f"턴 {index}"} for index in range(preceding)]
+    turns = [{"id": f"{index:032x}", "hash": f"{index:064x}",
+              "role": "user" if index % 2 == 0 else "assistant", "content": f"턴 {index}"} for index in range(preceding)]
     return {"conversation_context": {"turns": turns}, "question": "다음 질문", "basis": BASIS}
 
 
@@ -74,7 +75,18 @@ class QuestionSessionTests(unittest.TestCase):
         module.assemble_question = (lambda handoff, record, resumed=False, seen_turns=None:
             f"이어 가기 프롬프트 seen={seen_turns}" if resumed else prompt)
         try:
-            return asyncio.run(run.run_model(adapter, handoff(preceding), prompt, self.access, self.record))
+            value = handoff(preceding)
+            result, used = asyncio.run(run.run_model(adapter, value, prompt, self.access, self.record))
+            # 모델 완료 뒤 같은 대화 판본에 답변이 저장된 경우를 재현한다.
+            events = handoff(preceding + 1)["conversation_context"]["turns"]
+            events[-1]["content"] = value["question"]
+            data = {**self.record["data"], "question": value["question"], "conversation_context": value["conversation_context"],
+                    "question_turn_id": events[-1]["id"], "question_hash": events[-1]["hash"]}
+            run.run_id = uuid4().hex
+            run.receipt = {"run_id": run.run_id, "saved": True, "state": "complete",
+                           "receipt": {"conversation_id": CONVERSATION}}
+            run.remember_session(result, data, {"record": {"id": CONVERSATION, "events": events}})
+            return result, used
         finally:
             module.assemble_question = original
 

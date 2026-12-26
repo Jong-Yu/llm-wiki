@@ -10,7 +10,7 @@ from uuid import uuid4
 from core.api.dependencies import access_value
 from core.mcp.server import create_server
 from core.mcp.tools.document_management import DOCUMENT_MANAGEMENT_TOOLS, validate_arguments
-from core.modules.documents import changes
+from core.modules.documents import changes, trash
 from core.modules.documents.history import read_version
 from core.modules.documents.metadata import parse_document, render_document
 from core.modules.documents.store import WikiStore
@@ -129,6 +129,19 @@ class DocumentManagementTests(ServerFixture):
         self.assertEqual(restored.metadata, parse_document(current).metadata)
         self.assertEqual(saved.history_path.read_bytes(), b"A uses B.\r\n")
         self.assertEqual(knowledge, self.tree(self.store.data_dir / "_knowledge"))
+
+    def test_update_after_concurrent_trash_is_a_conflict_on_both_transports(self):
+        revision = self.read()["revision"]
+        trash.move_to_trash(WikiStore(self.store.data_dir), "example.md", revision)
+        before = self.tree()
+        payload = {"document": "example.md", "content": "편집본", "expected_revision": revision}
+        response = self.client.put(self.prefix + "/content", headers=self.headers(), json=payload)
+        with self.subTest(transport="http"):
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["error"]["code"], "conflict")
+        with self.subTest(transport="mcp"):
+            self.assertEqual(self.call("wiki_write", **payload)["error"]["code"], "conflict")
+        self.assertEqual(before, self.tree())
 
     def test_cas_conflict_and_missing_versions_preserve_files(self):
         before = self.tree()

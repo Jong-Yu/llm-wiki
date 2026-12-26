@@ -250,6 +250,11 @@ export function useDocumentArtifact(
             readArtifactDraft(active, selectedDraftId, artifact),
           );
           if (!loaded.ok) {
+            // 주소로 고른 초안을 읽기 전에는 이전 편집본이나 새 초안으로 저장할 수 없습니다.
+            if (draftId) {
+              update({ status: 'error', error: loaded.error });
+              return;
+            }
             warning = loaded.error;
           } else if (!cached)
             edit = { ...edit, draft: loaded.data, form: loaded.data.draft };
@@ -366,7 +371,11 @@ export function useDocumentArtifact(
       parsed.data.record.data.source_result_id !== artifact.record.id ||
       parsed.data.record.data.source_result_revision !== artifact.revision ||
       (pending.draftId !== null && parsed.data.record.id !== pending.draftId) ||
-      !parsed.data.record.requests[pending.requestId]
+      !parsed.data.record.requests[pending.requestId] ||
+      (pending.operation === 'edit' &&
+        !parsed.data.record.events.some(
+          (event: { id: string }): boolean => event.id === pending.requestId,
+        ))
     ) {
       report({
         code: 'outcome_unknown',
@@ -387,8 +396,13 @@ export function useDocumentArtifact(
     }
     const edit = current.current.edit;
     if (!edit) return false;
-    // 확인 사이에 다른 편집이 들어오면 최신 revision으로 자동 재전송하지 않습니다.
-    if (loaded.data.revision !== parsed.data.revision) {
+    // 영수증은 조회 시점의 기록입니다. 생성 뒤 첫 편집부터, 수정 뒤에는 다음 편집부터 충돌입니다.
+    const lastEdit = parsed.data.record.events.at(-1);
+    const editedAfterSave =
+      pending.operation === 'create'
+        ? !!lastEdit
+        : lastEdit?.id !== pending.requestId;
+    if (editedAfterSave || loaded.data.revision !== parsed.data.revision) {
       preserve({ ...edit, pending: null });
       update({ inspection: loaded.data });
       report({
@@ -466,14 +480,18 @@ export function useDocumentArtifact(
         const result = await requestArtifactDraft(active, command);
         if (epoch.current !== turn) return;
         if (!result.ok) {
+          // 전송 한도 검사와 복구 기록 저장은 초안 전송 전에 끝나므로 확인할 영수증이 없습니다.
           if (
             [
               'conflict',
               'storage_busy',
               'validation_error',
               'invalid_request',
+              'request_too_large',
               'forbidden',
             ].includes(result.error.code) ||
+            (result.error.status === undefined &&
+              result.error.code.startsWith('recovery_')) ||
             result.error.status === 401 ||
             result.error.status === 403
           )

@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { mock } from 'node:test';
+import { RuntimeSettingsService } from '../../src/main/settings/RuntimeSettingsService';
+import {
+  RUNTIME_CHANNELS,
+  parseRuntimeResult,
+} from '../../src/shared/contracts/runtime.contract';
+import type {
+  RuntimeRequest,
+  RuntimeResult,
+  RuntimeSnapshot,
+} from '../../src/shared/contracts/runtime.contract';
+import type { WebServices } from '../../src/web-test/services';
 import { assignTestWorkspace } from '../poc-ui/assignment';
 import { startWebTestServer } from '../../src/web-test/httpServer';
 import { createWebServices } from '../../src/web-test/services';
@@ -161,6 +173,53 @@ async function verifyWorkspaceDefault(root: string): Promise<number> {
     return checks;
   } finally {
     globalThis.fetch = originalFetch;
+  }
+}
+
+/** 브라우저의 임시 설정 변경과 네이티브 기능 거부를 실제 호출 없이 확인합니다. */
+async function verifyRuntime(services: WebServices): Promise<void> {
+  const execute = async (request: RuntimeRequest): Promise<RuntimeResult> =>
+    parseRuntimeResult(
+      await services.invoke(RUNTIME_CHANNELS.execute, [request]),
+    );
+  const test = mock.method(
+    RuntimeSettingsService.prototype,
+    'testAi',
+    async function (this: RuntimeSettingsService): Promise<RuntimeSnapshot> {
+      return this.snapshot();
+    },
+  );
+  try {
+    const changed = await execute({
+      operation: 'select-effort',
+      effort: 'high',
+    });
+    assert.ok(changed.ok);
+    assert.equal(changed.data.settings.effort, 'high');
+    assert.deepEqual(await execute({ operation: 'read' }), changed);
+    assert.equal(test.mock.callCount(), 0);
+    assert.ok((await execute({ operation: 'test-ai' })).ok);
+    assert.equal(test.mock.callCount(), 1);
+    for (const request of [
+      { operation: 'choose', kind: 'python' },
+      { operation: 'path-options', kind: 'python' },
+      { operation: 'browse-path', kind: 'python' },
+      {
+        operation: 'save-path',
+        kind: 'python',
+        candidateId: '11111111-1111-4111-8111-111111111111',
+      },
+      { operation: 'restore-path', kind: 'python' },
+      { operation: 'connect-cli' },
+      { operation: 'diagnose-claude' },
+      { operation: 'save' },
+    ] as const) {
+      const result = await execute(request);
+      assert.ok(!result.ok);
+      assert.equal(result.error.code, 'web_test_unsupported');
+    }
+  } finally {
+    test.mock.restore();
   }
 }
 
@@ -396,6 +455,8 @@ async function verify(): Promise<void> {
     checks++;
     const state = parseConnectionResult(await post('connection:get-state', []));
     assert(state.ok && state.data.status === 'connected');
+    checks++;
+    await verifyRuntime(services);
     checks++;
     process.stdout.write(
       `웹 모드 ${checks}개, 지도 전송 ${ontologyBoundaryChecks + ontologyWebChecks}묶음, 파일 왕복·경계 ${fileChecks}개, 파일 UI ${fileUiChecks}묶음, 브라우저 취소 ${browserFileChecks}묶음, 원본 HTTP 무결성 ${sourceByteChecks}개, 원본 상세 ${sourceDetailChecks}개, 메모리 복구 ${memoryChecks}묶음, 기본 조회 ${workspaceDefaultChecks}묶음 통과\n`,

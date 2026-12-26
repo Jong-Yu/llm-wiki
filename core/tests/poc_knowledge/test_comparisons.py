@@ -1,6 +1,7 @@
 """대조의 실제 검색·개인 보관·5회·충돌·응답 유실 경계를 격리 자료에서 검증한다."""
 
 import asyncio
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
@@ -14,6 +15,7 @@ from unittest.mock import patch
 
 import httpx2
 from jsonschema import Draft202012Validator
+from core.api.dependencies import access_value
 from core.client.ai.codex import _strict_schema
 from core.client.comparison import run_comparison, comparison_schema
 from core.common.json_codec import canonical_json_hash
@@ -22,9 +24,10 @@ from core.modules.personal.store import PersonalStore, PersonalConflictError, Pe
 from core.modules.access.policy import AccessDenied, AccessPolicy
 from core.modules.access.auth import initialize_auth
 from core.tests.poc_access.fixtures import grant_test_membership
-from core.modules.documents.store import WikiStore
+from core.modules.documents.store import WikiStore, StorageBusyError
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
+from core.modules.reviews.values import _input
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTITIES, RELATIONS
 from core.runtime.application import create_application
 
@@ -95,6 +98,55 @@ class ComparisonFixture(KnowledgeFixture):
 class SingleDocumentComparisonTests(ComparisonFixture, unittest.TestCase):
     documents = ("a.md",)
 
+    def read_both(self, state, ref):
+        for operation in ("read", "document"):
+            state = self.step(state, operation=operation, terms=None, reference_id=ref["reference_id"])
+            yield state["lookup_result"]
+
+    def test_source_without_ontology_retains_content_and_missing_coverage(self):
+        source = self.document("b.md", body="문서 지침\n")
+        state = self.step(self.create(), terms=["문서 지침"])
+        ref, = state["references"]
+        for result in self.read_both(state, ref):
+            document, = result["documents"]
+            self.assertEqual(document["entities"], [])
+            self.assertEqual(result["snapshot"]["quote"], "문서 지침")
+            self.assertFalse(result["complete"])
+            self.assertIn("ontology_missing", [item["reason"] for item in result["skipped"]])
+        self.assertEqual(document["content"], source.content)
+
+    def test_source_anchor_endpoint_is_retained_without_an_entity(self):
+        source = self.document("b.md", plain=True)
+        anchor = dict(kind="source_anchor", document="b.md", source_revision=source.revision,
+                      quote="B", start_line=1, end_line=1, occurrence=0)
+        self.ontology.generate("b.md", source.revision, deepcopy(ENTITIES),
+                               [dict(RELATIONS[0], object=anchor)], schema_version=4)
+        state = self.step(self.create(), terms=["uses"])
+        ref = next(item for item in state["references"] if item["match_origin"] == "machine")
+        for result in self.read_both(state, ref):
+            document, = result["documents"]
+            self.assertEqual(result["snapshot"]["object"], anchor)
+            self.assertEqual(document["claims"][0]["value"]["object"], anchor)
+            self.assertEqual([item["id"] for item in document["entities"]], ["a"])
+
+    def test_reviewed_endpoint_includes_original_and_edited_entities(self):
+        source = self.document("b.md", body="A uses B.\nA uses C.\n")
+        self.ontology.generate("b.md", source.revision,
+            [*deepcopy(ENTITIES), dict(id="c", label="C", type="system", evidence="A uses C.")], deepcopy(RELATIONS))
+        current = self.reviews.query("b.md")
+        claim, = current["claims"]
+        replacement = dict(_input(claim["value"]), object="c", evidence="A uses C.")
+        self.reviews.review("b.md", action="edit", claim_id=claim["claim_id"], replacement=replacement,
+            expected_state_revision=current["state_revision"], reason="관계 대상 수정", actor=ACTOR)
+        state = self.step(self.create(), terms=["uses"])
+        ref = next(item for item in state["references"] if item["match_origin"] == "reviewed")
+        for result in self.read_both(state, ref):
+            document, = result["documents"]
+            self.assertEqual(result["snapshot"]["object"], "c")
+            self.assertEqual(document["claims"][0]["value"]["object"], "b")
+            self.assertEqual(document["claims"][0]["reviewed_value"]["object"], "c")
+            self.assertCountEqual([item["id"] for item in document["entities"]], ["a", "b", "c"])
+
     def test_complete_scope_proof_survives_new_document_and_receipt_replay(self):
         self.accept("a.md")
         initial = self.create()
@@ -144,6 +196,40 @@ class SingleDocumentComparisonTests(ComparisonFixture, unittest.TestCase):
 
 
 class ComparisonStoreTests(ComparisonFixture, unittest.TestCase):
+    def test_completed_anchor_lookup_detects_policy_only_change(self):
+        state = self.step(self.create(), terms=["b.md"])
+        ref, = state["references"]
+        self.assertEqual(ref["target_ref"]["kind"], "anchor")
+        opened = self.step(state, operation="document", terms=None, reference_id=ref["reference_id"])
+        finished = self.finish(opened)
+        self.assertEqual(finished["currentness"]["status"], "current")
+        current = self.reviews.query("b.md")
+        claim, = current["claims"]
+        replacement = dict(_input(claim["value"]), predicate="depends_on")
+        replacement.pop("evidence")
+        replacement.pop("provenance")
+        self.reviews.policy("b.md", claim_id=claim["claim_id"], replacement=replacement,
+            expected_state_revision=current["state_revision"], reason="의존 관계 판단", actor=ACTOR)
+        read = self.comparisons.read(finished["record"]["id"])
+        self.assertEqual(read["currentness"]["status"], "needs_recheck")
+        self.assertEqual(read["currentness"]["changed"], ["b.md"])
+        self.assertEqual(read["record"], finished["record"])
+
+    def test_create_returns_validated_target_when_review_follows_publication(self):
+        personal = self.comparisons.personal
+        create = personal.create
+        def publish(*args, **kwargs):
+            made = create(*args, **kwargs)
+            self.accept("a.md")
+            return made
+        with patch.object(personal, "create", publish):
+            state = self.create()
+        self.assertEqual(state["target_input"]["basis"], state["record"]["data"]["basis"])
+        self.assertEqual(state["target_input"]["claims"][0]["decision"], "unreviewed")
+        self.assertEqual(state["currentness"]["status"], "needs_recheck")
+        with self.assertRaises(PersonalConflictError):
+            self.step(state)
+
     def test_batch_search_deduplicates_exact_item_and_preserves_review_status(self):
         before = {p: raw for p, raw in self.tree().items() if not p.startswith("_personal/")}
         initial = self.create()
@@ -342,7 +428,94 @@ class ComparisonHttpTests(unittest.IsolatedAsyncioTestCase):
                     source_revision=self.state["source_revision"], graph_revision=self.state["graph_revision"],
                     session_id="same-stored-id", provider="codex", directory=self.root / uuid4().hex)
 
-    async def exercise(self, adapter, *, lose=None, refresh_target=False):
+    async def completion(self, documents):
+        """지정 문서의 첫 주장을 같은 주장으로 대응시켜 완료 요청을 준비한다."""
+        http = await self.enterAsyncContext(httpx2.AsyncClient(transport=httpx2.ASGITransport(app=self.app),
+            base_url=f"{self.base}/api/v1/tenants/{self.tenant}/",
+            headers={"Authorization": "Bearer " + self.user["token"]}))
+        context = {"documents": documents}
+        baseline = await http.post("saved-results", json=dict(request_id=uuid4().hex, title="기준",
+            content="기존 결과", context_request=context))
+        self.assertEqual(baseline.status_code, 201, baseline.text)
+        references, mappings = [], []
+        for name in documents:
+            state = ReviewStore(self.scope.store).query(name)
+            claim_id = state["claims"][0]["claim_id"]
+            references.append(dict(document=name, claim_id=claim_id, state_revision=state["state_revision"]))
+            mappings.append(dict(document=name, old_claim_id=claim_id, new_claim_id=claim_id,
+                                 disposition="same", reason="같은 주장"))
+        made = await http.post("comparisons", json=dict(request_id=uuid4().hex, title="비교", mappings=mappings,
+            context_request=context, baseline_result_id=baseline.json()["data"]["record"]["id"]))
+        self.assertEqual(made.status_code, 201, made.text)
+        data = made.json()["data"]
+        return http, f"comparisons/{data['record']['id']}/completions", dict(request_id=uuid4().hex,
+            expected_revision=data["revision"], outcome="reviewed", reason="검토 완료", reviewed_claims=references)
+
+    def accept(self, name):
+        reviews = ReviewStore(self.scope.store)
+        state = reviews.query(name)
+        return reviews.review(name, action="accept", claim_id=state["claims"][0]["claim_id"],
+            expected_state_revision=state["state_revision"], actor=access_value(self.scope), reason="원문 확인")
+
+    async def test_completion_preserves_source_review_under_policy(self):
+        claim = self.state["claims"][0]
+        replacement = {k: v for k, v in claim["value"].items() if k not in {"evidence", "provenance"}}
+        ReviewStore(self.scope.store).policy("a.md", claim_id=claim["claim_id"],
+            replacement={**replacement, "predicate": "depends_on"}, expected_state_revision=self.state["state_revision"],
+            actor=access_value(self.scope), reason="업무 판단")
+        async with self.app.router.lifespan_context(self.app):
+            http, path, body = await self.completion(["a.md"])
+            self.assertEqual((await http.post(path, json=body)).status_code, 422)
+            accepted = self.accept("a.md")
+            body["reviewed_claims"][0]["state_revision"] = accepted["state_revision"]
+            response = await http.post(path, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            event, = response.json()["data"]["record"]["events"]
+            self.assertEqual(event["verified_reviews"][0]["decision"], "accept")
+
+    async def test_completion_blocks_undo_until_publication(self):
+        accepted = self.accept("a.md")
+        async with self.app.router.lifespan_context(self.app):
+            http, path, body = await self.completion(["a.md"])
+            competing = ReviewStore(WikiStore(self.scope.store.data_dir, lock_timeout_seconds=0))
+            def undo():
+                competing.undo("a.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"],
+                               reason="승인 취소", actor=access_value(self.scope))
+            publish = PersonalStore._publish
+            def during_publish(store, *args):
+                with self.assertRaises(StorageBusyError):
+                    undo()
+                publish(store, *args)
+            with patch.object(PersonalStore, "_publish", during_publish):
+                response = await http.post(path, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            undo()
+            self.assertTrue((await http.post(path, json=body)).json()["data"]["replayed"])
+            stale = {**body, "request_id": uuid4().hex, "expected_revision": response.json()["data"]["revision"]}
+            self.assertEqual((await http.post(path, json=stale)).status_code, 409)
+
+    async def test_completion_does_not_release_first_document_before_second_review(self):
+        accepted = self.accept("a.md")
+        self.accept("b.md")
+        async with self.app.router.lifespan_context(self.app):
+            http, path, body = await self.completion(["a.md", "b.md"])
+            lock = WikiStore._write_lock
+            observed = []
+            @contextmanager
+            def undo_at_first_unlock(store):
+                with lock(store):
+                    yield
+                if not observed:
+                    record = PersonalStore(self.scope)._read("comparisons", path.split("/")[1])
+                    observed.append(len(record["events"]))
+                    ReviewStore(self.scope.store).undo("a.md", event_id=accepted["event_id"],
+                        expected_state_revision=accepted["state_revision"], reason="승인 취소", actor=access_value(self.scope))
+            with patch.object(WikiStore, "_write_lock", undo_at_first_unlock):
+                response = await http.post(path, json=body)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(observed, [1])
+
+    async def exercise(self, adapter, *, lose=None, refresh_target=False, request_id=None):
         async with self.app.router.lifespan_context(self.app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app=self.app), base_url=self.base,
                 headers={"Authorization": "Bearer " + self.user["token"]}) as http:
@@ -354,7 +527,77 @@ class ComparisonHttpTests(unittest.IsolatedAsyncioTestCase):
                             raise OSError("response loss after actual commit")
                         return response
                     http.request = request
-                return await run_comparison(http, adapter, **self.arguments(), refresh_target=refresh_target)
+                return await run_comparison(http, adapter, **self.arguments(), refresh_target=refresh_target,
+                                            request_id=request_id)
+
+    async def test_running_creation_replay_skips_search_and_model(self):
+        store = ComparisonStore(self.scope)
+        request_id = uuid4().hex
+        args = self.arguments()
+        original = store.create(request_id=request_id, before_commit=lambda: None, **{
+            key: args[key] for key in ("document", "source_revision", "graph_revision", "session_id", "provider")})
+        calls = []
+        async def adapter(**kwargs):
+            calls.append(1)
+            return {}
+        replay = await self.exercise(adapter, request_id=request_id, refresh_target=True)
+        self.assertEqual(calls, [])
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["status"], "running")
+        self.assertEqual(store.read(original["record"]["id"])["revision"], original["revision"])
+
+    async def test_lost_create_response_after_review_releases_session(self):
+        create = PersonalStore.create
+        def publish(store, *args, **kwargs):
+            made = create(store, *args, **kwargs)
+            ReviewStore(self.scope.store).review("a.md", action="accept", claim_id=self.state["claims"][0]["claim_id"],
+                expected_state_revision=self.state["state_revision"], reason="대조 시작 직후 검토", actor=made["record"]["actor"])
+            return made
+        calls = []
+        async def adapter(**kwargs):
+            calls.append(1)
+            return dict(action="finish", terms=[], reference_id=None, status="complete",
+                        candidates=[], excluded=[], unconfirmed=[])
+        with patch.object(PersonalStore, "create", publish):
+            result = await self.exercise(adapter, lose="/knowledge-comparisons", refresh_target=True)
+        self.assertEqual(calls, [])
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["lookup_count"], 0)
+        self.assertEqual(result["currentness"]["status"], "needs_recheck")
+        args = self.arguments()
+        next_run = ComparisonStore(self.scope).create(request_id=uuid4().hex, before_commit=lambda: None, **{
+            key: args[key] for key in ("document", "source_revision", "graph_revision", "session_id", "provider")})
+        self.assertEqual(next_run["status"], "running")
+        self.assertNotEqual(next_run["record"]["id"], result["record"]["id"])
+
+    async def test_result_conflict_does_not_finalize_another_lookup(self):
+        store = ComparisonStore(self.scope)
+        async def adapter(*, prompt, **kwargs):
+            record_id = json.loads(prompt.split("\n", 1)[1])["comparison_id"]
+            state = store.read(record_id)
+            store.step(record_id, request_id=uuid4().hex, expected_revision=state["revision"],
+                       operation="search", terms=["B"], before_commit=lambda: None)
+            return dict(action="finish", terms=[], reference_id=None, status="complete",
+                        candidates=[], excluded=[], unconfirmed=[])
+        result = await self.exercise(adapter)
+        self.assertEqual(result["status"], "running")
+        self.assertEqual(result["lookup_count"], 2)
+        self.assertIsNone(store.read(result["record"]["id"])["result"])
+
+    async def test_lookup_during_failure_submission_is_only_observed(self):
+        finish = ComparisonStore.finish
+        def advance(store, record_id, **fields):
+            store.step(record_id, request_id=uuid4().hex, expected_revision=fields["expected_revision"],
+                       operation="search", terms=["B"], before_commit=lambda: None)
+            return finish(store, record_id, **fields)
+
+        async def invalid(**kwargs):
+            return {}
+        with patch.object(ComparisonStore, "finish", advance):
+            result = await self.exercise(invalid)
+        self.assertEqual(result["status"], "running")
+        self.assertEqual(result["lookup_count"], 2)
+        self.assertIsNone(result["result"])
 
     async def test_real_http_loop_search_read_research_finish_and_references(self):
         calls = []

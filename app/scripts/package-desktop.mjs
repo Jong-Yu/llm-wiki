@@ -1,5 +1,14 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { access, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import {
+  access,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  rmdir,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import {
@@ -10,6 +19,7 @@ import {
   Arch,
 } from 'app-builder-lib';
 import { getPath7za } from 'app-builder-lib/out/toolsets/7zip.js';
+import { lockPackageOutput } from './release-workspace.mjs';
 
 const appRoot = resolve(import.meta.dirname, '..');
 const projectRoot = dirname(appRoot);
@@ -67,14 +77,6 @@ if (portable) {
     version,
     `${platform}-${architecture}`,
   );
-  // 이미 생성한 포터블 배포물이나 다른 작업의 출력은 덮어쓰지 않습니다.
-  await access(resolve(appRoot, output))
-    .then(() => {
-      throw new Error(`Portable output already exists: ${output}`);
-    })
-    .catch((error) => {
-      if (error.code !== 'ENOENT') throw error;
-    });
   const key = windows ? 'win' : mac ? 'mac' : 'linux';
   config[key] = {
     ...config[key],
@@ -90,6 +92,9 @@ if (portable) {
   };
 }
 config.directories.output = output ?? 'release';
+const destination = resolve(appRoot, config.directories.output);
+let owner;
+let claimed;
 let staging;
 const failures = [];
 const cancellation = new CancellationToken();
@@ -198,6 +203,20 @@ async function prepareRuntime(python, args) {
 }
 
 try {
+  checkInterrupted();
+  owner = await lockPackageOutput(appRoot, destination);
+  if (portable) {
+    // 마지막 폴더를 직접 만든 실행만 이 경로에 빌드합니다.
+    await mkdir(dirname(destination), { recursive: true });
+    try {
+      await mkdir(destination);
+    } catch (error) {
+      if (error.code === 'EEXIST')
+        throw new Error(`Portable output already exists: ${output}`);
+      throw error;
+    }
+    claimed = await lstat(destination);
+  }
   checkInterrupted();
   if (windows) {
     // 실행기 준비는 배포 폴더 밖의 전용 임시 공간에서 끝내고 정규 경로만 Python에 전달합니다.
@@ -311,6 +330,22 @@ try {
       // 정리 실패가 앞선 포장 실패의 원인을 숨기지 않도록 함께 보고합니다.
       failures.push(cleanupError);
     }
+  }
+  if (claimed && (failures.length || interrupted)) {
+    // 다른 작업이 경로를 교체했거나 부분 산출물이 있으면 보존합니다.
+    try {
+      const current = await lstat(destination);
+      if (current.ino === claimed.ino && current.dev === claimed.dev)
+        await rmdir(destination);
+    } catch (error) {
+      if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code))
+        failures.push(error);
+    }
+  }
+  try {
+    await owner?.close();
+  } catch (error) {
+    failures.push(error);
   }
   process.removeListener('SIGINT', onSigint);
   process.removeListener('SIGTERM', onSigterm);

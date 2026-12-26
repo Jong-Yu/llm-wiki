@@ -155,8 +155,10 @@ def private_directory(value, *, exist_ok=True):
             if not path.exists():
                 try:
                     files.CreateDirectory(str(path), _attributes())
-                except types.error:
-                    raise ClientPlatformError("windows_directory_unavailable") from None
+                except types.error as error:
+                    # 다른 실행이 먼저 만든 공유 루트도 아래 핸들·ACL 검사를 거친다.
+                    if not exist_ok or getattr(error, "winerror", None) != 183:
+                        raise ClientPlatformError("windows_directory_unavailable") from None
             elif not exist_ok:
                 raise FileExistsError(path)
             with _win_handle(path, directory=True):

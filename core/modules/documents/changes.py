@@ -12,6 +12,8 @@ from core.common.read_changes import before_change
 from core.common.read_metrics import increment, span
 
 MAX_LEDGER_BYTES = 8 * 1024 * 1024
+# 확정할 때 바뀌는 두 필드 중 hash는 고정 길이이므로 상태 문자열만큼만 늘어난다.
+_COMMIT_GROWTH = len(b"committed") - len(b"pending")
 _HEX = re.compile(r"[0-9a-f]{64}")
 _ID = re.compile(r"[0-9a-f]{32}")
 _ACTOR = {"user_id", "tenant", "profile_id", "domain", "viewpoint", "policy_revision"}
@@ -66,11 +68,11 @@ def load(store, document):
     try:
         increment("canonical_reads")
         with span("canonical_read"), open_regular(store, _path(store, document)) as stream:
-            raw = stream.read(MAX_LEDGER_BYTES + 1)
+            raw = stream.read(MAX_LEDGER_BYTES + _COMMIT_GROWTH + 1)
     except FileNotFoundError:
         return {"schema_version": 1, "document": document, "entries": []}
     try:
-        if len(raw) > MAX_LEDGER_BYTES:
+        if len(raw) > MAX_LEDGER_BYTES + _COMMIT_GROWTH:
             raise ValueError()
         value = json.loads(raw, object_pairs_hook=_pairs)
         if (type(value) is not dict or set(value) != {"schema_version", "document", "entries"}
@@ -104,15 +106,25 @@ def load(store, document):
                 validate_history_id(entry["history_id"])
             ids.add(entry["change_id"])
             previous = entry["hash"]
+        # 예전 한도 안에서 기록된 pending을 확정한 정규 인코딩만 초과분을 허용한다.
+        if len(raw) > MAX_LEDGER_BYTES and (not value["entries"]
+                or value["entries"][-1]["status"] != "committed" or raw != canonical_json_bytes(value)):
+            raise ValueError()
         return value
     except (OSError, ValueError, TypeError, KeyError, RecursionError) as error:
         raise AuthorshipCorruptError("Invalid authorship journal") from error
 
 
-def _write(store, document, ledger, cleanup_failures):
+def _write(store, document, ledger, cleanup_failures, *, recovering=False):
     ledger["document"] = document
     raw = canonical_json_bytes(ledger)
-    if len(raw) > MAX_LEDGER_BYTES:
+    status = ledger["entries"][-1]["status"]
+    limit = MAX_LEDGER_BYTES
+    if status == "pending":
+        limit -= _COMMIT_GROWTH
+    elif recovering and status == "committed":
+        limit += _COMMIT_GROWTH
+    if len(raw) > limit:
         raise AuthorshipCorruptError("Authorship journal exceeds its limit")
     path = _path(store, document)
     before_change(store, "wiki", path.relative_to(store.data_dir).as_posix())
@@ -153,7 +165,7 @@ def reconcile(store, document, revision, cleanup_failures):
     if ledger["entries"] and ledger["entries"][-1]["status"] == "pending":
         entry = ledger["entries"][-1]
         _set_status(entry, _status(store, document, entry, revision))
-        _write(store, document, ledger, cleanup_failures)
+        _write(store, document, ledger, cleanup_failures, recovering=True)
     return ledger
 
 

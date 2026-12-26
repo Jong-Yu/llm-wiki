@@ -6,13 +6,13 @@ D-175: 휴지통에 30일 넘게 있던 원본은 목록을 읽을 때 모든 �
 from datetime import datetime, timezone
 import json
 import os
+import shutil
 
 from core.common.cleanup import cleanup_details
 from core.common.read_changes import before_change
-from core.modules.documents.trash import (PURGE_AFTER, finish_pending, log_purge, purge_at,
-    remove_tree, write_record)
+from core.modules.documents.trash import PURGE_AFTER, log_purge, purge_at, write_record
 from . import files, queries, validation
-from .contracts import SourceConflictError, SourceCorruptError, identifier, HEX
+from .contracts import SourceConflictError, SourceCorruptError, identifier, HEX, ID
 
 
 def path(self, source_id):
@@ -50,6 +50,10 @@ def was_purged(self, source_id):
     """카탈로그 유실과 구분하기 위해 원본 폴더까지 사라진 등록의 삭제 기록을 검증한다."""
     if (self.sources_dir / identifier(source_id)).exists() or path(self, source_id).exists():
         return False
+    return _logged(self, source_id)
+
+
+def _logged(self, source_id, *, catalog=None, deleted_at=None):
     try:
         with files.open_regular(self.store, self.store.data_dir / "_trash/purge-log-sources.jsonl") as stream:
             for line in stream:
@@ -57,6 +61,9 @@ def was_purged(self, source_id):
                 if (type(entry) is dict and entry.get("kind") == "source" and entry.get("source_id") == source_id
                         and set(entry) == {"kind", "source_id", "title", "deleted_at", "purged_at", "versions"}
                         and type(entry["title"]) is str and type(entry["versions"]) is int and entry["versions"] > 0
+                        and (deleted_at is None or entry["deleted_at"] == deleted_at)
+                        and (catalog is None or (entry["title"] == catalog["title"]
+                                                 and entry["versions"] == len(catalog["versions"])))
                         and datetime.fromisoformat(entry["deleted_at"]).tzinfo is not None
                         and datetime.fromisoformat(entry["purged_at"]).tzinfo is not None):
                     return True
@@ -105,13 +112,61 @@ def set_state(self, source_id, expected_registration_revision, *, restore=False,
     return {**_project(catalog, record), "cleanup_failures": cleanup_details(self.store.data_dir, failures)}
 
 
+def _pending_sources(self, pending, failed):
+    """이전 저장기가 임의 이름으로 분리한 폴더도 카탈로그로 식별한다."""
+    store = self.store
+    found = {}
+    for name in files.entries(store, pending):
+        try:
+            directory = pending / identifier(name)
+            contents = files.entries(store, directory)
+            if not contents and was_purged(self, name):
+                directory.rmdir()
+                continue
+            if "catalog.json" in contents:
+                raw = files.read_json(store, directory / "catalog.json")
+                source_id = identifier(raw.get("source_id"))
+                catalog = validation.catalog(raw, source_id)
+                if self._catalog_path(source_id).exists():
+                    found[source_id] = None
+                    raise SourceCorruptError("분리된 원본과 같은 등록이 있습니다.")
+            else:
+                # 구형 배치는 판본만 분리되고 카탈로그는 _registrations에 남을 수 있다.
+                if not contents or not all(ID.fullmatch(item) for item in contents):
+                    raise SourceCorruptError("분리된 원본을 확인할 수 없습니다.")
+                manifests = [validation.manifest(files.read_json(store, directory / version / "manifest.json"),
+                                                 source_version=version) for version in contents]
+                source_id = manifests[0]["source_id"]
+                catalog = queries.get_source_locked(self, source_id, include_deleted=True)
+                if any(item not in catalog["versions"] for item in manifests):
+                    raise SourceCorruptError("분리된 판본과 등록이 일치하지 않습니다.")
+            if (self.sources_dir / source_id).exists() or source_id in found:
+                found[source_id] = None
+                raise SourceCorruptError("같은 원본의 폴더가 여러 개 있습니다.")
+            if not path(self, source_id).exists():
+                # 표식을 지운 직후 중단된 경우 마지막 카탈로그만 정리한다.
+                if contents != ["catalog.json"] or not _logged(self, source_id, catalog=catalog):
+                    raise SourceCorruptError("분리된 원본의 삭제 기록을 확인할 수 없습니다.")
+                (directory / "catalog.json").unlink()
+                directory.rmdir()
+                continue
+            found[source_id] = (directory, catalog)
+        except (OSError, ValueError, TypeError) as error:
+            failed.append({"code": "purge_failed", "detail": type(error).__name__})
+    return found
+
+
 def purge_expired(self, now=None):
     """30일이 지난 휴지통 원본의 판본·카탈로그·표식을 지운다. 호출자는 조정 잠금을 가지고 있어야 한다."""
     now = now or datetime.now(timezone.utc)
     store = self.store
     root = store.data_dir / "_trash" / "sources"
     purged, failed = [], []
-    finish_pending(store, "_purging-sources")
+    pending = store.data_dir / "_trash" / "_purging-sources"
+    try:
+        detached = _pending_sources(self, pending, failed)
+    except (OSError, ValueError) as error:
+        return {"purged": [], "failed": [{"code": "purge_failed", "detail": type(error).__name__}]}
     for name in files.entries(store, root):
         try:
             if not name.endswith(".json"):
@@ -120,18 +175,41 @@ def purge_expired(self, now=None):
             record = state(self, source_id)
             if record["state"] != "trashed" or datetime.fromisoformat(record["deleted_at"]) + PURGE_AFTER > now:
                 continue
-            catalog = queries.get_source_locked(self, source_id, include_deleted=True)
+            resuming = source_id in detached
+            if resuming:
+                if detached[source_id] is None:
+                    continue
+                directory, catalog = detached[source_id]
+            else:
+                catalog = queries.get_source_locked(self, source_id, include_deleted=True)
+                directory = pending / source_id
+                if directory.exists():
+                    raise SourceCorruptError("원본을 분리할 위치가 이미 사용 중입니다.")
+            if catalog["registration_revision"] != record["registration_revision"]:
+                raise SourceCorruptError("휴지통 표식과 등록 판본이 일치하지 않습니다.")
             catalog_path = self._catalog_path(source_id)
             before_change(store, "registration", catalog_path.relative_to(store.data_dir).as_posix())
             before_change(store, "registration", path(self, source_id).relative_to(store.data_dir).as_posix())
-            # 판본 파일(새·옛 배치 모두 _sources/<id> 아래)을 먼저 떼어 낸 뒤 옛 카탈로그와 표식을 지운다.
-            remove_tree(store, self.sources_dir / source_id, "_purging-sources")
-            if catalog_path.parent == self.registrations_dir and catalog_path.exists():
-                os.unlink(catalog_path)
+            if not resuming:
+                files.mkdir(store, pending)
+                if not (self.sources_dir / source_id).is_dir():
+                    raise SourceCorruptError("원본 판본 폴더를 확인할 수 없습니다.")
+                os.rename(self.sources_dir / source_id, directory)
+            if catalog_path.parent == self.registrations_dir:
+                os.rename(catalog_path, directory / "catalog.json")
+            # 판본 삭제가 중단돼도 표식과 대조할 카탈로그는 마지막까지 남긴다.
+            versions = [entry for entry in files.entries(store, directory) if entry != "catalog.json"]
+            if any(entry != "versions" and not ID.fullmatch(entry) for entry in versions):
+                raise SourceCorruptError("분리된 원본에 알 수 없는 항목이 있습니다.")
+            for entry in versions:
+                shutil.rmtree(directory / entry)
+            if not resuming or not _logged(self, source_id, catalog=catalog, deleted_at=record["deleted_at"]):
+                log_purge(store, {"kind": "source", "source_id": source_id, "title": catalog["title"],
+                    "deleted_at": record["deleted_at"], "purged_at": now.isoformat(),
+                    "versions": len(catalog["versions"])}, "purge-log-sources.jsonl")
             os.unlink(path(self, source_id))
-            log_purge(store, {"kind": "source", "source_id": source_id, "title": catalog["title"],
-                "deleted_at": record["deleted_at"], "purged_at": now.isoformat(),
-                "versions": len(catalog["versions"])}, "purge-log-sources.jsonl")
+            os.unlink(directory / "catalog.json")
+            directory.rmdir()
             purged.append(source_id)
         except (OSError, ValueError, TypeError) as error:
             failed.append({"code": "purge_failed", "detail": type(error).__name__})

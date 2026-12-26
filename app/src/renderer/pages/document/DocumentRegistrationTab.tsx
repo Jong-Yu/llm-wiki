@@ -26,6 +26,7 @@ import { documentTaskScope } from '../tasks/documentTaskScope';
 type DocumentRegistrationTabProps = {
   document: string;
   sourceId: string | null;
+  sourceVersion: string | null;
 };
 type Found =
   | { kind: 'task'; taskId: string; task: DocumentTask }
@@ -36,13 +37,14 @@ type Found =
 const MAX_JOB_PAGES = 5;
 
 /**
- * 이 문서(또는 원본)를 만든 등록 작업을 찾습니다.
+ * 이 문서를 만든 등록 작업을 찾습니다. 연결된 원본이 있으면 판본까지 대조합니다.
  * 이 PC의 등록 기록을 먼저 보고, 없으면 내 서버 작업에서 같은 원본을 찾습니다. 찾기만 하고 실행하지 않습니다.
  */
 async function findRegistration(
   scope: ImportScope,
   document: string,
   sourceId: string | null,
+  sourceVersion: string | null,
 ): Promise<Found> {
   let complete = true;
   const tasks = await documentTaskApi.list(documentTaskScope(scope));
@@ -50,8 +52,10 @@ async function findRegistration(
     const task = tasks.data.items
       .filter(
         (item: DocumentTask): boolean =>
-          item.targetDocument === document ||
-          (sourceId !== null && item.source.sourceId === sourceId),
+          item.targetDocument === document &&
+          (sourceId === null ||
+            (item.source.sourceId === sourceId &&
+              item.source.sourceVersion === sourceVersion)),
       )
       .sort((left: DocumentTask, right: DocumentTask): number =>
         right.createdAt.localeCompare(left.createdAt),
@@ -65,11 +69,19 @@ async function findRegistration(
     const result = await documentTaskApi.listAnalyses({
       connectionId: scope.connectionId,
       sourceId,
+      targetDocument: document,
       cursor,
     });
     if (!result.ok) throw new Error(result.error.message);
     for (const job of result.data.items)
-      if (!newest || job.created_at > newest.created_at) newest = job;
+      if (
+        job.source_ref.source_id === sourceId &&
+        job.source_ref.source_version === sourceVersion &&
+        job.targets.length === 1 &&
+        job.targets[0].document === document &&
+        (!newest || job.created_at > newest.created_at)
+      )
+        newest = job;
     if (!result.data.complete) complete = false;
     cursor = result.data.nextCursor;
     if (cursor === null) break;
@@ -85,13 +97,14 @@ function Registration({
   scope,
   document,
   sourceId,
+  sourceVersion,
 }: DocumentRegistrationTabProps & { scope: ImportScope }): JSX.Element {
   const [found, setFound] = useState<Found | null>(null);
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
   useEffect((): (() => void) => {
     let active = true;
-    findRegistration(scope, document, sourceId).then(
+    findRegistration(scope, document, sourceId, sourceVersion).then(
       (value: Found): void => {
         if (active) setFound(value);
       },
@@ -107,7 +120,7 @@ function Registration({
     return (): void => {
       active = false;
     };
-  }, [scope, document, sourceId, attempt]);
+  }, [scope, document, sourceId, sourceVersion, attempt]);
   if (error)
     return (
       <ErrorState
@@ -151,6 +164,7 @@ function Registration({
 export function DocumentRegistrationTab({
   document,
   sourceId,
+  sourceVersion,
 }: DocumentRegistrationTabProps): JSX.Element {
   const model = useImportScope();
   if (model.state.status === 'error')
@@ -163,10 +177,16 @@ export function DocumentRegistrationTab({
   if (model.state.status !== 'ready') return <LoadingRows rows={3} />;
   return (
     <Registration
-      key={importScopeKey(model.state.scope)}
+      key={JSON.stringify([
+        importScopeKey(model.state.scope),
+        document,
+        sourceId,
+        sourceVersion,
+      ])}
       scope={model.state.scope}
       document={document}
       sourceId={sourceId}
+      sourceVersion={sourceVersion}
     />
   );
 }
@@ -209,11 +229,12 @@ function RegistrationStateBadge({
   scope,
   document,
   sourceId,
+  sourceVersion,
 }: DocumentRegistrationTabProps & { scope: ImportScope }): JSX.Element | null {
   const [state, setState] = useState<DocumentTaskState | null>(null);
   useEffect((): (() => void) => {
     let active = true;
-    findRegistration(scope, document, sourceId).then(
+    findRegistration(scope, document, sourceId, sourceVersion).then(
       (found: Found): void => {
         if (!active) return;
         setState(
@@ -230,7 +251,7 @@ function RegistrationStateBadge({
     return (): void => {
       active = false;
     };
-  }, [scope, document, sourceId]);
+  }, [scope, document, sourceId, sourceVersion]);
   if (!state) return null;
   const badge = STATE_BADGE[state];
   return (
@@ -244,15 +265,22 @@ function RegistrationStateBadge({
 export function DocumentRegistrationBadge({
   document,
   sourceId,
+  sourceVersion,
 }: DocumentRegistrationTabProps): JSX.Element | null {
   const model = useImportScope();
   if (model.state.status !== 'ready') return null;
   return (
     <RegistrationStateBadge
-      key={importScopeKey(model.state.scope)}
+      key={JSON.stringify([
+        importScopeKey(model.state.scope),
+        document,
+        sourceId,
+        sourceVersion,
+      ])}
       scope={model.state.scope}
       document={document}
       sourceId={sourceId}
+      sourceVersion={sourceVersion}
     />
   );
 }

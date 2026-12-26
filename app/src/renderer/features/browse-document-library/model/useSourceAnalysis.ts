@@ -42,12 +42,13 @@ export function useSourceAnalysis(
   starter: SourceAnalysisStarter,
 ): SourceAnalysisModel {
   const connectionId = scope?.connectionId ?? null;
+  const accessRevision = scope?.accessRevision ?? scope?.policyRevision;
   const active = useWorkspaceActivity();
   const [index, setIndex] = useState<SourceAnalysisIndex | null>(null);
   const [starting, setStarting] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState<string | null>(null);
   const [inFlight, setInFlight] = useState(false);
-  const generation = useRef(0);
+  const scopeGeneration = useRef(0);
   const pending = useRef<number | null>(null);
   const indexFingerprint = useRef<string | null>(null);
   const itemsRef = useRef(items);
@@ -57,11 +58,12 @@ export function useSourceAnalysis(
   const load = useCallback(async (): Promise<void> => {
     // 여러 페이지 조회가 주기보다 오래 걸려도 같은 목록 요청을 겹쳐 보내지 않습니다.
     if (!scope || !connectionId || pending.current !== null) return;
-    const request = ++generation.current;
+    // 주기 조회는 같은 범위에서 진행 중인 분석 시작을 무효화하지 않습니다.
+    const request = scopeGeneration.current;
     pending.current = request;
     try {
       const next = await readSourceAnalysisIndex(connectionId, scope);
-      if (request !== generation.current) return;
+      if (request !== scopeGeneration.current) return;
       const fingerprint = JSON.stringify([next.complete, [...next.bySource]]);
       if (
         indexFingerprint.current !== null &&
@@ -82,15 +84,17 @@ export function useSourceAnalysis(
     }
   }, [connectionId, scope, starter]);
   useEffect((): (() => void) => {
-    generation.current += 1;
+    scopeGeneration.current += 1;
     pending.current = null;
     const reset = (): void => {
       setIndex(null);
+      setStarting(new Set());
+      setInFlight(false);
       indexFingerprint.current = null;
       setMessage(null);
     };
     const changed = (): void => {
-      generation.current += 1;
+      scopeGeneration.current += 1;
       pending.current = null;
       reset();
     };
@@ -98,16 +102,25 @@ export function useSourceAnalysis(
     queueMicrotask(reset);
     window.addEventListener('wiki-connection-changed', changed);
     return (): void => {
-      generation.current += 1;
+      scopeGeneration.current += 1;
       pending.current = null;
       window.removeEventListener('wiki-connection-changed', changed);
     };
-  }, [connectionId]);
+  }, [
+    connectionId,
+    scope?.userId,
+    scope?.tenant,
+    scope?.profileId,
+    accessRevision,
+    scope?.domain,
+    scope?.viewpoint,
+  ]);
   const hasItems = items.length > 0;
   useEffect((): void => {
     if (!active || !connectionId || !hasItems) return;
+    const request = scopeGeneration.current;
     queueMicrotask((): void => {
-      void load();
+      if (request === scopeGeneration.current) void load();
     });
   }, [active, connectionId, hasItems, load]);
   const polling =
@@ -135,11 +148,11 @@ export function useSourceAnalysis(
     setStarting((current: ReadonlySet<string>): ReadonlySet<string> =>
       new Set(current).add(key),
     );
-    const request = generation.current;
+    const request = scopeGeneration.current;
     try {
       // 목록이 오래됐을 수 있어 시작 직전에 서버 작업을 다시 읽고 중복 접수를 막습니다.
       const fresh = await readSourceAnalysisIndex(connectionId, scope);
-      if (request !== generation.current) return;
+      if (request !== scopeGeneration.current) return;
       if (fresh.bySource.has(key)) {
         setIndex(fresh);
         setMessage(
@@ -154,20 +167,22 @@ export function useSourceAnalysis(
         return;
       }
       const result = await starter.start(item, scope);
-      if (request !== generation.current) return;
+      if (request !== scopeGeneration.current) return;
       if (!result.ok) setMessage(result.message);
     } catch {
-      if (request !== generation.current) return;
+      if (request !== scopeGeneration.current) return;
       setMessage(
         '분석을 시작한 결과를 확인하지 못했습니다. 작업 보기에서 상태를 확인해 주세요.',
       );
     } finally {
-      setStarting((current: ReadonlySet<string>): ReadonlySet<string> => {
-        const next = new Set(current);
-        next.delete(key);
-        return next;
-      });
-      void load();
+      if (request === scopeGeneration.current) {
+        setStarting((current: ReadonlySet<string>): ReadonlySet<string> => {
+          const next = new Set(current);
+          next.delete(key);
+          return next;
+        });
+        void load();
+      }
     }
   };
 

@@ -47,6 +47,7 @@ export type ReviewAnalysisProposalsProps = {
 };
 type ProposalWorkspaceProps = {
   session: ProposalSession;
+  initialProposalId: string;
   onRefreshScope: () => void;
 };
 /** 객체에 보존된 실제 본문 문자열만 읽습니다. */
@@ -59,6 +60,7 @@ function sourceText(source: KnowledgeValue | null): string {
 /** 전체 후보·근거·현재 검토를 분리한 저장 전 추출 결과 작업 화면입니다. */
 function ProposalWorkspace({
   session,
+  initialProposalId,
   onRefreshScope,
 }: ProposalWorkspaceProps): JSX.Element {
   const {
@@ -91,6 +93,11 @@ function ProposalWorkspace({
     applyWithCheck,
     applyReady,
   } = useProposalWorkspace(session);
+  /** 보호 자료 확인이 중단됐으면 같은 범위를 확인한 뒤 복구부터 다시 읽습니다. */
+  function reread(): void {
+    if (session.needsRecoveryRetry) onRefreshScope();
+    else read(record?.proposal_id ?? initialProposalId);
+  }
   useRouteTitle(
     proposalTitleKey(
       record?.basis.target_document ?? '',
@@ -339,11 +346,20 @@ function ProposalWorkspace({
         {toolbar}
         <div className={styles.initialContent}>
           {notices}
-          {/* 시안 RC-02: 공통 빈 상태 상자 하나만 둡니다(위 경로로 문서에 돌아갑니다). */}
-          <EmptyState
-            title="비교할 결과가 없습니다"
-            description="관계 다시 추출이 끝나면 여기에 나옵니다."
-          />
+          {state.busy ? (
+            <p role="status">추출 결과를 읽고 있습니다.</p>
+          ) : state.error ? (
+            initialProposalId && (
+              <Button variant="secondary" onClick={reread}>
+                현재 추출 결과 다시 읽기
+              </Button>
+            )
+          ) : (
+            <EmptyState
+              title="비교할 결과가 없습니다"
+              description="관계 다시 추출이 끝나면 여기에 나옵니다."
+            />
+          )}
         </div>
       </section>
     );
@@ -445,7 +461,7 @@ function ProposalWorkspace({
               <Button
                 variant="secondary"
                 disabled={state.busy}
-                onClick={(): void => read(record.proposal_id)}
+                onClick={reread}
               >
                 현재 추출 결과 다시 읽기
               </Button>
@@ -558,6 +574,7 @@ export function ReviewAnalysisProposals({
     <ProposalWorkspace
       key={current.key}
       session={current.session}
+      initialProposalId={initialProposalId}
       onRefreshScope={refreshScope}
     />
   );

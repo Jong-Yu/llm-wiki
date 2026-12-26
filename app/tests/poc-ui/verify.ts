@@ -23,6 +23,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { open, readFile, writeFile, rename, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { mock } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { assignTestWorkspace } from './assignment';
 import { app, BrowserWindow } from 'electron';
@@ -440,7 +441,7 @@ async function verify(): Promise<void> {
       );
       draft = replaceMetadata(read.data, draft, {
         title: '수정 제목',
-        tags: '검증, 원문',
+        tags: ['검증', '원문'],
         description: '설명',
       });
       assert.equal(draftParts(read.data, draft).body, '# 문서\n사람 수정\n');
@@ -1287,13 +1288,41 @@ async function verify(): Promise<void> {
         true,
         'Login must not mount the application header or sidebar',
       );
-      assert.equal(
-        await window.webContents.executeJavaScript(
-          "document.querySelector('button[type=submit]').disabled",
-        ),
-        true,
-        'Sign-in action stays disabled until both fields are filled',
+      // 빈칸은 제출할 때 해당 입력에서 설명하고 인증 서비스까지 전달하지 않습니다.
+      const authenticate = mock.method(
+        ConnectionService.prototype,
+        'authenticate',
       );
+      try {
+        for (const name of ['', 'UI 검증 사용자']) {
+          await window.webContents.executeJavaScript(`(() => {
+            const input = document.querySelector('input[name=name]');
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(name)});
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+            document.querySelector('button[type=submit]').click();
+          })()`);
+          await waitForRenderer(
+            window,
+            `document.querySelectorAll('input[aria-invalid=true]').length === ${name ? 1 : 2}`,
+          );
+          assert.deepEqual(
+            await window.webContents.executeJavaScript(`Object.fromEntries(
+              [...document.querySelectorAll('input[aria-invalid=true]')].map(input => [
+                input.name,
+                input.getAttribute('aria-describedby').split(' ')
+                  .map(id => document.getElementById(id)?.innerText).at(-1)
+              ])
+            )`),
+            {
+              ...(name ? {} : { name: '이름을 입력해 주세요.' }),
+              serverUrl: '서버 주소를 입력해 주세요.',
+            },
+          );
+          assert.equal(authenticate.mock.callCount(), 0);
+        }
+      } finally {
+        authenticate.mock.restore();
+      }
       await window.webContents.executeJavaScript(`(() => {
       const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
       for (const [name, value] of Object.entries(${JSON.stringify({ name: 'UI 검증 사용자', serverUrl })})) {

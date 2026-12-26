@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import type { JSX } from 'react';
 import { MessageSquare, Pencil, Star, Wand2 } from 'lucide-react';
 import type {
@@ -12,6 +13,7 @@ import {
 } from '@renderer/domains/templates';
 import { templatesGateway } from '@renderer/platform/templates';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   templateTitleKey,
   useRouteTitle,
@@ -69,6 +71,12 @@ export function TemplateWorkspace({
     templatesGateway,
   );
   const { snapshot, cache } = useReadQueries();
+  const active = useWorkspaceActivity();
+  const activeRef = useRef(active);
+  // 저장을 시작한 뒤 화면을 옮겨도 완료 시점의 활성 여부로 이동을 판단합니다.
+  useLayoutEffect((): void => {
+    activeRef.current = active;
+  }, [active]);
   const template = detail.data?.template;
   useRouteTitle(
     templateTitleKey(location.templateId ?? ''),
@@ -91,7 +99,7 @@ export function TemplateWorkspace({
     void cache.client.cancelQueries({ queryKey, exact: true });
     cache.client.setQueryData(queryKey, value);
     notifyReadChange();
-    open(value.template.id);
+    if (activeRef.current) open(value.template.id);
   };
   if (snapshot.failure)
     return (

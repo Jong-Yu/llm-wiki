@@ -287,6 +287,8 @@ export async function readSessionPage(
     if (page.skippedCount)
       messages.push(`읽지 못한 분석 작업 ${page.skippedCount}개`);
     for (const job of page.items) {
+      if (filter.sourceId && job.source_ref.source_id !== filter.sourceId)
+        continue;
       if (
         filter.sourceVersion &&
         job.source_ref.source_version !== filter.sourceVersion

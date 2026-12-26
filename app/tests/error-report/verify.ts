@@ -143,6 +143,66 @@ async function verifyScreenshotConsent(): Promise<void> {
   assertions += 10;
 }
 
+/** 끊김 확인 주기를 직접 진행해 입력과 늦게 도착한 보고 실패가 남는지 확인합니다. */
+async function verifyReconnectPoll(): Promise<void> {
+  const draft = '연결이 끊긴 동안 작성한 내용';
+  await fill(draft);
+  await js(`(() => {
+    const checks = window.__vocChecks;
+    const getState = window.wiki.connection.getState;
+    const interval = window.setInterval;
+    checks.reads = 0;
+    checks.input = document.querySelector('textarea');
+    window.wiki.connection.getState = async () => {
+      checks.reads++;
+      await checks.hold;
+      const result = structuredClone(await getState());
+      result.data.serverUnreachable = true;
+      if (checks.changed) result.data.accessRevision = 'b'.repeat(64);
+      return result;
+    };
+    window.setInterval = (callback, ms, ...args) => {
+      if (ms !== 8000) return interval(callback, ms, ...args);
+      checks.poll = callback;
+      return 0;
+    };
+    window.dispatchEvent(new Event('focus'));
+  })()`);
+  await until(
+    "!!window.__vocChecks.poll && document.body.innerText.includes('서버 연결 끊김')",
+  );
+  await js(
+    `window.__vocChecks.mode='pending'; window.__vocChecks.finish=null;`,
+  );
+  await submit();
+  await until('!!window.__vocChecks.finish');
+  const reads = await js('window.__vocChecks.reads');
+  // 실제 IPC처럼 확인 응답이 한 번의 렌더보다 늦게 도착하게 합니다.
+  await js(`(() => {
+    const checks = window.__vocChecks;
+    checks.hold = new Promise((resolve) => { checks.release = resolve; });
+    checks.poll();
+    return new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())));
+  })()`);
+  await until(`window.__vocChecks.reads > ${reads}`);
+  assert.equal(await js('window.__vocChecks.input.isConnected'), true);
+  await js('window.__vocChecks.release()');
+  await js(
+    "window.__vocChecks.finish({ok:false,error:{code:'server_error',message:'늦게 도착한 보고 실패'}})",
+  );
+  await until("document.body.innerText.includes('늦게 도착한 보고 실패')");
+  assert.equal(
+    await js("document.querySelector('textarea')===window.__vocChecks.input"),
+    true,
+  );
+  assert.equal(await js("document.querySelector('textarea').value"), draft);
+  await js(
+    "window.__vocChecks.changed=true; window.dispatchEvent(new Event('wiki-connection-changed'))",
+  );
+  await until("document.querySelector('textarea')?.value===''");
+  assertions += 4;
+}
+
 /** 각 테마/폭의 가로 넘침과 보고 행동의 표시를 검사하고 증거를 저장합니다. */
 async function layout(): Promise<void> {
   for (const width of [1280, 320]) {
@@ -382,6 +442,7 @@ async function verify(): Promise<void> {
     "window.__vocChecks.calls.length===4 && document.body.innerText.includes('보고했습니다')",
   );
   await verifyScreenshotConsent();
+  await verifyReconnectPoll();
   assert.deepEqual(rendererErrors, []);
   assertions += 2;
   console.log(

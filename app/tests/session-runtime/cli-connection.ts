@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock } from 'node:test';
 import {
   chmod,
   mkdir,
@@ -460,6 +463,83 @@ fi
   );
 }
 
+/** 번들이 없는 첫 설치에서는 두 위치를 어느 순서로 골라도 함께 점검해 저장합니다. */
+async function initialPaths(base: string, project: string): Promise<void> {
+  for (const first of ['root', 'python'] as const) {
+    const second = first === 'root' ? 'python' : 'root';
+    const directory = join(base, 'initial-' + first);
+    const file = join(directory, 'runtime.json');
+    const paths = { root: project, python: join(base, 'python-' + first) };
+    await writeFile(paths.python, 'original', { mode: 0o700 });
+    let picked: string | null = null;
+    const service = new RuntimeSettingsService(
+      directory,
+      '',
+      async (): Promise<string | null> => picked,
+      null,
+      async (): Promise<null> => null,
+    );
+    await service.initialize();
+    const initial = service.snapshot().settings;
+    assert.equal(initial.root, '');
+    assert.equal(initial.python, '');
+    const select = async (kind: 'root' | 'python'): Promise<string> => {
+      await service.pathOptions(kind);
+      picked = paths[kind];
+      const { pathOptions } = await service.pathOptions(kind, true);
+      assert.ok(pathOptions?.selected);
+      return pathOptions.selected;
+    };
+    const firstId = await select(first);
+    const draft = await service.savePath(first, firstId);
+    parseRuntimeResult({ ok: true, data: draft });
+    assert.deepEqual(draft.settings, { ...initial, [first]: paths[first] });
+    assert.equal(draft.saved, false);
+    assert.equal(draft.restartRequired, false);
+    assert.deepEqual(draft.changedPaths, []);
+    await assert.rejects(
+      service.savePath(first, firstId),
+      /path_session_expired/u,
+    );
+    await service.pathOptions(second);
+    picked = null;
+    const cancelled = await service.pathOptions(second, true);
+    assert.equal(cancelled.pathOptions?.selected, undefined);
+    assert.deepEqual(cancelled.settings, draft.settings);
+    await assert.rejects(service.save(), /runtime_paths_required/u);
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+
+    // Python이 첫 선택이든 두 번째 선택이든 점검 뒤 교체되면 저장하지 않습니다.
+    const secondId = await select(second);
+    await writeFile(paths.python, 'changed executable');
+    await assert.rejects(service.savePath(second, secondId), /path_changed/u);
+    assert.deepEqual(service.snapshot().settings, draft.settings);
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+    const pythonId = await select('python');
+    if (first === 'python') await service.savePath('python', pythonId);
+    const id = first === 'python' ? await select('root') : pythonId;
+    await mkdir(directory, { recursive: true });
+    await writeFile(file, 'external');
+    await assert.rejects(service.savePath(second, id), /settings_conflict/u);
+    assert.equal(await readFile(file, 'utf8'), 'external');
+    await unlink(file);
+    const saved = await service.savePath(second, id);
+    parseRuntimeResult({ ok: true, data: saved });
+    assert.equal(saved.saved, true);
+    assert.equal(saved.restartRequired, true);
+    assert.deepEqual(saved.settings, { ...initial, ...paths });
+    assert.equal(saved.changedPaths?.length, 2);
+    assert.equal(saved.changedPaths?.[0]?.checked, true);
+    assert.equal(saved.changedPaths?.[1]?.checked, true);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+      version: 2,
+      settings: saved.settings,
+    });
+    assert.equal(process.env.WIKI_CLIENT_ROOT, undefined);
+    assert.equal(process.env.WIKI_PYTHON, undefined);
+  }
+}
+
 /** 실제 프로그램 실행 없이 후보·취소·점검·개별 저장·되돌리기와 파일 경쟁을 검사합니다. */
 async function pathSelection(base: string, project: string): Promise<void> {
   const directory = join(base, 'settings-paths');
@@ -573,6 +653,75 @@ async function pathSelection(base: string, project: string): Promise<void> {
   );
 }
 
+/** 파일 교체 뒤 잠금 정리 오류와 교체 전 충돌을 구분합니다. */
+async function verifyLockCleanup(base: string, project: string): Promise<void> {
+  const directory = join(base, 'lock-cleanup');
+  const lock = join(directory, 'runtime.lock');
+  const create = (): RuntimeSettingsService =>
+    new RuntimeSettingsService(
+      directory,
+      project,
+      async (): Promise<null> => null,
+      null,
+      async (): Promise<null> => null,
+    );
+  const service = create();
+  const stale = create();
+  await service.initialize();
+  await stale.initialize();
+  await service.selectEffort('high');
+  const open = fs.open;
+  const remove = fs.unlink;
+  let fault = 'close';
+  const warning = mock.method(console, 'warn', (): void => {});
+  const opening = mock.method(
+    fs,
+    'open',
+    async (...args: Parameters<typeof open>): ReturnType<typeof open> => {
+      const file = await open(...args);
+      if (args[0] === lock && fault === 'close') {
+        const close = file.close.bind(file);
+        file.close = async (): Promise<void> => {
+          await close();
+          throw new Error('close EIO');
+        };
+      }
+      return file;
+    },
+  );
+  const removing = mock.method(
+    fs,
+    'unlink',
+    async (path: Parameters<typeof remove>[0]): Promise<void> => {
+      if (path === lock && fault === 'unlink') throw new Error('unlink EIO');
+      await remove(path);
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    const saved = await service.selectEffort('medium');
+    assert.equal(saved.settings.effort, 'medium');
+    assert.equal(process.env.WIKI_AI_EFFORT, 'medium');
+    assert.deepEqual(await readdir(directory), ['runtime.json']);
+    await assert.rejects(stale.selectEffort('high'), /settings_conflict/u);
+    fault = 'unlink';
+    assert.equal((await service.selectEffort('high')).settings.effort, 'high');
+    assert.equal(process.env.WIKI_AI_EFFORT, 'high');
+    assert.equal(warning.mock.callCount(), 3);
+    const restarted = create();
+    await restarted.initialize();
+    assert.deepEqual(
+      restarted.snapshot().settings,
+      service.snapshot().settings,
+    );
+  } finally {
+    opening.mock.restore();
+    removing.mock.restore();
+    warning.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
 /** 시작 때 이미 로그인된 CLI는 연결 버튼 없이 연결됨으로 확인하고 로그아웃은 연결 전으로 둡니다. */
 async function main(): Promise<void> {
   const root = process.env.WIKI_RUNTIME_TEST_ROOT;
@@ -607,6 +756,38 @@ async function main(): Promise<void> {
   // 같은 제공자는 간격 안에서 다시 실행하지 않아 로그인 직후에도 즉시 뒤집히지 않습니다.
   assert.equal((await out.refreshConnection()).cliConnection, undefined);
 
+  // 터미널 대기 중에는 간격을 두고 로그인만 확인하며 취소된 조회는 반영하지 않습니다.
+  const waiting = create(await fakeClaude(base, 'waiting', false));
+  await waiting.refreshConnection();
+  assert.equal(
+    (await waiting.checkCliLogin()).cliConnection?.status,
+    'waiting_login',
+  );
+  await fakeClaude(base, 'waiting', true);
+  assert.equal(
+    (await waiting.refreshConnection()).cliConnection?.status,
+    'waiting_login',
+  );
+  let now = Date.now() + 30_000;
+  const clock = mock.method(Date, 'now', (): number => now);
+  try {
+    const resumed = await waiting.refreshConnection();
+    assert.equal(resumed.cliConnection?.status, 'connected');
+    assert.equal(resumed.cliConnection?.verifiedAt, null);
+    await fakeClaude(base, 'waiting', false);
+    assert.equal(
+      (await waiting.checkCliLogin()).cliConnection?.status,
+      'waiting_login',
+    );
+    await fakeClaude(base, 'waiting', true);
+    now += 30_000;
+    const pending = waiting.refreshConnection();
+    waiting.cancelCliLogin();
+    assert.equal((await pending).cliConnection, undefined);
+  } finally {
+    clock.mock.restore();
+  }
+
   // 연결 기록이 있으면 다시 확인하지 않고 그대로 둡니다.
   const kept = await connected.refreshConnection();
   assert.equal(kept.cliConnection?.status, 'connected');
@@ -618,7 +799,39 @@ async function main(): Promise<void> {
   await mkdir(join(project, '.venv/bin'), { recursive: true });
   await writeFile(join(project, 'tools/runtime_doctor.py'), '');
   await writeFile(join(project, '.venv/bin/python'), '');
+  await initialPaths(base, project);
   await pathSelection(base, project);
+  await verifyLockCleanup(base, project);
+  // 첫 개별 저장은 로그인하지 않은 제공자 초안을 다음 실행에 적용하지 않습니다.
+  for (const field of ['effort', 'model']) {
+    const directory = join(base, 'first-' + field);
+    const createSettings = (): RuntimeSettingsService =>
+      new RuntimeSettingsService(
+        directory,
+        project,
+        async (): Promise<null> => null,
+        null,
+        async (): Promise<null> => null,
+      );
+    const draft = createSettings();
+    await draft.initialize();
+    draft.selectProvider('claude');
+    draft.cancelCliLogin();
+    const changed =
+      field === 'effort'
+        ? await draft.selectEffort('high')
+        : await draft.selectModel('claude', 'sonnet');
+    assert.equal(changed.activeProvider, 'codex');
+    assert.equal(changed.settings.provider, 'claude');
+    assert.equal(changed.saved, false);
+    assert.equal(changed.restartRequired, false);
+    const reopened = createSettings();
+    await reopened.initialize();
+    assert.deepEqual(reopened.snapshot().settings, {
+      ...changed.settings,
+      provider: 'codex',
+    });
+  }
   const before = process.env.WIKI_AI_PROVIDER;
   try {
     const service = new RuntimeSettingsService(
@@ -653,6 +866,32 @@ async function main(): Promise<void> {
     else process.env.WIKI_AI_PROVIDER = before;
   }
   process.stdout.write('PASS provider applies after connection\n');
+
+  // 개별 저장이 아직 파일 검사 중일 때 들어온 저장과 제공자 전환도 앞선 변경을 보존합니다.
+  const concurrent = (): RuntimeSettingsService =>
+    new RuntimeSettingsService(
+      join(base, 'concurrent-settings'),
+      project,
+      async (): Promise<null> => null,
+      null,
+      async (): Promise<string> => loggedIn,
+    );
+  const changing = concurrent();
+  await changing.initialize();
+  await changing.save();
+  const effort = changing.selectEffort('high');
+  const model = changing.selectModel('claude', 'sonnet');
+  const saving = changing.save();
+  changing.selectProvider('claude');
+  await Promise.all([effort, model, saving, changing.connectCli()]);
+  assert.equal(changing.snapshot().activeProvider, 'claude');
+  const reopened = concurrent();
+  await reopened.initialize();
+  assert.equal(reopened.snapshot().activeProvider, 'claude');
+  assert.equal(reopened.snapshot().activeModel, 'sonnet');
+  assert.equal(reopened.snapshot().settings.effort, 'high');
+  if (before === undefined) delete process.env.WIKI_AI_PROVIDER;
+  else process.env.WIKI_AI_PROVIDER = before;
 
   // D-144: 이전 앱 사본의 실행기 경로는 이 앱의 실행기로 바꿔 저장하고, 직접 고른 외부 실행기는 그대로 둡니다.
   const oldBundle = await fakeBundle(join(base, 'LLM-Wiki-fix1'));

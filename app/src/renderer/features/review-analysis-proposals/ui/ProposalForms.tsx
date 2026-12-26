@@ -160,6 +160,8 @@ export function MissingClaimDecisionForm({
   }
   useEffect(
     (): (() => void) => (): void => {
+      // 열어 보기만 한 기본값으로 아직 확인하지 못한 보호 초안을 덮지 않습니다.
+      if (!drafts.decision.has(draftKey)) return;
       drafts.decision.set(draftKey, getValues());
       drafts.changed();
     },
@@ -413,6 +415,8 @@ export function MissingClaimDecisionForm({
           onClick={(): void => {
             setValue('action', 'reextract');
             setValue('applyToRest', false);
+            drafts.decision.set(draftKey, getValues());
+            drafts.changed();
           }}
         >
           여러 관계에 재추출 요청만 남기기
@@ -446,6 +450,7 @@ export function ProposalCompletionForm({
   });
   useEffect(
     (): (() => void) => (): void => {
+      if (!drafts.completion.has(draftKey)) return;
       drafts.completion.set(draftKey, getValues());
       drafts.changed();
     },

@@ -3,7 +3,7 @@
 Callers hold their existing canonical-store lock while collecting signatures,
 syncing and querying. This module never takes that non-reentrant lock or writes
 canonical files. Each sync/get write commits independently; read methods and
-unchanged sync observe a SQL statement rather than a context-wide transaction.
+unchanged sync observe a single snapshot rather than a context-wide transaction.
 
 Only cache operations raise CanonicalIndexUnavailable. Loader and JSON encoding
 errors propagate unchanged so falling back cannot hide canonical data errors.
@@ -26,6 +26,10 @@ _APPLICATION_ID = 0x4C574931  # LWI1, not a canonical storage format.
 _SCHEMA_VERSION = 1
 _MAX_BUSY_SECONDS = 0.1
 _FIELDS = ("title", "source_id", "state", "created_at", "revision", "owner")
+# _put과 같이 문자열만 검색 열에 남기고 나머지는 NULL로 대조한다.
+_COLUMN_MISMATCH = " OR ".join(
+    f"{field} IS NOT CASE WHEN json_type(payload,'$.{field}')='text' THEN json_extract(payload,'$.{field}') END"
+    for field in _FIELDS)
 _TABLE = "read_index_rows"
 _CREATE_TABLE = (
     "CREATE TABLE read_index_rows ("
@@ -84,6 +88,7 @@ class CanonicalReadIndex:
         self.directory = Path(store.data_dir) / "_index"
         self.path = self.directory / "read.sqlite3"
         self.connection = None
+        self._verified_scope = None
         self._identity = None
         self._busy_ms = int(min(_MAX_BUSY_SECONDS, store.lock_timeout_seconds) * 1000)
 
@@ -126,6 +131,7 @@ class CanonicalReadIndex:
             path = self.path.as_uri() + "?mode=ro" if read_only else str(self.path)
             self.connection = sqlite3.connect(path, timeout=self._busy_ms / 1000,
                                               isolation_level=None, uri=read_only)
+            self.connection.create_function("payload_sha256", 1, lambda value: sha256(value.encode("utf-8")).hexdigest())
         except sqlite3.Error as error:
             raise CanonicalIndexUnavailable("Cannot open read index", reason=_sql_reason(error)) from error
         self._execute(f"PRAGMA busy_timeout={self._busy_ms}")
@@ -144,8 +150,8 @@ class CanonicalReadIndex:
             pass  # Preserve the original failure, especially a loader failure.
 
     @contextmanager
-    def _transaction(self):
-        self._execute("BEGIN IMMEDIATE")
+    def _transaction(self, *, read_only=False):
+        self._execute("BEGIN" if read_only else "BEGIN IMMEDIATE")
         try:
             yield
             self._execute("COMMIT")
@@ -316,9 +322,25 @@ class CanonicalReadIndex:
             self._put(namespace, scope, key, signature, payload, encoded)
             return self._decode(encoded, sha256(encoded.encode("utf-8")).hexdigest())
 
+    def _query(self, statement, parameters, *, verify):
+        if not verify:
+            return self._all(statement, parameters)
+        # 잘못된 열 때문에 결과에서 빠질 행도 필터와 같은 스냅샷에서 먼저 검사한다.
+        with self._transaction(read_only=True):
+            namespace, scope = parameters[:2]
+            version = self._all("PRAGMA data_version")[0][0]
+            stamp = (namespace, scope, version, self.connection.total_changes)
+            if self._verified_scope != stamp:
+                if self._all("SELECT 1 FROM read_index_rows WHERE namespace=? AND scope=? AND ("
+                             "payload_sha256(payload) IS NOT payload_hash OR " + _COLUMN_MISMATCH + ") LIMIT 1",
+                             (namespace, scope)):
+                    raise CanonicalIndexUnavailable("Read index filter columns are corrupt", reason="corrupt")
+                self._verified_scope = stamp
+            return self._all(statement, parameters)
+
     @_measured("index_lookup")
     def lookup(self, namespace, scope, keys=None, *, filters=None):
-        """Read signatures and summaries from one scope in one SQL statement.
+        """Read signatures and summaries from one scope in one snapshot.
 
         None selects the scope's thin metadata; an iterable selects only those
         unique string keys. Missing keys are omitted. Callers compare returned
@@ -344,9 +366,9 @@ class CanonicalReadIndex:
             parameters.extend(selected)
         filtered, arguments = self._filters(filters)
         parameters.extend(arguments)
-        rows = self._all(
+        rows = self._query(
             "SELECT key, signature, payload, payload_hash FROM read_index_rows "
-            "WHERE namespace=? AND scope=?" + extra + filtered + " ORDER BY key", parameters)
+            "WHERE namespace=? AND scope=?" + extra + filtered + " ORDER BY key", parameters, verify=bool(filtered))
         return {key: (signature, self._decode(payload, payload_hash))
                 for key, signature, payload, payload_hash in rows}
 
@@ -418,8 +440,8 @@ class CanonicalReadIndex:
         self._scope(namespace, scope)
         extra, parameters = self._filters(filters)
         matching, arguments = self._matching(search, any_filters)
-        rows = self._all("SELECT count(*) FROM read_index_rows WHERE namespace=? AND scope=?" + extra + matching,
-                         [namespace, scope, *parameters, *arguments])
+        rows = self._query("SELECT count(*) FROM read_index_rows WHERE namespace=? AND scope=?" + extra + matching,
+                           [namespace, scope, *parameters, *arguments], verify=True)
         return rows[0][0]
 
     @_measured("index_page")
@@ -442,9 +464,10 @@ class CanonicalReadIndex:
             extra += " AND key" + ("<?" if reverse else ">?")
             parameters.append(after)
         parameters.append(limit)
-        rows = self._all(
+        rows = self._query(
             "SELECT key, payload, payload_hash FROM read_index_rows WHERE namespace=? AND scope=?" + extra
-            + " ORDER BY key " + ("DESC" if reverse else "ASC") + " LIMIT ?", parameters)
+            + " ORDER BY key " + ("DESC" if reverse else "ASC") + " LIMIT ?", parameters,
+            verify=bool(filters or matching))
         return [(key, self._decode(payload, payload_hash)) for key, payload, payload_hash in rows]
 
     @_measured("index_lookup")
@@ -452,9 +475,9 @@ class CanonicalReadIndex:
         """Return a scope's thin metadata where the domain needs all rows."""
         self._scope(namespace, scope)
         extra, parameters = self._filters(filters)
-        rows = self._all(
+        rows = self._query(
             "SELECT key, payload, payload_hash FROM read_index_rows WHERE namespace=? AND scope=?" + extra + " ORDER BY key",
-            (namespace, scope, *parameters))
+            (namespace, scope, *parameters), verify=bool(extra))
         return [(key, self._decode(payload, payload_hash)) for key, payload, payload_hash in rows]
 
 

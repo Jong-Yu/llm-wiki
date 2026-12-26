@@ -213,6 +213,28 @@ def validate_manifest(job, manifest):
     return current
 
 
+def validate_plan_source_locked(service, job, fixed):
+    """계획에서 실행용으로 복사한 문자와 별개로 원래 위키 판본을 확인한다."""
+    reference = job["events"][0]["details"].get("analysis_plan")
+    if reference is None:
+        return
+    from core.modules.analysis_plans.store import PlanStore
+    manifest, _, _ = PlanStore(service.store, job["actor"])._load_locked(
+        "plans", reference["plan_id"], reference["plan_revision"])
+    wiki = manifest["plan"]["wiki_ref"]
+    if wiki is None:
+        return
+    # 원문 자체가 출력 대상이면 validate_captured가 최초 기준부터 현재까지의 자기 저장을 대조했다.
+    source = next((item for item in fixed["target_dependencies"] if item["document"] == wiki["document"]), None)
+    if source is None:
+        try:
+            _, _, _, source = ReviewStore(service.store)._snapshot_locked(wiki["document"])
+        except FileNotFoundError as error:
+            raise limits.InputConflictError("wiki_basis_changed") from error
+    if any(source[key] != wiki[key] for key in ("source_revision", "graph_revision", "state_revision")):
+        raise limits.InputConflictError("wiki_basis_changed")
+
+
 def validate_current_locked(service, job, manifest, actor):
     """저장 직전 공통 위키 잠금 안에서 작업 기준의 맥락·관점까지 다시 검사한다."""
     current = validate_manifest(job, manifest)
@@ -220,3 +242,4 @@ def validate_current_locked(service, job, manifest, actor):
     if capture.profile(actor) != current["profile"] or manifest["ruleset_ref"] != current["ruleset_ref"]:
         raise limits.InputConflictError("analysis_basis_changed", bundle_id=manifest["bundle_id"])
     validate_captured(service, job, current, current["context_documents"], dependencies, targets_locked(service, job))
+    validate_plan_source_locked(service, job, current)

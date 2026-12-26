@@ -147,6 +147,12 @@ export function KnowledgeComparisons({
     watch,
   );
   const detail = model.detail;
+  // 상세에는 생성 시각이 없으므로 목록 밖의 선택은 확인한 실행 상태로 구별합니다.
+  const outsidePage =
+    detail?.record.id === model.selectedId &&
+    !model.items.some(
+      (item: KnowledgeComparisonItem): boolean => item.id === model.selectedId,
+    );
   const running =
     model.local?.status === 'running' || model.local?.status === 'stopping';
   const uncertain =
@@ -176,10 +182,13 @@ export function KnowledgeComparisons({
       {model.busy && !detail && model.items.length === 0 && (
         <KnowledgeComparisonSkeleton />
       )}
-      {model.items.length === 0 && !model.busy && !model.error && (
-        <p className={styles.note}>저장된 대조 결과가 없습니다.</p>
-      )}
-      {model.items.length > 0 && (
+      {model.items.length === 0 &&
+        !outsidePage &&
+        !model.busy &&
+        !model.error && (
+          <p className={styles.note}>저장된 대조 결과가 없습니다.</p>
+        )}
+      {(model.items.length > 0 || outsidePage) && (
         <label className={styles.recordPicker}>
           실행 기록{' '}
           <select
@@ -196,6 +205,12 @@ export function KnowledgeComparisons({
                   {usageTime(item.created_at)} · {labels[item.status]}
                 </option>
               ),
+            )}
+            {outsidePage && detail && (
+              <option value={detail.record.id}>
+                {model.items.length > 0 ? '이전 · ' : ''}선택한 실행 ·{' '}
+                {labels[detail.status]}
+              </option>
             )}
           </select>
         </label>

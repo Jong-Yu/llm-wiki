@@ -149,11 +149,16 @@ type DocumentTabs = {
   /** 머리줄의 ‘원본 파일이름’입니다. 없으면 ‘원본 연결됨’을 보입니다. */
   renderSourceName?: (sourceId: string, version: string) => ReactNode;
   /** 등록 진행 탭 안에 그릴 화면입니다. */
-  renderProgress?: (document: string, sourceId: string | null) => ReactNode;
+  renderProgress?: (
+    document: string,
+    sourceId: string | null,
+    sourceVersion: string | null,
+  ) => ReactNode;
   /** 등록 진행 탭 이름 옆의 상태 표시(시안 DH)입니다. */
   renderProgressBadge?: (
     document: string,
     sourceId: string | null,
+    sourceVersion: string | null,
   ) => ReactNode;
 };
 
@@ -240,6 +245,7 @@ function LoadedDocument({
     }
   }, [model.receipt, model.draft.phase, active, parameters, setParameters]);
   const dirty =
+    model.info.dirty ||
     model.draft.content !== model.draft.base.content ||
     model.draft.phase !== 'edit' ||
     model.draft.metadata !== undefined ||
@@ -256,7 +262,6 @@ function LoadedDocument({
           ? '현재 본문 다시 확인 후 복원할 버전을 다시 비교해 주세요.'
           : null;
   const current = model.current;
-  const [infoEditing, setInfoEditing] = useState(false);
   const evidenceLocation = useMemo(
     (): DocumentEvidenceLocation | null =>
       readDocumentEvidence(parameters, location.state, current.document),
@@ -299,17 +304,33 @@ function LoadedDocument({
     revision: string;
     value: DocumentRelations;
   } | null>(null);
-  useEffect((): (() => void) => {
-    let active = true;
+  const [relationRequest, setRelationRequest] = useState(0);
+  /** 본문 판본이 그대로여도 검토 판단과 추출 결과는 달라질 수 있습니다. */
+  function refreshRelations(): void {
+    setRelationRequest((request: number): number => request + 1);
+  }
+  useEffect((): (() => void) | undefined => {
+    if (!active) return;
+    let cancelled = false;
+    window.addEventListener('focus', refreshRelations);
+    window.addEventListener('wiki-data-changed', refreshRelations);
     void readDocumentRelations(current).then(
       (value: DocumentRelations): void => {
-        if (active) setRelations({ revision: current.revision, value });
+        if (!cancelled) setRelations({ revision: current.revision, value });
       },
     );
     return (): void => {
-      active = false;
+      cancelled = true;
+      setRelations(null);
+      window.removeEventListener('focus', refreshRelations);
+      window.removeEventListener('wiki-data-changed', refreshRelations);
     };
-  }, [current]);
+  }, [
+    active,
+    current,
+    relationRequest,
+    extraction.state.execution?.local.status,
+  ]);
   // 버전 칩이 저장 이력 수를 항상 보여 주도록 본문 버전이 바뀔 때마다 목록을 읽습니다.
   const loadHistory = useEffectEvent((): void => {
     void history.load(null);
@@ -399,10 +420,11 @@ function LoadedDocument({
   }, [current.document, displayName]);
   const extractionBlocked =
     !session.canExtract || model.restoration !== null || editing;
-  const relationValue = relationChecked ? relations?.value : undefined;
-  const relationStatus: DocumentRelationStatus = relationChecked
-    ? (relationValue?.status ?? 'unknown')
-    : 'unknown';
+  const relationStatus = relationChecked ? relations.value.status : 'unknown';
+  const relationValue =
+    relationChecked && relationStatus !== 'unknown'
+      ? relations.value
+      : undefined;
   const relationNeedsRun =
     relationStatus === 'stale' || relationStatus === 'missing';
   // 할 일의 ‘관계 추출’(시안 TD-04)은 extract=1로 이 화면을 열고, 관계 상태를 읽은 뒤 한 번만 추출을 시작합니다.
@@ -424,10 +446,7 @@ function LoadedDocument({
       startRequestedExtraction();
   }, [active, extractRequested, relationChecked]);
   const bodyText = (current.body ?? current.content).trim();
-  const badge = relationBadge(
-    relationChecked,
-    relationValue?.status ?? 'unknown',
-  );
+  const badge = relationBadge(relationChecked, relationStatus);
   const pendingCount =
     relationValue?.rows.filter(
       (row: DocumentRelationRow): boolean =>
@@ -441,8 +460,8 @@ function LoadedDocument({
     updatedRecord && typeof updatedRecord.recorded_at === 'string'
       ? updatedRecord.recorded_at
       : null;
-  const versionCount = history.page
-    ? `${history.page.items.length + 1}${history.page.next_cursor ? '+' : ''}`
+  const versionCount = history.page?.complete
+    ? history.page.items.length + 1
     : null;
   return (
     <div
@@ -489,11 +508,14 @@ function LoadedDocument({
               model={model}
               onClose={(): void => setEditing(false)}
             />
-          ) : !session.canWrite ? (
-            <KitBadge variant="neutral">읽기 전용 · 편집 권한 없음</KitBadge>
           ) : (
             <>
-              {dirty && (
+              {!session.canWrite && (
+                <KitBadge variant="neutral">
+                  읽기 전용 · 편집 권한 없음
+                </KitBadge>
+              )}
+              {session.canWrite && dirty && (
                 <span className="flex items-center gap-1 text-sm text-muted-foreground">
                   <span className="inline-block size-2 rounded-full bg-warning" />
                   미저장 초안 있음
@@ -515,23 +537,29 @@ function LoadedDocument({
                   <InfoIcon />
                 </KitButton>
               </Hint>
-              <Button
-                variant={relationNeedsRun ? 'surface' : 'primary'}
-                type="submit"
-                disabled={
-                  model.busy || model.restoration !== null || versionId !== null
-                }
-                onClick={(): void => {
-                  setEditing(true);
-                }}
-              >
-                <Icon name="pencil" /> 본문 편집
-              </Button>
-              <DocumentExtractionButton
-                model={extraction}
-                disabled={extractionBlocked}
-                relationStatus={relationStatus}
-              />
+              {session.canWrite && (
+                <>
+                  <Button
+                    variant={relationNeedsRun ? 'surface' : 'primary'}
+                    type="submit"
+                    disabled={
+                      model.busy ||
+                      model.restoration !== null ||
+                      versionId !== null
+                    }
+                    onClick={(): void => {
+                      setEditing(true);
+                    }}
+                  >
+                    <Icon name="pencil" /> 본문 편집
+                  </Button>
+                  <DocumentExtractionButton
+                    model={extraction}
+                    disabled={extractionBlocked}
+                    relationStatus={relationStatus}
+                  />
+                </>
+              )}
             </>
           )}
         </HeaderActions>
@@ -575,7 +603,11 @@ function LoadedDocument({
             )}
             <TabsTrigger value="progress" disabled={editing || !!versionId}>
               등록 진행
-              {renderProgressBadge?.(current.document, sourceRef?.id ?? null)}
+              {renderProgressBadge?.(
+                current.document,
+                sourceRef?.id ?? null,
+                sourceRef?.version ?? null,
+              )}
             </TabsTrigger>
             <TabsTrigger value="relations" disabled={editing || !!versionId}>
               관계
@@ -694,7 +726,7 @@ function LoadedDocument({
               </StatusNotice>
             )}
             {current.authorship?.status === 'pending_reconcile' &&
-              !model.receipt && (
+              model.receipt?.audit_status !== 'pending_reconcile' && (
                 <StatusNotice tone="warning" title="작성 기록 확인 중">
                   본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시
                   저장하지 마세요.
@@ -752,7 +784,9 @@ function LoadedDocument({
                 restoreDisabledReason={restoreDisabledReason}
                 onRestore={model.restore}
               />
-            ) : bodyText === '' || bodyText === `# ${displayName}` ? (
+            ) : bodyText === '' ||
+              (bodyText === `# ${displayName}` &&
+                evidenceMatch?.status !== 'matched') ? (
               <EmptyState
                 icon={InfoIcon}
                 title="본문이 비어 있습니다"
@@ -773,6 +807,7 @@ function LoadedDocument({
               <section className={styles.documentBody} aria-label="문서 본문">
                 <DocumentMarkdown
                   content={current.body ?? current.content}
+                  displayName={displayName}
                   bodyStartLine={documentBodyStartLine(current)}
                   evidence={evidenceMatch}
                   evidenceKey={location.key}
@@ -795,7 +830,11 @@ function LoadedDocument({
           )}
           {view === 'progress' && (
             <TabsContent value="progress" className="mt-0">
-              {renderProgress?.(current.document, sourceRef?.id ?? null)}
+              {renderProgress?.(
+                current.document,
+                sourceRef?.id ?? null,
+                sourceRef?.version ?? null,
+              )}
             </TabsContent>
           )}
           <TabsContent value="relations" className="mt-0 grid gap-3">
@@ -803,7 +842,7 @@ function LoadedDocument({
               <span className="text-sm text-muted-foreground">
                 {relationValue
                   ? `개념 ${relationValue.entityCount} · 관계 ${relationValue.rows.length} · 판단 대기 ${pendingCount}`
-                  : '관계를 확인하고 있습니다'}
+                  : !relationChecked && '관계를 확인하고 있습니다'}
               </span>
               <KitButton
                 size="sm"
@@ -820,7 +859,17 @@ function LoadedDocument({
                 <Link to="/review">할 일에서 판단</Link>
               </KitButton>
             </div>
-            {relationValue && relationValue.rows.length === 0 ? (
+            {relationChecked && relationStatus === 'unknown' ? (
+              <StatusNotice tone="warning" title="관계를 불러오지 못했습니다">
+                <KitButton
+                  size="sm"
+                  variant="outline"
+                  onClick={refreshRelations}
+                >
+                  관계 다시 확인
+                </KitButton>
+              </StatusNotice>
+            ) : relationValue && relationValue.rows.length === 0 ? (
               <EmptyState
                 icon={NetworkIcon}
                 title={
@@ -886,15 +935,8 @@ function LoadedDocument({
           </div>
           {/* 시안 DH-04: 머리 아래 줄을 긋고, 이름 칸은 100px로 둡니다. */}
           <Separator />
-          {infoEditing ? (
-            <DocumentInfoEditor
-              current={current}
-              onCancel={(): void => setInfoEditing(false)}
-              onSaved={async (): Promise<void> => {
-                await model.refreshCurrent('history');
-                setInfoEditing(false);
-              }}
-            />
+          {session.canWrite && model.info.draft ? (
+            <DocumentInfoEditor model={model.info} />
           ) : (
             session.canWrite &&
             !editing &&
@@ -905,7 +947,7 @@ function LoadedDocument({
                 variant="outline"
                 className="w-fit"
                 disabled={model.busy || dirty}
-                onClick={(): void => setInfoEditing(true)}
+                onClick={(): void => model.info.begin(current)}
               >
                 <PencilIcon />
                 제목·태그·설명 고치기

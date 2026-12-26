@@ -1,17 +1,22 @@
 """인증 API에서 실제 파일 업로드·판본·권한·렌더 경계를 검증한다."""
 
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
+from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from core.modules.access.policy import AccessPolicy
+from core.modules.documents.store import StorageBusyError
+from core.modules.templates.store import TemplateStore
 from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_templates.test_render import slides, workbook
 from tools.initialize_server import initialize_new_server
 
 
@@ -41,6 +46,40 @@ class TemplateHTTP(unittest.TestCase):
         # 파일 교체 없는 multipart도 경계가 유지되도록 모든 항목을 일반 form part로 만든다.
         return self.client.put(self.prefix + "/" + original["id"], headers=self.headers,
             files={key: (None, value) for key, value in values.items()})
+
+    def test_mutations_and_replays_inspect_without_reopening_the_committed_version(self):
+        create_id, update_id, archive_id = (uuid4().hex for _ in range(3))
+        with patch.object(TemplateStore, "read", side_effect=StorageBusyError(0)):
+            created = self.create(request_id=create_id)
+            self.assertEqual(created.status_code, 201, created.text)
+            first = created.json()["data"]["template"]
+            updated = self.update(first, request_id=update_id)
+            self.assertEqual(updated.status_code, 200, updated.text)
+            second = updated.json()["data"]["template"]
+            def archive():
+                return self.client.post(self.prefix + "/" + first["id"] + "/archive", headers=self.headers,
+                    json={"request_id": archive_id, "expected_revision": second["revision"]})
+            archived = archive()
+            self.assertEqual(archived.status_code, 200, archived.text)
+            for original, replay in ((created, self.create(request_id=create_id)),
+                                     (updated, self.update(first, request_id=update_id)), (archived, archive())):
+                self.assertEqual(replay.status_code, 200, replay.text)
+                data = replay.json()["data"]
+                self.assertTrue(data["replayed"])
+                self.assertTrue(data["generation"]["supported"])
+                self.assertEqual(data["template"], original.json()["data"]["template"])
+                self.assertNotIn("content", data)
+
+    def test_inspection_failure_keeps_the_save_receipt(self):
+        request_id = uuid4().hex
+        with patch("core.modules.templates.render.inspect_template", side_effect=OSError()):
+            created = self.create(request_id=request_id)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertFalse(created.json()["data"]["generation"]["supported"])
+        replay = self.create(request_id=request_id).json()["data"]
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["template"], created.json()["data"]["template"])
+        self.assertTrue(replay["generation"]["supported"])
 
     def test_upload_read_replay_edit_archive_and_previous_file(self):
         request_id = uuid4().hex
@@ -105,6 +144,36 @@ class TemplateHTTP(unittest.TestCase):
         response = self.client.post(self.prefix + "/" + template["id"] + "/versions/" + template["revision"] + "/render",
             headers=self.headers, json={"content": "생성했다고 주장하는 텍스트"})
         self.assertEqual(response.status_code, 422, response.text)
+
+    def test_invalid_office_relationship_preserves_upload_replay_and_details(self):
+        for filename, original, part, kind, target in (
+            ("양식.xlsx", workbook(), "xl/_rels/workbook.xml.rels", "worksheet", "//["),
+            ("양식.pptx", slides(), "ppt/_rels/presentation.xml.rels", "slide", "https://[broken"),
+        ):
+            with self.subTest(filename=filename):
+                content = BytesIO(original)
+                with ZipFile(content, "a") as archive:
+                    archive.writestr(part, '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                        f'<Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}"'
+                        f' Target="{target}"/></Relationships>')
+                upload = dict(filename=filename, content=content.getvalue(), request_id=uuid4().hex)
+                created = self.create(**upload)
+                self.assertEqual(created.status_code, 201, created.text)
+                data = created.json()["data"]
+                self.assertFalse(data["generation"]["supported"])
+                self.assertEqual(data["generation"]["fields"], [])
+                template = data["template"]
+                path = self.prefix + "/" + template["id"]
+                version = path + "/versions/" + template["revision"]
+                replay = self.create(**upload)
+                self.assertEqual(replay.status_code, 200, replay.text)
+                self.assertTrue(replay.json()["data"]["replayed"])
+                for response in (replay, self.client.get(path, headers=self.headers),
+                                 self.client.get(version, headers=self.headers)):
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json()["data"]["template"], template)
+                    self.assertEqual(response.json()["data"]["generation"], data["generation"])
+                self.assertEqual(self.client.get(version + "/file", headers=self.headers).content, content.getvalue())
 
     def test_render_applies_frozen_version_and_returns_actual_file(self):
         created = self.create().json()["data"]

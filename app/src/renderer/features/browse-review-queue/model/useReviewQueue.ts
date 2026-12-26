@@ -11,7 +11,7 @@ type ReviewQueueModel = {
   busy: boolean;
   error: string | null;
   refreshRequired: boolean;
-  reload: () => void;
+  reload: (keepPage?: boolean) => void;
   loadMore: () => void;
 };
 
@@ -45,15 +45,17 @@ export function useReviewQueue(
   const { kind, document, text } = query;
 
   const read = useCallback(
-    async (more: boolean): Promise<void> => {
-      if (!active || pending.current || (more && needsRefresh.current)) return;
+    async (more: boolean, keepPage: boolean = false): Promise<void> => {
+      // 첫 쪽 재조회는 저장 전 시작한 다음 쪽 요청보다 우선합니다.
+      if (!active || (more && (pending.current || needsRefresh.current)))
+        return;
       const previous = more ? currentPage.current : null;
       if (more && !previous?.nextCursor) return;
       const request = ++generation.current;
       pending.current = true;
       setBusy(true);
       setError(null);
-      if (!more) {
+      if (!more && !keepPage) {
         currentPage.current = null;
         setPage(null);
         setLoadedFilter(null);
@@ -112,7 +114,7 @@ export function useReviewQueue(
     const activation = generation.current;
     // 개발 StrictMode의 폐기된 활성화는 요청하지 않고 복귀한 화면은 첫 페이지부터 확인합니다.
     queueMicrotask((): void => {
-      if (active && activation === generation.current) void read(false);
+      if (active && activation === generation.current) void read(false, true);
     });
     const changed = (): void => {
       generation.current += 1;
@@ -139,8 +141,8 @@ export function useReviewQueue(
     busy,
     error,
     refreshRequired,
-    reload: (): void => {
-      void read(false);
+    reload: (keepPage: boolean = false): void => {
+      void read(false, keepPage);
     },
     loadMore: (): void => {
       void read(true);

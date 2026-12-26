@@ -31,7 +31,9 @@ def make_pdf(path, pages):
         content, objects = b'', DictionaryObject()
         if text:
             content += b'BT /F1 8 Tf 5 180 Td (' + TEXT.encode() + b') Tj ET\n'
-        if size or in_form:
+        if size == 'inline':
+            content += b'q 100 0 0 50 20 40 cm BI /W 2 /H 2 /CS /RGB /BPC 8 ID ' + bytes(12) + b' EI Q'
+        elif size or in_form:
             # 그림이 없는 서식 묶음은 벡터 사각형만 그린다.
             draw = b'q %d 0 0 %d 10 10 cm /Im0 Do Q' % (size, size) if size else b'10 10 150 150 re f'
             if in_form:
@@ -42,7 +44,16 @@ def make_pdf(path, pages):
                     NameObject('/Resources'): DictionaryObject({NameObject('/XObject'):
                         DictionaryObject({NameObject('/Im0'): image} if size else {})})})
                 objects[NameObject('/Fm0')] = writer._add_object(form)
-                content += b'q /Fm0 Do Q'
+                if isinstance(in_form, tuple):
+                    for matrix in in_form[:-1]:
+                        outer = DecodedStreamObject()
+                        outer.set_data(b'q ' + matrix + b' cm /Fm0 Do Q')
+                        outer.update({NameObject('/Subtype'): NameObject('/Form'), NameObject('/BBox'): form['/BBox'],
+                                      NameObject('/Resources'): DictionaryObject({NameObject('/XObject'): objects})})
+                        objects = DictionaryObject({NameObject('/Fm0'): writer._add_object(outer)})
+                    content += b'q ' + in_form[-1] + b' cm /Fm0 Do Q'
+                else:
+                    content += b'q /Fm0 Do Q'
             else:
                 objects[NameObject('/Im0')] = image
                 content += draw
@@ -110,6 +121,20 @@ class EmbeddedTextTests(unittest.TestCase):
         self.assertEqual(value['method'], 'pdf_text')
         self.assertTrue(value['complete'])
         self.assertIn('pages 1,2: pdf_image_text_added_marked_as_ocr', value['warnings'])
+
+    def test_scaled_and_nested_forms_use_page_coordinates_before_clipping(self):
+        value, calls, regions = self.convert([(True, 10, (b'10 0 0 5 0 0',)),
+            (True, 10, (b'2 0 0 1 5 0', b'5 0 0 5 25 0'))])
+        self.assertEqual((calls, regions), ([], [(2, 2)]))
+        for unit, box in zip(value['units'], ('왼쪽 50% 위 50% 크기 50%×25%', '왼쪽 75% 위 50% 크기 25%×25%')):
+            self.assertIn(box, unit['content'])
+            self.assertIn('IMAGE TEXT', unit['content'])
+
+    def test_inline_image_without_xobject_preserves_embedded_text_and_reads_picture(self):
+        value, calls, regions = self.convert([(True, 'inline', False)])
+        self.assertEqual((calls, regions), ([], [(2, 2)]))
+        self.assertTrue(value['units'][0]['content'].startswith(TEXT))
+        self.assertIn('IMAGE TEXT', value['units'][0]['content'])
 
     def test_image_without_readable_text_adds_nothing(self):
         # 장식 배경처럼 기준 미만인 결과는 버리고 내장 문자만 남긴다.

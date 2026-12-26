@@ -16,7 +16,7 @@ from core.modules.access.policy import AccessDenied
 from core.modules.analysis_inputs import capture, files, contracts as limits
 from core.modules.analysis_results.validation import graph_submission
 from core.modules.documents.store import RevisionConflictError, StorageBusyError
-from core.modules.documents.history import list_versions, read_version
+from core.modules.documents.history import MAX_HISTORY_ENTRIES, list_versions, read_version
 from core.modules.ontology.store import OntologyStore
 from core.modules.ontology.snapshots import _stored_graph
 from core.modules.ontology.validation import _graph
@@ -147,18 +147,27 @@ class ProposalStore:
                 else:
                     previous.update(source_restoration="unavailable")
                     cursor = None
+                    incomplete = False
                     # 오래된 그래프를 현재 사실로 표시하지 않고, 실제 보관 본문만 과거 근거로 복원한다.
-                    for _ in range(20):
+                    for _ in range(0, MAX_HISTORY_ENTRIES, 50):
                         page = list_versions(self.store, document, tenant=self.actor["tenant"],
                             scope_key=canonical_json_hash(self.actor), limit=50, cursor=cursor)
+                        incomplete = incomplete or page["truncated"] or bool(page["skipped"])
                         match = next((item for item in page["items"] if item["revision"] == graph["source_revision"]), None)
                         if match is not None:
-                            previous.update(source={"document": document, **read_version(self.store, document, match["history_id"])},
-                                            source_restoration="restored_history")
+                            restored = read_version(self.store, document, match["history_id"])
+                            if restored["revision"] == graph["source_revision"]:
+                                previous.update(source=restored, source_restoration="restored_history")
+                            else:
+                                previous["status"] = "unavailable"
                             break
                         cursor = page["next_cursor"]
                         if cursor is None:
+                            if incomplete:
+                                previous["status"] = "unavailable"
                             break
+                    else:
+                        previous["status"] = "unavailable"
             except (OSError, OntologyCorruptError):
                 previous.update(status="unavailable", source_restoration="unavailable")
         # 필수 원문을 캡처했더라도 현재 읽지 못한 그래프는 그 상태 그대로 보존한다.
@@ -177,7 +186,10 @@ class ProposalStore:
         """입력 당시 모든 원문/판단/관점을 다시 대조한다. revision 숫자만 교체하지 않는다."""
         if basis["actor"] != self.actor:
             raise AccessDenied()
-        selected = [{"document": item["document"], "required": True, "reason": "proposal_input"}
+        # 그래프만 빠진 문서는 원문 선택의 필수 여부를 그대로 따른다.
+        required = {item["document"]: item["required"] for item in [*basis["skipped"], *basis["documents"]]}
+        required[basis["target_document"]] = True
+        selected = [{"document": item["document"], "required": required[item["document"]], "reason": "proposal_input"}
                     for item in basis["dependencies"]]
         if locked:
             _, current, _ = capture.documents_locked(self.store, selected, self.actor)
@@ -202,6 +214,18 @@ class ProposalStore:
         return _graph(source["document"], source["revision"], submission["entities"], submission["relations"],
             source["content"], submission["relation_candidates"], attributes=submission["attributes"],
             schema_version=submission["schema_version"], body_only=True)
+
+    def _candidate_names(self, path, state, linking=None):
+        """공개한 후보가 연결되기 전에는 다른 요청으로 제안 판본을 바꾸지 않는다."""
+        linked = {value["candidate_id"] for value in [state["candidate"],
+            *(event.get("candidate_ref") for event in state["events"]),
+            *(item.get("candidate_ref") for item in state["decisions"])] if value is not None}
+        names = source_files.entries(self.store, path / "candidates", maximum=MAX_CANDIDATES)
+        for name in names:
+            limits.identifier(name)
+            if name not in linked and name != linking:
+                raise limits.InputConflictError("proposal_candidate_unlinked", request_id=name)
+        return names
 
     def _candidate(self, path, basis, request_id, submission, resolves, state, request_hash, operation, resolution_bindings=None, *, execution_ref=None):
         """새 전체 초안을 불변 묶음으로 공개한다. 이 단계는 canonical 그래프를 바꾸지 않는다."""
@@ -231,23 +255,18 @@ class ProposalStore:
             "components": files.descriptors(components)}
         if execution_ref is not None:
             manifest["execution_ref"] = deepcopy(execution_ref)
-        linked = {value["candidate_id"] for value in [state["candidate"],
-            *(event.get("candidate_ref") for event in state["events"]),
-            *(item.get("candidate_ref") for item in state["decisions"])] if value is not None}
-        names = source_files.entries(self.store, path / "candidates", maximum=MAX_CANDIDATES)
+        names = self._candidate_names(path, state, request_id)
         used = 0
         existing = None
         for name in names:
-            limits.identifier(name)
             prior, text, parts = files.load(self.store, path / "candidates" / name, maximum=MAX_CAPTURE_BYTES)
             used += len(text.encode()) + sum(len(value.encode()) for value in parts.values())
             if name == request_id:
                 if prior["payload_hash"] != request_hash or prior["operation"] != operation:
                     raise limits.InputConflictError("proposal_request_conflict")
+                if prior != manifest:
+                    raise limits.InputCorruptError("공개된 추출안이 원래 요청의 입력 또는 결과와 다릅니다.")
                 existing = {"candidate_id": name, "candidate_revision": files.digest(text.encode())}
-            elif name not in linked:
-                # 연결 실패 파일도 삭제/무시하지 않는다. 먼저 정확한 요청을 조회·대조해야 한다.
-                raise limits.InputConflictError("proposal_candidate_unlinked", request_id=name)
         if existing is not None:
             return existing
         needed = len(canonical_json_bytes(manifest)) + sum(len(value.encode()) for value in components.values())
@@ -360,6 +379,9 @@ class ProposalStore:
             basis_status = "changed_or_unavailable"
         from .executions import report_links
         links, current_reports, sentence_reports = report_links(self, path, state, basis_status)
+        # 별도 영수증은 조회에만 반영하고 판본은 실제 저장된 상태로 계산한다.
+        applications = {key: self._application(path, state, key) if item["saved"] is None else item
+                        for key, item in state["applications"].items()}
         ranges = sentence_ranges(self._target(basis)["source"]["content"]) if graph and missing else ()
         return {"proposal_id": proposal_id, "input_revision": state["input_revision"],
             "state_revision": canonical_json_hash(state), "basis": basis, "basis_status": basis_status,
@@ -370,14 +392,14 @@ class ProposalStore:
             "resolution_bindings": (candidate_manifest or {}).get("resolution_bindings", []),
             "missing_claims": missing, "missing_observation": "not_in_current_proposal_only",
             "previous_restoration": basis["previous"]["source_restoration"],
-            "decisions": state["decisions"], "events": state["events"], "applications": state["applications"],
+            "decisions": state["decisions"], "events": state["events"], "applications": applications,
             "executions": list(state.get("executions", {}).values()),
             "active_execution_id": state.get("active_execution_id"),
             "result_links": links, "current_reports": current_reports, "current_sentence_reports": sentence_reports,
             "origin": "client_reported", "canonical_changed_by_read": False, "human_approval": False,
             "semantic_validation": "not_run", "replayed": replayed,
             "required_action": "submit_whole_graph" if graph is None else
-                "review_current_generation" if any(item["saved"] is True for item in state["applications"].values()) else "explicit_apply"}
+                "review_current_generation" if any(item["saved"] is True for item in applications.values()) else "explicit_apply"}
 
     def read(self, proposal_id):
         """조회는 준비·모델 실행·그래프 적용을 자동 시작하지 않는다."""
@@ -393,10 +415,40 @@ class ProposalStore:
         if new_ids and (used | set(state["requests"]) | set(state["applications"])).intersection(new_ids):
             raise limits.InputConflictError("proposal_request_conflict")
 
-    def _basis_and_state(self, proposal_id, expected_state_revision, *, new_decision_ids=()):
+    @staticmethod
+    def _before_decisions(state, revision):
+        """옛 접수 뒤 다른 창에서 판단만 추가했는지 사본에서 원래 판본을 확인한다."""
+        prior = deepcopy(state)
+        while prior["events"]:
+            event = prior["events"].pop()
+            if event["kind"] == "missing_decision" and event["action"] != "keep":
+                ids = [event["decision_id"]]
+                request_id = event["decision_id"]
+            elif event["kind"] == "missing_decisions_batch":
+                ids = event["decision_ids"]
+                request_id = event["request_id"]
+            else:
+                break
+            if not ids or [item["decision_id"] for item in prior["decisions"][-len(ids):]] != ids:
+                break
+            del prior["decisions"][-len(ids):]
+            prior["requests"].pop(request_id)
+            if canonical_json_hash(prior) == revision:
+                return True
+        return False
+
+    def _basis_and_state(self, proposal_id, expected_state_revision, *, new_decision_ids=(), linking=None):
         """수정 시점의 초안 상태와 원문 기준을 함께 검사한다."""
         path, manifest, basis, state = self._load(proposal_id)
-        if canonical_json_hash(state) != expected_state_revision:
+        request_id, fingerprint = linking or (None, None)
+        names = self._candidate_names(path, state, request_id)
+        retry = request_id in names
+        if retry:
+            prior, _, _ = files.load(self.store, path / "candidates" / request_id, maximum=MAX_CAPTURE_BYTES)
+            if prior["payload_hash"] != fingerprint:
+                raise limits.InputConflictError("proposal_request_conflict")
+        if canonical_json_hash(state) != expected_state_revision and not (
+                retry and self._before_decisions(state, expected_state_revision)):
             raise limits.InputConflictError("proposal_state_changed")
         self._check_decision_ids(state, new_decision_ids)
         self._current(basis)
@@ -419,7 +471,8 @@ class ProposalStore:
                 if state["requests"][request_id] != payload_hash:
                     raise limits.InputConflictError("proposal_request_conflict")
                 return self._view(proposal_id, replayed=True)
-            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision)
+            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision,
+                                                         linking=(request_id, payload_hash))
             decisions = {item["decision_id"]: item for item in state["decisions"]}
             bindings = {item["decision_id"]: item for item in (resolution_bindings or [])}
             if len(bindings) != len(resolution_bindings or []):
@@ -480,6 +533,8 @@ class ProposalStore:
                 if any(item["old_claim_id"] not in present for item in pending):
                     raise limits.InputConflictError("proposal_sentence_decision_required")
             target = self._target(basis)
+            if len(state["events"]) + 2 > MAX_EVENTS:
+                raise limits.InputLimitError("추출안 적용 시작과 완료를 모두 기록할 공간이 없습니다.")
             entry = {"request_id": request_id, "payload_hash": payload_hash, "state": "pending_reconcile",
                 "saved": None, "receipt": None, "candidate_ref": state["candidate"], "started_at": now()}
             state["applications"][request_id] = entry
@@ -515,11 +570,13 @@ class ProposalStore:
                 self._event(state, "applied", request_id=request_id, graph_revision=result["graph_revision"])
                 self._write(path, state)
             except (OSError, ValueError):
-                entry["state"] = "pending_reconcile"
-            return self._receipt(path, state, request_id)
+                # applied 사건이 실제로 기록됐는지 다시 읽어 저장되지 않은 판본을 돌려주지 않는다.
+                _, _, _, state = self._load(proposal_id)
+            return self._receipt(path, state, request_id, generated=receipt)
 
-    def _receipt(self, path, state, request_id, *, replayed=False):
+    def _application(self, path, state, request_id):
         """내용 hash 추측 대신 기록된 요청과 저장 반환값의 영수증을 사용한다."""
+        limits.identifier(request_id)
         entry = state["applications"].get(request_id)
         if entry is None:
             raise FileNotFoundError()
@@ -528,9 +585,21 @@ class ProposalStore:
         except FileNotFoundError:
             saved = None
         if saved is not None:
-            if saved["payload_hash"] != entry["payload_hash"] or saved["request_id"] != request_id or saved["saved"] is not True:
+            receipt = saved.get("receipt")
+            if (saved.get("payload_hash") != entry["payload_hash"] or saved.get("request_id") != request_id
+                    or saved.get("saved") is not True or not isinstance(receipt, dict)
+                    or receipt.get("proposal_id") != state["proposal_id"]
+                    or receipt.get("input_revision") != state["input_revision"]
+                    or receipt.get("candidate_ref") != entry["candidate_ref"]):
                 raise limits.InputCorruptError("Proposal receipt is inconsistent")
-            entry = {**entry, "saved": True, "receipt": saved["receipt"]}
+            entry = {**entry, "saved": True, "receipt": receipt}
+        return entry
+
+    def _receipt(self, path, state, request_id, *, replayed=False, generated=None):
+        entry = self._application(path, state, request_id)
+        if generated is not None and entry["saved"] is None:
+            # 영수증 파일 자체가 실패해도 이번 호출에서 확인한 저장 성공은 응답에 보존한다.
+            entry = {**entry, "saved": True, "receipt": generated}
         current = None
         if entry["saved"] is True:
             try:
@@ -581,7 +650,7 @@ class ProposalStore:
                     raise limits.InputConflictError("proposal_request_conflict")
                 return self._view(proposal_id, replayed=True)
             path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision,
-                                                         new_decision_ids=[request_id])
+                new_decision_ids=[request_id], linking=(request_id, fingerprint) if action == "keep" else None)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
             manifest, submission, normalized = self._read_candidate(path, state["candidate"])
@@ -699,6 +768,7 @@ class ProposalStore:
             if canonical_json_hash(state) != expected_state_revision or state["candidate"] is None:
                 raise limits.InputConflictError("proposal_state_changed")
             self._check_decision_ids(state)
+            self._candidate_names(path, state)
             applied = [self._receipt(path, state, key) for key in state["applications"]]
             applied = [item for item in applied if item["saved"] is True and item["candidate_ref"] == state["candidate"]]
             if not applied:
@@ -740,12 +810,17 @@ class ProposalStore:
                     needed.add(resolved_id)
             if any(identifier not in rows or rows[identifier]["decision"] not in {"accept", "edit"} for identifier in needed):
                 raise ValueError("Recovered and selected claims require an actual new-generation review")
-            before_commit()
-            # 다른 주장·문서의 전체 승인으로 확대하지 않는 별도 비교 완료 기록이다.
-            self._event(state, "comparison_completed", request_id=request_id, reason=reason,
-                reviewed_claim_ids=sorted(needed), review_state_revision=current["state_revision"],
-                recovery_bindings=recoveries,
-                coverage="explicit_missing_and_selected_claims_only", other_claims_approved=False)
-            state["requests"][request_id] = fingerprint
-            self._write(path, state)
+            # 비교 중 승인이 취소될 수 있으므로 최종 대조부터 완료 기록까지 같은 잠금을 유지한다.
+            with self.store._write_lock():
+                before_commit()
+                _, _, _, latest = ReviewStore(self.store)._snapshot_locked(basis["target_document"])
+                if any(latest[key] != current[key] for key in ("source_revision", "graph_revision", "state_revision")):
+                    raise limits.InputConflictError("proposal_applied_basis_changed")
+                # 다른 주장·문서의 전체 승인으로 확대하지 않는 별도 비교 완료 기록이다.
+                self._event(state, "comparison_completed", request_id=request_id, reason=reason,
+                    reviewed_claim_ids=sorted(needed), review_state_revision=current["state_revision"],
+                    recovery_bindings=recoveries,
+                    coverage="explicit_missing_and_selected_claims_only", other_claims_approved=False)
+                state["requests"][request_id] = fingerprint
+                self._write(path, state)
             return self._view(proposal_id)

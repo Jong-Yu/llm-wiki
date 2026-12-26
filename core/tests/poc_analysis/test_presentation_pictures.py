@@ -25,9 +25,16 @@ def png():
 def pictures_xml(pictures):
     shapes = ''
     for number, ratio in enumerate(pictures, 1):
-        shapes += (f'<p:pic><p:nvPicPr><p:cNvPr id="{number + 10}" name="그림 {number}"/></p:nvPicPr>'
+        ratio, *scales = ratio if isinstance(ratio, tuple) else (ratio,)
+        picture = (f'<p:pic><p:nvPicPr><p:cNvPr id="{number + 10}" name="그림 {number}"/></p:nvPicPr>'
                    f'<p:blipFill><a:blip r:embed="img"/></p:blipFill><p:spPr><a:xfrm><a:off x="0" y="0"/>'
                    f'<a:ext cx="{int(SLIDE[0] * ratio)}" cy="{int(SLIDE[1] * ratio)}"/></a:xfrm></p:spPr></p:pic>')
+        for scale in scales:
+            extent = int(1000000 * scale)
+            picture = (f'<p:grpSp><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{extent}" cy="{extent}"/>'
+                       '<a:chOff x="0" y="0"/><a:chExt cx="1000000" cy="1000000"/></a:xfrm></p:grpSpPr>'
+                       f'{picture}</p:grpSp>')
+        shapes += picture
     return shapes
 
 
@@ -106,6 +113,22 @@ class PresentationPictureTests(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertIn('slide 1: small_picture_not_ocr', value['warnings'])
         self.assertTrue(value['complete'])
+
+    def test_nested_groups_use_displayed_area_on_slide_and_layout(self):
+        # 너비·높이가 2%인 그림을 두 그룹이 총 5배 확대해야 면적 1%에 닿는다.
+        enlarged = [(.02, 2, 2.5)]
+        for inherited in (False, True):
+            with self.subTest(inherited=inherited):
+                pictures, layout = ([], enlarged) if inherited else (enlarged, None)
+                value, calls = self.convert(pictures, layout=layout, found={'text': '배포 계획', 'low_confidence': False})
+                self.assertEqual(len(calls), 1)
+                self.assertIn('배포 계획', value['units'][0]['content'])
+                self.assertNotIn('slide 1: small_picture_not_ocr', value['warnings'])
+        value, _ = self.convert([], layout=enlarged, ocr='never')
+        self.assertIn('slide 1: layout_or_master_graphics_not_read', value['unread_ranges'])
+        value, calls = self.convert([(.2, .25)], layout=[(.2, .25)])
+        self.assertEqual(calls, [])
+        self.assertIn('slide 1: small_picture_not_ocr', value['warnings'])
 
     def test_picture_without_text_adds_nothing(self):
         value, calls = self.convert([.5], found=None)

@@ -1,4 +1,5 @@
 import { claimTitle } from '@renderer/domains/ontology';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { JSX, ReactNode, SubmitEvent } from 'react';
 import { useForm } from 'react-hook-form';
@@ -41,6 +42,11 @@ import { OntologyAssertionFields } from './OntologyAssertionFields';
 type Judgment = ReviewFormValues['action'];
 type OntologyClaimJudgmentProps = {
   basis: CorrectionBasis;
+  onChoose: () => void;
+  checking: boolean;
+  readError: string | null;
+  changed: boolean;
+  onRestart: () => void;
   onDecided: (receipt: CorrectionReceipt) => void;
   onInvalidate: () => void;
   onSavingChange?: (saving: boolean) => void;
@@ -72,6 +78,11 @@ const recordedReasons: Partial<Record<Judgment, string>> = {
 /** 근거 줄 아래에서 승인·수정·보류·반려를 골라 저장합니다. 이유는 보류·반려에서만 받습니다. */
 export function OntologyClaimJudgment({
   basis,
+  onChoose,
+  checking,
+  readError,
+  changed,
+  onRestart,
   onDecided,
   onInvalidate,
   onSavingChange,
@@ -79,7 +90,8 @@ export function OntologyClaimJudgment({
   remaining,
   displayNumber,
   source,
-}: OntologyClaimJudgmentProps): JSX.Element {
+}: OntologyClaimJudgmentProps): JSX.Element | null {
+  const active = useWorkspaceActivity();
   const errorId = useId();
   const base = reviewInput(basis);
   const leaves = reviewLeaves(base);
@@ -109,11 +121,20 @@ export function OntologyClaimJudgment({
     onSavingChange(true);
     return (): void => onSavingChange(false);
   }, [saving, onSavingChange]);
+  if (!active) return null;
+  if (checking && !readError)
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        원문을 다시 확인하고 있습니다…
+      </p>
+    );
   const claim = basis.assertion.claim;
   const knowledge = basis.assertion.knowledge;
   const permissions = basis.scope.permissions;
   const hasReviewPermission = permissions.includes('ontology_review');
   const canReview =
+    !checking &&
+    !changed &&
     hasReviewPermission &&
     !!claim &&
     !claim.ambiguous &&
@@ -143,6 +164,7 @@ export function OntologyClaimJudgment({
 
   /** 보류·반려를 고르면 같은 자리에서 이유 입력이 열리고, 이미 쓴 이유는 유지합니다. */
   function choose(action: Judgment): void {
+    onChoose();
     setChosen(action);
     setInputError(null);
     form.setValue('action', action);
@@ -237,7 +259,28 @@ export function OntologyClaimJudgment({
             )}
           </div>
         )}
+      {readError && (
+        <p role="alert" className="text-sm text-destructive">
+          {readError}
+        </p>
+      )}
       {source}
+      {changed && (
+        <div role="alert" className="grid gap-2 text-sm text-warning">
+          원문 또는 판단 기준이 바뀌었습니다. 이전 판본에서 작성한 초안은 저장할
+          수 없습니다.
+          {!model.blocked && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onRestart}
+            >
+              초안 버리고 최신 판본에서 다시 작성
+            </Button>
+          )}
+        </div>
+      )}
       <form
         className="grid gap-3"
         onSubmit={(event: SubmitEvent<HTMLFormElement>): void => {

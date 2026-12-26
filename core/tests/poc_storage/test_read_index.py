@@ -139,6 +139,19 @@ class ReadIndexCase(unittest.TestCase):
                 ("jobs", "alice", "Chosen")).fetchall()
             self.assertIn("read_index_title", str(plan))
 
+    def test_filtered_queries_recheck_columns_even_when_corrupt_rows_would_be_excluded(self):
+        self.seed()
+        with read_index(self.store) as index:
+            self.assertEqual(index.count("documents", "tenant", search="a"), 1)
+            with sqlite3.connect(self.database) as other:
+                other.execute("UPDATE read_index_rows SET revision=NULL WHERE key='a'")
+            for operation in (index.lookup, index.values, index.count, index.page):
+                for revision in ("1", None):
+                    with self.subTest(operation=operation.__name__, revision=revision):
+                        with self.assertRaises(CanonicalIndexUnavailable) as caught:
+                            operation("documents", "tenant", filters={"revision": revision})
+                        self.assertEqual(caught.exception.reason, "corrupt")
+
     def test_sync_loader_failure_preserves_previous_complete_scope_and_exception(self):
         self.seed()
         for failure in (OSError("original read"), ValueError("original JSON"), sqlite3.OperationalError("loader SQL")):

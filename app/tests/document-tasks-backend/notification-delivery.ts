@@ -207,4 +207,59 @@ export async function verifyNotificationDelivery(): Promise<void> {
   await unavailable.tick();
   assert.equal(JSON.parse(entries[0]!.payload).sequence, sequence);
   unavailable.dispose();
+
+  // 첫 페이지를 모두 읽은 뒤에도 다음 페이지의 미확인 알림을 놓치지 않습니다.
+  const after = sequence;
+  sequence += 101;
+  const list = notifications.list;
+  const requests: NotificationListRequest[] = [];
+  let interrupted = true;
+  notifications.list = async (
+    request: NotificationListRequest,
+  ): Promise<NotificationListResult> => {
+    requests.push(request);
+    const result = await list(request);
+    if (!result.ok || !result.data.items.length) return result;
+    const item = result.data.items[0]!;
+    if (!request.cursor) {
+      result.data.items = Array.from(
+        { length: 100 },
+        (_, index: number): NotificationItem => ({
+          ...item,
+          sequence: sequence - index,
+          read_at: item.created_at,
+        }),
+      );
+      result.data.next_cursor = 'older';
+    } else {
+      if (interrupted)
+        return { ok: false, error: { code: 'offline', message: '연결 끊김' } };
+      result.data.items = [{ ...item, sequence: after + 1 }];
+      // 조회 중 들어온 더 최신 사건은 다음 수집에서 처리합니다.
+      result.data.latest_sequence = sequence + 1;
+    }
+    return result;
+  };
+  const paged = delivery();
+  await paged.tick();
+  assert.equal(JSON.parse(entries[0]!.payload).sequence, after);
+  interrupted = false;
+  await paged.tick();
+  assert.equal(shown, 3);
+  assert.deepEqual(
+    requests.map((request: NotificationListRequest) => [
+      request.afterSequence,
+      request.cursor ?? null,
+    ]),
+    [
+      [after, null],
+      [after, 'older'],
+      [after, null],
+      [after, 'older'],
+    ],
+  );
+  assert.equal(JSON.parse(entries[0]!.payload).sequence, sequence);
+  await paged.tick();
+  assert.equal(shown, 3);
+  paged.dispose();
 }

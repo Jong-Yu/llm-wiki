@@ -4,6 +4,7 @@
 # 제한으로 빠진 근거는 skipped/truncated로 알려 빈 결과를 전체 영향 없음으로 읽지 않게 한다.
 
 from core.common.json_codec import canonical_json_bytes as _encode
+from core.modules.ontology.connections import CANDIDATE_REASONS
 from . import contracts
 from copy import deepcopy
 
@@ -12,12 +13,17 @@ def result(ctx):
     """읽을 수 없는 문서를 missing으로 바꾸지 않고 전체 근거 단위로만 생략한다."""
     # 관련 문서·명시 링크·공통 이름 후보와 누락 정보를 합쳐 반환한다. 출력 한도로 빠지는 근거도 따로 표시한다.
     related = {}
+    ranks = {}
     for link in ctx.explicit:
         name = link["target_document"] if link["direction"] == "outgoing" else link["source_document"]
         related.setdefault(name, set()).add("explicit_link_removed" if link["change"] == "removed" else "explicit_link")
+        ranks[name] = -1
     for candidate in ctx.candidates:
-        related.setdefault(candidate["target_entity"]["document"], set()).add("shared_concept_candidate")
-    chosen = sorted(related, key=lambda name: ("explicit_link" not in related[name] and "explicit_link_removed" not in related[name], name))[:ctx.limit]
+        name = candidate["target_entity"]["document"]
+        related.setdefault(name, set()).add("shared_concept_candidate")
+        rank = CANDIDATE_REASONS.index(candidate["reason"])
+        ranks[name] = min(ranks.get(name, rank), rank)
+    chosen = sorted(related, key=lambda name: (ranks[name], name))[:ctx.limit]
     if len(chosen) != len(related):
         ctx.skip(ctx.document, "document_limit", "output")
     documents = []

@@ -3,8 +3,17 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow } from 'electron';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { ProposalComparison } from '../../src/renderer/features/review-analysis-proposals/ui/ProposalComparison';
 import { auditAccessibility } from '../accessibility/audit';
 import { proposalRelations } from '../../src/renderer/features/review-analysis-proposals/model/proposalRelations';
+import { ProposalExecutionSession } from '../../src/renderer/features/review-analysis-proposals/model/ProposalExecutionSession';
+import type {
+  ProposalExecutionDetail,
+  ProposalExecutionResult,
+  ProposalExecutionStart,
+} from '@contracts/proposalExecution.contract';
 import type { ProposalClaim } from '../../src/renderer/features/review-analysis-proposals/model/analysisProposal.schema';
 import { fixture } from './fixtures';
 import type { WebContentsConsoleMessageEventParams, Event } from 'electron';
@@ -80,6 +89,119 @@ async function editEnabled(): Promise<unknown> {
     "[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='진단을 보며 전체 추출 결과 편집' && !button.disabled)",
   );
 }
+/** 제출 전 한도 초과만 같은 실행과 갱신된 제안 판본을 확인한 뒤 다시 시작합니다. */
+async function checkDocumentQuotaRetry(): Promise<void> {
+  const record = await fixture('v2');
+  const revision = '9'.repeat(64);
+  const starts: ProposalExecutionStart[] = [];
+  let detail: ProposalExecutionDetail;
+  const session = new ProposalExecutionSession(
+    {
+      connectionId: 'fixture',
+      userId: 'tester',
+      tenant: 'fixture',
+      profileId: 'default',
+      permissions: [],
+      policyRevision: revision,
+    },
+    {
+      start: async (
+        request: ProposalExecutionStart,
+      ): Promise<ProposalExecutionResult> => {
+        starts.push(request);
+        detail = {
+          proposalId: request.proposalId,
+          executionId: request.requestId,
+          local: {
+            status: 'failed',
+            phase: 'failed',
+            errorCode: 'ai_rate_limited',
+            requestId: null,
+            preview: '',
+            previewTruncated: false,
+            cleanupWarning: false,
+          },
+          server: {
+            proposal_id: request.proposalId,
+            execution_id: request.requestId,
+            proposal_state_revision: request.expectedStateRevision,
+            state_revision: revision,
+            state: 'ready',
+            job: {
+              state: 'claimed',
+              lease_status: 'active',
+              reported_status: null,
+            },
+          },
+        };
+        return { ok: true, data: detail };
+      },
+      read: async (): Promise<ProposalExecutionResult> => ({
+        ok: true,
+        data: detail,
+      }),
+      cancel: async (): Promise<never> => {
+        throw new Error('취소 없이 다시 실행해야 합니다.');
+      },
+    },
+  );
+  await session.start(record, false);
+  const first = session.snapshot().detail;
+  assert(first?.server);
+  const current = {
+    ...record,
+    active_execution_id: first.executionId,
+    state_revision: revision,
+    events: [{ kind: 'execution_requested', execution_id: first.executionId }],
+  };
+  assert(!session.canPrepareNext());
+  const expired = {
+    ...first.server,
+    job: { state: 'claimed', lease_status: 'expired', reported_status: null },
+  };
+  for (const patch of [
+    { local: { ...first.local, phase: 'unconfirmed' }, server: expired },
+    { local: { ...first.local, requestId: '8'.repeat(32) }, server: expired },
+    { server: { ...expired, execution_id: '7'.repeat(32) } },
+    { server: { ...expired, state: 'pending_reconcile' } },
+  ]) {
+    detail = { ...first, ...patch };
+    await session.read();
+    assert(!session.canPrepareNext());
+  }
+  detail = { ...first, server: expired };
+  await session.read();
+  assert(session.canPrepareNext());
+  await session.start(record, false);
+  assert.equal(starts.length, 1);
+  session.restore(session.snapshot());
+  assert(!session.canPrepareNext());
+  detail = {
+    ...first,
+    local: {
+      ...first.local,
+      status: 'idle',
+      phase: 'not_started',
+      errorCode: null,
+    },
+    server: {
+      ...expired,
+      job: {
+        state: 'claimed',
+        lease_status: 'active',
+        reported_status: 'stopped',
+      },
+    },
+  };
+  await session.read();
+  assert(session.canPrepareNext());
+  await session.start(current, false);
+  assert.equal(starts.length, 2);
+  assert.equal(starts[1].expectedStateRevision, revision);
+  assert.notEqual(starts[1].requestId, starts[0].requestId);
+  assert.equal(session.snapshot().previous[0].executionId, first.executionId);
+}
+
 /** 다른 관계 복구로 후보가 바뀌면 제외만 다시 판단하고 남아 있는 복구·대응은 유지합니다. */
 async function checkCandidateDecisions(): Promise<void> {
   const record = await fixture('v2');
@@ -131,10 +253,48 @@ async function checkCandidateDecisions(): Promise<void> {
   assert.deepEqual(proposalRelations(record).undecidedIds, []);
 }
 
+/** 같은 이름의 관계도 서버 주장별로 한 번씩만 짝짓고 바뀐 근거와 조건을 표시합니다. */
+async function checkProposalComparison(): Promise<void> {
+  const record = await fixture('v2');
+  const base = record.preview_claims[0];
+  const claim = (
+    id: string,
+    polarity: string,
+    condition: string,
+  ): ProposalClaim => ({
+    ...base,
+    claim_id: id.repeat(64),
+    value: { ...base.value, qualifiers: { polarity, condition } },
+  });
+  const a = claim('a', 'positive', '조건 A');
+  const b = claim('b', 'positive', '조건 B');
+  const negative = claim('c', 'negative', '조건 A');
+  const compare = (before: ProposalClaim[], after: ProposalClaim[]): string =>
+    renderToStaticMarkup(
+      createElement(ProposalComparison, {
+        previous: { ...record, preview_claims: before },
+        next: { ...record, preview_claims: after },
+      }),
+    ).split('<details>')[0];
+  const reversed = compare([a], [negative]);
+  assert.match(reversed, /추가 1 · 사라짐 1 · 그대로 0/);
+  assert.match(reversed, /negative/);
+  assert.match(reversed, /positive/);
+  assert.match(reversed, /센서는 조건 A에서 경고를 보낸다/);
+  assert(!reversed.includes(a.claim_id));
+  assert.match(compare([a], [b]), /추가 1 · 사라짐 1 · 그대로 0/);
+  assert.match(compare([a, b], [a]), /추가 0 · 사라짐 1 · 그대로 1/);
+  assert.match(compare([a, b], [a]), /조건 B/);
+  assert.match(compare([a, a], [a]), /추가 0 · 사라짐 1 · 그대로 1/);
+  assert.match(compare([a], [a, a]), /추가 1 · 사라짐 0 · 그대로 1/);
+}
+
 /** 실제 Electron 모듈 평가를 완료한 후 ready와 React 비동기 표시를 확인합니다. */
 async function run(directory: string): Promise<void> {
   await app.whenReady();
+  await checkDocumentQuotaRetry();
   await checkCandidateDecisions();
+  await checkProposalComparison();
   window = new BrowserWindow({
     show: false,
     width: 1280,
@@ -773,6 +933,104 @@ async function run(directory: string): Promise<void> {
   );
   assert.equal(await js(applyButton + '.disabled'), true);
   checks++;
+  // 첫 조회가 실패한 화면에서 같은 추출안만 다시 읽습니다.
+  const page = pathToFileURL(join(directory, 'renderer/index.html')).href;
+  await window.loadURL(page);
+  await until('window.__diagnosticChecks?.ready');
+  await js(`(() => {
+    const checks = window.__diagnosticChecks;
+    checks.failNextRead = true;
+    checks.showWorkspace(true);
+    const execute = wiki.recovery.execute;
+    wiki.recovery.execute = async request => {
+      const result = await execute(request);
+      if (request.operation === 'put') window.savedEntry = result.data.entries[0];
+      return result;
+    };
+  })()`);
+  await until("document.body.innerText.includes('추출 결과 조회 시간 초과')");
+  assert.equal(
+    await js("document.body.innerText.includes('비교할 결과가 없습니다')"),
+    false,
+  );
+  const reread =
+    "[...document.querySelectorAll('button')].find(b=>b.textContent.trim()==='현재 추출 결과 다시 읽기').click()";
+  await js(reread);
+  await until("document.body.innerText.includes('자동 검사 통과')");
+  assert.deepEqual(await js('window.__diagnosticChecks.calls'), [
+    'proposal:read',
+    'proposal:read',
+    'proposal:validate',
+  ]);
+  checks++;
+
+  /** 실제 입력 이벤트로 종료 전과 복구 대기 중의 초안을 구분합니다. */
+  const editReason = (value: string): string => `(() => {
+    const reason = document.querySelector('textarea[name=reason]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(reason,${JSON.stringify(value)});
+    reason.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`;
+  await js(editReason('보관한 이유'));
+  await until("window.savedEntry?.payload.includes('보관한 이유')");
+  // 접수 전 거절 직후의 복구 사본으로 다시 열어도 실행 잠금이 남지 않습니다.
+  await js('window.__diagnosticChecks.rejectExecution=true');
+  await js(executeButton + '.click()');
+  await until("document.body.innerText.includes('접수 전 판본 변경')");
+  assert.equal(
+    await js('JSON.parse(savedEntry.payload).execution.request'),
+    null,
+  );
+  assert.equal(await js(executeButton + '.disabled'), false);
+  checks++;
+  const saved = await js('window.savedEntry');
+  // 검증만 실패한 뒤 새로고침과 다시 읽기는 저장된 초안과 새 입력을 구분합니다.
+  for (const edited of [false, true]) {
+    await window.loadURL(page);
+    await until('window.__diagnosticChecks?.ready');
+    await js(`(() => {
+      const checks = window.__diagnosticChecks;
+      checks.failNextRead = true;
+      checks.showWorkspace(true);
+      const execute = wiki.recovery.execute;
+      window.protection = [];
+      wiki.recovery.execute = async request => {
+        protection.push(request.operation);
+        const result = await execute(request);
+        if (request.operation === 'list') result.data.entries = [${JSON.stringify(saved)}];
+        return result;
+      };
+    })()`);
+    await until("document.body.innerText.includes('자동 검사 통과')");
+    assert.deepEqual(await js('protection'), ['list']);
+    if (edited) {
+      await js(editReason('새로 작성한 이유'));
+      await js(reread);
+    } else
+      await js("document.querySelector('button[aria-label=새로고침]').click()");
+    await until(
+      "document.body.innerText.includes('대조한 서버 후보로 새 편집 시작')",
+    );
+    assert.equal(
+      await js("document.querySelector('textarea[name=reason]').value"),
+      edited ? '새로 작성한 이유' : '보관한 이유',
+    );
+    await js(
+      "[...document.querySelectorAll('button')].find(b=>b.textContent.includes('대조한 서버 후보로 새 편집 시작')).click()",
+    );
+    await until("document.body.innerText.includes('자동 검사 통과')");
+    await js("document.querySelector('input[value=exclude]').click()");
+    await until("!!document.querySelector('input[name=checkedWhole]')");
+    await js(
+      "document.querySelector('input[name=checkedWhole]').click(); document.querySelector('textarea[name=reason]').form.requestSubmit()",
+    );
+    await until("window.__diagnosticChecks.calls.includes('proposal:decide')");
+    assert.deepEqual(await js('protection.slice(0,3)'), [
+      'list',
+      'list',
+      'put',
+    ]);
+    checks++;
+  }
   assert.deepEqual(errors, []);
   console.log(
     `PASS: ${checks} diagnostic review component, exact-reference and model checks`,

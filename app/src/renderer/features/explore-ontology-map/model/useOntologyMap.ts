@@ -1,5 +1,13 @@
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   invalidatesScope,
   loadOntologyPage,
@@ -27,13 +35,20 @@ export function useOntologyMap(
   onScopeInvalidated: () => void,
   documentPath: string | null = null,
 ): OntologyMapModel {
+  const workspaceActive = useWorkspaceActivity();
   const [loadedPath, setLoadedPath] = useState(documentPath);
   const [snapshot, setSnapshot] = useState<OntologySnapshot | null>(null);
   const [error, setError] = useState<OntologyFailure | null>(null);
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
-  const active = useRef(false);
+  // 같은 문서로 돌아와도 이동 전에 시작한 저장의 콜백은 이전 화면에 속합니다.
+  const lifetime = useMemo(
+    (): symbol => Symbol(documentPath ?? ''),
+    [documentPath],
+  );
+  const active = useRef<symbol | null>(null);
   const inFlight = useRef(false);
+  const refreshQueued = useRef(false);
   const invalidationCallback = useRef(onScopeInvalidated);
   useEffect((): void => {
     invalidationCallback.current = onScopeInvalidated;
@@ -79,7 +94,7 @@ export function useOntologyMap(
   }
 
   const beginLoad = useEffectEvent((): void => {
-    active.current = true;
+    refreshQueued.current = false;
     inFlight.current = true;
     const request = ++generation.current;
     void loadOntologyPage(null, undefined, documentPath).then(
@@ -87,19 +102,50 @@ export function useOntologyMap(
         apply(result, request, false),
     );
   });
-  useEffect((): (() => void) => {
-    beginLoad();
+  // 화면 수명 표시는 그리기 전에 바꿔 이전 화면의 늦은 저장 콜백을 막습니다.
+  useLayoutEffect((): (() => void) => {
+    active.current = lifetime;
     return (): void => {
-      active.current = false;
+      active.current = null;
       generation.current += 1;
     };
-  }, [documentPath]);
+  }, [lifetime]);
+  // 조회는 연결 준비가 끝난 뒤 시작합니다. 더 일찍 부르면 새로고침 직후 취소됩니다.
+  useEffect((): void => {
+    beginLoad();
+  }, [lifetime]);
+
+  // 보관된 문서 지도만 다시 읽습니다. 편집 기준과 저장 영수증은 조회와 별도로 유지합니다.
+  const revalidate = useEffectEvent((): void => {
+    if (
+      !workspaceActive ||
+      !documentPath ||
+      document.visibilityState === 'hidden'
+    )
+      return;
+    // 저장 직후의 문서 조회를 취소하지 않고, 조회 중 발생한 변경은 완료 뒤 한 번 더 읽습니다.
+    if (inFlight.current) refreshQueued.current = true;
+    else reload();
+  });
+  const wasActive = useRef(workspaceActive);
+  useEffect((): void => {
+    if (refreshQueued.current && !inFlight.current) {
+      refreshQueued.current = false;
+      if (!error || !invalidatesScope(error)) revalidate();
+    } else if (!wasActive.current && workspaceActive) revalidate();
+    wasActive.current = workspaceActive;
+  }, [workspaceActive, loading, snapshot, error]);
 
   // 다른 창/설정에서 바뀐 범위는 다시 활성화될 때 확인하고 이전 자료 수명을 끝냅니다.
   useEffect((): (() => void) => {
     const scope = snapshot?.scope;
     let listening = true;
+    const changed = (): void => revalidate();
     const checkScope = (): void => {
+      if (workspaceActive && documentPath) {
+        revalidate();
+        return;
+      }
       if (!scope || document.visibilityState === 'hidden') return;
       void validateOntologyScope(scope).then(
         (result: OntologyOutcome<null>): void => {
@@ -120,15 +166,17 @@ export function useOntologyMap(
       );
     };
     window.addEventListener('focus', checkScope);
+    window.addEventListener('wiki-data-changed', changed);
     document.addEventListener('visibilitychange', checkScope);
     return (): void => {
       listening = false;
       window.removeEventListener('focus', checkScope);
+      window.removeEventListener('wiki-data-changed', changed);
       document.removeEventListener('visibilitychange', checkScope);
     };
-  }, [snapshot?.scope]);
+  }, [snapshot?.scope, workspaceActive, documentPath]);
 
-  /** 최신 조회는 사용자가 요청하며 저장 재시도를 포함하지 않습니다. */
+  /** 최신 조회에는 저장 재시도를 포함하지 않습니다. */
   function reload(): void {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -144,9 +192,13 @@ export function useOntologyMap(
   function refreshDocument(
     document: string,
   ): Promise<DocumentKnowledge | null> {
-    if (!snapshot) return Promise.resolve(null);
-    // 이전 작업의 늦은 저장 응답은 새 단일 문서의 조회를 바꾸지 않습니다.
-    if (documentPath && documentPath !== document) return Promise.resolve(null);
+    // 저장할 때의 콜백이 다른 문서의 조회 번호를 올리지 않도록 현재 경로부터 확인합니다.
+    if (
+      !snapshot ||
+      active.current !== lifetime ||
+      (documentPath && documentPath !== document)
+    )
+      return Promise.resolve(null);
     // 저장 결과는 이전 조회보다 새롭기 때문에 진행 중 조회를 무효화합니다.
     const request = ++generation.current;
     inFlight.current = true;

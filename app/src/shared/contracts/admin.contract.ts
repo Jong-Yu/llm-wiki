@@ -97,21 +97,19 @@ export const accessRequestSchema = z.object({
 });
 const membershipSchema = z.object({
   permissions: z.array(z.string().min(1).max(64)).max(16),
-  profiles: z.array(z.string().min(1).max(64)).max(64),
+  profiles: z.array(z.string().min(1).max(64)),
   default_profile: z.string().min(1).max(64),
 });
 export const adminOverviewSchema = z.object({
   revision,
-  tenants: z
-    .array(
-      z.object({
-        id: z.string().min(1).max(64),
-        display_name: z.string().min(1).max(160),
-        profiles: z.array(z.string().min(1).max(64)).max(64),
-        member_count: z.number().int().min(0),
-      }),
-    )
-    .max(1000),
+  tenants: z.array(
+    z.object({
+      id: z.string().min(1).max(64),
+      display_name: z.string().min(1).max(160),
+      profiles: z.array(z.string().min(1).max(64)),
+      member_count: z.number().int().min(0),
+    }),
+  ),
   users: z
     .array(
       z.object({

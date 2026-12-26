@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ChangeEvent, InputEvent, JSX, SubmitEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -11,6 +18,7 @@ import type { RegistrationContentOrigins } from '@contracts/registrationDrafts.c
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
 import { LineComparison } from '@renderer/shared/ui/LineComparison';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { conversionFailureExplanation } from '@renderer/shared/lib/sourceConversionFailure';
 import {
@@ -120,6 +128,19 @@ function NotificationWorkflowContent({
     restoreDraft,
     scheduleDraft,
   } = model;
+  const active = useWorkspaceActivity();
+  const continueHere =
+    useRef<NotificationWorkflowProps['onContinued']>(undefined);
+  // 제출과 초안 정리 중 화면이 바뀌어도 작업 번호는 제출 모델에 남기고 자동 이동만 막습니다.
+  useLayoutEffect((): (() => void) => {
+    continueHere.current =
+      active && detail?.workflow.workflow_id === workflowId
+        ? onContinued
+        : undefined;
+    return (): void => {
+      continueHere.current = undefined;
+    };
+  }, [active, detail?.workflow.workflow_id, workflowId, onContinued]);
   const [compareConflict, setCompareConflict] = useState(false);
   const [selection, setSelection] = useState<string | null>(null);
   const [range, setRange] = useState<'review' | 'all'>('review');
@@ -294,7 +315,7 @@ function NotificationWorkflowContent({
           '등록은 이어지고 있습니다. 이 기기의 초안 정리는 다시 확인해 주세요.',
         );
       }
-      onContinued?.(jobId);
+      continueHere.current?.(jobId);
     }
   }
 
@@ -574,6 +595,14 @@ function NotificationWorkflowContent({
   const confirming =
     phase === 'confirming' || (uncertain && phase === 'loading');
   const showConflict = changed && !!detail && !!selected;
+  const canRewrite =
+    showConflict &&
+    compareConflict &&
+    model.conflict &&
+    reviewing &&
+    scope.canPrepare &&
+    !uncertain &&
+    !error;
   // 저장 상태는 위쪽 배너에서 알립니다. 아래쪽에는 대조 안내와 입력 오류만 남깁니다.
   const showGuide =
     (confirming || showConflict) && !inputError && !workflow?.blocked_reason;
@@ -910,6 +939,13 @@ function NotificationWorkflowContent({
                   <AlertDescription>
                     {error ?? '편집 중 다른 변경이 저장되었습니다.'} 내 입력은
                     그대로 남아 있습니다.
+                    {canRewrite && (
+                      <p>
+                        다시 작성하면 이 문서의 모든 구간 초안을 이 기기에서
+                        지우고 최신 내용을 엽니다. 필요한 입력은 먼저 복사해
+                        주세요.
+                      </p>
+                    )}
                   </AlertDescription>
                   <AlertActions>
                     <Button
@@ -1150,7 +1186,9 @@ function NotificationWorkflowContent({
             </Button>
           </nav>
           <span className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
-            {!writable && detail && !phase && savedDraft ? (
+            {phase === 'discarding' ? (
+              <span>수정 취소 중…</span>
+            ) : !writable && detail && !phase && savedDraft ? (
               <span>읽기 전용</span>
             ) : savedDraft ? (
               <>
@@ -1164,7 +1202,7 @@ function NotificationWorkflowContent({
             ) : (
               <span>{draft.status}</span>
             )}
-            {dirty && !submitted && !resuming && (
+            {dirty && ((!submitted && !resuming) || canRewrite) && (
               <Button
                 variant="outline"
                 size="sm"
@@ -1173,6 +1211,8 @@ function NotificationWorkflowContent({
                   void model
                     .clearDraft('discarded')
                     .then((): void => {
+                      setCompareConflict(false);
+                      setInputError(null);
                       form.reset({
                         contents: {},
                         blanks: [],
@@ -1189,7 +1229,7 @@ function NotificationWorkflowContent({
                     );
                 }}
               >
-                수정 취소
+                {canRewrite ? '초안 버리고 다시 작성' : '수정 취소'}
               </Button>
             )}
             <Hint label={uncertain ? '저장 결과 확인' : '상태 다시 확인'}>

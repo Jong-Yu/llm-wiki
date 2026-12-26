@@ -9,6 +9,9 @@ project_dir="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$project_dir"
 physical_dir="$(pwd -P)"
 url_file="$project_dir/.local/last-server-url.txt"
+# 최초 색인 대기 30초에 모듈 로딩과 서버 초기화 시간도 더한다.
+server_wait=60
+tunnel_wait=60
 
 fail() { printf '\n오류: %s\n' "$*" >&2; exit 1; }
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
@@ -91,24 +94,26 @@ except OSError:
 PY
 
 if [[ "$new_window" == 1 ]]; then
-    rm -f -- "$url_file"
-    # 경로와 포트는 문자열로 넘겨 공백·따옴표가 명령이 되지 않게 한다.
+    # 다른 창에서 같은 시각에 게시한 주소를 이 창의 시작 결과로 읽지 않는다.
+    window_dir="$(mktemp -d "$project_dir/.local/window.XXXXXX")"
+    trap 'rm -rf -- "$window_dir"' EXIT
+    ready_file="$window_dir/url"
     /usr/bin/osascript \
         -e 'on run argv' \
         -e 'tell application "Terminal"' \
         -e 'activate' \
-        -e 'do script "cd " & quoted form of (item 1 of argv) & " && tools/start-mac.command " & (item 2 of argv)' \
+        -e 'do script "cd " & quoted form of (item 1 of argv) & " && WIKI_LAUNCH_WINDOW=" & quoted form of (item 3 of argv) & " tools/start-mac.command " & (item 2 of argv)' \
         -e 'end tell' \
         -e 'end run' \
-        "$project_dir" "$port" >/dev/null \
+        "$project_dir" "$port" "${window_dir##*/}" >/dev/null \
         || fail '터미널 창을 열지 못했습니다. macOS의 터미널 제어 허용을 확인하거나 터미널에서 --new-window 없이 실행하세요.'
-    # 새 창의 런처는 서버 준비 30초·터널 연결 60초까지 기다린다.
-    for _ in $(seq 1 120); do
-        [[ -s "$url_file" ]] && break
+    # 서버·터널 대기 외에 새 창과 사전 검사에도 시간을 준다.
+    for ((attempt=0; attempt<server_wait+tunnel_wait+30; attempt++)); do
+        [[ -s "$ready_file" ]] && break
         sleep 1
     done
-    [[ -s "$url_file" ]] || fail '터널 주소를 확인하지 못했습니다. 새 터미널 창의 메시지를 확인하세요.'
-    public_url="$(head -1 "$url_file")"
+    [[ -s "$ready_file" ]] || fail '터널 주소를 확인하지 못했습니다. 새 터미널 창의 메시지를 확인하세요.'
+    public_url="$(head -1 "$ready_file")"
     printf '앱 서버 주소: %s\nMCP 주소:     %s/mcp\n' "$public_url" "$public_url"
     printf '서버는 새 터미널 창에서 실행 중입니다. 종료: 그 창에서 Ctrl+C 또는 창 닫기\n'
     exit 0
@@ -117,6 +122,27 @@ fi
 run_dir="$(mktemp -d "${TMPDIR:-/tmp}/llm-wiki-quick.XXXXXX")"
 server_pid=''
 tunnel_pid=''
+publisher_pid=''
+url_owner=''
+update_address() {
+    # 교체와 소유 확인·삭제를 같은 잠금으로 직렬화한다. 주소가 같아도 파일이 다르면 보존한다.
+    "$python" -B - "$url_file" "$url_owner" "$1" <<'PY'
+import fcntl
+import os
+from pathlib import Path
+import sys
+
+latest, owner = map(Path, sys.argv[1:3])
+with latest.with_suffix(".lock").open("a") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    if sys.argv[3] == "publish":
+        pending = Path(str(owner) + ".pending")
+        os.link(owner, pending)
+        pending.replace(latest)
+    elif latest.exists() and latest.samefile(owner):
+        latest.unlink()
+PY
+}
 cleanup() {
     trap '' INT TERM HUP
     for pid in $server_pid $tunnel_pid; do kill -TERM "$pid" 2>/dev/null || true; done
@@ -134,7 +160,12 @@ cleanup() {
         wait "$pid" 2>/dev/null || true
     done
     rm -rf -- "$run_dir"
-    rm -f -- "$url_file"
+    if [[ -n "$url_owner" ]]; then
+        update_address remove || true
+        rm -f -- "$url_owner" "$url_owner.pending"
+    fi
+    # 이미 보낸 생성 요청은 제한 시간 안에 메모 ID까지 저장하도록 기다린다.
+    if [[ -n "$publisher_pid" ]]; then wait "$publisher_pid" 2>/dev/null || true; fi
     printf '\n이번 실행에서 시작한 서버와 터널을 종료했습니다.\n'
 }
 trap cleanup EXIT
@@ -148,7 +179,9 @@ printf 'API/MCP 서버 시작: http://127.0.0.1:%s\n' "$port"
     >"$run_dir/server.log" 2>&1 &
 server_pid=$!
 ready=0
-for ((attempt=0; attempt<30; attempt++)); do
+# 응답 확인에 걸린 시간도 새 창의 전체 대기 한도에 포함한다.
+deadline=$((SECONDS + server_wait))
+while (( SECONDS < deadline )); do
     if ! kill -0 "$server_pid" 2>/dev/null; then
         cat "$run_dir/server.log" >&2
         fail '서버가 시작되지 않았습니다. 위 오류를 확인하세요.'
@@ -170,7 +203,7 @@ printf 'Cloudflare Quick Tunnel 연결 중…\n'
     --loglevel info >"$run_dir/tunnel.log" 2>&1 &
 tunnel_pid=$!
 public_url=''
-for ((attempt=0; attempt<60; attempt++)); do
+for ((attempt=0; attempt<tunnel_wait; attempt++)); do
     if ! kill -0 "$server_pid" 2>/dev/null || ! kill -0 "$tunnel_pid" 2>/dev/null; then
         cat "$run_dir/server.log" >&2
         tail -25 "$run_dir/tunnel.log" >&2
@@ -186,14 +219,21 @@ if [[ -z "$public_url" ]] || ! grep -q 'Registered tunnel connection' "$run_dir/
 fi
 
 # 주소는 실행할 때마다 바뀌므로 로컬 파일에 남겨 다른 도구와 세션이 읽게 한다. 인증 정보는 담지 않는다.
-printf '%s\n' "$public_url" >"$url_file"
+url_owner="$(mktemp "$project_dir/.local/launcher-url.XXXXXX")"
+printf '%s\n' "$public_url" >"$url_owner"
+update_address publish
+if [[ "${WIKI_LAUNCH_WINDOW:-}" =~ ^window\.[a-zA-Z0-9]{6}$ ]]; then
+    # 호출 창이 이미 닫힌 경우에도 서버와 터널은 유지한다.
+    ln "$url_owner" "$project_dir/.local/$WIKI_LAUNCH_WINDOW/url" 2>/dev/null || true
+fi
 printf '\n앱 서버 주소: %s\nMCP 주소:     %s/mcp\n' "$public_url" "$public_url"
 printf '기존 개인 인증을 사용하세요. 주소는 재실행할 때 바뀝니다.\n'
 printf '이 창을 열어 두세요. 종료: Ctrl+C 또는 창 닫기\n\n'
 # 사용자가 주소 메모를 켰으면(.local/address-gist-id) 새 주소를 비공개 GitHub 메모에 올린다.
 # 네트워크를 기다리지 않도록 따로 실행하며, 실패해도 서버와 터널은 계속 실행한다.
 if [[ -f "$project_dir/.local/address-gist-id" ]]; then
-    "$project_dir/tools/publish-server-address.sh" "$public_url" &
+    WIKI_ADDRESS_OWNER="$url_owner" "$project_dir/tools/publish-server-address.sh" "$public_url" &
+    publisher_pid=$!
 fi
 while kill -0 "$server_pid" 2>/dev/null && kill -0 "$tunnel_pid" 2>/dev/null; do sleep 1; done
 cat "$run_dir/server.log" >&2

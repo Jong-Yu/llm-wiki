@@ -43,6 +43,8 @@ import { visualActivity } from '../ai-sessions/visualFixtures';
 type SentenceCase = 'same' | 'changed' | 'repeated' | 'unsupported';
 type Checks = {
   ready: boolean;
+  failNextRead: boolean;
+  rejectExecution: boolean;
   failValidation: boolean;
   edits: number;
   calls: string[];
@@ -62,6 +64,8 @@ type Checks = {
 };
 const checks: Checks = {
   ready: false,
+  failNextRead: false,
+  rejectExecution: false,
   failValidation: false,
   edits: 0,
   calls: [],
@@ -118,6 +122,15 @@ function Fixture({ records }: FixtureProps): JSX.Element {
       if (!request.sentence || !record || !claim || request.semanticCheck)
         throw new Error('Unexpected whole-document execution');
       checks.sentenceRuns.push(request);
+      if (checks.rejectExecution)
+        return {
+          ok: false,
+          error: {
+            code: 'proposal_state_changed',
+            status: 409,
+            message: '접수 전 판본 변경',
+          },
+        };
       const revision = request.requestId.repeat(2);
       const target = request.sentence.target;
       const candidate = {
@@ -224,6 +237,13 @@ function Fixture({ records }: FixtureProps): JSX.Element {
       request: AnalysisProposalRequest,
     ): Promise<AnalysisProposalResult> => {
       checks.calls.push(`proposal:${request.operation}`);
+      if (request.operation === 'read' && checks.failNextRead) {
+        checks.failNextRead = false;
+        return {
+          ok: false,
+          error: { code: 'read_failed', message: '추출 결과 조회 시간 초과' },
+        };
+      }
       if (request.operation === 'validate' && checks.failValidation)
         return {
           ok: false,

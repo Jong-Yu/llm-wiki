@@ -257,7 +257,8 @@ def submit(inputs, job_id, *, tenant, user_id, run_id, expected_job_revision, bu
         bundles.validate_current(inputs, job, source_manifest, actor)
         _, extracted, _ = extraction(store, jobs, tenant=tenant, user_id=user_id,
                                     job_id=job_id, extraction_id=extraction_id)
-        if extracted["run_id"] != run_id or extracted["extraction_revision"] != extraction_revision:
+        if (extracted["run_id"] != run_id or extracted["extraction_revision"] != extraction_revision
+                or extracted.get("read_source_bundle") != {"bundle_id": bundle_id, "bundle_revision": bundle_revision}):
             raise limits.InputConflictError("extraction_basis_changed")
         reserved_count, reserved_bytes = reserved_capacity(store, jobs, job)
         if reserved_count >= MAX_ARTIFACTS or reserved_bytes + len(raw) > MAX_ARTIFACT_TOTAL:

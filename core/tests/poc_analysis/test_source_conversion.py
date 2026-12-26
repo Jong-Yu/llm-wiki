@@ -88,7 +88,7 @@ def docx_bytes(*, extras=False, image=False, header=False):
     return output.getvalue()
 
 
-def xlsx_bytes(*, missing_cache=False, relative=False):
+def xlsx_bytes(*, missing_cache=False, relative=False, dimension=None, far_cell=False):
     from openpyxl import Workbook
     from openpyxl.worksheet.formula import ArrayFormula
     workbook = Workbook(); sheet = workbook.active; sheet.title = '계산 표'
@@ -97,6 +97,8 @@ def xlsx_bytes(*, missing_cache=False, relative=False):
     sheet['D7'] = '="저장 문자열"'; sheet['E9'] = '=0'; sheet['F10'] = '=1/0'; sheet['G11'] = '=""'
     sheet['H12'] = '=NOW()'; sheet['H12'].number_format = 'yyyy-mm-dd hh:mm:ss'
     sheet['I13'] = '=1/7'; sheet['K15'] = ArrayFormula(ref='K15:K16', text='=SUM(B4:B5)')
+    if far_cell:
+        sheet['XFD100'] = 250
     if missing_cache:
         sheet['J14'] = '=1+2'
     second = workbook.create_sheet('보조 자료'); second['B2'] = '한글 끝'; second.merge_cells('B2:C2')
@@ -105,6 +107,8 @@ def xlsx_bytes(*, missing_cache=False, relative=False):
         entries = {name: archive.read(name) for name in archive.namelist()}
     ns = '{' + xlsx_view.NS + '}'
     root = ET.fromstring(entries['xl/worksheets/sheet1.xml'])
+    if dimension:
+        root.find(ns + 'dimension').set('ref', dimension)
     caches = {'C3': ('n', '0.30000000000000004'), 'D7': ('str', '저장 문자열'), 'E9': ('b', '0'),
               'F10': ('e', '#DIV/0!'), 'G11': ('str', ''), 'H12': ('n', '46000.5'),
               'I13': ('n', '0.142857142857142857142857142857'), 'K15': ('n', '0.3')}
@@ -155,6 +159,18 @@ class ConversionTest(unittest.TestCase):
         self.assertEqual(result['state'], 'partial')
         self.assertFalse(result['complete'])
         self.assertTrue(any('revision_markup' in item for item in result['unread_ranges']))
+
+    def test_numeric_annotations_are_not_page_numbers(self):
+        with ZipFile(BytesIO(docx_bytes(extras=True, header=True))) as source, ZipFile(self.path, 'w') as output:
+            for name in source.namelist():
+                content = source.read(name).replace(b'Unread header condition.', b'Page 1 of 2')
+                content = content.replace(b'Footnote exception.', b'150000').replace(b'Endnote exception.', b'2026-12-26')
+                output.writestr(name, content.replace(b'Reviewer comment.', b'12.5'))
+        result = formats.convert_file(self.path, 'docx')
+        text = '\n'.join(unit['content'] for unit in result['units'])
+        self.assertNotIn('Page 1 of 2', text)
+        for title, value in (('각주', '150000'), ('미주', '2026-12-26'), ('메모', '12.5')):
+            self.assertIn(f'### {title}\n\n- {value}', text)
 
     def test_unread_image_remains_partial_while_header_text_is_kept(self):
         self.path.write_bytes(docx_bytes(image=True, header=True))
@@ -219,6 +235,20 @@ class XlsxConversionTest(unittest.TestCase):
         temporary = TemporaryDirectory(); self.addCleanup(temporary.cleanup)
         self.path = Path(temporary.name) / 'original'
 
+    def test_understated_dimensions_keep_values_formulas_and_caches_within_budget(self):
+        for dimension in ('A1', 'A1:A1'):
+            with self.subTest(dimension=dimension):
+                self.path.write_bytes(xlsx_bytes(dimension=dimension))
+                result = formats.convert_file(self.path, 'xlsx')
+                cells = {unit['unit_id']: unit['content'] for unit in result['units']}
+                self.assertTrue(result['complete'], result['unread_ranges'])
+                self.assertIn('0.2', cells['sheet-1-B5'])
+                self.assertIn('cached_value: 0.3', cells['sheet-1-K15'])
+        self.path.write_bytes(xlsx_bytes(dimension='A1', far_cell=True))
+        result = formats.convert_file(self.path, 'xlsx')
+        self.assertIn('sheet 1: worksheet_dimension_limit', result['unread_ranges'])
+        self.assertIn('sheet-2-B2', [unit['unit_id'] for unit in result['units']])
+
     def test_structure_then_exact_cell_records_without_source_mutation(self):
         raw = xlsx_bytes(); self.path.write_bytes(raw)
         result = formats.convert_file(self.path, 'xlsx')
@@ -279,6 +309,45 @@ class XlsxConversionTest(unittest.TestCase):
 
 
 class CheckpointTest(unittest.TestCase):
+    def test_mid_frame_checkpoint_lock_flushes_progress_and_reaches_worker(self):
+        from PIL import Image
+        for during_ocr in (False, True):
+            with self.subTest(during_ocr=during_ocr), TemporaryDirectory() as temporary:
+                original = Path(temporary) / 'frames.gif'
+                frames = [Image.new('RGB', (8, 8), color) for color in ('red', 'blue', 'green')]
+                frames[0].save(original, save_all=True, append_images=frames[1:])
+                path = Path(temporary) / 'conversion.json'
+                failure = Path(temporary) / 'failure.json'
+                replace = os.replace
+                locks = 0
+
+                def read(image, *, note, **kwargs):
+                    note('ocr_started')
+                    return '읽은 문자'
+
+                def lock_once(source, target):
+                    nonlocal locks
+                    snapshot = json.loads(Path(source).read_text())
+                    if (target == path and len(snapshot['units']) == 1 and locks < 8
+                            and ('frame 2' in snapshot['ocr_processing']) == during_ocr):
+                        locks += 1
+                        error = PermissionError(errno.EACCES, '공유 충돌')
+                        error.winerror = 32
+                        raise error
+                    replace(source, target)
+
+                args = ['worker', str(original), 'gif', str(path), '--failure-report', str(failure)]
+                with patch.object(sys, 'argv', args), patch.object(formats, 'ocr_image', read), \
+                        patch.multiple(worker.Checkpoints, MIN_INTERVAL=0, REST=0), \
+                        patch.object(worker.os, 'replace', lock_once), patch.object(worker.time, 'sleep'):
+                    self.assertEqual(worker.main(), 1)
+                self.assertEqual(locks, 8)
+                self.assertEqual(json.loads(failure.read_text())['code'], 'conversion_checkpoint_locked')
+                saved = json.loads(path.read_text())
+                self.assertEqual([unit['content'] for unit in saved['units']], ['읽은 문자'])
+                self.assertEqual('frame 2' in saved['ocr_processing'], during_ocr)
+                self.assertEqual(saved['unread_ranges'], [])
+
     def test_windows_transient_replace_keeps_old_checkpoint_until_success(self):
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / 'conversion.json'

@@ -134,13 +134,15 @@ const ARTIFACT_DRAFTS = (editBody) => ({
   'result-drafts:execute': {
     mode: 'replace',
     fn: `const request = args[0]; const op = request.operation; const a = globalThis.__catalogAccess; const s = globalThis.__catalogState;
-      const draft = (revision, content) => ({ revision, record: { id: 'e'.repeat(32), tenant: a.access.tenant, user_id: a.access.userId, created_at: '2026-11-27T01:00:00Z', requests: s.requests ?? {}, kind: 'result-drafts', data: { source_result_id: s.source, source_result_revision: 'a'.repeat(64) } }, ...(content ? { draft: content } : {}) });
+      const draft = (revision, content) => ({ revision, record: { id: 'e'.repeat(32), tenant: a.access.tenant, user_id: a.access.userId, created_at: '2026-11-27T01:00:00Z', requests: s.requests ?? {}, events: s.events ?? [], kind: 'result-drafts', data: { source_result_id: s.source, source_result_revision: 'a'.repeat(64) } }, ...(content ? { draft: content } : {}) });
       // 초안 응답의 범위는 분야·관점 없이 정해진 항목만 허용합니다.
       const scope = { userId: a.access.userId, tenant: a.access.tenant, profileId: a.access.profileId, policyRevision: a.access.policyRevision, ...(a.access.accessRevision ? { accessRevision: a.access.accessRevision } : {}) };
       const reply = (data) => ({ ok: true, data: { connectionId: a.connectionId, operation: op, access: scope, traceId: 'd'.repeat(32), data } });
       if (op === 'create') { s.source = request.input.saved_result_id; s.requests = { [request.input.request_id]: '1'.repeat(64) }; return reply(draft('1'.repeat(64))); }
       if (op === 'read') return reply(s.latest ? draft('2'.repeat(64), s.latest) : draft('1'.repeat(64), { title: '센서 점검 요약', content: '# 센서 점검 요약\\n\\n- 냉각수 온도 경고 기준: 110℃\\n- 측정 주기: 100 ms\\n- 경고 해제 임계값: 문서에서 확인되지 않음\\n' }));
       if (op === 'edit') { ${editBody} }
+      if (op === 'receipt' && s.events && request.input.request_id === s.events[0].id)
+        return reply({ ...draft('2'.repeat(64)), request_id: request.input.request_id, request_confirmed: true });
       return next();`,
   },
 });
@@ -487,7 +489,18 @@ export const scenarios = [
   { id: 'T-03', group: '템플릿', screen: '템플릿 등록', state: '파일·지침 입력됨', route: '/templates?mode=register', settle: 1200,
     act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); } },
   { id: 'T-04', group: '템플릿', screen: '템플릿 상세', state: '등록 직후', required: true, route: '/templates?mode=register', settle: 2000,
-    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; } },
+    act: async (page, context) => { await page.getByLabel('이름', { exact: true }).fill('주간 보고 양식'); await context.queue([join(context.files, '주간보고.docx')]); await page.getByRole('button', { name: /고르기/ }).click(); await page.getByLabel('지침').fill('각 항목은 한 문장으로 요약하세요.'); for (const [index, question] of ['이번 주 센서 관련 변경을 주간 보고로', '지난주 회의록으로 주간 보고 만들어 줘'].entries()) { await button(page, '예시 질문 더하기').click(); await page.getByLabel(`예시 질문 ${index + 1}`, { exact: true }).fill(question); } await button(page, '저장').click(); await page.waitForURL(/templateId=/, { timeout: 20000 }); await wait(page, 1000); context.templateUrl = page.url().split('#')[1]; },
+    after: async (page) => {
+      // 새로고침 없이 같은 등록 화면으로 돌아가야 보관된 편집 기준까지 검사할 수 있습니다.
+      await page.evaluate(() => { location.hash = '/templates?mode=register'; });
+      const name = page.getByRole('textbox', { name: '이름', exact: true });
+      await name.waitFor();
+      if (await name.inputValue() || await page.getByRole('textbox', { name: '지침', exact: true }).inputValue() ||
+          await page.getByRole('textbox', { name: /예시 질문/ }).count() ||
+          !await page.getByRole('button', { name: /고르기/ }).isVisible() ||
+          !await button(page, '저장').isDisabled())
+        throw new Error('다음 등록은 이전 템플릿의 편집 기준과 입력 없이 시작해야 합니다.');
+    } },
   { id:'T-05',group:'템플릿',screen:'템플릿 상세',state:'빈칸이 있는 양식',route:'/templates',settle:1000,
     act: async (page) => {
       await page.getByRole('region', { name: '별표 · 자주 씀' }).getByRole('button', { name: '주간 보고 양식', exact: true }).click();
@@ -1021,6 +1034,53 @@ export const scenarios = [
   { id: 'C-3B', group: 'AI 채팅', screen: '산출물', state: '다른 변경과 충돌 · 최신 서버 초안 비교', data: 'fixture', settle: 1500,
     rules: ARTIFACT_DRAFTS("s.latest = { title: '센서 점검 요약', content: '# 센서 점검 요약\\n\\n- 냉각수 온도 경고 기준: 112℃(다른 기기에서 수정)\\n- 측정 주기: 100 ms\\n' }; return { ok: false, error: { code: 'conflict', message: '다른 기기에서 이 초안을 먼저 저장했습니다.', status: 409 } };"),
     act: async (page, context) => { await openArtifact(page, context, 'a1'.repeat(16), '&mode=edit'); await saveArtifact(page); await button(page, '최신 초안 읽기').click(); } },
+  { id: 'C-3D', group: 'AI 채팅', screen: '산출물', state: '저장 응답 유실 뒤 다른 기기에서 수정한 초안 비교', data: 'fixture',
+    rules: ARTIFACT_DRAFTS(`
+      const { request_id, title, content } = request.input;
+      const other = 'f'.repeat(32);
+      s.latest = { title, content: '다른 기기에서 수정한 본문' };
+      s.requests[request_id] = '3'.repeat(64);
+      s.requests[other] = '4'.repeat(64);
+      s.events = [{ id: request_id, operation: 'edit', title, content }, { id: other, operation: 'edit', ...s.latest }];
+      throw new Error('저장 응답 유실');
+    `),
+    act: async (page, context) => {
+      await openArtifact(page, context, 'a3'.repeat(16), '&mode=edit');
+      await saveArtifact(page);
+      await button(page, '저장 결과 확인').click();
+      const comparison = page.getByLabel('최신 초안 비교');
+      await comparison.getByText('다른 기기에서 수정한 본문').first().waitFor();
+      if (!(await page.locator('textarea').first().inputValue()).includes('105℃(현장 확인)') ||
+          !await button(page, '개인 초안 저장').isDisabled() ||
+          !await button(page, '최신 초안으로 병합 편집 시작').isEnabled())
+        throw new Error('저장 확인 뒤 내 입력과 충돌 상태를 보존해야 합니다.');
+    } },
+  { id: 'C-3E', group: 'AI 채팅', screen: '산출물', state: '전송 한도 초과 뒤 본문을 줄여 개인 초안 저장', data: 'fixture',
+    rules: ARTIFACT_DRAFTS(`
+      const { request_id, expected_revision, title, content } = request.input;
+      if (!s.rejected) {
+        s.rejected = request_id;
+        return { ok: false, error: { code: 'request_too_large', message: '초안 요청이 전송 한도를 초과했습니다.' } };
+      }
+      if (request_id === s.rejected || expected_revision !== '1'.repeat(64) || content !== '짧은 본문')
+        throw new Error('원래 초안 판본과 수정한 본문으로 새 요청을 보내야 합니다.');
+      s.latest = { title, content };
+      s.requests[request_id] = '3'.repeat(64);
+      s.events = [{ id: request_id, operation: 'edit', title, content }];
+      return reply(draft('2'.repeat(64)));
+    `),
+    act: async (page, context) => {
+      await openArtifact(page, context, 'a4'.repeat(16), '&mode=edit');
+      await saveArtifact(page);
+      await page.getByText('초안 요청이 전송 한도를 초과했습니다.').waitFor();
+      const body = page.getByLabel('결과물 Markdown 본문');
+      if (!(await body.inputValue()).includes('105℃(현장 확인)')) throw new Error('거절된 본문을 보존해야 합니다.');
+      await body.fill('짧은 본문');
+      const save = button(page, '개인 초안 저장');
+      if (!await save.isEnabled()) throw new Error('전송 전 거절된 초안은 수정 후 다시 저장할 수 있어야 합니다.');
+      await save.click();
+      await page.getByText('개인 편집 초안을 저장했습니다.').waitFor();
+    } },
   { id: 'C-3C', group: 'AI 채팅', screen: '산출물', state: '파일을 내려받지 못함', data: 'fixture', settle: 1500,
     rules: { ...SAVED_RESULT, 'file-exports:markdown': fail('저장할 위치에 파일을 쓰지 못했습니다.', 'export_failed') },
     act: async (page, context) => { await openArtifact(page, context, 'c'.repeat(32)); await button(page, '내려받기').click(); } },

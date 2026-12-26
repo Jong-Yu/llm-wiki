@@ -1,6 +1,6 @@
 """문서를 고친 뒤 다시 추출할 때 글이 그대로인 묶음의 결과를 다시 쓴다(D-193).
 
-묶음은 자기 범위만 읽고 따로 추출한다(D-190). 그래서 글·규약·사용자 관점·AI 설정이 같은 묶음은 문서의 다른 곳이
+묶음은 자기 범위만 읽고 따로 추출한다(D-190). 글·맥락·검토·규약·사용자 관점·AI 설정이 같은 묶음은 문서의 다른 곳이
 바뀌어도 입력이 같다. 여기서는 묶음 결과를 작업이 아닌 문서별로 보관하고, 밀린 줄 번호만 현재 판본으로 옮긴다.
 옮긴 결과도 현재 원문으로 전체 검사를 다시 통과해야 쓰며, 하나라도 맞지 않으면 그 묶음은 AI가 다시 추출한다.
 """
@@ -8,24 +8,50 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+import os
 import re
+from uuid import uuid4
 
 from core.client.inputs import _local_bytes
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.runtime.client_platform import private_directory, write_new
-from . import segmented_input
+from . import part_links, segmented_input
+from .segmented_workflow import MAX_ARTIFACT_BYTES, _write
 
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
 _FAILURES = (OSError, KeyError, TypeError, ValueError, AnalysisClientError)
 _LINES = re.compile(r"(?<![\d.,])(\d{1,7})(?:(\s*[~\-–—]\s*)(\d{1,7}))?(?=\s*행)")
 
 
-def scope(manifest, *, document, adapter, part_characters, input_view, rules_view):
+def extraction_binding(adapter):
+    """간소화 지침을 실제로 적용하기 전의 묶음과 구분한다."""
+    if not getattr(adapter, "compact_extraction", False):
+        return {}
+    from .extraction_profile import configuration
+    return {"extraction_profile_sha256": canonical_json_hash(configuration())}
+
+
+def scope(manifest, *, document, adapter, part_characters, input_view, rules_view, components=None,
+          execution_config_sha256=None):
     """결과를 바꿀 수 있는 조건. 하나라도 다르면 다른 보관함을 쓴다."""
     actor = manifest["actor"]
+    # 대상의 전체 판본과 이전 기계 그래프는 빼고, 검토 원장과 묶음에 남는 판단을 비교한다(D-195).
+    dependencies = [row if row["document"] != document else {"review_revision": row.get("review_revision")}
+                    for row in manifest["dependency"]["documents"]]
+    retained = None
+    if components is not None:
+        context = json.loads(components["data/context.json"])
+        target = next(row for row in context["documents"] if row["document"] == document)
+        review = segmented_input._reviewed_only(target.get("review") or {})
+        retained = {key: review.get(key) for key in ("claims", "policies", "history", "pending_history",
+            "current_pending_history", "cleanup", "authored_relations", "relation_history")}
     return {"policy": segmented_input.PART_POLICY, "part_characters": part_characters, "document": document,
             "tenant": manifest["tenant"], "ruleset_ref": manifest["ruleset_ref"],
+            "ruleset_policy_revision": manifest.get("ruleset_policy_revision"),
+            "context_sha256": canonical_json_hash({"selection": manifest["selection"],
+                                                   "documents": dependencies, "review": retained}),
+            "execution_config_sha256": execution_config_sha256, **extraction_binding(adapter),
             "actor": {key: actor.get(key) for key in ("user_id", "profile_id", "domain", "viewpoint")},
             "adapter": type(adapter).__qualname__, "requested_model": getattr(adapter, "model", None),
             "input_view": input_view, "rules_view": rules_view}
@@ -47,6 +73,16 @@ def rebase(entry, *, identity, lines):
             # 이 묶음의 줄을 가리키는 번호만 옮긴다. 표의 '3000행' 같은 다른 수는 그대로 둔다.
             if not all(before["number"] <= number <= before["last"] for number in numbers):
                 return match[0]
+            prefix, suffix = value[:match.start()], value[match.end():]
+            # 표의 크기와 행 수는 범위로 적혀 있어도 그대로 둔다.
+            if (re.match(r"\s*행\s*(?:[×xX,]?\s*\d+\s*열|이\s*있|이다|입니다|으로\s*구성)", suffix)
+                    or re.search(r"\b(?:총|최대|최소|약)\s*$", prefix)):
+                return match[0]
+            marked = re.search(r"(?:원문|본문)\s*$", prefix)
+            review = not prefix and re.match(r"\s*행\s*(?:확인|검토|참조)", suffix)
+            span = not prefix and match[3] and re.match(r"\s*행의", suffix)
+            if not (marked or review or span):
+                raise ValueError("원문 줄 번호와 행 수를 구분할 수 없어 묶음을 다시 추출한다.")
             return (match[2] or "").join(str(number + moved) for number in numbers)
         return _LINES.sub(shift, value) if moved else value
 
@@ -83,6 +119,38 @@ def _read(directory, name):
         return None
 
 
+def save_auxiliary(path, value):
+    """다 쓴 파일만 최종 이름으로 공개하고 이미 있는 판정은 덮어쓰지 않는다."""
+    temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
+    try:
+        _write(temporary, value)
+        if os.name == "nt":
+            temporary.rename(path)  # Windows에서는 대상이 있으면 실패한다.
+        else:
+            os.link(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def read_auxiliary(path, valid, *, basis_sha256=None):
+    """이전 실행이 남긴 불완전한 판정만 따로 보존하고 해당 단계부터 다시 확인한다."""
+    if not path.exists():
+        return None
+    try:
+        value = json.loads(_local_bytes(path.parent, path.name, MAX_ARTIFACT_BYTES))
+        digest = value["basis_sha256"]
+        if (re.fullmatch(r"[0-9a-f]{64}", digest) and (basis_sha256 is None or digest == basis_sha256)
+                and valid(value)):
+            return value
+    except (KeyError, TypeError, ValueError, RecursionError):
+        pass
+    except AnalysisClientError as error:
+        if error.code != "input_component_limit":
+            raise
+    path.rename(path.with_name(f"{path.name}.{uuid4().hex}.invalid"))
+    return None
+
+
 class PartStore:
     """문서별 회차 보관함. 한 회차는 한 원문 판본의 추출이며, 저장까지 끝나면 완료로 표시한다.
 
@@ -113,8 +181,8 @@ class PartStore:
                 self.round = private_directory(base / f"round-{number:04}", exist_ok=False)
                 write_new(self.round / "round.json", canonical_json_bytes(
                     {"source_revision": source_revision, "bases": bases}))
-            for directory in [self.round, *(base / name for name in bases)]:
-                self.found = self.found or _read(directory, "links.json")
+            for directory in [self.round, *(base / name for name in bases if re.fullmatch(r"round-\d{4}", name))]:
+                self.found = self.found or read_auxiliary(directory / "links.json", part_links.valid_cache)
                 for path in sorted(directory.glob("part-*.json")):
                     entry = _read(directory, path.name)
                     if (entry and path.name == f"part-{entry.get('sha256')}.json" and type(entry.get("characters")) is int
@@ -133,7 +201,7 @@ class PartStore:
         if self.round is None:
             return
         try:
-            write_new(self.round / "links.json", canonical_json_bytes(value))
+            save_auxiliary(self.round / "links.json", value)
         except _FAILURES:
             pass
 
@@ -143,16 +211,20 @@ class PartStore:
         if not self.entries:
             return whole
         body = whole[0]["start"]
+        fresh_ends = {part["end"] for part in whole}
         starts = [body] + [match.start() + 1 for match in re.finditer(r"\n## ", source) if match.start() + 1 > body]
         sizes = sorted({entry["characters"] for entry in self.entries.values()}, reverse=True)
         kept, at = [], body
 
         def match(start):
             for size in sizes:
-                if start + size <= len(source):
-                    digest = sha256(source[start:start + size].encode("utf-8")).hexdigest()
-                    if digest in self.entries:
-                        return start + size
+                end = start + size
+                # 새로 나눠도 필요한 경계 외에는 이어 쓴 줄을 예전 끝에서 자르지 않는다.
+                if not start < end <= len(source) or (end not in fresh_ends and source[end - 1] != "\n"):
+                    continue
+                digest = sha256(source[start:end].encode("utf-8")).hexdigest()
+                if digest in self.entries:
+                    return end
             return None
 
         pending = iter(starts)

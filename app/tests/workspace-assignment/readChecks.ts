@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { ConnectionService } from '../../src/main/backend/ConnectionService';
-import type { ConnectionSnapshot } from '../../src/shared/contracts/connection.contract';
+import { WorkspaceApiService } from '../../src/main/backend/WorkspaceApiService';
+import { parseWorkspaceRequest } from '@contracts/workspace.contract';
+import type { WorkspaceResult } from '@contracts/workspace.contract';
+import { queryDocumentLibrary } from '@renderer/features/browse-document-library/api/documentLibrary.queries';
+import {
+  NewsError,
+  dismissNews,
+  markNewsSeen,
+} from '@renderer/features/review-source-notifications/api/news.api';
+import type {
+  ConnectionResult,
+  ConnectionSnapshot,
+} from '../../src/shared/contracts/connection.contract';
 
 type ReadKind = 'list' | 'content' | 'knowledge' | 'source';
 type ReadResult =
@@ -99,6 +111,52 @@ export async function verifyDocumentReads(): Promise<{
     const document = wrongDocument
       ? 'another.md'
       : url.searchParams.get('document');
+    if (
+      url.pathname.endsWith('/news/seen') ||
+      url.pathname.endsWith('/news/dismiss')
+    )
+      throw new TypeError('소식 변경 응답 유실');
+    if (url.pathname.endsWith('/documents/search')) {
+      const grouped = url.searchParams.get('group_sources') === 'true';
+      const documents = ['first.md', 'second.md'].map(
+        (path: string): Record<string, string> => ({
+          document: path,
+          revision,
+          snippet: '검색어',
+          source_status: 'linked',
+          ...(url.searchParams.get('include_status') === 'true'
+            ? { graph_status: 'missing' }
+            : {}),
+        }),
+      );
+      return Response.json({
+        meta: trace,
+        data: {
+          access,
+          scanned: 2,
+          truncated: false,
+          skipped: [],
+          matches: grouped ? [] : [documents[0]],
+          sources: {
+            truncated: false,
+            matches: grouped
+              ? [
+                  {
+                    source_id: source.sourceId,
+                    source_version: source.sourceVersion,
+                    source_sha256: source.sourceSha256,
+                    size_bytes: source.sizeBytes,
+                    format: source.format,
+                    title: '연결된 원본',
+                    registration_revision: revision,
+                    documents,
+                  },
+                ]
+              : [],
+          },
+        },
+      });
+    }
     if (url.pathname.endsWith('/documents'))
       return Response.json({
         meta: trace,
@@ -240,6 +298,83 @@ export async function verifyDocumentReads(): Promise<{
     held = [];
   }
   try {
+    {
+      const { service, id } = await connect();
+      const api = new WorkspaceApiService(service);
+      const scope = {
+        connectionId: id,
+        userId: 'reader',
+        tenant: 'research',
+        profileId: 'default',
+        policyRevision: revision,
+        accessRevision: revision,
+      };
+      let fallbackReads = 0;
+      const wiki = {
+        connection: {
+          getState: async (): Promise<ConnectionResult> => service.getState(),
+        },
+        workspace: {
+          execute: (value: unknown): Promise<WorkspaceResult> =>
+            api.execute(parseWorkspaceRequest(value)),
+        },
+        knowledge: {
+          read: async (): Promise<never> => {
+            fallbackReads += 1;
+            throw new Error('추가 조회 실패');
+          },
+        },
+      };
+      Object.assign(globalThis, { window: { wiki } });
+      try {
+        const search = await queryDocumentLibrary({
+          query: '검색어',
+          cursor: null,
+          previousCursors: [],
+        });
+        assert(search.status === 'ready');
+        const row = search.result.rows[0];
+        assert(row.item.kind === 'source');
+        assert.deepEqual(
+          row.item.linkedDocuments?.map(
+            (item: { document: string }): string => item.document,
+          ),
+          ['first.md', 'second.md'],
+        );
+        assert.equal(row.extraction, 'missing');
+        assert.equal(fallbackReads, 0);
+        await api.execute({
+          connectionId: id,
+          operation: 'search',
+          input: {
+            query: '검색어',
+            group_sources: false,
+            include_status: false,
+          },
+        });
+        const last = requests.at(-1);
+        assert(last);
+        const params = new URL(last.path).searchParams;
+        assert.equal(params.get('group_sources'), 'false');
+        assert.equal(params.get('include_status'), 'false');
+        checks.push('검색의 원본 묶음·추출 상태 전달과 추가 조회 생략');
+
+        for (const update of [
+          (): Promise<void> => markNewsSeen(scope),
+          (): Promise<void> => dismissNews(scope, 'first'),
+        ]) {
+          await assert.rejects(update, (error: unknown): boolean => {
+            assert(error instanceof NewsError);
+            assert.equal(error.code, 'outcome_unknown');
+            assert.equal(error.retry, 'reconcile');
+            return true;
+          });
+        }
+        checks.push('읽기 권한의 소식 변경 응답 유실은 재조회 필요');
+      } finally {
+        Reflect.deleteProperty(globalThis, 'window');
+      }
+    }
     {
       const { service, id } = await connect();
       hold = true;

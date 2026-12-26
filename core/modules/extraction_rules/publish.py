@@ -14,7 +14,7 @@ from uuid import uuid4
 from core.common.json_codec import canonical_json_bytes
 from . import content, contracts as limits, files
 from .contracts import RulesetCompatibilityError, RulesetConfigurationError, RulesetConflictError
-from .store import read_release, schema_bytes
+from .store import read_release_directory, schema_bytes
 
 
 def publish(root, *, tenant_root, ruleset_id, ruleset_version, reason, schema, expected_schema):
@@ -60,11 +60,12 @@ def publish(root, *, tenant_root, ruleset_id, ruleset_version, reason, schema, e
             file_descriptor = os.open(staged / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
             with os.fdopen(file_descriptor, "wb") as stream:
                 stream.write(value); stream.flush(); os.fsync(stream.fileno())
-        # 모든 구성을 쓴 뒤 디렉터리째 공개해 미완성 릴리스를 조회하지 않게 한다.
+        # 검증에 실패해도 같은 버전으로 다시 발행할 수 있도록 공개 전에 검사한다.
+        release = read_release_directory(staged, ruleset_id, ruleset_version, expected_schema=expected_schema,
+                                         validator_revision=fingerprint)
         os.rename(staged, destination)
         consumed = True
-        return read_release(root, ruleset_id, ruleset_version, expected_schema=expected_schema,
-                            validator_revision=fingerprint)
+        return release
     except BaseException as error:
         # 이번 발행의 임시 파일만 정리한다. 이미 공개한 릴리스나 옛 버전은 지우지 않는다.
         failures = []

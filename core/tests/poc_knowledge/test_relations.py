@@ -15,8 +15,12 @@ from core.modules.reviews.values import _input
 from core.modules.reviews.contracts import ReviewConflictError, ReviewCorruptError, ReviewLimitError
 from core.modules.reviews.cleanup import CleanupStore
 from core.modules.documents.store import CleanupFailure
+from core.modules.knowledge.aggregation import history_query, prepare_question, review_queue
+from core.modules.knowledge.concepts import ConceptStore
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.impact_history import _review_prefix
+from core.modules.knowledge.todo import todo_query
+from core.modules.notifications.store import NotificationStore
 from core.modules.access.policy import AccessDenied
 
 
@@ -71,6 +75,61 @@ class RelationTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(ValueError):
             RelationStore(self.wiki, {**ACTOR,'viewpoint':'business'}).undo('a.md', kind='policy', event_id=receipt['event_id'], request_id=uuid4().hex, expected_state_revision=other['state_revision'], reason='wrong scope')
 
+    def test_concept_discovery_keeps_authored_policy_origin_and_scope(self):
+        receipt = self.relations.create('a.md', **self.payload('policy'))
+        concepts = ConceptStore(self.wiki, ACTOR)
+        match, = concepts.find('depends_on')['matches']
+        self.assertEqual(match['match_origin'], 'document_policy')
+        self.assertEqual(match['policy_status'], 'active')
+        ref = match['target_ref']
+        self.assertEqual(ref['layer'], 'reviewed')
+        origin = ref['origin_ref']
+        self.assertEqual(origin['selected_event_id'], receipt['event_id'])
+        self.assertEqual(origin['decision_event_id'], receipt['event_id'])
+        self.assertEqual(origin['exact_scope'], self.relations.scope)
+        target = concepts.query(ref)['target']
+        self.assertEqual(target['resolution_layer'], 'policy_snapshot')
+        self.assertEqual(target['provenance'], origin)
+        self.assertTrue(target['selectable_as_current'])
+        altered = dict(ref, origin_ref=dict(origin, selected_event_id=uuid4().hex))
+        self.assertFalse(concepts.query(altered)['target']['selectable_as_current'])
+        machine = dict(ref, layer='machine')
+        machine.pop('origin_ref')
+        self.assertFalse(concepts.query(machine)['target']['selectable_as_current'])
+        other = ConceptStore(self.wiki, {**ACTOR, 'viewpoint': 'business'})
+        self.assertEqual(other.find('depends_on')['matches'], [])
+        other_target = other.query(ref)['target']
+        self.assertEqual(other_target['policy_status'], 'other_scope')
+        self.assertFalse(other_target['selectable_as_current'])
+        undo = self.relations.undo('a.md', kind='policy', event_id=receipt['event_id'], request_id=uuid4().hex,
+                                   expected_state_revision=receipt['state_revision'], reason='모의 판단 철회')
+        self.assertEqual(concepts.find('depends_on')['matches'], [])
+        historical, = concepts.find('depends_on', include_history=True)['matches']
+        self.assertTrue(historical['historical'])
+        self.assertEqual(historical['target_ref']['origin_ref']['latest_event_id'], undo['event_id'])
+        self.assertFalse(concepts.query(historical['target_ref'])['target']['selectable_as_current'])
+
+    def test_pending_authored_policy_is_only_an_historical_match(self):
+        self.relations.create('a.md', **self.payload('policy'))
+        before = self.wiki.read('a.md')
+        self.wiki.save('a.md', before.content + '수정\n', expected_revision=before.revision)
+        concepts = ConceptStore(self.wiki, ACTOR)
+        self.assertEqual(concepts.find('depends_on')['matches'], [])
+        match, = concepts.find('depends_on', include_history=True)['matches']
+        self.assertEqual(match['policy_status'], 'pending')
+        self.assertTrue(match['historical'])
+        self.assertFalse(concepts.query(match['target_ref'])['target']['selectable_as_current'])
+
+    def test_authored_source_relation_is_only_selectable_in_reviewed_layer(self):
+        receipt = self.relations.create('a.md', **self.payload())
+        concepts = ConceptStore(self.wiki, ACTOR)
+        match, = concepts.find('depends_on')['matches']
+        self.assertEqual(match['match_origin'], 'reviewed')
+        self.assertEqual(match['provenance']['authored_event_id'], receipt['event_id'])
+        ref = match['target_ref']
+        self.assertTrue(concepts.query(ref)['target']['selectable_as_current'])
+        self.assertFalse(concepts.query(dict(ref, layer='machine'))['target']['selectable_as_current'])
+
     def test_bad_evidence_endpoint_failure_and_reauthorization_preserve_all_files(self):
         for change in ({'evidence':'fabricated'}, {'object':'missing'}):
             payload = self.payload(); payload['replacement'].update(change)
@@ -96,6 +155,91 @@ class RelationTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(len(state['relation_history']), 1)
         payload['expected_state_revision'] = state['state_revision']
         with self.assertRaises(ValueError): self.relations.create('a.md', **payload)
+
+    def test_reextraction_queues_pending_addition_once_and_excludes_undone_relation(self):
+        undone = self.relations.create('a.md', **self.payload())
+        self.relations.undo('a.md', kind='source', event_id=undone['event_id'], request_id=uuid4().hex,
+                            expected_state_revision=undone['state_revision'], reason='추가 취소')
+        added = self.relations.create('a.md', **self.payload())
+        accepted = self.accept()
+        notices = NotificationStore(self.wiki, ACTOR)
+        self.assertEqual(todo_query(self.wiki, ACTOR, notices)['total_items'], 0)
+
+        self.generate(force_generation=True, expected_state_revision=accepted['state_revision'])
+        state = self.reviews.query('a.md')
+        self.assertEqual(state['current_pending_history'], [accepted['event_id']])
+        expected = [accepted['event_id'], added['event_id']]
+        for coverage, documents in (('selected', ['a.md']), ('tenant', [])):
+            page = review_queue(self.wiki, ACTOR, documents=documents, correspondence_ids=[],
+                                coverage=coverage, states=['pending'])
+            self.assertTrue(page['complete'])
+            self.assertCountEqual([(item['kind'], item['event_id']) for item in page['items']],
+                                  [('pending_document_event', event_id) for event_id in expected])
+        for states in (['pending'], None):
+            page = todo_query(self.wiki, ACTOR, notices, states=states)
+            self.assertEqual(page['kind_counts']['relation'], 2)
+            self.assertCountEqual([item['event_id'] for item in page['items']], expected)
+        self.assertEqual(todo_query(self.wiki, ACTOR, notices, states=['defer'])['total_items'], 0)
+
+    def test_edited_source_reextraction_queues_only_applicable_additions(self):
+        source = self.relations.create('a.md', **self.payload())
+        policy = self.relations.create('a.md', **self.payload('policy'))
+        before = self.wiki.read('a.md')
+        self.wiki.save('a.md', before.content + '수정\n', expected_revision=before.revision)
+        self.generate(expected_state_revision=self.reviews.query('a.md')['state_revision'])
+        self.assertEqual(self.reviews.query('a.md')['status'], 'ready')
+        for actor, expected in ((ACTOR, [source['event_id'], policy['event_id']]),
+                                (dict(ACTOR, viewpoint='business'), [source['event_id']])):
+            for coverage, documents in (('selected', ['a.md']), ('tenant', [])):
+                page = review_queue(self.wiki, actor, documents=documents, correspondence_ids=[],
+                                    coverage=coverage, states=['pending'])
+                self.assertCountEqual([item['event_id'] for item in page['items']], expected)
+            for states in (['pending'], None):
+                page = todo_query(self.wiki, actor, NotificationStore(self.wiki, actor), states=states)
+                self.assertCountEqual([item['event_id'] for item in page['items']], expected)
+
+    def test_history_pages_keep_creation_undo_and_ordinary_review_events(self):
+        for kind in ('source', 'policy'):
+            added = self.relations.create('a.md', **self.payload(kind))
+            self.relations.undo('a.md', kind=kind, event_id=added['event_id'], request_id=uuid4().hex,
+                                expected_state_revision=added['state_revision'], reason='추가 취소')
+        self.accept()
+        state = self.reviews.query('a.md')
+        for coverage, documents in (('selected', ['a.md']), ('tenant', [])):
+            args = dict(coverage=coverage, documents=documents, correspondence_ids=[], job_ids=[], limit=2)
+            page = history_query(self.wiki, ACTOR, **args)
+            self.assertEqual(page['total_items'], 5)
+            items = list(page['items'])
+            while page['next_cursor']:
+                page = history_query(self.wiki, ACTOR, **args, cursor=page['next_cursor'])
+                items.extend(page['items'])
+            self.assertTrue(page['complete'])
+            self.assertTrue(all(item['kind'] == 'document_event' for item in items))
+            self.assertEqual(len({item['key'] for item in items}), 5)
+            self.assertCountEqual([item['event'] for item in items], state['history'] + state['relation_history'])
+
+    def test_question_selects_only_current_authored_claims_in_scope(self):
+        def prepare(receipt, revision, actor=ACTOR):
+            claim = dict(document='a.md', claim_id=receipt['claim_id'], state_revision=revision)
+            return prepare_question(self.wiki, actor, documents=['a.md'], required_documents=[],
+                                    claims=[claim], source_refs=[])
+
+        source = self.relations.create('a.md', **self.payload())
+        basis = prepare(source, source['state_revision'])
+        self.assertTrue(basis['can_prepare'])
+        self.assertEqual(basis['selected_claims'][0]['claim']['authored_event_id'], source['event_id'])
+        policy = self.relations.create('a.md', **self.payload('policy'))
+        revision = policy['state_revision']
+        self.assertTrue(prepare(policy, revision)['can_prepare'])
+        self.assertFalse(prepare(source, source['state_revision'])['can_prepare'])
+        self.assertFalse(prepare(policy, revision, dict(ACTOR, viewpoint='business'))['can_prepare'])
+        undo = self.relations.undo('a.md', kind='source', event_id=source['event_id'], request_id=uuid4().hex,
+                                   expected_state_revision=revision, reason='추가 취소')
+        self.assertFalse(prepare(source, undo['state_revision'])['can_prepare'])
+        self.generate(force_generation=True, expected_state_revision=undo['state_revision'])
+        pending = prepare(policy, self.reviews.query('a.md')['state_revision'])
+        self.assertFalse(pending['can_prepare'])
+        self.assertEqual(pending['skipped'][0]['code'], 'selection_changed')
 
     def test_concurrent_cas_only_one_creation_and_changed_replay_rejected(self):
         payload = self.payload(); barrier = Barrier(2)

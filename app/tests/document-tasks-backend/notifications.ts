@@ -124,6 +124,7 @@ export async function verifyNotifications(
   let claimRequired = true;
   const executionRequests: AnalysisExecuteRequest[] = [];
   let preserveLarge = true;
+  let summaryOnly = false;
   const analysis = {
     inspectRuntime: async (): Promise<string[]> => [],
     start: async (
@@ -295,6 +296,37 @@ export async function verifyNotifications(
           'X-Registration-Revision': source.registration_revision,
           'X-Source-Page': '1',
         },
+      });
+    }
+    if (summaryOnly) {
+      if (
+        new URL(String(input)).searchParams.get('include_content') !== 'false'
+      )
+        return Response.json(
+          { error: { code: 'input_limit' } },
+          { status: 413 },
+        );
+      return envelope({
+        workflow,
+        content_included: false,
+        conversion: { ...conversion, components: {} },
+        corrections: [
+          {
+            page: 1,
+            correction_ref: {
+              correction_id: hex('3'),
+              correction_revision: hex('4', 64),
+            },
+            method: 'manual',
+            warnings: [],
+            created_at: now,
+            content_sha256: hex('a', 64),
+            size_bytes: 2 * 1024 * 1024,
+            total_characters: 2 * 1024 * 1024,
+          },
+        ],
+        events: [],
+        access: actor,
       });
     }
     return envelope({
@@ -700,6 +732,8 @@ export async function verifyNotifications(
       large.connectExecutionGuard((scope, job, claimId) =>
         service.validateExecution(scope, job, claimId),
       );
+      // 원문과 보정문을 합친 응답이 한도를 넘더라도 승인된 실행권을 확인합니다.
+      summaryOnly = true;
       const spawned = await large.execute({
         connectionId: session.connectionId,
         jobId: detail.job.job_id,
@@ -707,6 +741,7 @@ export async function verifyNotifications(
         mode: preserved.data.mode,
         executionClaimId: hex('7'),
       });
+      summaryOnly = false;
       assert.ok(spawned.ok);
       let argv: string[] | null = null;
       for (let attempt = 0; attempt < 100 && !argv; attempt += 1) {
@@ -850,6 +885,32 @@ export async function verifyNotifications(
     const disk = await recovery.readContext(context, 'notification-executions');
     assert.ok(disk.ok);
     assert.equal(JSON.stringify(disk).includes(context.token), false);
+    // 재시작 후 완료가 확인된 등록만 정리하고 다른 등록의 재확보 정보는 유지합니다.
+    assert.ok(
+      disk.data.entries.some((entry): boolean => entry.key === read.workflowId),
+    );
+    const interrupted = await writeProcessJournal(
+      recovery,
+      context,
+      'notification-executions',
+      hex('9'),
+      {
+        workflowId: hex('9'),
+        requestId: hex('4'),
+        expectedRevision: workflow.revision,
+        stage: 'claim',
+        reclaim: true,
+        priorClaimId: hex('5'),
+      },
+    );
+    workflow = { ...workflow, state: 'complete' };
+    assert.ok((await create().read(read)).ok);
+    assert.deepEqual(
+      await readProcessJournal(recovery, context, 'notification-executions'),
+      [interrupted],
+    );
+    const completed = await create().continue(resume);
+    assert.ok(completed.ok && !completed.data.started);
     // 저장 뒤 응답을 잃은 승인은 같은 영수증 읽기로만 해소합니다.
     workflow = {
       ...workflow,

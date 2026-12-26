@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
+import type { WorkspaceResult } from '@contracts/workspace.contract';
 import { workspaceGateway } from '@renderer/platform/workspace';
 import { notificationSession } from '../model/notificationView';
 
@@ -38,11 +39,18 @@ export type NewsPage = z.infer<typeof newsSchema>;
 export class NewsError extends Error {
   /** 소식 조회가 없는 옛 서버입니다. 화면은 소식 칸을 숨깁니다. */
   readonly unsupported: boolean;
+  readonly code?: string;
+  readonly retry?: string;
 
-  constructor(message: string, unsupported: boolean = false) {
+  constructor(
+    message: string,
+    error?: Extract<WorkspaceResult, { ok: false }>['error'],
+  ) {
     super(message);
     this.name = 'NewsError';
-    this.unsupported = unsupported;
+    this.unsupported = error?.status === 404 || error?.status === 405;
+    this.code = error?.code;
+    this.retry = error?.retry;
   }
 }
 
@@ -57,11 +65,7 @@ async function run(
     ...notificationSession(scope),
     ...request,
   });
-  if (!result.ok)
-    throw new NewsError(
-      result.error.message,
-      result.error.status === 404 || result.error.status === 405,
-    );
+  if (!result.ok) throw new NewsError(result.error.message, result.error);
   return result.data.data;
 }
 

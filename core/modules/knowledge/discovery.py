@@ -4,10 +4,11 @@
 # 검색에 걸렸다는 사실과 현재 사실로 선택할 수 있는지는 별도로 표시한다. 과거 판단도 현재 판단으로 둔갑시키지 않는다.
 
 from core.common.json_codec import canonical_json_hash as _hash
-from core.modules.reviews.state import _is_policy
+from .references import _policy_events
 from .values import _latest
 from .values import _normalized
 from core.modules.reviews.state import _policy_key
+from core.modules.reviews.state import _scope
 from .values import _strings
 from .values import _value_selector
 from . import contracts
@@ -20,9 +21,9 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
     source = entry.get("source")
     if source:
         for index, line in enumerate(source.get("body", source["content"]).splitlines(), source.get("body_start_line", 1)):
-            if needle not in _normalized(line) and needle not in _normalized(document):
+            if not line.strip():
                 continue
-            if not line:
+            if needle not in _normalized(line) and needle not in _normalized(document):
                 continue
             # Whole short lines retain all qualifiers. For a long line,
             # keep a bounded real substring around the normalized match.
@@ -48,6 +49,14 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
                     continue
             anchor = {"document": document, "source_revision": entry["source_revision"], "quote": quote, "start_line": index, "end_line": index, "occurrence": 0}
             ref = {"kind": "anchor", "anchor": anchor, "observation": {"source_revision": entry["source_revision"], "history_revision": entry.get("history_revision")}}
+            try:
+                schema.validate_target(ref, self.store)
+            except schema.ConceptValidationError:
+                if omissions is not None:
+                    omissions.append({"document": document, "component": "source", "phase": "output", "reason": "match_exceeds_anchor_limit", "required_by": ["find"]})
+                    # 같은 문서의 여러 줄이 좌표 한도를 넘어도 누락 사유는 한 번만 남긴다.
+                    omissions = None
+                continue
             yield self._match(entry, ref, "source", "document" if needle in _normalized(document) else "source.content", line,
                               current=entry.get("history_revision") is not None,
                               currentness="current" if entry.get("history_revision") is not None else "unavailable",
@@ -66,6 +75,8 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
                     if needle in _normalized(entity.get(field, "")):
                         yield self._match(entry, ref, layer, f"entities.{field}", entity[field], provenance={"kind": "source_extraction", **self._tokens(entry)})
             for claim in entry.get("claims", []):
+                if layer == "machine" and claim.get("authored_event_id"):
+                    continue
                 if layer == "reviewed" and claim.get("decision") in {"reject", "defer", "policy"}:
                     continue
                 value = claim["value"] if layer == "machine" else claim.get("reviewed_value")
@@ -78,11 +89,13 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
                     ref = self._claim_ref(entry, claim, layer, value, selector=selector)
                     yield self._match(entry, ref, layer, f"{claim['collection']}.{field}", string,
                                       review_status=claim.get("decision", "unreviewed"), provenance=self._claim_provenance(entry, claim))
-    events = [event for event in entry.get("history", []) if _is_policy(event)]
+    events = _policy_events(entry)
     current = _latest(events, _policy_key)
     for event in events:
+        if "authored_status" in event and event["scope"] != _scope(entry["snapshot"]["selection"]):
+            continue
         latest = current[_policy_key(event)]
-        historical = event["id"] != latest["id"]
+        historical = event["id"] != latest["id"] or event.get("authored_status") == "pending"
         if historical and not include_history:
             continue
         value = event["after"].get("value")
@@ -154,6 +167,8 @@ def find(self, text, *, documents=None, include_history=False, application_conte
                 if key not in identities and len(matches) <= limit:
                     matches.append(match)
                     identities.add(key)
+                if len(matches) > limit:
+                    break
         for cid in capture.scan_correspondences():
             detail = capture.correspondence(cid, purpose="discovery", required_by=["find"], evaluate=True)
             from core.modules.documents.trash import is_deleted
@@ -167,7 +182,7 @@ def find(self, text, *, documents=None, include_history=False, application_conte
                     matches.append(match)
                     identities.add(key)
         truncated = len(matches) > limit or bool(skipped)
-        if truncated:
+        if len(matches) > limit:
             skipped.append({"component": "matches", "phase": "output", "reason": "result_limit", "required_by": ["find"]})
         result = {"scope": {"text": text, "explicit_documents": paths, "discovery_scope": "explicit_documents" if paths else "bounded_tenant_scan", "include_history": include_history,
                             "not_guaranteed": ["semantic_coverage"], "limit": limit}, "matches": matches[:limit]}

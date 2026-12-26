@@ -38,13 +38,15 @@ type ChatEvidencePanelProps = {
 /** 서버가 찾은 구절만 칠합니다. 화면에서 다시 찾지 못하면 칠하지 않고 원문을 그대로 둡니다. */
 function QuoteText({
   quote,
-  excerpt,
+  use,
 }: {
   quote: string;
-  excerpt: string | null;
+  use?: CitationUse;
 }): JSX.Element {
-  const ranges = excerpt ? excerptRanges(quote, excerpt) : [];
-  if (!ranges.length) return <>{quote}</>;
+  const ranges =
+    use?.match === 'verified' && use.excerpt
+      ? excerptRanges(quote, use.excerpt)
+      : [];
   const parts: JSX.Element[] = [];
   let position = 0;
   ranges.forEach(
@@ -59,9 +61,16 @@ function QuoteText({
     },
   );
   parts.push(<span key="tail">{quote.slice(position)}</span>);
-  return <>{parts}</>;
+  return (
+    <>
+      {use && (use.match !== 'verified' || ranges.length > 0) && (
+        <ExcerptNotice use={use} />
+      )}
+      <blockquote>{parts}</blockquote>
+    </>
+  );
 }
-/** 구절 대조에 실패했거나 구절이 없을 때만 알립니다. 찾은 구절은 칠하기만 합니다. */
+/** 실제로 칠한 구절이나 서버의 구절 대조 실패를 알립니다. */
 function ExcerptNotice({ use }: { use: CitationUse }): JSX.Element | null {
   if (use.match === 'no_quote') return null;
   // 시안 H-1: 찾은 구절은 칠했다고 짧게 알려 줍니다.
@@ -199,17 +208,10 @@ export function ChatEvidencePanel({
               {citationText(citation, 'kind') !== 'policy' &&
                 citationText(citation, 'kind') !== 'review' &&
                 citationText(citation, 'quote') && (
-                  <>
-                    {!all && use && <ExcerptNotice use={use} />}
-                    <blockquote>
-                      <QuoteText
-                        quote={citationText(citation, 'quote')}
-                        excerpt={
-                          !all && use?.match === 'verified' ? use.excerpt : null
-                        }
-                      />
-                    </blockquote>
-                  </>
+                  <QuoteText
+                    quote={citationText(citation, 'quote')}
+                    use={all ? undefined : use}
+                  />
                 )}
               {(citationText(citation, 'start_line') ||
                 citationText(citation, 'end_line')) && (

@@ -14,6 +14,8 @@ job_id는 분석 작업, run_id는 그 작업의 이번 실행, request_id는 �
 지금도 같은지 비교하는 데 쓴다. 서로 다른 종류의 ID나 revision을 섞지 않는다.
 """
 
+from contextlib import nullcontext
+
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.sensitive import mask_text
@@ -196,8 +198,18 @@ class ResultStore:
             # True: 저장 함수의 성공 결과를 받음. state는 영수증 연결 상태까지 따로 나타낸다.
             record = {"job_id": job_id, "tenant": tenant, "user_id": user_id, "request_id": request_id,
                 "payload_hash": canonical_json_hash(payload), "state": "pending_reconcile", "saved": None,
-                "receipt": None, "validation_report": validation.report(stage), "cleanup_failures": []}
-            record["diagnostics"] = diagnostic_reports.observation(payload)
+                "receipt": None, "validation_report": validation.report(stage), "cleanup_failures": [], "diagnostics": None}
+            if payload.get("diagnostics") is not None:
+                try:
+                    diagnostic_reports.check_size(payload["diagnostics"])
+                    record["diagnostics"] = diagnostic_reports.observation(payload)
+                    records.preflight(record)
+                except (ResultError, job_limits.JobLimitError):
+                    # 큰 진단은 불변 제출에서 복원한다. 저장 전 거부를 미확인 상태로 남기지 않는다.
+                    record["diagnostics"] = None
+                    rule_checks.start(record["validation_report"], "R-A05")
+                    self._reject(record, directory, stage, "diagnostic_limit")
+                    self._raise_record(record)
             # 접수 근거를 기록한 뒤에만 원문·그래프를 쓴다. 불명확한 결과는 조회로 확인한다.
             self._write_receipt(directory / "receipt.json", record)
             # try는 오류가 날 수 있는 처리를 실행하고, except는 오류 종류별로 대응한다.
@@ -275,7 +287,11 @@ class ResultStore:
         # 재추출 작업은 실제 결과 초안만 제출하며 canonical 적용은 추출안의 명시 apply로 남긴다.
         from core.modules.analysis_proposals.executions import ensure_proposal_job_draft
         ensure_proposal_job_draft(self.store, job, actor, payload, rulesets=self.rulesets)
-        manifest, _, components = bundles.load_locked(self.inputs, job, payload["bundle_id"], payload["bundle_revision"])
+        try:
+            manifest, _, components = bundles.load_locked(self.inputs, job, payload["bundle_id"], payload["bundle_revision"])
+        except FileNotFoundError as error:
+            # 고정 입력을 읽는 단계라 아직 위키나 그래프를 저장하지 않았다.
+            raise ResultError("not_found") from error
         from core.modules.analysis_jobs.registration import registration
         content = payload.get("content")
         if "content_ref" in payload:
@@ -319,7 +335,8 @@ class ResultStore:
             raise ResultError("conflict")
         rule_checks.start(report, "R-A05")
         diagnostic_reports.validate(payload.get("diagnostics"), manifest, components, payload)
-        record["diagnostics"] = diagnostic_reports.observation(payload, manifest, validated=True)
+        record["diagnostics"] = diagnostic_reports.observation(payload, manifest, validated=True,
+            submission_hash=report["basis"]["submission_sha256"])
         report["semantic"] = diagnostic_reports.semantic_summary(payload.get("diagnostics"))
         if payload.get("save") is False:
             # 초안 보존은 저장/승인이 아니다. 현재 권한·기준을 검사한 뒤 보고 영수증만 기록한다.
@@ -346,6 +363,11 @@ class ResultStore:
         if diagnostics is not None and stage == "prepare_wiki" and (diagnostics["unread_ranges"] or
                 diagnostics["omissions"]):
             raise ResultError("diagnostic_input_incomplete")
+        if stage == "prepare_wiki" and registration(job) is not None:
+            # 기준을 다시 잡아도 최초 등록 후 사람이 편집한 판본은 변환본으로 교체할 수 없다.
+            first = records.read(self.jobs, self.jobs.job_root(job["job_id"]) / "conversion.json")["first_markdown"]
+            if first is not None and (first["document"] != document or first["revision"] != source_revision):
+                raise ResultError("conflict")
         if stage == "extract_ontology":
             if payload["expected_state_revision"] not in (None, target.get("state_revision")):
                 raise ResultError("conflict")
@@ -386,10 +408,17 @@ class ResultStore:
 
         if stage == "prepare_wiki":
             rule_checks.start(report, "R-A05")
+            observed = {}
+
+            def observe_saved(revision):
+                # 다른 쓰기가 끼어들기 전에 저장한 판본의 검토·이력 버전을 함께 읽는다.
+                observed.update(self._observe({"document": document, "source_revision": revision,
+                                               "graph_revision": None}, actor, locked=True))
+
             # before_commit()처럼 여기서 실행하지 않고 함수 자체를 넘긴다.
             # WikiStore가 잠금을 보유한 정확한 시점에 이 함수를 실행해야 하기 때문이다.
             result = self.store.save(document, content, expected_revision=source_revision,
-                                     before_commit=before_commit, actor=actor,
+                                     before_commit=before_commit, _observe_saved=observe_saved, actor=actor,
                                      origin={"kind": "ai", "tool": "analysis", "job_id": job["job_id"], "run_id": job["run_id"]},
                                      reason="preserve_source" if registration(job) is not None else "analysis_wiki")
             result = {"source_revision": result.revision, "graph_revision": None, "changed": result.changed,
@@ -416,7 +445,8 @@ class ResultStore:
         receipt["history_entry"] = result.get("history_entry")
         if stage == "prepare_wiki":
             receipt["authorship_entry_created"] = authorship_entry_created and result["changed"]
-        observed = self._observe(receipt, actor)
+        else:
+            observed = self._observe(receipt, actor)
         if observed["status"] == "current":
             receipt["state_revision"] = observed["state_revision"]
             receipt["history_revision"] = observed["history_revision"]
@@ -447,10 +477,10 @@ class ResultStore:
         return bundles.after(self.inputs, job, actor, "result_saved", request_id=payload["request_id"],
             stage=payload["stage"], document=payload["document"], **revisions)
 
-    def _observe(self, receipt, actor):
+    def _observe(self, receipt, actor, *, locked=False):
         """과거 성공 영수증과 현재 출력을 구분한다. 조회 실패 때문에 저장을 반복하지 않는다."""
         try:
-            with self.store._write_lock():
+            with nullcontext() if locked else self.store._write_lock():
                 _, values, _ = capture.documents_locked(self.store,
                     [{"document": receipt["document"], "required": True, "reason": "result_observation"}], actor)
             value = values[0]

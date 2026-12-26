@@ -11,9 +11,10 @@ import re
 
 from core.common.json_codec import canonical_json_hash
 from core.modules.documents.listing import CatalogChangedError
+from core.modules.reviews.values import _identity
 from .ontology_exploration import _ref
 from .schema import ConceptValidationError, documents, text, token
-from .values import _display_collection
+from .values import _claim_origin, _display_collection
 
 
 MAX_PASSAGE_CHARACTERS = 4000
@@ -21,14 +22,20 @@ MAX_PASSAGE_CHARACTERS = 4000
 MAX_COMMENTS = 5
 
 
-def _comments(entry, entity_id):
+def _comments(entry, entity):
     """개념이 주체·대상인 판단 기록의 사유를 최근 순으로 모은다. 되돌린 판단과 되돌림 기록은 사유만 보인다."""
+    identity = _identity(entity)
     found = []
     for event in reversed(entry.get("history") or []):
         reason = event.get("reason")
-        claim = (event.get("target") or {}).get("claim") or {}
-        if (not isinstance(reason, str) or not reason.strip()
-                or entity_id not in (claim.get("subject"), claim.get("object"))):
+        if not isinstance(reason, str) or not reason.strip():
+            continue
+        # 로컬 ID는 재추출 때 바뀌거나 재사용된다. 정정 전후의 끝점도 당시 개체 사본으로 대조한다.
+        target, before, after = event["target"], event["before"], event["after"]
+        endpoints = {value[key] for value in (target["claim"], before["value"], after["value"]) if value
+                     for key in ("subject", "object") if isinstance(value.get(key), str)}
+        if not any(item["id"] in endpoints and _identity(item) == identity
+                   for state in (target, before, after) for item in state.get("entities", [])):
             continue
         found.append({"reason": reason.strip(), "action": event.get("action") or "",
                       "user_id": (event.get("actor") or {}).get("user_id"),
@@ -82,9 +89,7 @@ def _source_passage(entry, entity):
 
 
 def _claim(owner, entry, claim, collection, value):
-    origin = ("policy" if claim.get("authored_kind") == "policy" or claim.get("policy_event_id")
-              or claim.get("latest_policy_event_id") else "independent" if claim.get("authored_event_id")
-              else "reviewed" if claim.get("review_event_id") else "machine")
+    origin = _claim_origin(claim)
     provenance = owner._claim_provenance(entry, claim)
     if claim.get("authored_event_id"):
         provenance["authored_event_id"] = claim["authored_event_id"]
@@ -140,5 +145,5 @@ def glossary(owner, document, entity_id, expected_state_revision, *, limit=10):
             skipped.append({"document": document, "code": "source_context_limit"})
         return {"document": _ref(entry), "entity": deepcopy(entity), "source_passage": passage,
                 "source_passage_status": passage_status,
-                **selected, "totals": totals, "comments": _comments(entry, entity_id),
+                **selected, "totals": totals, "comments": _comments(entry, entity),
                 "coverage": {"complete": not skipped and not truncated, "truncated": truncated, "skipped": skipped}}

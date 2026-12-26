@@ -19,8 +19,11 @@ export type QuoteRange = { start: number; end: number };
 const USE_LINK = /^#chat-use-(\d+)$/;
 // 서버(core/common/excerpt_match.py)와 같은 글자 차이만 무시합니다.
 // 모두 한 글자 단위(BMP) 기호라 split('')로 나눠도 됩니다.
-const IGNORED = new Set('"\'“”‘’「」『』《》〈〉`*_|~'.split(''));
+const IGNORED = new Set('"\'“”‘’「」『』《》〈〉`*_|'.split(''));
+const STRIKE =
+  /(?<![~\\])~~(?![\s~])((?:[^~\r\n]|~(?!~))+)(?<![\s\\])~~(?!~)/gu;
 const ELLIPSIS = /\.{3,}|…/u;
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
 /** 본문 `[n]` 위치가 실제로 맞는 인용 사용만 남깁니다. 어긋나면 번호를 누를 수 없게 둡니다. */
 export function validUses(
@@ -32,24 +35,23 @@ export function validUses(
   // 파일 지시문을 뺀 본문이 저장된 답변의 끝과 완전히 일치할 때만 번호 위치를 옮깁니다.
   if (!uses || !content.endsWith(body)) return [];
   const offset = content.length - body.length;
-  let previous = -1;
+  const converted: CitationUse[] = [];
+  // 서버의 코드 포인트 위치를 본문 순서대로 한 번만 훑어 UTF-16 위치로 바꿉니다.
+  let point = 0;
+  let at = 0;
   for (const use of uses) {
+    if (use.citation > total || use.at < point) return [];
+    while (point < use.at && at < content.length) {
+      at += (content.codePointAt(at) ?? 0) > 0xffff ? 2 : 1;
+      point += 1;
+    }
     const label = `[${use.citation}]`;
-    if (
-      use.citation > total ||
-      use.at < offset ||
-      use.at <= previous ||
-      content.slice(use.at, use.at + label.length) !== label
-    )
-      return [];
-    previous = use.at;
+    if (at < offset || !content.startsWith(label, at)) return [];
+    converted.push({ ...use, at: at - offset });
+    point += label.length;
+    at += label.length;
   }
-  return offset
-    ? uses.map((use: CitationUse): CitationUse => ({
-        ...use,
-        at: use.at - offset,
-      }))
-    : [...uses];
+  return converted;
 }
 
 /** 인용 번호를 누를 수 있는 Markdown 링크로 바꿉니다. 뒤에서부터 바꿔 위치를 유지합니다. */
@@ -75,21 +77,39 @@ export function citationUseIndex(href: string | undefined): number | null {
   return found ? Number(found[1]) : null;
 }
 
-/** 대조 기준 글자와 원문 위치를 함께 만듭니다. */
+/** 서버의 casefold처럼 확장 문자와 끝 시그마를 통일하고 점 없는 i와 체로키 문자는 구별합니다. */
+function caseFold(character: string): string {
+  if (character === 'ı') return character;
+  if (character === 'ẞ') return 'ss';
+  if (/\p{Script=Cherokee}/u.test(character)) return character.toUpperCase();
+  return character.toUpperCase().toLowerCase();
+}
+
+/** 전체 문자열을 정규화하되 분해한 길이를 기준으로 원문 글자의 시작과 끝을 연결합니다. */
 function normalizedWithOrigins(text: string): {
   value: string;
-  origins: number[];
+  origins: QuoteRange[];
 } {
+  // 한글 자모의 결합과 호환 문자의 확장 모두 같은 분해 문자열을 거칩니다.
+  const decomposed: QuoteRange[] = [];
+  for (const { segment, index } of graphemes.segment(text)) {
+    const range = { start: index, end: index + segment.length };
+    const length = segment.normalize('NFKD').length;
+    for (let i = 0; i < length; i += 1) decomposed.push(range);
+  }
   let value = '';
-  const origins: number[] = [];
+  const origins: QuoteRange[] = [];
   let index = 0;
-  for (const character of text) {
-    for (const part of character.normalize('NFKC').toLowerCase()) {
-      if (/\s/u.test(part) || IGNORED.has(part)) continue;
+  // 취소선 양끝만 같은 길이의 공백으로 바꿔 범위 기호와 원문 위치를 보존합니다.
+  for (const character of text.replace(STRIKE, '  $1  ').normalize('NFKC')) {
+    const start = decomposed[index].start;
+    index += character.normalize('NFD').length;
+    const range = { start, end: decomposed[index - 1].end };
+    for (const part of caseFold(character)) {
+      if (/\p{White_Space}/u.test(part) || IGNORED.has(part)) continue;
       value += part;
-      for (let i = 0; i < part.length; i += 1) origins.push(index);
+      for (let i = 0; i < part.length; i += 1) origins.push(range);
     }
-    index += character.length;
   }
   return { value, origins };
 }
@@ -104,10 +124,12 @@ export function excerptRanges(quote: string, excerpt: string): QuoteRange[] {
     if (!piece) continue;
     const found = haystack.value.indexOf(piece, position);
     if (found < 0) return [];
-    const last = haystack.origins[found + piece.length - 1];
-    // 마지막 글자가 두 단위(이모지 등)여도 끝까지 칠합니다.
-    const width = (quote.codePointAt(last) ?? 0) > 0xffff ? 2 : 1;
-    ranges.push({ start: haystack.origins[found], end: last + width });
+    const start = haystack.origins[found].start;
+    const end = haystack.origins[found + piece.length - 1].end;
+    // 한 글자에서 확장된 두 조각이 같은 원문을 중복 표시하지 않게 합니다.
+    const previous = ranges.at(-1);
+    if (previous && previous.end > start) previous.end = end;
+    else ranges.push({ start, end });
     position = found + piece.length;
   }
   return ranges;

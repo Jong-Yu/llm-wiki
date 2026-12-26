@@ -133,8 +133,8 @@ def _indexed_record(store, path):
     )
 
 
-def write_json(store, path, value, *, maximum=None):
-    """같은 디렉터리의 임시 파일을 fsync 후 교체한다. 다중 파일 거래는 아니다."""
+def write_json(store, path, value, *, maximum=None, staging_dir=None):
+    """같은 파일시스템의 임시 파일을 fsync 후 교체한다. 다중 파일 거래는 아니다."""
     raw = canonical_json_bytes(value)
     if len(raw) > (limits.MAX_JSON_BYTES if maximum is None else maximum):
         raise SourceLimitError("A metadata record exceeds its byte limit.")
@@ -143,7 +143,8 @@ def write_json(store, path, value, *, maximum=None):
         before_change(store, "registration", path.relative_to(store.data_dir).as_posix())
     mkdir(store, path.parent)
     checked(store, path)
-    fd, name = tempfile.mkstemp(prefix=".source-", suffix=".tmp", dir=path.parent)
+    directory = path.parent if staging_dir is None else checked(store, staging_dir)
+    fd, name = tempfile.mkstemp(prefix=".source-", suffix=".tmp", dir=directory)
     temporary = Path(name)
     primary = None
     try:
@@ -153,7 +154,6 @@ def write_json(store, path, value, *, maximum=None):
             os.fsync(stream.fileno())
         checked(store, path)
         os.replace(temporary, path)
-        # 완성한 임시 파일을 같은 디렉터리 안에서 교체한다. 여러 파일 전체의 거래를 뜻하지 않는다.
     except BaseException as error:
         primary = error
         raise
@@ -169,7 +169,7 @@ def write_json(store, path, value, *, maximum=None):
                     "error_type": type(error).__name__, "errno": error.errno}]
 
 
-def entries(store, directory, *, maximum=None):
+def entries(store, directory, *, maximum=None, exclude=None):
     # 항목 이름만 정렬해 반환한다. 폴더가 없으면 빈 목록이고, 링크가 있으면 오류다.
     # maximum은 한 작업의 범위를 정할 때만 준다. 사용자의 자료가 쌓이는 곳은 개수로 막지 않는다.
     checked(store, directory)
@@ -178,6 +178,9 @@ def entries(store, directory, *, maximum=None):
             result = []
             for entry in scan:
                 increment("scanned")
+                # 제외 대상도 링크 검사를 거치며, 실제 반환할 항목만 한도에 센다.
+                if exclude is not None and exclude(entry) and not entry.is_symlink():
+                    continue
                 if maximum is not None and len(result) >= maximum:
                     raise SourceLimitError("The metadata scan limit was reached.")
                 if entry.is_symlink():
@@ -203,7 +206,11 @@ def incoming_usage(store):
                 if count > limits.MAX_SCAN_ENTRIES:
                     raise SourceLimitError("The source scan limit was reached.")
                 path = directory / name
-                info = path.stat(follow_symlinks=False)
+                try:
+                    info = path.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    # 다른 요청이 목록 조회 직후 수신 파일을 정리할 수 있다.
+                    continue
                 if stat.S_ISDIR(info.st_mode):
                     stack.append((path, depth + 1))
                 elif stat.S_ISREG(info.st_mode):

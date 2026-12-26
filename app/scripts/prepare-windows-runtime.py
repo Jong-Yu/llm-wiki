@@ -1,6 +1,8 @@
 """해시로 고정한 Windows Python·글자 인식 모델·Office와 개인 소스를 새 설치용 폴더에 조립한다."""
 
 import argparse
+from contextlib import contextmanager
+import ctypes
 import hashlib
 import importlib.util
 import json
@@ -11,6 +13,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 from urllib.parse import urlparse
 from urllib.request import urlopen
@@ -61,6 +64,62 @@ def plain_directory(path):
             raise ValueError('not_a_directory')
 
 
+@contextmanager
+def asset_lock(destination):
+    """프로세스가 종료되면 풀리는 잠금을 사용하고, 대기자가 있는 잠금 파일은 유지한다."""
+    path = destination.with_name('.' + destination.name + '.lock')
+    if path.exists() or path.is_symlink():
+        normal_file(path)
+    with path.open('a+b') as stream:
+        normal_file(path)
+        if os.name == 'nt':
+            import msvcrt
+            stream.seek(0)
+            msvcrt.locking(stream.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
+
+
+def publish_asset(source, target):
+    """기존 항목을 교체하거나 임시 하드 링크를 노출하지 않고 한 번에 이름을 바꾼다."""
+    if os.name == 'nt':
+        os.rename(source, target)
+        return
+    libc = ctypes.CDLL(None, use_errno=True)
+    if sys.platform == 'darwin':
+        # renamex_np의 RENAME_EXCL
+        result = libc.renamex_np(os.fsencode(source), os.fsencode(target), 0x00000004)
+    else:
+        # Linux renameat2의 AT_FDCWD, RENAME_NOREPLACE
+        result = libc.renameat2(-100, os.fsencode(source), -100, os.fsencode(target), 1)
+    if result:
+        code = ctypes.get_errno()
+        raise OSError(code, os.strerror(code), str(target))
+
+
+def recover_download(destination, digest):
+    """이전 버전이 공개 직후 중단한 경우 같은 캐시의 검증된 임시 링크만 해제한다."""
+    info = destination.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 2:
+        return
+    if os.name == 'posix' and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600):
+        return
+    for path in destination.parent.glob('.download-*'):
+        if path == destination or not re.fullmatch(r'\.download-[a-z0-9_]{8}', path.name):
+            continue
+        try:
+            if not os.path.samestat(info, path.lstat()):
+                continue
+            if (sha256(destination) == digest and os.path.samestat(info, destination.lstat())
+                    and os.path.samestat(info, path.lstat())):
+                path.unlink()
+            return
+        except FileNotFoundError:
+            continue
+
+
 def fetch(asset, cache):
     """고정 HTTPS 원본을 검증한 뒤 원자적으로 캐시에 공개한다."""
     name = safe_relative(asset['filename'])
@@ -71,11 +130,13 @@ def fetch(asset, cache):
     plain_directory(cache)
     cache.mkdir(parents=True, exist_ok=True)
     destination = cache / str(name)
-    if destination.exists() or destination.is_symlink():
-        normal_file(destination)
-        if sha256(destination) != asset['sha256']:
-            raise ValueError('cached_asset_hash_mismatch: ' + str(name))
-        return destination
+    with asset_lock(destination):
+        if destination.exists() or destination.is_symlink():
+            recover_download(destination, asset['sha256'])
+            normal_file(destination)
+            if sha256(destination) != asset['sha256']:
+                raise ValueError('cached_asset_hash_mismatch: ' + str(name))
+            return destination
     descriptor, temporary_name = tempfile.mkstemp(prefix='.download-', dir=cache)
     temporary = Path(temporary_name)
     try:
@@ -83,17 +144,21 @@ def fetch(asset, cache):
             if urlparse(response.url).scheme != 'https':
                 raise ValueError('https_redirect_required')
             shutil.copyfileobj(response, output)
+        normal_file(temporary)
         if sha256(temporary) != asset['sha256']:
             raise ValueError('download_hash_mismatch: ' + str(name))
-        # link는 기존 캐시를 교체하지 않는다. 경쟁한 작성자의 결과도 다시 검사한다.
-        try:
-            os.link(temporary, destination)
-        except FileExistsError:
-            normal_file(destination)
-            if sha256(destination) != asset['sha256']:
-                raise ValueError('concurrent_asset_hash_mismatch')
+        with asset_lock(destination):
+            try:
+                publish_asset(temporary, destination)
+                temporary = None
+            except FileExistsError:
+                recover_download(destination, asset['sha256'])
+                normal_file(destination)
+                if sha256(destination) != asset['sha256']:
+                    raise ValueError('concurrent_asset_hash_mismatch')
     finally:
-        temporary.unlink(missing_ok=True)
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
     return destination
 
 
@@ -323,6 +388,14 @@ def source_files(project):
     return module.source_files(project)
 
 
+def check_sources(project, manifest):
+    """현재 소스 목록과 해시를 복사한 파일 및 기록된 소스 양쪽에 대조한다."""
+    current = {path.relative_to(project).as_posix(): sha256(path) for path in source_files(project)}
+    if current != manifest['sources'] or any(
+            manifest['files'].get(name) != digest for name, digest in current.items()):
+        raise ValueError('runtime_sources_changed')
+
+
 def verify(lock_path, output, *, project=PROJECT):
     """현재 소스·고정 입력·실제 묶음이 모두 같을 때만 패키징을 허용한다."""
     lock = json.loads(lock_path.read_text())
@@ -332,9 +405,7 @@ def verify(lock_path, output, *, project=PROJECT):
     manifest = json.loads(manifest_path.read_text())
     if manifest['lock_sha256'] != sha256(lock_path):
         raise ValueError('runtime_asset_lock_changed')
-    current = {path.relative_to(project).as_posix(): sha256(path) for path in source_files(project)}
-    if current != manifest['sources']:
-        raise ValueError('runtime_sources_changed')
+    check_sources(project, manifest)
     files = {}
     plain_directory(output)
     for path in output.rglob('*'):
@@ -408,10 +479,13 @@ def prepare(lock_path, cache, output, seven_zip, *, project=PROJECT):
                     'requirements_sha256': lock['requirements_sha256'],
                     'lock_sha256': sha256(lock_path), 'ai_cli_bundled': False,
                     'windows_execution_verified': False,
-                    'sources': {str(path.relative_to(project).as_posix()): sha256(path) for path in sources},
                     'files': {str(path.relative_to(staging).as_posix()): sha256(path)
                               for path in sorted(staging.rglob('*')) if path.is_file()}}
+        # 복사 후 원본이 바뀌면 이전 코드를 새 원본의 해시로 공개하지 않는다.
+        names = [path.relative_to(project).as_posix() for path in sources]
+        manifest['sources'] = {name: manifest['files'][name] for name in names}
         (staging / 'runtime-manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        check_sources(project, manifest)
         if output.exists() or output.is_symlink():
             raise FileExistsError('runtime_output_created_concurrently')
         staging.rename(output)

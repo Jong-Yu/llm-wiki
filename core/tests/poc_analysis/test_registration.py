@@ -17,6 +17,7 @@ from core.modules.analysis_jobs.contracts import JobConflictError, JobValidation
 from core.modules.analysis_jobs import records
 from core.modules.analysis_inputs.store import InputStore
 from core.modules.analysis_inputs import bundles
+from core.modules.analysis_results.diagnostics import empty_report
 from core.modules.analysis_results.store import ResultStore
 from core.modules.analysis_results.contracts import ResultError
 from core.modules.analysis_proposals.executions import ProposalExecutionStore
@@ -127,6 +128,84 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(graph['receipt']['source_revision'], receipt['receipt']['source_revision'])
         self.assertEqual(self.query()['result_summary']['status'], 'complete')
 
+    def test_preservation_diagnostics_use_the_fixed_markdown(self):
+        for reference in (False, True):
+            self.request.update(request_id=uuid4().hex, document='reference.md' if reference else 'pump.md')
+            self.new(); self.claim()
+            args, manifest, parts = self.prepare('prepare_wiki')
+            component = 'data/registration.md'
+            digest = manifest['components'][component]['sha256']
+            args.update(document=self.request['document'], expected_revision=None, diagnostics=empty_report())
+            if reference:
+                args.update(content_ref=dict(component=component, sha256=digest))
+            else:
+                args.update(content=parts[component])
+            for save in (False, True):
+                with self.subTest(reference=reference, save=save):
+                    args.update(request_id=uuid4().hex, save=save)
+                    result = self.results.write_wiki(self.job_id, **args)
+                    self.assertEqual(result['state'], 'complete' if save else 'draft')
+                    self.assertIs(result['saved'], save)
+                    diagnostic = result['diagnostics']
+                    self.assertEqual(diagnostic['validation'], 'structure_and_source_checked')
+                    self.assertEqual(diagnostic['basis']['submission_hash'], canonical_json_hash(parts[component]))
+                    self.assertEqual(diagnostic['basis']['evidence_source'],
+                                     dict(kind='registration', component=component, sha256=digest))
+                    replay = self.results.write_wiki(self.job_id, **args)
+                    self.assertTrue(replay['replayed'])
+                    self.assertEqual(replay['diagnostics'], diagnostic)
+
+    def test_oversized_diagnostic_is_rejected_and_recoverable(self):
+        self.new(); self.claim()
+        args, _, parts = self.prepare('prepare_wiki')
+        report = dict(empty_report(), warnings=['가' * 360000])
+        args.update(content=parts['data/registration.md'], expected_revision=None, diagnostics=report, save=False)
+        for _ in range(2):
+            with self.assertRaises(ResultError) as rejected:
+                self.results.write_wiki(self.job_id, **args)
+            self.assertEqual(rejected.exception.code, 'diagnostic_limit')
+        result = self.results.query(self.job_id, **self.scope, request_id=args['request_id'], authorize=self.auth)
+        self.assertEqual(result['state'], 'rejected')
+        self.assertIs(result['saved'], False)
+        self.assertEqual(result['diagnostics']['report'], report)
+        self.assertEqual(result['validation_report']['error_code'], 'diagnostic_limit')
+        self.assertEqual(self.query()['result_summary']['status'], 'rejected')
+        with self.assertRaises(FileNotFoundError):
+            self.store.read('pump.md')
+
+    def test_rebase_cannot_replace_edited_first_markdown(self):
+        self.new(); self.claim()
+        original, saved = self.save_markdown()
+        first = self.store.read('pump.md')
+        edited = self.store.save('pump.md', first.content + '사람이 고친 조건입니다.\n', expected_revision=first.revision)
+        job = self.query()
+        self.inputs.prepare(self.job_id, **self.scope, run_id=job['run_id'], expected_job_revision=job['job_revision'],
+            stage='read_source', rebase=True, rebase_reason='편집 후 재개', authorize=self.auth)
+        args, _, parts = self.prepare('prepare_wiki')
+        with self.assertRaises(ResultError) as rejected:
+            self.results.write_wiki(self.job_id, **args, content=parts['data/registration.md'], expected_revision=edited.revision)
+        self.assertEqual(rejected.exception.code, 'conflict')
+        self.assertEqual(self.store.read('pump.md').revision, edited.revision)
+        report = records.read(self.jobs, self.jobs.job_root(self.job_id) / 'conversion.json')
+        self.assertEqual(report['first_markdown']['revision'], first.revision)
+        self.assertEqual(self.results.write_wiki(self.job_id, **original)['receipt'], saved['receipt'])
+
+    def test_graph_anchor_ignores_matching_front_matter_title(self):
+        evidence = 'A pump moves water.'
+        self.request['title'] = evidence
+        self.new(); self.claim(); self.save_markdown()
+        args, _ = self.graph_args()
+        line = parse_document(self.store.read('pump.md').content).body_start_line
+        anchor = dict(kind='source_anchor', document='pump.md', source_revision=args['expected_revision'],
+                      quote='water', start_line=line, end_line=line, occurrence=0)
+        args['submission'].update(schema_version=4, relations=[dict(subject='pump', predicate='related_to',
+            object=anchor, evidence=evidence, qualifiers=dict(polarity='positive', modality='asserted',
+                                                            condition=None, scope=None, time=None))])
+        result = self.results.generate_ontology(self.job_id, **args)
+        self.assertTrue(result['saved'])
+        rules = result['validation_report']['rule_results']
+        self.assertEqual(next(item for item in rules if item['rule_id'] == 'R-A07')['status'], 'pass')
+
     def test_trashed_source_keeps_saved_receipt_and_job_history(self):
         from core.modules.sources import trash
         self.new(); self.claim()
@@ -142,6 +221,97 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual([item['job_id'] for item in items], [self.job_id])
         with self.assertRaises(FileNotFoundError):
             self.jobs.create_registration(**{**self.request, 'request_id': uuid4().hex, 'document': 'other.md'})
+
+    def start_wiki_plan(self, source, output):
+        from core.api.v1.analysis_plans.schemas import CreatePlan
+        from core.modules.analysis_plans.store import PlanStore
+
+        self.store.save(source, self.text, expected_revision=None)
+        snapshot = ReviewStore(self.store).query(source)
+        wiki = {key: snapshot[key] for key in ('document', 'source_revision', 'graph_revision', 'state_revision')}
+        plans = PlanStore(self.store, self.actor, rulesets=self.rules)
+        body = CreatePlan(request_id=uuid4().hex, wiki_ref=wiki, outputs=[
+            dict(document='pump.md', title='펌프', purpose='판본 확인', outputs=[output])])
+        plan = plans.create(body.model_dump(exclude={'profile'}), self.auth)
+        job = plans.handoff(plan['manifest']['id'], plan['revision'], uuid4().hex, self.auth)['jobs'][0]
+        self.job_id = job['job_id']
+        self.claim()
+
+    def planned_wiki_args(self):
+        self.start_wiki_plan('source.md', 'wiki')
+        args, _, _ = self.prepare('read_source')
+        args.pop('document')
+        extraction = self.inputs.submit_extraction(self.job_id, **args, content=self.text, method='verbatim')
+        fixed = self.inputs.prepare(self.job_id, **self.scope, run_id=args['run_id'], authorize=self.auth,
+            expected_job_revision=extraction['job_revision'], stage='prepare_wiki', extraction_id=extraction['extraction_id'])
+        return dict(**self.scope, run_id=args['run_id'], expected_job_revision=fixed['job_revision'],
+            bundle_id=fixed['bundle_id'], bundle_revision=fixed['bundle_revision'], request_id=uuid4().hex,
+            document='pump.md', content=self.text, expected_revision=None, authorize=self.auth)
+
+    def test_wiki_plan_source_change_at_commit_rejects_output(self):
+        args = self.planned_wiki_args()
+        save = self.store.save
+
+        def edit_then_save(*values, **options):
+            save('source.md', '수정한 원문', expected_revision=self.store.read('source.md').revision)
+            return save(*values, **options)
+
+        with patch.object(self.store, 'save', side_effect=edit_then_save), self.assertRaises(ResultError) as rejected:
+            self.results.write_wiki(self.job_id, **args)
+        self.assertEqual(rejected.exception.code, 'wiki_basis_changed')
+        with self.assertRaises(FileNotFoundError):
+            self.store.read('pump.md')
+
+    def test_wiki_plan_reuse_checks_original_history_even_after_restore(self):
+        args = self.planned_wiki_args()
+        self.results.write_wiki(self.job_id, **args)
+        query = dict(**self.scope, request_id=args['request_id'], authorize=self.auth)
+        self.assertEqual(self.results.query(self.job_id, **query)['reuse_basis']['status'], 'current')
+        source = self.store.read('source.md')
+        edited = self.store.save('source.md', '수정한 원문', expected_revision=source.revision)
+        self.store.save('source.md', source.content, expected_revision=edited.revision)
+        result = self.results.query(self.job_id, **query)
+        self.assertTrue(result['saved'])
+        self.assertEqual(result['reuse_basis'], dict(status='changed', code='wiki_basis_changed'))
+
+    def test_same_wiki_plan_reuse_accepts_its_confirmed_graph(self):
+        self.start_wiki_plan('pump.md', 'ontology')
+        args, _ = self.graph_args()
+        self.results.generate_ontology(self.job_id, **args)
+        result = self.results.query(self.job_id, **self.scope, request_id=args['request_id'], authorize=self.auth)
+        self.assertEqual(result['reuse_basis']['status'], 'current')
+
+    def test_handoff_receipt_keeps_pending_job_intent_without_published_state(self):
+        from core.api.v1.analysis_plans.schemas import CreatePlan
+        from core.modules.analysis_plans.store import PlanStore
+
+        plans = PlanStore(self.store, self.actor, rulesets=self.rules)
+        body = CreatePlan(request_id=uuid4().hex, source_ref=self.source, outputs=[
+            dict(document='pump.md', title='펌프', purpose='인계 확인', outputs=['wiki'])])
+        plan = plans.create(body.model_dump(exclude={'profile'}), self.auth)
+        plan_id = plan['manifest']['id']
+        self.assertEqual(plans.handoff_receipt(plan_id, uuid4().hex)['jobs'][0]['state'], 'not_received')
+        write = records.write
+        for filename in ('owner.json', 'job.json'):
+            def interrupt(jobs, path, value):
+                if path.name == filename:
+                    raise OSError('작업 공개 중단')
+                return write(jobs, path, value)
+
+            request = uuid4().hex
+            with self.subTest(filename=filename), patch.object(records, 'write', side_effect=interrupt):
+                created = plans.handoff(plan_id, plan['revision'], request, self.auth)['jobs'][0]
+                self.assertEqual(created['state'], 'pending_reconcile')
+                receipt = plans.handoff_receipt(plan_id, request)['jobs'][0]
+                self.assertEqual(receipt['state'], 'pending_reconcile')
+                self.assertEqual(receipt['job_id'], created['job_id'])
+                self.assertEqual(receipt['request_id'], created['request_id'])
+        request = uuid4().hex
+        created = plans.handoff(plan_id, plan['revision'], request, self.auth)['jobs'][0]
+        self.assertEqual(plans.handoff_receipt(plan_id, request)['jobs'][0]['job_id'], created['job_id'])
+        with patch.object(JobStore, 'query', side_effect=FileNotFoundError):
+            with self.assertRaises(FileNotFoundError):
+                plans.handoff_receipt(plan_id, request)
 
     def test_proposal_execution_creates_plan_and_replays_same_job(self):
         self.new(); self.claim()
@@ -281,6 +451,63 @@ class RegistrationTest(unittest.TestCase):
             bundle_id=prepared['bundle_id'], bundle_revision=prepared['bundle_revision'], request_id=uuid4().hex,
             document='pump.md', content=self.text, expected_revision=None, authorize=self.auth)
         self.assertTrue(saved['saved'])
+
+    def test_artifact_cannot_reuse_extraction_after_rebase(self):
+        from core.modules.analysis_inputs import artifacts, contracts, files
+        context = self.store.save('context.md', '처음 기준', expected_revision=None)
+        created = self.jobs.create(**self.scope, request_id=uuid4().hex,
+            **{key: self.source[key] for key in ('source_id', 'source_version', 'source_sha256')},
+            expected_registration_revision=self.source['registration_revision'], targets=['pump.md'],
+            outputs=['wiki'], authorize=self.auth)
+        self.job_id = created['job_id']
+        job = self.claim()
+        run = dict(**self.scope, run_id=job['run_id'], authorize=self.auth)
+        first = self.inputs.prepare(self.job_id, **run, expected_job_revision=job['job_revision'],
+            stage='read_source', context_documents=[dict(document='context.md', required=True, reason='참고')])
+        source = dict(bundle_id=first['bundle_id'], bundle_revision=first['bundle_revision'])
+        reading = self.inputs.submit_extraction(self.job_id, **run, **source, expected_job_revision=first['job_revision'],
+            request_id=uuid4().hex, content=self.text, method='verbatim')
+        upload = dict(**run, **source, expected_job_revision=reading['job_revision'], request_id=uuid4().hex,
+            extraction_id=reading['extraction_id'], extraction_revision=reading['extraction_revision'],
+            filename='note.txt', media_type='text/plain', content_sha256=files.digest(b'note'))
+        saved = artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
+        self.store.save('context.md', '새 기준', expected_revision=context.revision)
+        second = self.inputs.prepare(self.job_id, **run, stage='read_source', rebase=True,
+            rebase_reason='참고 문서 변경', expected_job_revision=saved['job_revision'])
+        replay = artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
+        self.assertTrue(replay['replayed'])
+        self.assertEqual(replay['artifact_id'], saved['artifact_id'])
+        upload.update(request_id=uuid4().hex, expected_job_revision=second['job_revision'],
+                      bundle_id=second['bundle_id'], bundle_revision=second['bundle_revision'])
+        with self.assertRaises(contracts.InputConflictError) as conflict:
+            artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
+        self.assertEqual(conflict.exception.code, 'extraction_basis_changed')
+        self.assertEqual(self.query()['job_revision'], second['job_revision'])
+
+    def test_excel_range_and_overlapping_cell_survive_registration(self):
+        from openpyxl import Workbook
+        from core.api.v1.analysis_plans.schemas import CreateConversion
+        from core.modules.analysis_plans.store import PlanStore
+        workbook = Workbook()
+        workbook.active.title = '현황'
+        workbook.active['A1'] = '품목'
+        workbook.active['B2'] = '펌프'
+        data = BytesIO()
+        workbook.save(data)
+        data.seek(0)
+        staged = self.sources.stage(data, kind='file', title='현황', format='xlsx', filename='sample.xlsx')
+        registered = self.sources.commit(staged, **self.scope, request_id=uuid4().hex, authorize=self.auth)
+        source = {key: registered[key] for key in self.source}
+        body = CreateConversion(request_id=uuid4().hex, source_ref=source, method='xlsx_values', complete=True,
+            units=[dict(unit_id='cell', location=dict(kind='cells', sheet='현황', cells='A1'), content='품목'),
+                   dict(unit_id='area', location=dict(kind='cells', sheet='현황', cells='A1:B2'), content='품목과 펌프')])
+        converted = PlanStore(self.store, self.actor).conversion(body.model_dump(exclude={'profile'}), self.auth)
+        self.request.update(source_ref=source, conversion_ref=dict(conversion_id=converted['manifest']['id'],
+                                                                  conversion_revision=converted['revision']))
+        self.new(); self.claim(); self.save_markdown()
+        markdown = parse_document(self.store.read('pump.md').content).body
+        self.assertIn('## 시트 · 현황\n\n품목\n\n### 범위 · A1:B2\n\n품목과 펌프', markdown)
+        self.assertEqual(markdown.count('품목과 펌프'), 1)
 
     def test_binary_conversion_keeps_warnings_locations_without_new_source(self):
         from core.modules.analysis_plans.store import PlanStore

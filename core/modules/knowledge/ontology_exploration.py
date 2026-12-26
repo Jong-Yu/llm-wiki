@@ -19,7 +19,7 @@ from core.modules.knowledge.schema import token as revision_token
 from core.modules.ontology.anchors import normalize_anchor
 from core.modules.reviews.values import actor_basis, _actor
 from .ontology_exploration_index import NAMESPACE, observations, signature
-from .values import _display_collection
+from .values import _claim_origin, _display_collection
 
 
 _RETRY_CAPTURE_CODES = frozenset({"read_error", "permission_denied", "not_found", "observation_failed"})
@@ -124,13 +124,10 @@ def _project(owner, document, stamp):
             occurrence = occurrences[identity]
             occurrences[identity] += 1
             key = canonical_json_hash([document, *identity, occurrence])
-            origin = ("policy" if claim.get("authored_kind") == "policy" or claim.get("policy_event_id")
-                      or claim.get("latest_policy_event_id") else "independent" if claim.get("authored_event_id")
-                      else "reviewed" if claim.get("review_event_id") else "machine")
             qualifiers = value.get("qualifiers") or {}
             edges.append({"key": key, "document": document,
                 "subject": subject, "object": object_id,
-                "label": value["predicate"], "origin": origin, "collection": collection,
+                "label": value["predicate"], "origin": _claim_origin(claim), "collection": collection,
                 "original_collection": original, "claim_id": claim_id, "collection_index": position,
                 "ref": ref, "polarity": qualifiers.get("polarity"), "modality": qualifiers.get("modality"),
                 "conditional": qualifiers.get("condition") is not None})
@@ -224,8 +221,8 @@ def _arguments(owner, limit, document=None):
         raise ConceptValidationError("limit must be an integer from 1 to 100")
     if document is not None:
         owner.store._document_path(owner.store.wiki_dir, document)
-    # version 3: 개념 행의 revision 칸에 유형을 넣는다(유형 개수·거르기). 바뀌면 파생 색인을 새로 만든다.
-    return canonical_json_hash({"actor": actor_basis(owner.actor), "version": 3})
+    # 승인 취소 뒤의 관계 출처를 다시 계산하도록 파생 색인을 새로 만든다.
+    return canonical_json_hash({"actor": actor_basis(owner.actor), "version": 4})
 
 
 def _position(owner, cursor, scope, revision):

@@ -6,9 +6,12 @@ from uuid import uuid4
 
 from core.api.dependencies import access_value
 from core.common.json_codec import canonical_json_hash
-from core.modules.analysis_inputs.contracts import InputCorruptError
+from core.modules.analysis_inputs.contracts import InputConflictError, InputCorruptError, InputLimitError
 from core.modules.analysis_proposals.store import ProposalStore
+from core.modules.documents.store import StorageBusyError, WikiStore
 from core.modules.ontology.store import OntologyStore
+from core.modules.reviews.store import ReviewStore
+from core.modules.sources import files as source_files
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 BODY = "A uses B. A depends on C.\n"
@@ -27,7 +30,8 @@ class MissingDecisionBatchTests(ServerFixture):
         scope = self.policy.authorize(self.token, self.tenant, "read")
         store = scope.store
         OntologyStore(store).generate(document, store.read(document).revision, deepcopy(entities), deepcopy(relations))
-        target = ProposalStore(store, access_value(scope))._capture(document, [])
+        self.proposals = ProposalStore(store, access_value(scope))
+        target = self.proposals._capture(document, [])
         target = next(item for item in target["documents"] if item["document"] == document)
         response = self.client.post(f"/api/v1/tenants/{self.tenant}/analysis-proposals", headers=self.headers(), json={
             "request_id": uuid4().hex, "document": document,
@@ -42,6 +46,211 @@ class MissingDecisionBatchTests(ServerFixture):
     def missing(self):
         previous = self.proposal["basis"]["previous"]["claims"]
         return [claim["claim_id"] for claim in previous if claim["collection"] == "relations"]
+
+    def test_prior_graph_source_after_twenty_history_pages(self):
+        store = self.proposals.store
+        original = store.read("example.md")
+        revision = original.revision
+        for edit in range(1, 1002):
+            revision = store.save("example.md", original.content + str(edit), expected_revision=revision).revision
+            if edit in (1000, 1001):
+                with self.subTest(edit=edit):
+                    prior = self.proposals._capture("example.md", [])["previous"]
+                    self.assertEqual(prior["source_restoration"], "restored_history")
+                    self.assertEqual(prior["source"]["revision"], original.revision)
+                    self.assertEqual(prior["source"]["content"], original.content)
+
+    def test_optional_context_absence_is_part_of_the_basis(self):
+        target = self.proposal["basis"]["documents"][0]
+        context = dict(document="optional.md", required=False, reason="참고")
+        args = ("example.md", target["source"]["revision"], target["review"]["state_revision"])
+        with self.assertRaises(FileNotFoundError):
+            self.proposals.prepare(uuid4().hex, *args, [dict(context, required=True)], before_commit=self.fail)
+        saved = self.proposals.prepare(uuid4().hex, *args, [context], before_commit=lambda: None)
+        self.assertEqual(saved["basis_status"], "current")
+        self.assertEqual(saved["basis"]["dependencies"][-1]["status"], "not_found")
+        self.proposals.store.save("optional.md", "참고", expected_revision=None)
+        with self.assertRaises(InputConflictError) as error:
+            self.proposals.submit(saved["proposal_id"], uuid4().hex, saved["state_revision"],
+                                  self.proposal["submission"], [], before_commit=self.fail)
+        self.assertEqual(error.exception.code, "proposal_basis_changed")
+
+    def test_incomplete_history_or_changed_version_cannot_supply_prior_source(self):
+        store = self.proposals.store
+        original = store.read("example.md")
+        store.save("example.md", original.content + "수정", expected_revision=original.revision)
+        page = dict(items=[], skipped=[], truncated=False, next_cursor=None)
+        for changed, status in (({}, "captured"), (dict(truncated=True), "unavailable"),
+                                (dict(skipped=[{"code": "read_failed"}]), "unavailable")):
+            with self.subTest(changed=changed), patch("core.modules.analysis_proposals.store.list_versions",
+                                                      return_value={**page, **changed}):
+                prior = self.proposals._capture("example.md", [])["previous"]
+                self.assertEqual(prior["status"], status)
+                self.assertEqual(prior["source_restoration"], "unavailable")
+        with patch("core.modules.analysis_proposals.store.read_version", return_value=dict(revision="0" * 64)):
+            prior = self.proposals._capture("example.md", [])["previous"]
+            self.assertIsNone(prior["source"])
+            self.assertEqual(prior["source_restoration"], "unavailable")
+
+    def test_unlinked_candidate_blocks_single_and_batch_decisions_until_exact_retry(self):
+        proposal_id = self.proposal["proposal_id"]
+        revision = self.proposal["state_revision"]
+        candidate = self.proposal["candidate_ref"]["candidate_revision"]
+        request = uuid4().hex
+        args = (proposal_id, request, revision, self.proposal["submission"], [])
+        with patch.object(self.proposals, "_write", side_effect=OSError("상태 저장 중단")):
+            with self.assertRaises(OSError):
+                self.proposals.submit(*args, before_commit=lambda: None)
+        receipt = self.proposals.receipt(proposal_id, request)
+        self.assertEqual(receipt["state"], "published_unlinked")
+        old = self.missing()[0]
+        for method, values in (
+            (self.proposals.decide, (old, "exclude", "확인", True, None, None)),
+            (self.proposals.decide_many, ("exclude", "확인", True,
+                [dict(decision_id=uuid4().hex, old_claim_id=old, evidence=None)])),
+        ):
+            with self.subTest(method=method.__name__):
+                with self.assertRaises(InputConflictError) as error:
+                    method(proposal_id, uuid4().hex, revision, candidate, *values, before_commit=lambda: None)
+                self.assertEqual(error.exception.code, "proposal_candidate_unlinked")
+        self.assertEqual(self.proposals.read(proposal_id)["state_revision"], revision)
+        changed = deepcopy(self.proposal["submission"])
+        changed["entities"].reverse()
+        with self.assertRaises(InputConflictError) as error:
+            self.proposals.submit(proposal_id, request, revision, changed, [], before_commit=lambda: None)
+        self.assertEqual(error.exception.code, "proposal_request_conflict")
+        linked = self.proposals.submit(*args, before_commit=lambda: None)
+        self.assertEqual(linked["candidate_ref"], receipt["candidate_ref"])
+        self.assertEqual(self.proposals.receipt(proposal_id, request)["state"], "complete")
+
+    def test_exact_retry_keeps_decisions_already_recorded_by_older_versions(self):
+        proposal_id = self.proposal["proposal_id"]
+        revision = self.proposal["state_revision"]
+        candidate = self.proposal["candidate_ref"]["candidate_revision"]
+        request = uuid4().hex
+        args = (proposal_id, request, revision, self.proposal["submission"], [])
+        with patch.object(self.proposals, "_write", side_effect=OSError("상태 저장 중단")):
+            with self.assertRaises(OSError):
+                self.proposals.submit(*args, before_commit=lambda: None)
+        first, second = self.missing()
+        # 연결되지 않은 후보를 검사하지 않던 이전 버전으로 판단을 기록한 상태를 재현한다.
+        with patch.object(self.proposals, "_candidate_names", return_value=[]):
+            one = self.proposals.decide(proposal_id, uuid4().hex, revision, candidate, first,
+                "exclude", "첫째", True, None, None, before_commit=lambda: None)
+            two = self.proposals.decide_many(proposal_id, uuid4().hex, one["state_revision"], candidate,
+                "exclude", "둘째", True, [dict(decision_id=uuid4().hex, old_claim_id=second, evidence=None)],
+                before_commit=lambda: None)
+        with self.assertRaises(InputConflictError) as error:
+            self.proposals.submit(proposal_id, request, two["state_revision"], self.proposal["submission"], [],
+                                  before_commit=self.fail)
+        self.assertEqual(error.exception.code, "proposal_request_conflict")
+        linked = self.proposals.submit(*args, before_commit=lambda: None)
+        self.assertEqual(linked["candidate_ref"]["candidate_id"], request)
+        self.assertEqual(linked["decisions"], two["decisions"])
+        self.assertEqual(linked["events"][:-1], two["events"])
+
+    def test_apply_needs_room_for_both_events_before_graph_save(self):
+        proposal_id = self.proposal["proposal_id"]
+        revision = self.proposal["state_revision"]
+        candidate = self.proposal["candidate_ref"]["candidate_revision"]
+        before = ReviewStore(self.proposals.store).query("example.md")
+        with patch("core.modules.analysis_proposals.store.MAX_EVENTS", len(self.proposal["events"]) + 1):
+            with self.assertRaises(InputLimitError):
+                self.proposals.apply(proposal_id, uuid4().hex, revision, candidate, before_commit=lambda: None)
+        self.assertEqual(self.proposals.read(proposal_id)["state_revision"], revision)
+        self.assertEqual(ReviewStore(self.proposals.store).query("example.md")["graph_revision"], before["graph_revision"])
+
+    def test_receipt_write_failure_keeps_the_confirmed_result_and_durable_revision(self):
+        proposal_id = self.proposal["proposal_id"]
+        request = uuid4().hex
+        args = (proposal_id, request, self.proposal["state_revision"], self.proposal["candidate_ref"]["candidate_revision"])
+        write = source_files.write_json
+
+        def interrupt(store, path, value, **kwargs):
+            if path.parent.name == "receipts":
+                raise OSError("영수증 저장 중단")
+            return write(store, path, value, **kwargs)
+
+        with patch.object(source_files, "write_json", side_effect=interrupt):
+            result = self.proposals.apply(*args, before_commit=lambda: None)
+        self.assertTrue(result["saved"])
+        self.assertEqual(result["state"], "pending_reconcile")
+        self.assertEqual(result["state_revision"], self.proposals.read(proposal_id)["state_revision"])
+        with patch.object(OntologyStore, "generate", side_effect=AssertionError("중복 저장")):
+            self.assertIsNone(self.proposals.apply(*args, before_commit=self.fail)["saved"])
+
+    def test_saved_receipt_survives_failed_final_state_write(self):
+        proposal_id = self.proposal["proposal_id"]
+        candidate = self.proposal["candidate_ref"]["candidate_revision"]
+        items = [dict(decision_id=uuid4().hex, old_claim_id=old, evidence=None) for old in self.missing()]
+        decided = self.proposals.decide_many(proposal_id, uuid4().hex, self.proposal["state_revision"], candidate,
+                                              "exclude", "확인", True, items, before_commit=lambda: None)
+        request = uuid4().hex
+        args = (proposal_id, request, decided["state_revision"], candidate)
+        write = self.proposals._write
+
+        def interrupt(path, state):
+            if state["events"][-1]["kind"] == "applied":
+                raise OSError("상태 저장 중단")
+            write(path, state)
+
+        with patch.object(self.proposals, "_write", side_effect=interrupt):
+            result = self.proposals.apply(*args, before_commit=lambda: None)
+        receipt = self.proposals.receipt(proposal_id, request)
+        view = self.proposals.read(proposal_id)
+        self.assertEqual(result["state_revision"], receipt["state_revision"])
+        self.assertEqual(result["state_revision"], view["state_revision"])
+        self.assertEqual(view["events"][-1]["kind"], "apply_started")
+        self.assertEqual(view["applications"][request]["receipt"], result["receipt"])
+        self.assertTrue(view["applications"][request]["saved"])
+        self.assertEqual(view["required_action"], "review_current_generation")
+        with patch.object(OntologyStore, "generate", side_effect=AssertionError("중복 저장")):
+            self.assertTrue(self.proposals.apply(*args, before_commit=self.fail)["saved"])
+            completed = self.proposals.complete(proposal_id, uuid4().hex, result["state_revision"],
+                result["current_output"]["state_revision"], [], "확인", before_commit=lambda: None)
+        self.assertEqual(completed["events"][-1]["kind"], "comparison_completed")
+
+    def test_completion_rechecks_review_after_concurrent_undo(self):
+        proposal_id = self.proposal["proposal_id"]
+        qualifiers = dict(polarity="positive", modality="asserted", condition=None, scope=None, time=None)
+        submission = dict(self.proposal["submission"], relations=[dict(row, qualifiers=qualifiers) for row in RELATIONS])
+        submitted = self.proposals.submit(proposal_id, uuid4().hex, self.proposal["state_revision"],
+            submission, [], before_commit=lambda: None)
+        applied = self.proposals.apply(proposal_id, uuid4().hex, submitted["state_revision"],
+            submitted["candidate_ref"]["candidate_revision"], before_commit=lambda: None)
+        reviews = ReviewStore(WikiStore(self.proposals.store.data_dir, lock_timeout_seconds=0))
+        claim = submitted["preview_claims"][0]["claim_id"]
+        accepted = reviews.review("example.md", action="accept", claim_id=claim,
+            expected_state_revision=applied["current_output"]["state_revision"], reason="확인", actor=self.proposals.actor)
+        bindings = self.proposals._recovery_bindings
+
+        def undo_during_comparison(*args):
+            reviews.undo("example.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"],
+                         reason="승인 취소", actor=self.proposals.actor)
+            return bindings(*args)
+
+        with patch.object(self.proposals, "_recovery_bindings", side_effect=undo_during_comparison):
+            with self.assertRaises(InputConflictError) as conflict:
+                self.proposals.complete(proposal_id, uuid4().hex, applied["state_revision"],
+                    accepted["state_revision"], [claim], "확인", before_commit=lambda: None)
+        self.assertEqual(conflict.exception.code, "proposal_applied_basis_changed")
+        self.assertEqual(self.proposals.read(proposal_id)["state_revision"], applied["state_revision"])
+
+        # 재승인 후에는 마지막 대조와 상태 파일 쓰기 사이에도 취소가 끼어들 수 없다.
+        accepted = reviews.review("example.md", action="accept", claim_id=claim,
+            expected_state_revision=reviews.query("example.md")["state_revision"], reason="재확인", actor=self.proposals.actor)
+        write = self.proposals._write
+
+        def check_lock(path, state):
+            with self.assertRaises(StorageBusyError):
+                reviews.undo("example.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"],
+                             reason="승인 취소", actor=self.proposals.actor)
+            write(path, state)
+
+        with patch.object(self.proposals, "_write", side_effect=check_lock):
+            completed = self.proposals.complete(proposal_id, uuid4().hex, applied["state_revision"],
+                accepted["state_revision"], [claim], "확인", before_commit=lambda: None)
+        self.assertEqual(completed["events"][-1]["review_state_revision"], accepted["state_revision"])
 
     def body(self, items, **changes):
         return {"request_id": uuid4().hex, "expected_state_revision": self.proposal["state_revision"],

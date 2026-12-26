@@ -1,5 +1,6 @@
 """RC-01의 문장 선택부터 개인 실행, 전체 후보 대조와 명시 반영까지 격리해 검사한다."""
 
+import asyncio
 from copy import deepcopy
 from hashlib import sha256
 import json
@@ -12,7 +13,10 @@ from uuid import uuid4
 import httpx2
 
 from core.client.ai.assembly import assemble_input
-from core.client.proposal import run_proposal, tool_call
+from core.client.ai.lease import LeaseKeeper
+from core.client.inputs import receive_input
+from core.client.proposal import _call, run_proposal, tool_call
+from core.client.proposal_records import read_record, record
 from core.client.semantic_check import run_semantic_check
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes
@@ -28,7 +32,9 @@ from core.modules.ontology.submission import build_submission_schema
 from core.modules.ontology.validation import _graph
 from core.modules.reviews.store import ReviewStore
 from core.runtime.application import create_application
+from core.runtime.client_platform import private_directory
 from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_analysis.test_segmented_analysis_client import SyntheticAdapter
 
 
 TEXT = "센서는 조건 A에서 경고를 보낸다."
@@ -130,6 +136,22 @@ class SentenceChoiceTest(unittest.TestCase):
         self.assertEqual(merge_fragment(result, normalized(result), fragment, normalized(fragment)), result)
 
 
+class ProposalRecordTest(unittest.TestCase):
+    def test_large_basis_can_be_reopened_and_compared_without_raising_other_limits(self):
+        directory = private_directory(Path(self.enterContext(TemporaryDirectory())).resolve() / "private")
+        basis = {"content": "a" * (8 * 1024 * 1024)}
+        record(directory, "proposal-basis.json", basis)
+        self.assertEqual(read_record(directory, "proposal-basis.json"), basis)
+        record(directory, "proposal-basis.json", basis)
+        with self.assertRaisesRegex(AnalysisClientError, "proposal_local_record_conflict"):
+            record(directory, "proposal-basis.json", {"content": "수정"})
+        record(directory, "draft.json", basis)
+        with self.assertRaises(AnalysisClientError):
+            read_record(directory, "draft.json")
+        with self.assertRaises(AnalysisClientError):
+            record(directory, "draft.json", basis)
+
+
 class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         temp = TemporaryDirectory()
@@ -193,6 +215,65 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
     async def current(self):
         return (await self.http.get(self.path)).json()["data"]
 
+    async def cancel_at_submission(self, phase):
+        cancel = asyncio.Event()
+        events, posts = [], []
+
+        def observe(event):
+            events.append(event.get("phase", event["type"]))
+            if phase == "on_" + events[-1]:
+                cancel.set()
+
+        async def intercept(http, method, path, body=None):
+            value = await _call(http, method, path, body)
+            if method == "GET" and "/executions/" in path and events and phase == "read_after_" + events[-1]:
+                cancel.set()
+            if method == "POST" and path.endswith("/result-links"):
+                posts.append(body["request_id"])
+                if phase == "after_post":
+                    cancel.set()
+                    raise OSError("저장 후 응답 유실")
+            return value
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            with patch("core.client.proposal._call", intercept):
+                result = await self.run_personal(execution, SentenceAdapter(self.previous),
+                                                 cancel_event=cancel, on_event=observe)
+            self.assertTrue(cancel.is_set())
+            current = await self.current()
+            self.assertEqual(ReviewStore(self.store).query("sensor.md")["state_revision"], self.initial["state_revision"])
+            if phase == "after_post":
+                self.assertEqual(result["status"], "candidate_ready")
+                self.assertTrue(result["candidate_saved"])
+                self.assertEqual(posts, [result["receipt"]["request_id"]])
+                self.assertEqual(current["candidate_ref"], result["receipt"]["candidate_ref"])
+            else:
+                self.assertEqual(result["status"], "cancelled")
+                self.assertFalse(result["candidate_saved"])
+                self.assertEqual(posts, [])
+                self.assertEqual(current["candidate_ref"], self.p["candidate_ref"])
+                directory = Path(result["work_dir"])
+                self.assertFalse((directory / "candidate-link-request.json").exists())
+                submitted = phase in {"read_after_submitting_candidate", "on_linking_candidate"}
+                self.assertEqual((directory / "candidate-result-request.json").exists(), submitted)
+                self.assertEqual((directory / "candidate-result-receipt.json").exists(), submitted)
+
+    async def test_cancel_during_execution_read_before_result(self):
+        await self.cancel_at_submission("read_after_candidate_preview")
+
+    async def test_cancel_during_execution_read_before_link(self):
+        await self.cancel_at_submission("read_after_submitting_candidate")
+
+    async def test_cancel_on_result_progress_leaves_no_unsent_request(self):
+        await self.cancel_at_submission("on_submitting_candidate")
+
+    async def test_cancel_on_link_progress_leaves_no_unsent_request(self):
+        await self.cancel_at_submission("on_linking_candidate")
+
+    async def test_cancel_after_link_post_still_reconciles_receipt(self):
+        await self.cancel_at_submission("after_post")
+
     async def test_one_sentence_preserves_other_claims_and_requires_explicit_apply(self):
         async with self.app.router.lifespan_context(self.app):
             execution = await self.start()
@@ -244,6 +325,136 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             review = ReviewStore(self.store).query("sensor.md")
             self.assertEqual(len(review["claims"]), 2)
             self.assertTrue(all(item["decision"] == "unreviewed" for item in review["claims"]))
+
+    async def test_input_transfer_renews_same_lease_used_for_candidate(self):
+        keepers = []
+        enter = LeaseKeeper.__aenter__
+
+        async def track(lease):
+            keepers.append(lease)
+            return await enter(lease)
+
+        async def transfer(client, **kwargs):
+            lease = keepers[0]
+            self.assertEqual(lease.run_id, kwargs["run_id"])
+            self.assertFalse(lease.task.done())
+            await lease._renew()
+            return await receive_input(client, **kwargs)
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            with patch.object(LeaseKeeper, "__aenter__", track), patch("core.client.proposal.receive_input", transfer):
+                result = await self.run_personal(execution, SentenceAdapter(self.previous))
+            self.assertEqual(result["status"], "candidate_ready", result["error"])
+            self.assertEqual(len(keepers), 1)
+            self.assertTrue(keepers[0].task.done())
+            current = (await self.http.get(self.path + "/executions/" + execution["execution_id"])).json()["data"]
+            self.assertEqual(current["job"]["lease_revision"], keepers[0].revision)
+
+    async def test_cancel_interrupts_transfer_before_candidate_generation(self):
+        cancel = asyncio.Event()
+        adapter = SentenceAdapter(self.previous)
+
+        async def transfer(*args, **kwargs):
+            cancel.set()
+            await asyncio.sleep(2)
+            self.fail("취소 뒤에도 입력 수신이 계속됐습니다.")
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            with patch("core.client.proposal.receive_input", transfer):
+                result = await self.run_personal(execution, adapter, cancel_event=cancel)
+            self.assertEqual((result["status"], result["cancellation"]), ("cancelled", "confirmed"))
+            self.assertEqual(adapter.prompts, [])
+
+    async def test_rejected_result_is_final_only_for_a_matching_receipt(self):
+        self.body.pop("sentence_target")
+        adapter = SentenceAdapter(self.previous)
+        # 첫 줄의 문장을 둘째 줄에서 인용했다고 보고해 서버 검증에서 거절되게 한다.
+        adapter.report.update(reviewer_kind="ai_self_check", reviewed_ranges=[dict(start_line=1, end_line=2)],
+            findings=[dict(rule_id="R-S01", verdict="supported", source=dict(start_line=2, end_line=2, quote=TEXT),
+                           target=None, reason="센서 확인", recommendation=None, question=None)])
+        submissions = []
+        mismatch = False
+
+        async def observe(client, name, arguments):
+            if name == "analysis_job_ontology_generate":
+                submissions.append(arguments["request_id"])
+            value = await tool_call(client, name, arguments)
+            if name == "analysis_job_result_query" and mismatch:
+                return {**value, "request_id": uuid4().hex}
+            return value
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            options = dict(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=self.p["proposal_id"], execution_id=execution["execution_id"])
+            with patch("core.client.proposal.tool_call", side_effect=observe):
+                result = await run_proposal(**options, adapter=adapter)
+                resumed = await run_proposal(**options, resume_dir=result["work_dir"])
+                mismatch = True
+                uncertain = await run_proposal(**options, resume_dir=result["work_dir"])
+            for outcome in (result, resumed):
+                self.assertEqual((outcome["status"], outcome["error"]), ("failed", {"code": "proposal_result_rejected"}))
+                self.assertFalse(outcome["candidate_saved"])
+            self.assertEqual((uncertain["status"], uncertain["error"]), ("unconfirmed", {"code": "proposal_result_mismatch"}))
+            self.assertEqual(submissions, [result["request_id"]])
+            self.assertEqual((await self.current())["result_links"], [])
+
+    async def test_whole_document_quota_before_submission_reports_stopped(self):
+        class Limited(SentenceAdapter):
+            async def run(self, **kwargs):
+                raise AnalysisClientError("ai_rate_limited")
+
+        async with self.app.router.lifespan_context(self.app):
+            del self.body["sentence_target"]
+            execution = await self.start()
+            result = await run_proposal(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=self.p["proposal_id"], execution_id=execution["execution_id"],
+                adapter=Limited(None))
+            self.assertEqual((result["status"], result["error"]["code"]), ("failed", "ai_rate_limited"))
+            self.assertIs(result["candidate_saved"], False)
+            stopped = (await self.http.get(self.path + "/executions/" + execution["execution_id"])).json()["data"]
+            self.assertEqual((stopped["state"], stopped["job"]["reported_status"]), ("ready", "stopped"))
+            self.assertEqual((await self.current())["candidate_ref"], self.p["candidate_ref"])
+            self.body.update(request_id=uuid4().hex, expected_state_revision=stopped["state_revision"])
+            self.assertEqual((await self.start())["state"], "ready")
+
+    async def test_whole_prompt_overflows_after_json_escaping(self):
+        """고정 입력은 한도 안이지만 따옴표를 다시 이스케이프한 전체 프롬프트가 넘으면 나눠 추출한다."""
+        class Adapter(SyntheticAdapter):
+            async def preflight(self):
+                pass
+
+        body = (json.dumps([""] * 10, separators=(",", ":")) + "\n") * 6400
+        self.store.save("arrays.md", body, expected_revision=None)
+        source = self.store.read("arrays.md")
+        review = ReviewStore(self.store).query("arrays.md")
+        limit = 640 * 1024
+        self.enterContext(patch("core.client.inputs.MAX_INPUT_BYTES", limit))
+        self.enterContext(patch("core.client.ai.assembly.MAX_INPUT_BYTES", limit))
+        self.enterContext(patch("core.client.ai.segmented_input.MAX_INPUT_BYTES", limit))
+        async with self.app.router.lifespan_context(self.app):
+            response = await self.http.post(f"/api/v1/tenants/{self.tenant}/analysis-proposals", json=dict(
+                request_id=uuid4().hex, document="arrays.md", expected_source_revision=source.revision,
+                expected_state_revision=review["state_revision"], context_documents=[]))
+            self.assertEqual(response.status_code, 201, response.text[:300])
+            proposal = response.json()["data"]
+            adapter = Adapter()
+            result = await run_proposal(base_url=self.base, tenant=self.tenant, token=self.token, profile="default",
+                work_dir=self.root / "private", proposal_id=proposal["proposal_id"], adapter=adapter,
+                expected_proposal_revision=proposal["state_revision"])
+            self.assertEqual(result["status"], "candidate_ready", result["error"])
+            self.assertGreater(adapter.calls, 1)
+            directory = Path(result["work_dir"])
+            fixed = json.loads((directory / "fixed.json").read_text())
+            with self.assertRaisesRegex(AnalysisClientError, "analysis_prompt_limit"):
+                assemble_input(fixed, directory, stage="extract_ontology", target_document="arrays.md")
+            request = json.loads((directory / "candidate-result-request.json").read_text())
+            self.assertEqual(request["diagnostics"]["reviewed_ranges"], [{"start_line": 1, "end_line": 6400}])
+            self.assertEqual(request["expected_revision"], source.revision)
+            schema = (directory / fixed["components"]["rules/submission.schema.json"]).read_bytes()
+            self.assertEqual(request["execution"]["published_schema_sha256"], sha256(schema).hexdigest())
 
     async def test_large_document_reruns_only_the_edited_part(self):
         """큰 문서의 전체 다시 추출은 나눠 추출을 쓰고, 고치지 않은 묶음은 AI를 다시 부르지 않는다(D-193)."""

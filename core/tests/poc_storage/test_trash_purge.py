@@ -207,6 +207,89 @@ class TrashPurgeTests(unittest.TestCase):
         self.assertEqual(self.sources.get_source(kept["source_id"])["source_id"], kept["source_id"])
         self.assertEqual(len(self.sources.list_sources(tenant="team", scope_key="scope")["items"]), 1)
 
+    def test_interrupted_source_removal_resumes_on_reopen(self):
+        source = self.source()
+        sid = source["source_id"]
+        source_trash.set_state(self.sources, sid, source["registration_revision"], authorize=lambda: ACTOR)
+        with patch.object(trash.shutil, "rmtree", side_effect=OSError("삭제 중단")), self.sources._coordination_lock():
+            self.assertTrue(source_trash.purge_expired(self.sources, self.later(31))["failed"])
+        pending = self.root / "_trash/_purging-sources"
+        self.assertTrue(any(pending.iterdir()))
+        self.assertFalse((self.sources.sources_dir / sid).exists())
+        self.sources = SourceStore(WikiStore(self.root))
+        with patch.object(source_trash, "PURGE_AFTER", timedelta(0)):
+            page = source_trash.list_trash(self.sources)
+        self.assertEqual((page["complete"], page["purged"], page["purge_failures"]), (True, 1, []))
+        self.assertTrue(source_trash.was_purged(self.sources, sid))
+        self.assertEqual(list(pending.iterdir()), [])
+        self.assertEqual(source_trash.list_trash(self.sources)["purged"], 0)
+        self.assertEqual(len((self.root / "_trash/purge-log-sources.jsonl").read_text().splitlines()), 1)
+
+    def test_previously_detached_source_requires_matching_trash_revision(self):
+        source = self.source()
+        sid = source["source_id"]
+        source_trash.set_state(self.sources, sid, source["registration_revision"], authorize=lambda: ACTOR)
+        pending = self.root / "_trash/_purging-sources" / uuid4().hex
+        pending.parent.mkdir()
+        (self.sources.sources_dir / sid).rename(pending)
+        marker = source_trash.path(self.sources, sid)
+        record = json.loads(marker.read_bytes())
+        with patch.object(source_trash, "PURGE_AFTER", timedelta(0)):
+            marker.write_text(json.dumps(dict(record, registration_revision="0" * 64)))
+            self.assertTrue(source_trash.list_trash(self.sources)["purge_failures"])
+            self.assertTrue((pending / "catalog.json").exists())
+            marker.write_text(json.dumps(record))
+            page = source_trash.list_trash(SourceStore(WikiStore(self.root)))
+        self.assertEqual((page["complete"], page["purged"], page["purge_failures"]), (True, 1, []))
+        self.assertFalse(pending.exists())
+        self.assertTrue(source_trash.was_purged(self.sources, sid))
+
+    def test_source_purge_retries_after_log_without_duplicate(self):
+        source = self.source()
+        sid = source["source_id"]
+        source_trash.set_state(self.sources, sid, source["registration_revision"], authorize=lambda: ACTOR)
+        append = source_trash.log_purge
+
+        def interrupted(*args):
+            append(*args)
+            raise OSError("기록 직후 중단")
+
+        with patch.object(source_trash, "log_purge", side_effect=interrupted), self.sources._coordination_lock():
+            self.assertTrue(source_trash.purge_expired(self.sources, self.later(31))["failed"])
+        self.assertTrue(source_trash.is_trashed(self.sources, sid))
+        with self.sources._coordination_lock():
+            self.assertEqual(source_trash.purge_expired(self.sources, self.later(31)), {"purged": [sid], "failed": []})
+        self.assertTrue(source_trash.was_purged(self.sources, sid))
+        self.assertEqual(len((self.root / "_trash/purge-log-sources.jsonl").read_text().splitlines()), 1)
+
+    def test_detached_legacy_versions_and_cleanup_after_marker_removal(self):
+        source = self.source()
+        sid, version = source["source_id"], source["source_version"]
+        base = self.sources.sources_dir / sid
+        self.sources.registrations_dir.mkdir()
+        (base / "catalog.json").rename(self.sources.registrations_dir / (sid + ".json"))
+        (base / "versions" / version).rename(base / version)
+        (base / "versions").rmdir()
+        source_trash.set_state(self.sources, sid, source["registration_revision"], authorize=lambda: ACTOR)
+        pending = self.root / "_trash/_purging-sources" / uuid4().hex
+        pending.parent.mkdir()
+        base.rename(pending)
+        unlink = source_trash.os.unlink
+
+        def interrupted(path, *args, **kwargs):
+            if path == pending / "catalog.json":
+                raise OSError("표식 삭제 직후 중단")
+            unlink(path, *args, **kwargs)
+
+        with patch.object(source_trash.os, "unlink", side_effect=interrupted), self.sources._coordination_lock():
+            self.assertTrue(source_trash.purge_expired(self.sources, self.later(31))["failed"])
+        self.assertTrue(source_trash.was_purged(self.sources, sid))
+        self.assertTrue((pending / "catalog.json").exists())
+        page = source_trash.list_trash(SourceStore(WikiStore(self.root)))
+        self.assertEqual((page["complete"], page["purge_failures"]), (True, []))
+        self.assertFalse(pending.exists())
+        self.assertEqual(len((self.root / "_trash/purge-log-sources.jsonl").read_text().splitlines()), 1)
+
     def test_restored_source_is_never_purged(self):
         source = self.source()
         source_trash.set_state(self.sources, source["source_id"], source["registration_revision"], authorize=lambda: ACTOR)

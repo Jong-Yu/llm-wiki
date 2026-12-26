@@ -307,7 +307,8 @@ class ProposalExecutionStore:
                 if state["requests"][request_id] != digest:
                     raise limits.InputConflictError("proposal_request_conflict")
                 return self.proposals._view(proposal_id, replayed=True)
-            self.proposals._basis_and_state(proposal_id, expected_state_revision)
+            self.proposals._basis_and_state(proposal_id, expected_state_revision,
+                                            linking=(request_id, digest) if mode == "candidate" else None)
             if (path / "executions" / request_id).exists():
                 raise limits.InputConflictError("proposal_request_conflict")
             if self._candidate_revision(state) != candidate_revision:

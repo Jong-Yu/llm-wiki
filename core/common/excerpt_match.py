@@ -11,11 +11,13 @@ MIN_EXCERPT_CHARACTERS = 6
 MAX_EXCERPT_CHARACTERS = 200
 MATCHES = ("verified", "not_found", "no_excerpt", "unparsed", "no_quote")
 _ELLIPSIS = re.compile(r"\.{3,}|…")
-_IGNORED = set("\"'“”‘’「」『』《》〈〉`*_|~")
+_IGNORED = set("\"'“”‘’「」『』《》〈〉`*_|")
+_STRIKE = re.compile(r"(?<![~\\])~~(?![\s~])((?:[^~\r\n]|~(?!~))+)(?<![\s\\])~~(?!~)")
 
 
 def normalized(text):
-    value = unicodedata.normalize("NFKC", text).casefold()
+    # 짝이 맞는 취소선만 걷어 내고 10~20일 같은 범위 기호는 보존한다.
+    value = unicodedata.normalize("NFKC", _STRIKE.sub(r"  \1  ", text)).casefold()
     return "".join(character for character in value if not character.isspace() and character not in _IGNORED)
 
 

@@ -11,6 +11,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import time
 
 from core.runtime.client_platform import read_private, write_new
 
@@ -111,7 +112,7 @@ def _batches(images):
     return groups
 
 
-async def read_pending(directory, *, provider, cli=None, model=None, cancel_file=None, adapter=None):
+async def read_pending(directory, *, provider, cli=None, model=None, cancel_file=None, adapter=None, deadline=None):
     """남겨 둔 그림을 묶음별로 AI에 보내고 받은 답을 파일로 남긴다. 실패한 묶음은 답이 없을 뿐 예외가 되지 않는다."""
     from .ai import create_adapter
     from .source_image_recovery import GUIDANCE, SCHEMA, _responses, _supervise
@@ -144,7 +145,10 @@ async def read_pending(directory, *, provider, cli=None, model=None, cancel_file
             for index, group in enumerate(_batches(images)):
                 tasks.create_task(ask(index, group))
     try:
-        await _supervise(ask_all(), cancel_file, TOTAL_SECONDS)
+        remaining = TOTAL_SECONDS if deadline is None else min(TOTAL_SECONDS, deadline - time.monotonic())
+        if remaining <= 0:
+            raise AnalysisClientError("image_recovery_timeout")
+        await _supervise(ask_all(), cancel_file, remaining)
     except AnalysisClientError as error:
         # 취소·시간 초과 전에 받은 답은 남긴다. 취소 자체는 변환 쪽이 다시 확인한다.
         summary["errors"].append(error.code)

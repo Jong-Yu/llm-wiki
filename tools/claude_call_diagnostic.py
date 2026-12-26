@@ -101,7 +101,9 @@ def select_settings(runtime, environment):
             required = {"root", "python", "codex", "tesseract", "tessdata"}
             if value["version"] == 2:
                 required |= {"provider", "claude"}
-            if not required <= set(settings) or set(settings) - required - {"models"}:
+            if not required <= set(settings) or set(settings) - required - {"models", "effort"}:
+                raise ValueError()
+            if settings.get("effort") not in (None, "low", "medium", "high"):
                 raise ValueError()
             if value["version"] == 2 and settings["provider"] not in ("codex", "claude"):
                 raise ValueError()

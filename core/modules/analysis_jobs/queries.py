@@ -12,7 +12,7 @@ from core.common.read_index import CanonicalIndexUnavailable, read_index
 from core.common.read_metrics import cache_event, increment, span
 from core.common.read_snapshots import observation
 from core.modules.documents.listing import CatalogChangedError, InvalidCursorError
-from core.modules.sources import files
+from core.modules.sources import files, trash
 from core.modules.sources.contracts import SourceCorruptError
 from . import contracts as limits, records
 from .contracts import JobCorruptError
@@ -87,19 +87,24 @@ def request_record(self, tenant, user_id, request_id):
 
 def request_receipt(self, *, tenant, user_id, request_id):
     # 마지막 영수증 기록에 실패해도 같은 intent·소유 인덱스·상태의 증거를 조회할 수 있다.
-    from .commands import result
     with self.sources._coordination_lock():
         record = request_record(self, tenant, user_id, request_id)
-        if record["state"] == "complete":
-            return result(record, replayed=True)
-        try:
-            job = records.owned_state(self, record["job_id"], tenant, user_id)
-        except FileNotFoundError:
-            return result(record, replayed=True)
-        immutable = {"job_id", "tenant", "user_id", "request_id", "payload_hash", "actor", "created_at", "source_ref", "targets", "outputs"}
-        confirmed = (all(job[name] == record["job"][name] for name in immutable)
-                     and job["events"][0] == record["job"]["events"][0])
-        return result(record, replayed=True, confirmed=confirmed)
+        return request_receipt_locked(self, record)
+
+
+def request_receipt_locked(self, record):
+    """같은 잠금에서 검증한 접수 기록을 기준으로 작업 공개 여부를 확인한다."""
+    from .commands import result
+    if record["state"] == "complete":
+        return result(record, replayed=True)
+    try:
+        job = records.owned_state(self, record["job_id"], record["tenant"], record["user_id"])
+    except FileNotFoundError:
+        return result(record, replayed=True)
+    immutable = {"job_id", "tenant", "user_id", "request_id", "payload_hash", "actor", "created_at", "source_ref", "targets", "outputs"}
+    confirmed = (all(job[name] == record["job"][name] for name in immutable)
+                 and job["events"][0] == record["job"]["events"][0])
+    return result(record, replayed=True, confirmed=confirmed)
 
 
 def _owner_jobs(self, tenant, user_id):
@@ -282,13 +287,14 @@ def _indexed_values(self, index, jobs, tenant, user_id, scope, *, fingerprints=N
         source_observation = observed["analysis_job_sources"].get(source_id)
         if source_observation is None:
             # 같은 조정 잠금 안에서 첫 참조를 검사한 원본은 이 요청 동안 다시 stat하지 않는다.
+            # 휴지통에 넣거나 복원해도 카탈로그는 그대로이므로 표식의 부재까지 함께 관측한다.
             if source_paths is not None and source_id in source_paths:
-                source_path = self.store.data_dir / source_paths[source_id]
+                paths = source_paths[source_id]
             else:
-                source_path = self.sources._catalog_path(source_id)
+                paths = (self.sources._catalog_path(source_id), trash.path(self.sources, source_id))
                 if source_paths is not None:
-                    source_paths[source_id] = source_path.relative_to(self.store.data_dir).as_posix()
-            source_signature = canonical_json_hash(fingerprint(source_path, missing=True))
+                    source_paths[source_id] = paths
+            source_signature = canonical_json_hash([fingerprint(path, missing=True) for path in paths])
             source = cached("analysis_job_sources", source_id, source_signature, lambda: _source_basis(self, source_id))
             _cached_source(source)
         else:

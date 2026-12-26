@@ -2,6 +2,8 @@
 from copy import deepcopy
 import unittest
 
+from jsonschema import Draft202012Validator
+
 from core.client.ai import part_links as links, segmented_input as inputs
 from core.client.transport import AnalysisClientError
 from core.modules.ontology.validation import _graph
@@ -21,9 +23,9 @@ GRAPH = {"schema_version": 3, "relations": [], "relation_candidates": [], "attri
     entity("s02-notification", "Notification", "Notification은 알림 서비스이다.")]}
 
 
-def check(graph):
+def check(graph, source=SOURCE):
     try:
-        _graph("a.md", "0" * 64, source=SOURCE, **graph)
+        _graph("a.md", "0" * 64, source=source, **graph)
         return {"passed": True}
     except Exception as error:
         return {"passed": False, "errors": [{"path": f"/relations/{len(graph['relations']) - 1}", "message": str(error)}]}
@@ -82,6 +84,19 @@ class PartLinksTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((found["predicate"], found["evidence"]), ("uses", two[0]))
             self.assertIn(two[1] if len(row["quotes"]) == 2 else "다른 말로 쓴 조건", found["reason"])
 
+    def test_integral_check_numbers_refer_to_the_same_link(self):
+        selected = self.answers["links"]["links"][:1]
+        check = self.answers["check-00"]["checks"][0]
+        validator = Draft202012Validator(links.CHECK_SCHEMA)
+        for number in (0, 0.0, 0.5, -1, False):
+            with self.subTest(number=number):
+                value = {"checks": [{**check, "number": number}]}
+                valid = type(number) is not bool and number == 0
+                self.assertEqual(validator.is_valid(value), valid)
+                self.assertEqual(len(links.accept_checks(value, selected, SOURCE)), int(valid))
+        both = {"checks": [{**check, "number": 0.0}, check]}
+        self.assertEqual(len(links.accept_checks(both, selected, SOURCE)), 1)
+
     async def test_changed_quotes_and_wrong_counts_are_dropped(self):
         for row in (verdict(0, "direct", ["알림 서비스가 Kafka를 쓴다."]), verdict(0, "combined", ["Kafka는 이벤트를 전달한다."]),
                     verdict(7, "direct", ["Kafka는 이벤트를 전달한다."]), verdict(0, "unsupported", [])):
@@ -112,6 +127,20 @@ class PartLinksTests(unittest.IsolatedAsyncioTestCase):
         renamed["entities"][0]["label"] = "새 알림 서비스"
         _, again, _ = await self.find(graph=renamed, saved=saved)
         self.assertEqual(again, [])
+
+    async def test_new_candidates_do_not_reuse_carried_ids(self):
+        self.answers["links"] = {"links": []}
+        _, saved, _ = await self.find()
+        self.answers["same"]["same"] = [{"ids": ["s00-notify", "s01-kafka", "s02-notification"], "reason": "확인"},
+                                        {"ids": ["s01-kafka", "s02-notification"], "reason": "확인"}]
+        graph, again, warnings = await self.find(saved=saved)
+        candidates = graph["relation_candidates"]
+        self.assertEqual([(item["subject"], item["object"]) for item in candidates],
+                         [("s00-notify", "s02-notification"), ("s00-notify", "s01-kafka"),
+                          ("s01-kafka", "s02-notification")])
+        self.assertEqual((len({item["id"] for item in candidates}), len(again), warnings), (3, 3, []))
+        replay, _ = links.add(GRAPH, links._carried(again, GRAPH, SOURCE), check)
+        self.assertEqual(replay, graph)
 
     async def test_item_failing_the_full_check_does_not_remove_the_others(self):
         found = [{"subject": "s00-notify", "predicate": "uses", "object": "s01-kafka", "kind": "direct",
