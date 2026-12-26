@@ -38,6 +38,9 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
     def test_a_passage_that_says_otherwise_keeps_the_question_open(self):
         self.assertEqual(self.verdicts(row("link-000", "confirmed", SAME, against=["Kafka는 이벤트를 전달한다."])),
                          {"link-000": "unresolved"})
+        # 제 근거 구절이 있는 후보는 다른 곳을 근거로 버리지 않는다(D-210).
+        self.assertEqual(self.verdicts(row("link-001", "rejected", SAME), row("link-002", "rejected", SAME)),
+                         {"link-001": "unresolved", "link-002": "rejected"})
 
     def test_confirmed_becomes_a_relation_and_rejected_leaves(self):
         before = deepcopy(START)
@@ -50,7 +53,8 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
                          [("same_as", SAME), ("uses", USES)])
         self.assertEqual(graph["relations"][1]["qualifiers"]["condition"], "장애가 나면")
         self.assertEqual(recheck.counts(applied), {"confirmed": 2, "rejected": 1})
-        self.assertEqual(places, {0: ("relations", 0), 1: ("relations", 1), 2: None})
+        self.assertEqual(places, {("relation_candidates", 0): ("relations", 0),
+                                  ("relation_candidates", 1): ("relations", 1), ("relation_candidates", 2): None})
 
     def test_diagnostics_follow_the_candidates_they_point_at(self):
         """후보가 빠지면 번호가 밀린다. 진단이 없는 번호나 다른 후보를 가리키면 재대조 전체가 버려지거나 뜻이 바뀐다."""
@@ -60,7 +64,7 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
         diagnostics = {"warnings": [], "findings": [{"target": value} for value in
                        (target(0), target(1), target(2), target(2, "entities"), None)]}
         seen = []
-        checks = recheck.accept({"checks": [row("link-000", "confirmed", SAME), row("link-001", "rejected", SAME)]},
+        checks = recheck.accept({"checks": [row("link-000", "confirmed", SAME), row("link-002", "rejected", SAME)]},
                                 CANDIDATES, SOURCE)
 
         def inspect(value, places):
@@ -71,8 +75,8 @@ class CandidateRecheckTests(unittest.IsolatedAsyncioTestCase):
         moved = recheck.retarget(diagnostics, places)
         self.assertEqual(seen, [moved])
         self.assertEqual([item["target"] for item in moved["findings"]],
-                         [target(0, "relations"), None, target(0), target(2, "entities"), None])
-        self.assertEqual(graph["relation_candidates"][0]["id"], "link-002")
+                         [target(0, "relations"), target(0), None, target(2, "entities"), None])
+        self.assertEqual(graph["relation_candidates"][0]["id"], "link-001")
         self.assertEqual(diagnostics["findings"][2]["target"], target(2))
 
     def test_an_item_the_server_would_refuse_stays_a_candidate(self):
