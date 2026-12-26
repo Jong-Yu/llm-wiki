@@ -401,11 +401,13 @@ export function OntologyMapWorkspace({
       saved: null,
     });
   }
-  function discardDraft(key: string): void {
+  /** 충돌 때 다시 시작하면 같은 주소에서 새 그래프가 도착한 뒤 원문과 작성 기준을 다시 읽습니다. */
+  function discardDraft(key: string, restartDocument?: string): void {
     setDrafts((previous: OntologyDraft[]): OntologyDraft[] =>
       previous.filter((draft: OntologyDraft): boolean => draft.key !== key),
     );
-    closeTask();
+    if (restartDocument) void model.refreshDocument(restartDocument);
+    else closeTask();
   }
   const currentTask = useRef({ active: workspaceActive, key: activeDraftKey });
   useEffect((): void => {
@@ -1865,7 +1867,13 @@ export function OntologyMapWorkspace({
           );
         if (draft.kind === 'edit')
           return (
-            <OntologyCorrectionPage key={draft.key} {...draftProps(draft)} />
+            <OntologyCorrectionPage
+              key={draft.key}
+              {...draftProps(draft)}
+              onRestart={(): void =>
+                discardDraft(draft.key, draft.basis.assertion.document)
+              }
+            />
           );
         return null;
       })}

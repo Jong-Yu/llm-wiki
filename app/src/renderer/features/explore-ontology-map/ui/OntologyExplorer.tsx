@@ -202,6 +202,13 @@ export function OntologyExplorer({
         : selection?.kind === 'assertion'
           ? selection.assertionKey
           : (selection?.edge.key ?? '');
+  // 같은 개체를 새 판본에서 다시 열어도 이전 관계와 원문 링크를 노출하지 않습니다.
+  const detailKey = JSON.stringify([
+    selectionDocument,
+    selection?.kind,
+    selectionKey,
+    selectionRevision,
+  ]);
   const selectionTitle =
     selection?.kind === 'anchor'
       ? '원문 근거'
@@ -231,7 +238,7 @@ export function OntologyExplorer({
         if (request !== detailGeneration.current) return;
         if (!result.ok) {
           setDetail({
-            key: selectionKey,
+            key: detailKey,
             knowledge: null,
             error: result.error,
             loading: false,
@@ -243,7 +250,7 @@ export function OntologyExplorer({
           return;
         }
         setDetail({
-          key: selectionKey,
+          key: detailKey,
           knowledge:
             result.data.stateRevision === selectionRevision
               ? result.data
@@ -263,7 +270,7 @@ export function OntologyExplorer({
     return (): void => {
       detailGeneration.current += 1;
     };
-  }, [model.scope, selectionDocument, selectionRevision, selectionKey]);
+  }, [model.scope, selectionDocument, selectionRevision, detailKey]);
 
   /** 추가가 성공해야 검색 패널을 닫고 기존 시작점과 같은 지도에 합칩니다. */
   function add(concept: OntologyMapConcept): void {
@@ -495,10 +502,14 @@ export function OntologyExplorer({
     setDocumentFilter(document);
   }
 
-  const full =
-    detail?.key === selectionKey && detail.knowledge
-      ? buildOntologyGraph([detail.knowledge])
-      : null;
+  const shownDetail =
+    detail?.key === detailKey
+      ? detail
+      : selection
+        ? { key: detailKey, knowledge: null, error: null, loading: true }
+        : null;
+  const knowledge = shownDetail?.knowledge;
+  const full = knowledge ? buildOntologyGraph([knowledge]) : null;
   const loadedEdges = model.seeds.flatMap(
     (seed: ExplorationSeed): OntologyMapEdge[] => seed.edges,
   );
@@ -527,22 +538,16 @@ export function OntologyExplorer({
           )
         : undefined;
   const evidenceLink =
-    selectionDocument && detail?.knowledge
+    selectionDocument && knowledge
       ? documentEvidenceLink(
           selectionDocument,
-          detail.knowledge.sourceRevision,
+          knowledge.sourceRevision,
           fullAssertion?.value.evidence ??
             fullConcept?.entity.anchor ??
             fullConcept?.entity.evidence,
           location.pathname + location.search,
         )
       : { to: `/document?path=${encodeURIComponent(selectionDocument ?? '')}` };
-  const shownDetail =
-    detail?.key === selectionKey
-      ? detail
-      : selection
-        ? { key: selectionKey, knowledge: null, error: null, loading: true }
-        : null;
   const seedKeys = model.seeds.map((seed: ExplorationSeed): string =>
     conceptKey(seed.concept.document, seed.concept.entity_id),
   );
@@ -919,7 +924,7 @@ export function OntologyExplorer({
                   <OntologyConceptDetails
                     concept={fullConcept}
                     assertions={loadedAssertions}
-                    knowledge={detail?.knowledge ?? null}
+                    knowledge={knowledge ?? null}
                     scope={model.scope}
                     active={active && workspaceActive}
                     onScopeInvalidated={(): void => {

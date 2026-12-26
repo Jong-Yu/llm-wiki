@@ -1,5 +1,12 @@
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   invalidatesScope,
@@ -34,7 +41,12 @@ export function useOntologyMap(
   const [error, setError] = useState<OntologyFailure | null>(null);
   const [loading, setLoading] = useState(true);
   const generation = useRef(0);
-  const active = useRef(false);
+  // 같은 문서로 돌아와도 이동 전에 시작한 저장의 콜백은 이전 화면에 속합니다.
+  const lifetime = useMemo(
+    (): symbol => Symbol(documentPath ?? ''),
+    [documentPath],
+  );
+  const active = useRef<symbol | null>(null);
   const inFlight = useRef(false);
   const refreshQueued = useRef(false);
   const invalidationCallback = useRef(onScopeInvalidated);
@@ -82,7 +94,7 @@ export function useOntologyMap(
   }
 
   const beginLoad = useEffectEvent((): void => {
-    active.current = true;
+    active.current = lifetime;
     refreshQueued.current = false;
     inFlight.current = true;
     const request = ++generation.current;
@@ -91,13 +103,13 @@ export function useOntologyMap(
         apply(result, request, false),
     );
   });
-  useEffect((): (() => void) => {
+  useLayoutEffect((): (() => void) => {
     beginLoad();
     return (): void => {
-      active.current = false;
+      active.current = null;
       generation.current += 1;
     };
-  }, [documentPath]);
+  }, [lifetime]);
 
   // 보관된 문서 지도만 다시 읽습니다. 편집 기준과 저장 영수증은 조회와 별도로 유지합니다.
   const revalidate = useEffectEvent((): void => {
@@ -176,9 +188,13 @@ export function useOntologyMap(
   function refreshDocument(
     document: string,
   ): Promise<DocumentKnowledge | null> {
-    if (!snapshot) return Promise.resolve(null);
-    // 이전 작업의 늦은 저장 응답은 새 단일 문서의 조회를 바꾸지 않습니다.
-    if (documentPath && documentPath !== document) return Promise.resolve(null);
+    // 저장할 때의 콜백이 다른 문서의 조회 번호를 올리지 않도록 현재 경로부터 확인합니다.
+    if (
+      !snapshot ||
+      active.current !== lifetime ||
+      (documentPath && documentPath !== document)
+    )
+      return Promise.resolve(null);
     // 저장 결과는 이전 조회보다 새롭기 때문에 진행 중 조회를 무효화합니다.
     const request = ++generation.current;
     inFlight.current = true;
