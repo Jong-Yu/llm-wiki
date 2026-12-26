@@ -15,6 +15,7 @@ from pathlib import Path
 import re
 import signal
 import stat
+import sys
 import time
 from uuid import UUID
 
@@ -124,28 +125,36 @@ def _strict_schema(schema):
     return value
 
 
+async def _signal_group(process, number):
+    """이번 실행의 그룹에 신호를 보낸다. macOS는 끝나는 중인 프로세스만 남은 그룹에 잠깐 EPERM을 준다.
+
+    그대로 올리면 취소가 다른 오류로 바뀌어 호출자가 다음 AI 호출을 시작한다. 그룹이 사라질 때까지 다시 보내고,
+    계속 거부되면 자식이 남았을 수 있으므로 오류로 알린다."""
+    for remaining in range(100, -1, -1):
+        try:
+            os.killpg(process.pid, number)
+            return
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            if sys.platform != "darwin" or not remaining:
+                raise
+        await asyncio.sleep(0.01)
+
+
 async def _stop(process):
     if is_windows():
         await stop_windows(process)
         return
     # 새 프로세스 그룹으로 시작했으므로 이번 실행의 자식만 종료한다. 다른 Codex는 건드리지 않는다.
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    await _signal_group(process, signal.SIGTERM)
     try:
         await asyncio.wait_for(process.wait(), 2)
     except TimeoutError:
-        try:
-            os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
+        await _signal_group(process, signal.SIGKILL)
         await process.wait()
     # 부모 CLI가 먼저 종료돼도 같은 그룹의 도구 프로세스가 남지 않게 마지막으로 회수한다.
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    await _signal_group(process, signal.SIGKILL)
 
 
 async def _cleanup(process, tasks):

@@ -361,6 +361,18 @@ class OwnedRenderTests(unittest.IsolatedAsyncioTestCase):
                         break
                     await asyncio.sleep(.01)
 
+    async def test_macos_refusal_for_a_dying_group_does_not_replace_the_cancel(self):
+        """macOS는 끝나는 중인 그룹에 잠깐 EPERM을 준다. 그대로 올리면 취소가 '그림 없음'으로 바뀌어 AI 호출이 이어진다."""
+        from types import SimpleNamespace
+        from core.client.ai import codex
+        process = SimpleNamespace(pid=4242)
+        with patch.object(codex.sys, "platform", "darwin"):
+            with patch.object(codex.os, "killpg", side_effect=[PermissionError(), PermissionError(), ProcessLookupError()]) as sent:
+                await codex._signal_group(process, 9)
+            self.assertEqual(sent.call_count, 3)
+            with patch.object(codex.os, "killpg", side_effect=PermissionError()), self.assertRaises(PermissionError):
+                await codex._signal_group(process, 9)
+
     async def test_render_timeout_keeps_text_only_and_cleans_original_after_stop(self):
         from core.client.ai.codex import _execute
 
