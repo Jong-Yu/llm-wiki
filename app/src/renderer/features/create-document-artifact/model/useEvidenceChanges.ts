@@ -36,6 +36,31 @@ function occurrences(content: string): Map<string, number> {
   return counts;
 }
 
+/** 답변과 초안 양쪽에서 한 번만 나오고 그 줄의 문맥도 그대로인 값만 강조합니다. */
+export function previewHighlights(
+  changes: EvidenceChange[],
+  answer: string,
+  draft: string,
+): Map<string, string> {
+  const highlights = new Map<string, string>();
+  if (
+    !changes.some((change: EvidenceChange): boolean => change.values.length > 0)
+  )
+    return highlights;
+  const originalLines = new Set(body(answer).split(/\r\n?|\n/u));
+  const counts = occurrences(draft);
+  const unchanged = new Set<string>();
+  for (const line of body(draft).split(/\r\n?|\n/u)) {
+    if (!originalLines.has(line)) continue;
+    for (const [value] of line.matchAll(measuredValue))
+      if (counts.get(value) === 1) unchanged.add(value);
+  }
+  for (const change of changes)
+    for (const { before, after } of change.values)
+      if (unchanged.has(before)) highlights.set(before, after);
+  return highlights;
+}
+
 /** 같은 문장과 단위에서 수치 한 곳만 달라진 경우, 답변에 남아 있는 원래 값만 강조합니다. */
 export function changedValues(
   before: string,

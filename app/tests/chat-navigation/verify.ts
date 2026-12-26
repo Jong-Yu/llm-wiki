@@ -13,7 +13,10 @@ import {
   splitQuestion,
 } from '@renderer/features/chat-with-knowledge/model/externalMaterial';
 import { fitAttachment } from '@renderer/features/chat-with-knowledge/model/attachments';
-import { validUses } from '@renderer/features/chat-with-knowledge/model/citationUses';
+import {
+  excerptRanges,
+  validUses,
+} from '@renderer/features/chat-with-knowledge/model/citationUses';
 /** 테스트 자료는 실행기가 만든 새 임시 경로로만 한정합니다. */
 function testRoot(): string {
   const value = process.env.WIKI_CHAT_IA_ROOT;
@@ -226,8 +229,20 @@ function verifyAttachmentBoundary(): void {
   );
 }
 
+/** 취소선 안에서도 기간의 범위 기호를 뺀 구절은 칠하지 않습니다. */
+function verifyRangeExcerpts(): void {
+  const exact = '검토 기간은 10~20일입니다';
+  for (const quote of [exact, '검토 기간은 ~~10~20일~~입니다']) {
+    assert.deepEqual(excerptRanges(quote, exact), [
+      { start: 0, end: quote.length },
+    ]);
+    assert.deepEqual(excerptRanges(quote, '검토 기간은 1020일입니다'), []);
+  }
+}
+
 /** 지시문·이모지 뒤의 인용을 옮기고, 원문에 실제로 칠한 구절만 안내합니다. */
 async function verifyCitations(): Promise<void> {
+  verifyRangeExcerpts();
   const use = {
     at: 2,
     citation: 1,
@@ -459,6 +474,128 @@ async function verifyPasteLimit(count: number): Promise<void> {
   );
 }
 
+/** 로그인만 확인한 경우에도 전송은 가능하고, 실제 응답 확인 여부만 구별합니다. */
+async function verifyProviderStatus(): Promise<void> {
+  for (const verified of [false, true]) {
+    await window.loadURL(
+      pathToFileURL(join(root, 'renderer/index.html')).href +
+        (verified ? '?verified' : '?login') +
+        '#/chat?conversationId=' +
+        'b'.repeat(32),
+    );
+    await until(
+      `!!document.querySelector('button[aria-label="질문 보내기"]:enabled')`,
+    );
+    await js(
+      `document.querySelector('button[aria-label="답할 AI 고르기 · Codex"]').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,pointerType:'mouse'}))`,
+    );
+    const selected = `document.querySelector('[role=menuitemradio][aria-checked=true]')`;
+    await until(`!!${selected}`);
+    assert.equal(
+      await js(`${selected}.textContent`),
+      verified ? 'Codex연결됨' : 'Codex로그인만 확인',
+    );
+  }
+}
+
+/** 초안에 같은 수치를 새로 써도 원래 답변의 근거 변경으로 오인하지 않습니다. */
+async function verifyArtifactHighlights(): Promise<void> {
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      '?preview#/artifact?artifactId=' +
+      'a'.repeat(32),
+  );
+  const marks = `document.querySelectorAll('mark[title="현재 근거 값 105℃"]').length`;
+  await until(`${marks}===1`);
+  for (const [content, expected] of [
+    ['추가 설명\n냉각수 **110℃**', 1],
+    ['냉각수 **110℃**\n오븐 110℃', 0],
+    ['오븐 **110℃**', 0],
+  ] as const) {
+    await click('본문 편집');
+    await setDraft(content);
+    await click('프리뷰 보기');
+    await until(
+      "!!document.querySelector('article') && !document.querySelector('#artifact-markdown')",
+    );
+    assert.equal(await js(marks), expected);
+    assert.equal(
+      await js("!!document.querySelector('[data-evidence-changed]')"),
+      true,
+    );
+  }
+}
+
+/** 충돌 비교 후 최신 판본으로 재제출하는 지침과 예시 질문을 확인합니다. */
+async function verifyTemplateMerge(): Promise<void> {
+  for (const mode of ['local', 'remote', 'both']) {
+    await openTemplateEditor(mode);
+    if (mode !== 'remote')
+      await js(`(() => {
+        const input = document.querySelector('input[aria-label="예시 질문 1"]');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'내 질문');
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+      })()`);
+    await click('저장');
+    await click('최신 내용 비교');
+    await until(
+      "document.body.innerText.includes('내 변경을 최신 내용에 반영')",
+    );
+    assert.deepEqual(
+      await js(
+        "[...document.querySelectorAll('dl dt, dl dd')].slice(-2).map(x=>x.textContent)",
+      ),
+      ['최신 예시 질문', mode === 'local' ? '기존 질문' : '최신 질문'],
+    );
+    await click('내 변경을 최신 내용에 반영');
+    await click('저장');
+    await until("location.hash==='#/templates?templateId='+'b'.repeat(32)");
+    assert.deepEqual(
+      await js(
+        'window.__chatChecks.templateSaves.map(x=>[x.expectedRevision,x.instructions,x.exampleQuestions])',
+      ),
+      [
+        [
+          'f'.repeat(64),
+          '항목 작성',
+          [mode === 'remote' ? '기존 질문' : '내 질문'],
+        ],
+        [
+          '2'.repeat(64),
+          '최신 지침',
+          [mode === 'remote' ? '최신 질문' : '내 질문'],
+        ],
+      ],
+    );
+  }
+}
+
+/** 보관된 편집 화면에서 저장이 끝나도 현재 주소는 그대로입니다. */
+async function verifyBackgroundTemplateSave(): Promise<void> {
+  await openTemplateEditor('background');
+  await click('저장');
+  await until('!!window.__chatChecks.releaseSave');
+  await js("location.hash='/documents'");
+  await until(
+    `!!document.querySelector('[hidden] input[aria-label="예시 질문 1"]')`,
+  );
+  await js('window.__chatChecks.releaseSave()');
+  await until("document.querySelector('textarea')?.value==='최신 지침'");
+  assert.equal(await js('location.hash'), '#/documents');
+}
+
+/** 같은 편집 주소에서 충돌과 지연 응답을 각각 재현합니다. */
+async function openTemplateEditor(mode: string): Promise<void> {
+  await window.loadURL(
+    pathToFileURL(join(root, 'renderer/index.html')).href +
+      `?template-edit=${mode}#/templates?mode=edit&templateId=` +
+      'b'.repeat(32),
+  );
+  await until(
+    `document.querySelector('input[aria-label="예시 질문 1"]')?.value==='기존 질문'`,
+  );
+}
+
 /** 등록 템플릿 전송 응답을 잃어도 영수증 확인 뒤 첨부와 초안만 비웁니다. */
 async function verifyTemplateReceipt(edited: boolean): Promise<void> {
   await window.loadURL(
@@ -648,6 +785,11 @@ async function verify(): Promise<void> {
     },
   );
   try {
+    await verifyProviderStatus();
+    await verifyBackgroundTemplateSave();
+    await verifyTemplateMerge();
+    await verifyArtifactHighlights();
+    console.log('PASS AI 로그인·호출 표시, 템플릿 저장·충돌 병합, 산출물 초안 수치 강조');
     await verifyEmptyRecovery();
     await verifyFallbackCitations();
     await verifySearchNotice();

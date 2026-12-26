@@ -76,15 +76,17 @@ export function getAiConnectionPresentation(
   level: AiConnectionLevel,
   provider: string,
 ): AiConnectionPresentation {
+  // 제공자 이름이 별도 항목으로 표시되는 메뉴에는 상태만 붙입니다.
+  const prefix = provider ? `${provider} · ` : '';
   switch (level) {
     case 'verified':
-      return { word: `${provider} · 연결됨`, tone: 'ok' };
+      return { word: `${prefix}연결됨`, tone: 'ok' };
     case 'login':
-      return { word: `${provider} · 로그인만 확인`, tone: 'info' };
+      return { word: `${prefix}로그인만 확인`, tone: 'info' };
     case 'required':
-      return { word: `${provider} · 로그인 필요`, tone: 'warn' };
+      return { word: `${prefix}로그인 필요`, tone: 'warn' };
     case 'error':
-      return { word: `${provider} · 연결 오류`, tone: 'bad' };
+      return { word: `${prefix}연결 오류`, tone: 'bad' };
     case 'waiting':
       return { word: '로그인 대기 중', tone: 'warn' };
     case 'checking':

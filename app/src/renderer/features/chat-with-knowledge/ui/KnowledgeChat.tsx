@@ -9,6 +9,7 @@ import type { ExportFormat } from '@contracts/fileExports.contract';
 import type { AiEffort, AiProvider } from '@contracts/runtime.contract';
 import { ConnectionNotice, EmptyState } from '@renderer/shared/ui/PageNotice';
 import { useAiConnection } from '@renderer/platform/aiConnection';
+import { getAiConnectionPresentation } from '@renderer/shared/lib/useAiConnection';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import {
   Fragment,
@@ -449,15 +450,10 @@ function ConnectedKnowledgeChat({
   const effort: AiEffort =
     model.runtime?.settings.effort ??
     (model.runtime?.activeProvider === 'claude' ? 'low' : 'medium');
-  const providerStatus =
-    model.runtime?.cliConnection?.provider === model.runtime?.activeProvider &&
-    model.runtime?.cliConnection?.status === 'connected'
-      ? '연결됨'
-      : aiUnavailable
-        ? '연결 필요'
-        : ai.status === 'connected'
-          ? '연결됨'
-          : '확인 중';
+  const providerStatus = getAiConnectionPresentation(
+    ai.provider === model.runtime?.activeProvider ? ai.level : 'unknown',
+    '',
+  ).word;
   const failedRun =
     model.run?.status === 'failed' || model.run?.local.status === 'failed';
   const answerCount = model.run?.answers.length ?? 0;

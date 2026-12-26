@@ -3,7 +3,12 @@ import type { JSX } from 'react';
 import { WorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
 import { createRoot } from 'react-dom/client';
-import { HashRouter } from 'react-router';
+import { HashRouter, Route, Routes } from 'react-router';
+import type { Location } from 'react-router';
+import type { TemplateSaveRequest } from '@contracts/templates.contract';
+import { RetainedWorkspace } from '@renderer/app/RetainedWorkspace';
+import { TemplatesPage } from '@renderer/pages/templates/TemplatesPage';
+import { ArtifactPreviewPage } from '@renderer/pages/artifact/ArtifactPreviewPage';
 import {
   workspaceRequestSchema,
   type WorkspaceRequest,
@@ -34,6 +39,8 @@ import { TooltipProvider } from '@renderer/shared/ui/kit';
 import { visualActivity } from '../ai-sessions/visualFixtures';
 const visual = new URLSearchParams(location.search).has('visual');
 const followUp = new URLSearchParams(location.search).get('follow-up');
+const templateEdit = new URLSearchParams(location.search).get('template-edit');
+const preview = new URLSearchParams(location.search).has('preview');
 const clarificationMode = new URLSearchParams(location.search).has(
   'clarification',
 );
@@ -152,7 +159,12 @@ const connection = {
       {
         id: 'test',
         displayName: '제품 연구',
-        permissions: ['read', 'conversation_write', 'result_write'],
+        permissions: [
+          'read',
+          'conversation_write',
+          'result_write',
+          ...(templateEdit ? ['source_write'] : []),
+        ],
         profiles: [{ id: 'default' }],
       },
     ],
@@ -179,6 +191,8 @@ const run: {
   errorCode: null,
 };
 const checks = {
+  templateSaves: [] as TemplateSaveRequest[],
+  releaseSave: null as (() => void) | null,
   externalQuestion: false,
   recovery: (): string => entry.payload,
   failSave: false,
@@ -466,17 +480,44 @@ Object.defineProperty(window, 'wiki', {
         }
       : {}),
     connection: { getState: async (): Promise<unknown> => connection },
-    ...(followUp === 'receipt'
+    ...(followUp === 'receipt' || templateEdit
       ? {
           templates: {
+            list: async (): Promise<unknown> => ({
+              ok: true,
+              data: { items: [], complete: true, truncated: false },
+            }),
+            async save(request: TemplateSaveRequest): Promise<unknown> {
+              checks.templateSaves.push(request);
+              if (templateEdit === 'background')
+                await new Promise<void>((done: () => void): void => {
+                  checks.releaseSave = done;
+                });
+              else if (checks.templateSaves.length === 1)
+                return {
+                  ok: false,
+                  error: {
+                    code: 'conflict',
+                    status: 409,
+                    message: '저장 충돌',
+                  },
+                };
+              return this.read();
+            },
             read: async (): Promise<unknown> => ({
               ok: true,
               data: {
                 template: {
                   id: b,
-                  revision: rev,
+                  revision: checks.templateSaves.length ? '2'.repeat(64) : rev,
                   name: '점검표',
-                  instructions: '항목 작성',
+                  instructions: checks.templateSaves.length
+                    ? '최신 지침'
+                    : '항목 작성',
+                  exampleQuestions:
+                    checks.templateSaves.length && templateEdit !== 'local'
+                      ? ['최신 질문']
+                      : ['기존 질문'],
                   filename: '점검표.docx',
                   sizeBytes: 100,
                   sha256: rev,
@@ -522,8 +563,14 @@ Object.defineProperty(window, 'wiki', {
         data: {
           activeProvider: 'codex',
           checks: [],
-          settings: {},
-          cliConnection: { status: 'connected' },
+          settings: { provider: 'codex' },
+          cliConnection: {
+            provider: 'codex',
+            status: 'connected',
+            verifiedAt: new URLSearchParams(location.search).has('verified')
+              ? '2026-11-01T00:00:00Z'
+              : null,
+          },
         },
       }),
     },
@@ -648,10 +695,74 @@ Object.defineProperty(window, 'wiki', {
             }
       ),
     },
+    documents: {
+      content: async (): Promise<unknown> => ({
+        ok: true,
+        data: {
+          connectionId: 'fixture',
+          access: scope,
+          document: '기준.md',
+          revision: '2'.repeat(64),
+          content: '냉각수 105℃',
+        },
+      }),
+    },
     workspace: {
       execute: async (request: WorkspaceRequest): Promise<unknown> => {
         workspaceRequestSchema.parse(request);
         calls.push(request);
+        if (preview) {
+          const document = '기준.md';
+          const version = {
+            history_id: 'old.md',
+            revision: rev,
+            size_bytes: 16,
+            archived_at: null,
+            author: null,
+            reason: null,
+          };
+          const result = (data: unknown): unknown => ({
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data,
+            },
+          });
+          if (request.operation === 'savedResult')
+            return result({
+              revision: rev,
+              record: {
+                id: a,
+                kind: 'saved-results',
+                user_id: scope.userId,
+                tenant: scope.tenant,
+                created_at: '',
+                requests: {},
+                data: {
+                  title: '온도 기준',
+                  content: '냉각수 **110℃**',
+                  basis: { documents: [{ document, source_revision: rev }] },
+                  answer_provenance: null,
+                },
+              },
+            });
+          if (request.operation === 'documentVersions')
+            return result({
+              document,
+              current: { revision: '2'.repeat(64) },
+              items: [version],
+              catalog_revision: rev,
+              next_cursor: null,
+              complete: true,
+              truncated: false,
+              skipped: [],
+              requires_refresh: false,
+            });
+          if (request.operation === 'documentVersion')
+            return result({ ...version, document, content: '냉각수 110℃' });
+        }
         if (
           request.operation === 'conversations' &&
           (followUp === 'retry' || followUp === 'history')
@@ -977,7 +1088,19 @@ createRoot(root).render(
         ) : (
           // 앱 틀 없이 띄울 때도 말풍선 도움말(Tooltip)이 쓰는 제공자를 둡니다.
           <TooltipProvider>
-            <TestActivity />
+            {templateEdit || preview ? (
+              <RetainedWorkspace
+                render={(route: Location): JSX.Element => (
+                  <Routes location={route}>
+                    <Route path="/artifact" element={<ArtifactPreviewPage />} />
+                    <Route path="/templates" element={<TemplatesPage />} />
+                    <Route path="/documents" element={<p>문서 목록</p>} />
+                  </Routes>
+                )}
+              />
+            ) : (
+              <TestActivity />
+            )}
           </TooltipProvider>
         )}
       </HashRouter>
