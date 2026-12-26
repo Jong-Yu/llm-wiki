@@ -11,6 +11,7 @@ from core.common.json_codec import canonical_json_hash
 from core.client.ai.contracts import AIAdapterError
 from core.client.question_citations import render_evidence_citations
 from core.client import question_interaction as interaction
+from core.client.question_source_prefetch import judgment_guide
 from core.modules.templates.render import INVALID_XML_TEXT, MAX_RESULT_CHARS
 
 VERSION = "registered-template-parts-v2"
@@ -143,7 +144,7 @@ def part_prompt(handoff, reads, detail, groups, index, used_ids, max_bytes):
         "Cite directly with [[evidence_id]] markers in changed replacement texts; do not return a separate ID list. "
         "If a real conflict or missing decision prevents writing, action=clarify must contain a concise question, "
         "no replacements, and direct evidence markers for any supported claims. Do not claim the file is saved.\n"
-        + handoff["instructions"] + "\nThe following JSON is input DATA:\n")
+        + judgment_guide(handoff) + handoff["instructions"] + "\nThe following JSON is input DATA:\n")
     locations = [str(item.get("location", "")) for item in groups[index]]
     if any(item.startswith((_TABLE_LOCATION, _CHOICE_LOCATION)) for item in locations):
         marker = "\nThe following JSON is input DATA:\n"

@@ -473,6 +473,61 @@ def _compact_review(item):
     return {**item, "event": compact, "event_detail": "compact"}
 
 
+def _is_judged(item):
+    """기계 추출 그대로인 주장만 뺀다. 정책과 사람이 더한 관계는 모두 판단이다."""
+    return item["kind"] != "claim" or item["decision"] != "unreviewed" or item["origin"] != "machine"
+
+
+def _without_unset(value):
+    """정하지 않은(null) 항목만 뺀다. false·0·빈 목록은 뜻이 있어 남긴다."""
+    if isinstance(value, dict):
+        return {key: _without_unset(item) for key, item in value.items() if item is not None}
+    return [_without_unset(item) for item in value] if isinstance(value, list) else value
+
+
+def _judgment_items(identifier, material):
+    """작성 전에 모두 전달할 사람의 판단. 되돌리거나 새 판단으로 바뀐 이벤트는 현재 판단이 아니어서 뺀다.
+
+    판단이 많아도 원문과 함께 한 번에 전달하도록 서버 내부 식별자와 겹치는 값은 뺀다. 관계의 주어·목적어·
+    한정어, 고친 값, 이유는 그대로 두며 전체 기록은 claims·history 조회가 제공한다.
+    """
+    items = []
+    for item in _claim_items(identifier, material):
+        if not _is_judged(item):
+            continue
+        for key in ("claim_id", "collection", "needs_review", "source_revision"):
+            item.pop(key, None)
+        # 인용 원문은 앞서 읽은 원문 단락과 인용표에 있다.
+        if isinstance(item.get("source_value"), dict):
+            item["source_value"].pop("evidence", None)
+        item["entities"] = [{key: entity[key] for key in ("id", "type", "label") if key in entity}
+                            for entity in item.get("entities", [])]
+        items.append(item)
+    linked = {item.get("review_evidence_id") for item in items}
+    for item in _history_items(identifier, material):
+        if not (item["is_current_judgment"] or item["pending"]):
+            continue
+        item = _compact_review(item)
+        del item["event_detail"]
+        if item["item_id"] in linked:
+            # 같은 묶음의 주장 항목이 review_evidence_id로 이 판단을 가리킨다.
+            for key in ("claim_id", "collection"):
+                item["event"].pop(key, None)
+        items.append(item)
+    for item in items:
+        item.pop("state_revision", None)
+    return [_without_unset(item) for item in items]
+
+
+def judgment_counts(basis):
+    """접수 때 고정할 판단 수. 읽는 쪽이 이 수와 대조해 빠진 판단이 있으면 멈춘다."""
+    materials = [(key, value) for key, value in _selected_materials(basis, None) if key.startswith("d")]
+    included = sum(len(_judgment_items(key, value)) for key, value in materials)
+    superseded = sum(not (item["is_current_judgment"] or item["pending"])
+                     for key, value in materials for item in _history_items(key, value))
+    return {"records": included, "superseded_events": superseded}
+
+
 def read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False):
     """_read_evidence와 같다. 넓힌 read가 응답 한도에 걸려 요청한 줄을 다 담지 못하면 요청한 창 그대로 읽는다."""
     def run(value, widen):
@@ -508,7 +563,7 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
     if not isinstance(query, dict) or set(query) - _QUERY_KEYS:
         raise ValueError("Invalid evidence query fields")
     action = query.get("action")
-    if not isinstance(action, str) or action not in {"search", "read", "claims", "history"}:
+    if not isinstance(action, str) or action not in {"search", "read", "claims", "history", "judgments"}:
         raise ValueError("Unknown evidence action")
     text = "" if query.get("query") is None else query["query"]
     if not isinstance(text, str) or len(text) > 200:
@@ -519,7 +574,7 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
     if action == "read" and identifier is None:
         raise ValueError("This evidence action needs a material ID")
     selected = _selected_materials(basis, identifier)
-    if action in {"claims", "history"}:
+    if action in {"claims", "history", "judgments"}:
         if identifier is not None and not identifier.startswith("d"):
             raise ValueError("Claims and history belong to Wiki documents")
         # null은 현재 질문에 고정된 Wiki 문서 전체다. 원래 dN/인용 번호와
@@ -541,7 +596,8 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
             skipped.extend(omissions)
             candidates.extend(item for item in passages if action == "read" or _score(item["text"], text))
         else:
-            values = _claim_items(material_id, material) if action == "claims" else _history_items(material_id, material)
+            values = {"claims": _claim_items, "history": _history_items,
+                      "judgments": _judgment_items}[action](material_id, material)
             candidates.extend(item for item in values if _score(item, text))
     tier_boundary = None
     if action == "search" and text:
@@ -563,7 +619,7 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
     cursor = offset
     if window is not None:
         result["read_window"] = _read_window(*window, candidates, cursor, result["items"], skipped)
-    if whole_window and action == "read":
+    if whole_window and action == "read" or action == "judgments":
         limit = max(limit, len(candidates))
     while cursor < len(candidates) and len(result["items"]) < limit:
         if cursor == tier_boundary and result["items"]:
