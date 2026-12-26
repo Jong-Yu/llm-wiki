@@ -25,10 +25,15 @@ export const sourceExpectedScopeSchema = z.strictObject({
   accessRevision: z.string().min(1).optional(),
 });
 export type SourceExpectedScope = z.infer<typeof sourceExpectedScopeSchema>;
-export const sourceSessionSchema = session.strict();
 /** 여러 파일을 한 번에 고를 때 한 번에 받는 최대 개수입니다. */
 export const MAX_CHOSEN_SOURCES = 20;
-export const sourceChooseRequestSchema = session
+/** 앱에서 선택을 해제한 파일만 다음 선택 때 메모리에서 비웁니다. */
+export const sourceSessionSchema = session
+  .extend({
+    discardedFileIds: z.array(identifier).max(MAX_CHOSEN_SOURCES).optional(),
+  })
+  .strict();
+export const sourceChooseRequestSchema = sourceSessionSchema
   .extend({ multiple: z.boolean().optional() })
   .strict();
 export const sourceReceiptRequestSchema = session

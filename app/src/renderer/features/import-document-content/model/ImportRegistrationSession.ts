@@ -8,6 +8,7 @@ import type {
 import {
   checkImport,
   chooseImportFile,
+  discardImportFile,
   confirmImportScope,
   importScopeKey,
   submitImport,
@@ -113,6 +114,8 @@ export class ImportRegistrationSession {
       this.#failure(result.error, 'file', false);
       return null;
     }
+    if (result.data && this.#snapshot.file)
+      discardImportFile(this.scope, this.#snapshot.file);
     this.#update({
       busy: false,
       ...(result.data ? { file: result.data } : {}),

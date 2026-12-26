@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { sameAccessRevision } from '@contracts/connection.contract';
+import { MAX_CHOSEN_SOURCES } from '@contracts/sources.contract';
 import type {
   ConnectionResult,
   WorkspaceMembership,
@@ -184,15 +185,39 @@ function changedScope(
   };
 }
 
+const discarded = new Map<string, string[]>();
+
+/** 화면에서 뺀 파일만 다음 선택 때 반환하며 다른 등록 초안은 건드리지 않습니다. */
+export function discardImportFile(scope: ImportScope, file: SourceFile): void {
+  const key = importScopeKey(scope);
+  const ids = [...(discarded.get(key) ?? []), file.fileId];
+  discarded.set(key, ids.slice(-MAX_CHOSEN_SOURCES));
+}
+
+/** 선택을 취소하거나 응답을 잃은 경우에도 다음 선택 때 같은 해제 목록을 전달합니다. */
+async function pickImportFiles(
+  scope: ImportScope,
+  multiple: boolean,
+): Promise<ChooseSourceFileResult> {
+  const key = importScopeKey(scope);
+  const ids = discarded.get(key);
+  const result = await sourcesGateway.chooseFile({
+    connectionId: scope.connectionId,
+    ...(multiple ? { multiple } : {}),
+    ...(ids ? { discardedFileIds: ids } : {}),
+  });
+  if (result.ok && (result.data || result.files) && discarded.get(key) === ids)
+    discarded.delete(key);
+  return result;
+}
+
 /** 실제 파일은 main의 네이티브 선택기를 통해서만 선택합니다. */
 export async function chooseImportFile(
   scope: ImportScope,
 ): Promise<ChooseSourceFileResult> {
   if (!(await confirmImportScope(scope))) return changedScope(true);
   try {
-    const result = await sourcesGateway.chooseFile({
-      connectionId: scope.connectionId,
-    });
+    const result = await pickImportFiles(scope, false);
     return (await confirmImportScope(scope)) ? result : changedScope(true);
   } catch {
     return {
@@ -307,10 +332,7 @@ export async function chooseImportFiles(
       scopeChanged: true,
     };
   try {
-    const result = await sourcesGateway.chooseFile({
-      connectionId: scope.connectionId,
-      multiple: true,
-    });
+    const result = await pickImportFiles(scope, true);
     if (!(await confirmImportScope(scope)))
       return {
         ok: false,

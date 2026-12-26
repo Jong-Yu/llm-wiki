@@ -139,10 +139,12 @@ let postCount = 0;
 let receiptGets = 0;
 let conversionGets = 0;
 let legacyReportVisible = false;
+let submittedRequestId: string | null = null;
 let remoteRequest: string | null = null;
 let remoteDocument = 'saved.md';
 let receiptVisible = true;
 const reviewRequestId = 'c'.repeat(32);
+const emptyRequestId = 'b'.repeat(32);
 const reviewReport: NonNullable<SourceConversionRun['report']> = {
   method: 'pdf_text',
   complete: false,
@@ -171,6 +173,12 @@ const reviewReport: NonNullable<SourceConversionRun['report']> = {
   unit_methods: {},
 };
 const fetchOriginal = globalThis.fetch;
+const emptyReport = {
+  ...reviewReport,
+  units: [],
+  warnings: ['conversion_attempt_no_text'],
+  unread_ranges: ['whole source: conversion_worker_exception'],
+};
 /** 서버 쓰기 유실은 의도적으로 발생시키고 이후 GET만 같은 작업을 반환합니다. */
 globalThis.fetch = async (
   input: string | URL | Request,
@@ -212,34 +220,37 @@ globalThis.fetch = async (
     });
   if (url.includes('/analysis-conversions/')) {
     conversionGets += 1;
-    const reviewId = conversionId('fixture', 'tester', reviewRequestId);
+    const empty = url.endsWith(
+      `/${conversionId('fixture', 'tester', emptyRequestId)}?profile=default`,
+    );
+    const report = empty ? emptyReport : reviewReport;
+    const reportRequestId = empty ? emptyRequestId : reviewRequestId;
+    const reviewId = conversionId('fixture', 'tester', reportRequestId);
     if (url.includes(`/analysis-conversions/${reviewId}`))
       return envelope({
         manifest: {
-          ...reviewReport,
+          ...report,
           id: reviewId,
           kind: 'conversions',
           user_id: 'tester',
           tenant: 'fixture',
-          request_id: reviewRequestId,
+          request_id: reportRequestId,
           source_ref: {
             source_id: one,
             source_version: two,
             source_sha256: revision,
             registration_revision: revision,
           },
-          units: reviewReport.units.map(
-            ({ content: _content, ...unit }) => unit,
-          ),
+          units: report.units.map(({ content: _content, ...unit }) => unit),
         },
         revision,
         components: Object.fromEntries(
-          reviewReport.units.map((unit) => [unit.unit_id, unit.content]),
+          report.units.map((unit) => [unit.unit_id, unit.content]),
         ),
         access: actor,
       });
-    if (legacyReportVisible) {
-      const requestId = 'e'.repeat(32);
+    if (legacyReportVisible || submittedRequestId) {
+      const requestId = submittedRequestId ?? 'e'.repeat(32);
       const id = conversionId('fixture', 'tester', requestId);
       assert.ok(url.includes(`/analysis-conversions/${id}`));
       return envelope({
@@ -527,6 +538,149 @@ async function verifyConversionReceipts(
     globalThis.fetch = original;
     await conversions.stop();
   }
+}
+
+/** 같은 연결로 원래 공간에 돌아온 경우 새 세대에서 같은 요청의 영수증을 조회합니다. */
+async function verifyConversionRoundTrip(
+  failure: SourceConversionRun,
+): Promise<void> {
+  const { tasks, conversions } = services('round-trip');
+  const created = await tasks.create({
+    ...session(),
+    item,
+    targetDocument: 'round-trip.md',
+  });
+  assert.ok(created.ok);
+  const { taskId, source } = created.data;
+  const request = { ...session(), ...source, taskId };
+  await tasks.observeConversion(context, taskId, {
+    ...failure,
+    requestId: 'e'.repeat(32),
+    state: 'report_unconfirmed',
+    receiptState: 'unconfirmed',
+  });
+  const before = await conversions.read(request);
+  assert.ok(before.ok && before.data?.receiptState === 'unconfirmed');
+  const originalContext = connection.analysisContext;
+  const originalCurrent = connection.isAnalysisCurrent;
+  const returned = { ...context, generation: context.generation + 2 };
+  connection.analysisContext = async () => returned;
+  connection.isAnalysisCurrent = (value: AnalysisContext): boolean =>
+    value.generation === returned.generation;
+  legacyReportVisible = true;
+  try {
+    const gets = conversionGets;
+    const result = await conversions.read(request);
+    assert.ok(result.ok && result.data?.receiptState === 'saved');
+    assert.equal(result.data.state, 'complete');
+    assert.equal(result.data.requestId, before.data.requestId);
+    assert.equal(conversionGets, gets + 1);
+  } finally {
+    legacyReportVisible = false;
+    connection.analysisContext = originalContext;
+    connection.isAnalysisCurrent = originalCurrent;
+  }
+}
+
+/** 저장된 문자 없음 보고도 재시작 후 직접 입력에 쓸 수 있어야 합니다. */
+async function verifyEmptyConversion(
+  failure: SourceConversionRun,
+): Promise<void> {
+  const name = 'no-text';
+  const { tasks } = services(name);
+  const created = await tasks.create({
+    ...session(),
+    item,
+    targetDocument: 'empty.md',
+  });
+  assert.ok(created.ok);
+  const { taskId, source } = created.data;
+  const reference = {
+    ...source,
+    requestId: emptyRequestId,
+    conversionId: conversionId('fixture', 'tester', emptyRequestId),
+    conversionRevision: revision,
+  };
+  await tasks.observeConversion(context, taskId, {
+    ...failure,
+    requestId: emptyRequestId,
+    receiptState: 'saved',
+    report: emptyReport,
+    reference,
+  });
+  const gets = conversionGets;
+  const restored = await services(name).tasks.read({ ...session(), taskId });
+  assert.ok(restored.ok && restored.data.conversion);
+  assert.equal(restored.data.conversion.state, 'failed');
+  assert.equal(restored.data.conversion.receiptState, 'saved');
+  assert.deepEqual(restored.data.conversion.reference, reference);
+  assert.deepEqual(restored.data.conversion.report, emptyReport);
+  assert.equal(conversionGets, gets + 1);
+  assert.ok(!('report' in restored.data.task.conversions[0]));
+}
+
+/** 자식 종료 후 마지막 기록이 끝나기 전의 중단 요청은 확정 결과를 바꾸지 않습니다. */
+async function verifyLateCancel(): Promise<void> {
+  const { tasks, recovery } = services('late-cancel');
+  const created = await tasks.create({
+    ...session(),
+    item,
+    targetDocument: 'cancel.md',
+  });
+  assert.ok(created.ok);
+  const { taskId, source } = created.data;
+  const request = { ...session(), ...source, taskId };
+  let writing = false;
+  let release!: () => void;
+  const pause = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const capture = recovery.capture.bind(recovery);
+  recovery.capture = async (...args): Promise<RecoveryResult> => {
+    if (
+      args[1] === 'pending-source-conversion' &&
+      JSON.parse(args[3]).snapshot.state === 'complete'
+    ) {
+      writing = true;
+      await pause;
+    }
+    return capture(...args);
+  };
+  const projectRoot = join(root, 'submit-only');
+  await mkdir(join(projectRoot, 'tools'), { recursive: true, mode: 0o700 });
+  await writeFile(
+    join(projectRoot, 'tools/source_conversion_cli.py'),
+    `print('{"schema_version":1,"type":"progress","stage":"submit","completed":1}')\n`,
+  );
+  const conversions = new SourceConversionService(
+    connection,
+    { projectRoot, python, workRoot: join(root, 'conversions') },
+    undefined,
+    tasks,
+  );
+  const started = await conversions.start({
+    ...request,
+    ocr: 'auto',
+    ocrLanguage: 'eng',
+  });
+  assert.ok(started.ok && started.data);
+  const { requestId } = started.data;
+  submittedRequestId = requestId;
+  try {
+    const deadline = Date.now() + 5000;
+    while (!writing && Date.now() < deadline)
+      await new Promise<void>((resolve) => setTimeout(resolve, 10));
+    assert.ok(writing);
+    const cancelled = await conversions.cancel({ ...request, requestId });
+    assert.ok(cancelled.ok && cancelled.data?.state === 'complete');
+    assert.equal(cancelled.data.receiptState, 'saved');
+  } finally {
+    release();
+    await conversions.stop();
+    submittedRequestId = null;
+  }
+  const result = await conversions.read(request);
+  assert.ok(result.ok && result.data?.state === 'complete');
 }
 
 /** 다운로드 중단은 새 변환으로, 제출 중단은 같은 요청의 확인으로 복원합니다. */
@@ -1225,6 +1379,9 @@ try {
   assert.ok(reconciled.data.analysis);
   await verifyConversionReceipts(failure);
   await verifyInterruptedConversion();
+  await verifyConversionRoundTrip(failure);
+  await verifyEmptyConversion(failure);
+  await verifyLateCancel();
   await verifyImportProcessing(first, failure, reconciled.data.analysis, {
     connectionId: context.active.connectionId,
     ...session().expectedScope,

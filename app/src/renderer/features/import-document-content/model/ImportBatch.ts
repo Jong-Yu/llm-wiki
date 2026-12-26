@@ -1,6 +1,7 @@
 import type { SourceFile } from '@contracts/sources.contract';
 import {
   chooseImportFiles,
+  discardImportFile,
   findFreeTarget,
   importScopeKey,
   inspectTarget,
@@ -216,6 +217,7 @@ export class ImportBatch {
     if (!row || row.phase === 'uploading' || row.phase === 'done') return;
     if (row.phase === 'unknown') return;
     this.#sessions.delete(key);
+    discardImportFile(this.scope, row.file);
     this.#update({
       rows: this.#snapshot.rows.filter(
         (item: BatchRow): boolean => item.key !== key,

@@ -66,6 +66,7 @@ type StoredRun = {
 type Running = {
   record: StoredRun;
   child: ChildProcess;
+  childClosed: boolean;
   closed: Promise<void>;
 };
 
@@ -219,6 +220,7 @@ function key(
   request: SourceConversionReadRequest,
 ): string {
   return JSON.stringify([
+    context.generation,
     context.active.connectionId,
     context.active.userId,
     context.selection.tenant,
@@ -270,6 +272,7 @@ export class SourceConversionService {
     this.#tasks = tasks;
     connection.onScopeChanged((): void => {
       for (const request of this.#requests) request.abort();
+      this.#runs.clear();
       void this.stop();
     });
   }
@@ -747,12 +750,18 @@ export class SourceConversionService {
         newline = buffer.indexOf('\n');
       }
     });
-    const running: Running = { record, child, closed: Promise.resolve() };
+    const running: Running = {
+      record,
+      child,
+      childClosed: false,
+      closed: Promise.resolve(),
+    };
     running.closed = new Promise<void>((done: () => void): void => {
       child.on('error', (): void => {
         record.value.diagnosticCodes = ['converter_unavailable'];
       });
       child.on('close', (): void => {
+        running.childClosed = true;
         buffer += decoder.end();
         consume(buffer);
         if (!terminal) {
@@ -824,7 +833,8 @@ export class SourceConversionService {
         record.value.state = 'report_unconfirmed';
         if (
           response.error.status === 404 &&
-          response.error.code === 'not_found'
+          response.error.code === 'not_found' &&
+          !record.value.reference
         ) {
           const hash = await localReportHash(this.#options.workRoot, record);
           if (!this.#connection.isAnalysisCurrent(context)) return;
@@ -846,7 +856,15 @@ export class SourceConversionService {
       }
       const { data } = conversionStoredSchema.parse(response.value);
       const manifest = data.manifest;
+      const reference = {
+        ...record.value.source,
+        conversionId: reportId,
+        conversionRevision: data.revision,
+        requestId: record.value.requestId,
+      };
       if (
+        (record.value.reference &&
+          !isDeepStrictEqual(record.value.reference, reference)) ||
         manifest.id !== reportId ||
         manifest.request_id !== record.value.requestId ||
         manifest.user_id !== context.active.userId ||
@@ -899,12 +917,7 @@ export class SourceConversionService {
       if (!this.#connection.isAnalysisCurrent(context)) return;
       record.value.report = report;
       record.value.receiptState = 'saved';
-      record.value.reference = {
-        ...record.value.source,
-        conversionId: reportId,
-        conversionRevision: data.revision,
-        requestId: record.value.requestId,
-      };
+      record.value.reference = reference;
       record.value.state = report.complete
         ? 'complete'
         : report.units.length
@@ -927,6 +940,10 @@ export class SourceConversionService {
     context: AnalysisContext,
     request: SourceConversionReadRequest,
   ): Promise<void> {
+    // 같은 공간으로 돌아와도 이전 세대의 종료 처리가 끝난 뒤 현재 권한으로 다시 읽습니다.
+    const running = this.#running;
+    if (running && running.record.context.generation !== context.generation)
+      await running.closed;
     const entries = await readProcessJournal(
       request.taskId ? this.#tasks?.recovery : this.#recovery,
       context,
@@ -1046,8 +1063,9 @@ export class SourceConversionService {
         ['running', 'cancelling', 'complete', 'partial'].includes(
           recovered.state,
         ) ||
-        (recovered.state === 'report_unconfirmed' &&
-          recovered.receiptState === 'saved')
+        (recovered.receiptState === 'saved' &&
+          (recovered.state === 'report_unconfirmed' ||
+            (recovered.reference && !recovered.report)))
       ) {
         recovered.state = 'report_unconfirmed';
         recovered.receiptState = 'unconfirmed';
@@ -1139,7 +1157,11 @@ export class SourceConversionService {
         'conversion_not_found',
         '현재 원본의 변환 요청을 찾을 수 없습니다.',
       );
-    if (this.#running?.record === record) {
+    if (
+      this.#running?.record === record &&
+      !this.#running.childClosed &&
+      record.value.state === 'running'
+    ) {
       record.value.state = 'cancelling';
       record.value.message = conversionMessage('cancelling');
       await this.#signalCancel(record, this.#running.child);
@@ -1153,6 +1175,7 @@ export class SourceConversionService {
     await this.#startSettled;
     const running = this.#running;
     if (!running) return;
+    if (running.childClosed) return running.closed;
     await this.#signalCancel(running.record, running.child);
     await stopPersonalProcess(running.child, running.closed);
   }
