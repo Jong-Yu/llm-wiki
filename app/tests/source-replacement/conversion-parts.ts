@@ -24,9 +24,12 @@ import {
   writeProcessJournal,
 } from '@main/backend/processRecovery';
 import {
+  conversionCliEventSchema,
   conversionId,
+  conversionPartStoredSchema,
   conversionStoredSchema,
 } from '@main/backend/sourceConversionProtocol';
+import { notificationDetailDataSchema } from '@contracts/notifications.contract';
 import { readConversionParts } from '@main/backend/sourceConversionParts';
 import { conversionReportSchema } from '@contracts/sourceConversion.contract';
 
@@ -51,6 +54,12 @@ function revisionOf(manifest: object): string {
 
 /** 1만 단위를 넘는 저장 보고를 부분별로 검증한 뒤 앱의 전체 보고로 복원한다. */
 export async function verifyLargeConversion(): Promise<void> {
+  await verifyConversionSize(10_001);
+  await verifyConversionSize(64_000);
+}
+
+/** 마지막 부분만 짧은 보고와 64부분을 모두 채운 보고를 각각 대조합니다. */
+async function verifyConversionSize(count: number): Promise<void> {
   const request = 'a'.repeat(32);
   const access = {
     user_id: 'tester',
@@ -83,7 +92,6 @@ export async function verifyLargeConversion(): Promise<void> {
   };
   const stored = new Map<string, unknown>();
   const parts: { part_id: string; part_revision: string }[] = [];
-  const count = 10_001;
   for (let offset = 0; offset < count; offset += 1000) {
     const id = offset.toString(16).padStart(32, '0');
     const units = [];
@@ -132,17 +140,59 @@ export async function verifyLargeConversion(): Promise<void> {
     data,
     async (id: string): Promise<unknown> => stored.get(id),
   );
-  const units = [];
-  for (const unit of result.units)
-    units.push({ ...unit, content: result.components[unit.unit_id] });
+  const units = result.units.map((unit) => ({
+    ...unit,
+    content: result.components[unit.unit_id],
+  }));
   assert.equal(
     conversionReportSchema.parse({ ...base, units }).units.length,
     count,
   );
+  if (count !== 64_000) return;
   const total =
     conversionStoredSchema.shape.data.shape.manifest.shape.unit_count;
   assert.equal(total.safeParse(64_000).success, true);
   assert.equal(total.safeParse(64_001).success, false);
+  const cli = {
+    schema_version: 1,
+    type: 'result',
+    request_id: request,
+    source_ref: base.source_ref,
+    state: 'complete',
+    format: 'docx',
+    receipt: { state: 'saved' },
+  };
+  const shape = conversionStoredSchema.shape.data.shape.manifest.shape;
+  const notification =
+    notificationDetailDataSchema.shape.conversion.unwrap().shape.manifest;
+  const first = units[0];
+  assert.ok(first);
+  for (const size of [10_001, 64_000, 64_001]) {
+    const selected: typeof units =
+      size > count
+        ? [...units, { ...first, unit_id: 'extra' }]
+        : units.slice(0, size);
+    assert.equal(
+      conversionCliEventSchema.safeParse({
+        ...cli,
+        conversion: { ...base, units: selected },
+      }).success,
+      size <= count,
+    );
+    assert.equal(shape.units.safeParse(selected).success, size <= count);
+    assert.equal(
+      notification.safeParse({ ...manifest, units: selected }).success,
+      size <= count,
+    );
+  }
+  const partUnits =
+    conversionPartStoredSchema.shape.data.shape.manifest.shape.units;
+  assert.ok(partUnits.safeParse(units.slice(0, 1000)).success);
+  assert.ok(!partUnits.safeParse(units.slice(0, 1001)).success);
+  assert.ok(shape.parts.safeParse(parts).success);
+  assert.ok(!shape.parts.safeParse([...parts, parts[0]]).success);
+  assert.ok(shape.text_bytes.safeParse(20 * 1024 * 1024).success);
+  assert.ok(!shape.text_bytes.safeParse(20 * 1024 * 1024 + 1).success);
 }
 
 /** 실제 main 복원·개인 CLI·격리 HTTP를 연결하되 OS 키체인은 시험용 AES로 대체한다. */

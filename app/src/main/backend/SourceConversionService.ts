@@ -3,10 +3,12 @@ import { matchesExpectedScope } from './readApi';
 import type { DocumentTaskService } from './DocumentTaskService';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import type { ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { access, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access, lstat, open, readdir, writeFile } from 'node:fs/promises';
 import { join, relative, resolve } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { isDeepStrictEqual } from 'node:util';
 import { readConversionParts } from './sourceConversionParts';
 import {
   conversionReportSchema,
@@ -64,6 +66,150 @@ type Running = {
   child: ChildProcess;
   closed: Promise<void>;
 };
+
+/** 개인 변환기가 만든 일반 파일만 열고 공개 파일·링크·크기 초과는 거부합니다. */
+async function privateReportFile(path: string, limit: number): Promise<Buffer> {
+  const before = await lstat(path);
+  if (
+    !before.isFile() ||
+    before.nlink !== 1 ||
+    before.size > limit ||
+    (process.platform !== 'win32' &&
+      (before.uid !== process.getuid?.() || (before.mode & 0o077) !== 0))
+  )
+    throw new Error('unsafe_conversion_file');
+  const file = await open(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    const info = await file.stat();
+    if (
+      info.ino !== before.ino ||
+      info.dev !== before.dev ||
+      info.size !== before.size
+    )
+      throw new Error('conversion_file_changed');
+    return await file.readFile();
+  } finally {
+    await file.close();
+  }
+}
+
+/** 경로가 없을 때만 미생성으로 보고 권한 오류나 링크는 재개하지 않습니다. */
+async function privateReportDirectory(path: string): Promise<boolean> {
+  const info = await lstat(path).catch((error: unknown): null => {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return null;
+    throw error;
+  });
+  if (!info) return false;
+  if (
+    !info.isDirectory() ||
+    (process.platform !== 'win32' &&
+      (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))
+  )
+    throw new Error('unsafe_conversion_directory');
+  return true;
+}
+
+/** 보고가 없는 경우와 보호·소유자·지문 대조에 실패한 경우를 구분합니다. */
+async function localReportHash(
+  root: string,
+  record: StoredRun,
+): Promise<string | null> {
+  const { requestId, source } = record.value;
+  const { active, selection } = record.context;
+  if (!record.resumeWorkDirectory) return null;
+  let work = root;
+  for (const name of ['', ...record.resumeWorkDirectory.split('/')]) {
+    work = join(work, name);
+    if (!(await privateReportDirectory(work))) return null;
+  }
+  const matches = (await readdir(work)).filter((item: string): boolean =>
+    item.startsWith(`conversion-${requestId}-`),
+  );
+  if (!matches.length) return null;
+  if (matches.length !== 1 || !matches[0])
+    throw new Error('ambiguous_conversion');
+  const directory = join(work, matches[0]);
+  if (!(await privateReportDirectory(directory))) return null;
+  const files = await readdir(directory);
+  if (!files.includes('report.json') && !files.includes('report-owner.json'))
+    return null;
+  const raw = await privateReportFile(
+    join(directory, 'report.json'),
+    128 * 1024 * 1024,
+  );
+  const hash = createHash('sha256').update(raw).digest('hex');
+  const owner: unknown = JSON.parse(
+    (
+      await privateReportFile(join(directory, 'report-owner.json'), 16384)
+    ).toString(),
+  );
+  const sourceRef = {
+    source_id: source.sourceId,
+    source_version: source.sourceVersion,
+    source_sha256: source.sourceSha256,
+    registration_revision: source.registrationRevision,
+  };
+  if (
+    (record.reportSha256 && hash !== record.reportSha256) ||
+    !isDeepStrictEqual(owner, {
+      request_id: requestId,
+      user_id: active.userId,
+      tenant: selection.tenant,
+      profile_id: selection.profile,
+      source_ref: sourceRef,
+      report_sha256: hash,
+    })
+  )
+    throw new Error('conversion_owner_mismatch');
+  const body: unknown = JSON.parse(raw.toString());
+  const empty =
+    z.object({ units: z.array(z.unknown()) }).parse(body).units.length === 0;
+  const checkpoint = await privateReportFile(
+    join(directory, empty ? 'attempt-conversion.json' : 'conversion.json'),
+    128 * 1024 * 1024,
+  );
+  const conversion: unknown = JSON.parse(checkpoint.toString());
+  const { method, complete, unread_ranges, warnings, units } =
+    conversionReportSchema.parse(conversion);
+  const state = z.object({ state: z.string() }).parse(conversion).state;
+  if (
+    (empty
+      ? state !== 'failed' ||
+        !warnings.some((value: string): boolean =>
+          value.includes('conversion_attempt_no_text'),
+        )
+      : !['complete', 'partial'].includes(state)) ||
+    !isDeepStrictEqual(body, {
+      request_id: requestId,
+      source_ref: sourceRef,
+      profile: selection.profile,
+      method,
+      complete,
+      unread_ranges,
+      warnings,
+      units: units.map((unit: (typeof units)[number]): unknown =>
+        unit.location.kind === 'table_cells'
+          ? unit
+          : {
+              ...unit,
+              location: {
+                start: null,
+                end: null,
+                sheet: null,
+                cells: null,
+                ...unit.location,
+              },
+            },
+      ),
+    })
+  )
+    throw new Error('conversion_report_mismatch');
+  return hash;
+}
 
 /** 원본 판본과 권한 범위를 함께 고정합니다. */
 function key(
@@ -625,8 +771,23 @@ export class SourceConversionService {
       if (!response.ok) {
         this.#connection.analysisAccessFailure(response);
         record.value.state = 'report_unconfirmed';
-        record.value.canResumeUpload =
-          response.error.status === 404 && !!record.resumeWorkDirectory;
+        if (
+          response.error.status === 404 &&
+          response.error.code === 'not_found'
+        ) {
+          const hash = await localReportHash(this.#options.workRoot, record);
+          if (!this.#connection.isAnalysisCurrent(context)) return;
+          if (hash) {
+            record.reportSha256 = hash;
+            record.value.canResumeUpload = true;
+          } else if (!record.submitted && !record.reportSha256) {
+            record.value.state = 'failed';
+            record.value.receiptState = 'not_submitted';
+            record.value.message =
+              '보고를 제출하기 전에 변환이 중단되었습니다. 보관한 원본에서 다시 변환해 주세요.';
+            return;
+          }
+        }
         record.value.message = record.value.canResumeUpload
           ? '변환한 내용은 이 기기에 보관되어 있습니다. 저장 계속을 누르면 아직 저장하지 못한 부분만 이어서 보냅니다.'
           : conversionMessage('report_unconfirmed');
@@ -782,6 +943,12 @@ export class SourceConversionService {
       throw new Error('recovery_attempt_mismatch');
     const snapshot =
       value.snapshot ?? (attempt ? { ...attempt, report: null } : null);
+    if (
+      snapshot &&
+      (snapshot.requestId !== value.requestId ||
+        !isDeepStrictEqual(snapshot.source, value.source))
+    )
+      throw new Error('recovery_attempt_mismatch');
     if (!this.#runs.has(key(context, request))) {
       const recovered: SourceConversionRun = snapshot
         ? sourceConversionRunSchema.parse(snapshot)
@@ -810,7 +977,17 @@ export class SourceConversionService {
       this.#runs.set(key(context, request), {
         context,
         cancelFile: '',
-        submitted: true,
+        // 보호된 실행 기록이 없는 작업 요약만으로는 제출 전 중단을 확정할 수 없습니다.
+        submitted: !(
+          value.resumeWorkDirectory &&
+          snapshot?.receiptState === 'pending' &&
+          (snapshot.state === 'running' || snapshot.state === 'cancelling') &&
+          (snapshot.progress?.stage === 'download' ||
+            snapshot.progress?.stage === 'convert') &&
+          !snapshot.reference &&
+          (!attempt || attempt.receiptState === 'pending') &&
+          attempt?.progress?.stage !== 'submit'
+        ),
         taskId: request.taskId,
         journal: entry ?? null,
         persistence: Promise.resolve(),
@@ -842,7 +1019,13 @@ export class SourceConversionService {
       this.#running?.record !== record
     ) {
       await this.#confirm(record);
-      await this.#persist(record);
+      // 일시적인 조회 실패로 제출 전 중단을 확인할 원래 진행 기록을 덮지 않습니다.
+      if (
+        record.submitted ||
+        record.reportSha256 ||
+        record.value.receiptState !== 'unconfirmed'
+      )
+        await this.#persist(record);
     }
     if (!this.#connection.isAnalysisCurrent(context))
       return apiFailure('scope_changed', '조회 중 연결이 변경되었습니다.');

@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import {
+  createHash,
+  createCipheriv,
+  createDecipheriv,
+  randomBytes,
+} from 'node:crypto';
 import { ConnectionService } from '@main/backend/ConnectionService';
 import type { AnalysisContext } from '@main/backend/ConnectionService';
 import { ProtectedRecoveryStore } from '@main/backend/ProtectedRecoveryStore';
@@ -433,6 +438,134 @@ async function finished(
     await new Promise<void>((resolve) => setTimeout(resolve, 30));
   }
   throw new Error('conversion did not finish');
+}
+
+/** 다운로드 중단은 새 변환으로, 제출 중단은 같은 요청의 확인으로 복원합니다. */
+async function verifyInterruptedConversion(): Promise<void> {
+  for (const stage of ['download', 'submit'] as const) {
+    const name = `interrupted-${stage}`;
+    const { tasks, recovery } = services(name);
+    const created = await tasks.create({
+      ...session(),
+      item,
+      targetDocument: `${name}.md`,
+    });
+    assert.ok(created.ok);
+    const { taskId, source } = created.data;
+    const snapshot: SourceConversionRun = {
+      requestId: three,
+      source,
+      state: 'running',
+      receiptState: 'pending',
+      progress: { stage, completed: 0 },
+      format: null,
+      report: null,
+      reference: null,
+      message: '변환 중',
+      diagnosticCodes: [],
+      cleanupWarning: false,
+    };
+    const resumeWorkDirectory = `exec-${name}/work`;
+    const directory = join(
+      root,
+      'conversions',
+      resumeWorkDirectory,
+      `conversion-${three}-test`,
+    );
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    await tasks.observeConversion(context, taskId, snapshot);
+    await writeProcessJournal(
+      recovery,
+      context,
+      'pending-source-conversion',
+      `task:${taskId}`,
+      {
+        requestId: three,
+        source,
+        snapshot,
+        resumeWorkDirectory,
+      },
+    );
+    const { conversions } = services(name);
+    const request = { ...session(), ...source, taskId };
+    const restored = await conversions.read(request);
+    assert.ok(restored.ok && restored.data);
+    assert.equal(restored.data.canResumeUpload, false);
+    assert.equal(
+      restored.data.receiptState,
+      stage === 'download' ? 'not_submitted' : 'unconfirmed',
+    );
+    const retry = await conversions.start({
+      ...request,
+      ocr: 'never',
+      ocrLanguage: 'eng',
+    });
+    if (stage === 'download') {
+      assert.equal(restored.data.state, 'failed');
+      assert.ok(retry.ok && retry.data);
+      assert.notEqual(retry.data.requestId, three);
+      await finished(conversions, created.data);
+      await conversions.stop();
+    } else {
+      assert.ok(!retry.ok && retry.error.code === 'report_unconfirmed');
+      const source_ref = {
+        source_id: one,
+        source_version: two,
+        source_sha256: revision,
+        registration_revision: revision,
+      };
+      const body = {
+        request_id: three,
+        profile: actor.profile_id,
+        source_ref,
+        method: 'pdf_text',
+        complete: true,
+        warnings: [],
+        unread_ranges: [],
+        units: [
+          {
+            unit_id: 'p1',
+            location: {
+              kind: 'pages',
+              start: 1,
+              end: 1,
+              sheet: null,
+              cells: null,
+            },
+            content: '원문',
+          },
+        ],
+      };
+      const report = JSON.stringify(body);
+      const report_sha256 = createHash('sha256').update(report).digest('hex');
+      await writeFile(join(directory, 'report.json'), report, { mode: 0o600 });
+      await writeFile(
+        join(directory, 'conversion.json'),
+        JSON.stringify({ ...reviewReport, ...body, state: 'complete' }),
+        { mode: 0o600 },
+      );
+      for (const user_id of ['other', actor.user_id]) {
+        await writeFile(
+          join(directory, 'report-owner.json'),
+          JSON.stringify({
+            user_id,
+            tenant: actor.tenant,
+            profile_id: actor.profile_id,
+            request_id: three,
+            source_ref,
+            report_sha256,
+          }),
+          { mode: 0o600 },
+        );
+        const checked = await conversions.read(request);
+        assert.ok(checked.ok && checked.data);
+        assert.equal(checked.data.canResumeUpload, user_id === actor.user_id);
+      }
+      await writeFile(join(directory, 'report.json'), report + ' ');
+      const changed = await conversions.read(request);
+      assert.ok(changed.ok && changed.data && !changed.data.canResumeUpload);
+    }
+  }
 }
 
 try {
@@ -933,6 +1066,7 @@ try {
     'PASS late history capacity error is visible and restart does not display a dead process as running',
   );
   assert.ok(reconciled.data.analysis);
+  await verifyInterruptedConversion();
   await verifyImportProcessing(first, failure, reconciled.data.analysis, {
     connectionId: context.active.connectionId,
     ...session().expectedScope,

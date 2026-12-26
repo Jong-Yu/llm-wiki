@@ -25,6 +25,7 @@ import type {
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import type { AnalysisProposalsApi } from './AnalysisProposalsApi';
 import type { RecoveryService } from './RecoveryService';
+import type { RecoveryEntry } from '@contracts/recovery.contract';
 import {
   createPrivateExecution,
   spawnPersonalProcess,
@@ -44,6 +45,8 @@ type ProposalConnection = Pick<
   ConnectionService,
   'analysisContext' | 'isAnalysisCurrent' | 'onScopeChanged'
 >;
+type ProposalRecovery = Pick<RecoveryService, 'capture'> &
+  Partial<Pick<RecoveryService, 'readContext' | 'removeContext'>>;
 type Running = {
   child: ChildProcess;
   closed: Promise<void>;
@@ -57,6 +60,7 @@ const revision = z.string().regex(/^[a-f0-9]{64}$/);
 const executionSchema = z.object({
   proposal_id: id,
   execution_id: id,
+  request_id: id.optional(),
   job_id: id.nullable().optional(),
   job_revision: revision.nullable().optional(),
   canonical_changed: z.literal(false),
@@ -64,6 +68,33 @@ const executionSchema = z.object({
   sentence_target: sentenceTargetSchema.optional(),
   sentence_sha256: revision.optional(),
 });
+const pendingSchema = z.object({
+  kind: z.literal('proposal-execution'),
+  request: proposalExecutionStartSchema,
+});
+
+/** 공유 저장소에서 현재 범위의 제안과 실행 ID가 일치하는 기록만 복원합니다. */
+function pendingExecution(
+  entry: RecoveryEntry,
+  context: AnalysisContext,
+): ProposalExecutionRead | null {
+  if (entry.kind !== 'pending-analysis' || !entry.key.startsWith('proposal-'))
+    return null;
+  const parsed = pendingSchema.safeParse(JSON.parse(entry.payload));
+  if (!parsed.success) return null;
+  const request = parsed.data.request;
+  if (
+    entry.key !== `proposal-${request.requestId}` ||
+    !matchesExpectedScope(request.expectedScope, context)
+  )
+    return null;
+  return {
+    connectionId: context.active.connectionId,
+    expectedScope: request.expectedScope,
+    proposalId: request.proposalId,
+    executionId: request.requestId,
+  };
+}
 
 /** 실행 경로는 renderer 입력 대신 설치된 개인 실행기 설정에서만 선택합니다. */
 async function defaultRuntime(): Promise<ProposalRuntime> {
@@ -166,7 +197,8 @@ export class ProposalExecutionService {
   #connection: ProposalConnection;
   #api: Pick<AnalysisProposalsApi, 'execute'>;
   #runtime: () => Promise<ProposalRuntime>;
-  #recovery: Pick<RecoveryService, 'capture'> | undefined;
+  #recovery: ProposalRecovery | undefined;
+  #journalRevisions = new Map<string, string>();
   #local = new Map<string, ProposalExecutionLocal>();
   #running = new Map<string, Running>();
   #starts = new ExecutionStarts();
@@ -175,7 +207,7 @@ export class ProposalExecutionService {
     connection: ProposalConnection,
     proposals: Pick<AnalysisProposalsApi, 'execute'>,
     runtime: () => Promise<ProposalRuntime> = defaultRuntime,
-    recovery?: Pick<RecoveryService, 'capture'>,
+    recovery?: ProposalRecovery,
   ) {
     this.#connection = connection;
     this.#api = proposals;
@@ -184,6 +216,7 @@ export class ProposalExecutionService {
     connection.onScopeChanged((): void => {
       void this.shutdown();
       this.#local.clear();
+      this.#journalRevisions.clear();
     });
   }
   /** 현재 인증과 UI가 읽은 범위를 다시 확인합니다. */
@@ -201,6 +234,53 @@ export class ProposalExecutionService {
       );
     return context;
   }
+  /** 저장 공간이 찬 경우 과거 실행을 조회해 확정된 기록 한 건만 비웁니다. */
+  async #recoverSpace(context: AnalysisContext): Promise<boolean> {
+    const pending = await this.#recovery?.readContext?.(
+      context,
+      'pending-analysis',
+    );
+    if (!pending?.ok || !this.#recovery?.removeContext) return false;
+    for (const entry of pending.data.entries) {
+      if (!this.#connection.isAnalysisCurrent(context)) break;
+      const request = pendingExecution(entry, context);
+      if (!request) continue;
+      const key = keyFor(request);
+      if (this.#running.has(key)) continue;
+      if (!this.#journalRevisions.has(key))
+        this.#journalRevisions.set(key, entry.revision);
+      const result = await this.read(request);
+      if (result.ok && !this.#journalRevisions.has(key)) return true;
+      if (!result.ok && result.error.status !== 404) break;
+    }
+    return false;
+  }
+
+  /** 재시작 뒤 동일 제안·실행의 판본을 서버 조회 전에 고정합니다. */
+  async #journalRevision(
+    context: AnalysisContext,
+    request: ProposalExecutionRead,
+  ): Promise<string | undefined> {
+    const key = keyFor(request);
+    const captured = this.#journalRevisions.get(key);
+    if (captured || !this.#recovery?.readContext) return captured;
+    const pending = await this.#recovery.readContext(
+      context,
+      'pending-analysis',
+    );
+    if (!pending.ok) throw new Error('recovery_unavailable');
+    const entry = pending.data.entries.find(
+      (item: RecoveryEntry): boolean =>
+        item.key === `proposal-${request.executionId}`,
+    );
+    if (
+      entry &&
+      pendingExecution(entry, context)?.proposalId === request.proposalId
+    )
+      return entry.revision;
+    return undefined;
+  }
+
   /** 읽기만으로 종료 후 실행과 후보 영수증을 재발견합니다. */
   async read(value: ProposalExecutionRead): Promise<ProposalExecutionResult> {
     const parsed = proposalExecutionReadSchema.safeParse(value);
@@ -209,6 +289,9 @@ export class ProposalExecutionService {
     const request = parsed.data;
     const context = await this.#context(request);
     if ('ok' in context) return context;
+    const journal = await this.#journalRevision(context, request).catch(
+      (): null => null,
+    );
     const result = await this.#api.execute({
       connectionId: request.connectionId,
       expectedScope: request.expectedScope,
@@ -228,6 +311,8 @@ export class ProposalExecutionService {
       !receipt.success ||
       receipt.data.proposal_id !== request.proposalId ||
       receipt.data.execution_id !== request.executionId ||
+      (receipt.data.request_id &&
+        receipt.data.request_id !== request.executionId) ||
       !this.#connection.isAnalysisCurrent(context)
     )
       return failure(
@@ -235,7 +320,7 @@ export class ProposalExecutionService {
         '실행 기록의 식별·권한 범위를 확인하지 못했습니다.',
         request.executionId,
       );
-    const local = this.#local.get(keyFor(request)) ?? idleProposalLocal();
+    let local = this.#local.get(keyFor(request)) ?? idleProposalLocal();
     let server = result.data;
     if (local.requestId) {
       const receiptResult = await this.#api.execute({
@@ -252,6 +337,31 @@ export class ProposalExecutionService {
         receiptResult.data.canonical_changed === false
       )
         server = { ...server, latest_candidate_receipt: receiptResult.data };
+      if (!this.#connection.isAnalysisCurrent(context))
+        return failure(
+          'scope_changed',
+          '연결 범위가 바뀌어 실행 결과를 숨겼습니다.',
+          request.executionId,
+        );
+    }
+    if (
+      ['candidate_ready', 'cancelled'].includes(receipt.data.state) &&
+      journal !== undefined &&
+      this.#recovery?.removeContext
+    ) {
+      const removed =
+        journal &&
+        (await this.#recovery
+          .removeContext(
+            context,
+            'pending-analysis',
+            `proposal-${request.executionId}`,
+            journal,
+          )
+          .catch((): null => null));
+      if (removed && removed.ok) this.#journalRevisions.delete(keyFor(request));
+      if (!removed || !removed.ok || removed.data.cleanupWarningCount)
+        local = { ...local, cleanupWarning: true };
       if (!this.#connection.isAnalysisCurrent(context))
         return failure(
           'scope_changed',
@@ -295,16 +405,29 @@ export class ProposalExecutionService {
           'recovery_unavailable',
           '종료 후 요청을 확인할 보호 저장을 먼저 연결해 주세요. AI를 시작하지 않았습니다.',
         );
-      if (this.#recovery) {
-        const journal = await this.#recovery.capture(
+      const recovery = this.#recovery;
+      const journalKey = `proposal-${request.requestId}`;
+      const capture = (): ReturnType<RecoveryService['capture']> =>
+        recovery.capture(
           context,
           'pending-analysis',
-          `proposal-${request.requestId}`,
+          journalKey,
           JSON.stringify({ kind: 'proposal-execution', request }),
           null,
         );
-        if (!journal.ok) return journal;
-      }
+      let journal = await capture();
+      if (
+        !journal.ok &&
+        journal.error.code === 'recovery_too_large' &&
+        (await this.#recoverSpace(context))
+      )
+        journal = await capture();
+      if (!journal.ok) return journal;
+      const entry = journal.data.entries.find(
+        (item: RecoveryEntry): boolean =>
+          item.kind === 'pending-analysis' && item.key === journalKey,
+      );
+      if (entry) this.#journalRevisions.set(startKey, entry.revision);
       attempted = true;
       const result = await this.#api.execute({
         connectionId: request.connectionId,

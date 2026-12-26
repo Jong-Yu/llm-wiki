@@ -20,6 +20,9 @@ import type {
   AnalysisProposalResult,
 } from '@contracts/analysisProposals.contract';
 import type { RecoveryResult } from '@contracts/recovery.contract';
+import { RecoveryService } from '@main/backend/RecoveryService';
+import { ProtectedRecoveryStore } from '@main/backend/ProtectedRecoveryStore';
+import { readProcessJournal } from '@main/backend/processRecovery';
 import { aiArguments } from '@main/backend/personalAi';
 import type { PersonalAi } from '@main/backend/personalAi';
 
@@ -55,6 +58,149 @@ const scope = {
   policyRevision: revision,
 };
 const session = { connectionId: 'fixture', expectedScope: scope };
+
+/** 후보가 확인된 요청만 원래 판본으로 정리하고 재시작 뒤에도 다른 실행을 보존합니다. */
+async function verifyProposalRecovery(): Promise<void> {
+  const request = {
+    ...session,
+    proposalId: one,
+    requestId: two,
+    expectedStateRevision: revision,
+    candidateRevision: null,
+    semanticCheck: false,
+  };
+  const context: AnalysisContext = {
+    active: {
+      status: 'connected',
+      connectionId: 'fixture',
+      userId: scope.userId,
+      serverUrl: 'https://fixture.invalid/api/v1/',
+      policyRevision: revision,
+      workspaces: [
+        {
+          id: 'fixture',
+          defaultProfile: 'default',
+          permissions: ['read'],
+          profiles: [{ id: 'default', domain: null, viewpoint: null }],
+        },
+      ],
+      selection: { tenant: 'fixture', profile: 'default' },
+      checkedAt: new Date().toISOString(),
+    },
+    token: 'fixture',
+    generation: 1,
+    selection: { tenant: 'fixture', profile: 'default' },
+  };
+  const connection = {
+    analysisContext: async () => context,
+    isAnalysisCurrent: () => true,
+    onScopeChanged: (): void => {},
+  };
+  // 1건만 허용해 완료된 제안이 무관한 알림까지 막는 상황을 재현합니다.
+  const journal = new RecoveryService(
+    { ...connection, getState: () => ({ ok: true, data: context.active }) },
+    new ProtectedRecoveryStore(
+      join(temp, 'proposal-recovery'),
+      {
+        availability: async () => ({
+          availability: 'protected',
+          backend: 'macos_keychain',
+        }),
+        encrypt: async (plain: string) => Buffer.from(plain),
+        decrypt: async (bytes: Buffer) => bytes.toString(),
+      },
+      1,
+    ),
+  );
+  const pending = () =>
+    readProcessJournal(journal, context, 'pending-analysis');
+  let state = 'ready';
+  const api = {
+    execute: async (
+      value: AnalysisProposalRequest,
+    ): Promise<AnalysisProposalResult> => ({
+      ok: true,
+      traceId: one,
+      data: {
+        proposal_id:
+          'proposal_id' in value.input ? value.input.proposal_id : one,
+        execution_id:
+          value.operation === 'execution-read'
+            ? value.input.execution_id
+            : value.operation === 'execution-create'
+              ? value.input.request_id
+              : two,
+        canonical_changed: false,
+        state: value.operation === 'execution-create' ? 'ready' : state,
+      },
+    }),
+  };
+  await mkdir(join(temp, 'tools'));
+  await writeFile(join(temp, 'tools', 'proposal_cli.py'), 'pass\n');
+  const runtime = async () => ({
+    projectRoot: temp,
+    privateRoot: temp,
+    python,
+    ai: { provider: 'codex' as const, cli: 'fixture', model: 'default' },
+  });
+  const service = new ProposalExecutionService(
+    connection,
+    api,
+    runtime,
+    journal,
+  );
+  const read = { ...session, proposalId: one, executionId: two };
+  assert.ok((await service.start(request)).ok);
+  await service.shutdown();
+  state = 'pending_reconcile';
+  await service.read(read);
+  const [entry] = await pending();
+  assert.ok(entry);
+  state = 'candidate_ready';
+  const restarted = new ProposalExecutionService(
+    connection,
+    api,
+    runtime,
+    journal,
+  );
+  await restarted.read({ ...read, proposalId: three });
+  assert.deepEqual(await pending(), [entry]);
+  const replaced = await journal.capture(
+    context,
+    entry.kind,
+    entry.key,
+    entry.payload,
+    entry.revision,
+  );
+  assert.ok(replaced.ok);
+  const conflict = await service.read(read);
+  assert.ok(conflict.ok && conflict.data.local.cleanupWarning);
+  assert.deepEqual(await pending(), replaced.data.entries);
+  await restarted.read(read);
+  assert.deepEqual(await pending(), []);
+  assert.ok(
+    (await journal.capture(context, entry.kind, entry.key, entry.payload, null))
+      .ok,
+  );
+  // 이미 가득 찬 저장소도 과거 후보를 대조한 후 새 요청을 보호할 수 있습니다.
+  const next = await restarted.start({ ...request, requestId: three });
+  assert.ok(next.ok && next.data.server?.state === 'candidate_ready');
+  await restarted.shutdown();
+  assert.deepEqual(await pending(), []);
+  assert.ok(
+    (
+      await journal.capture(
+        context,
+        'notification-executions',
+        'other',
+        '{}',
+        null,
+      )
+    ).ok,
+  );
+}
+await verifyProposalRecovery();
+
 let current = true;
 const listeners: Array<() => void> = [];
 const access = {
