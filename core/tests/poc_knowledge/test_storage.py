@@ -1,6 +1,7 @@
 """D-072/073 지식 저장 계약. 모든 쓰기는 TemporaryDirectory에 한정한다."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
@@ -672,6 +673,161 @@ class CorrespondenceStorageTests(KnowledgeFixture, unittest.TestCase):
             history_revision=self.reviews._history_revision(anchor["document"])))
         result = ConceptStore(self.wiki, actor=ACTOR).query(target, expansion="direct_confirmed")
         return [item["event_id"] for item in result["scope"]["expanded_via"]]
+
+    def test_reviewed_entity_retained_by_updated_policy(self):
+        draft = self.source_draft()
+        self.generate("left.md")
+        initial = self.reviews.query("left.md")
+        claim = initial["claims"][0]
+        replacement = {key: value for key, value in claim["value"].items() if key not in {"evidence", "provenance"}}
+        first = self.reviews.policy("left.md", claim_id=claim["claim_id"], replacement={**replacement, "object": "c"},
+            entities=[dict(id="c", label="C", type="system")], expected_state_revision=initial["state_revision"],
+            reason="개체 추가", actor=ACTOR)
+        entity = first["policies"][0]["entities"][0]
+        updated = self.reviews.policy("left.md", claim_id=claim["claim_id"],
+            replacement={**replacement, "object": entity["id"], "predicate": "depends_on"},
+            expected_state_revision=first["state_revision"], reason="개체 유지", actor=ACTOR)
+        draft["references"] = [dict(kind="graph", document="left.md", graph_ref=dict(layer="reviewed",
+            collection="entities", entity_id=entity["id"], snapshot=entity,
+            graph_revision=updated["graph_revision"], state_revision=updated["state_revision"]))]
+        owner, saved = self.propose(draft)
+        accepted = self.change(owner, saved["correspondence_id"], "review", action="accept")
+        self.assertEqual(accepted["source_proposal"]["applicability"], "applicable")
+        other = CorrespondenceStore(self.wiki, {**ACTOR, "domain": "other"})
+        self.assertEqual(other.query(saved["correspondence_id"])["source_proposal"]["applicability"], "other_scope")
+
+    def test_undo_restores_origin_revision_in_detail_and_knowledge_capture(self):
+        draft = self.source_draft()
+        owner, saved = self.propose(draft)
+        cid = saved["correspondence_id"]
+        accepted = self.change(owner, cid, "review", action="accept")
+        deferred = self.change(owner, cid, "review", action="defer")
+        undone = self.change(owner, cid, "review_undo", event_id=deferred["event_id"])
+        detail = owner.query(cid)
+        self.assertEqual(detail["history"][-1]["id"], undone["event_id"])
+        fallback = ConceptCapture(self.wiki, ACTOR).correspondence(cid, evaluate=False)
+        for result in (undone, detail, fallback):
+            with self.subTest(evaluation=result.get("evaluation"), receipt="history" not in result):
+                self.assertEqual(result["source_proposal"]["event_id"], undone["event_id"])
+                self.assertEqual(result["source_proposal"]["provenance"], accepted["source_proposal"]["provenance"])
+        policy = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "3"),
+                             supersedes_event_id=undone["event_id"])
+        inactive = self.change(owner, cid, "policy_undo", event_id=policy["event_id"])
+        self.assertEqual(inactive["policies"][0]["provenance"], dict(kind="action_log", event_id=None, state_revision=None))
+
+    def test_stale_policy_edit_and_undo_conflict_only_on_mutation(self):
+        draft = self.source_draft()
+        owner, saved = self.propose(draft)
+        cid = saved["correspondence_id"]
+        first = self.change(owner, cid, "policy", replacement=self.policy_value(draft, "3"))
+        edit = dict(replacement=self.policy_value(draft, "4"), judgment_id=first["policies"][0]["judgment_id"],
+                    supersedes_event_id=first["event_id"], reason="수정")
+        source = self.change(owner, cid, "review", action="defer")
+        changes = [("policy", edit), ("policy_undo", dict(event_id=first["event_id"], reason="철회")),
+                   ("review_undo", dict(event_id=source["event_id"], reason="복원"))]
+        tokens = [owner.prepare(cid, operation, change)["state_revision"] for operation, change in changes]
+        self.change(owner, cid, "policy", **{**edit, "replacement": self.policy_value(draft, "2")})
+        self.change(owner, cid, "review", action="reject")
+        before = owner.query(cid)["history"]
+        for (operation, change), token in zip(changes, tokens):
+            with self.subTest(operation=operation):
+                with self.assertRaises(CorrespondenceValidationError):
+                    owner.prepare(cid, operation, change)
+                with self.assertRaises(CorrespondenceConflictError):
+                    getattr(owner, operation)(cid, expected_state_revision=token, **change)
+        with self.assertRaises(CorrespondenceValidationError):
+            owner.policy(cid, expected_state_revision=tokens[0], **{**edit, "supersedes_event_id": source["event_id"]})
+        with self.assertRaises(CorrespondenceValidationError):
+            owner.review_undo(cid, first["event_id"], tokens[2], "다른 계층")
+        other = CorrespondenceStore(self.wiki, {**ACTOR, "domain": "other"})
+        with self.assertRaises(CorrespondenceValidationError):
+            other.policy_undo(cid, first["event_id"], tokens[1], "다른 범위")
+        self.assertEqual(owner.query(cid)["history"], before)
+
+    def test_multiline_anchor_uses_source_line_boundaries_in_both_queries(self):
+        draft = self.source_draft()
+        owner = CorrespondenceStore(self.wiki, ACTOR)
+        concepts = ConceptStore(self.wiki, actor=ACTOR)
+        for index, separator in enumerate(("\n", "\r\n", "\r", "\u2028", "\u2029")):
+            quote = "첫째" + separator + "둘째"
+            name = f"quote-{index}.md"
+            source = self.document(name, body="앞앞앞" + separator + quote + separator + "뒤", plain=True)
+            anchor = dict(document=name, source_revision=source.revision, quote=quote, start_line=2, end_line=3)
+            draft["condition"] = anchor
+            target = dict(kind="anchor", anchor=anchor, observation=dict(source_revision=source.revision,
+                          history_revision=self.reviews._history_revision(name)))
+            with self.subTest(separator=separator, query="knowledge"):
+                self.assertEqual(concepts.query(target)["target"]["status"], "current")
+            with self.subTest(separator=separator, query="correspondence"):
+                self.assertTrue(owner.query(draft=draft)["complete"])
+                anchor["start_line"] = 1
+                with self.assertRaises(CorrespondenceValidationError):
+                    owner.query(draft=draft)
+        anchor.update(start_line=1, end_line=1, quote="앞앞")
+        self.assertEqual(concepts.query(target)["target"]["status"], "ambiguous")
+        with self.assertRaises(CorrespondenceValidationError):
+            owner.query(draft=draft)
+        anchor["occurrence"] = 1
+        self.assertTrue(owner.query(draft=draft)["complete"])
+        self.assertEqual(concepts.query(target)["target"]["status"], "current")
+
+    def test_find_includes_documents_of_bound_judgment_even_after_later_review(self):
+        draft = self.source_draft()
+        owner, saved = self.propose(draft)
+        child = saved["correspondence_id"]
+        accepted = self.change(owner, child, "review", action="accept")
+        snapshot = owner.query(child)["history"][-1]["after"]
+        for endpoint, name in (("condition", "c.md"), ("concept", "d.md")):
+            source = self.document(name, plain=True)
+            draft[endpoint] = dict(document=name, source_revision=source.revision, quote=BODY.strip(), start_line=1, end_line=1)
+        draft["basis"]["link_evidence"] = [draft["condition"]]
+        draft["references"] = [dict(kind="correspondence", correspondence_id=child, event_id=accepted["event_id"],
+            correspondence_revision=accepted["correspondence_revision"], scope=None, snapshot=snapshot)]
+        _, parent = self.propose(draft)
+        cid = parent["correspondence_id"]
+        self.change(owner, cid, "review", action="accept")
+        for changed in (False, True):
+            if changed:
+                replacement = deepcopy(snapshot["value"])
+                extra = self.document("extra.md", plain=True)
+                replacement["basis"]["link_evidence"].append(dict(document="extra.md", source_revision=extra.revision,
+                    quote=BODY.strip(), start_line=1, end_line=1))
+                self.change(owner, child, "review", action="edit", replacement=replacement, decision="accepted")
+                self.assertEqual([row["correspondence_id"] for row in owner.find(["extra.md"])["results"]], [child])
+            with self.subTest(changed=changed):
+                found = owner.find(["left.md"])
+                self.assertTrue(found["complete"])
+                self.assertEqual({row["correspondence_id"] for row in found["results"]}, {child, cid})
+        path = owner._path
+        with patch.object(owner, "_path", side_effect=lambda key: self.root / "missing.json" if key == child else path(key)):
+            missing = owner.find(["left.md"])
+        self.assertFalse(missing["complete"])
+        self.assertTrue(any(row.get("correspondence_id") == cid for row in missing["skipped"]))
+
+    def test_find_stops_before_repeated_over_budget_dependency_reads(self):
+        draft = self.source_draft()
+        for _ in range(3):
+            owner, saved = self.propose(draft)
+        for name in ("left.md", "right.md"):
+            source = self.wiki.read(name)
+            self.wiki.save(name, source.content + "x" * 16384, expected_revision=source.revision)
+        budget = owner._path(saved["correspondence_id"]).stat().st_size + 24576
+        fdopen = os.fdopen
+        sizes = []
+
+        @contextmanager
+        def measured(*args, **kwargs):
+            with fdopen(*args, **kwargs) as stream:
+                yield stream
+                sizes.append(stream.tell())
+
+        with patch("core.modules.correspondences.contracts.MAX_FIND_BYTES", budget), patch("os.fdopen", measured):
+            result = owner.find(["left.md"])
+        self.assertFalse(result["complete"])
+        self.assertTrue(result["truncated"])
+        self.assertLessEqual(sum(sizes), budget)
+        self.assertEqual(sizes[1:], [len(self.wiki.read("left.md").content.encode())])
+        self.assertEqual([item["reason"] for item in result["skipped"]], ["CorrespondenceLimitError"])
 
     def test_policy_update_and_undo_keep_source_superseded(self):
         draft = self.source_draft()

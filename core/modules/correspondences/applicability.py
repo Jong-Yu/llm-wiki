@@ -9,6 +9,7 @@ owner는 공용 Store의 저장소·actor·같은 잠금 안의 협력 메서드
 
 from . import schema
 from .contracts import CorrespondenceValidationError
+from .state import _provenance
 from .state import _scope
 from .state import _states
 from copy import deepcopy
@@ -61,10 +62,15 @@ def _applicability(owner, snapshot, deps, ctx, stack=None):
         if graph_ref["layer"] == "reviewed" and provenance.get("kind") == "expert_policy":
             captured = ctx.document(document, True)
             policies = [] if captured["snapshot"] is None else captured["snapshot"].get("policies", [])
-            origin = next((policy for policy in policies if policy["decision_event_id"] == provenance.get("event_id")), None)
-            if origin is None or origin["status"] in {"inactive", "pending"}:
+            # 정책이 기존 개체를 유지하면 개체의 생성 이벤트와 현재 판단 이벤트가 다를 수 있다.
+            if graph_ref["collection"] == "entities":
+                policies = [policy for policy in policies if graph_ref["snapshot"] in policy["entities"]]
+            else:
+                policies = [policy for policy in policies if policy["decision_event_id"] == provenance.get("event_id")]
+            current = [policy for policy in policies if policy["status"] in {"active", "other_scope"}]
+            if not current:
                 return "needs_review", ["referenced graph expert policy is no longer current"]
-            if origin["scope"] != _scope(owner.actor):
+            if not any(policy["scope"] == _scope(owner.actor) for policy in current):
                 return "other_scope", ["referenced graph expert policy exact scope differs"]
     # Referenced document-policy scope remains an extra, exact restriction.
     for ref in value["references"]:
@@ -88,13 +94,13 @@ def _applicability(owner, snapshot, deps, ctx, stack=None):
 def _judgments(owner, ledger, ctx, cid, stack=None, *, structural=False):
     # 각 기록 줄기의 현재 판단을 모으고 명시적 대체/충돌을 표시한다. 여러 전문가 판단을 조용히 하나로 합치지 않는다.
     result = []
+    by_id = {event["id"]: event for event in ledger["events"]}
     for event in _states(ledger).values():
         snap = event["after"]
         deps = ctx.collect([snap["value"]], cid, stack)
         applicability, reasons = (owner._structural_applicability(snap, deps) if structural else owner._applicability(snap, deps, ctx, stack or [cid]))
-        result.append({**deepcopy(snap), "event_id": event["id"], "judgment_id": event["judgment_id"], "lane": event["lane"], "applicability": applicability, "reasons": reasons, "conflict_refs": [], "provenance": {"kind": "action_log" if event["lane"] == "expert" else snap["value"]["basis"]["kind"], "event_id": snap["origin_event_id"], "state_revision": event["base_state_revision"]}})
+        result.append({**deepcopy(snap), "event_id": event["id"], "judgment_id": event["judgment_id"], "lane": event["lane"], "applicability": applicability, "reasons": reasons, "conflict_refs": [], "provenance": _provenance(event, by_id)})
     # 되돌림은 원래 판단을 복원한다. 같은 판단을 새로 수정한 이벤트까지 대체하지 않는다.
-    by_id = {event["id"]: event for event in ledger["events"]}
     by_origin = {item["origin_event_id"]: item for item in result if item["origin_event_id"] is not None}
     for policy in result:
         if policy["lane"] != "expert" or policy["decision"] != "active" or policy["applicability"] != "applicable":

@@ -9,6 +9,7 @@ from core.modules.reviews.state import _is_policy
 from .values import _latest
 from core.modules.reviews.state import _policy_key
 from copy import deepcopy
+from core.modules.correspondences.evidence import _anchor_occurrences
 from core.modules.ontology.anchors import is_source_anchor
 
 
@@ -81,21 +82,12 @@ def _anchor_status(anchor, entry):
     if source["revision"] != anchor["source_revision"]:
         return "version_changed"
     lines = source["content"].splitlines(keepends=True)
-    start, end = anchor["start_line"], anchor["end_line"]
-    if end > len(lines):
+    if anchor["end_line"] > len(lines):
         return "missing"
-    section = "".join(lines[start - 1:end])
-    offsets, position = [], 0
-    while True:
-        position = section.find(anchor["quote"], position)
-        if position < 0:
-            break
-        if section[:position].count("\n") == 0 and section[:position + len(anchor["quote"])].rstrip("\r\n").count("\n") == end - start:
-            offsets.append(position)
-        position += 1
-    if not offsets or anchor.get("occurrence", 0) >= len(offsets):
+    count = _anchor_occurrences(lines, anchor)
+    if anchor.get("occurrence", 0) >= count:
         return "missing"
-    return "ambiguous" if len(offsets) > 1 and "occurrence" not in anchor else "current"
+    return "ambiguous" if count > 1 and "occurrence" not in anchor else "current"
 
 def _resolve(self, target, docs, correspondences):
     # target의 의미 사본과 정확한 버전을 현재 캡처에 맞춰 확인한다. ID가 남아 있어도 내용이 달라지면 현재 대상으로 쓰지 않는다.

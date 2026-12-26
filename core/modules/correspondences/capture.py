@@ -35,6 +35,7 @@ class _Capture:
         self.closure_cache = {}
         self.total_bytes = 0
         self.byte_limit = limits.MAX_CAPTURE_BYTES if byte_limit is None else byte_limit
+        self.budget_exhausted = False
         self.application_context = owner._application_context(application_context)
         self.at = datetime.now(timezone.utc) if as_of is None else schema.instant(as_of, "as_of")
 
@@ -50,20 +51,26 @@ class _Capture:
             self.raw[key] = None
             return None
         try:
-            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode):
                 raise corrupt("Dependency must be a regular file")
+            if limit is not None and info.st_size > limit:
+                raise corrupt("Stored component exceeds its byte limit")
+            if info.st_size > self.byte_limit - self.total_bytes:
+                self.budget_exhausted = True
+                raise CorrespondenceLimitError("Dependency capture exceeds its byte budget")
             with os.fdopen(descriptor, "rb") as stream:
                 descriptor = None
-                budget = self.byte_limit - self.total_bytes
-                raw = stream.read((budget if limit is None else min(limit, budget)) + 1)
+                # 읽다가 실패해도 이미 사용한 예산을 다음 대응에서 다시 쓰지 않는다.
+                self.total_bytes += info.st_size
+                raw = stream.read(info.st_size)
+                self.total_bytes -= info.st_size - len(raw)
+                after = os.fstat(stream.fileno())
+                if len(raw) != info.st_size or after.st_size != info.st_size or after.st_mtime_ns != info.st_mtime_ns:
+                    raise OSError("의존 자료를 읽는 동안 파일이 변경되었습니다.")
         finally:
             if descriptor is not None:
                 os.close(descriptor)
-        if limit is not None and len(raw) > limit:
-            raise corrupt("Stored component exceeds its byte limit")
-        if self.total_bytes + len(raw) > self.byte_limit:
-            raise CorrespondenceLimitError("Dependency capture exceeds its byte budget")
-        self.total_bytes += len(raw)
         self.raw[key] = raw
         return raw
 
@@ -72,6 +79,16 @@ class _Capture:
             raw = self.read(self.owner._path(cid), limits.MAX_CORRESPONDENCE_BYTES)
             self.ledgers[cid] = (raw, None if raw is None else self.owner._ledger(raw, cid))
         return self.ledgers[cid]
+
+    def referenced_ledger(self, cid, stack, reached):
+        if cid in stack:
+            raise CorrespondenceValidationError("Correspondence dependency cycles are forbidden")
+        if len(stack) > limits.MAX_REFERENCE_DEPTH:
+            raise CorrespondenceLimitError("Correspondence reference depth exceeds four")
+        reached.add(cid)
+        if len(reached) > limits.MAX_DEPENDENCY_CORRESPONDENCES:
+            raise CorrespondenceLimitError("Correspondence closure exceeds eight other ledgers")
+        return self.ledger(cid)
 
     def document(self, document, full=False):
         owner = self.owner
@@ -190,14 +207,7 @@ class _Capture:
         references = list({_hash(ref): ref for ref in references}.values())
         for ref in references:
             cid = ref["correspondence_id"]
-            if cid in stack:
-                raise CorrespondenceValidationError("Correspondence dependency cycles are forbidden")
-            if len(stack) > limits.MAX_REFERENCE_DEPTH:
-                raise CorrespondenceLimitError("Correspondence reference depth exceeds four")
-            reached.add(cid)
-            if len(reached) > limits.MAX_DEPENDENCY_CORRESPONDENCES:
-                raise CorrespondenceLimitError("Correspondence closure exceeds eight other ledgers")
-            raw, ledger = self.ledger(cid)
+            raw, ledger = self.referenced_ledger(cid, stack, reached)
             if ledger is None:
                 row = {"correspondence_id": cid, "correspondence_revision": None, "dependencies_digest": None, "status": "missing", "references": []}
                 status, current_id = "missing", None

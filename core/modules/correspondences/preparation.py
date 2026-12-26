@@ -21,6 +21,10 @@ from core.common.json_codec import canonical_json_hash as _hash
 from hashlib import sha256
 
 
+class _SupersededTarget(CorrespondenceValidationError):
+    """준비할 때는 잘못된 대상이고, 준비한 변경을 저장할 때는 충돌이다."""
+
+
 def _change(owner, operation, change):
     if operation not in {"review", "review_undo", "policy", "policy_undo"}:
         raise CorrespondenceValidationError("unsupported prepare operation")
@@ -75,15 +79,20 @@ def _plan(owner, cid, ledger, operation, change, *, validate_actor=True):
             raise CorrespondenceValidationError("policy belongs to another exact domain/viewpoint")
         if previous is not None:
             first = next(item for item in ledger["events"] if item["lane"] == "expert" and item["judgment_id"] == judgment)
-            if replacement["business_scope"] != first["after"]["value"]["business_scope"] or change["supersedes_event_id"] != previous["id"]:
+            if replacement["business_scope"] != first["after"]["value"]["business_scope"] or change["supersedes_event_id"] is None:
                 raise CorrespondenceValidationError("existing judgment requires fixed scope and latest explicit supersedes_event_id")
         supersedes = change["supersedes_event_id"]
         if supersedes is not None:
-            target = next((event for event in states.values() if event["id"] == supersedes), None)
+            target = next((event for event in ledger["events"] if event["id"] == supersedes), None)
             if target is None or target["after"]["value"] is None or target["after"]["value"]["business_scope"] != replacement["business_scope"]:
                 raise CorrespondenceValidationError("supersession requires latest judgment and exact business scope")
-            if validate_actor and target["lane"] == "expert" and target["after"]["policy_scope"] != _scope(owner.actor):
+            if previous is not None and (target["lane"], target["judgment_id"]) != (lane, judgment):
+                raise CorrespondenceValidationError("existing judgment requires fixed scope and latest explicit supersedes_event_id")
+            latest = states[(target["lane"], target["judgment_id"])]
+            if (validate_actor or target is not latest) and target["lane"] == "expert" and target["after"]["policy_scope"] != _scope(owner.actor):
                 raise CorrespondenceValidationError("cannot supersede another exact policy scope")
+            if target is not latest:
+                raise _SupersededTarget("대체하려는 판단이 이미 변경되었습니다.")
         source = states[("source", None)]
         if source["after"]["decision"] == "accepted" and source["after"]["value"]["business_scope"] == replacement["business_scope"] and previous is None and supersedes != source["id"]:
             raise CorrespondenceValidationError("replacing accepted source requires its latest explicit event")
@@ -95,11 +104,12 @@ def _plan(owner, cid, ledger, operation, change, *, validate_actor=True):
         lane, judgment = undo["lane"], undo["judgment_id"]
         if (operation == "review_undo") != (lane == "source"):
             raise CorrespondenceValidationError("review and policy undo permissions cannot substitute")
-        if states[(lane, judgment)] is not undo:
-            raise CorrespondenceValidationError("undo only the latest event in this lane/judgment")
-        before, after = deepcopy(undo["after"]), deepcopy(undo["before"])
-        if validate_actor and lane == "expert" and before["policy_scope"] != _scope(owner.actor):
+        latest = states[(lane, judgment)]
+        if (validate_actor or undo is not latest) and lane == "expert" and undo["after"]["policy_scope"] != _scope(owner.actor):
             raise CorrespondenceValidationError("undo requires the same exact policy scope")
+        if undo is not latest:
+            raise _SupersededTarget("되돌리려는 판단이 이미 변경되었습니다.")
+        before, after = deepcopy(undo["after"]), deepcopy(undo["before"])
     return lane, judgment, before, after, undo
 
 

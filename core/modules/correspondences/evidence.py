@@ -15,6 +15,24 @@ from hashlib import sha256
 from core.modules.documents.metadata import parse_document
 
 
+def _anchor_occurrences(lines, anchor):
+    # 줄바꿈을 포함한 원문에서 첫 줄에 시작하고 마지막 줄까지 닿는 인용만 센다.
+    start, end = anchor["start_line"], anchor["end_line"]
+    section = "".join(lines[start - 1:end])
+    quote = anchor["quote"]
+    first_end = len(lines[start - 1])
+    last_start = len(section) - len(lines[end - 1])
+    count = 0
+    position = max(0, last_start - len(quote) + 1)
+    while position < first_end:
+        position = section.find(quote, position)
+        if position < 0 or position >= first_end:
+            break
+        count += 1
+        position += 1
+    return count
+
+
 def _validate_anchor(owner, anchor, ctx):
     # 인용이 지정 원문 revision의 실제 줄/발생 위치에 있는지 검사한다. 같은 문구의 다른 발생 위치와 섞지 않는다.
     captured = ctx.document(anchor["document"], "graph_ref" in anchor)
@@ -29,19 +47,9 @@ def _validate_anchor(owner, anchor, ctx):
         raise CorrespondenceValidationError("Anchor evidence must be in the document body")
     if end > len(lines):
         raise CorrespondenceValidationError("Anchor line range is outside source")
-    section = "".join(lines[start - 1:end])
-    quote = anchor["quote"]
-    offsets, position = [], 0
-    while True:
-        position = section.find(quote, position)
-        if position < 0:
-            break
-        # The quote must actually start/end on the stated lines.
-        if section[:position].count("\n") == 0 and section[:position + len(quote)].rstrip("\r\n").count("\n") == end - start:
-            offsets.append(position)
-        position += 1
+    count = _anchor_occurrences(lines, anchor)
     occurrence = anchor.get("occurrence", 0)
-    if not offsets or occurrence >= len(offsets) or (len(offsets) > 1 and "occurrence" not in anchor):
+    if occurrence >= count or (count > 1 and "occurrence" not in anchor):
         raise CorrespondenceValidationError("Anchor quote/line/occurrence does not match the current source")
     if "graph_ref" in anchor:
         owner._validate_graph(anchor["document"], anchor["graph_ref"], ctx)
