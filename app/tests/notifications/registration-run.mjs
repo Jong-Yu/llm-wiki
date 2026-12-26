@@ -306,14 +306,137 @@ try {
   await expect(entries).toHaveCount(0);
   pass('포커스 갱신과 부분 실패 때 이전 쪽 검색 결과 유지 / 권한 회수 때 제거');
 
+  // 읽던 목록을 갱신하는 사이 이동해도 같은 접근 범위에서 읽음을 한 번 저장합니다.
+  async function openDuringRefresh() {
+    await reset('/notifications');
+    await expect(entries).toHaveCount(5);
+    await page.evaluate(() => {
+      const bridge = window.wiki.notifications;
+      const read = bridge.list;
+      bridge.list = async (request) => {
+        if (request.filter !== 'all') return read(request);
+        bridge.list = read;
+        await new Promise((resolve) => (window.releaseList = resolve));
+        return read(request);
+      };
+      window.dispatchEvent(new Event('focus'));
+    });
+    await expect(refreshList).toBeDisabled();
+    await entries.first().getByRole('button', { name: '내용 확인' }).click();
+    await available();
+  }
+  await openDuringRefresh();
+  await page.evaluate(() => window.releaseList());
+  await expect.poll(async () => (await snapshot()).calls.markRead).toBe(1);
+  await page.goBack();
+  await expect(entries).toHaveCount(5);
+  await expect(
+    entries.first().getByRole('img', { name: '읽지 않음' }),
+  ).toHaveCount(0);
+  assert.ok((await snapshot()).items[0].read_at);
+  pass('갱신 중 연 알림도 이동 후 읽음 저장 및 목록 반영');
+
+  await openDuringRefresh();
+  await control('deny');
+  await page.evaluate(() => window.releaseList());
+  await page.goBack();
+  await expect(list().getByText('소식을 불러오지 못했습니다')).toBeVisible();
+  await expect(entries).toHaveCount(0);
+  assert.equal((await snapshot()).calls.markRead ?? 0, 0);
+  pass('갱신 중 접근 회수 시 대기하던 읽음 요청 폐기');
+
+  // 100건씩 나눠 쓰는 중 마지막 요청만 실패하고 목록 재조회는 성공합니다.
+  await reset('/notifications');
+  await expect(entries).toHaveCount(5);
+  await page.evaluate(() => {
+    const bridge = window.wiki.notifications;
+    const read = bridge.list;
+    const template = window.__notifications.snapshot().items[0];
+    const items = Array.from({ length: 101 }, (_, index) => ({
+      ...template,
+      notification_id: index.toString(16).padStart(32, '0'),
+      title: `읽음 확인 ${index + 1}`,
+    }));
+    window.readChunks = [];
+    bridge.list = async (request) => {
+      const result = await read(request);
+      const offset = Number(request.cursor);
+      const next = offset + request.limit;
+      return {
+        ok: true,
+        data: {
+          ...result.data,
+          items: structuredClone(items.slice(offset, next)),
+          total_count: items.length,
+          next_cursor: next < items.length ? String(next) : null,
+          unread_count: items.filter((item) => !item.read_at).length,
+        },
+      };
+    };
+    bridge.markRead = async ({ notificationIds }) => {
+      window.readChunks.push(notificationIds.length);
+      if (window.readChunks.length === 2)
+        return {
+          ok: false,
+          error: {
+            code: 'storage_busy',
+            message: '읽음 상태를 저장하지 못했습니다.',
+          },
+        };
+      for (const item of items) {
+        if (notificationIds.includes(item.notification_id))
+          item.read_at = new Date().toISOString();
+      }
+      return { ok: true, data: { updated: notificationIds.length } };
+    };
+  });
+  await refreshList.click();
+  await expect(entries).toHaveCount(50);
+  await action('이전 알림 더 보기').click();
+  await expect(entries).toHaveCount(100);
+  await action('이전 알림 더 보기').click();
+  await expect(entries).toHaveCount(101);
+  const anchor = entries.nth(71);
+  await anchor.scrollIntoViewIfNeeded();
+  const position = await anchor.boundingBox();
+  const beforeFocus = (await snapshot()).calls.list;
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect
+    .poll(async () => (await snapshot()).calls.list)
+    .toBeGreaterThan(beforeFocus);
+  await expect(refreshList).toBeEnabled();
+  await expect(entries).toHaveCount(101);
+  assert.deepEqual(await anchor.boundingBox(), position);
+  await expect(action('이전 알림 더 보기')).toHaveCount(0);
+  pass('포커스 갱신 뒤에도 세 쪽의 알림과 읽던 행 위치 유지');
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(1);
+  await refreshList.click();
+  await expect(refreshList).toBeEnabled();
+  await expect(list().getByRole('alert')).toContainText(
+    '읽음 상태를 저장하지 못했습니다.',
+  );
+  await expect(list().getByRole('alert')).toContainText('100건');
+  assert.deepEqual(await page.evaluate(() => window.readChunks), [100, 1]);
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(0);
+  await expect(list().getByRole('alert')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => window.readChunks), [100, 1, 1]);
+  pass('읽음 일부 실패는 재조회 뒤에도 안내하고 다시 시도할 때 남은 건만 저장');
+
   await reset('/notifications');
   await expect(entries).toHaveCount(5);
   await page.evaluate(() => {
     window.newsSeen = 0;
+    window.newsKeys = ['설계', '검토'];
     window.wiki.workspace = {
-      execute: async ({ operation }) => {
+      execute: async ({ operation, input }) => {
         if (operation === 'newsSeen') window.newsSeen++;
-        const items = ['설계', '검토'].map((key) => ({
+        if (operation === 'newsDismiss')
+          window.newsKeys = window.newsKeys.filter(
+            (key) => !input.keys.includes(key),
+          );
+        const items = window.newsKeys.map((key) => ({
           kind: 'relations_ready',
           key,
           document: key + '.md',
@@ -321,15 +444,19 @@ try {
           count: 1,
           unread: !window.newsSeen,
         }));
+        if (operation === 'newsQuery' && window.delayNews) {
+          window.delayNews = false;
+          await new Promise((resolve) => (window.releaseNews = resolve));
+        }
         return {
           ok: true,
           data: {
             data: {
               items,
-              total_count: 2,
-              unread_count: window.newsSeen ? 0 : 2,
+              total_count: items.length,
+              unread_count: window.newsSeen ? 0 : items.length,
               window_days: 7,
-              complete: true,
+              complete: !window.partialNews,
             },
           },
         };
@@ -351,11 +478,75 @@ try {
   await search.fill('설계');
   await expect(list().locator('[data-news-row]')).toHaveCount(1);
   await expect(mark).toBeDisabled();
+  const markNews = list().getByRole('button', { name: '문서 소식 모두 읽음' });
+  await expect(markNews).toBeDisabled();
   await search.fill('관계 추출 결과');
-  await mark.click();
+  await expect(mark).toBeDisabled();
+  await markNews.click();
   assert.equal(await page.evaluate(() => window.newsSeen), 1);
   assert.equal((await snapshot()).calls.markRead, 1);
   pass('검색된 미독 알림만 저장 / 미독 소식 전체가 보일 때만 소식 읽음');
+
+  await search.fill('');
+  await page.evaluate(() => (window.newsSeen = 0));
+  await refreshList.click();
+  await expect(markNews).toBeEnabled();
+  await mark.click();
+  await expect(entries.getByRole('img', { name: '읽지 않음' })).toHaveCount(0);
+  assert.equal(await page.evaluate(() => window.newsSeen), 0);
+  pass('전체 목록에서도 표시된 알림 읽음과 문서 소식 모두 읽음 분리');
+
+  await page.evaluate(() => (window.delayNews = true));
+  await refreshList.click();
+  await page.waitForFunction(() => !!window.releaseNews);
+  const newsRows = list().locator('[data-news-row]');
+  await newsRows.first().getByRole('button', { name: /소식 지우기/ }).click();
+  await expect(newsRows).toHaveCount(1);
+  await page.evaluate(() => window.releaseNews());
+  await settle();
+  await expect(newsRows).toHaveCount(1);
+  pass('삭제 전 시작한 조회가 늦게 끝나도 지운 소식은 다시 표시하지 않음');
+
+  await page.evaluate(() => {
+    window.partialNews = true;
+    const bridge = window.wiki.notifications;
+    const read = bridge.list;
+    bridge.list = async (request) => {
+      const result = await read(request);
+      return {
+        ok: true,
+        data: {
+          ...result.data,
+          items: [],
+          total_count: 0,
+          unread_count: 0,
+          next_cursor: null,
+        },
+      };
+    };
+  });
+  await refreshList.click();
+  const partial = list().getByRole('alert');
+  await expect(partial).toContainText('일부 문서');
+  await expect(newsRows).toHaveCount(1);
+  await search.fill('없는 문서');
+  await expect(
+    list().getByText('찾는 소식이 없습니다', { exact: true }),
+  ).toHaveCount(0);
+  await expect(list()).toContainText('확인한 범위');
+  await search.fill('');
+  await page.evaluate(() => (window.newsKeys = []));
+  await partial.getByRole('button', { name: '소식 다시 불러오기' }).click();
+  await expect(list().locator('[data-news-row]')).toHaveCount(0);
+  await expect(partial).toBeVisible();
+  await expect(list()).toContainText('확인한 범위');
+  await page.evaluate(() => (window.partialNews = false));
+  await partial.getByRole('button', { name: '소식 다시 불러오기' }).click();
+  await expect(partial).toHaveCount(0);
+  await expect(list().getByText('새 소식이 없습니다')).toBeVisible();
+  pass(
+    '일부 문서 누락은 조회와 검색 및 빈 결과에 표시하고 완전한 재조회 뒤 해제',
+  );
   await reset('/notifications');
   await expect(entries).toHaveCount(5);
 
