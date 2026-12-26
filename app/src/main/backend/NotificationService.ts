@@ -85,6 +85,10 @@ type Analysis = Pick<
 const envelope = z.object({
   data: z.looseObject({ access: notificationAccessSchema }),
 });
+const executionDetail = notificationDetailDataSchema.pick({
+  workflow: true,
+  access: true,
+});
 const pendingApproval = z.object({
   workflowId: z.string(),
   requestId: z.string(),
@@ -274,12 +278,11 @@ export class NotificationService {
         : null;
     const result = await this.#api(
       context,
-      `notification-workflows/${reference.conversion_id}`,
+      `notification-workflows/${reference.conversion_id}?include_content=false`,
     );
     if (!result.ok)
       return result.error.code === 'not_found' && !claimId ? null : result;
-    const detail = notificationDetailDataSchema.parse(result.value);
-    const workflow = detail.workflow;
+    const { workflow } = executionDetail.parse(result.value);
     if (workflow.blocked_reason)
       return apiFailure(
         workflow.blocked_reason,
@@ -604,6 +607,19 @@ export class NotificationService {
         if (approval.requestId === workflow.approval.request_id)
           await removeProcessJournal(this.#recovery, context, pending);
       }
+    }
+    // 서버에서 완료를 확인한 등록만 정리해 중단된 실행의 재확보 정보를 보존합니다.
+    if (workflow.state === 'complete' && workflow.execution?.job_id) {
+      const entry = (
+        await readProcessJournal(
+          this.#recovery,
+          context,
+          'notification-executions',
+        )
+      ).find(
+        (item: RecoveryEntry): boolean => item.key === workflow.workflow_id,
+      );
+      if (entry) await removeProcessJournal(this.#recovery, context, entry);
     }
     return { ok: true, data };
   }

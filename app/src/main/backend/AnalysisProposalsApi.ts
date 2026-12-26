@@ -227,10 +227,10 @@ export class AnalysisProposalsApi {
     delete input.proposal_id;
     delete input.execution_id;
     delete input.job_id;
-    const body =
-      route.method === 'GET'
-        ? undefined
-        : JSON.stringify({ ...input, profile: context.selection.profile });
+    // 분석 작업 취소는 작업 판본과 사유만 받습니다.
+    if (route.method === 'POST' && request.operation !== 'execution-cancel')
+      input.profile = context.selection.profile;
+    const body = route.method === 'GET' ? undefined : JSON.stringify(input);
     if (body && Buffer.byteLength(body, 'utf8') > 8 * 1024 * 1024)
       return {
         ok: false,

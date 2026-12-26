@@ -7,6 +7,7 @@ import { ConnectionService } from '@main/backend/ConnectionService';
 import type { AnalysisContext } from '@main/backend/ConnectionService';
 import { QuestionRunService } from '@main/backend/QuestionRunService';
 import { AnalysisService } from '@main/backend/AnalysisService';
+import { AnalysisProposalsApi } from '@main/backend/AnalysisProposalsApi';
 import { ProposalExecutionService } from '@main/backend/ProposalExecutionService';
 import {
   AccountUsageService,
@@ -168,6 +169,67 @@ connection.onScopeChanged = (listener: () => void): void => {
   listeners.push(listener);
 };
 connection.analysisAccessFailure = (): void => {};
+// 추출 실행 중단은 작업 취소 본문만 보내고 실행 재조회에는 관점을 유지합니다.
+const savedFetch = globalThis.fetch;
+const api = new AnalysisProposalsApi(connection);
+const reason = '재추출 중단';
+let jobState = 'claimed';
+globalThis.fetch = async (
+  input: string | URL | Request,
+  options?: RequestInit,
+): Promise<Response> => {
+  const url = new URL(String(input));
+  if (options?.method === 'POST') {
+    assert.equal(
+      url.pathname,
+      `/api/v1/tenants/fixture/analysis-jobs/${two}/cancel`,
+    );
+    assert.equal(url.search, '');
+    assert.deepEqual(JSON.parse(String(options.body)), {
+      expected_job_revision: revision,
+      reason,
+    });
+    jobState = 'cancelled';
+  } else {
+    assert.equal(
+      url.pathname,
+      `/api/v1/tenants/fixture/analysis-proposals/${one}/executions/${three}`,
+    );
+    assert.equal(url.searchParams.get('profile'), scope.profileId);
+  }
+  return Response.json({
+    data: { access: actor, job_id: two, state: jobState },
+    meta: { trace_id: one },
+  });
+};
+try {
+  context.active.workspaces.push({
+    id: scope.tenant,
+    permissions: ['read', 'source_write'],
+    defaultProfile: scope.profileId,
+    profiles: [{ id: scope.profileId, domain: null, viewpoint: null }],
+  });
+  const cancelled = await api.execute({
+    ...session,
+    operation: 'execution-cancel',
+    input: {
+      proposal_id: one,
+      job_id: two,
+      expected_job_revision: revision,
+      reason,
+    },
+  });
+  assert.ok(cancelled.ok && cancelled.data.state === 'cancelled');
+  const observed = await api.execute({
+    ...session,
+    operation: 'execution-read',
+    input: { proposal_id: one, execution_id: three },
+  });
+  assert.ok(observed.ok && observed.data.state === 'cancelled');
+} finally {
+  context.active.workspaces.pop();
+  globalThis.fetch = savedFetch;
+}
 const project = join(temp, 'runtime');
 await mkdir(join(project, 'tools'), { recursive: true, mode: 0o700 });
 const script =
