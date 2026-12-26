@@ -21,6 +21,7 @@ MAX_PICTURE_BYTES = 20 * 1024 * 1024
 TEXT_BOX = "[글상자]"
 SECTIONS = (("header", "머리글"), ("footer", "바닥글"), ("footnotes", "각주"), ("endnotes", "미주"), ("comments", "메모"))
 _PAGE_NUMBER = re.compile(r"(?:page|of|쪽|페이지|\d|[\s\-–—/|.·])*", re.I)
+_PAGE_FIELD = re.compile(r"\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b", re.I)
 
 
 def _walk(node):
@@ -31,12 +32,37 @@ def _walk(node):
             yield from _walk(child)
 
 
-def _text(node):
+def _pagination_results(root):
+    """쪽 번호 필드의 표시값만 제외한다. 필드가 중첩되거나 명령이 여러 instrText에 나뉠 수 있다."""
+    excluded = set()
+    fields = []
+    items = list(_walk(root))
+    for index, item in enumerate(items):
+        if item.tag == W + "fldSimple" and _PAGE_FIELD.match(item.get(W + "instr", "")):
+            excluded.update(item.iter())
+        elif item.tag == W + "instrText" and fields:
+            fields[-1]["code"].append(item.text or "")
+        elif item.tag == W + "fldChar":
+            kind = item.get(W + "fldCharType")
+            if kind == "begin":
+                fields.append({"code": [], "start": None})
+            elif kind == "separate" and fields and _PAGE_FIELD.match("".join(fields[-1]["code"])):
+                fields[-1]["start"] = index + 1
+            elif kind == "end" and fields:
+                start = fields.pop()["start"]
+                if start is not None:
+                    excluded.update(items[start:index])
+    return excluded
+
+
+def _text(node, *, excluded=()):
     """문단마다 한 줄. 글상자 안의 글은 바깥 문단에 섞지 않는다."""
     lines = []
     for paragraph in [item for item in [node, *_walk(node)] if item.tag == W + "p"]:
         line = ""
         for item in _walk(paragraph):
+            if item in excluded:
+                continue
             owner = next(parent for parent in item.iterancestors() if parent.tag == W + "p")
             if owner is not paragraph:
                 continue
@@ -117,13 +143,7 @@ def package_notes(document, result):
             root = etree.fromstring(part.blob, etree.XMLParser(resolve_entities=False, no_network=True))
         kind = match[1]
         if kind in {"header", "footer"}:
-            value = _text(root)
-            codes = " ".join([item.text or "" for item in root.iter(W + "instrText")]
-                             + [item.get(W + "instr") or "" for item in root.iter(W + "fldSimple")])
-            if "PAGE" in codes:
-                # 저장할 때의 쪽 번호가 끝에 남아 있으면 같은 바닥글이 여러 개로 보인다.
-                value = re.sub(r"[\s·|/\-–—]*\d+$", "", value)
-            values = [value]
+            values = [_text(root, excluded=_pagination_results(root))]
             if any(item.tag in {A + "blip", VML + "imagedata"} for item in _walk(root)):
                 result.note("header_or_footer_picture_not_ocr", kind, unread=False)
         else:

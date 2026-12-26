@@ -8,9 +8,10 @@ from pathlib import Path
 import tempfile
 import time
 from .source_conversion_formats import convert_file
+from .source_conversion_report import CheckpointError
 
 
-class CheckpointWriteError(OSError):
+class CheckpointWriteError(CheckpointError):
     """checkpoint 실패의 종류와 숫자만 전달하고 경로·예외 원문은 보관하지 않는다."""
 
     def __init__(self, error):
@@ -28,6 +29,13 @@ def transient_checkpoint_error(error):
 
 def atomic_json(path, value):
     """이번 실행 전용 디렉터리의 checkpoint만 원자적으로 교체한다."""
+    try:
+        _write_json(path, value)
+    except OSError as error:
+        raise CheckpointWriteError(error) from None
+
+
+def _write_json(path, value):
     path = Path(path)
     descriptor, name = tempfile.mkstemp(prefix=".conversion-", dir=path.parent)
     try:
@@ -45,8 +53,6 @@ def atomic_json(path, value):
                 if not transient_checkpoint_error(error) or attempt == 7:
                     raise
                 time.sleep(min(.01 * 2 ** attempt, .2))
-    except OSError as error:
-        raise CheckpointWriteError(error) from None
     finally:
         Path(name).unlink(missing_ok=True)
 
@@ -63,9 +69,9 @@ class Checkpoints:
         self.path, self.next, self.waiting = path, 0.0, None
 
     def __call__(self, value):
+        self.waiting = value
         started = time.monotonic()
         if value.get("state") == "running" and started < self.next:
-            self.waiting = value
             return
         atomic_json(self.path, value)
         self.waiting = None

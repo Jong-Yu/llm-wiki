@@ -21,7 +21,7 @@ from zipfile import BadZipFile, ZipFile
 from core.runtime.client_process import no_window_options
 from . import source_conversion_relations as relations_view
 from .office_runtime import find_libreoffice, office_environment
-from .source_conversion_report import MAX_TEXT, OutputLimit
+from .source_conversion_report import CheckpointError, MAX_TEXT, OutputLimit
 
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -286,38 +286,53 @@ def _smartart_text(node, archive, relations, result, scope):
                 result.note("smartart_connection_not_resolved", scope)
         # 데이터 문자열이 있어도 렌더링·그림·색으로만 표현된 의미를 읽은 것은 아니다.
         result.note("smartart_layout_and_visual_content_not_read", scope)
+    except CheckpointError:
+        raise
     except (KeyError, ValueError, ET.ParseError, BadZipFile, OSError, NotImplementedError):
         result.note("smartart_data_not_read", scope)
     return output
 
 
-def _picture_fraction(node, slide_size):
+def _group_transform(node, transform):
+    xfrm = node.find(P + "grpSpPr/" + A + "xfrm")
+    return transform.child(xfrm) if xfrm is not None else transform
+
+
+def _inherited_pictures(root):
+    """레이아웃·마스터의 그림을 XML 순서로 찾으며 상위 그룹의 배율을 누적한다."""
+    stack = [(root, relations_view.Transform())]
+    while stack:
+        node, transform = stack.pop()
+        if node.tag == P + "pic":
+            yield node, transform
+        elif node.tag == P + "grpSp":
+            transform = _group_transform(node, transform)
+        stack.extend((child, transform) for child in reversed(node))
+
+
+def _picture_fraction(node, slide_size, transform):
     """그림이 슬라이드 넓이에서 차지하는 비율. 크기를 모르면 1(작다고 보지 않음)."""
     extent = node.find(P + "spPr/" + A + "xfrm/" + A + "ext")
     if not slide_size or extent is None:
         return 1.0
     try:
-        return int(extent.get("cx")) * int(extent.get("cy")) / (slide_size[0] * slide_size[1])
+        width = int(extent.get("cx")) * transform.scale_x
+        height = int(extent.get("cy")) * transform.scale_y
+        return abs(width * height) / (slide_size[0] * slide_size[1])
     except (TypeError, ValueError):
         return 1.0
 
 
-def _picture_text(node, archive, relations, result, scope, picture_text, slide_size):
+def _picture_text(node, archive, relations, result, scope, picture_text, slide_size, transform):
     """그림 파일만 꺼내 문자를 읽는다. 읽은 문자는 OCR 표시와 함께 돌려주고 원래 문자는 바꾸지 않는다."""
     blip = node.find(".//" + A + "blip")
     target = relations.get(blip.get(R + "embed")) if blip is not None else None
     if target is None or target[0] != "image" or target[1] is None:
         result.note("picture_content_not_read", scope)
         return []
-    extent = node.find(P + "spPr/" + A + "xfrm/" + A + "ext")
-    if slide_size and extent is not None:
-        try:
-            fraction = int(extent.get("cx")) * int(extent.get("cy")) / (slide_size[0] * slide_size[1])
-        except (TypeError, ValueError):
-            fraction = None
-        if fraction is not None and fraction < PICTURE_OCR_MIN_FRACTION:
-            result.note("small_picture_not_ocr", scope, unread=False)
-            return []
+    if _picture_fraction(node, slide_size, transform) < PICTURE_OCR_MIN_FRACTION:
+        result.note("small_picture_not_ocr", scope, unread=False)
+        return []
     try:
         item = archive.getinfo(target[1])
         if item.file_size > MAX_PICTURE_BYTES or item.flag_bits & 1:
@@ -391,13 +406,14 @@ def _shape_text(tree, result, scope, *, notes=False, archive=None, relations=Non
                     identities[key] = identities.get(key, 0) + 1
                 yield child, children
 
-    def visit(node, children):
+    def visit(node, children, transform):
         nonlocal table_number
         identity = _attributes(_shape_identity(node), ("id", "name", "descr"))
         if node.tag == P + "grpSp":
             emit("### 그룹 시작" + (": " + identity if identity else ""), *_shape_details(node))
+            transform = _group_transform(node, transform)
             for child, descendants in children:
-                visit(child, descendants)
+                visit(child, descendants, transform)
             emit("### 그룹 끝" + (": " + identity if identity else ""))
         elif node.tag in {P + "sp", P + "cxnSp"}:
             placeholder = node.find(".//" + P + "ph")
@@ -454,19 +470,25 @@ def _shape_text(tree, result, scope, *, notes=False, archive=None, relations=Non
             if picture_text is None or notes or archive is None:
                 result.note("picture_content_not_read", scope)
             else:
-                emit(*_picture_text(node, archive, relations or {}, result, scope, picture_text, slide_size))
+                emit(*_picture_text(node, archive, relations or {}, result, scope, picture_text, slide_size, transform))
         elif node.tag not in {P + "nvGrpSpPr", P + "grpSpPr"}:
             result.note("unsupported_slide_object_not_read", scope)
     selected = list(selected_nodes(tree))
+    transform = relations_view.Transform()
     for node, children in selected:
-        visit(node, children)
+        visit(node, children, transform)
     if slide_size and not notes:
         # 연결선이 있으면 상자 사이 관계를 사람이 읽는 문장으로 정리한다(D-160). 끝을 못 찾은 연결이나 이름 없는
         # 상자가 많으면 PDF와 같이 붙이지 않고 AI 해석 후보로만 알린다. 글자는 위에서 모두 보존했으므로
         # 관계를 정하지 못한 것은 미독이 아니다(D-167).
-        nodes, lines = relations_view.pptx_shapes(tree, _paragraphs)
-        block, estimated, unresolved = relations_view.pptx_relation_lines(nodes, lines, slide_size)
-        status = relations_view.review_status(block, unresolved)
+        try:
+            nodes, lines = relations_view.pptx_shapes(tree, _paragraphs)
+            block, estimated, unresolved = relations_view.pptx_relation_lines(nodes, lines, slide_size)
+            status = relations_view.review_status(block, unresolved)
+        except (OutputLimit, CheckpointError, MemoryError):
+            raise
+        except Exception:
+            status = "review"
         if status == "added":
             emit("\n".join(block))
         found = [kind for kind, present in (("estimated", status == "added" and estimated),
@@ -509,16 +531,16 @@ def _inherited_content(archive, part, relations, result, scope, visited=None, *,
                 target_relations = _relationships(archive, target)
             except (KeyError, ValueError, ET.ParseError):
                 target_relations = None   # 공통 문자는 먼저 보존하고, 아래에서 기존처럼 미독으로 알린다.
-            pictures = list(root.iter(P + "pic")) if kind != "notesMaster" and slide_size else []
-            picture_blips = sum(len(picture.findall(".//" + A + "blip")) for picture in pictures)
+            pictures = list(_inherited_pictures(root)) if kind != "notesMaster" and slide_size else []
+            picture_blips = sum(len(picture.findall(".//" + A + "blip")) for picture, _ in pictures)
             if len(root.findall(".//" + A + "blip")) > picture_blips or root.findall(".//" + P + "graphicFrame"):
                 result.note("layout_or_master_graphics_not_read", scope)
             picture_output = []
-            for picture in pictures:
+            for picture, transform in pictures:
                 if picture_text is not None:
                     picture_output.extend(_picture_text(picture, archive, target_relations or {}, result, scope,
-                                                        picture_text, slide_size))
-                elif _picture_fraction(picture, slide_size) < PICTURE_OCR_MIN_FRACTION:
+                                                        picture_text, slide_size, transform))
+                elif _picture_fraction(picture, slide_size, transform) < PICTURE_OCR_MIN_FRACTION:
                     result.note("small_picture_not_ocr", scope, unread=False)
                 else:
                     result.note("layout_or_master_graphics_not_read", scope)

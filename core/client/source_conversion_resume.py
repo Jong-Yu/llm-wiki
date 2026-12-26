@@ -32,13 +32,17 @@ async def resume_report(*, base_url, tenant, token, source_ref, work_dir, reques
     raw=read_private(directory/'report.json',128*1024*1024)
     body=json.loads(raw)
     owner=json.loads(read_private(directory/'report-owner.json',16384))
-    conversion_path = 'attempt-conversion.json' if not body.get('units') else 'conversion.json'
-    conversion=json.loads(read_private(directory/conversion_path,128*1024*1024))
     actual_hash=sha256(raw).hexdigest()
     if (owner.get('request_id')!=request_id or owner.get('source_ref')!=source_ref
             or owner.get('tenant')!=tenant or owner.get('profile_id')!=profile
-            or owner.get('report_sha256')!=actual_hash or report_sha256 is not None and report_sha256!=actual_hash
-            or body!=report_body(conversion,source_ref,request_id,profile)):
+            or owner.get('report_sha256')!=actual_hash or report_sha256 is not None and report_sha256!=actual_hash):
+        raise AnalysisClientError('conversion_report_basis_changed')
+    # 마지막 조회가 실패하면 더 최신일 수 있는 작업자 파일과 실제로 제출한 부분 보고가 따로 남는다.
+    attempt = directory / 'attempt-conversion.json'
+    read_failed = 'remaining source: conversion_checkpoint_read_failed' in body['unread_ranges']
+    path = attempt if not body.get('units') or (read_failed and attempt.exists()) else directory / 'conversion.json'
+    conversion=json.loads(read_private(path,128*1024*1024))
+    if body!=report_body(conversion,source_ref,request_id,profile):
         raise AnalysisClientError('conversion_report_basis_changed')
     # 예전 클라이언트가 남긴 한 쪽 재인식 후보도 전체 보고로 공개하지 않는다.
     if (any(item.endswith(': selected_pdf_page_ocr_candidate') for item in body['warnings'])

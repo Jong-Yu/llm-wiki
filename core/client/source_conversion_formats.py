@@ -20,7 +20,7 @@ from . import source_conversion_xlsx as xlsx_view
 from . import source_conversion_presentation as presentation_view
 from . import source_conversion_relations as relations_view
 from . import source_conversion_tables as tables_view
-from .source_conversion_report import Conversion, OutputLimit, LOW_CONFIDENCE, MAX_TEXT, MAX_UNITS
+from .source_conversion_report import CheckpointError, Conversion, OutputLimit, LOW_CONFIDENCE, MAX_TEXT, MAX_UNITS
 
 MAX_PAGES = 500
 MAX_PIXELS = 40_000_000
@@ -388,6 +388,8 @@ def _pdf_pages(path, reader, result, ocr, selected_page, regions, read_region, r
             result.note(str(error), scope)
         except OutputLimit:
             result.note("page_render_or_text_limit", scope)
+        except CheckpointError:
+            raise
         except Exception:
             result.note("pdf_page_or_ocr_failed", scope)
         if selected_page is None and method == "pdf_text" and text.strip():
@@ -519,6 +521,8 @@ def xlsx(path, result, *, picture_text=None):
             for issue in structure["issues"]:
                 result.note(issue["code"], issue["scope"])
                 safe_view = False
+        except CheckpointError:
+            raise
         except (OSError, ValueError, KeyError, ElementTree.ParseError, StopIteration):
             result.note("original_workbook_structure_not_read", "workbook")
             safe_view = False
@@ -561,6 +565,8 @@ def xlsx(path, result, *, picture_text=None):
         try:
             from . import source_conversion_xlsx_drawings as drawings_view
             notes = drawings_view.notes(path, result, picture_text)
+        except CheckpointError:
+            raise
         except (OSError, ValueError, KeyError, TypeError, ElementTree.ParseError, StopIteration):
             result.note("embedded_images_charts_drawings_not_read", "workbook")
             notes = ""
@@ -734,6 +740,8 @@ def image(path, result, ocr, pictures=None):
                 result.note("dependency_missing:" + error.name, f"frame {index + 1}")
             except OcrFailure as error:
                 result.note(str(error), f"frame {index + 1}")
+            except CheckpointError:
+                raise
             except Exception:
                 result.note("image_ocr_failed_or_limit", f"frame {index + 1}")
             result.add(f"frame-{index + 1}", location("pages", start=index + 1, end=index + 1), text, "ocr")
@@ -788,6 +796,8 @@ def convert_file(path, format, *, ocr="auto", language="eng", checkpoint=None, s
         result.note("dependency_missing:" + error.name, "remaining source")
     except OutputLimit:
         result.note("conversion_output_or_archive_limit", "remaining source")
+    except CheckpointError:
+        raise
     except Exception:
         result.note("parser_failed", "remaining source")
     if "ocr" in result.result["unit_methods"].values():

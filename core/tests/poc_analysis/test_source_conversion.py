@@ -297,6 +297,45 @@ class XlsxConversionTest(unittest.TestCase):
 
 
 class CheckpointTest(unittest.TestCase):
+    def test_mid_frame_checkpoint_lock_flushes_progress_and_reaches_worker(self):
+        from PIL import Image
+        for during_ocr in (False, True):
+            with self.subTest(during_ocr=during_ocr), TemporaryDirectory() as temporary:
+                original = Path(temporary) / 'frames.gif'
+                frames = [Image.new('RGB', (8, 8), color) for color in ('red', 'blue', 'green')]
+                frames[0].save(original, save_all=True, append_images=frames[1:])
+                path = Path(temporary) / 'conversion.json'
+                failure = Path(temporary) / 'failure.json'
+                replace = os.replace
+                locks = 0
+
+                def read(image, *, note, **kwargs):
+                    note('ocr_started')
+                    return '읽은 문자'
+
+                def lock_once(source, target):
+                    nonlocal locks
+                    snapshot = json.loads(Path(source).read_text())
+                    if (target == path and len(snapshot['units']) == 1 and locks < 8
+                            and ('frame 2' in snapshot['ocr_processing']) == during_ocr):
+                        locks += 1
+                        error = PermissionError(errno.EACCES, '공유 충돌')
+                        error.winerror = 32
+                        raise error
+                    replace(source, target)
+
+                args = ['worker', str(original), 'gif', str(path), '--failure-report', str(failure)]
+                with patch.object(sys, 'argv', args), patch.object(formats, 'ocr_image', read), \
+                        patch.multiple(worker.Checkpoints, MIN_INTERVAL=0, REST=0), \
+                        patch.object(worker.os, 'replace', lock_once), patch.object(worker.time, 'sleep'):
+                    self.assertEqual(worker.main(), 1)
+                self.assertEqual(locks, 8)
+                self.assertEqual(json.loads(failure.read_text())['code'], 'conversion_checkpoint_locked')
+                saved = json.loads(path.read_text())
+                self.assertEqual([unit['content'] for unit in saved['units']], ['읽은 문자'])
+                self.assertEqual('frame 2' in saved['ocr_processing'], during_ocr)
+                self.assertEqual(saved['unread_ranges'], [])
+
     def test_windows_transient_replace_keeps_old_checkpoint_until_success(self):
         with TemporaryDirectory() as temporary:
             path = Path(temporary) / 'conversion.json'

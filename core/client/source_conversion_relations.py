@@ -60,9 +60,9 @@ def _line_ends(xfrm, transform):
         return None
     x0, y0, x1, y1 = box
     start, end = [x0, y0], [x1, y1]
-    if xfrm.get("flipH") == "1":
+    if xfrm.get("flipH") in {"1", "true"}:
         start[0], end[0] = end[0], start[0]
-    if xfrm.get("flipV") == "1":
+    if xfrm.get("flipV") in {"1", "true"}:
         start[1], end[1] = end[1], start[1]
     angle = math.radians(_number(xfrm, "rot") / 60000)
     if angle:
@@ -400,8 +400,9 @@ def pptx_relation_lines(nodes, lines, size):
     blank = [node for node in shapes if not node["text"] and not node["waypoint"]]
     parent = {}
     for node in blank:
+        # 같은 자리에 겹친 도형이 서로의 부모가 되지 않도록 더 큰 도형만 고른다.
         outer = [other for other in blank if other is not node and _area(other["box"]) < page_area * .1
-                 and _area(other["box"]) >= _area(node["box"]) and _within(node["box"], other["box"], PPTX_POINT)]
+                 and _area(other["box"]) > _area(node["box"]) and _within(node["box"], other["box"], PPTX_POINT)]
         if outer:
             parent[id(node)] = max(outer, key=lambda other: (_area(other["box"]), -shapes.index(other)))
 
