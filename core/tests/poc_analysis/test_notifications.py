@@ -1,6 +1,8 @@
 """Isolated synthetic approval/concurrency/storage contracts; no user documents."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from copy import deepcopy
+from datetime import timedelta
 from io import BytesIO
 import json
 import os
@@ -389,6 +391,26 @@ class NotificationTest(unittest.TestCase):
         self.assertEqual([v['kind'] for v in notices], ['completed', 'failed'])
         self.assertIsNone(notices[0]['conversion_ref'])
 
+    def test_detail_after_expiry_preserves_reported_terminal_status_and_read_flag(self):
+        service = self.service()
+        for status in ('failed', 'stopped'):
+            with self.subTest(status=status):
+                self.request['request_id'] = uuid4().hex
+                self.new()
+                job = self.claim()
+                self.jobs.update(self.job_id, **self.scope, run_id=job['run_id'],
+                    expected_job_revision=job['job_revision'], reported_status=status, authorize=self.auth)
+                notices = service.list()['items']
+                notice = notices[0]
+                self.assertEqual(notice['kind'], status)
+                service.read_flags(ReadFlags(notification_ids=[n['notification_id'] for n in notices], read=True), self.auth)
+                later = NotificationStore(self.store, self.actor, rulesets=self.rules,
+                                          clock=lambda: self.jobs._now() + timedelta(minutes=6))
+                before = later.list()
+                self.assertEqual(before['unread_count'], 0)
+                self.assertEqual(later.detail(notice['workflow_id'])['workflow']['state'], status)
+                self.assertEqual(later.list()['items'], before['items'])
+
     def test_client_failure_is_labeled_and_cannot_claim_completion(self):
         payload = ReportedEvent(request_id=uuid4().hex, source_ref=self.source, title='Local conversion stopped',
                                 kind='stopped', device_id='1' * 32, device_name='A')
@@ -503,6 +525,40 @@ class NotificationTest(unittest.TestCase):
         self.assertEqual(stale.exception.code, 'conversion_basis_changed')
         self.assertEqual(PlanStore(self.store, self.actor).read('conversions', self.workflow_id)['manifest'], old['manifest'])
 
+    def test_latest_publication_wins_with_equal_or_regressing_clock_and_delayed_delivery(self):
+        for seconds, delayed in ((0, False), (-1, False), (-1, True)):
+            with self.subTest(seconds=seconds, delayed=delayed):
+                now = self.jobs._now()
+                with patch.object(NotificationStore, 'now', return_value=now.isoformat()):
+                    with patch.object(NotificationStore, 'deliver_locked', return_value=False) if delayed else nullcontext():
+                        self.conversion()
+                old_id = self.workflow_id
+                fresh = self.conversion_body.model_copy(update={'request_id': uuid4().hex})
+                with patch.object(NotificationStore, 'now', return_value=(now + timedelta(seconds=seconds)).isoformat()):
+                    new = PlanStore(self.store, self.actor, rulesets=self.rules).conversion(
+                        fresh.model_dump(exclude={'profile'}), self.auth)
+                self.workflow_id = new['manifest']['id']
+                listing = self.service().list(filter='approval')
+                self.assertEqual([item['workflow_id'] for item in listing['items']], [self.workflow_id])
+                self.assertEqual(self.service().detail(old_id)['workflow']['blocked_reason'], 'report_changed')
+                self.assertEqual(self.approve()['state'], 'approved')
+
+    def test_list_detects_interrupted_start_without_lease_before_detail(self):
+        self.conversion(); self.approve()
+        grant = self.link(self.grant())['execution']
+        job = self.query()
+        with patch.object(self.jobs, '_write', side_effect=OSError('실행권 기록 중단')):
+            with self.assertRaises(OSError):
+                self.jobs.claim(self.job_id, **self.scope, expected_job_revision=job['job_revision'],
+                                authorize=self.auth, execution_claim_id=grant['claim_id'])
+        self.assertEqual(self.query()['lease_status'], 'none')
+        service = self.service()
+        items = service.list()['items']
+        self.assertEqual([(item['kind'], item['state']) for item in items],
+                         [('stopped', 'stopped'), ('approval_required', 'stopped')])
+        self.assertEqual(self.detail()['state'], 'stopped')
+        self.assertEqual(service.list()['items'], items)
+
     def test_claim_write_failure_requires_explicit_reclaim_and_no_old_grant_reuse(self):
         self.conversion(); self.approve()
         granted = self.link(self.grant())
@@ -535,6 +591,43 @@ class NotificationTest(unittest.TestCase):
         self.assertEqual([event['details']['decisions'][0]['state'] for event in events if event['kind'] == 'pages'],
                          ['held', 'usable'])
 
+
+    def test_delayed_job_events_share_one_lease_expiry_time_and_identity(self):
+        now = self.jobs._now()
+        self.jobs.clock = lambda: now
+        with patch.object(NotificationStore, 'database', side_effect=OSError('알림 전달 중단')):
+            self.new()
+            now += timedelta(hours=1)
+            job = self.claim()
+        now += timedelta(minutes=6)
+        service = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=self.jobs.clock)
+        first = service.list()['items']
+        for _ in range(2):
+            service.detail(identity('job', self.job_id))
+        self.assertEqual([(item['kind'], item['created_at']) for item in first],
+                         [('stopped', job['lease_expires_at'])])
+        self.assertEqual(service.list()['items'], first)
+
+    def test_delayed_completion_uses_final_saved_receipt_time(self):
+        now = self.jobs._now()
+        self.jobs.clock = lambda: now
+        service = NotificationStore(self.store, self.actor, rulesets=self.rules, clock=self.jobs.clock)
+        with patch.object(NotificationStore, 'database', side_effect=OSError('알림 전달 중단')):
+            self.new()
+            now += timedelta(hours=1)
+            job = self.claim()
+            self.save_markdown()
+            args, _ = self.graph_args()
+            now += timedelta(seconds=30)
+            saved = self.results.generate_ontology(self.job_id, **args)
+        now += timedelta(seconds=15)
+        os.utime(service.pending_path('job', self.job_id, job['events'][0]['event_id']), (1, 1))
+        first = service.list()['items']
+        for _ in range(2):
+            service.detail(identity('job', self.job_id))
+        self.assertEqual([(item['kind'], item['created_at']) for item in first],
+                         [('completed', saved['receipt']['recorded_at'])])
+        self.assertEqual(service.list()['items'], first)
 
     def test_saved_results_survive_notification_failure_and_deliver_once(self):
         self.new(); self.claim(); self.save_markdown()
@@ -717,6 +810,25 @@ class NotificationTest(unittest.TestCase):
             self.assertEqual(service.list(after_seq=listed['latest_sequence'])['items'], [])
         self.assertEqual(service.detail(self.workflow_id)['conversion']['manifest'], original['manifest'])
 
+
+    def test_linked_cancellation_before_and_after_start_stops_once(self):
+        for started in (False, True):
+            with self.subTest(started=started):
+                self.conversion(); self.approve()
+                grant = self.link(self.grant())['execution']
+                if started:
+                    self.jobs.claim(self.job_id, **self.scope, expected_job_revision=self.query()['job_revision'],
+                                    authorize=self.auth, execution_claim_id=grant['claim_id'])
+                cancelled = self.jobs.cancel(self.job_id, **self.scope, expected_job_revision=self.query()['job_revision'],
+                                             authorize=self.auth)
+                notice = self.service().list()['items'][0]
+                self.assertEqual((notice['kind'], notice['state']), ('stopped', 'stopped'))
+                later = NotificationStore(self.store, self.actor, rulesets=self.rules,
+                                          clock=lambda: self.jobs._now() + timedelta(minutes=6))
+                detail = later.detail(self.workflow_id)
+                self.assertEqual(detail['workflow']['execution']['consumed'], started)
+                self.assertEqual([e['event_id'] for e in detail['events'] if e['kind'] == 'stopped'],
+                                 [cancelled['events'][-1]['event_id']])
 
     def test_linked_unconsumed_grant_is_protected_until_expiry(self):
         from datetime import datetime, timedelta
