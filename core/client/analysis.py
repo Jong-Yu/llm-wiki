@@ -8,6 +8,7 @@
 """
 
 import codecs
+from contextlib import AsyncExitStack
 from hashlib import sha256
 import ipaddress
 import json
@@ -24,6 +25,7 @@ from core.runtime.client_platform import private_directory, open_new, read_priva
 from .inputs import receive_input
 from .transport import AnalysisClientError, api_call, tool_call
 from .ai.contracts import MAX_LITERAL_SOURCE_BYTES
+from .ai.lease import LeaseKeeper
 
 MAX_ORIGINAL_BYTES = 20 * 1024 * 1024
 _ID = re.compile(r"[0-9a-f]{32}")
@@ -198,7 +200,7 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                 raise AnalysisClientError("analysis_target_scope_required")
             if not api_job.get("registration") and "wiki" in api_job["outputs"] and api_job["source_ref"]["size_bytes"] > MAX_LITERAL_SOURCE_BYTES:
                 raise AnalysisClientError("analysis_source_limit")
-        async with Client(streamable_http_client(base + "/mcp", http_client=http), mode="legacy") as mcp:
+        async with Client(streamable_http_client(base + "/mcp", http_client=http), mode="legacy") as mcp, AsyncExitStack() as stack:
             mcp_access = await timings.wait("preparation", tool_call(mcp, "access_context", {}), operation="mcp_access")
             if (api_access.get("user_id") != mcp_access.get("user_id")
                     or api_access.get("access_revision", api_access.get("policy_revision")) != mcp_access.get("access_revision", mcp_access.get("policy_revision"))
@@ -239,12 +241,22 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
             # 중복 인계는 같은 run의 최신 상태를 돌려준다. 인계 외에 진행된 작업을 이어받지 않는다.
             if len(claimed["events"]) != len(job["events"]) + 1 or claimed["events"][-1]["kind"] != "claimed":
                 raise AnalysisClientError("analysis_job_changed")
-            verified, prior_receipts = await timings.wait("preparation", completed_results(mcp, tenant=tenant,
+            # 큰 입력은 수신만으로도 사용권이 만료될 수 있다. AI 실행까지 같은 갱신 작업을 유지한다.
+            lease = None
+            if adapter is not None:
+                lease = await stack.enter_async_context(LeaseKeeper(http, tenant=tenant, job_id=job_id,
+                    run_id=run, lease_revision=claimed["lease_revision"]))
+
+            async def preparing(awaitable, *, operation):
+                return await timings.wait("preparation", lease.guard(awaitable) if lease else awaitable,
+                                          operation=operation)
+
+            verified, prior_receipts = await preparing(completed_results(mcp, tenant=tenant,
                 job=claimed, profile=profile, execution_config_sha256=execution_config_hash), operation="verify_claim")
             if verified != completed:
                 raise AnalysisClientError("analysis_job_changed")
-            source_input = await timings.wait("preparation", tool_call(mcp, "source_read", {"tenant": tenant, "job_id": job_id, "run_id": run}),
-                                             operation="source_reference")
+            source_input = await preparing(tool_call(mcp, "source_read", {"tenant": tenant, "job_id": job_id, "run_id": run}),
+                                           operation="source_reference")
             if source_input["job_revision"] != claimed["job_revision"]:
                 raise AnalysisClientError("analysis_job_changed")
             source = source_input["source_ref"]
@@ -260,19 +272,19 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
             local["directory"] = directory
             fixed_input = None
             if prepare_input:
-                fixed_input = await timings.wait("preparation", receive_input(mcp, tenant=tenant, job_id=job_id, run_id=run,
+                fixed_input = await preparing(receive_input(mcp, tenant=tenant, job_id=job_id, run_id=run,
                     expected_job_revision=claimed["job_revision"], directory=directory,
                     context_documents=context_documents, profile=profile, ruleset_ref=ruleset_ref), operation="receive_initial_input")
-            original = None if job.get("registration") else await timings.wait("preparation",
+            original = None if job.get("registration") else await preparing(
                 _download(http, base + endpoint, directory, source), operation="download_original")
             # 입력 준비도 job을 갱신하므로 준비 후 받은 revision으로 진행 상황을 보고한다.
-            reported = await timings.wait("preparation", tool_call(mcp, "analysis_job_update", {"tenant": tenant, "job_id": job_id,
+            reported = await preparing(tool_call(mcp, "analysis_job_update", {"tenant": tenant, "job_id": job_id,
                 "run_id": run, "expected_job_revision": (fixed_input or claimed)["job_revision"],
                 "reported_status": "input_ready", "message": (
                     "Host bridge verified the fixed registration reference; Markdown preparation uses the preserved source."
                     if job.get("registration") else "Host bridge received the fixed original and verified its bytes.")}), operation="report_input_ready")
             output = {"user_id": mcp_access["user_id"], "tenant": tenant, "job_id": job_id, "run_id": run,
-                "job_revision": reported["job_revision"], "lease_revision": reported["lease_revision"],
+                "job_revision": reported["job_revision"], "lease_revision": lease.revision if lease else reported["lease_revision"],
                 "source_ref": source, "execution_ready": reported["execution_ready"], "blockers": reported["blockers"],
                 "connection_check": "authenticated_user_tenant_job_match", "backend_identity": "not_available",
                 "local_file": str(original) if original is not None else None}
@@ -287,7 +299,7 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                 from .session_refs import registry_path
                 output["ai_execution"] = await run_analysis(http, mcp, tenant=tenant, job_id=job_id,
                     run_id=run, directory=directory, original=original, source_ref=source,
-                    job_revision=reported["job_revision"], lease_revision=reported["lease_revision"],
+                    job_revision=reported["job_revision"], lease_revision=lease.revision, lease=lease,
                     fixed_input=fixed_input, adapter=adapter, profile=profile, context_documents=context_documents,
                     completed_stages=completed, prior_receipts=prior_receipts, semantic_check=semantic_check,
                     input_view=input_view, rules_view=rules_view, execution_configuration=execution_config,

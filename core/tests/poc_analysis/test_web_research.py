@@ -174,6 +174,12 @@ class PublicReadTests(unittest.TestCase):
         self.assertEqual(content, "First sentence.\nSecond sentence.")
         self.assertFalse(truncated)
 
+    def test_adjacent_table_cells_are_separate_but_inline_text_stays_together(self):
+        raw = ("<table><tr><th>수량</th><th>단가</th></tr>"
+               "<tr><td>10</td><td>500원</td></tr></table><p><b>10</b>원</p>")
+        _, content, _ = _text(raw.encode(), "text/html", "utf-8", "public.example")
+        self.assertEqual(content, "수량 단가\n10 500원\n10원")
+
     def fake_connection(self, responses):
         owner = self
         class Connection:

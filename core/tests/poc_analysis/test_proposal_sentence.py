@@ -13,6 +13,8 @@ from uuid import uuid4
 import httpx2
 
 from core.client.ai.assembly import assemble_input
+from core.client.ai.lease import LeaseKeeper
+from core.client.inputs import receive_input
 from core.client.proposal import _call, run_proposal, tool_call
 from core.client.semantic_check import run_semantic_check
 from core.client.transport import AnalysisClientError
@@ -305,6 +307,47 @@ class SentenceExecutionTest(unittest.IsolatedAsyncioTestCase):
             review = ReviewStore(self.store).query("sensor.md")
             self.assertEqual(len(review["claims"]), 2)
             self.assertTrue(all(item["decision"] == "unreviewed" for item in review["claims"]))
+
+    async def test_input_transfer_renews_same_lease_used_for_candidate(self):
+        keepers = []
+        enter = LeaseKeeper.__aenter__
+
+        async def track(lease):
+            keepers.append(lease)
+            return await enter(lease)
+
+        async def transfer(client, **kwargs):
+            lease = keepers[0]
+            self.assertEqual(lease.run_id, kwargs["run_id"])
+            self.assertFalse(lease.task.done())
+            await lease._renew()
+            return await receive_input(client, **kwargs)
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            with patch.object(LeaseKeeper, "__aenter__", track), patch("core.client.proposal.receive_input", transfer):
+                result = await self.run_personal(execution, SentenceAdapter(self.previous))
+            self.assertEqual(result["status"], "candidate_ready", result["error"])
+            self.assertEqual(len(keepers), 1)
+            self.assertTrue(keepers[0].task.done())
+            current = (await self.http.get(self.path + "/executions/" + execution["execution_id"])).json()["data"]
+            self.assertEqual(current["job"]["lease_revision"], keepers[0].revision)
+
+    async def test_cancel_interrupts_transfer_before_candidate_generation(self):
+        cancel = asyncio.Event()
+        adapter = SentenceAdapter(self.previous)
+
+        async def transfer(*args, **kwargs):
+            cancel.set()
+            await asyncio.sleep(2)
+            self.fail("취소 뒤에도 입력 수신이 계속됐습니다.")
+
+        async with self.app.router.lifespan_context(self.app):
+            execution = await self.start()
+            with patch("core.client.proposal.receive_input", transfer):
+                result = await self.run_personal(execution, adapter, cancel_event=cancel)
+            self.assertEqual((result["status"], result["cancellation"]), ("cancelled", "confirmed"))
+            self.assertEqual(adapter.prompts, [])
 
     async def test_whole_prompt_overflows_after_json_escaping(self):
         """고정 입력은 한도 안이지만 따옴표를 다시 이스케이프한 전체 프롬프트가 넘으면 나눠 추출한다."""

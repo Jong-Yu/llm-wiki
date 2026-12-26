@@ -147,6 +147,8 @@ class _PageText(HTMLParser):
             self.in_title = True
         if tag in {"p", "div", "br", "li", "h1", "h2", "h3", "tr", "section", "article"}:
             self.parts.append("\n")
+        elif tag in {"td", "th"}:
+            self.parts.append(" ")
 
     def handle_startendtag(self, tag, attrs):
         if tag == "br":
@@ -159,6 +161,8 @@ class _PageText(HTMLParser):
             self.in_title = False
         if tag in {"p", "div", "li", "h1", "h2", "h3", "tr", "section", "article"}:
             self.parts.append("\n")
+        elif tag in {"td", "th"}:
+            self.parts.append(" ")
 
     def handle_data(self, data):
         if self.in_title:

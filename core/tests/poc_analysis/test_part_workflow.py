@@ -212,6 +212,55 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotEqual(key(adapter), compact)
         self.assertEqual((await self.extract("retry", adapter))["reused_count"], 2)
 
+    async def test_fully_unread_part_keeps_other_parts_and_marks_every_missing_line(self):
+        class Adapter(SyntheticAdapter):
+            async def run(self, **kwargs):
+                result = await super().run(**kwargs)
+                if result["value"]["segment"]["index"] == 1:
+                    result["value"]["diagnostics"].update(reviewed_ranges=[], unread_ranges=["부록 판독 불가"])
+                return result
+
+        payload = (await self.extract("unread", Adapter()))["payload"]
+        self.assertEqual(payload["submission"]["entities"][0]["label"], "Pump")
+        report = payload["diagnostics"]
+        self.assertEqual(report["reviewed_ranges"], [{"start_line": 1, "end_line": 2}])
+        self.assertIn("부록 판독 불가", report["unread_ranges"])
+        self.assertTrue(any("3~4행" in item for item in report["unread_ranges"]))
+        retry = await self.extract("retry", Adapter(fail_call=1))
+        self.assertEqual(retry["reused_count"], 2)
+        self.assertEqual(retry["payload"], payload)
+
+    async def test_partial_rule_assessments_keep_findings_and_consistent_status(self):
+        class Adapter(SyntheticAdapter):
+            async def run(self, **kwargs):
+                result = await super().run(**kwargs)
+                report = result["value"]["diagnostics"]
+                first = result["value"]["segment"]["index"] == 0
+                if not first or not mixed:
+                    report.update(schema_version=2, semantic_check=None, rule_results=[
+                        {"rule_id": rule, "status": "not_run", "reason": "검사하지 않음", "finding_indices": []}
+                        for rule in segmented_diagnostics.SEMANTIC_RULES])
+                if first:
+                    report["findings"].append({"rule_id": "R-S01", "verdict": "ambiguous", "source": None,
+                        "target": None, "reason": "추가 확인 필요", "recommendation": None, "question": None})
+                else:
+                    report["findings"].append({"rule_id": "R-S02", "verdict": verdict,
+                        "source": {"start_line": 4, "end_line": 4, "quote": "Motor."},
+                        "target": None, "reason": "모터 검토", "recommendation": None, "question": None})
+                    report["rule_results"][1].update(status="fail" if mixed else "pass",
+                                                     reason="모터 검토", finding_indices=[0])
+                return result
+
+        for mixed, verdict, status in ((True, "unsupported", "fail"), (False, "supported", "error")):
+            with self.subTest(mixed=mixed):
+                self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+                report = (await self.extract("partial", Adapter()))["payload"]["diagnostics"]
+                rule = report["rule_results"][1]
+                self.assertEqual((rule["status"], rule["finding_indices"]), (status, [1]))
+                self.assertIn("모터 검토", rule["reason"])
+                self.assertEqual(report["findings"][1]["verdict"], verdict)
+                self.assertEqual(report["rule_results"][0]["status"], "not_run")
+
     async def test_automatic_unread_range_prevents_pass_and_preserves_findings(self):
         class Adapter(SyntheticAdapter):
             async def run(self, **kwargs):

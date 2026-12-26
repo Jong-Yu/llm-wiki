@@ -6,6 +6,7 @@ inputs/assembly에, 저장은 서버의 기존 결과 도구에 맡긴다. 토�
 """
 
 import asyncio
+from contextlib import nullcontext
 from hashlib import sha256
 import json
 import os
@@ -93,7 +94,7 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                        job_revision, lease_revision, fixed_input, adapter, profile=None, context_documents=None,
                        completed_stages=None, prior_receipts=None, semantic_check=False, input_view="full",
                        rules_view="full", execution_configuration=None, execution_config_sha256=None,
-                       session_registry=None, timings=None, part_cache=None):
+                       session_registry=None, timings=None, part_cache=None, lease=None):
     """한 문서를 저장한다. 수정 가능한 초안 검사만 두 번까지 고치며 저장은 재시도하지 않는다."""
     from .rule_selection import rules_view_configuration
     rules_view_configuration(rules_view)
@@ -111,7 +112,7 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
     adapter = ObservedAdapter(adapter, timings=timings)
     revision = job_revision
     try:
-        async with LeaseKeeper(http, **common, lease_revision=lease_revision) as lease:
+        async with (nullcontext(lease) if lease is not None else LeaseKeeper(http, **common, lease_revision=lease_revision)) as lease:
             job = await timings.wait("currentness", _current(client, common, revision), operation="job")
             if len(job["targets"]) != 1:
                 raise AnalysisClientError("analysis_target_scope_required")
@@ -151,10 +152,10 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                 await timings.wait("currentness", _current(client, common, revision), operation="job", stage=stage)
                 stage_directory = directory / stage
                 private_directory(stage_directory, exist_ok=False)
-                fixed = await timings.wait("preparation", receive_input(client, **common, expected_job_revision=revision,
+                fixed = await timings.wait("preparation", lease.guard(receive_input(client, **common, expected_job_revision=revision,
                     directory=stage_directory, stage=stage, target_document=document,
                     extraction_id=extraction["extraction_id"] if stage == "prepare_wiki" and extraction is not None else None,
-                    context_documents=context_documents, profile=profile, ruleset_ref=rules),
+                    context_documents=context_documents, profile=profile, ruleset_ref=rules)),
                     operation="receive_input", stage=stage)
                 revision = fixed["job_revision"]
                 if stage == "prepare_wiki" and job.get("registration"):

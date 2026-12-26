@@ -15,6 +15,7 @@ import httpx2
 from core.client.analysis import prepare
 from core.client.ai import assembly, draft_validation, workflow
 from core.client.ai.observations import reported_usage
+from core.client.inputs import receive_input
 from core.client.transport import AnalysisClientError, client_error_code, tool_call
 from core.common.json_codec import canonical_json_bytes
 from core.modules.access.auth import initialize_auth
@@ -201,6 +202,56 @@ class DraftWorkflowTests(unittest.IsolatedAsyncioTestCase):
     def assert_no_graph(self):
         scope = self.policy.authorize(self.user["token"], self.tenant, "read")
         self.assertFalse(OntologyStore(scope.store)._path("pump.md").exists())
+
+    @isolated_server
+    async def test_initial_transfer_and_model_share_one_renewed_lease_per_claim(self):
+        keepers = []
+        enter = workflow.LeaseKeeper.__aenter__
+
+        async def track(lease):
+            keepers.append(lease)
+            return await enter(lease)
+
+        async def transfer(client, **kwargs):
+            lease = keepers[-1]
+            self.assertEqual(lease.run_id, kwargs["run_id"])
+            self.assertFalse(lease.task.done())
+            await lease._renew()
+            return await receive_input(client, **kwargs)
+
+        with patch.object(workflow.LeaseKeeper, "__aenter__", track), patch("core.client.analysis.receive_input", transfer):
+            with self.assertRaises(Exception) as stopped:
+                await self.execute(DraftAdapter((AnalysisClientError("synthetic_failure"),)))
+            self.assertEqual(client_error_code(stopped.exception), "synthetic_failure")
+            result = await self.execute(DraftAdapter(), reclaim=True)
+        self.assertEqual(len(keepers), 2)
+        self.assertTrue(all(lease.task.done() for lease in keepers))
+        self.assertEqual(result["lease_revision"], keepers[-1].revision)
+        self.assertEqual(result["ai_execution"]["status"], "stored")
+
+    @isolated_server
+    async def test_renewal_failure_interrupts_initial_transfer_before_model(self):
+        adapter = DraftAdapter()
+        receiving, interrupted = asyncio.Event(), asyncio.Event()
+
+        async def fail(lease):
+            await receiving.wait()
+            lease.failed.set()
+
+        async def transfer(*args, **kwargs):
+            receiving.set()
+            try:
+                await asyncio.sleep(2)
+                self.fail("사용권 갱신 실패 뒤에도 입력 수신이 계속됐습니다.")
+            finally:
+                interrupted.set()
+
+        with patch.object(workflow.LeaseKeeper, "_keep", fail), patch("core.client.analysis.receive_input", transfer):
+            with self.assertRaises(Exception) as stopped:
+                await self.execute(adapter)
+        self.assertEqual(client_error_code(stopped.exception), "analysis_lease_lost")
+        self.assertTrue(interrupted.is_set())
+        self.assertEqual(adapter.calls, 0)
 
     @isolated_server
     async def test_duplicate_claim_stops_when_source_read_has_advanced(self):
