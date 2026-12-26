@@ -57,6 +57,16 @@ class VocHTTP(unittest.TestCase):
         for original, raw in previous.items():
             self.assertEqual(original.read_bytes(), raw)
 
+    def test_one_account_cannot_fill_the_disk_with_reports(self):
+        codes = [self.submit(f"보고 {index}").status_code for index in range(12)]
+        self.assertEqual(codes, [201] * 10 + [429] * 2)
+        self.assertEqual(self.submit().json()["error"]["code"], "too_many_reports")
+        self.assertEqual(len(list(self.directory.glob("*.json"))), 10)
+        other = self.client.post("/api/v1/auth/signup", json={"name": "다른 사용자"}).json()["data"]
+        response = self.client.post("/api/v1/voc", headers={"Authorization": "Bearer " + other["token"]},
+                                    json={"content": "다른 사용자의 보고"})
+        self.assertEqual(response.status_code, 201, response.text)
+
     def test_unauthenticated_and_invalid_credentials_do_not_store(self):
         self.assertEqual(self.client.post("/api/v1/voc", json={"content": "오류"}).status_code, 401)
         self.assertEqual(self.client.post("/api/v1/voc", json={"content": "오류"},

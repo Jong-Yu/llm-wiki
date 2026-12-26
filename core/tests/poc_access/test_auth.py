@@ -22,6 +22,7 @@ from core.runtime.application import create_application
 from core.runtime.http_security import HttpAccessMiddleware
 from core.tests.poc_access.fixtures import grant_test_membership
 from starlette.applications import Starlette
+import core.modules.access.access_code as codes
 import core.modules.access.auth as auth_module
 
 
@@ -569,6 +570,89 @@ class HttpTests(AuthFixture):
             response = client.post("/api/v1/auth/login", json={"name": "API 사용자"},
                                    headers=[("host", "127.0.0.1"), ("host", "127.0.0.1")])
             self.assertEqual(response.status_code, 421)
+
+
+class AccessCodeTests(AuthFixture):
+    """접속 코드·시도 제한·토큰 교체. 코드가 없는 서버는 기존 이름 로그인 계약을 유지한다."""
+
+    def client(self):
+        return TestClient(create_application(self.policy, auth=self.auth), base_url="http://127.0.0.1:8766",
+                          raise_server_exceptions=False)
+
+    def test_code_blocks_name_only_login_without_disclosing_names_or_ending_sessions(self):
+        user = self.auth.signup("가짜 사용자")
+        code = self.auth.set_access_code()
+        self.assertNotIn(code.replace("-", ""), self.auth.code_path.read_text())
+        self.assertEqual(self.auth.code_path.stat().st_mode & 0o777, 0o600)
+        with self.client() as client:
+            def post(path, **body):
+                return client.post("/api/v1/auth/" + path, json=body)
+            for path, name in (("login", "가짜 사용자"), ("login", "없음"), ("signup", "가짜 사용자"), ("signup", "새 사람")):
+                self.assertEqual(post(path, name=name).json()["error"]["code"], "access_code_required")
+                self.assertEqual(post(path, name=name, access_code="AAAA-AAAA-AAAA").json()["error"]["code"],
+                                 "access_code_invalid")
+            self.assertEqual(len(self.load_policy()["users"]), 1)
+            headers = {"Authorization": "Bearer " + user["token"]}
+            self.assertEqual(client.get("/api/v1/access-context", headers=headers).status_code, 200)
+        with TestClient(create_application(self.policy, auth=self.restart()), base_url="http://127.0.0.1:8766") as client:
+            for value in (code, code.lower().replace("-", " ")):
+                response = client.post("/api/v1/auth/login", json={"name": "가짜 사용자", "access_code": value})
+                self.assertEqual(response.json()["data"]["token"], user["token"])
+
+    def test_replaced_damaged_and_removed_code(self):
+        self.auth.signup("가짜 사용자")
+        old, new = self.auth.set_access_code(), self.auth.set_access_code()
+        with self.assertRaises(AuthError):
+            self.auth.login("가짜 사용자", old)
+        self.auth.login("가짜 사용자", new)
+        self.auth.code_path.write_text("{}")
+        with self.assertRaises(PolicyError):
+            self.auth.login("가짜 사용자", new)
+        self.auth.clear_access_code()
+        self.auth.login("가짜 사용자")
+
+    def test_repeated_failures_are_limited_per_visitor(self):
+        self.auth.signup("가짜 사용자")
+        now = [0.0]
+        self.auth.attempts = codes.AttemptLimiter(clock=lambda: now[0])
+        with self.client() as client:
+            def login(name, address):
+                return client.post("/api/v1/auth/login", json={"name": name}, headers={"cf-connecting-ip": address})
+            for index in range(codes.MAX_FAILURES):
+                self.assertEqual(login(f"추측{index}", f"2001:db8::{index + 1}").status_code, 401)
+            blocked = login("가짜 사용자", "2001:db8::ffff")
+            self.assertEqual((blocked.status_code, blocked.json()["error"]["code"]), (429, "too_many_attempts"))
+            self.assertGreater(int(blocked.headers["retry-after"]), 0)
+            self.assertEqual(login("가짜 사용자", "192.0.2.1").status_code, 200)
+            now[0] = codes.WINDOW_SECONDS + 1
+            self.assertEqual(login("가짜 사용자", "2001:db8::1").status_code, 200)
+        for index in range(codes.MAX_CLIENTS + 5):
+            self.auth.attempts.failed(str(index))
+        self.assertLessEqual(len(self.auth.attempts._failures), codes.MAX_CLIENTS)
+
+    def test_rotation_ends_old_token_and_retry_completes_a_failed_credential_write(self):
+        user = self.auth.signup("가짜 사용자")
+        before = self.load_policy()["users"][user["user_id"]]
+        real, calls = auth_module._publish, []
+
+        def fail_credential(path, content, **options):
+            calls.append(path)
+            if path.suffix == ".enc":
+                raise OSError("made up")
+            return real(path, content, **options)
+
+        with patch.object(auth_module, "_publish", fail_credential), self.assertRaises(PolicyError):
+            self.auth.rotate_token("가짜 사용자")
+        self.assertEqual(len(calls), 2)
+        with self.assertRaises(AccessDenied):
+            self.policy.authenticate(user["token"])
+        self.assertEqual(self.auth.rotate_token("가짜 사용자"), user["user_id"])
+        again = self.auth.login("가짜 사용자")
+        self.assertNotEqual(again["token"], user["token"])
+        self.assertEqual(self.policy.authenticate(again["token"]), user["user_id"])
+        after = self.load_policy()["users"][user["user_id"]]
+        self.assertEqual(after["memberships"], before["memberships"])
+        self.assertEqual(after["auth_generation"], 2)
 
 
 if __name__ == "__main__":

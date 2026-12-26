@@ -17,6 +17,7 @@ from uuid import uuid4
 from cryptography.fernet import Fernet, InvalidToken
 
 from core.common.json_codec import canonical_json_bytes
+from core.modules.access import access_code as codes
 from core.modules.access.policy import (
     AccessPolicy, PolicyError, MAX_POLICY_BYTES, _TOKEN, _id, _object,
     normalize_name,
@@ -84,6 +85,10 @@ class AuthService:
         self.directory = policy.config_path.parent.resolve(strict=True)
         self.credentials = self.directory / "credentials"
         self.pending = self.directory / ".signup.pending.json"
+        self.code_path = self.directory / codes.FILE_NAME
+        self.attempts = codes.AttemptLimiter()
+        # 배정 전 계정도 오류를 보고할 수 있으므로 계정마다 한 시간 접수 수를 제한해 디스크가 차지 않게 한다.
+        self.reports = codes.AttemptLimiter(maximum=10, window=3600)
         self.key_path = Path(key_path or os.environ.get("LLM_WIKI_CREDENTIAL_KEY_FILE")
                              or self.directory / "credential.key").absolute()
         with self._guard():
@@ -98,7 +103,7 @@ class AuthService:
             key_location = self.key_path.resolve(strict=False)
             if (self.key_path.is_symlink() or key_location.is_relative_to(policy._root)
                     or key_location.is_relative_to(self.credentials)
-                    or key_location in {policy.config_path.resolve(), self.pending,
+                    or key_location in {policy.config_path.resolve(), self.pending, self.code_path,
                                         self.directory / ".auth.lock"}):
                 raise ValueError("Invalid key location")
             if not self.key_path.exists():
@@ -239,10 +244,55 @@ class AuthService:
         except ValueError:
             raise AuthError(422, "invalid_name", "Use a name of 1 to 80 visible characters.") from None
 
-    def signup(self, name):
+    @property
+    def code_required(self):
+        return self.code_path.exists() or self.code_path.is_symlink()
+
+    def _check_code(self, code):
+        """코드가 틀리면 이름의 등록 여부를 알리지 않는다. 손상된 파일은 _guard가 정책 오류로 막는다."""
+        if self.code_required and not codes.matches(_read_private(self.code_path, 4096), code):
+            if code is None:
+                raise AuthError(401, "access_code_required", "This server requires an access code.")
+            raise AuthError(401, "access_code_invalid", "The access code is not valid.")
+
+    def set_access_code(self):
+        """새 코드를 만들어 이전 코드를 대체한다. 원문은 이 반환값에서만 볼 수 있다."""
+        code = codes.generate()
+        with self._guard():
+            _publish(self.code_path, codes.encode(code), replace=True)
+        return code
+
+    def clear_access_code(self):
+        with self._guard():
+            self.code_path.unlink(missing_ok=True)
+            _sync_directory(self.directory)
+
+    def rotate_token(self, display_name):
+        """서버 명령 전용: 새 토큰으로 바꿔 이미 발급된 토큰을 즉시 끊는다. ID·소속·자료는 그대로다.
+
+        정책을 먼저 확정한다. 이어지는 암호문 기록이 실패해도 옛 토큰은 끊긴 상태이며 같은 명령을 다시 실행한다.
+        """
+        name = self._name(display_name)
+        with self._guard():
+            self._recover()
+            policy, _ = self.policy._load()
+            found = [uid for uid, user in policy["users"].items() if user.get("display_name", uid) == name]
+            if len(found) != 1:
+                raise AuthError(404, "user_not_found", "The name is not registered.")
+            user_id, token = found[0], secrets.token_urlsafe(48)
+            user = policy["users"][user_id]
+            user["token_sha256"] = sha256(token.encode("ascii")).hexdigest()
+            user["auth_generation"] = user.get("auth_generation", 0) + 1
+            self.policy._validate_policy(policy)
+            self._commit_policy(canonical_json_bytes(policy))
+            _publish(self._credential_path(user_id), self._encrypt(user_id, token), replace=True)
+            return user_id
+
+    def signup(self, name, code=None):
         """계정만 만든다. 공간 소속과 업무 권한은 별도 관리 절차에서 부여한다."""
         name = self._name(name)
         with self._guard():
+            self._check_code(code)
             self._recover()
             policy, revision = self.policy._load()
             if any(user.get("display_name", uid) == name for uid, user in policy["users"].items()):
@@ -265,9 +315,10 @@ class AuthService:
             self._recover()
             return {"token": token, **self.policy.describe(token)}
 
-    def login(self, name):
+    def login(self, name, code=None):
         name = self._name(name)
         with self._guard():
+            self._check_code(code)
             self._recover()
             policy, revision = self.policy._load()
             for user_id, user in policy["users"].items():

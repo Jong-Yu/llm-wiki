@@ -1,7 +1,7 @@
 #!/bin/bash
 # 현재 서버 주소를 사용자의 비공개 GitHub 메모(secret gist)에 올린다. start-mac.command가 새 주소를 얻은 뒤 부른다.
 # .local/address-gist-id가 있을 때만 동작한다. 빈 파일이면 메모를 새로 만들고 그 ID를 이 파일에 적는다.
-# 메모에는 주소와 시각만 쓰고 토큰·계정 정보는 쓰지 않는다. 주소만으로는 개인 인증 없이 자료에 들어올 수 없다.
+# 메모에는 주소와 시각만 쓰고 토큰·계정 정보는 쓰지 않는다. 이름 로그인은 접속 코드(tools/access_admin.py --new-access-code)를 켜야 주소를 아는 사람을 막는다.
 #   tools/publish-server-address.sh [주소: 생략하면 .local/last-server-url.txt]
 set -euo pipefail
 umask 077

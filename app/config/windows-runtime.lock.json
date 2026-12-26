@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "requirements_sha256": "c8b1d7c9c5a82c6d4462808069b253514ad811860b188a7a3841fe4035711e9c",
+  "requirements_sha256": "4d6ef1f5a5d3ec2c4403b6c1c1600410e8332de85abf2f4bee5e1786e20579b0",
   "python": {
     "version": "3.13.17",
     "filename": "python-3.13.17-embeddable-amd64.zip",
@@ -182,9 +182,9 @@
       "sha256": "5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2"
     },
     {
-      "filename": "opentelemetry_api-1.45.1-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/1e/41/f7dcf80b81ee8e71c1a2b59f14208bc723edbd89ed027a73b175abf6348e/opentelemetry_api-1.45.1-py3-none-any.whl",
-      "sha256": "b31553efa588ae44bc306f863c785c5333a9ecc091248c6ee68b4b6c87fdedfb"
+      "filename": "opentelemetry_api-1.45.2-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/1e/41/f7dcf80b81ee8e71c1a2b59f14208bc723edbd89ed027a73b175abf6348e/opentelemetry_api-1.45.2-py3-none-any.whl",
+      "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34"
     },
     {
       "filename": "packaging-26.4-py3-none-any.whl",
@@ -192,9 +192,9 @@
       "sha256": "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"
     },
     {
-      "filename": "pillow-12.3.0-cp313-cp313-win_amd64.whl",
-      "url": "https://files.pythonhosted.org/packages/a6/9b/7a58e61d62be561da3a356fe2384d4059a6345fc130e23ef1c36a5b81d24/pillow-12.3.0-cp313-cp313-win_amd64.whl",
-      "sha256": "1cca606cd25738df4ed873d5ad46bbdb3d83b5cbca291f6b4ff13a4df6b0bbe8"
+      "filename": "pillow-13.0.0-cp313-cp313-win_amd64.whl",
+      "url": "https://files.pythonhosted.org/packages/a6/9b/7a58e61d62be561da3a356fe2384d4059a6345fc130e23ef1c36a5b81d24/pillow-13.0.0-cp313-cp313-win_amd64.whl",
+      "sha256": "9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42"
     },
     {
       "filename": "protobuf-7.37.1-cp310-abi3-win_amd64.whl",
@@ -227,9 +227,9 @@
       "sha256": "42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193"
     },
     {
-      "filename": "pypdf-6.21.2-py3-none-any.whl",
-      "url": "https://files.pythonhosted.org/packages/1b/4d/c9d2d67f204eff463237a1a8f5e25a6923b7b1043982b91fcaf104c8ef60/pypdf-6.21.2-py3-none-any.whl",
-      "sha256": "1d44d1a3a200f25062adff0085b02040e4646431ac2ccac22e42679e91466084"
+      "filename": "pypdf-6.21.4-py3-none-any.whl",
+      "url": "https://files.pythonhosted.org/packages/1b/4d/c9d2d67f204eff463237a1a8f5e25a6923b7b1043982b91fcaf104c8ef60/pypdf-6.21.4-py3-none-any.whl",
+      "sha256": "33e4fb41ca352810eb4e9838aa0d82d6888a5f8bf682f43e99cce5faa666255c"
     },
     {
       "filename": "pypdfium2-5.14.0-py3-none-win_amd64.whl",

@@ -42,6 +42,7 @@ export const toolsConnectionSchema = z.object({
         ),
       '이름을 확인해 주세요.',
     ),
+  accessCode: z.string().trim().max(64, '접속 코드를 확인해 주세요.'),
 });
 export type ToolsConnectionValues = z.infer<typeof toolsConnectionSchema>;
 export type ConnectedTools = Extract<
