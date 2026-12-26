@@ -198,20 +198,35 @@ async function runtimeOperation(
   value: unknown,
 ): Promise<RuntimeResult> {
   const request = runtimeRequestSchema.parse(value);
-  if (request.operation === 'choose' || request.operation === 'connect-cli')
-    return unsupported();
-  if (request.operation === 'save')
-    return failure(
-      'web_test_unsupported',
-      '웹 테스트의 AI 실행 환경은 시작할 때 설정합니다. WIKI_AI_PROVIDER 등 실행 설정을 지정해 다시 시작해 주세요.',
-    );
   let data: RuntimeSnapshot;
   switch (request.operation) {
+    case 'choose':
+    case 'path-options':
+    case 'browse-path':
+    case 'save-path':
+    case 'restore-path':
+    case 'connect-cli':
+    case 'diagnose-claude':
+      return unsupported();
+    case 'save':
+      return failure(
+        'web_test_unsupported',
+        '웹 테스트의 AI 실행 환경은 시작할 때 설정합니다. WIKI_AI_PROVIDER 등 실행 설정을 지정해 다시 시작해 주세요.',
+      );
+    case 'read':
+      data = runtime.snapshot();
+      break;
     case 'select-provider':
       data = runtime.selectProvider(request.provider);
       break;
     case 'select-model':
       data = await runtime.selectModel(request.provider, request.model);
+      break;
+    case 'select-effort':
+      data = await runtime.selectEffort(request.effort);
+      break;
+    case 'test-ai':
+      data = await runtime.testAi();
       break;
     case 'diagnose':
       data = await runtime.diagnose();
@@ -225,8 +240,6 @@ async function runtimeOperation(
     case 'cancel-cli-login':
       data = runtime.cancelCliLogin();
       break;
-    default:
-      data = runtime.snapshot();
   }
   return { ok: true, data };
 }

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { mock } from 'node:test';
 import {
   chmod,
   mkdir,
@@ -650,6 +653,75 @@ async function pathSelection(base: string, project: string): Promise<void> {
   );
 }
 
+/** 파일 교체 뒤 잠금 정리 오류와 교체 전 충돌을 구분합니다. */
+async function verifyLockCleanup(base: string, project: string): Promise<void> {
+  const directory = join(base, 'lock-cleanup');
+  const lock = join(directory, 'runtime.lock');
+  const create = (): RuntimeSettingsService =>
+    new RuntimeSettingsService(
+      directory,
+      project,
+      async (): Promise<null> => null,
+      null,
+      async (): Promise<null> => null,
+    );
+  const service = create();
+  const stale = create();
+  await service.initialize();
+  await stale.initialize();
+  await service.selectEffort('high');
+  const open = fs.open;
+  const remove = fs.unlink;
+  let fault = 'close';
+  const warning = mock.method(console, 'warn', (): void => {});
+  const opening = mock.method(
+    fs,
+    'open',
+    async (...args: Parameters<typeof open>): ReturnType<typeof open> => {
+      const file = await open(...args);
+      if (args[0] === lock && fault === 'close') {
+        const close = file.close.bind(file);
+        file.close = async (): Promise<void> => {
+          await close();
+          throw new Error('close EIO');
+        };
+      }
+      return file;
+    },
+  );
+  const removing = mock.method(
+    fs,
+    'unlink',
+    async (path: Parameters<typeof remove>[0]): Promise<void> => {
+      if (path === lock && fault === 'unlink') throw new Error('unlink EIO');
+      await remove(path);
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    const saved = await service.selectEffort('medium');
+    assert.equal(saved.settings.effort, 'medium');
+    assert.equal(process.env.WIKI_AI_EFFORT, 'medium');
+    assert.deepEqual(await readdir(directory), ['runtime.json']);
+    await assert.rejects(stale.selectEffort('high'), /settings_conflict/u);
+    fault = 'unlink';
+    assert.equal((await service.selectEffort('high')).settings.effort, 'high');
+    assert.equal(process.env.WIKI_AI_EFFORT, 'high');
+    assert.equal(warning.mock.callCount(), 3);
+    const restarted = create();
+    await restarted.initialize();
+    assert.deepEqual(
+      restarted.snapshot().settings,
+      service.snapshot().settings,
+    );
+  } finally {
+    opening.mock.restore();
+    removing.mock.restore();
+    warning.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
 /** 시작 때 이미 로그인된 CLI는 연결 버튼 없이 연결됨으로 확인하고 로그아웃은 연결 전으로 둡니다. */
 async function main(): Promise<void> {
   const root = process.env.WIKI_RUNTIME_TEST_ROOT;
@@ -684,6 +756,38 @@ async function main(): Promise<void> {
   // 같은 제공자는 간격 안에서 다시 실행하지 않아 로그인 직후에도 즉시 뒤집히지 않습니다.
   assert.equal((await out.refreshConnection()).cliConnection, undefined);
 
+  // 터미널 대기 중에는 간격을 두고 로그인만 확인하며 취소된 조회는 반영하지 않습니다.
+  const waiting = create(await fakeClaude(base, 'waiting', false));
+  await waiting.refreshConnection();
+  assert.equal(
+    (await waiting.checkCliLogin()).cliConnection?.status,
+    'waiting_login',
+  );
+  await fakeClaude(base, 'waiting', true);
+  assert.equal(
+    (await waiting.refreshConnection()).cliConnection?.status,
+    'waiting_login',
+  );
+  let now = Date.now() + 30_000;
+  const clock = mock.method(Date, 'now', (): number => now);
+  try {
+    const resumed = await waiting.refreshConnection();
+    assert.equal(resumed.cliConnection?.status, 'connected');
+    assert.equal(resumed.cliConnection?.verifiedAt, null);
+    await fakeClaude(base, 'waiting', false);
+    assert.equal(
+      (await waiting.checkCliLogin()).cliConnection?.status,
+      'waiting_login',
+    );
+    await fakeClaude(base, 'waiting', true);
+    now += 30_000;
+    const pending = waiting.refreshConnection();
+    waiting.cancelCliLogin();
+    assert.equal((await pending).cliConnection, undefined);
+  } finally {
+    clock.mock.restore();
+  }
+
   // 연결 기록이 있으면 다시 확인하지 않고 그대로 둡니다.
   const kept = await connected.refreshConnection();
   assert.equal(kept.cliConnection?.status, 'connected');
@@ -697,6 +801,7 @@ async function main(): Promise<void> {
   await writeFile(join(project, '.venv/bin/python'), '');
   await initialPaths(base, project);
   await pathSelection(base, project);
+  await verifyLockCleanup(base, project);
   // 첫 개별 저장은 로그인하지 않은 제공자 초안을 다음 실행에 적용하지 않습니다.
   for (const field of ['effort', 'model']) {
     const directory = join(base, 'first-' + field);

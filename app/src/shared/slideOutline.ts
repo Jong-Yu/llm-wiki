@@ -16,6 +16,14 @@ type Slide = {
 };
 
 const MAX_LINES = 11;
+export const SLIDE_BODY = { w: 8.8, h: 3.9, margin: 0, paraSpaceAfter: 6 };
+export const SLIDE_SUBTITLE = {
+  w: 8.6,
+  h: 1,
+  margin: 0,
+  fontSize: 18,
+  lineSpacing: 22.5,
+};
 const MAX_TABLE_ROWS = 8;
 const MAX_TABLE_COLUMNS = 8;
 const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -216,18 +224,32 @@ function tablePages(rows: string[][]): TablePage[] {
   return pages;
 }
 
-/** 한 줄에 들어가는 글자 수를 약 60으로 보고 차지하는 줄 수를 어림합니다. */
+type TextBlock = Exclude<OutlineBlock, { kind: 'table' }>;
+
+/** 실제 출력과 페이지 계산에 같은 글자 크기와 줄 간격(포인트)을 씁니다. */
+export function bodyTextStyle(block: TextBlock): {
+  fontSize: number;
+  lineSpacing: number;
+} {
+  const fontSize =
+    block.kind === 'heading' ? 18 : block.kind === 'code' ? 12 : 16;
+  return { fontSize, lineSpacing: fontSize * 1.25 };
+}
+
+/** 목록은 PptxGenJS의 단계별 기본 들여쓰기 27포인트를 제외합니다. */
+function bodyLines(block: TextBlock): string[] {
+  const indent =
+    block.kind === 'item' ? (Math.min(block.level, 4) + 1) * 27 : 0;
+  return wrapText(
+    block.text,
+    SLIDE_BODY.w - indent / 72,
+    bodyTextStyle(block).fontSize,
+  );
+}
+
+/** 실제 본문 폭에서 줄바꿈을 적용한 줄 수입니다. */
 export function lineCount(block: OutlineBlock): number {
-  switch (block.kind) {
-    case 'heading':
-      return 1;
-    case 'code':
-      return block.text.split('\n').length;
-    case 'table':
-      return block.rows.length;
-    default:
-      return Math.max(1, Math.ceil(displayWidth(block.text) / 90));
-  }
+  return block.kind === 'table' ? block.rows.length : bodyLines(block).length;
 }
 
 /**
@@ -257,13 +279,19 @@ export function slidesFrom(
     } else if (current) current.blocks.push(block);
     else cover.push(block);
   }
-  const subtitle = cover.find(
+  let subtitle = '';
+  const opening = cover.find(
     (value: OutlineBlock): boolean => value.kind === 'paragraph',
   );
-  const rest = cover.filter(
-    (value: OutlineBlock): boolean => value !== subtitle,
-  );
-  if (rest.length) sections.unshift({ title: '개요', blocks: rest });
+  if (opening?.kind === 'paragraph') {
+    const { w, h, fontSize, lineSpacing } = SLIDE_SUBTITLE;
+    const lines = wrapText(opening.text, w, fontSize);
+    if (lines.length * lineSpacing <= h * 72) {
+      subtitle = lines.join('\n');
+      cover.splice(cover.indexOf(opening), 1);
+    }
+  }
+  if (cover.length) sections.unshift({ title: '개요', blocks: cover });
   const slides: Slide[] = [];
   for (const section of sections) {
     // 표와 제목의 영역을 분리합니다. 두 줄에도 안 들어가는 절 제목은 전문을 먼저 싣습니다.
@@ -295,6 +323,7 @@ export function slidesFrom(
     };
     let page: OutlineBlock[] = [];
     let lines = 0;
+    let usedHeight = 0;
     let part = 0;
     const flush = (table?: TablePage): void => {
       if (!page.length) return;
@@ -311,6 +340,7 @@ export function slidesFrom(
       part += 1;
       page = [];
       lines = 0;
+      usedHeight = 0;
     };
     if (!section.blocks.length) {
       if (label === section.title)
@@ -326,16 +356,35 @@ export function slidesFrom(
         }
         continue;
       }
-      const size = lineCount(block);
-      if (lines + size > MAX_LINES) flush();
-      page.push(block);
-      lines += size;
+      const wrapped = bodyLines(block);
+      const step = bodyTextStyle(block).lineSpacing + SLIDE_BODY.paraSpaceAfter;
+      const perPage = Math.min(
+        MAX_LINES,
+        Math.floor((SLIDE_BODY.h * 72) / step),
+      );
+      for (let start = 0; start < wrapped.length; start += perPage) {
+        const chunk = wrapped.slice(start, start + perPage);
+        const size = chunk.length * step;
+        if (
+          start > 0 ||
+          lines + chunk.length > MAX_LINES ||
+          usedHeight + size > SLIDE_BODY.h * 72
+        )
+          flush();
+        // 목록의 강제 줄바꿈은 새 번호를 만들므로 한 쪽 안에서는 자동 줄바꿈을 씁니다.
+        page.push({
+          ...block,
+          text: chunk.join(block.kind === 'item' ? '' : '\n'),
+        });
+        lines += chunk.length;
+        usedHeight += size;
+      }
     }
     flush();
   }
   return {
     title,
-    subtitle: subtitle && subtitle.kind === 'paragraph' ? subtitle.text : '',
+    subtitle,
     slides,
   };
 }

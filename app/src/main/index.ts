@@ -85,12 +85,6 @@ async function startApp(): Promise<void> {
     (): BrowserWindow | null => window,
     rendererLocation,
   );
-  const updater = createAppUpdater((): BrowserWindow | null => window);
-  registerUpdateHandlers(
-    (): BrowserWindow | null => window,
-    rendererLocation,
-    updater,
-  );
   const clearConnection = await registerConnectionHandlers(
     (): BrowserWindow | null => window,
     rendererLocation,
@@ -117,14 +111,19 @@ async function startApp(): Promise<void> {
       return result.response === 1;
     },
     shutdown: async (): Promise<void> => {
-      try {
-        await Promise.all([runtime.shutdown(), clearConnection()]);
-      } catch (error: unknown) {
-        runtime.resume();
-        throw error;
-      }
+      await Promise.all([runtime.shutdown(), clearConnection()]);
     },
+    resume: runtime.resume,
   });
+  const updater = createAppUpdater(
+    (): BrowserWindow | null => window,
+    attachLifetime.requestQuit,
+  );
+  registerUpdateHandlers(
+    (): BrowserWindow | null => window,
+    rendererLocation,
+    updater,
+  );
   registerAppHandlers(
     (): BrowserWindow | null => window,
     rendererLocation,

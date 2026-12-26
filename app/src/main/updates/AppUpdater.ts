@@ -11,7 +11,7 @@ export type AppUpdater = {
   start: () => void;
   getStatus: () => UpdateStatus;
   /** 내려받은 업데이트가 있을 때만 앱을 종료하고 설치합니다. */
-  install: () => boolean;
+  install: () => Promise<boolean>;
 };
 
 /** 포터블은 설치 프로그램으로 바뀌지 않도록 패키지에 고정한 배포 종류를 확인합니다. */
@@ -37,13 +37,21 @@ function supportsAutomaticUpdates(): boolean {
 /** 설치된 앱만 GitHub Release의 최신 버전을 확인해 내려받고, 재시작 시 설치합니다. */
 export function createAppUpdater(
   getWindow: () => BrowserWindow | null,
+  requestQuit: (finish: () => void) => Promise<boolean>,
 ): AppUpdater {
   let status: UpdateStatus = { state: 'idle' };
+  let installFailed = false;
 
-  const install = (): boolean => {
+  /** Windows에서는 종료 이벤트 전에 설치기가 실행되므로 먼저 종료 승인을 받습니다. */
+  const install = async (): Promise<boolean> => {
     if (status.state !== 'ready') return false;
-    electronUpdater.autoUpdater.quitAndInstall(true, true);
-    return true;
+    return requestQuit((): void => {
+      installFailed = false;
+      electronUpdater.autoUpdater.quitAndInstall(true, true);
+      // 설치기 시작 실패는 예외 대신 동기 error 이벤트로 전달될 수 있습니다.
+      if (installFailed)
+        throw new Error('업데이트 설치를 시작하지 못했습니다.');
+    });
   };
 
   const start = (): void => {
@@ -52,6 +60,7 @@ export function createAppUpdater(
     autoUpdater.autoDownload = true;
     autoUpdater.autoInstallOnAppQuit = true;
     autoUpdater.on('error', (error: unknown): void => {
+      installFailed = true;
       console.error('업데이트를 확인할 수 없습니다.', error);
     });
     autoUpdater.on('update-available', (info: { version: string }): void => {
@@ -79,7 +88,7 @@ export function createAppUpdater(
           window && !window.isDestroyed()
             ? await dialog.showMessageBox(window, options)
             : await dialog.showMessageBox(options);
-        if (result.response === 0) install();
+        if (result.response === 0) await install();
       })();
     });
     const check = (): void => {

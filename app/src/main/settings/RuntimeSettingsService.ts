@@ -13,6 +13,7 @@ import {
   access,
   readdir,
 } from 'node:fs/promises';
+import type { FileHandle } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { z } from 'zod';
@@ -119,6 +120,7 @@ export function withCurrentBundledRuntime(
 }
 /** 같은 제공자의 자동 로그인 확인 사이 최소 간격입니다. */
 const AUTO_CHECK_INTERVAL_MS = 30_000;
+const LOGIN_POLL_INTERVAL_MS = 5_000;
 const aiVerificationSchema = z
   .object({
     version: z.literal(1),
@@ -144,6 +146,21 @@ function verificationKey(settings: RuntimeSettings): string {
 /** 설정 파일의 전체 기준을 고정해 다른 인스턴스의 변경을 덮어쓰지 않습니다. */
 function digest(bytes: Buffer | null): string | null {
   return bytes ? createHash('sha256').update(bytes).digest('hex') : null;
+}
+/** 잠금 정리 오류가 파일 교체 결과나 원래 저장 오류를 덮지 않게 합니다. */
+async function releaseLock(lock: FileHandle, path: string): Promise<void> {
+  try {
+    await lock.close();
+  } catch {
+    console.warn('실행 설정 잠금 파일을 닫지 못했습니다.');
+  }
+  try {
+    await unlink(path);
+  } catch {
+    console.warn(
+      '실행 설정 잠금 파일을 삭제하지 못했습니다. 다음 저장이 차단될 수 있습니다.',
+    );
+  }
 }
 /** 비밀이 아닌 실행 경로만 저장하고 현재 실행 환경은 시작 때만 갱신합니다. */
 export class RuntimeSettingsService {
@@ -554,6 +571,8 @@ export class RuntimeSettingsService {
     verifiedAt: string | null = null,
     event: string | null = null,
   ): void {
+    if (status === 'waiting_login')
+      this.#autoCheck = { provider: this.#settings.provider, at: Date.now() };
     this.#verifiedSettingsKey = verifiedAt
       ? verificationKey(this.#settings)
       : null;
@@ -647,27 +666,36 @@ export class RuntimeSettingsService {
     }
   }
   /**
-   * 연결 기록이 없을 때 이미 로그인된 CLI를 한 번 자동으로 확인합니다.
-   * 터미널을 열거나 저장하지 않으며 로그아웃·오류는 기록을 만들지 않아 '연결 전'으로 남습니다.
-   * 읽기 요청마다 CLI를 실행하지 않도록 같은 제공자는 일정 시간 안에 다시 확인하지 않습니다.
+   * 연결 전과 터미널 로그인 대기 중에만 간격을 두고 로그인 상태를 확인합니다.
+   * 대기 중에는 터미널을 연 실행기를 그대로 쓰고 로그인 성공 전까지 대기를 유지합니다.
    */
   async refreshConnection(): Promise<RuntimeSnapshot> {
     const provider = this.#settings.provider;
+    const connection = this.#connection;
+    if (
+      this.#busy ||
+      (connection &&
+        (connection.provider !== provider ||
+          connection.status !== 'waiting_login'))
+    )
+      return this.snapshot();
+    const interval = connection
+      ? LOGIN_POLL_INTERVAL_MS
+      : AUTO_CHECK_INTERVAL_MS;
     const recent =
       this.#autoCheck?.provider === provider &&
-      Date.now() - this.#autoCheck.at < AUTO_CHECK_INTERVAL_MS;
-    if (this.#busy || this.#connection?.provider === provider || recent)
-      return this.snapshot();
+      Date.now() - this.#autoCheck.at < interval;
+    if (recent) return this.snapshot();
     this.#busy = true;
     this.#autoCheck = { provider, at: Date.now() };
     try {
-      await this.#resolveDefaultCli(provider);
+      if (!connection) await this.#resolveDefaultCli(provider);
       const login = await checkCliLogin(provider, this.#settings[provider]);
       // 확인하는 동안 제공자나 연결 기록이 바뀌었으면 결과를 버립니다.
       if (
         login.status === 'logged_in' &&
         this.#settings.provider === provider &&
-        this.#connection === null
+        this.#connection === connection
       ) {
         this.#setLoggedIn(provider);
         await this.#activateProvider(provider);
@@ -940,8 +968,7 @@ export class RuntimeSettingsService {
       this.#revision = digest(bytes);
     } finally {
       await unlink(temporary).catch((): void => {});
-      await lock.close();
-      await unlink(lockPath);
+      await releaseLock(lock, lockPath);
     }
   }
   /** 설정과 같은 잠금으로 성공 기록을 교체하며 다른 앱의 설정·기록 변경은 보존합니다. */
@@ -982,8 +1009,7 @@ export class RuntimeSettingsService {
         return true;
       } finally {
         await unlink(temporary).catch((): void => {});
-        await lock.close();
-        await unlink(lockPath);
+        await releaseLock(lock, lockPath);
       }
     } catch {
       return false;

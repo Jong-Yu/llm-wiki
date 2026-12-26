@@ -3,6 +3,9 @@ import writeXlsxFile from 'write-excel-file/node';
 import { outline } from '../../shared/markdownOutline';
 import {
   slidesFrom,
+  bodyTextStyle,
+  SLIDE_BODY,
+  SLIDE_SUBTITLE,
   displayWidth,
   SLIDE_HEADING,
   SLIDE_TABLE,
@@ -190,7 +193,7 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
           text: block.text,
           options: {
             bold: true,
-            fontSize: 18,
+            ...bodyTextStyle(block),
             breakLine: true,
             fontFace: FONT,
           },
@@ -202,7 +205,7 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
           options: {
             bullet: block.ordered ? { type: 'number' } : true,
             indentLevel: Math.min(block.level, 4),
-            fontSize: 16,
+            ...bodyTextStyle(block),
             breakLine: true,
             fontFace: FONT,
           },
@@ -213,7 +216,7 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
           text: block.text,
           options: {
             italic: true,
-            fontSize: 16,
+            ...bodyTextStyle(block),
             breakLine: true,
             fontFace: FONT,
           },
@@ -223,13 +226,17 @@ function runs(blocks: OutlineBlock[]): TextRun[] {
         for (const line of block.text.split('\n'))
           output.push({
             text: line,
-            options: { fontSize: 12, breakLine: true, fontFace: MONO },
+            options: {
+              ...bodyTextStyle(block),
+              breakLine: true,
+              fontFace: MONO,
+            },
           });
         break;
       case 'paragraph':
         output.push({
           text: block.text,
-          options: { fontSize: 16, breakLine: true, fontFace: FONT },
+          options: { ...bodyTextStyle(block), breakLine: true, fontFace: FONT },
         });
         break;
       case 'table':
@@ -265,9 +272,7 @@ export async function markdownToPptx(
       cover.addText(deck.subtitle, {
         x: 0.7,
         y: 3.1,
-        w: 8.6,
-        h: 1,
-        fontSize: 18,
+        ...SLIDE_SUBTITLE,
         color: '555555',
         fontFace: FONT,
         valign: 'top',
@@ -356,11 +361,9 @@ export async function markdownToPptx(
         slide.addText(runs(value.blocks), {
           x: 0.6,
           y: 1.3,
-          w: 8.8,
-          h: 3.9,
+          ...SLIDE_BODY,
           valign: 'top',
           color: '222222',
-          paraSpaceAfter: 6,
         });
       }
     }
