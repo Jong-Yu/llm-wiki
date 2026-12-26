@@ -1279,6 +1279,232 @@ async function verifyPartialHistory(): Promise<void> {
   assert.deepEqual(await js('window.__registrationFixture.versions'), ['D']);
 }
 
+/** 같은 문서 판본에서 권한·검토 결과와 화면 활성 상태를 독립적으로 바꿉니다. */
+async function openReader(
+  path: string,
+  search: string = '',
+  options: { writable?: boolean; unavailable?: boolean; heading?: string } = {},
+): Promise<void> {
+  await js(`(f => {
+    const {connectionId, access} = f.registered;
+    const document = ${JSON.stringify(path)};
+    const permissions = ${!!options.writable} ? ['read','write'] : ['read'];
+    f.connectionGateway.getState = async () => ({ok:true,data:{
+      ...f.scope,status:'connected',selection:{tenant:access.tenant,profile:access.profileId},
+      workspaces:[{id:access.tenant,permissions}],
+    }});
+    const body = '# ' + ${JSON.stringify(options.heading ?? '긴급 복구 절차')} + '\\n본문';
+    const current = {connectionId,access,document,documentId:'1'.repeat(32),revision:'b'.repeat(64),
+      metadata:{title:'운영 가이드',tags:['처음'],description:'기존 설명'},
+      content:'---\\ntitle: "운영 가이드"\\ntags: ["처음"]\\ndescription: "기존 설명"\\n---\\n'+body,body};
+    f.reader = current;
+    f.documentsGateway.content = async () => ({ok:true,data:f.reader});
+    f.writes = [];
+    const item = {history_id:'A',revision:'a'.repeat(64),size_bytes:12,
+      archived_at:'2026-12-10T06:00:00Z',author:null,reason:'첫 저장'};
+    f.workspaceGateway.execute = async ({operation,input}) => {
+      const ok = data => ({ok:true,data:{data}});
+      if (operation === 'documentVersions') return ok({
+        document,current:f.reader,catalog_revision:'e'.repeat(64),truncated:false,requires_refresh:false,
+        items:[item],next_cursor:null,complete:true,skipped:[]});
+      if (operation === 'documentVersion') return ok({...item,document,content:'과거 본문'});
+      f.writes.push(input);
+      return {ok:false,error:{code:'conflict',status:409}};
+    };
+    f.decision = 'unreviewed';
+    const failures = ${!!options.unavailable} ? [
+      {ok:false,error:{code:'read_failed'}},
+      {ok:true,data:{sourceRevision:'a'.repeat(64)}},
+    ] : [];
+    f.knowledgeGateway.read = async () => failures.shift() ?? {ok:true,data:{
+      sourceRevision:f.reader.revision,
+      machineGraph:{status:'ready',entities:[{id:'a',label:'가'},{id:'b',label:'나'}]},
+      claims:[{claim_id:'c',collection:'relation_candidates',decision:f.decision,
+        reviewed_value:{subject:'a',object:'b',predicate:'연결'}}],
+    }};
+    f.showReader = active => f.manage(document, ${JSON.stringify(search)}, active);
+    f.showReader(true);
+  })(window.__registrationFixture)`);
+  await until(
+    "document.querySelector('header h1')?.textContent === '운영 가이드'",
+  );
+}
+
+/** 보관 시각만 있는 과거 버전을 저장 시각으로 표시하지 않습니다. */
+async function verifyArchiveTime(): Promise<void> {
+  await openReader('archive.md', '?panel=info');
+  await click('비교');
+  await until(
+    '!!document.querySelector("[aria-label=\'버전 변경 보기\'] summary")',
+  );
+  await js(
+    'document.querySelector("[aria-label=\'버전 변경 보기\'] summary").click()',
+  );
+  const details = await js(
+    'document.querySelector("[aria-label=\'버전 변경 보기\'] details").innerText',
+  );
+  assert.match(String(details), /보관 시각 2026\.12\.\d+ \d+:\d+/);
+  assert.match(String(details), /원래 저장 시각 확인 불가/);
+  assert.doesNotMatch(String(details), /에 저장됨/);
+}
+
+/** 읽기 전용으로도 목록에서 비교에 진입하고 복원·수정은 막습니다. */
+async function verifyReaderVersions(): Promise<void> {
+  await openReader('readonly.md');
+  await click('문서 정보');
+  await click('비교');
+  await until("document.body.innerText.includes('과거 본문')");
+  assert.equal(
+    await js("document.querySelector('[data-version-restore]').disabled"),
+    true,
+  );
+  assert.equal(
+    await js("document.body.innerText.includes('제목·태그·설명 고치기')"),
+    false,
+  );
+}
+
+/** 다른 첫 제목과 그 안의 근거는 실제 표시 영역이 있어야 합니다. */
+async function verifyHeadingEvidence(): Promise<void> {
+  const evidence = '?evidence=1&startLine=6&sourceRevision=' + 'b'.repeat(64);
+  const target =
+    "document.querySelector('article h1 [data-evidence-target]')?.textContent";
+  await openReader('heading.md', evidence);
+  await until("document.body.innerText.includes('선택한 근거의 원문 위치')");
+  assert.equal(await js(target), '긴급 복구 절차');
+  const duplicate = { heading: '운영 가이드' };
+  await openReader('duplicate.md', '', duplicate);
+  await until("document.querySelector('article')?.innerText.trim() === '본문'");
+  await openReader('cited-duplicate.md', evidence, duplicate);
+  await until("document.body.innerText.includes('선택한 근거의 원문 위치')");
+  assert.equal(await js(target), duplicate.heading);
+}
+
+/** 본문 판본이 같아도 보관한 화면에 복귀하면 검토 판단을 다시 읽습니다. */
+async function verifyRelationReturn(): Promise<void> {
+  await openReader('decision.md', '?view=relations');
+  await until("document.body.innerText.includes('판단 대기 1')");
+  await js('window.__registrationFixture.showReader(false)');
+  await js(
+    'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))',
+  );
+  await js(
+    "(f => { f.decision = 'accept'; f.showReader(true); })(window.__registrationFixture)",
+  );
+  await until(
+    "document.body.innerText.includes('판단 대기 0') && document.body.innerText.includes('승인')",
+  );
+  // 이전 조회가 나중에 끝나도 최신 판단을 덮어쓰지 않습니다.
+  await js(`(f => {
+    const read = f.knowledgeGateway.read;
+    f.knowledgeGateway.read = async () => {
+      f.knowledgeGateway.read = read;
+      const previous = await read();
+      await new Promise(done => { f.releaseDecision = done; });
+      return previous;
+    };
+    window.dispatchEvent(new Event('wiki-data-changed'));
+  })(window.__registrationFixture)`);
+  await until('!!window.__registrationFixture.releaseDecision');
+  await js(`(f => {
+    f.decision = 'reject';
+    window.dispatchEvent(new Event('wiki-data-changed'));
+  })(window.__registrationFixture)`);
+  await until("document.body.innerText.includes('반려')");
+  await js('window.__registrationFixture.releaseDecision()');
+  await js(
+    'new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))',
+  );
+  assert.equal(await js("document.body.innerText.includes('반려')"), true);
+}
+
+/** 실패와 판본 불일치는 빈 결과가 아니며 다시 읽을 때 쓰기를 보내지 않습니다. */
+async function verifyUnknownRelations(): Promise<void> {
+  await openReader('unknown.md', '?view=relations', { unavailable: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await until("document.body.innerText.includes('관계 상태 확인 불가')");
+    assert.doesNotMatch(
+      String(await js('document.body.innerText')),
+      /개념 0|관계가 없습니다/,
+    );
+    await click('관계 다시 확인');
+  }
+  await until(
+    "document.body.innerText.includes('개념 2 · 관계 1 · 판단 대기 1')",
+  );
+  await js(`(f => {
+    f.knowledgeGateway.read = async () => ({ok:true,data:{sourceRevision:f.reader.revision,
+      machineGraph:{status:'ready',entities:[]},claims:[]}});
+    window.dispatchEvent(new Event('wiki-data-changed'));
+  })(window.__registrationFixture)`);
+  await until(
+    "document.body.innerText.includes('개념 0 · 관계 0 · 판단 대기 0') && document.body.innerText.includes('관계가 없습니다')",
+  );
+  assert.deepEqual(await js('window.__registrationFixture.writes'), []);
+}
+
+/** 패널을 닫고 새 판본을 읽어도 입력과 원래 저장 기준은 함께 유지합니다. */
+async function verifyInfoDraft(): Promise<void> {
+  await openReader('info-draft.md', '?panel=info', { writable: true });
+  await click('제목·태그·설명 고치기');
+  await input('input[name=title]', '새 제목');
+  await input('input[name=description]', '새 설명');
+  await js(
+    'document.querySelector(\'button[aria-label="태그 처음 삭제"]\').click()',
+  );
+  await click('문서 정보 닫기');
+  assert.equal(
+    await js("document.body.innerText.includes('미저장 초안 있음')"),
+    true,
+  );
+  assert.equal(
+    await js(
+      "window.dispatchEvent(new Event('beforeunload', {cancelable:true}))",
+    ),
+    false,
+  );
+  await js(`(f => {
+    f.reader = {...f.reader,revision:'c'.repeat(64),metadata:{...f.reader.metadata,title:'동료 수정'}};
+    window.dispatchEvent(new Event('focus'));
+  })(window.__registrationFixture)`);
+  await until(
+    "document.querySelector('header h1')?.textContent === '동료 수정'",
+  );
+  await click('문서 정보');
+  await click('비교');
+  await until(
+    "document.querySelector('[data-version-restore]')?.title.includes('미저장 초안')",
+  );
+  assert.equal(
+    await js("document.querySelector('[data-version-restore]').disabled"),
+    true,
+  );
+  assert.equal(
+    await js("document.querySelector('input[name=title]').value"),
+    '새 제목',
+  );
+  assert.equal(
+    await js("document.querySelector('input[name=description]').value"),
+    '새 설명',
+  );
+  assert.deepEqual(await js('window.__registrationFixture.writes'), []);
+  await click('저장');
+  await until("document.body.innerText.includes('그사이 문서가 바뀌었습니다')");
+  assert.equal(
+    await js('window.__registrationFixture.writes[0].expected_revision'),
+    'b'.repeat(64),
+  );
+  assert.match(
+    String(await js('window.__registrationFixture.writes[0].content')),
+    /tags: \[\]/,
+  );
+  await click('취소');
+  assert.equal(
+    await js("document.body.innerText.includes('미저장 초안 있음')"),
+    false,
+  );
+}
+
 /** 제품 등록 컴포넌트의 영수증별 상태를 별도 fixture 창에서 확인합니다. */
 async function verifyRegistrationFixtures(): Promise<void> {
   window.webContents.on('console-message', (details): void => {
@@ -1333,6 +1559,12 @@ async function verifyRegistrationFixtures(): Promise<void> {
   await verifyBatchRecovery();
   await verifyInfoReceipt();
   await verifyPartialHistory();
+  await verifyArchiveTime();
+  await verifyReaderVersions();
+  await verifyHeadingEvidence();
+  await verifyRelationReturn();
+  await verifyUnknownRelations();
+  await verifyInfoDraft();
   console.log(
     'PASS receipt-schema fixtures: registration ready/running/partial/complete/error at wide/480/320px, saved-document actions and error visibility; exactly one automatic start (fixture API, no real AI)',
   );

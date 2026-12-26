@@ -4,6 +4,8 @@ import { connectionGateway } from '@renderer/platform/connection';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { documentTasksGateway } from '@renderer/platform/documentTasks';
 import { documentsGateway } from '@renderer/platform/documents';
+import { knowledgeGateway } from '@renderer/platform/knowledge';
+import { WorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { sourcesGateway } from '@renderer/platform/sources';
 import { workspaceGateway } from '@renderer/platform/workspace';
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
@@ -14,7 +16,10 @@ import type { SourceAnalysisStarter } from '@renderer/features/browse-document-l
 import { ManageDocumentContent } from '@renderer/features/manage-document-content/ui/ManageDocumentContent';
 import { ImportRegistrationSession } from '@renderer/features/import-document-content/model/ImportRegistrationSession';
 import { ImportDocumentForm } from '@renderer/features/import-document-content/ui/ImportDocumentForm';
-import { useDocumentEditing } from '@renderer/features/manage-document-content/model/useDocumentEditing';
+import {
+  useDocumentEditing,
+  useDocumentInfoEditing,
+} from '@renderer/features/manage-document-content/model/useDocumentEditing';
 import {
   DocumentEditor,
   DocumentEditorActions,
@@ -249,6 +254,11 @@ importProcessingApi.conversionStart =
     throw new Error('TXT fixture must not convert');
   };
 // 본문 조회와 저장을 대역으로 바꿔도 편집 기준과 비교 화면은 제품 구현을 그대로 씁니다.
+function InfoEditing({ initial }: { initial: DocumentContent }): JSX.Element {
+  const model = useDocumentInfoEditing(async () => {}, initial);
+  return <DocumentInfoEditor model={model} />;
+}
+
 function Editing({ initial }: { initial: DocumentContent }): JSX.Element {
   const model = useDocumentEditing({
     current: initial,
@@ -286,6 +296,7 @@ Reflect.set(window, '__registrationFixture', {
   registered,
   connectionGateway,
   documentsGateway,
+  knowledgeGateway,
   sourcesGateway,
   workspaceGateway,
   analysisGateway,
@@ -298,12 +309,14 @@ Reflect.set(window, '__registrationFixture', {
         <ImportDocumentContent />
       </MemoryRouter>,
     ),
-  manage: (path: string) =>
+  manage: (path: string, search: string = '?panel=info', active: boolean = true): void =>
     root.render(
-      <MemoryRouter key={path} initialEntries={['/document?panel=info']}>
+      <MemoryRouter key={path} initialEntries={['/document' + search]}>
         <ReadQueriesProvider identity={path}>
           <TooltipProvider>
-            <ManageDocumentContent path={path} />
+            <WorkspaceActivity active={active}>
+              <ManageDocumentContent path={path} />
+            </WorkspaceActivity>
           </TooltipProvider>
         </ReadQueriesProvider>
       </MemoryRouter>,
@@ -326,13 +339,7 @@ Reflect.set(window, '__registrationFixture', {
       </ReadQueriesProvider>,
     ),
   info: (current: DocumentContent) =>
-    root.render(
-      <DocumentInfoEditor
-        current={current}
-        onSaved={async () => {}}
-        onCancel={() => {}}
-      />,
-    ),
+    root.render(<InfoEditing initial={current} />),
   change: async (next: Mode): Promise<void> => {
     mode = next;
     await session.refresh();

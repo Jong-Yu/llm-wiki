@@ -2,6 +2,7 @@ import {
   editableMetadataSchema,
   draftParts,
   draftMetadataFields,
+  metadataFields,
   replaceMetadata,
 } from './documentMetadata';
 import type { EditableMetadata } from './documentMetadata';
@@ -42,6 +43,79 @@ import {
 } from './documentRestoration';
 import type { DocumentRestoration } from './documentRestoration';
 
+type InfoDraft = { base: DocumentContent; fields: EditableMetadata };
+export type DocumentInfoEditing = {
+  draft: InfoDraft | null;
+  dirty: boolean;
+  busy: boolean;
+  error: string;
+  begin: (base: DocumentContent) => void;
+  change: (fields: EditableMetadata) => void;
+  cancel: () => void;
+  save: () => Promise<void>;
+};
+
+/** 패널을 닫거나 배경에서 다시 읽어도 편집 시작 시점의 전체 파일과 판본을 함께 보존합니다. */
+export function useDocumentInfoEditing(
+  onSaved: (receipt: SaveReceipt) => Promise<void>,
+  initial: DocumentContent | null = null,
+): DocumentInfoEditing {
+  const [draft, setDraft] = useState<InfoDraft | null>((): InfoDraft | null =>
+    initial ? { base: initial, fields: metadataFields(initial) } : null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const original = draft && metadataFields(draft.base);
+  const dirty =
+    !!draft &&
+    !!original &&
+    (draft.fields.title !== original.title ||
+      draft.fields.description !== original.description ||
+      JSON.stringify(draft.fields.tags) !== JSON.stringify(original.tags));
+  /** 편집을 시작한 문서를 기준으로 새 입력을 만듭니다. */
+  function begin(base: DocumentContent): void {
+    setDraft({ base, fields: metadataFields(base) });
+  }
+  /** 검증을 통과하지 못한 입력도 그대로 둡니다. */
+  function change(fields: EditableMetadata): void {
+    if (draft && !busy) setDraft({ ...draft, fields });
+  }
+  /** 명시적으로 취소하면 입력과 해당 오류를 함께 지웁니다. */
+  function cancel(): void {
+    if (busy) return;
+    setDraft(null);
+    setError('');
+  }
+  /** 충돌 시 원래 기준과 입력을 유지하고 성공 영수증을 받은 뒤에만 편집을 마칩니다. */
+  async function save(): Promise<void> {
+    if (!draft) return;
+    const { base: current, fields } = draft;
+    const parsed = editableMetadataSchema.safeParse(fields);
+    if (!parsed.success || busy) return;
+    const content = replaceMetadata(current, current.content, parsed.data);
+    if (content === current.content) {
+      cancel();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const result = await saveDocumentContent(current, content);
+    if (!result.ok) {
+      setBusy(false);
+      setError(
+        result.error.code === 'conflict'
+          ? '그사이 문서가 바뀌었습니다. 최신 내용을 다시 읽은 뒤 고쳐 주세요.'
+          : result.error.message,
+      );
+      return;
+    }
+    await onSaved(result.data);
+    setDraft(null);
+    setBusy(false);
+  }
+  return { draft, busy, dirty, error, begin, change, cancel, save };
+}
+
 type DocumentEditingInput = {
   current: DocumentContent;
   onInvalidated: () => void;
@@ -61,7 +135,7 @@ export type DocumentEditingModel = {
   compare: () => void;
   edit: () => void;
   save: () => Promise<void>;
-  metadataSaved: (saved: SaveReceipt) => Promise<void>;
+  info: DocumentInfoEditing;
   loadLatest: () => Promise<void>;
   refreshCurrent: (reason: 'return' | 'history') => Promise<string | null>;
   changeMerge: (content: string) => void;
@@ -101,6 +175,7 @@ export function useDocumentEditing({
   const [receipt, setReceipt] = useState<SaveReceipt | null>(
     draft.savedReceipt ?? null,
   );
+  const info = useDocumentInfoEditing(metadataSaved);
   const restorationRecord = useSyncExternalStore(
     subscribeDocumentRestoration,
     (): DocumentRestoration | null => readDocumentRestoration(initial),
@@ -119,6 +194,8 @@ export function useDocumentEditing({
       const value = latestDraft.current;
       if (
         pending.current ||
+        info.dirty ||
+        info.busy ||
         readDocumentRestoration(initial) !== null ||
         value.content !== value.base.content ||
         value.metadata !== undefined ||
@@ -134,7 +211,7 @@ export function useDocumentEditing({
       alive.current = false;
       window.removeEventListener('beforeunload', beforeUnload);
     };
-  }, [initial]);
+  }, [initial, info.dirty, info.busy]);
   useEffect((): (() => void) => {
     const key = cache.key('document-content', initial.document);
     const observe = (): void => {
@@ -428,6 +505,8 @@ export function useDocumentEditing({
     if (
       pending.current ||
       readDocumentRestoration(initial) !== null ||
+      info.dirty ||
+      info.busy ||
       baseline.phase !== 'edit' ||
       baseline.content !== baseline.base.content ||
       baseline.metadata !== undefined ||
@@ -583,7 +662,7 @@ export function useDocumentEditing({
   return {
     current,
     draft,
-    busy: busy || restoration === 'pending',
+    busy: busy || info.busy || restoration === 'pending',
     error: restorationRecord?.error ?? error,
     receipt: restorationRecord?.receipt ?? receipt,
     restoration,
@@ -594,7 +673,7 @@ export function useDocumentEditing({
     compare,
     edit,
     save,
-    metadataSaved,
+    info,
     loadLatest,
     refreshCurrent,
     changeMerge,

@@ -11,6 +11,7 @@ import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
 import { knowledgeGateway } from '@renderer/platform/knowledge';
 import { workspaceGateway } from '@renderer/platform/workspace';
+import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import type {
   CorrectionBasis,
   CorrectionReceipt,
@@ -538,6 +539,8 @@ export async function saveOntologyDecision(
         'outcome_unknown',
         '저장 영수증을 확인하지 못했습니다. 문서 이력을 먼저 확인해 주세요.',
       );
+    if (command.operation === 'review' || command.operation === 'reviewUndo')
+      notifyReadChange();
     return {
       ok: true,
       data: {

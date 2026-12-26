@@ -48,12 +48,12 @@ function historyAuthor(item: VersionItem): string {
   return [origin, author].filter(Boolean).join(' · ');
 }
 /** 이력에 기록된 시각을 읽기 쉽게 표시하고 잘못된 시각은 미기록으로 남깁니다. */
-function historyTime(value: string | null): string {
+function historyTime(value: string | null, prefix: string = ''): string {
   if (!value) return '보관 시각 미기록';
   const date = new Date(value);
   return Number.isNaN(date.getTime())
     ? '보관 시각 미기록'
-    : formatTimestamp(value);
+    : prefix + formatTimestamp(value);
 }
 
 type DocumentVersionMenuProps = {
@@ -128,7 +128,7 @@ export function DocumentVersionView({
               : `${selectedLabel} → 현재${currentNumber !== null ? `(버전 ${currentNumber})` : ''}`}
         </KitBadge>
         {selected && (
-          // 시안 DH-05 간단 비교: 배지 옆에 바뀐 줄 수만 둡니다. 비교 대상·저장 시각은 ‘자세히’에 있습니다.
+          // 시안 DH-05 간단 비교: 배지 옆에 바뀐 줄 수만 둡니다. 비교 대상·보관 시각은 ‘자세히’에 있습니다.
           <span className="text-muted-foreground">
             {changedLines > 0 ? `${changedLines}줄 바뀜` : '바뀐 줄 없음'}
           </span>
@@ -198,7 +198,7 @@ export function DocumentVersionView({
             hideSummary
             showFull={showFull}
           />
-          {/* 시안 DH-05: 비교 대상 바꾸기·저장 시각·되돌리기 안내는 펼쳐서 봅니다(D-186). */}
+          {/* 시안 DH-05: 비교 대상 바꾸기·보관 시각·되돌리기 안내는 펼쳐서 봅니다(D-186). */}
           <details className="mt-3 text-sm">
             <summary className="cursor-pointer text-muted-foreground">
               자세히
@@ -214,7 +214,8 @@ export function DocumentVersionView({
               </KitButton>
               {selected && (
                 <span className="text-muted-foreground">
-                  {historyTime(selected.archived_at)}에 저장됨
+                  {historyTime(selected.archived_at, '보관 시각 ')} · 원래 저장
+                  시각 확인 불가
                 </span>
               )}
               <div

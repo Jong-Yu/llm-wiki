@@ -9,6 +9,7 @@ import styles from './ManageDocumentContent.module.scss';
 
 type DocumentMarkdownProps = {
   content: string;
+  displayName?: string;
   bodyStartLine?: number;
   evidence?: DocumentEvidenceMatch | null;
   evidenceKey?: string;
@@ -86,9 +87,27 @@ const positionTags = new Set([
 function sourcePositions(options: {
   bodyStartLine: number;
   content: string;
-  evidence: Extract<DocumentEvidenceMatch, { status: 'matched' }>;
+  displayName?: string;
+  evidence: DocumentEvidenceMatch | null;
 }): (tree: Root) => void {
   return (tree: Root): void => {
+    const evidence = options.evidence;
+    const first = tree.children[0];
+    // 원문 행 번호를 바꾸지 않고, 근거 범위 밖에서 앱 제목과 같은 첫 제목만 생략합니다.
+    if (
+      first?.type === 'element' &&
+      first.tagName === 'h1' &&
+      first.children.length === 1 &&
+      first.children[0]?.type === 'text' &&
+      first.children[0].value === options.displayName &&
+      (evidence?.status !== 'matched' ||
+        (first.position &&
+          first.position.end.line + options.bodyStartLine - 1 <
+            evidence.startLine))
+    )
+      tree.children.shift();
+    if (evidence?.status !== 'matched') return;
+    const { startLine, endLine } = evidence;
     const source = options.content.split(/\r\n|\r|\n/);
     function visit(node: Root | RootContent): void {
       if (
@@ -130,11 +149,7 @@ function sourcePositions(options: {
           if (child.type !== 'text' || !child.position) return [child];
           const start = child.position.start.line + options.bodyStartLine - 1;
           const end = child.position.end.line + options.bodyStartLine - 1;
-          if (
-            start > options.evidence.endLine ||
-            end < options.evidence.startLine
-          )
-            return [child];
+          if (start > endLine || end < startLine) return [child];
           const lines = child.value.split(/\r\n?|\n/u);
           if (lines.length !== end - start + 1) return [child];
           const pieces: ElementContent[] = [];
@@ -142,10 +157,7 @@ function sourcePositions(options: {
             const number = start + offset;
             if (offset) pieces.push({ type: 'text', value: '\n' });
             if (!value) continue;
-            if (
-              number < options.evidence.startLine ||
-              number > options.evidence.endLine
-            ) {
+            if (number < startLine || number > endLine) {
               pieces.push({ type: 'text', value });
               continue;
             }
@@ -170,6 +182,7 @@ function sourcePositions(options: {
 /** 안전한 Markdown으로 저장된 본문을 표시하며 HTML을 실행하지 않습니다. */
 export function DocumentMarkdown({
   content,
+  displayName,
   bodyStartLine = 1,
   evidence = null,
   evidenceKey = 'document-evidence',
@@ -235,11 +248,12 @@ export function DocumentMarkdown({
       ) : (
         <Markdown
           remarkPlugins={plugins}
-          rehypePlugins={
-            evidence?.status === 'matched'
-              ? [[sourcePositions, { bodyStartLine, content, evidence }]]
-              : undefined
-          }
+          rehypePlugins={[
+            [
+              sourcePositions,
+              { bodyStartLine, content, displayName, evidence },
+            ],
+          ]}
           components={components}
           urlTransform={textUrl}
         >

@@ -11,6 +11,7 @@ import {
 } from './ProposalExecutionSession';
 import { ProposalFormDrafts, proposalFormsSchema } from './ProposalFormDrafts';
 import { createRecoverySlot } from '@renderer/platform/recovery';
+import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import type { RecoverySlot } from '@renderer/platform/recovery';
 import { z } from 'zod';
 import {
@@ -492,9 +493,10 @@ export class ProposalSession {
           data.request_id !== request.input.request_id
         )
           throw new Error('receipt_mismatch');
+        const applied = confirmedApplication(data);
         const resolved =
           (data.state === 'complete' &&
-            (confirmedApplication(data) ||
+            (applied ||
               (data.saved === false && data.canonical_changed === false))) ||
           (data.state === 'rejected' && data.saved === false);
         const matchesPending =
@@ -513,6 +515,7 @@ export class ProposalSession {
             ? null
             : '일부 기록 또는 저장 상태가 미확인입니다. 같은 요청 확인 기록으로 확인해 주세요.',
         });
+        if (data.state === 'complete' && applied) notifyReadChange();
         // 후보 제출 확인 기록은 canonical 저장 성공을 뜻하지 않으며 최신 후보를 별도로 읽습니다.
       } else {
         const record = proposalSchema.parse(result.data);
