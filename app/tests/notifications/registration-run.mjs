@@ -1324,6 +1324,65 @@ try {
 
   await reset();
   await available();
+  const original = await editor().inputValue();
+  const discard = action('수정 취소');
+  await editor().fill('취소할 초안');
+  await expect(work().getByText('이 기기에 초안 저장됨')).toBeVisible();
+  await page.evaluate(() => {
+    const bridge = window.wiki.registrationDrafts;
+    const clear = bridge.clear;
+    bridge.clear = async (request) => {
+      const success = await new Promise((resolve) => {
+        window.finishDiscard = resolve;
+      });
+      if (!success) throw new Error('초안 취소 실패');
+      return clear(request);
+    };
+  });
+  // 자동 저장 타이머가 실행되기 전에 마지막 입력과 취소를 연달아 보냅니다.
+  await discard.evaluate((button) => {
+    const input = document.querySelector('#registration-content');
+    input.value = '취소 실패 시 남길 입력';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    button.click();
+  });
+  await page.waitForFunction(() => !!window.finishDiscard);
+  await expect(editor()).not.toBeEditable();
+  await expect(discard).toBeDisabled();
+  await expect(action('이 내용으로 등록 계속')).toBeDisabled();
+  // 자동 저장 주기(250ms)를 넘겨도 취소 뒤에 이전 입력을 다시 저장하지 않아야 합니다.
+  await page.waitForTimeout(350);
+  await page.evaluate(() => {
+    window.finishDiscard(false);
+    delete window.finishDiscard;
+  });
+  await expect(work().getByText('초안 취소 실패')).toBeVisible();
+  await expect(editor()).toBeEditable();
+  await expect(editor()).toHaveValue('취소 실패 시 남길 입력');
+  assert.equal(
+    await page.evaluate(() => {
+      const event = new Event('beforeunload', { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+    true,
+  );
+  await discard.click();
+  await page.waitForFunction(() => !!window.finishDiscard);
+  await expect(editor()).not.toBeEditable();
+  await page.evaluate(() => window.finishDiscard(true));
+  await expect(editor()).toHaveValue(original);
+  await editor().fill('취소 후 새로 입력한 내용');
+  await expect(work().getByText('이 기기에 초안 저장됨')).toBeVisible();
+  await page.reload();
+  await available();
+  await expect(editor()).toHaveValue('취소 후 새로 입력한 내용');
+  pass(
+    '수정 취소 중 편집·중복 취소·등록 차단 / 실패 시 입력 보호 / 성공 후 새 초안 저장',
+  );
+
+  await reset();
+  await available();
   await control('draftFailure', true);
   await editor().fill('디스크 저장 실패시 화면에 유지할 입력');
   await expect(work().getByText(/초안을 저장하지 못했습니다/)).toBeVisible();

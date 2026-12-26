@@ -1186,7 +1186,9 @@ function NotificationWorkflowContent({
             </Button>
           </nav>
           <span className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
-            {!writable && detail && !phase && savedDraft ? (
+            {phase === 'discarding' ? (
+              <span>수정 취소 중…</span>
+            ) : !writable && detail && !phase && savedDraft ? (
               <span>읽기 전용</span>
             ) : savedDraft ? (
               <>
