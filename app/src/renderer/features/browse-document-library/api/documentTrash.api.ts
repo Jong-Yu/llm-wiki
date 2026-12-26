@@ -280,7 +280,11 @@ export async function restoreTrashItems(
         if (row.ok) result.restored += 1;
         else result.failed += 1;
       }
-      if (result.codes.has('forbidden') || result.codes.has('not_attempted'))
+      if (
+        result.codes.has('forbidden') ||
+        result.codes.has('access_unavailable') ||
+        result.codes.has('not_attempted')
+      )
         break;
     } catch (error) {
       const failure =

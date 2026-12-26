@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ConnectionService } from '../../src/main/backend/ConnectionService';
 import { ProtectedConnectionStore } from '../../src/main/backend/ProtectedConnectionStore';
+import { ADMIN_PERMISSIONS } from '../../src/shared/contracts/admin.contract';
+import type { AdminOverview } from '../../src/shared/contracts/admin.contract';
 import type {
   ConnectionCipher,
   SavedConnection,
@@ -115,6 +117,58 @@ try {
   checks.push(
     '무소속 가입/명시 재확인: 토큰 비노출·보호 저장·null 선택, 업무 문맥 없음, getState 무통신',
   );
+
+  // 서버가 허용한 공간·프로필 수를 그대로 받고 개별 항목은 계속 검사합니다.
+  const accountFetch = globalThis.fetch;
+  try {
+    for (const [spaces, count] of [
+      [1000, 64],
+      [1001, 64],
+      [1000, 65],
+    ]) {
+      const profiles = Array.from(
+        { length: count },
+        (_: unknown, i: number): string => (i === 0 ? 'default' : `p${i}`),
+      );
+      const tenants = Array.from(
+        { length: spaces },
+        (_: unknown, i: number): AdminOverview['tenants'][number] => ({
+          id: `team${i}`,
+          display_name: `공간 ${i}`,
+          profiles: i === 0 ? profiles : ['default'],
+          member_count: i === 0 ? 1 : 0,
+        }),
+      );
+      const membership = { permissions, profiles, default_profile: 'default' };
+      const data = {
+        revision,
+        tenants,
+        users: [
+          {
+            id: userId,
+            display_name: '관리자',
+            admin: true,
+            default_tenant: 'team0',
+            memberships: { team0: membership },
+            request: null,
+          },
+        ],
+        permissions: ADMIN_PERMISSIONS,
+        default_permissions: permissions,
+      };
+      globalThis.fetch = async (): Promise<Response> => Response.json({ data });
+      const call = {
+        connectionId: signup.connectionId,
+        operation: 'overview' as const,
+      };
+      assert.deepEqual(await service.adminCall(call), { ok: true, data });
+      membership.profiles = [''];
+      const invalid = await service.adminCall(call);
+      assert(!invalid.ok && invalid.error.code === 'invalid_response');
+    }
+  } finally {
+    globalThis.fetch = accountFetch;
+  }
 
   networkError = true;
   const offline = await service.refreshAccess();

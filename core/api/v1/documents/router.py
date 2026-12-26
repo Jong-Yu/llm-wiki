@@ -60,7 +60,9 @@ def _restore_code(error):
         return "conflict"
     if isinstance(error, StorageBusyError):
         return "storage_busy"
-    if isinstance(error, (AccessDenied, PolicyError)):
+    if isinstance(error, PolicyError):
+        return "access_unavailable"
+    if isinstance(error, AccessDenied):
         return "forbidden"
     if isinstance(error, FileNotFoundError):
         return "not_found"
@@ -72,7 +74,7 @@ async def restore_many(request: Request, tenant: str, token: Annotated[str, Depe
     """휴지통의 Wiki·원본 여러 개를 차례로 복원한다.
 
     항목마다 기존 한 개 복원과 같은 기준 판본 확인·저장 직전 권한 확인을 거친다. 하나가 실패해도
-    나머지는 계속하되, 권한이 바뀌면 남은 항목은 시도하지 않는다(not_attempted). 자동 재시도는 없다.
+    나머지는 계속하되, 권한이 없거나 확인할 수 없으면 남은 항목은 시도하지 않는다. 자동 재시도는 없다.
     """
     def operation(scope, body):
         results, stopped = [], False
@@ -93,7 +95,7 @@ async def restore_many(request: Request, tenant: str, token: Annotated[str, Depe
                                 "cleanup_failures": value.get("cleanup_failures", [])})
             except Exception as error:  # 항목별로 결과를 남기고 다음 항목으로 간다.
                 code = _restore_code(error)
-                stopped = code == "forbidden"
+                stopped = code in {"forbidden", "access_unavailable"}
                 results.append({**target, "ok": False, "code": code})
         restored = sum(1 for value in results if value["ok"])
         return {"items": results, "restored": restored, "failed": len(results) - restored}

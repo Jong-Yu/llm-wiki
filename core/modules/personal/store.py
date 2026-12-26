@@ -12,7 +12,7 @@ from hashlib import sha256
 import re
 import stat
 from threading import Lock
-from core.common.json_codec import canonical_json_hash
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.storage_layout import personal_root
 from core.modules.sources import files
 from core.modules.sources.contracts import identifier, SourceLimitError
@@ -271,14 +271,16 @@ class PersonalStore:
             return {"record": value, "revision": canonical_json_hash(value), "request_id": request_id,
                     "request_confirmed": True, "replayed": True, "changed": False}
 
-    def append(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit):
+    def append(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit,
+               publish_basis=None):
         """같은 파일에 새 이벤트를 추가하며 오래된 revision으로 기록을 덮지 않는다."""
         identifier(request_id)
         with self._coordination(create=True):
             return self.append_locked(kind, record_id, request_id, expected_revision, payload, event, actor,
-                                      before_commit=before_commit)
+                                      before_commit=before_commit, publish_basis=publish_basis)
 
-    def append_locked(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit):
+    def append_locked(self, kind, record_id, request_id, expected_revision, payload, event, actor, *, before_commit,
+                      publish_basis=None):
         """이미 공통 조정 잠금을 가진 복합 작업에서 같은 추가 절차를 재사용한다.
 
         공개 append와 달리 잠금을 다시 얻지 않는다. 위키 반영/답변 제출처럼
@@ -294,6 +296,9 @@ class PersonalStore:
             return {"record": value, "revision": canonical_json_hash(value), "changed": False, "replayed": True}
         if canonical_json_hash(value) != expected_revision:
             raise PersonalConflictError()
+        # 재전송이면 당시 영수증을 그대로 돌려주고 새 요청만 현재 검토를 대조한다.
+        if callable(event):
+            event = event()
         # 질문 실행의 마지막 한 칸은 답변 저장·취소·실패 기록에 남겨 둔다.
         limit = MAX_EVENTS
         if kind == "question-runs" and event["runtime"]["status"] == "running":
@@ -305,6 +310,12 @@ class PersonalStore:
         added["hash"] = canonical_json_hash(added)
         value["events"].append(added)
         value["requests"][request_id] = fingerprint
+        if publish_basis is not None:
+            # 다시 지울 수 없는 근거를 공개하기 전에 대화 크기와 현재 권한까지 확인한다.
+            if len(canonical_json_bytes(value)) > MAX_CONVERSATION_BYTES:
+                raise PersonalLimitError("The complete personal record exceeds its byte limit")
+            before_commit()
+            publish_basis()
         before_commit()
         self._publish(kind, record_id, value)
         return {"record": value, "revision": canonical_json_hash(value), "changed": True, "replayed": False}

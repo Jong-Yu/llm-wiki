@@ -31,6 +31,15 @@ def _detail(scope, template_id, revision=None):
     return _inspection(metadata, content)
 
 
+def _committed_detail(result, content):
+    """저장이 끝난 뒤 작성 영역을 검사하지 못해도 확정된 판본과 영수증은 반환한다."""
+    try:
+        return {**result, **_inspection(result["template"], content)}
+    except Exception:
+        return {**result, "generation": {"supported": False, "format": None, "fields": [],
+            "reason": "저장은 완료했지만 작성 영역을 확인하지 못했습니다. 템플릿을 다시 열어 주세요."}}
+
+
 def _binary(metadata, content, *, generated=False):
     """파일명·크기·지문을 붙이며 열린 바이트 스트림은 응답이 소유한다."""
     filename = metadata["filename"]
@@ -100,13 +109,12 @@ async def _save(request, tenant, token, template_id=None):
             scope = reauthorize(request, tenant, token, "source_write", value.profile)
             content = stream.read(MAX_FILE_BYTES + 1) if stream is not None else None
             thumbnail = extras["thumbnail"].read(MAX_THUMBNAIL_BYTES + 1) if extras["thumbnail"] is not None else None
-            result = TemplateStore(scope).save(request_id=value.request_id, name=value.name,
+            result, original = TemplateStore(scope).save(request_id=value.request_id, name=value.name, include_content=True,
                 instructions=value.instructions, filename=filename, content=content, template_id=template_id,
                 expected_revision=getattr(value, "expected_revision", None),
                 category=extras["category"], example_questions=extras["example_questions"], thumbnail=thumbnail,
                 before_commit=commit_guard(request, tenant, token, "source_write", scope))
-            metadata, content = TemplateStore(scope).read(result["template"]["id"], result["template"]["revision"])
-            return envelope({**result, **_inspection(metadata, content), "access": access_value(scope)})
+            return envelope({**_committed_detail(result, original), "access": access_value(scope)})
         result = await run_owned_thread(execute)
     return JSONResponse(result, status_code=200 if template_id or result["data"]["replayed"] else 201,
                         headers={"Cache-Control": "no-store"})
@@ -128,10 +136,10 @@ async def update_template(request: Request, tenant: str, template_id: Identifier
 async def archive_template(request: Request, tenant: str, template_id: Identifier, token: Annotated[str, Depends(credential)]):
     """새 요청 목록에서 제외하고 과거 대화가 참조한 판본은 계속 보존한다."""
     def execute(scope, value):
-        result = TemplateStore(scope).archive(template_id, request_id=value.request_id,
+        result, original = TemplateStore(scope).archive(template_id, request_id=value.request_id, include_content=True,
             expected_revision=value.expected_revision,
             before_commit=commit_guard(request, tenant, token, "source_write", scope))
-        return {**result, **_detail(scope, template_id, result["template"]["revision"])}
+        return _committed_detail(result, original)
     return await json_operation(request, tenant, token, TemplateArchive, "source_write", execute)
 
 

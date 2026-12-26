@@ -12,6 +12,8 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 from core.modules.access.policy import AccessPolicy
+from core.modules.documents.store import StorageBusyError
+from core.modules.templates.store import TemplateStore
 from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership
 from core.tests.poc_templates.test_render import slides, workbook
@@ -44,6 +46,40 @@ class TemplateHTTP(unittest.TestCase):
         # 파일 교체 없는 multipart도 경계가 유지되도록 모든 항목을 일반 form part로 만든다.
         return self.client.put(self.prefix + "/" + original["id"], headers=self.headers,
             files={key: (None, value) for key, value in values.items()})
+
+    def test_mutations_and_replays_inspect_without_reopening_the_committed_version(self):
+        create_id, update_id, archive_id = (uuid4().hex for _ in range(3))
+        with patch.object(TemplateStore, "read", side_effect=StorageBusyError(0)):
+            created = self.create(request_id=create_id)
+            self.assertEqual(created.status_code, 201, created.text)
+            first = created.json()["data"]["template"]
+            updated = self.update(first, request_id=update_id)
+            self.assertEqual(updated.status_code, 200, updated.text)
+            second = updated.json()["data"]["template"]
+            def archive():
+                return self.client.post(self.prefix + "/" + first["id"] + "/archive", headers=self.headers,
+                    json={"request_id": archive_id, "expected_revision": second["revision"]})
+            archived = archive()
+            self.assertEqual(archived.status_code, 200, archived.text)
+            for original, replay in ((created, self.create(request_id=create_id)),
+                                     (updated, self.update(first, request_id=update_id)), (archived, archive())):
+                self.assertEqual(replay.status_code, 200, replay.text)
+                data = replay.json()["data"]
+                self.assertTrue(data["replayed"])
+                self.assertTrue(data["generation"]["supported"])
+                self.assertEqual(data["template"], original.json()["data"]["template"])
+                self.assertNotIn("content", data)
+
+    def test_inspection_failure_keeps_the_save_receipt(self):
+        request_id = uuid4().hex
+        with patch("core.modules.templates.render.inspect_template", side_effect=OSError()):
+            created = self.create(request_id=request_id)
+        self.assertEqual(created.status_code, 201, created.text)
+        self.assertFalse(created.json()["data"]["generation"]["supported"])
+        replay = self.create(request_id=request_id).json()["data"]
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["template"], created.json()["data"]["template"])
+        self.assertTrue(replay["generation"]["supported"])
 
     def test_upload_read_replay_edit_archive_and_previous_file(self):
         request_id = uuid4().hex

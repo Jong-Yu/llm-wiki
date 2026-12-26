@@ -4,6 +4,7 @@
 보관하고, 클라이언트가 제출한 답변·비교 판단은 client_reported로 표시한다.
 """
 
+from contextlib import nullcontext
 from typing import Annotated, Literal
 from hashlib import sha256
 from fastapi import APIRouter, Depends, Path, Query, Request
@@ -14,7 +15,7 @@ from core.common.json_codec import canonical_json_hash
 from pydantic import JsonValue
 from core.modules.access.policy import AccessDenied
 from core.modules.personal.store import PersonalStore, PersonalConflictError
-from core.modules.personal.question_basis import is_basis_reference
+from core.modules.personal.question_basis import QuestionBasisStore, is_basis_reference
 from core.modules.personal.question_interaction import pending_clarification
 from core.modules.personal.workflow_io import materialize_basis, observe_basis
 from core.modules.knowledge.aggregation import prepare_question
@@ -43,8 +44,8 @@ def _basis(scope, value, *, question=None):
         basis["snapshot_revision"] = canonical_json_hash({k: v for k, v in basis.items() if k != "snapshot_revision"})
     if not basis["can_prepare"]:
         raise ValueError("Question context is incomplete; inspect its preparation first")
-    if value.mode == "on_demand":
-        from core.modules.personal.question_basis import QuestionBasisStore
+    # 대화 질문은 요청 중복과 기준 판본을 확인한 뒤에만 근거를 공개한다.
+    if value.mode == "on_demand" and question is None:
         return QuestionBasisStore(scope).freeze(basis)
     return basis
 
@@ -134,8 +135,11 @@ async def append_turn(request: Request, tenant: str, record_id: RecordId, token:
             TemplateStore(template_scope).read(template_ref["id"], template_ref["revision"])
         basis = (root["basis"] if root is not None else _basis(scope, body.context_request, question=body.content)
                  if body.role == "user" else None)
+        publish_basis = None
         if body.role == "assistant":
             basis = _turn(record, body.reply_to, role="user")["basis"]
+        elif root is None and body.context_request.mode == "on_demand":
+            basis, publish_basis = QuestionBasisStore(scope).prepare_freeze(basis)
         event = {"role": body.role, "content": body.content, "status": body.status, "reply_to": body.reply_to,
             "basis": basis, "origin": "client_reported", "human_approval": False, "basis_storage": "embedded_full_snapshot"}
         if is_basis_reference(basis):
@@ -152,8 +156,7 @@ async def append_turn(request: Request, tenant: str, record_id: RecordId, token:
                     coordination_locked=True)["status"] != "current":
                 raise PersonalConflictError()
         return store.append("conversations", record_id, body.request_id, body.expected_revision,
-            body.model_dump(), event, access_value(scope),
-            before_commit=guard)
+            body.model_dump(), event, access_value(scope), before_commit=guard, publish_basis=publish_basis)
     return await json_operation(request, tenant, token, AppendTurn, "conversation_write", operation)
 
 
@@ -259,25 +262,44 @@ async def complete_comparison(request: Request, tenant: str, record_id: RecordId
         captured = {item["document"]: item["knowledge"] for item in full_current["documents"]}
         if len({(item.document, item.claim_id) for item in body.reviewed_claims}) != len(body.reviewed_claims):
             raise ValueError("Select unique reviewed claims")
-        evidence = []
-        for reference in body.reviewed_claims:
-            expected = captured.get(reference.document)
-            if expected is None or (reference.document, reference.claim_id) not in _claims(full_current):
-                raise ValueError("Claim is outside the explicit comparison")
-            current = ReviewStore(scope.store).query(reference.document, domain=scope.domain, viewpoint=scope.viewpoint)
-            if current["state_revision"] != reference.state_revision or current["source_revision"] != expected["source_revision"] or current["graph_revision"] != expected["graph_revision"]:
-                raise PersonalConflictError()
-            claim = next((item for item in current["claims"] if item["claim_id"] == reference.claim_id), None)
-            if claim is None or claim["decision"] not in {"accept", "edit", "reject"}:
-                raise ValueError("Completion needs an actual current review decision")
-            evidence.append({**reference.model_dump(), "decision": claim["decision"], "observed_state_revision": current["state_revision"]})
+        selected = _claims(full_current)
         required = {(item["document"], item["new_claim_id"]) for item in record["data"]["mappings"] if item["new_claim_id"]}
-        if body.outcome == "reviewed" and (not required or not required <= {(item["document"], item["claim_id"]) for item in evidence}):
-            raise ValueError("Review every mapped new claim before completing this explicit comparison")
-        event = {"outcome": body.outcome, "reason": body.reason, "verified_reviews": evidence,
-            "coverage": "explicit_mapped_claims_only", "does_not_approve_other_claims": True}
-        return store.append("comparisons", record_id, body.request_id, body.expected_revision, body.model_dump(),
-            event, access_value(scope), before_commit=_guard(request, tenant, token, "comparison_write", scope))
+
+        def completion_event():
+            """검토가 취소되거나 판본이 바뀌지 않도록 완료 기록을 공개할 때까지 잠금을 유지한다."""
+            reviews = ReviewStore(scope.store)
+            evidence, decisions = [], {}
+            for reference in body.reviewed_claims:
+                document = reference.document
+                expected = captured.get(document)
+                if expected is None or (document, reference.claim_id) not in selected:
+                    raise ValueError("Claim is outside the explicit comparison")
+                if document not in decisions:
+                    try:
+                        current = reviews._query_locked(document, domain=scope.domain, viewpoint=scope.viewpoint)
+                    except FileNotFoundError as error:
+                        raise PersonalConflictError() from error
+                    if (current["source_revision"] != expected["source_revision"]
+                            or current["graph_revision"] != expected["graph_revision"]):
+                        raise PersonalConflictError()
+                    # 전문가 정책이 표시된 주장도 원문 검토 결과만 완료 근거로 쓴다.
+                    decisions[document] = current["state_revision"], {
+                        item["claim_id"]: item.get("source_decision", item["decision"]) for item in current["claims"]}
+                revision, claims = decisions[document]
+                if revision != reference.state_revision:
+                    raise PersonalConflictError()
+                decision = claims.get(reference.claim_id)
+                if decision not in {"accept", "edit", "reject"}:
+                    raise ValueError("Completion needs an actual current review decision")
+                evidence.append({**reference.model_dump(), "decision": decision, "observed_state_revision": revision})
+            if body.outcome == "reviewed" and (not required or not required <= {(item["document"], item["claim_id"]) for item in evidence}):
+                raise ValueError("Review every mapped new claim before completing this explicit comparison")
+            return {"outcome": body.outcome, "reason": body.reason, "verified_reviews": evidence,
+                "coverage": "explicit_mapped_claims_only", "does_not_approve_other_claims": True}
+
+        with store._coordination(create=True), scope.store._write_lock() if body.reviewed_claims else nullcontext():
+            return store.append_locked("comparisons", record_id, body.request_id, body.expected_revision, body.model_dump(),
+                completion_event, access_value(scope), before_commit=_guard(request, tenant, token, "comparison_write", scope))
     return await json_operation(request, tenant, token, CompleteComparison, "comparison_write", operation)
 
 

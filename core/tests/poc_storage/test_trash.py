@@ -11,6 +11,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from core.api.dependencies import access_value
+from core.modules.access.policy import PolicyError
 from core.modules.documents import trash
 from core.modules.documents.metadata import render_document
 from core.modules.documents.store import WikiStore, RevisionConflictError
@@ -315,6 +316,24 @@ class TrashApiTests(ServerFixture):
         denied = self.client.post(self.prefix + "/documents/trash", json={"document": "example.md", "expected_revision": self.saved.revision}, headers=self.headers())
         self.assertEqual(denied.status_code, 403)
         self.assertEqual(self.scope.store.read("example.md").content, "Exact body\r\n")
+
+    def test_restore_many_stops_on_unavailable_policy_without_reporting_revocation(self):
+        items = []
+        for name in ("first.md", "second.md", "third.md"):
+            saved = self.scope.store.save(name, name, expected_revision=None)
+            trash.move_to_trash(self.scope.store, name, saved.revision, actor=access_value(self.scope))
+            items.append({"kind": "wiki", "document": name, "expected_revision": saved.revision})
+        with patch("core.api.v1.documents.router.reauthorize",
+                   side_effect=[self.scope, self.scope, PolicyError()]):
+            response = self.client.post(self.prefix + "/trash/restore-many", json={"items": items}, headers=self.headers())
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()["data"]
+        self.assertEqual([row.get("code") for row in result["items"]], [None, "access_unavailable", "not_attempted"])
+        self.assertEqual(result["restored"], 1)
+        self.assertEqual(self.scope.store.read("first.md").content, "first.md")
+        for name in ("second.md", "third.md"):
+            with self.assertRaises(FileNotFoundError):
+                self.scope.store.read(name)
 
     def test_restore_many_keeps_going_after_one_failure_and_stops_when_access_is_lost(self):
         second = self.scope.store.save("second.md", "Second\n", expected_revision=None)

@@ -21,6 +21,60 @@ declare global {
   }>;
 }
 
+/** 저장 뒤 잠금 오류를 보낸 서버에도 같은 요청의 그림을 그대로 다시 보냅니다. */
+async function verifyThumbnailRetry(
+  connection: ConstructorParameters<typeof TemplateService>[0],
+  request: TemplateSession,
+): Promise<void> {
+  const png = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+  let made = 0;
+  const service = new TemplateService(
+    connection,
+    async (): Promise<Uint8Array | null> => (++made === 1 ? png : null),
+  );
+  const selected = await service.selectBytes(
+    request,
+    '양식.txt',
+    new TextEncoder().encode('양식'),
+  );
+  assert(selected.ok);
+  const save = {
+    ...request,
+    requestId: randomUUID().replaceAll('-', ''),
+    name: '재시도',
+    instructions: '',
+    fileId: selected.data.fileId,
+  };
+  const original = globalThis.fetch;
+  const pictures: Uint8Array[] = [];
+  try {
+    globalThis.fetch = async (
+      _input: RequestInfo | URL,
+      options?: RequestInit,
+    ): Promise<Response> => {
+      assert(options?.body instanceof FormData);
+      const picture = options.body.get('thumbnail');
+      if (picture instanceof Blob)
+        pictures.push(new Uint8Array(await picture.arrayBuffer()));
+      return Response.json(
+        {
+          error: { code: 'storage_busy', retry: 'same_basis' },
+          meta: { trace_id: 'a'.repeat(32) },
+        },
+        { status: 503 },
+      );
+    };
+    for (let i = 0; i < 2; i++) {
+      const result = await service.save(save);
+      assert(!result.ok && result.error.code === 'storage_busy');
+    }
+    assert.deepEqual(pictures, [png, png]);
+    assert.equal(made, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+}
+
 /** 실제 임시 서버와 제품 main 서비스의 파일·판본·범위 계약을 확인합니다. */
 async function run(): Promise<void> {
   const api = process.env.WIKI_TEMPLATE_TEST_API;
@@ -79,6 +133,7 @@ async function run(): Promise<void> {
     },
     analysisAccessFailure: (): void => {},
   };
+  await verifyThumbnailRetry(connection, request);
   const service = new TemplateService(connection);
   let destination = join(directory, 'result.txt');
   globalThis.__wikiTemplateSaveDialog = async (): Promise<{

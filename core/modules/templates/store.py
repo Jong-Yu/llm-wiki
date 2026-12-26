@@ -357,7 +357,8 @@ class TemplateStore:
                 primary.cleanup_failures = [{"path": temporary.relative_to(self.store.data_dir).as_posix(), "error_type": type(error).__name__, "errno": error.errno}]
 
     def save(self, *, request_id, name, instructions, filename=None, content=None, template_id=None,
-             expected_revision=None, before_commit=None, category=None, example_questions=None, thumbnail=None):
+             expected_revision=None, before_commit=None, category=None, example_questions=None, thumbnail=None,
+             include_content=False):
         """등록/수정 요청은 동일 입력일 때만 재생하며 CAS 실패 시 기존 판본을 보존한다.
 
         category·example_questions가 None이면 수정 때 이전 값을 그대로 둔다. 첫 장 그림은 새로 주면 바꾸고,
@@ -393,17 +394,18 @@ class TemplateStore:
                    "sha256": sha256(content).hexdigest() if content is not None else None,
                    "category": category, "example_questions": example_questions,
                    "thumbnail_sha256": sha256(thumbnail).hexdigest() if thumbnail is not None else None}
-        return self._commit(template_id, request_id, payload, content, before_commit, creating, thumbnail)
+        return self._commit(template_id, request_id, payload, content, before_commit, creating, thumbnail,
+                            include_content=include_content)
 
-    def archive(self, template_id, *, request_id, expected_revision, before_commit=None):
+    def archive(self, template_id, *, request_id, expected_revision, before_commit=None, include_content=False):
         """목록에서 제외할 새 판본만 만들고 원본·지침·이전 참조는 삭제하지 않는다."""
         _identifier(template_id)
         _identifier(request_id)
         _revision(expected_revision)
         payload = {"operation": "archive", "expected_revision": expected_revision}
-        return self._commit(template_id, request_id, payload, None, before_commit, False)
+        return self._commit(template_id, request_id, payload, None, before_commit, False, include_content=include_content)
 
-    def _commit(self, template_id, request_id, payload, content, before_commit, creating, thumbnail=None):
+    def _commit(self, template_id, request_id, payload, content, before_commit, creating, thumbnail=None, *, include_content):
         """불변 파일과 메타를 완성한 뒤 단일 catalog 교체로 판본·영수증을 함께 공개한다."""
         key = canonical_json_hash([self.scope.user_id, request_id])
         digest = canonical_json_hash(payload)
@@ -417,7 +419,8 @@ class TemplateStore:
                     if receipt["input_sha256"] != digest:
                         raise TemplateError("request_conflict", "같은 요청 번호의 내용이 달라졌습니다. 저장 결과를 먼저 확인해 주세요.", 409, "reconcile")
                     metadata = self._metadata(template_id, receipt["revision"])
-                    return {"template": metadata, "replayed": True}
+                    result = {"template": metadata, "replayed": True}
+                    return (result, self._bytes(metadata)) if include_content else result
                 if creating:
                     raise TemplateError("request_conflict", "등록 요청 번호가 이미 사용되었습니다.", 409, "reconcile")
                 previous = self._metadata(template_id, catalog["current_revision"])
@@ -476,7 +479,14 @@ class TemplateStore:
             if files.checked(self.store, version_path).exists():
                 raise _corrupt()
             files.write_json(self.store, version_path, metadata)
+            if include_content:
+                # 읽기와 같은 검증을 공개 전에 마친다. 이전 판본을 이어 쓴 원본은 이미 확인했다.
+                metadata = self._metadata(template_id, revision)
+                if file_changed:
+                    content = self._bytes(metadata)
             if before_commit is not None:
                 before_commit()
             files.write_json(self.store, path, updated)
-            return {"template": metadata, "replayed": False}
+            # 검사할 원본은 응답용 영수증과 분리해 전달한다. 공개 뒤 잠금을 다시 얻지 않는다.
+            result = {"template": metadata, "replayed": False}
+            return (result, content) if include_content else result

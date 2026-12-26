@@ -111,6 +111,34 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.assertTrue(result["saved"], result)
         return result
 
+    def test_rejected_turns_do_not_publish_question_bases_or_parts(self):
+        conversation = self.conversation()
+        path = f"/conversations/{conversation['record']['id']}/turns"
+        body = {"request_id": uuid4().hex, "expected_revision": conversation["revision"], "role": "user",
+                "content": "A의 역할은?", "context_request": {**self.context, "retrieval_scope": "selected"}}
+        saved = self.post(path, body)
+        bases = QuestionBasisStore(self.scope)
+        def files():
+            return {p: p.read_bytes() for root in (bases.root, bases.parts_root)
+                    for p in root.rglob("*") if p.is_file()}
+        before = files()
+        self.assertTrue(before)
+        self.assertTrue(self.post(path, body)["replayed"])
+        for question in ("B의 역할은?", "종료 조건은?"):
+            self.post(path, {**body, "request_id": uuid4().hex, "content": question}, 409)
+        next_turn = {**body, "request_id": uuid4().hex, "content": "다음 질문", "expected_revision": saved["revision"]}
+        record = bases.personal._path("conversations", conversation["record"]["id"])
+        with patch("core.modules.personal.store.MAX_CONVERSATION_BYTES", record.stat().st_size + 1):
+            self.post(path, next_turn, 413)
+        def revoke_after_prepare(*args, **kwargs):
+            basis = prepare_question(*args, **kwargs)
+            self.change_policy(lambda value: value["users"][self.user["user_id"]]["memberships"][self.tenant].update(permissions=["read"]))
+            return basis
+        with patch("core.api.v1.personal.router.prepare_question", side_effect=revoke_after_prepare):
+            self.post(path, next_turn, 403)
+        self.assertEqual(files(), before)
+        self.assertTrue(bases.load(saved["record"]["events"][0]["basis"])["complete"])
+
     def test_prepare_is_readonly_and_append_ref_preserves_large_basis(self):
         for name in ("large-a.md", "large-b.md"):
             self.store.save(name, "# Large material\n" + "bounded source data\n" * 30000, expected_revision=None)
