@@ -84,6 +84,27 @@ class AdminTests(AuthFixture):
                                headers={"Authorization": f"Bearer {self.boss['token']}"}).json()["data"]["events"]
         self.assertEqual({event["user_id"] for event in only}, {user_id})
 
+    def test_saving_permissions_preserves_implicit_default_tenant(self):
+        user_id = self.waiting["user_id"]
+        for tenant in ("team0", "team1"):
+            grant_test_membership(self.policy, self.waiting, tenant=tenant)
+        policy = self.load_policy()
+        user = policy["users"][user_id]
+        del user["default_tenant"]
+        user["memberships"]["team1"]["permissions"] = ["read"]
+        self.save_policy(policy)
+
+        before = self.auth.login("새사람")
+        overview = self.overview()
+        listed = next(user for user in overview["users"] if user["id"] == user_id)
+        self.call("POST", "/admin/memberships", self.boss["token"], expected_revision=overview["revision"],
+                  user_id=user_id, workspace_id="team1", permissions=["read"])
+        after = self.auth.login("새사람")
+        self.assertEqual(before["default_tenant"], "team0")
+        self.assertEqual(after["default_tenant"], before["default_tenant"])
+        self.assertEqual(after["access_revision"], before["access_revision"])
+        self.assertEqual(listed["default_tenant"], before["default_tenant"])
+
     def test_stale_revision_conflicts_and_bad_inputs_are_rejected(self):
         revision = self.overview()["revision"]
         self.call("POST", "/admin/workspaces", self.boss["token"], expected_revision=revision,
@@ -183,6 +204,40 @@ class AdminTests(AuthFixture):
         self.call("POST", "/admin/memberships", self.boss["token"], expected_revision=revision,
                   user_id=self.waiting["user_id"], workspace_id="sdv-platform", permissions=["read"])
         self.assertIsNone(self.call("GET", "/access-requests/me", self.waiting["token"])["request"])
+
+    def test_failed_request_cleanup_is_hidden_and_retried_before_last_removal(self):
+        token = self.waiting["token"]
+        membership = dict(user_id=self.waiting["user_id"], workspace_id="sdv-platform")
+        self.call("POST", "/access-requests", token, note="이전 요청")
+        revision = self.overview()["revision"]
+        with patch.object(AdminService, "_write_requests", side_effect=OSError("요청 정리 실패")):
+            assigned = self.call("POST", "/admin/memberships", self.boss["token"], expected_revision=revision,
+                                 permissions=["read"], **membership)
+        self.assertEqual(self.call("GET", "/access-requests/me", token), {"request": None, "admin_count": 1})
+        self.call("POST", "/admin/memberships/remove", self.boss["token"],
+                  expected_revision=assigned["revision"], **membership)
+        listed = next(user for user in self.overview()["users"] if user["id"] == membership["user_id"])
+        self.assertIsNone(listed["request"])
+        fresh = self.call("POST", "/access-requests", token)["request"]
+        self.assertEqual((fresh["count"], fresh["note"]), (1, ""))
+
+    def test_persistent_request_cleanup_failure_keeps_last_membership(self):
+        membership = dict(user_id=self.waiting["user_id"], workspace_id="sdv-platform")
+        self.call("POST", "/access-requests", self.waiting["token"])
+        revision = self.overview()["revision"]
+        with patch.object(AdminService, "_write_requests", side_effect=OSError("요청 정리 실패")) as write:
+            assigned = self.call("POST", "/admin/memberships", self.boss["token"], expected_revision=revision,
+                                 permissions=["read"], **membership)
+            write.reset_mock()
+            error = self.call("POST", "/admin/memberships/remove", self.boss["token"], 409,
+                              expected_revision=revision, **membership)
+            self.assertEqual(error["code"], "conflict")
+            write.assert_not_called()
+            error = self.call("POST", "/admin/memberships/remove", self.boss["token"], 503,
+                              expected_revision=assigned["revision"], **membership)
+            self.assertEqual(error["code"], "access_unavailable")
+        self.assertEqual(self.overview()["revision"], assigned["revision"])
+        self.assertIn("sdv-platform", self.policy.describe(self.waiting["token"])["memberships"])
 
     def test_admin_flag_survives_signup_and_server_restart(self):
         self.auth.signup("세번째")

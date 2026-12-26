@@ -16,7 +16,7 @@ import logging
 from core.common.json_codec import canonical_json_bytes
 from core.modules.access.auth import AuthError, _publish, _read_private, _sync_directory
 from core.modules.access.policy import (
-    MAX_POLICY_BYTES, _PERMISSIONS, AccessDenied, PolicyError, _id, _object, normalize_name,
+    MAX_POLICY_BYTES, _PERMISSIONS, AccessDenied, PolicyError, _default_tenant, _id, _object, normalize_name,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -107,7 +107,7 @@ class AdminService:
                     "member_count": sum(tenant_id in user["memberships"] for user in policy["users"].values())}
                    for tenant_id, tenant in sorted(policy["tenants"].items())]
         users = [{"id": user_id, "display_name": user.get("display_name", user_id),
-                  "admin": user.get("admin") is True, "default_tenant": user.get("default_tenant"),
+                  "admin": user.get("admin") is True, "default_tenant": _default_tenant(user),
                   "memberships": {tenant: {"permissions": [name for name in PERMISSION_ORDER
                                                           if name in membership["permissions"]],
                                            "profiles": list(membership["profiles"]),
@@ -188,6 +188,7 @@ class AdminService:
             tenant = policy["tenants"].get(workspace_id)
             if user is None or tenant is None:
                 raise AuthError(404, "not_found", "사용자나 공간을 찾을 수 없습니다.")
+            user["default_tenant"] = _default_tenant(user) or workspace_id
             current = user["memberships"].get(workspace_id)
             before = None if current is None else sorted(current["permissions"])
             if current is None:
@@ -196,8 +197,6 @@ class AdminService:
                                                      "default_profile": default}
             else:
                 current["permissions"] = selected
-            if user.get("default_tenant") is None:
-                user["default_tenant"] = workspace_id
             result = self._commit(policy, revision, expected_revision, actor,
                                   {"kind": "membership_added" if current is None else "membership_changed",
                                    "tenant": workspace_id, "user_id": user_id, "before": before, "permissions": selected})
@@ -211,6 +210,9 @@ class AdminService:
             user = policy["users"].get(user_id)
             if user is None or workspace_id not in user["memberships"]:
                 raise AuthError(404, "not_found", "이 사람은 이 공간에 없습니다.")
+            # 마지막 소속을 빼기 전에 배정 때 남은 요청을 지운다. 판본 충돌 시에는 건드리지 않는다.
+            if len(user["memberships"]) == 1 and expected_revision == revision:
+                self._clear_request(user_id, required=True)
             before = sorted(user["memberships"].pop(workspace_id)["permissions"])
             if user.get("default_tenant") == workspace_id or (not user["memberships"] and "default_tenant" in user):
                 user["default_tenant"] = next(iter(sorted(user["memberships"])), None)
@@ -218,12 +220,14 @@ class AdminService:
                                 {"kind": "membership_removed", "tenant": workspace_id, "user_id": user_id, "before": before})
 
     # ---- 배정 요청(배정 대기 화면) ----
-    def _clear_request(self, user_id):
+    def _clear_request(self, user_id, *, required=False):
         try:
             value = self._requests()
             if value["requests"].pop(user_id, None) is not None:
                 self._write_requests(value)
-        except (OSError, ValueError, TypeError):
+        except (OSError, ValueError, TypeError, RecursionError):
+            if required:
+                raise AuthError(503, "access_unavailable", "배정 요청을 정리하지 못해 소속을 유지했습니다. 다시 시도해 주세요.") from None
             _LOGGER.warning("Access request cleanup is pending.")
 
     def request_access(self, token, note=""):
@@ -253,7 +257,7 @@ class AdminService:
     def my_request(self, token):
         policy, _ = self.policy._load()
         user_id = self.policy._authenticate(policy, token)
-        request = self._requests()["requests"].get(user_id)
+        request = None if policy["users"][user_id]["memberships"] else self._requests()["requests"].get(user_id)
         return self._my_request(policy, request)
 
     def _my_request(self, policy, request):
