@@ -324,7 +324,10 @@ class QuestionCliProfileTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_profile_still_rejects_host_tool_events_and_invalid_structured_answer(self):
         for raw, events, code in ((canonical_json_bytes(VALUE),
-                b'{"type":"item.started","item":{"type":"command_execution"}}', "ai_unexpected_tool_activity"),
+                b'{"type":"item.started","item":{"type":"command_execution","command":"SECRET"}}', "ai_unexpected_tool_activity"),
+                (canonical_json_bytes(VALUE),
+                b'{"type":"item.started","item":{"type":"tool_call","tool":"update_plan","arguments":"SECRET"}}',
+                "ai_unexpected_tool_activity"),
                 (b'{"unrecognized":"field"}', EVENTS, "ai_invalid_result")):
             calls = []
             async def execute(arguments, **kwargs):
@@ -339,6 +342,11 @@ class QuestionCliProfileTests(unittest.IsolatedAsyncioTestCase):
                                       question_profile=True)
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(len(calls), 2)
+                record = (Path(root).resolve() / "invocation" / "execution.json").read_text()
+                expected = {"command_execution": "item:command_execution", "tool_call": "item:tool_call:update_plan"}
+                label = next((value for key, value in expected.items() if key.encode() in events), None)
+                self.assertEqual(json.loads(record).get("rejected_event"), label)
+                self.assertNotIn("SECRET", record)
 
     async def test_claude_default_and_false_keep_existing_arguments_files_and_metadata(self):
         calls, results = [], []

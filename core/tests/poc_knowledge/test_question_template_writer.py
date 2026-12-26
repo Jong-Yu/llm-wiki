@@ -111,6 +111,34 @@ class TemplateParts(unittest.TestCase):
             self.assertLessEqual(max(map(len,groups)),max(32,(count+6)//7))
         self.assertEqual(len(partition(fixture(193)[1]['generation']['fields'])),7)
 
+    def test_unexpected_tool_rewrites_that_part_once_and_keeps_finished_parts(self):
+        blocked = AIAdapterError("ai_unexpected_tool_activity", event="item:tool_call")
+        h, d, r, reads, values = fixture()
+        with TemporaryDirectory() as directory:
+            owner, adapter = FakeOwner(directory), FakeAdapter([values[0], blocked, *values[1:]])
+            result, _ = asyncio.run(run_template_parts(owner, adapter, h, reads, r, [], d, max_bytes=192*1024))
+            self.assertEqual([call["directory"].name for call in adapter.calls],
+                             ["evidence-step-00", "evidence-step-01", "evidence-step-01-retry", "evidence-step-02"])
+            self.assertEqual(adapter.calls[1]["prompt"], adapter.calls[2]["prompt"])
+            self.assertEqual(result["execution"]["question_template_retry"]["rejected_event"], "item:tool_call")
+
+    def test_second_unexpected_tool_and_other_errors_still_stop(self):
+        for codes, calls in ((["ai_unexpected_tool_activity"] * 2, 3), (["ai_execution_failed"], 2)):
+            h, d, r, reads, values = fixture()
+            with self.subTest(codes=codes), TemporaryDirectory() as directory:
+                adapter = FakeAdapter([values[0], *map(AIAdapterError, codes), *values[1:]])
+                with self.assertRaisesRegex(AIAdapterError, codes[-1]):
+                    asyncio.run(run_template_parts(FakeOwner(directory), adapter, h, reads, r, [], d, max_bytes=192*1024))
+                self.assertEqual(len(adapter.calls), calls)
+        # 한 산출물에서 이미 다시 썼으면 다른 부분에서 멈춰도 끝낸다.
+        h, d, r, reads, values = fixture()
+        blocked = AIAdapterError("ai_unexpected_tool_activity")
+        with TemporaryDirectory() as directory:
+            adapter = FakeAdapter([blocked, values[0], blocked, *values[1:]])
+            with self.assertRaisesRegex(AIAdapterError, "ai_unexpected_tool_activity"):
+                asyncio.run(run_template_parts(FakeOwner(directory), adapter, h, reads, r, [], d, max_bytes=192*1024))
+            self.assertEqual(len(adapter.calls), 3)
+
     def test_parts_merge_once_with_global_citations_and_actual_hashes(self):
         h,d,r,reads,values=fixture()
         with TemporaryDirectory() as directory:

@@ -252,6 +252,14 @@ def _preview_event(line, callback):
         raise AIAdapterError("ai_invalid_events") from None
 
 
+def _tool_label(item_type, item):
+    """막은 도구의 종류와 이름만 남긴다. 도구에 넘긴 값은 원문이 섞일 수 있어 남기지 않는다."""
+    names = [item.get(key) for key in ("tool", "name", "tool_name")] if isinstance(item, dict) else []
+    name = next((value for value in names if isinstance(value, str)
+                 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", value)), None)
+    return "item:" + (item_type or "unknown") + (":" + name if name else "")
+
+
 def _web_search_queries(value):
     """실제 도구 입력의 단일·복수 검색어를 자르지 않고 모으며 미관측 입력을 구분한다."""
     if not isinstance(value, dict):
@@ -309,7 +317,7 @@ def _events(raw, trace, *, web_search=False):
                 raise AIAdapterError(failure_code(item if kind.startswith("item.") else event.get("error", event)))
             allowed_items = {"reasoning", "agent_message"} | ({"web_search"} if web_search else set())
             if kind.startswith("item.") and item_type not in allowed_items:
-                raise AIAdapterError("ai_unexpected_tool_activity")
+                raise AIAdapterError("ai_unexpected_tool_activity", event=_tool_label(safe_type, item))
             if kind == "item.completed" and item_type == "web_search":
                 if item.get("status") in {"failed", "cancelled"}:
                     raise AIAdapterError("ai_web_search_failed")
@@ -644,6 +652,8 @@ class CodexAdapter:
             raise
         except AIAdapterError as error:
             metadata["error_code"] = error.code
+            if error.event is not None:
+                metadata["rejected_event"] = error.event
             raise
         except (OSError, ValueError, TypeError, UnicodeError) as error:
             # 실행 준비(Job·비공개 파일) 실패를 결과 형식 오류로 바꿔 보고하지 않는다.

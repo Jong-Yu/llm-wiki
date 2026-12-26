@@ -81,7 +81,10 @@ class FakeAdapter:
         if self.fail_at == number:
             write_new(directory / "execution.json", canonical_json_bytes({"status": "failed", "error_code": "ai_timeout"}))
             raise AIAdapterError("ai_timeout")
-        value = deepcopy(self.values[number - 1])
+        value = self.values[number - 1]
+        if isinstance(value, Exception):
+            raise value
+        value = deepcopy(value)
         raw = canonical_json_bytes(value)
         write_new(directory / "result.json", raw)
         metadata = {"provider": "codex", "cli_version": "test-cli", "requested_model": None, "reported_model": "test-model",
