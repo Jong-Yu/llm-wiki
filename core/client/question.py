@@ -95,6 +95,7 @@ class _QuestionExecution:
         self.lock = asyncio.Lock()
         self.provider = None
         self.sessions = QuestionSessions(session_root) if session_root is not None else None
+        self.pending_session = None
 
     def emit(self, kind, **fields):
         if self.on_event is not None:
@@ -186,6 +187,13 @@ class _QuestionExecution:
                     raise error
                 if current["record"]["requests"].get(request_id) != canonical_json_hash(body):
                     raise error
+            if operation == "claim":
+                # 응답 유실 뒤 읽은 현재 사용권은 이미 다른 실행에 넘어갔을 수 있다.
+                claim = next((event for event in current["record"]["events"]
+                    if event["id"] == request_id and event["operation"] == "claim"), None)
+                if claim is None or claim["runtime"]["run_id"] != current["runtime"]["run_id"]:
+                    raise QuestionClientError("question_lease_lost")
+                self.run_id = _identifier(claim["runtime"]["run_id"])
             self.state = current
             return current
 
@@ -310,14 +318,14 @@ class _QuestionExecution:
         if provider is None:
             return await self.guarded_model(adapter, prompt, schema), prompt
         found = sessions.lookup(adapter, provider=provider, preceding_turns=preceding,
-                                basis_sha256=basis_sha, **identity)
+                                basis_sha256=basis_sha, consume=True, **identity)
+        self.pending_session = dict(**identity, basis_sha256=basis_sha, new_session=False, invocation=None)
         if found is not None:
             session_id, seen = found
             resumed = assemble_question(handoff, record, resumed=True, seen_turns=seen)
             try:
                 adapter.persist_session = True
                 result = await self.guarded_model(adapter, resumed, schema, session_id=session_id)
-                self.remember_session(result, identity, preceding + 2, basis_sha, new_session=False)
                 return result, resumed
             except AIAdapterError as error:
                 # 이어 가기에 실패하면 같은 입력으로 전체 대화를 다시 넣어 새 세션을 시작한다.
@@ -328,18 +336,33 @@ class _QuestionExecution:
         directory = private_directory(container / (data["conversation_id"] + "-" + uuid4().hex), exist_ok=False) / "invocation"
         self.emit("phase", phase="session_history_replay", saved=False)
         result = await self.guarded_model(adapter, prompt, schema, directory=directory)
-        self.remember_session(result, identity, preceding + 2, basis_sha, new_session=True, directory=directory)
+        self.pending_session.update(new_session=True, invocation=directory)
         return result, prompt
 
-    def remember_session(self, result, identity, turns_seen, basis_sha, *, new_session, directory=None):
-        """세션 기록 실패는 이미 얻은 답변을 버리지 않는다. 다음 질문이 새 세션으로 시작될 뿐이다."""
+    def remember_session(self, result, data, conversation):
+        """확인한 영수증과 저장 기준 대화가 세션이 본 순서와 일치할 때만 재개를 허용한다."""
+        if (self.pending_session is None or self.receipt.get("saved") is not True
+                or self.receipt.get("state") != "complete"):
+            return
         execution = result["execution"]
         if execution.get("session_persisted") is not True or not execution.get("session_id"):
             return
         try:
-            self.sessions.remember(execution=execution, invocation=directory, turns_seen=turns_seen,
-                                   basis_sha256=basis_sha, new_session=new_session, **identity)
-        except (OSError, ValueError, KeyError, AnalysisClientError):
+            # 서버는 이 판본에만 답변을 덧붙인다. 질문 뒤에 다른 턴이 끼면 세션과 순서가 다르다.
+            turns = data["conversation_context"]["turns"]
+            events = [event for event in conversation["record"]["events"]
+                      if event.get("role") in {"user", "assistant"}]
+            if (self.receipt["run_id"] != self.run_id
+                    or self.receipt["receipt"]["conversation_id"] != data["conversation_id"]
+                    or conversation["record"]["id"] != data["conversation_id"]
+                    or len(events) != len(turns) + 1
+                    or events[-1]["role"] != "user" or events[-1]["id"] != data["question_turn_id"]
+                    or events[-1]["hash"] != data["question_hash"] or events[-1]["content"] != data["question"]
+                    or any(turn[key] != event[key] for turn, event in zip(turns, events)
+                           for key in ("id", "hash", "role", "content"))):
+                return
+            self.sessions.remember(execution=execution, turns_seen=len(events) + 1, **self.pending_session)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, AnalysisClientError):
             self.emit("phase", phase="session_not_saved", saved=False)
 
     async def submit(self, body):
@@ -480,7 +503,6 @@ class _QuestionExecution:
             self.provider = (await adapter.preflight()).get("provider")
             self.check_cancel()
             claimed = await self.command("claim", {"reclaim": reclaim})
-            self.run_id = _identifier(claimed["runtime"]["run_id"])
             self.check_active(claimed)
             self.record("claimed.json", claimed)
             self.check_cancel()
@@ -510,7 +532,9 @@ class _QuestionExecution:
             body = {"request_id": uuid4().hex, "run_id": self.run_id, "expected_state_revision": self.state["state_revision"],
                 "expected_conversation_revision": conversation["revision"], **payload}
             self.emit("phase", phase="submitting", saved=False)
-            return await self.submit(body)
+            outcome = await self.submit(body)
+            self.remember_session(result, record["data"], conversation)
+            return outcome
         except BaseException as error:
             if isinstance(error, (KeyboardInterrupt, SystemExit)):
                 raise

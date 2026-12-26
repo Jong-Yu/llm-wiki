@@ -40,14 +40,15 @@ class QuestionSessions:
                        document="conversation:" + conversation_id)
 
     def lookup(self, adapter, *, server, tenant, user_id, profile, conversation_id, provider,
-               preceding_turns, basis_sha256):
+               preceding_turns, basis_sha256, consume=False):
         """이어 갈 수 있으면 (세션 ID, 세션이 이미 본 턴 수)를, 아니면 None을 돌려준다. 어떤 실패도 오류로 올리지 않는다.
 
         대화 기록은 뒤에 덧붙기만 하므로 세션이 본 턴 수가 지금 앞선 턴 수 이하이면 앞부분이 같다.
         모르는 턴만 호출자가 이어 붙인다(다른 AI나 다른 PC에서 대화가 진행된 경우).
         """
         try:
-            raw = json.loads(read_private(self.pointers / pointer_name(conversation_id, provider), 4096))
+            pointer = self.pointers / pointer_name(conversation_id, provider)
+            raw = json.loads(read_private(pointer, 4096))
             if (type(raw) is not dict or set(raw) != _FIELDS or raw["version"] != 1
                     or raw["conversation_id"] != conversation_id or raw["provider"] != provider
                     or type(raw["turns_seen"]) is not int or not 0 < raw["turns_seen"] <= preceding_turns
@@ -57,6 +58,15 @@ class QuestionSessions:
             scope = self._scope(server=server, tenant=tenant, user_id=user_id, profile=profile,
                                 conversation_id=conversation_id)
             self.refs.restore(adapter, scope=scope, provider=provider, session_id=session_id)
+            if consume:
+                # 같은 포인터를 동시에 읽어도 한 실행만 세션을 변경한다. 저장 확인 전에는 재개할 수 없다.
+                taken = self.pointers / ("." + uuid4().hex + ".part")
+                os.replace(pointer, taken)
+                try:
+                    if json.loads(read_private(taken, 4096)) != raw:
+                        return None
+                finally:
+                    taken.unlink()
             return session_id, raw["turns_seen"]
         except (OSError, ValueError, TypeError, KeyError, AnalysisClientError):
             return None
