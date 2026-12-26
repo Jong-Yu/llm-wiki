@@ -91,8 +91,8 @@ def reference(release):
     return {name: release[name] for name in ("ruleset_id", "ruleset_version", "ruleset_revision")}
 
 
-def read_release(root, ruleset_id, ruleset_version, *, expected_schema, validator_revision):
-    # 배포 폴더의 파일 목록 → manifest 구조 → 구성별 크기/hash → 현재 스키마/어휘 순으로 검사한다.
+def _verified_release(root, ruleset_id, ruleset_version):
+    # 발행 당시의 manifest와 구성 파일만 대조한다. 현재 서버의 실행 호환성은 별도로 검사한다.
     limits.release_key({"ruleset_id": ruleset_id, "ruleset_version": ruleset_version})
     directory = files.safe(Path(root) / ruleset_id / ruleset_version)
     names = []
@@ -124,9 +124,6 @@ def read_release(root, ruleset_id, ruleset_version, *, expected_schema, validato
                 or type(publication["reason"]) is not str or not publication["reason"].strip()
                 or len(publication["reason"]) > 1000 or datetime.fromisoformat(publication["issued_at"]).tzinfo is None):
             raise ValueError()
-        if (manifest["validator_revision"] != validator_revision
-                or manifest["schema_sha256"] != sha256(schema_bytes(expected_schema)).hexdigest()):
-            raise RulesetCompatibilityError("The release does not match the running validator/schema.")
         components, total = {}, len(raw)
         # 누적 예산에는 설명서도 포함한다. 각 파일이 작아도 합계가 너무 크면 받지 않는다.
         for filename in sorted(limits.COMPONENTS):
@@ -141,15 +138,37 @@ def read_release(root, ruleset_id, ruleset_version, *, expected_schema, validato
                     or sha256(component).hexdigest() != entry["sha256"]):
                 raise ValueError()
             components[filename] = {"sha256": entry["sha256"], "content": component.decode("utf-8")}
+        return {"ruleset_id": ruleset_id, "ruleset_version": ruleset_version,
+                "ruleset_revision": sha256(raw).hexdigest(), "manifest": manifest,
+                "manifest_text": raw.decode("utf-8"), "components": components}
+    except (ValueError, TypeError, KeyError, UnicodeError, AttributeError, OverflowError) as error:
+        raise RulesetCorruptError("The ruleset release is invalid.") from error
+
+
+def retained_reference(root, ruleset_id, ruleset_version):
+    """기존 허용을 유지할 때도 계획과 적용 사이에 바뀐 릴리스를 감지한다."""
+    release = _verified_release(root, ruleset_id, ruleset_version)
+    manifest = release["manifest"]
+    if (type(manifest["validator_revision"]) is not str or not limits.HEX.fullmatch(manifest["validator_revision"])
+            or manifest["schema_sha256"] != release["components"]["submission.schema.json"]["sha256"]):
+        raise RulesetCorruptError("기존 규약의 검증기 또는 제출 스키마 지문이 잘못되었습니다.")
+    return reference(release)
+
+
+def read_release(root, ruleset_id, ruleset_version, *, expected_schema, validator_revision):
+    release = _verified_release(root, ruleset_id, ruleset_version)
+    manifest, components = release["manifest"], release["components"]
+    try:
+        if (manifest["validator_revision"] != validator_revision
+                or manifest["schema_sha256"] != sha256(schema_bytes(expected_schema)).hexdigest()):
+            raise RulesetCompatibilityError("The release does not match the running validator/schema.")
         if components["submission.schema.json"]["content"].encode() != schema_bytes(expected_schema):
             raise RulesetCompatibilityError("The release submission schema differs from the server.")
         if components["diagnostics.schema.json"]["content"].encode() not in _expected_diagnostics_bytes():
             raise RulesetCompatibilityError("The release diagnostics schema differs from the server.")
         if components["definitions.json"]["content"].encode() != canonical_json_bytes(content.definitions()):
             raise RulesetCompatibilityError("The release vocabulary differs from the server.")
-        return {"ruleset_id": ruleset_id, "ruleset_version": ruleset_version,
-                "ruleset_revision": sha256(raw).hexdigest(), "manifest": manifest,
-                "manifest_text": raw.decode("utf-8"), "components": components}
+        return release
     except RulesetCompatibilityError:
         raise
     except (ValueError, TypeError, KeyError, UnicodeError, AttributeError, OverflowError) as error:

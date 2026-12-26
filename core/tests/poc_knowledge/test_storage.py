@@ -80,6 +80,22 @@ class KnowledgeFixture:
 
 
 class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
+    @patch("core.modules.ontology.constants.MAX_ONTOLOGY_BYTES", 4096)
+    def test_generated_evidence_at_and_beyond_graph_byte_limit_reopens_for_review(self):
+        from core.modules.ontology.constants import MAX_ONTOLOGY_BYTES
+        source = self.document(plain=True, body="\n" * (MAX_ONTOLOGY_BYTES - 1) + "A\nB")
+        entities = [dict(entity, evidence=entity["label"]) for entity in ENTITIES]
+        generated = self.ontology.generate("a.md", source.revision, entities, [])
+        self.assertTrue(generated["changed"])
+        graph = self.ontology.query("a.md")
+        review = self.reviews.query("a.md")
+        self.assertEqual(graph["status"], "ready")
+        self.assertEqual(review["status"], "ready")
+        for snapshot in (graph, review["machine_graph"]):
+            self.assertEqual([entity["evidence"] for entity in snapshot["entities"]],
+                             [dict(quote=quote, start_line=line, end_line=line)
+                              for line, quote in enumerate("AB", MAX_ONTOLOGY_BYTES)])
+
     # 작은 그래프 한도로 같은 경계를 재현해 매번 수백만 줄을 다시 읽지 않는다.
     @patch("core.modules.ontology.constants.MAX_ONTOLOGY_BYTES", 4096)
     def test_review_edit_at_and_beyond_graph_byte_limit_reopens_and_undoes(self):

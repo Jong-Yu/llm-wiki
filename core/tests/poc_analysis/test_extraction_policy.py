@@ -10,14 +10,53 @@ from unittest.mock import patch
 from jsonschema import Draft202012Validator
 
 from core.modules.extraction_rules import content
-from core.modules.extraction_rules.contracts import RulesetConflictError
+from core.modules.extraction_rules.administration import RulesetAdministration
+from core.modules.extraction_rules.contracts import RulesetCompatibilityError, RulesetConflictError, RulesetCorruptError
 from core.modules.extraction_rules.publish import publish
-from core.modules.extraction_rules.store import read_release
+from core.modules.extraction_rules.store import RulesetRegistry, read_release, reference
 from core.modules.ontology.validation import _graph
 from core.runtime.extraction_schema import build_submission_schema
 
 
 class ExtractionPolicyContracts(unittest.TestCase):
+    def test_validator_upgrade_retains_old_release_without_allowing_execution_or_rollback(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            rules, policy, tenants = root / "rules", root / "policy.json", root / "tenants"
+            tenants.mkdir()
+            schema = build_submission_schema()
+            args = dict(tenant_root=tenants, reason="검증기 교체", schema=schema, expected_schema=schema)
+            old = dict(ruleset_id="common", ruleset_version="v1")
+            new = dict(ruleset_id="common", ruleset_version="v2")
+            with patch.object(content, "validator_fingerprint", return_value="a" * 64):
+                first = publish(rules, **old, **args)
+                admin = RulesetAdministration(RulesetRegistry(rules, policy, tenants, expected_schema=schema))
+                installed = admin.apply(admin.plan(tenant="team", key=old, expected_revision="absent", reason="설치"))
+
+            second = publish(rules, **new, **args)
+            registry = RulesetRegistry(rules, policy, tenants, expected_schema=schema)
+            admin = RulesetAdministration(registry)
+            plan = admin.plan(tenant="team", key=new, expected_revision=installed["policy_revision"], reason="허용")
+            self.assertEqual(plan["releases"], [reference(first), reference(second)])
+            allowed = admin.apply(plan)
+            with self.assertRaises(RulesetCompatibilityError):
+                registry.read("team")
+            switch = admin.plan(tenant="team", key=new, expected_revision=allowed["policy_revision"],
+                                reason="기본 규약 교체", make_default=True)
+            component = rules / "common/v1/ontology.md"
+            original = component.read_bytes()
+            component.write_bytes(original + b"!")
+            with self.assertRaises(RulesetCorruptError):
+                admin.apply(switch)
+            component.write_bytes(original)
+            applied = admin.apply(switch)
+            self.assertEqual(reference(registry.read("team")), reference(second))
+            with self.assertRaises(RulesetCompatibilityError):
+                registry.read("team", **old)
+            with self.assertRaises(RulesetCompatibilityError):
+                admin.rollback_plan(event_id=applied["event_id"], expected_revision=applied["policy_revision"],
+                                    reason="이전 기본 규약 복원")
+
     def test_release_has_semantics_without_operational_tool_instructions(self):
         schema = build_submission_schema()
         packaged = content.components(schema)
