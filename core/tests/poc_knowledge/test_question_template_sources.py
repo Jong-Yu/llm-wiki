@@ -313,6 +313,23 @@ class TemplateQuestionSourcesTests(ServerFixture):
                            expected_state_revision=reviews.query("source-0.md")["state_revision"], actor=actor)
         return claims
 
+    def test_document_rewritten_after_an_unexpected_tool_is_saved(self):
+        execution = self.start()
+        with TemporaryDirectory() as directory:
+            owner = self.owner(directory, execution)
+            adapter = FakeAdapter([AIAdapterError("ai_unexpected_tool_activity", event="item:tool_call"),
+                                   step("answer", content="다시 쓴 산출물 [[s1:1:1]].", evidence_ids=["s1:1:1"])])
+            result, prompt = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
+            payload = answer_payload(result, handoff=execution["handoff"], prompt=prompt)
+            self.submit(execution, {**payload, "request_id": uuid4().hex,
+                "expected_state_revision": execution["active"]["state_revision"],
+                "run_id": execution["active"]["runtime"]["run_id"],
+                "expected_conversation_revision": execution["conversation"]["revision"]})
+        self.assertEqual([call["directory"].name for call in adapter.calls],
+                         ["evidence-step-00", "evidence-step-00-retry"])
+        stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
+        self.assertIn("다시 쓴 산출물", stored["record"]["events"][-1]["content"])
+
     def test_every_judgment_is_read_before_writing_and_can_be_cited(self):
         claims = self.judge(["reject", "defer"])
         execution = self.start()

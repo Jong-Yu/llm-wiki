@@ -536,7 +536,7 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
     template_prefetch = check_prefetch_eligibility(handoff)
     max_reads = evidence_read_limit(handoff)
     max_context = MAX_CONTEXT_BYTES
-    draft, draft_step = None, None
+    draft, draft_step, template_attempts = None, None, []
     if hasattr(adapter, "persist_session"):
         adapter.persist_session = False
     if handoff.get("contract_version") == "personal-question-v6":
@@ -631,9 +631,14 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
             output_schema = deepcopy(schema)
             output_schema.pop("anyOf", None)
             model_options["output_schema"] = output_schema
-        result = await owner.guarded_model(adapter, prompt, schema, directory=directory, allow_preview=False,
-            stream_answer=not (check_draft or cover_question or batch_queries or compact_versions
-                               or handoff.get("template_ref") is not None), **model_options)
+        model_options.update(allow_preview=False, stream_answer=not (
+            check_draft or cover_question or batch_queries or compact_versions or handoff.get("template_ref") is not None))
+        if handoff.get("template_ref") is not None:
+            from .question_template_writer import template_model
+            result = await template_model(owner, adapter, prompt, schema, directory=directory,
+                                          attempts=template_attempts, **model_options)
+        else:
+            result = await owner.guarded_model(adapter, prompt, schema, directory=directory, **model_options)
         owner.record(f"evidence-model-{step_index:02d}.json", result)
         step, execution = result["value"], result["execution"]
         if batching is not None and step.get("action") != "clarify":
@@ -721,6 +726,8 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
                 metadata["question_quote_check"] = quote_report["counts"]
                 metadata["value_derivation"] += (" Each cited excerpt was matched as text against its served evidence;"
                                                  " a match is not semantic validation.")
+            if template_attempts:
+                metadata["question_template_retry"] = template_attempts[0]
             if automatic_reads:
                 metadata["question_automatic_reads"] = automatic_reads
             if context_limits:

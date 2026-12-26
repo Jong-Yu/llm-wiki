@@ -227,6 +227,25 @@ def validate_part(value, fields, registry, *, allow_clarify=True, interactive=Fa
                                          else by_id[item["id"]]["text"])} for item in fields]
 
 
+async def template_model(owner, adapter, prompt, schema, *, directory, attempts, **options):
+    """허용하지 않은 도구 때문에 멈춘 작성만 같은 입력의 새 실행으로 다시 한다. 산출물 하나에 한 번뿐이다.
+
+    막는 검사는 그대로다. 멈춘 실행의 결과는 쓰지 않고 기록만 남기며, 두 번째에도 멈추면 같은 오류로 끝낸다.
+    attempts는 산출물 하나의 다시 쓰기 기록이다.
+    """
+    try:
+        return await owner.guarded_model(adapter, prompt, schema, directory=directory, **options)
+    except AIAdapterError as error:
+        if error.code != "ai_unexpected_tool_activity" or attempts:
+            raise
+        attempts.append({"reason": error.code, "rejected_event": error.event, "stopped_directory": directory.name})
+        owner.check_cancel()
+        owner.record("template-retry.json", attempts[0])
+    # 이 단계를 처음부터 다시 쓴다. 앞서 검증을 마친 부분은 다시 만들지 않는다.
+    return await owner.guarded_model(adapter, prompt, schema,
+                                     directory=directory.with_name(directory.name + "-retry"), **options)
+
+
 async def run_template_parts(owner, adapter, handoff, reads, registry, automatic_reads, detail, *, max_bytes):
     fields = template_fields(detail, handoff["template_ref"])
     groups = partition(fields)
@@ -235,7 +254,7 @@ async def run_template_parts(owner, adapter, handoff, reads, registry, automatic
     owner.record("template-partition.json", {"version": VERSION, "template_ref": handoff["template_ref"],
         "generation_sha256": canonical_json_hash(detail["generation"]), "field_count": len(fields),
         "groups": [[item["id"] for item in group] for group in groups], "max_parts": MAX_PARTS})
-    merged, changed, used, invocations, usage, part_records = [], [], [], [], [], []
+    merged, changed, used, invocations, usage, part_records, attempts = [], [], [], [], [], [], []
     complete = True
     allow_clarify = not interaction.enabled(handoff) or interaction.can_clarify(handoff)
     for index, group in enumerate(groups):
@@ -244,7 +263,8 @@ async def run_template_parts(owner, adapter, handoff, reads, registry, automatic
         schema = part_schema(group, allow_clarify=allow_clarify, interactive=interaction.enabled(handoff))
         directory = owner.directory / f"evidence-step-{index:02d}"
         owner.emit("phase", phase="answer_checking", saved=False, template_part=index + 1, template_parts=len(groups))
-        result = await owner.guarded_model(adapter, prompt, schema, directory=directory, allow_preview=False)
+        result = await template_model(owner, adapter, prompt, schema, directory=directory, attempts=attempts,
+                                      allow_preview=False)
         owner.record(f"evidence-model-{index:02d}.json", result)
         owner.check_cancel()
         value, execution = result["value"], result["execution"]
@@ -308,6 +328,8 @@ async def run_template_parts(owner, adapter, handoff, reads, registry, automatic
                             "collect evidence IDs from unchanged raw markers, validate them against served evidence, "
                             "then render served evidence IDs once. Raw parts retained; no model-output truncation. "
                             "A clarification discards pending field assembly and emits no document plan."}
+    if attempts:
+        metadata["question_template_retry"] = attempts[0]
     output = {"content": rendered["content"], "citations": rendered["citations"]}
     if not complete and interaction.can_clarify(handoff):
         try:
