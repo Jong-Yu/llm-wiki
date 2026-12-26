@@ -15,6 +15,7 @@ from core.modules.reviews.values import _input
 from core.modules.reviews.contracts import ReviewConflictError, ReviewCorruptError, ReviewLimitError
 from core.modules.reviews.cleanup import CleanupStore
 from core.modules.documents.store import CleanupFailure
+from core.modules.knowledge.concepts import ConceptStore
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.impact_history import _review_prefix
 from core.modules.access.policy import AccessDenied
@@ -70,6 +71,61 @@ class RelationTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(len(other['effective_graph']['relations']), 1)
         with self.assertRaises(ValueError):
             RelationStore(self.wiki, {**ACTOR,'viewpoint':'business'}).undo('a.md', kind='policy', event_id=receipt['event_id'], request_id=uuid4().hex, expected_state_revision=other['state_revision'], reason='wrong scope')
+
+    def test_concept_discovery_keeps_authored_policy_origin_and_scope(self):
+        receipt = self.relations.create('a.md', **self.payload('policy'))
+        concepts = ConceptStore(self.wiki, ACTOR)
+        match, = concepts.find('depends_on')['matches']
+        self.assertEqual(match['match_origin'], 'document_policy')
+        self.assertEqual(match['policy_status'], 'active')
+        ref = match['target_ref']
+        self.assertEqual(ref['layer'], 'reviewed')
+        origin = ref['origin_ref']
+        self.assertEqual(origin['selected_event_id'], receipt['event_id'])
+        self.assertEqual(origin['decision_event_id'], receipt['event_id'])
+        self.assertEqual(origin['exact_scope'], self.relations.scope)
+        target = concepts.query(ref)['target']
+        self.assertEqual(target['resolution_layer'], 'policy_snapshot')
+        self.assertEqual(target['provenance'], origin)
+        self.assertTrue(target['selectable_as_current'])
+        altered = dict(ref, origin_ref=dict(origin, selected_event_id=uuid4().hex))
+        self.assertFalse(concepts.query(altered)['target']['selectable_as_current'])
+        machine = dict(ref, layer='machine')
+        machine.pop('origin_ref')
+        self.assertFalse(concepts.query(machine)['target']['selectable_as_current'])
+        other = ConceptStore(self.wiki, {**ACTOR, 'viewpoint': 'business'})
+        self.assertEqual(other.find('depends_on')['matches'], [])
+        other_target = other.query(ref)['target']
+        self.assertEqual(other_target['policy_status'], 'other_scope')
+        self.assertFalse(other_target['selectable_as_current'])
+        undo = self.relations.undo('a.md', kind='policy', event_id=receipt['event_id'], request_id=uuid4().hex,
+                                   expected_state_revision=receipt['state_revision'], reason='모의 판단 철회')
+        self.assertEqual(concepts.find('depends_on')['matches'], [])
+        historical, = concepts.find('depends_on', include_history=True)['matches']
+        self.assertTrue(historical['historical'])
+        self.assertEqual(historical['target_ref']['origin_ref']['latest_event_id'], undo['event_id'])
+        self.assertFalse(concepts.query(historical['target_ref'])['target']['selectable_as_current'])
+
+    def test_pending_authored_policy_is_only_an_historical_match(self):
+        self.relations.create('a.md', **self.payload('policy'))
+        before = self.wiki.read('a.md')
+        self.wiki.save('a.md', before.content + '수정\n', expected_revision=before.revision)
+        concepts = ConceptStore(self.wiki, ACTOR)
+        self.assertEqual(concepts.find('depends_on')['matches'], [])
+        match, = concepts.find('depends_on', include_history=True)['matches']
+        self.assertEqual(match['policy_status'], 'pending')
+        self.assertTrue(match['historical'])
+        self.assertFalse(concepts.query(match['target_ref'])['target']['selectable_as_current'])
+
+    def test_authored_source_relation_is_only_selectable_in_reviewed_layer(self):
+        receipt = self.relations.create('a.md', **self.payload())
+        concepts = ConceptStore(self.wiki, ACTOR)
+        match, = concepts.find('depends_on')['matches']
+        self.assertEqual(match['match_origin'], 'reviewed')
+        self.assertEqual(match['provenance']['authored_event_id'], receipt['event_id'])
+        ref = match['target_ref']
+        self.assertTrue(concepts.query(ref)['target']['selectable_as_current'])
+        self.assertFalse(concepts.query(dict(ref, layer='machine'))['target']['selectable_as_current'])
 
     def test_bad_evidence_endpoint_failure_and_reauthorization_preserve_all_files(self):
         for change in ({'evidence':'fabricated'}, {'object':'missing'}):

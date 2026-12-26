@@ -4,10 +4,11 @@
 # 검색에 걸렸다는 사실과 현재 사실로 선택할 수 있는지는 별도로 표시한다. 과거 판단도 현재 판단으로 둔갑시키지 않는다.
 
 from core.common.json_codec import canonical_json_hash as _hash
-from core.modules.reviews.state import _is_policy
+from .references import _policy_events
 from .values import _latest
 from .values import _normalized
 from core.modules.reviews.state import _policy_key
+from core.modules.reviews.state import _scope
 from .values import _strings
 from .values import _value_selector
 from . import contracts
@@ -66,6 +67,8 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
                     if needle in _normalized(entity.get(field, "")):
                         yield self._match(entry, ref, layer, f"entities.{field}", entity[field], provenance={"kind": "source_extraction", **self._tokens(entry)})
             for claim in entry.get("claims", []):
+                if layer == "machine" and claim.get("authored_event_id"):
+                    continue
                 if layer == "reviewed" and claim.get("decision") in {"reject", "defer", "policy"}:
                     continue
                 value = claim["value"] if layer == "machine" else claim.get("reviewed_value")
@@ -78,11 +81,13 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
                     ref = self._claim_ref(entry, claim, layer, value, selector=selector)
                     yield self._match(entry, ref, layer, f"{claim['collection']}.{field}", string,
                                       review_status=claim.get("decision", "unreviewed"), provenance=self._claim_provenance(entry, claim))
-    events = [event for event in entry.get("history", []) if _is_policy(event)]
+    events = _policy_events(entry)
     current = _latest(events, _policy_key)
     for event in events:
+        if "authored_status" in event and event["scope"] != _scope(entry["snapshot"]["selection"]):
+            continue
         latest = current[_policy_key(event)]
-        historical = event["id"] != latest["id"]
+        historical = event["id"] != latest["id"] or event.get("authored_status") == "pending"
         if historical and not include_history:
             continue
         value = event["after"].get("value")

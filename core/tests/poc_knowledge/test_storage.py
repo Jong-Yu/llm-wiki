@@ -31,7 +31,8 @@ from core.modules.knowledge.concepts import ConceptStore
 from core.modules.knowledge.impact import ImpactStore
 from core.modules.knowledge.impact_history import _review_prefix
 from core.modules.knowledge.impact import ImpactStore
-from core.modules.knowledge.aggregation import review_queue
+from core.modules.knowledge.aggregation import lookup_question, prepare_question, review_queue
+from core.modules.knowledge.question_index import discover
 from core.modules.correspondences.store import CorrespondenceStore
 from core.modules.correspondences.contracts import CorrespondenceConflictError, CorrespondenceLimitError, CorrespondenceValidationError
 from core.modules.sources.store import SourceStore
@@ -442,6 +443,35 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
         (self.wiki.wiki_dir / "broken.md").write_text("---\nbroken metadata\n")
         result = self.ontology.connections("a.md")
         self.assertTrue(any(item["document"] == "broken.md" for item in result["skipped"]))
+
+    def test_bad_metadata_only_excludes_the_unreadable_source_from_workspace_queries(self):
+        self.document()
+        self.generate()
+        (self.wiki.wiki_dir / "broken.md").write_text("---\nbroken metadata\n")
+        concepts = ConceptStore(self.wiki, ACTOR)
+        found = concepts.find("uses")
+        self.assertEqual(found["matches"], concepts.find("uses", documents=["a.md"])["matches"])
+        self.assertTrue(found["matches"])
+        self.assertFalse(found["complete"])
+        self.assertTrue(any(item.get("document") == "broken.md" and item["component"] == "source"
+                            and item["phase"] == "validation" for item in found["skipped"]))
+        page = concepts.explore_search(kind="document", document="a.md")
+        self.assertEqual(page["total"], 1)
+        self.assertFalse(page["coverage"]["complete"])
+        for retrieval in (
+            discover(self.wiki, ACTOR, "uses", [], []),
+            lookup_question(self.wiki, ACTOR, question="uses", documents=[], max_documents=1)["retrieval"],
+            prepare_question(self.wiki, ACTOR, documents=[], required_documents=[], claims=[], source_refs=[],
+                             retrieval_scope="workspace", lookup_question="uses")["retrieval"],
+        ):
+            self.assertEqual(retrieval["selected_documents"], ["a.md"])
+            self.assertEqual(retrieval["left_out"], ["documents_unreadable"])
+            self.assertFalse(retrieval["complete"])
+        with self.wiki._write_lock():
+            capture = ConceptCapture(self.wiki, ACTOR)
+            self.assertIsNone(capture.document("broken.md", full=False)["source"])
+            with self.assertRaises(DocumentMetadataError):
+                capture.document("broken.md", root=True)
 
     def test_candidates_include_other_types_and_separator_spelling_after_exact_matches(self):
         # D-197: 유형이나 구분 기호만 다른 이름도 후보로 보이되, 이름·유형이 같은 후보가 먼저다.

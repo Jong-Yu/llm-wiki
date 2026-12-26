@@ -5,6 +5,7 @@
 
 from core.modules.ontology.connections import _link_target
 from core.modules.ontology.connections import _source_links
+from core.modules.ontology.errors import _connection_error
 from core.modules.documents.metadata import parse_document
 from . import contracts
 import stat
@@ -45,7 +46,9 @@ def collect_links(ctx):
                     name = ctx.captured["identities"].get((info.st_dev, info.st_ino), name)
                 except FileNotFoundError:
                     pass
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError) as error:
+                current_links_complete = False
+                ctx.skip(name, _connection_error(error), "current_source")
                 continue
             current_targets.add(name)
         seen = set()
@@ -68,7 +71,8 @@ def collect_links(ctx):
                     status = "resolved" if name in ctx.sources else "unscanned" if stat.S_ISREG(info.st_mode) else "unavailable"
                 except FileNotFoundError:
                     status = "missing"
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError) as error:
+                ctx.skip(name, _connection_error(error), "baseline_source")
                 continue
             if not current_links_complete or name == ctx.document or name in current_targets or name in seen:
                 continue

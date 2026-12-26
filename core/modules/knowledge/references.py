@@ -4,6 +4,7 @@
 # _resolve는 현재·과거·변경·사용 불가를 구분한다. 옛 배열 위치나 주장 번호만 바꿔 현재 대상으로 삼지 않는다.
 
 from .values import _display_collection
+from core.modules.reviews.state import _inactive_policy
 from core.modules.reviews.state import _is_policy
 from .values import _latest
 from core.modules.reviews.state import _policy_key
@@ -29,6 +30,21 @@ def _claim_ref(self, entry, claim, layer, snapshot, *, selector=None, origin=Non
         ref["historical"] = True
     return ref
 
+def _policy_events(entry):
+    """검증된 독립 정책의 추가·철회도 기존 정책 참조와 같은 모양으로 대조한다."""
+    events = [event for event in entry.get("history", []) if _is_policy(event)]
+    snapshot = entry.get("snapshot") or {}
+    statuses = {item["event_id"]: item["status"] for item in snapshot.get("authored_relations", [])}
+    for event in snapshot.get("relation_history", []):
+        if event["kind"] != "policy":
+            continue
+        # 독립 관계의 양 끝은 기존 개체다. 정책이 만든 개체로 다시 검색하지 않는다.
+        after = _inactive_policy() if event["undo_of"] else {
+            "decision": "active", "value": event["value"], "entities": []}
+        events.append({**event, "collection": "relations", "after": after,
+                       "authored_status": statuses[event["undo_of"] or event["id"]]})
+    return events
+
 def _origin(entry, event, latest):
     value = event["after"].get("value")
     return {"kind": "document_policy", "document": entry["document"], "original_collection": event["collection"],
@@ -38,11 +54,14 @@ def _origin(entry, event, latest):
             "snapshot": deepcopy(event["after"])}
 
 def _policy_status(entry, event, latest):
+    if "authored_status" in event:
+        return event["authored_status"]
     summary = next((item for item in entry.get("policies", []) if item["event_id"] == latest["id"]), None)
     return summary["status"] if summary else "unavailable"
 
 def _claim_provenance(entry, claim):
     return {"document": entry["document"], **_tokens(entry), "claim_id": claim["claim_id"],
+            **({"authored_event_id": claim["authored_event_id"]} if claim.get("authored_event_id") else {}),
             "original_collection": claim.get("original_collection", claim["collection"]), "display_collection": _display_collection(claim),
             "review_event_id": claim.get("review_event_id"), "latest_policy_event_id": claim.get("latest_policy_event_id"),
             "decision_event_id": claim.get("policy_event_id"), "source_decision": claim.get("source_decision", claim.get("decision")),
@@ -133,7 +152,7 @@ def _resolve(self, target, docs, correspondences):
         return resolved
     if "origin_ref" in target:
         origin = target["origin_ref"]
-        events = [event for event in entry.get("history", []) if _is_policy(event)]
+        events = _policy_events(entry)
         selected = next((event for event in events if event["id"] == origin["selected_event_id"]), None)
         latest = _latest(events, _policy_key)
         if selected is None:
@@ -149,7 +168,7 @@ def _resolve(self, target, docs, correspondences):
             resolved["status"] = "missing"
             return resolved
         status = self._policy_status(entry, selected, current)
-        historical = selected["id"] != current["id"]
+        historical = selected["id"] != current["id"] or selected.get("authored_status") == "pending"
         resolved.update(status="current", observed=deepcopy(target["snapshot"]), policy_status=status,
                         resolution_layer="policy_snapshot", historical=historical,
                         selectable_as_current=status == "active" and not historical, provenance=actual_origin)
@@ -168,6 +187,8 @@ def _resolve(self, target, docs, correspondences):
                 if claim["claim_id"] != target["claim_id"] or claim["collection"] != target["original_collection"]:
                     continue
                 if target["layer"] == "machine":
+                    if claim.get("authored_event_id"):
+                        continue
                     values.append(claim["value"])
                 elif claim.get("decision") not in {"reject", "defer"}:
                     values.append(claim.get("reviewed_value"))
