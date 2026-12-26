@@ -24,7 +24,7 @@ PURGE_AFTER = timedelta(days=30)
 _HEX = re.compile(r"[0-9a-f]{64}")
 
 
-def directory(store, document):
+def _location(store, document):
     """검증된 논리 문서 이름을 충돌 없는 휴지통 위치에 연결한다."""
     store._document_path(store.wiki_dir, document)
     path = store.data_dir / "_trash" / "documents" / sha256(document.encode("utf-8")).hexdigest()
@@ -33,8 +33,35 @@ def directory(store, document):
     return path
 
 
+def _existing_location(store, document):
+    location = _location(store, document)
+    # 예전 휴지통 키는 원장의 요청 표기로 만들었다. 같은 이력 폴더로 검증한 표기만 찾는다.
+    if (not (location / "content.md").exists() and not (store.wiki_dir / document).is_file()
+            and store._document_path(store.history_dir, document).is_dir()):
+        previous = changes.load(store, document)["document"]
+        if previous != document:
+            legacy = _location(store, previous)
+            if (legacy / "content.md").exists():
+                return legacy
+    return location
+
+
+def directory(store, document):
+    location = _location(store, document)
+    if (location / "content.md").exists() or (store.wiki_dir / document).is_file():
+        return location
+    return _existing_location(store, store._canonical_document(document))
+
+
 def is_trashed(store, document):
     return (directory(store, document) / "content.md").exists()
+
+
+def reserved(store, document, *, ancestors_only=False):
+    """휴지통 경로와 그 아래의 신규 폴더 생성을 함께 막는다."""
+    parts = document.split("/")
+    return any((_existing_location(store, "/".join(parts[:index + 1])) / "content.md").exists()
+               for index, part in enumerate(parts[:-1] if ancestors_only else parts) if part.endswith(".md"))
 
 
 def is_deleted(store, document):
@@ -45,7 +72,7 @@ def is_deleted(store, document):
     location = directory(store, document)
     if (location / "content.md").exists():
         return True
-    return (location / "purged.json").exists() and not store._document_path(store.wiki_dir, document).exists()
+    return (location / "purged.json").exists() and not store._document_path(store.wiki_dir, document).is_file()
 
 
 def write_record(store, path, value, failures):
@@ -57,17 +84,19 @@ def write_record(store, path, value, failures):
         staged.consumed = True
 
 
-def _record(store, location):
+def _record(store, location, *, detached=False):
     from core.modules.sources.files import read_json, open_regular
     from core.modules.sources.contracts import SourceCorruptError
     from .history import validate_history_id
-    record = read_json(store, location / "record.json")
+    pending = location / "purging.json"
+    store._check_path(pending)
+    record = read_json(store, pending if pending.exists() else location / "record.json")
     try:
         if (set(record) != {"kind", "document", "title", "revision", "deleted_at", "actor", "history_id"}
                 or record["kind"] != "wiki"
                 or any(type(record[key]) is not str for key in ("document", "title", "revision", "deleted_at", "history_id"))
                 or not _HEX.fullmatch(record["revision"])
-                or directory(store, record["document"]) != location
+                or (not detached and _location(store, record["document"]) != location)
                 or datetime.fromisoformat(record["deleted_at"]).tzinfo is None):
             raise ValueError()
         validate_history_id(record["history_id"])
@@ -84,15 +113,16 @@ def _record(store, location):
 
 def move_to_trash(store, document, expected_revision, *, actor=None, before_commit=None):
     """CAS·권한·전체 이력을 확보한 뒤 현재 파일의 이름만 원자 이동한다."""
-    location = directory(store, document)
     failures = []
     actor, _, _ = changes.provenance(actor, "human", None)
     try:
         with store._write_lock():
+            document = store._canonical_document(document)
+            location = _location(store, document)
             snapshot = store.read(document)
             if expected_revision != snapshot.revision:
                 raise RevisionConflictError(document, expected_revision, snapshot.revision)
-            if is_trashed(store, document):
+            if (location / "content.md").exists() or (location / "purging.json").exists():
                 raise RevisionConflictError(document, expected_revision, None)
             if before_commit is not None:
                 before_commit()
@@ -101,7 +131,7 @@ def move_to_trash(store, document, expected_revision, *, actor=None, before_comm
             history = store._archive(document, snapshot.content.encode("utf-8"), failures)
             parsed = parse_document(snapshot.content)
             record = {"kind": "wiki", "document": document,
-                "title": parsed.metadata.get("title") or document,
+                "title": parsed.display_metadata.get("title") or document,
                 "revision": snapshot.revision, "deleted_at": datetime.now(timezone.utc).isoformat(),
                 "actor": actor, "history_id": history.name}
             write_record(store, location / "record.json", record, failures)
@@ -118,17 +148,18 @@ def move_to_trash(store, document, expected_revision, *, actor=None, before_comm
 
 def restore(store, document, expected_revision, *, before_commit=None):
     """휴지통에서 읽은 기준의 바이트를 비어 있는 원래 경로로 복원한다."""
-    location = directory(store, document)
     with store._write_lock():
+        location = directory(store, document)
+        document = store._canonical_document(document)
         record, raw = _record(store, location)
         target = store._document_path(store.wiki_dir, document)
         if expected_revision != record["revision"]:
             raise RevisionConflictError(document, expected_revision, record["revision"])
-        if target.exists():
-            raise RevisionConflictError(document, None, store.read(document).revision)
+        if target.exists() or (location / "purging.json").exists() or reserved(store, document, ancestors_only=True):
+            raise RevisionConflictError(document, None, store.read(document).revision if target.is_file() else None)
         if before_commit is not None:
             before_commit()
-        store._validate_metadata(document, raw.decode("utf-8"), None)
+        store._validate_metadata(document, raw.decode("utf-8"), None, restoring=True)
         before_change(store, "wiki", "wiki/" + document)
         store._mkdir(target.parent)
         # 본문·중복 ID 검사와 디렉터리 준비 이후의 최신 권한으로만 공개한다.
@@ -167,7 +198,16 @@ def finish_pending(store, pending_name="_purging"):
     with os.scandir(pending) as entries:
         for entry in entries:
             if not entry.is_symlink() and entry.is_dir() and re.fullmatch(r"[0-9a-f]{32}", entry.name):
-                shutil.rmtree(pending / entry.name)
+                detached = pending / entry.name
+                if pending_name == "_purging" and (detached / "record.json").exists():
+                    # 예전 저장기가 휴지통 전체를 먼저 분리했다면 검증한 기록을 원위치에서 마저 처리한다.
+                    record, _ = _record(store, detached, detached=True)
+                    location = _location(store, record["document"])
+                    if location.exists():
+                        raise ValueError("같은 경로의 휴지통 기록이 이미 있습니다.")
+                    os.rename(detached, location)
+                else:
+                    shutil.rmtree(detached)
 
 
 def log_purge(store, value, name="purge-log.jsonl"):
@@ -179,13 +219,44 @@ def log_purge(store, value, name="purge-log.jsonl"):
         stream.write(json.dumps(value, ensure_ascii=False, sort_keys=True) + "\n")
 
 
+def _remove_history(store, history):
+    if not history.exists():
+        return
+    # 예전에는 휴지통 문서 아래에도 문서를 만들 수 있었다. 하위 문서의 이력 폴더는 보존한다.
+    with os.scandir(history) as entries:
+        if not any(entry.is_dir(follow_symlinks=False) for entry in entries):
+            remove_tree(store, history)
+            return
+    with os.scandir(history) as entries:
+        for entry in entries:
+            if entry.is_file(follow_symlinks=False) and (entry.name == "changes.json" or entry.name.endswith(".md")):
+                os.unlink(entry.path)
+
+
+def _already_logged(store, record):
+    from core.modules.sources.files import open_regular
+    try:
+        with open_regular(store, store.data_dir / "_trash/purge-log.jsonl") as stream:
+            for line in stream:
+                entry = json.loads(line)
+                if (type(entry) is dict and entry.get("kind") == "wiki" and entry.get("document") == record["document"]
+                        and entry.get("deleted_at") == record["deleted_at"]):
+                    return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
 def purge_expired(store, now=None):
     """30일이 지난 휴지통 문서를 지운다. 호출자는 쓰기 잠금을 가지고 있어야 한다."""
     now = now or datetime.now(timezone.utc)
     root = store.data_dir / "_trash" / "documents"
     purged, failed = [], []
     store._check_path(root)
-    finish_pending(store)
+    try:
+        finish_pending(store)
+    except (OSError, ValueError) as error:
+        return {"purged": [], "failed": [{"code": "purge_failed", "detail": type(error).__name__}]}
     if not root.exists():
         return {"purged": purged, "failed": failed}
     with os.scandir(root) as entries:
@@ -193,26 +264,36 @@ def purge_expired(store, now=None):
     for name in names:
         location = root / name
         try:
-            if not (location / "content.md").exists():
+            pending = location / "purging.json"
+            store._check_path(pending)
+            content = location / "content.md"
+            if not content.exists():
+                if pending.exists() and (location / "purged.json").is_file():
+                    pending.unlink()
                 continue
             record, _ = _record(store, location)
-            if datetime.fromisoformat(record["deleted_at"]) + PURGE_AFTER > now:
+            resuming = pending.exists()
+            if not resuming and datetime.fromisoformat(record["deleted_at"]) + PURGE_AFTER > now:
                 continue
-            document = record["document"]
-            live = store._document_path(store.wiki_dir, document).exists()
+            document = store._canonical_document(record["document"])
+            live = store._document_path(store.wiki_dir, document).is_file()
             before_change(store, "wiki", "wiki/" + document)
-            remove_tree(store, location)
+            # 원래 기록과 본문을 같은 위치에 유지한다. 본문이 있는 동안 경로는 예약 상태다.
+            if not resuming:
+                os.rename(location / "record.json", pending)
             # 같은 이름으로 다시 만든 문서가 있으면 그 문서의 지난 버전이므로 남긴다.
             history = store._document_path(store.history_dir, document)
-            history_removed = not live and history.exists()
+            history_removed = not live and (history.exists() or resuming)
             if history_removed:
-                remove_tree(store, history)
-            # 남은 판단·관계가 '원문 유실'로 다시 보이지 않도록 이름만 남긴 표식을 둔다.
-            write_record(store, location / "purged.json", {"document": document,
-                "purged_at": now.isoformat()}, [])
-            log_purge(store, {"kind": "wiki", "document": document, "title": record["title"],
-                "deleted_at": record["deleted_at"], "purged_at": now.isoformat(),
-                "history_removed": history_removed})
+                _remove_history(store, history)
+            if not resuming or not _already_logged(store, record):
+                write_record(store, _location(store, document) / "purged.json", {"document": document,
+                    "purged_at": now.isoformat()}, [])
+                log_purge(store, {"kind": "wiki", "document": record["document"], "title": record["title"],
+                    "deleted_at": record["deleted_at"], "purged_at": now.isoformat(),
+                    "history_removed": history_removed})
+            content.unlink()
+            pending.unlink()
             purged.append(document)
         except (OSError, ValueError, TypeError) as error:
             failed.append({"code": "purge_failed", "detail": type(error).__name__})

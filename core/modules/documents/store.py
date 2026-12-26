@@ -191,9 +191,10 @@ class WikiStore:
 
         try:
             with self._write_lock():
+                document = self._canonical_document(document)
                 target = self._document_path(self.wiki_dir, document)
-                from .trash import is_trashed
-                if is_trashed(self, document):
+                from .trash import reserved
+                if reserved(self, document):
                     # 삭제된 경로를 분석 재시도나 신규 저장으로 부활시키지 않는다.
                     raise RevisionConflictError(document, expected_revision, None)
                 try:
@@ -249,9 +250,9 @@ class WikiStore:
         # Both staging contexts have exited, so all cleanup outcomes are known.
         return SaveResult(revision, version, True, tuple(cleanup_failures), audit_status, audit_error)
 
-    def _validate_metadata(self, document, content, previous):
+    def _validate_metadata(self, document, content, previous, *, restoring=False):
         from .metadata import parse_document, DocumentMetadataError
-        parsed = parse_document(content)
+        parsed = parse_document(content, stored=restoring)
         old = parse_document(previous.decode("utf-8")) if previous is not None else None
         if old is not None and old.document_id is not None and parsed.document_id != old.document_id:
             raise DocumentMetadataError("Document identity cannot be replaced or removed")
@@ -268,7 +269,16 @@ class WikiStore:
             from core.modules.sources.store import SourceStore
             # 원본의 휴지통 이동은 이미 연결된 Wiki의 편집·복원 계보를 끊지 않는다.
             from core.modules.sources.queries import get_source_locked
-            catalog = get_source_locked(SourceStore(self), source["id"], include_deleted=True)
+            from core.modules.sources.trash import was_purged
+            sources = SourceStore(self)
+            try:
+                catalog = get_source_locked(sources, source["id"], include_deleted=True)
+            except FileNotFoundError:
+                # 기존 본문 또는 휴지통에서 revision을 확인한 원문에만 삭제된 계보를 허용한다.
+                unchanged = old is not None and old.metadata.get("source") == source
+                if (restoring or unchanged) and was_purged(sources, source["id"]):
+                    return
+                raise
             if not any(item["source_version"] == source["version"] for item in catalog["versions"]):
                 raise DocumentMetadataError("The fixed original version is not registered")
 
@@ -321,6 +331,38 @@ class WikiStore:
         target = base.joinpath(*parts)
         self._check_path(target)
         return target
+
+    def _canonical_document(self, document: str) -> str:
+        """파일시스템이 같은 항목으로 확인한 이름만 실제 디렉터리 표기로 통일한다."""
+        self._document_path(self.wiki_dir, document)
+        parts = document.split("/")
+        parent = self.wiki_dir
+        for index, part in enumerate(parts):
+            candidate = parent / part
+            try:
+                info = candidate.lstat()
+            except FileNotFoundError:
+                # 휴지통으로 옮긴 문서의 파일명은 남아 있는 이력 폴더로 확인한다.
+                parent = self.history_dir.joinpath(*parts[:index])
+                candidate = parent / part
+                self._check_path(candidate)
+                try:
+                    info = candidate.lstat()
+                except FileNotFoundError:
+                    break
+            matches = []
+            with os.scandir(parent) as entries:
+                for entry in entries:
+                    if entry.name == part:
+                        break
+                    if entry.inode() == info.st_ino:
+                        matches.append(entry.name)
+                else:
+                    if len(matches) != 1 or not candidate.samefile(parent / matches[0]):
+                        raise ValueError("문서 경로의 실제 이름을 확인할 수 없습니다.")
+                    parts[index] = matches[0]
+            parent = parent / parts[index]
+        return "/".join(parts)
 
     def _check_path(self, path: Path) -> None:
         current = self.data_dir

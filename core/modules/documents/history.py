@@ -85,7 +85,7 @@ def read_version(store, document, history_id):
             value = _read(descriptor, history_id, document)
             parsed = parse_document(value["content"])
             return {"document": document, **value, **_history_author(store, document, history_id),
-                    "metadata": parsed.metadata, "body": parsed.body, "body_revision": parsed.body_revision,
+                    "metadata": parsed.display_metadata, "body": parsed.body, "body_revision": parsed.body_revision,
                     "body_start_line": parsed.body_start_line, "document_id": parsed.document_id}
 
 
@@ -161,15 +161,16 @@ def _list_versions(store, document, *, tenant, scope_key, limit, cursor, use_ind
     scope = canonical_json_hash({"kind": "document_versions", "document": document, "scope": scope_key})
     previous = None if cursor is None else _decode_cursor(cursor, tenant, scope)
     with store._write_lock():
+        canonical = store._canonical_document(document)
         current = store.read(document)
         records, skipped, truncated = [], [], False
         try:
             with _directory(store, document) as descriptor, ExitStack() as cache_stack:
                 def update(value, paths):
-                    return None if any(path == "wiki/" + document or
-                        path.startswith("_history/" + document + "/") for path in paths) else value
+                    return None if any(path == "wiki/" + canonical or
+                        path.startswith("_history/" + canonical + "/") for path in paths) else value
 
-                records, skipped, truncated = (observation(store, "wiki", "versions:" + document,
+                records, skipped, truncated = (observation(store, "wiki", "versions:" + canonical,
                     lambda: _scan_versions(descriptor), update=update,
                     cacheable=lambda value: not value[1] and not value[2]) if use_index
                     else _scan_versions(descriptor))
