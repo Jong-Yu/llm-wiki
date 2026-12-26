@@ -8,6 +8,8 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import shutil
+import stat
 from tempfile import TemporaryDirectory
 from threading import Barrier
 import unittest
@@ -37,6 +39,7 @@ from core.modules.knowledge.question_index import discover
 from core.modules.correspondences.store import CorrespondenceStore
 from core.modules.correspondences.contracts import CorrespondenceConflictError, CorrespondenceLimitError, CorrespondenceValidationError
 from core.modules.sources.store import SourceStore
+from tools import transition_check
 from tools.transition_check import check_transition
 
 
@@ -115,6 +118,73 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
         blocked = check_transition(self.root, tenant="team", limits={"capture_bytes": size - 1})
         self.assertIn("source:byte_limit", blocked["blockers"])
         self.assertFalse(blocked["inspection_passed"])
+
+    @unittest.skipUnless(os.name == "posix", "권한 비트는 POSIX에서 검사한다.")
+    def test_transition_compares_ownership_and_permissions_of_copies(self):
+        self.document()
+        with TemporaryDirectory() as directory:
+            private = Path(directory).resolve()
+            copy = private / "copy"
+            shutil.copytree(self.root, copy)
+            same = check_transition(self.root, tenant="team", target=copy)
+            self.assertTrue(same["inspection_passed"], same["blockers"])
+            self.assertEqual((same["comparison"]["ownership_equal"], same["comparison"]["permissions_equal"]), (True, True))
+            for path in (copy / "wiki", copy / "wiki/a.md", copy):
+                with self.subTest(path=path.name):
+                    mode = stat.S_IMODE(path.stat().st_mode)
+                    path.chmod(mode ^ 0o004)
+                    changed = check_transition(self.root, tenant="team", target=copy)
+                    path.chmod(mode)
+                    self.assertFalse(changed["inspection_passed"])
+                    self.assertTrue(changed["comparison"]["content_equal"])
+                    self.assertFalse(changed["comparison"]["permissions_equal"])
+                    self.assertTrue(changed["comparison"]["ownership_equal"])
+                    self.assertIn("copy_permissions_changed", changed["blockers"])
+            # 다른 계정의 파일은 만들 수 없어 복사본을 읽을 때의 소유자 값만 바꾼다.
+            real = transition_check._ownership
+            inodes = {path.stat().st_ino for path in (copy, *copy.rglob("*"))}
+            for field in ("uid", "gid"):
+                def foreign(info):
+                    value = real(info)
+                    return {**value, field: value[field] + 1} if info.st_ino in inodes else value
+                report = private / (field + ".json")
+                with self.subTest(field=field), patch.object(transition_check, "_ownership", foreign):
+                    changed = check_transition(self.root, tenant="team", target=copy, report=report)
+                    self.assertFalse(changed["comparison"]["ownership_equal"])
+                    self.assertTrue(changed["comparison"]["permissions_equal"])
+                    self.assertIn("copy_ownership_changed", changed["blockers"])
+                    self.assertNotIn("a.md", json.dumps(changed))
+                    self.assertIn("wiki/a.md", json.loads(report.read_bytes())["ownership_differences"]["owner"])
+
+    @unittest.skipUnless(os.name == "posix", "권한 비트는 POSIX에서 검사한다.")
+    def test_transition_baseline_detects_permission_changes_and_marks_old_reports(self):
+        self.document()
+        with TemporaryDirectory() as directory:
+            baseline = Path(directory).resolve() / "baseline.json"
+            self.assertTrue(check_transition(self.root, tenant="team", report=baseline)["report_written"])
+            matched = check_transition(self.root, tenant="team", baseline=baseline)
+            self.assertEqual(matched["baseline"], {"status": "matched", "unchanged": True})
+            self.assertTrue(matched["inspection_passed"])
+            path = self.root / "wiki/a.md"
+            mode = stat.S_IMODE(path.stat().st_mode)
+            path.chmod(mode ^ 0o004)
+            changed = check_transition(self.root, tenant="team", baseline=baseline)
+            path.chmod(mode)
+            self.assertEqual(changed["baseline"], {"status": "changed", "unchanged": False})
+            self.assertIn("baseline_changed", changed["blockers"])
+            # 소유권·권한이 없는 예전 보고서는 읽되 같다고 하지 않는다.
+            old = json.loads(baseline.read_bytes())
+            for tree in old["trees"].values():
+                del tree["ownership"]
+                for row in tree["manifest"]:
+                    for key in ("uid", "gid", "mode"):
+                        row.pop(key, None)
+            baseline.write_text(json.dumps(old))
+            unverified = check_transition(self.root, tenant="team", baseline=baseline)
+            self.assertEqual(unverified["baseline"], {"status": "ownership_unverified", "unchanged": None})
+            self.assertEqual(unverified["blockers"], ["baseline_ownership_unverified"])
+            path.write_text("changed")
+            self.assertEqual(check_transition(self.root, tenant="team", baseline=baseline)["baseline"]["status"], "changed")
 
     def test_transition_checks_current_graphs_reviews_and_legacy_conflicts(self):
         for name, plain in (("a.md", False), ("b.md", True)):

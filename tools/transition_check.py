@@ -74,6 +74,10 @@ def _identity(info):
             stat.S_IFMT(info.st_mode))
 
 
+def _ownership(info):
+    return {"uid": info.st_uid, "gid": info.st_gid, "mode": stat.S_IMODE(info.st_mode)}
+
+
 def _open_directory(path):
     """Anchor every component without following a replaced parent symlink."""
     flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK
@@ -171,8 +175,10 @@ class _Tree:
                                 raise TransitionCheckError("entry_limit")
                             entries += 1
                             names.append(item.name)
-                    self.rows[relative] = {"path": relative, "type": "directory", "empty": not names}
-                    self.stamps[relative] = _identity(os.fstat(directory_fd))
+                    info = os.fstat(directory_fd)
+                    self.rows[relative] = {"path": relative, "type": "directory", "empty": not names,
+                                           **_ownership(info)}
+                    self.stamps[relative] = _identity(info)
                     for name in sorted(names):
                         path = directory / name
                         key = path.relative_to(self.root).as_posix()
@@ -202,7 +208,8 @@ class _Tree:
                             self.stamps[key] = _identity(info)
                             self.rows[key] = {"path": key, "type": "file", "kind": kind,
                                               "size": len(raw), "sha256": sha256(raw).hexdigest(),
-                                              "device": info.st_dev, "inode": info.st_ino}
+                                              "device": info.st_dev, "inode": info.st_ino,
+                                              **_ownership(info)}
                         else:
                             self.rows[key] = {"path": key, "type": "special"}
                             self.issue("not_regular_file", key)
@@ -260,7 +267,8 @@ class _Tree:
         return [deepcopy(self.rows[name]) for name in sorted(self.rows)]
 
     def signature(self):
-        rows = [{key: value for key, value in row.items() if key not in {"device", "inode"}}
+        # 소유권·권한은 ownership()에서 따로 대조한다. 내용 지문은 이전 보고서와 같은 모양으로 둔다.
+        rows = [{key: value for key, value in row.items() if key not in {"device", "inode", "uid", "gid", "mode"}}
                 for row in self.manifest if row.get("kind") != "operational_lock"]
         nonempty = {"" if Path(row["path"]).parent == Path(".") else Path(row["path"]).parent.as_posix()
                     for row in rows if row["path"]}
@@ -268,6 +276,10 @@ class _Tree:
             if row["type"] == "directory":
                 row["empty"] = row["path"] not in nonempty
         return rows
+
+    def ownership(self):
+        return [{key: row[key] for key in ("path", "uid", "gid", "mode")} for row in self.manifest
+                if row["type"] in {"directory", "file"} and row.get("kind") != "operational_lock"]
 
 
 class _FrozenStore(WikiStore):
@@ -476,16 +488,27 @@ def _inspect(tree, tenant):
                 "ledger_tenants": dict(sorted(ledger_tenants.items()))}
 
 
+def _ownership_differences(before, after):
+    """양쪽에 모두 있는 경로 중 소유자·그룹 또는 권한이 다른 것만 돌려준다."""
+    previous = {row["path"]: row for row in before}
+    pairs = [(previous[row["path"]], row) for row in after if row["path"] in previous]
+    return {"owner": [new["path"] for old, new in pairs if (old["uid"], old["gid"]) != (new["uid"], new["gid"])],
+            "permissions": [new["path"] for old, new in pairs if old["mode"] != new["mode"]]}
+
+
 # 내용 지문뿐 아니라 복사본의 inode도 달라야 독립 복사로 인정한다. 같은 파일의 다른 경로를 복사본으로 세지 않는다.
 def _comparison(source, target):
     if target is None:
-        return {"status": "not_requested", "content_equal": None, "independent_inodes": None}
+        return {"status": "not_requested", "content_equal": None, "independent_inodes": None,
+                "ownership_equal": None, "permissions_equal": None}
     identities = {(row["device"], row["inode"]) for row in source.rows.values() if row["type"] == "file"}
     independent = not any((row["device"], row["inode"]) in identities
                           for row in target.rows.values() if row["type"] == "file")
     equal = source.signature() == target.signature()
-    return {"status": "matched" if equal and independent else "blocked",
-            "content_equal": equal, "independent_inodes": independent}
+    different = _ownership_differences(source.ownership(), target.ownership())
+    return {"status": "matched" if equal and independent and not any(different.values()) else "blocked",
+            "content_equal": equal, "independent_inodes": independent,
+            "ownership_equal": not different["owner"], "permissions_equal": not different["permissions"]}
 
 
 def _external(path, limit):
@@ -582,7 +605,8 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
     summary = {"ok": False, "complete": False, "inspection_passed": False,
                "ready_for_cutover": False, "data_reuse_verified": "unverified",
                "source": None, "target": None,
-               "comparison": {"status": "not_requested", "content_equal": None, "independent_inodes": None},
+               "comparison": {"status": "not_requested", "content_equal": None, "independent_inodes": None,
+                              "ownership_equal": None, "permissions_equal": None},
                "baseline": {"status": "not_requested", "unchanged": None},
                "policy": {"status": "not_requested", "tenant_present": None},
                "config": {"status": "not_requested"}, "blockers": [],
@@ -612,7 +636,7 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
             inspected, tenants = _inspect(tree, tenant)
             summary[label] = inspected
             details["trees"][label] = {"root": str(tree.root), "manifest": tree.manifest,
-                "signature": tree.signature(), **tenants, "errors": tree.errors}
+                "signature": tree.signature(), "ownership": tree.ownership(), **tenants, "errors": tree.errors}
             if tree.errors:
                 summary["blockers"].extend(label + ":" + code for code in sorted({row["code"] for row in tree.errors}))
         except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
@@ -625,6 +649,12 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
         summary["comparison"] = _comparison(trees["source"], trees.get("target"))
         if summary["comparison"]["status"] == "blocked":
             summary["blockers"].append("copy_preservation_failed")
+            for name in ("ownership", "permissions"):
+                if summary["comparison"][name + "_equal"] is False:
+                    summary["blockers"].append("copy_" + name + "_changed")
+            # 어느 파일이 다른지는 비공개 보고서에만 남긴다.
+            details["ownership_differences"] = _ownership_differences(
+                trees["source"].ownership(), trees["target"].ownership())
     for label, path in (("policy", policy), ("config", config)):
         if path is None:
             continue
@@ -683,10 +713,19 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
                 current = details["trees"].get(name, {})
                 unchanged = unchanged and old.get("root") == current.get("root") and old.get("signature") == current.get("signature")
             unchanged = bool(unchanged and "source" in previous.get("trees", {}))
-            summary["baseline"] = {"status": "matched" if unchanged else "changed", "unchanged": unchanged}
+            # 예전 보고서에는 소유권·권한이 없다. 내용이 같아도 같다고 단정하지 않는다.
+            recorded = all("ownership" in old for old in previous.get("trees", {}).values())
+            if unchanged and recorded:
+                unchanged = all(old["ownership"] == details["trees"][name]["ownership"]
+                                for name, old in previous["trees"].items())
             external_stamps["baseline"] = checked, stamp
-            if not unchanged:
-                summary["blockers"].append("baseline_changed")
+            if unchanged and not recorded:
+                summary["baseline"] = {"status": "ownership_unverified", "unchanged": None}
+                summary["blockers"].append("baseline_ownership_unverified")
+            else:
+                summary["baseline"] = {"status": "matched" if unchanged else "changed", "unchanged": unchanged}
+                if not unchanged:
+                    summary["blockers"].append("baseline_changed")
         except (OSError, ValueError, TypeError, AttributeError, RecursionError):
             summary["baseline"] = {"status": "blocked", "unchanged": None}
             summary["blockers"].append("baseline_unavailable")
