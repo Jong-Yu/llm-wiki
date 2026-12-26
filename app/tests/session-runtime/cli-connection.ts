@@ -460,6 +460,83 @@ fi
   );
 }
 
+/** 번들이 없는 첫 설치에서는 두 위치를 어느 순서로 골라도 함께 점검해 저장합니다. */
+async function initialPaths(base: string, project: string): Promise<void> {
+  for (const first of ['root', 'python'] as const) {
+    const second = first === 'root' ? 'python' : 'root';
+    const directory = join(base, 'initial-' + first);
+    const file = join(directory, 'runtime.json');
+    const paths = { root: project, python: join(base, 'python-' + first) };
+    await writeFile(paths.python, 'original', { mode: 0o700 });
+    let picked: string | null = null;
+    const service = new RuntimeSettingsService(
+      directory,
+      '',
+      async (): Promise<string | null> => picked,
+      null,
+      async (): Promise<null> => null,
+    );
+    await service.initialize();
+    const initial = service.snapshot().settings;
+    assert.equal(initial.root, '');
+    assert.equal(initial.python, '');
+    const select = async (kind: 'root' | 'python'): Promise<string> => {
+      await service.pathOptions(kind);
+      picked = paths[kind];
+      const { pathOptions } = await service.pathOptions(kind, true);
+      assert.ok(pathOptions?.selected);
+      return pathOptions.selected;
+    };
+    const firstId = await select(first);
+    const draft = await service.savePath(first, firstId);
+    parseRuntimeResult({ ok: true, data: draft });
+    assert.deepEqual(draft.settings, { ...initial, [first]: paths[first] });
+    assert.equal(draft.saved, false);
+    assert.equal(draft.restartRequired, false);
+    assert.deepEqual(draft.changedPaths, []);
+    await assert.rejects(
+      service.savePath(first, firstId),
+      /path_session_expired/u,
+    );
+    await service.pathOptions(second);
+    picked = null;
+    const cancelled = await service.pathOptions(second, true);
+    assert.equal(cancelled.pathOptions?.selected, undefined);
+    assert.deepEqual(cancelled.settings, draft.settings);
+    await assert.rejects(service.save(), /runtime_paths_required/u);
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+
+    // Python이 첫 선택이든 두 번째 선택이든 점검 뒤 교체되면 저장하지 않습니다.
+    const secondId = await select(second);
+    await writeFile(paths.python, 'changed executable');
+    await assert.rejects(service.savePath(second, secondId), /path_changed/u);
+    assert.deepEqual(service.snapshot().settings, draft.settings);
+    await assert.rejects(readFile(file), { code: 'ENOENT' });
+    const pythonId = await select('python');
+    if (first === 'python') await service.savePath('python', pythonId);
+    const id = first === 'python' ? await select('root') : pythonId;
+    await mkdir(directory, { recursive: true });
+    await writeFile(file, 'external');
+    await assert.rejects(service.savePath(second, id), /settings_conflict/u);
+    assert.equal(await readFile(file, 'utf8'), 'external');
+    await unlink(file);
+    const saved = await service.savePath(second, id);
+    parseRuntimeResult({ ok: true, data: saved });
+    assert.equal(saved.saved, true);
+    assert.equal(saved.restartRequired, true);
+    assert.deepEqual(saved.settings, { ...initial, ...paths });
+    assert.equal(saved.changedPaths?.length, 2);
+    assert.equal(saved.changedPaths?.[0]?.checked, true);
+    assert.equal(saved.changedPaths?.[1]?.checked, true);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), {
+      version: 2,
+      settings: saved.settings,
+    });
+    assert.equal(process.env.WIKI_CLIENT_ROOT, undefined);
+    assert.equal(process.env.WIKI_PYTHON, undefined);
+  }
+}
+
 /** 실제 프로그램 실행 없이 후보·취소·점검·개별 저장·되돌리기와 파일 경쟁을 검사합니다. */
 async function pathSelection(base: string, project: string): Promise<void> {
   const directory = join(base, 'settings-paths');
@@ -618,6 +695,7 @@ async function main(): Promise<void> {
   await mkdir(join(project, '.venv/bin'), { recursive: true });
   await writeFile(join(project, 'tools/runtime_doctor.py'), '');
   await writeFile(join(project, '.venv/bin/python'), '');
+  await initialPaths(base, project);
   await pathSelection(base, project);
   const before = process.env.WIKI_AI_PROVIDER;
   try {

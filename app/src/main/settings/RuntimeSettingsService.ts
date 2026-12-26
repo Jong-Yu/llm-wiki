@@ -18,7 +18,7 @@ import { basename, dirname, isAbsolute, join, normalize } from 'node:path';
 import { z } from 'zod';
 import { discoverAiExecutable } from '../backend/personalAi';
 import { RuntimePathPicker } from './runtimePaths';
-import type { ChoosePath } from './runtimePaths';
+import type { ChoosePath, Entry as PathEntry } from './runtimePaths';
 import type { BundledRuntimePaths } from './bundledRuntime';
 import {
   diagnoseOcr,
@@ -150,7 +150,7 @@ export class RuntimeSettingsService {
   readonly #directory: string;
   readonly #choose: ChoosePath;
   readonly #paths = new RuntimePathPicker();
-  readonly #checkedPaths = new Map<RuntimePathKind, RuntimePathCandidate>();
+  readonly #checkedPaths = new Map<RuntimePathKind, PathEntry>();
   readonly #initialVersions = new Map<RuntimePathKind, string>();
   readonly #findCli: FindCli;
   #settings: RuntimeSettings;
@@ -357,7 +357,7 @@ export class RuntimeSettingsService {
       const previous = this.#initial[kind];
       const saved = this.#savedSettings[kind];
       if (previous === saved) continue;
-      const item = this.#checkedPaths.get(kind);
+      const item = this.#checkedPaths.get(kind)?.candidate;
       const checked = item?.path === saved;
       result.push({
         kind,
@@ -394,7 +394,7 @@ export class RuntimeSettingsService {
     }
   }
 
-  /** 한 줄만 원자 저장합니다. 되돌릴 때도 다른 줄·모델·표시 중인 초안과 외부 변경을 보존합니다. */
+  /** 첫 설치의 필수 경로 쌍 외에는 한 줄만 원자 저장하고 다른 초안은 보존합니다. */
   async savePath(
     kind: RuntimePathKind,
     candidateId: string | null,
@@ -408,11 +408,28 @@ export class RuntimeSettingsService {
         : null;
       if (!checked && base[kind] === this.#initial[kind])
         throw new Error('unchanged_path');
-      const path = checked?.path ?? this.#initial[kind];
+      const path = checked?.candidate.path ?? this.#initial[kind];
       const saved = { ...base, [kind]: path };
-      await this.#writeSettings(saved);
+      let draft = false;
+      if (
+        checked &&
+        !base.root &&
+        !base.python &&
+        (kind === 'root' || kind === 'python')
+      ) {
+        // 첫 선택은 메모리에만 두고 두 번째 선택 때 이전 후보도 다시 점검합니다.
+        const other = kind === 'root' ? 'python' : 'root';
+        const previous = this.#checkedPaths.get(other);
+        if (previous && previous.candidate.path === this.#settings[other]) {
+          await this.#paths.recheck(other, previous);
+          saved[other] = previous.candidate.path;
+        } else draft = true;
+      }
+      if (!draft) {
+        await this.#writeSettings(saved);
+        this.#savedSettings = saved;
+      }
       this.#paths.close();
-      this.#savedSettings = saved;
       this.#settings = { ...this.#settings, [kind]: path };
       this.#checks = [];
       if (checked) this.#checkedPaths.set(kind, checked);

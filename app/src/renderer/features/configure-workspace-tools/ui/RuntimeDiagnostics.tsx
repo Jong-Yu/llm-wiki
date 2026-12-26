@@ -185,17 +185,15 @@ export function RuntimeDiagnostics({
       return;
     window.requestAnimationFrame((): void => {
       if (document.activeElement !== document.body) return;
-      document
-        .getElementById(
-          (request.operation === 'save-path'
-            ? 'runtime-undo-'
-            : 'runtime-path-') + request.kind,
-        )
-        ?.focus();
+      const action =
+        document.getElementById('runtime-undo-' + request.kind) ??
+        document.getElementById('runtime-path-' + request.kind);
+      action?.focus();
     });
   }
   const changes = state.changedPaths ?? [];
   const unsaved = !state.saved && !state.issue;
+  const missingPath = !state.settings.root || !state.settings.python;
   const saveLine = (
     <div className="ml-6 flex flex-wrap items-center gap-2 text-xs">
       <span className="text-muted-foreground">
@@ -281,6 +279,9 @@ export function RuntimeDiagnostics({
     const change = changes.find(
       (item: ChangedRuntimePath): boolean => item.kind === kind,
     );
+    const requiredPath = kind === 'root' || kind === 'python';
+    // 첫 설치에는 되돌릴 이전 위치가 없고, 교체된 파일은 같은 경로로 다시 고를 수 있어야 합니다.
+    const canRestore = change && (!requiredPath || !!change.previous);
     const options =
       editing?.kind === kind &&
       state.pathOptions?.kind === kind &&
@@ -298,7 +299,7 @@ export function RuntimeDiagnostics({
             label={short}
             description={description}
             options={options}
-            current={value}
+            current={requiredPath && missingPath ? '' : value}
             disabled={disabled || !!state.issue}
             pending={pending}
             onRequest={changePath}
@@ -317,8 +318,7 @@ export function RuntimeDiagnostics({
         ? '찾는 중…'
         : '위치 바꾸기';
     // 문서 처리 폴더와 Python은 꼭 있어야 하므로 비면 경고로 보입니다(시안 ST-06).
-    const required =
-      !value && (kind === 'root' || kind === 'python' || missingProvider);
+    const required = !value && (requiredPath || missingProvider);
     return (
       <li
         key={kind}
@@ -363,7 +363,7 @@ export function RuntimeDiagnostics({
               (required ? '선택해 주세요' : '설정하지 않음 · 선택 사항')}
             {change?.version && ' · ' + change.version}
           </code>
-          {!change && (
+          {!canRestore && (
             <KitButton
               id={'runtime-path-' + kind}
               variant="outline"
@@ -431,17 +431,19 @@ export function RuntimeDiagnostics({
             >
               지금 다시 시작
             </KitButton>
-            <KitButton
-              id={'runtime-undo-' + kind}
-              variant="ghost"
-              size="sm"
-              disabled={disabled}
-              onClick={(): void => {
-                void changePath({ operation: 'restore-path', kind });
-              }}
-            >
-              {pending === 'restore-path' ? '되돌리는 중…' : '되돌리기'}
-            </KitButton>
+            {canRestore && (
+              <KitButton
+                id={'runtime-undo-' + kind}
+                variant="ghost"
+                size="sm"
+                disabled={disabled}
+                onClick={(): void => {
+                  void changePath({ operation: 'restore-path', kind });
+                }}
+              >
+                {pending === 'restore-path' ? '되돌리는 중…' : '되돌리기'}
+              </KitButton>
+            )}
           </div>
         )}
       </li>
@@ -504,9 +506,11 @@ export function RuntimeDiagnostics({
                 aria-hidden="true"
                 className="size-4 shrink-0 text-warning"
               />
-              찾은 위치를 아직 저장하지 않았습니다
+              {missingPath
+                ? '문서 처리 프로그램 폴더와 Python 실행 파일을 모두 선택하면 함께 저장됩니다'
+                : '찾은 위치를 아직 저장하지 않았습니다'}
             </div>
-            {saveLine}
+            {!missingPath && saveLine}
           </div>
         )}
         {/* 시안 ST-07: 저장한 위치는 다시 시작해야 적용되므로 진단 칸 안에서 바로 다시 엽니다. */}
