@@ -136,6 +136,70 @@ function pillWidth(label: string): number {
   return Math.min(pillMaxWidth, 42 + label.length * 12);
 }
 
+/** 이미 배치한 카드 사이의 모든 관계를 그리고 같은 통로의 판단 단추를 분리합니다. */
+function documentEdges(
+  assertions: MapEdge[],
+  placed: ReadonlyMap<string, LayoutNode>,
+  focused: boolean,
+  width: number,
+  height: number,
+): Pick<OntologyLayout, 'edges' | 'width' | 'height'> {
+  const edges: LayoutEdge[] = [];
+  const lanes = new Map<number, Set<number>>();
+  for (const assertion of assertions) {
+    const a = placed.get(assertion.subject);
+    const b =
+      assertion.object === null ? undefined : placed.get(assertion.object);
+    if (!a || !b) continue;
+    const sameColumn = a.column === b.column;
+    const self = a.key === b.key;
+    const x1 = a.x + (a.column <= b.column ? a.width : 0);
+    const x2 = b.x + (a.column >= b.column ? b.width : 0);
+    const y1 = a.y + (self ? 18 : a.height / 2);
+    const y2 = b.y + (self ? 48 : b.height / 2);
+    const middle = sameColumn ? x1 + columnGap / 2 : (x1 + x2) / 2;
+    // 중심 보기의 알약은 바깥 카드 쪽 높이를 유지하고 역방향도 같은 기준으로 놓습니다.
+    const t =
+      !focused || sameColumn
+        ? 0.5
+        : Math.abs(a.column) > Math.abs(b.column)
+          ? 0.2
+          : 0.8;
+    const base = y1 + (y2 - y1) * t * t * (3 - 2 * t);
+    // 왕복·병렬 관계와 같은 열의 고리도 통로를 같이 쓰므로 이미 쓴 높이를 피합니다.
+    const used = lanes.get(middle) ?? new Set<number>();
+    lanes.set(middle, used);
+    let pillY = base;
+    while (used.has(Math.round(pillY))) pillY += 36;
+    for (let dy = -pillHeight; dy <= pillHeight; dy++)
+      used.add(Math.round(pillY) + dy);
+    // 두 제어점 이동량의 3/4만큼 곡선의 중점도 알약과 함께 내려갑니다.
+    const offset = ((pillY - base) * 4) / 3;
+    // 같은 열은 카드 오른쪽으로 휘어 곡선 중앙이 알약을 지납니다.
+    const bend = sameColumn ? x1 + (columnGap * 2) / 3 : middle;
+    const c1 = y1 + offset - (sameColumn ? 45 : 0);
+    const c2 = y2 + offset + (sameColumn ? 45 : 0);
+    const w = pillWidth(assertion.label);
+    edges.push({
+      key: assertion.key,
+      assertion,
+      from: a.key,
+      to: b.key,
+      path: `M${x1} ${y1} C${bend} ${c1} ${bend} ${c2} ${x2} ${y2}`,
+      pill: {
+        x: middle - w / 2,
+        y: pillY - pillHeight / 2,
+        width: w,
+        height: pillHeight,
+      },
+      far: focused && !a.topic && !b.topic,
+    });
+    width = Math.max(width, middle + w / 2 + 20);
+    height = Math.max(height, c1 + 20, c2 + 20, pillY + pillHeight / 2 + 20);
+  }
+  return { edges, width, height };
+}
+
 /**
  * 선택 개념에서 들어오는 쪽은 왼쪽 열, 나가는 쪽은 오른쪽 열로 넓혀 갑니다.
  * 접지 않고 전부 펼치며, 관계 이름을 고르면 그 관계로 이어진 개념만 남기고 다시 배치합니다.
@@ -180,7 +244,7 @@ export function buildOntologyLayout(
       frontier = next;
     }
   }
-  const drawn = all.filter((assertion: MapEdge): boolean => {
+  const orderingEdges = all.filter((assertion: MapEdge): boolean => {
     if (!allowed(assertion) || assertion.object === null) return false;
     const from = column.get(assertion.subject);
     const to = column.get(assertion.object);
@@ -199,7 +263,7 @@ export function buildOntologyLayout(
   const barycenter = (key: string): number => {
     let sum = 0;
     let count = 0;
-    for (const assertion of drawn) {
+    for (const assertion of orderingEdges) {
       const other =
         assertion.subject === key
           ? assertion.object
@@ -253,41 +317,17 @@ export function buildOntologyLayout(
       placed.set(key, node);
     });
   }
-  const edges: LayoutEdge[] = [];
-  for (const assertion of drawn) {
-    const a = placed.get(assertion.subject);
-    const b = assertion.object ? placed.get(assertion.object) : undefined;
-    if (!a || !b) continue;
-    const x1 = a.x + a.width;
-    const x2 = b.x;
-    const y1 = a.y + a.height / 2;
-    const y2 = b.y + b.height / 2;
-    const middle = (x1 + x2) / 2;
-    // 곡선의 바깥 카드 쪽(0.2 또는 0.8 지점) 높이에 알약을 둡니다.
-    const t = b.column <= 0 ? 0.2 : 0.8;
-    const u = 1 - t;
-    const pillY =
-      u ** 3 * y1 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t ** 3 * y2;
-    const w = pillWidth(assertion.label);
-    edges.push({
-      key: assertion.key,
-      assertion,
-      from: a.key,
-      to: b.key,
-      path: `M${x1} ${y1} C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`,
-      pill: {
-        x: middle - w / 2,
-        y: pillY - pillHeight / 2,
-        width: w,
-        height: pillHeight,
-      },
-      far: a.column * b.column > 0,
-    });
-  }
+  const layout = documentEdges(
+    all.filter(allowed),
+    placed,
+    true,
+    width,
+    height,
+  );
   // 관계 이름별 개수는 걸러보기 전 기준이라 선택을 바꿔도 숫자가 변하지 않습니다.
   const unfiltered = new Map<string, number>();
   if (relations.size === 0) {
-    for (const assertion of drawn)
+    for (const { assertion } of layout.edges)
       unfiltered.set(
         assertion.label,
         (unfiltered.get(assertion.label) ?? 0) + 1,
@@ -316,11 +356,9 @@ export function buildOntologyLayout(
   };
   if (!placed.has(focus.key)) nodes.push(topic);
   return {
-    width,
-    height,
+    ...layout,
     topic,
     nodes,
-    edges,
     relationCounts,
     unresolvedCount: direct.filter(
       (assertion: MapEdge): boolean =>
@@ -443,36 +481,10 @@ export function buildOverviewLayout(
       placed.set(key, node);
     });
   });
-  const edges: LayoutEdge[] = [];
+  const layout = documentEdges(all, placed, false, width, height);
   const counts = new Map<string, number>();
-  for (const assertion of all) {
-    const a = placed.get(assertion.subject);
-    const b = assertion.object ? placed.get(assertion.object) : undefined;
-    if (!a || !b || a.column === b.column) continue;
+  for (const { assertion } of layout.edges)
     counts.set(assertion.label, (counts.get(assertion.label) ?? 0) + 1);
-    // 뒤쪽 열로 돌아가는 관계는 카드의 왼쪽에서 나가 대상의 오른쪽으로 들어갑니다.
-    const forward = a.column < b.column;
-    const x1 = forward ? a.x + a.width : a.x;
-    const x2 = forward ? b.x : b.x + b.width;
-    const y1 = a.y + a.height / 2;
-    const y2 = b.y + b.height / 2;
-    const middle = (x1 + x2) / 2;
-    const w = pillWidth(assertion.label);
-    edges.push({
-      key: assertion.key,
-      assertion,
-      from: a.key,
-      to: b.key,
-      path: `M${x1} ${y1} C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`,
-      pill: {
-        x: middle - w / 2,
-        y: (y1 + y2) / 2 - pillHeight / 2,
-        width: w,
-        height: pillHeight,
-      },
-      far: false,
-    });
-  }
   const topic: LayoutNode = nodes[0] ?? {
     key: '',
     concept: graph.concepts[0],
@@ -484,11 +496,9 @@ export function buildOverviewLayout(
     height: nodeHeight,
   };
   return {
-    width,
-    height,
+    ...layout,
     topic,
     nodes,
-    edges,
     relationCounts: [...counts]
       .map(([label, count]: [string, number]): RelationCount => ({
         label,
@@ -496,6 +506,6 @@ export function buildOverviewLayout(
       }))
       .sort((a: RelationCount, b: RelationCount): number => b.count - a.count),
     unresolvedCount: 0,
-    directCount: edges.length,
+    directCount: layout.edges.length,
   };
 }

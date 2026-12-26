@@ -5,6 +5,91 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, session } from 'electron';
 import type { Event, WebContentsConsoleMessageEventParams } from 'electron';
+import {
+  buildOntologyLayout,
+  buildOverviewLayout,
+} from '@renderer/features/explore-ontology-map/model/buildOntologyLayout';
+import type {
+  LayoutEdge,
+  MapRectangle,
+} from '@renderer/features/explore-ontology-map/model/buildOntologyLayout';
+import type {
+  MapConcept,
+  MapEdge,
+} from '@renderer/features/explore-ontology-map/model/ontologyMap.types';
+
+/** 문서 전체와 중심 보기에서 같은 열·역방향·자기 연결과 병렬 판단 단추를 검사합니다. */
+function checkDocumentEdges(): void {
+  const concepts = ['a', 'b', 'c', 'd'].map((key: string): MapConcept => ({
+    key,
+    document: '지도.md',
+    entity: { id: key, label: key, type: 'component' },
+  }));
+  const edge = (key: string, subject: string, object: string): MapEdge => ({
+    key,
+    subject,
+    object,
+    document: '지도.md',
+    collection: 'relations',
+    origin: 'machine',
+    label: '사용',
+  });
+  const assertions = [
+    edge('ab', 'a', 'b'),
+    edge('ac', 'a', 'c'),
+    edge('bc', 'b', 'c'),
+    edge('ba', 'b', 'a'),
+    edge('aa', 'a', 'a'),
+    edge('cd', 'c', 'd'),
+  ];
+  const graph = { concepts, assertions };
+  const focused = buildOntologyLayout(graph, concepts[0], 1, new Set());
+  assert.deepEqual(
+    focused.edges.map((edge: LayoutEdge): string => edge.key),
+    ['ab', 'ac', 'bc', 'ba', 'aa'],
+  );
+  assert.equal(focused.relationCounts[0].count, 5);
+  assert.equal(buildOverviewLayout(graph, new Set()).edges.length, 6);
+  assert.equal(
+    buildOntologyLayout(graph, concepts[0], 2, new Set()).edges.length,
+    6,
+  );
+  assert.equal(
+    buildOntologyLayout(graph, concepts[0], 1, new Set(['다른 관계'])).edges
+      .length,
+    0,
+  );
+
+  for (const target of ['b', 'a']) {
+    const parallel = {
+      concepts,
+      assertions: Array.from({ length: 10 }, (_: unknown, i: number): MapEdge =>
+        edge(String(i), 'a', target),
+      ),
+    };
+    for (const layout of [
+      buildOverviewLayout(parallel, new Set()),
+      buildOntologyLayout(parallel, concepts[0], 1, new Set()),
+    ]) {
+      assert.equal(
+        new Set(layout.edges.map((edge: LayoutEdge): string => edge.path)).size,
+        10,
+      );
+      const pills = layout.edges.map(
+        (edge: LayoutEdge): MapRectangle => edge.pill,
+      );
+      for (const [index, pill] of pills.entries()) {
+        assert(pill.x >= 0 && pill.x + pill.width <= layout.width);
+        assert(pill.y >= 0 && pill.y + pill.height <= layout.height);
+        for (const other of pills.slice(0, index))
+          assert(
+            Math.abs(pill.y - other.y) >= pill.height ||
+              Math.abs(pill.x - other.x) >= pill.width,
+          );
+      }
+    }
+  }
+}
 
 const root = process.env.WIKI_REVIEW_ROOT;
 if (!root?.startsWith('/private/tmp/wiki-review-workspace-'))
@@ -548,7 +633,51 @@ async function review(): Promise<void> {
     'PASS read-only workspace lists and sessions navigation perform no approve/write/AI calls',
   );
   window.setContentSize(1440, 960);
+  await until(`innerWidth===1440 && ${workspace}?.dataset.layout==='wide'`);
+  // 보관된 화면에서 문서 주소를 붙였다가 풀어도 실제 조회 범위가 따라갑니다.
+  await js(
+    "location.hash='#/review?document='+encodeURIComponent('보류 자료.md')",
+  );
+  await until(`${count}===1 && ${body}.includes('보류 자료')`);
+  await js("location.hash='#/review'");
+  await until(
+    `${count}===3 && !${active}.querySelector('[aria-label="문서 거르기 풀기"]')`,
+  );
+
+  // 200자까지 전송하고, 실패하거나 한도를 넘어도 검색을 직접 고칠 수 있어야 합니다.
+  const search = `document.querySelector('input[aria-label="할 일 찾기"]')`;
+  await js(`(() => {
+    window.__reviewChecks.mode='network'; window.__reviewChecks.holdNext=true;
+    window.searchLengths=[];
+    const executeTodo=wiki.workspace.execute;
+    wiki.workspace.execute=request=>{
+      if(request.operation==='todo') searchLengths.push(request.input.text.length);
+      return executeTodo(request);
+    };
+  })()`);
+  await searchTodo('가'.repeat(200));
+  await until('window.__reviewChecks.waiting');
+  assert.equal(await js(`${search}?.value.length`), 200);
+  await js('window.__reviewChecks.release()');
+  await until(`${body}.includes('할 일을 불러오지 못했습니다')`);
+  await searchTodo('가'.repeat(201));
+  await until(`${search}?.getAttribute('aria-invalid')==='true'`);
+  await js('new Promise(resolve=>setTimeout(resolve,400))');
+  assert.deepEqual(await js('searchLengths'), [200]);
+  await js("window.__reviewChecks.mode='ok'");
+  await click('검색어 지우기');
+  await until(`${count}===3 && ${search}?.value===''`);
   await checkReviewTargets();
+  await checkCompletion();
+}
+
+/** 실제 검색 입력 이벤트로 디바운스와 실패 후 수정을 검사합니다. */
+async function searchTodo(value: string): Promise<void> {
+  await js(`(() => {
+    const input=document.querySelector('input[aria-label="할 일 찾기"]');
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  })()`);
 }
 
 /** 같은 창에서 할 일과 문서 지도를 오가며 화면의 관계와 실제 저장 대상을 대조합니다. */
@@ -612,6 +741,8 @@ async function checkReviewTargets(): Promise<void> {
   await js('window.__reviewChecks.release()');
   await until("!!document.querySelector('[aria-label=판단]')");
   assert.equal(await js('mapChecks.focused'), 'a'.repeat(64));
+  // 첫 쪽은 세 줄이지만 뒤쪽의 관계 판단도 남은 수에 들어갑니다.
+  await until("document.body.innerText.includes('남은 판단 4')");
 
   const pill = "document.querySelector('[data-slot=edge-pill]')";
   const approve =
@@ -708,8 +839,97 @@ async function checkReviewTargets(): Promise<void> {
   );
 }
 
+/** 추출 작업만 남은 문서와 검색에서 빠진 판단을 완료 안내에 섞지 않습니다. */
+async function checkCompletion(): Promise<void> {
+  await js(`(() => {
+    const execute = wiki.workspace.execute;
+    mapChecks.queries = [];
+    mapChecks.extractOnly = true;
+    wiki.workspace.execute = async request => {
+      const {input,operation} = request;
+      if (operation === 'review') {
+        mapChecks.saved = true; mapChecks.queries = [];
+        const {access} = (await wiki.knowledge.read({document:input.document})).data;
+        return {ok:true,data:{operation,access,data:{
+          document:input.document,changed:true,event_id:'9'.repeat(32),
+          state_revision:'3'.repeat(64),cleanup_failures:[]
+        }}};
+      }
+      if (operation !== 'todo') return execute(request);
+      mapChecks.queries.push(input);
+      // 저장 후 검색 결과에서만 사라지고 같은 문서에 다른 판단이 남은 상황입니다.
+      const text = mapChecks.extractOnly ? '변경 문서' :
+        mapChecks.saved && input.text ? '없는 문서' :
+        mapChecks.completed ? '보류 자료' : input.text;
+      const result = await execute({...request, input:{...input,text}});
+      if (mapChecks.saved) result.data.data.snapshot_revision = "b".repeat(64);
+      return result;
+    };
+    location.hash='#/ontology?path=accepted.md&document=accepted.md&view=reviews';
+  })()`);
+  await until(
+    "document.body.innerText.includes('이 문서의 관계를 모두 판단했습니다') && mapChecks.queries.length>0",
+  );
+  await js(
+    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
+  );
+  assert.equal(
+    await js("!!document.querySelector('[data-slot=review-next]')"),
+    false,
+  );
+  await js(
+    "mapChecks.extractOnly=false; window.dispatchEvent(new Event('wiki-data-changed'))",
+  );
+  await until(
+    "document.querySelector('[data-slot=review-next]')?.textContent.includes('조건 정의')",
+  );
+  assert.equal(
+    await js(
+      "mapChecks.queries.some(q=>q.document==='조건 정의.md' && q.kind==='relation')",
+    ),
+    true,
+  );
+
+  await js("location.hash='#/review'");
+  await until(`!!document.querySelector('input[aria-label="할 일 찾기"]')`);
+  await searchTodo('조건 정의');
+  await until("document.body.innerText.includes('남은 판단 1')");
+  await js(
+    "document.querySelector('[data-review-detail] [data-action=accept]').click()",
+  );
+  await click('판단 저장 · 다음');
+  await until(
+    "mapChecks.saved && document.body.innerText.includes('고른 조건에 맞는 항목이 없습니다')",
+  );
+  await until(
+    "mapChecks.queries.some(q=>q.kind==='relation' && q.document==='조건 정의.md' && q.text==='')",
+  );
+  assert.equal(
+    await js("!!document.querySelector('[data-review-done]')"),
+    false,
+  );
+  // 남은 판단까지 처리하면 검색 밖의 다음 문서를 확인하고 그 문서에서 이어 갑니다.
+  await js(
+    "mapChecks.completed=true; window.dispatchEvent(new Event('wiki-data-changed'))",
+  );
+  const next =
+    "document.querySelector('[data-review-done] [data-slot=list-row]')";
+  await until(
+    `${next}?.textContent.includes('보류 자료') && ${next}.textContent.includes('판단 대기 1')`,
+  );
+  await js(`${next}.click()`);
+  await until(
+    "new URLSearchParams(location.hash.split('?')[1]).get('document')==='보류 자료.md' && document.querySelector('[data-review-kind=document_claim]')?.innerText.includes('보류 자료')",
+  );
+  assert.equal(
+    await js("!!document.querySelector('[data-review-done]')"),
+    false,
+  );
+}
+
 /** 고립된 Electron 창에서 운영 연결 없이 기준 화면과 읽기 호출을 검증합니다. */
 async function run(directory: string): Promise<void> {
+  checkDocumentEdges();
   await app.whenReady();
   const requests: string[] = [];
   session.defaultSession.webRequest.onBeforeRequest(

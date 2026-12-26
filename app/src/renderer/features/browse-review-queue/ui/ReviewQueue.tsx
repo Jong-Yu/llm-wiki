@@ -37,6 +37,7 @@ import { cn } from '@renderer/shared/lib/cn';
 import { friendlyError } from '@renderer/shared/lib/friendlyError';
 import { shortAgo } from '@renderer/shared/lib/shortAgo';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
+import { useRelationTodo } from '../model/useRelationTodo';
 import { useReviewQueue } from '../model/useReviewQueue';
 import { TodoTabs } from './TodoTabs';
 import {
@@ -89,18 +90,10 @@ type ReviewQueueResultsProps = {
   renderWorkbench?: RenderReviewWorkbench;
   renderContentPreview?: (workflowId: string) => ReactNode;
   /** 판단을 저장한 뒤 다음에 열 항목의 key와 함께 목록을 다시 읽게 합니다. */
-  onDecided: (
-    nextKey: string | null,
-    finished: FinishedDocument | null,
-  ) => void;
-  /** 직전 판단으로 한 문서의 관계 판단이 끝났을 때 보일 안내입니다. */
-  initialFinished: FinishedDocument | null;
-};
-/** 한 문서의 관계 판단을 다 끝냈을 때 다음 문서를 권합니다(시안 OD-07). */
-type FinishedDocument = {
-  document: string;
-  nextKey: string | null;
-  nextDocument: string | null;
+  onDecided: (nextKey: string | null, checkDocument: string | null) => void;
+  /** 저장 뒤 완료 여부를 확인할 문서입니다. */
+  initialCheckDocument: string | null;
+  onContinue: (document: string) => void;
 };
 /** 항목을 판단하는 화면은 업무 feature가 채우고, 없으면 기본 상세를 보여 줍니다. */
 export type RenderReviewWorkbench = (
@@ -392,11 +385,16 @@ function ReviewQueueResults({
   renderWorkbench,
   renderContentPreview,
   onDecided,
-  initialFinished,
+  initialCheckDocument,
+  onContinue,
 }: ReviewQueueResultsProps): JSX.Element {
-  const [finished, setFinished] = useState<FinishedDocument | null>(
-    initialFinished,
+  const [checkDocument, setCheckDocument] = useState(initialCheckDocument);
+  const finished = useRelationTodo(
+    !!checkDocument && !hasIncompleteScope && !refreshRequired,
+    checkDocument ?? undefined,
+    page.scopeKey,
   );
+  const nextDocument = finished?.documents[0];
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const listPane = useRef<HTMLElement>(null);
@@ -408,7 +406,7 @@ function ReviewQueueResults({
     initialSelectedKey,
   );
   // 판단 직후 다음 문서 안내(finished)가 있거나 목록을 새로 확인해야 하면 자동으로 고르지 않습니다.
-  const autoPicked = useRef(initialFinished !== null || refreshRequired);
+  const autoPicked = useRef(initialCheckDocument !== null || refreshRequired);
   // 자동으로 고른 항목은 좁은 화면으로 바뀌면 풀어 목록이 먼저 보이게 합니다. 사람이 고르면 비웁니다.
   const autoKey = useRef<string | null>(null);
   const firstPick = useRef<string | null>(
@@ -502,7 +500,7 @@ function ReviewQueueResults({
 
   /** 선택 행 참조는 목록으로 돌아갈 때만 사용하고 서버 참조와 분리합니다. */
   function select(key: string, button: HTMLButtonElement): void {
-    setFinished(null);
+    setCheckDocument(null);
     autoKey.current = null;
     selectedButton.current = button;
     pendingFocus.current = 'detail';
@@ -526,9 +524,6 @@ function ReviewQueueResults({
     setSelectedKey(null);
   }
 
-  const remaining = items.filter(
-    (entry: ReviewQueueItem): boolean => todoKind(entry.kind) === 'relation',
-  ).length;
   const workbench = item
     ? (renderWorkbench?.(
         item,
@@ -544,18 +539,7 @@ function ReviewQueueResults({
               todoKind(entry.kind) === 'relation',
           );
           if (document && !left) {
-            const next =
-              items.find(
-                (entry: ReviewQueueItem): boolean =>
-                  entry.document !== null &&
-                  entry.document !== document &&
-                  todoKind(entry.kind) === 'relation',
-              ) ?? null;
-            onDecided(null, {
-              document,
-              nextKey: next?.key ?? null,
-              nextDocument: next?.document ?? null,
-            });
+            onDecided(null, document);
             return;
           }
           onDecided(
@@ -563,20 +547,13 @@ function ReviewQueueResults({
             null,
           );
         },
-        remaining,
+        page.kindCounts.relation,
         skip,
         (): void => onMissing(item.key),
       ) ?? null)
     : null;
-  const nextCount = finished?.nextDocument
-    ? items.filter(
-        (entry: ReviewQueueItem): boolean =>
-          entry.document === finished.nextDocument &&
-          todoKind(entry.kind) === 'relation',
-      ).length
-    : 0;
   const doneCard =
-    finished && !item ? (
+    finished && checkDocument && !item ? (
       <div className="grid content-start gap-4" data-review-done="">
         <div className="flex items-start gap-3">
           <span
@@ -590,20 +567,28 @@ function ReviewQueueResults({
               이 문서의 관계를 모두 판단했습니다
             </h2>
             <p className="text-sm text-muted-foreground">
-              {documentDisplayName(finished.document)}
+              {documentDisplayName(checkDocument)}
             </p>
           </div>
         </div>
-        {finished.nextKey && finished.nextDocument ? (
+        {nextDocument ? (
           <button
             type="button"
             data-slot="list-row"
             className="focus-ring flex items-center gap-3 rounded-lg border p-3 text-left hover:bg-accent"
             onClick={(): void => {
-              const key = finished.nextKey;
-              setFinished(null);
+              const next = items.find(
+                (entry: ReviewQueueItem): boolean =>
+                  entry.kind === 'document_claim' &&
+                  entry.document === nextDocument.path,
+              );
+              setCheckDocument(null);
+              if (!next) {
+                onContinue(nextDocument.path);
+                return;
+              }
               pendingFocus.current = 'detail';
-              setSelectedKey(key);
+              setSelectedKey(next.key);
             }}
           >
             <span className="grid min-w-0 flex-1 gap-0.5">
@@ -611,10 +596,10 @@ function ReviewQueueResults({
                 다음으로 판단할 문서
               </span>
               <span className="truncate font-medium">
-                {documentDisplayName(finished.nextDocument)}
+                {documentDisplayName(nextDocument.path)}
               </span>
               <span className="text-xs text-muted-foreground">
-                판단 대기 {nextCount}
+                판단 대기 {nextDocument.count}
               </span>
             </span>
             <span className="flex shrink-0 items-center gap-1 text-sm font-medium text-primary">
@@ -622,15 +607,15 @@ function ReviewQueueResults({
               <ArrowRightIcon className="size-4" aria-hidden="true" />
             </span>
           </button>
-        ) : (
+        ) : finished.total === 0 ? (
           <p className="text-sm text-muted-foreground">
             판단할 관계가 남은 다른 문서가 없습니다.
           </p>
-        )}
+        ) : null}
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="outline" size="sm" asChild>
             <Link
-              to={`/ontology?path=${encodeURIComponent(finished.document)}&document=${encodeURIComponent(finished.document)}`}
+              to={`/ontology?path=${encodeURIComponent(checkDocument)}&document=${encodeURIComponent(checkDocument)}`}
             >
               판단 결과를 지도에서 보기
             </Link>
@@ -638,9 +623,9 @@ function ReviewQueueResults({
           <Button
             variant="ghost"
             size="sm"
-            onClick={(): void => setFinished(null)}
+            onClick={(): void => setCheckDocument(null)}
           >
-            할 일 전체 ({items.length})
+            할 일 전체 ({finished.total})
           </Button>
         </div>
       </div>
@@ -769,7 +754,7 @@ function ReviewQueueResults({
               className="size-6 text-muted-foreground"
               aria-hidden="true"
             />
-            {items.length === 0 && !busy ? (
+            {items.length === 0 && !busy && !filtered && !hasIncompleteScope ? (
               <>
                 <h2 className="font-medium">처리할 일이 없습니다</h2>
                 <p className="text-sm text-muted-foreground">
@@ -810,17 +795,30 @@ export function ReviewQueue({
   // 판단 저장 뒤 목록을 다시 읽어도 다음 항목이 이어서 열리게 하는 힌트입니다.
   const [advance, setAdvance] = useState<{
     key: string | null;
-    finished: FinishedDocument | null;
+    checkDocument: string | null;
+    scopeKey: string;
   } | null>(null);
+  /** 거르기를 바꾸면 직전 목록의 선택·완료 안내를 이어받지 않습니다. */
+  function changeFilter(filter: TodoFilter): void {
+    setAdvance(null);
+    setTodo(filter);
+  }
+  // 보관된 화면도 주소에서 문서가 바뀌거나 빠지면 이전 선택을 같은 렌더에서 버립니다.
+  if (todo.document !== routeDocument) {
+    changeFilter({ ...todo, document: routeDocument });
+  }
   const queuePanel = useRef<HTMLDivElement>(null);
   // 글자는 입력을 멈춘 뒤 서버에 보냅니다(글자마다 다시 읽지 않음).
   const [appliedText, setAppliedText] = useState('');
-  useEffect((): (() => void) => {
+  const searchErrorId = useId();
+  const tooLong = todo.query.trim().length > 200;
+  useEffect((): (() => void) | undefined => {
+    if (tooLong) return undefined;
     const timer = window.setTimeout((): void => {
       setAppliedText(todo.query);
     }, 300);
     return (): void => window.clearTimeout(timer);
-  }, [todo.query]);
+  }, [todo.query, tooLong]);
   // 종류·문서·글자 거르기와 개수는 서버가 전체에서 계산합니다(할 일 묶음 조회).
   const model = useReviewQueue(queueStates, {
     kind: todo.kind,
@@ -842,7 +840,6 @@ export function ReviewQueue({
   };
   /** 문서 거르기를 풀면 주소의 document도 지웁니다. */
   const clearDocument = (): void => {
-    setTodo({ ...todo, document: null });
     if (routeDocument !== null) {
       const next = new URLSearchParams(params);
       next.delete('document');
@@ -930,7 +927,8 @@ export function ReviewQueue({
           aria-label="종류로 거르기"
           value={todo.kind}
           onValueChange={(value: string): void => {
-            if (value) setTodo({ ...todo, kind: value as TodoKind | 'all' });
+            if (value)
+              changeFilter({ ...todo, kind: value as TodoKind | 'all' });
           }}
         >
           {todoKinds.map((kind: TodoKind | 'all'): JSX.Element => {
@@ -967,10 +965,24 @@ export function ReviewQueue({
             type="search"
             aria-label="할 일 찾기"
             placeholder="개념 · 문서로 찾기"
-            containerClassName="h-8 w-64"
+            containerClassName={cn('h-8 w-64', tooLong && 'border-destructive')}
+            aria-invalid={tooLong}
+            aria-describedby={tooLong ? searchErrorId : undefined}
+            trailing={
+              todo.query && (
+                <button
+                  type="button"
+                  aria-label="검색어 지우기"
+                  className="focus-ring rounded-sm"
+                  onClick={(): void => changeFilter({ ...todo, query: '' })}
+                >
+                  <XIcon className="size-4" />
+                </button>
+              )
+            }
             value={todo.query}
             onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              setTodo({ ...todo, query: event.target.value })
+              changeFilter({ ...todo, query: event.target.value })
             }
           />
           <Button
@@ -984,10 +996,19 @@ export function ReviewQueue({
             <RefreshCwIcon className={cn(model.busy && 'animate-spin')} />
           </Button>
         </div>
+        {tooLong && (
+          <p
+            id={searchErrorId}
+            role="alert"
+            className="w-full text-sm text-destructive"
+          >
+            검색어는 200자까지 입력할 수 있습니다.
+          </p>
+        )}
       </div>
     </>
   );
-  // 목록을 아직 못 받은 동안(불러오는 중 · 실패)은 탭과 상태만 보이고, 새로고침은 머리줄에 둡니다(TD-07 · TD-08).
+  // 거른 목록은 조회 중·실패에도 조건을 수정할 수 있게 합니다.
   const headerRefresh = (
     <HeaderActions>
       <Button
@@ -1021,23 +1042,26 @@ export function ReviewQueue({
     >
       {saving && <SaveUnknown what="판단 저장" checking />}
       {page?.canJudge === false && <PermissionNotice what="관계 판단" />}
-      {!page && error && (
+      {!page && (
         <>
-          {headerRefresh}
-          <TodoTabs tab="todo" unread={unreadNews} />
-          <ErrorState
-            title="할 일을 불러오지 못했습니다"
-            description={error}
-            onRetry={reload}
-            retryLabel="다시 불러오기"
-          />
-        </>
-      )}
-      {!page && !error && (
-        <>
-          {headerRefresh}
-          <TodoTabs tab="todo" unread={unreadNews} />
-          <LoadingRows rows={6} />
+          {filtered || appliedText ? (
+            toolbar
+          ) : (
+            <>
+              {headerRefresh}
+              <TodoTabs tab="todo" unread={unreadNews} />
+            </>
+          )}
+          {error ? (
+            <ErrorState
+              title="할 일을 불러오지 못했습니다"
+              description={error}
+              onRetry={reload}
+              retryLabel="다시 불러오기"
+            />
+          ) : (
+            <LoadingRows rows={6} />
+          )}
         </>
       )}
       {empty && (
@@ -1061,6 +1085,7 @@ export function ReviewQueue({
             const missing = JSON.stringify([
               page.scopeKey,
               page.snapshotRevision,
+              routeDocument,
               key,
             ]);
             if (lastMissing.current === missing) return;
@@ -1075,15 +1100,28 @@ export function ReviewQueue({
           hasIncompleteScope={hasIncompleteScope}
           onLoadMore={model.loadMore}
           fallbackFocus={queuePanel}
-          initialSelectedKey={advance?.key ?? null}
+          initialSelectedKey={
+            advance?.scopeKey === page.scopeKey ? advance.key : null
+          }
           renderWorkbench={renderWorkbench}
           renderContentPreview={renderContentPreview}
-          initialFinished={advance?.finished ?? null}
+          initialCheckDocument={
+            advance?.scopeKey === page.scopeKey ? advance.checkDocument : null
+          }
+          onContinue={(document: string): void => {
+            changeFilter({ ...todo, kind: 'relation', query: '' });
+            setAppliedText('');
+            setParams({ document });
+          }}
           onDecided={(
             nextKey: string | null,
-            finished: FinishedDocument | null,
+            checkDocument: string | null,
           ): void => {
-            setAdvance({ key: nextKey, finished });
+            setAdvance({
+              key: nextKey,
+              checkDocument,
+              scopeKey: page.scopeKey,
+            });
             model.reload();
           }}
         />
