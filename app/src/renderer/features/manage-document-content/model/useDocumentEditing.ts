@@ -184,6 +184,7 @@ export function useDocumentEditing({
   const pending = useRef(false);
   const alive = useRef(false);
   const latestDraft = useRef(draft);
+  const localSaveRevision = useRef<string | null>(null);
   const observeCurrent = useEffectEvent((value: DocumentContent): void => {
     adoptPristineContent(value);
   });
@@ -259,11 +260,22 @@ export function useDocumentEditing({
       !alive.current ||
       pending.current ||
       readDocumentRestoration(initial) !== null ||
-      !isPristine(baseline) ||
-      contentDraftKey(value) !== contentDraftKey(baseline.base) ||
-      value.revision === baseline.base.revision
+      contentDraftKey(value) !== contentDraftKey(baseline.base)
     )
       return;
+    // 저장 영수증에는 작성 기록이 없습니다. 같은 판본을 다시 읽으면 새 초안의 기준은 건드리지 않습니다.
+    if (value.revision === baseline.base.revision) {
+      if (
+        value.revision !== localSaveRevision.current ||
+        value.content !== baseline.base.content
+      )
+        return;
+      localSaveRevision.current = null;
+      if (!isPristine(baseline)) {
+        setCurrent(structuredClone(value));
+        return;
+      }
+    } else if (!isPristine(baseline)) return;
     const received = structuredClone(value);
     const refreshed: DocumentDraft = {
       base: received,
@@ -467,6 +479,13 @@ export function useDocumentEditing({
             ...sent.base,
             content: sent.content,
             revision: result.data.revision,
+            ...(result.data.changed
+              ? {
+                  authorship: undefined,
+                  bodyRevision: undefined,
+                  bodyStartLine: undefined,
+                }
+              : {}),
             body: draftParts(sent.base, sent.content).body,
             metadata: {
               ...sent.base.metadata,
@@ -495,6 +514,7 @@ export function useDocumentEditing({
     latestDraft.current = next;
     setDraft(next);
     if (result.ok) {
+      localSaveRevision.current = next.base.revision;
       setCurrent(next.base);
       setReceipt(result.data);
     } else fail(result.error);

@@ -1,6 +1,8 @@
 import type { JSX } from 'react';
 import type { DocumentContent } from '@contracts/documents.contract';
 import { connectionGateway } from '@renderer/platform/connection';
+import { analysisProposalsGateway } from '@renderer/platform/analysisProposals';
+import { proposalExecutionGateway } from '@renderer/platform/proposalExecution';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { documentTasksGateway } from '@renderer/platform/documentTasks';
 import { documentsGateway } from '@renderer/platform/documents';
@@ -300,6 +302,8 @@ Reflect.set(window, '__registrationFixture', {
   sourcesGateway,
   workspaceGateway,
   analysisGateway,
+  analysisProposalsGateway,
+  proposalExecutionGateway,
   documentTasksGateway,
   importProcessingApi,
   importProcessingSession,

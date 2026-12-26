@@ -1142,6 +1142,46 @@ async function verifyDocumentDrafts(): Promise<void> {
   );
 }
 
+/** 파일 등록에서 돌아와 고친 본문은 이전 이름 조회의 성공·충돌 응답과 무관합니다. */
+async function verifyPasteReturn(): Promise<void> {
+  await js(`(f => {
+    f.uploads = [];
+    f.sourcesGateway.register = async request => {
+      f.uploads.push(request.content);
+      return {ok:false,error:{code:'unavailable',message:'등록 실패'}};
+    };
+    f.registration();
+  })(window.__registrationFixture)`);
+  await click('글 붙여넣기');
+  for (const numbered of [false, true]) {
+    await js(`(f => {
+      f.releaseName = null;
+      f.documentsGateway.content = async ({document}) => {
+        if (${numbered} && document === 'guide.md') return {ok:true,data:f.current};
+        await new Promise(done => { f.releaseName = done; });
+        return f.missing;
+      };
+    })(window.__registrationFixture)`);
+    await input('#import-title', 'guide');
+    await input('#import-content', '이전 초안');
+    await click('문서 등록');
+    await until('!!window.__registrationFixture.releaseName');
+    await click('파일로 등록');
+    await click('글 붙여넣기');
+    await input('#import-content', '새 초안');
+    await js('window.__registrationFixture.releaseName()');
+    await click('파일로 등록');
+    await click('글 붙여넣기');
+    assert.equal(await js("document.querySelector('#import-content').value"), '새 초안');
+    assert.deepEqual(await js('window.__registrationFixture.uploads'), []);
+    assert.equal(await js("document.body.innerText.includes('번호를 붙여 등록')"), false);
+  }
+  await js('(f => { f.documentsGateway.content = async () => f.missing; })(window.__registrationFixture)');
+  await click('문서 등록');
+  assert.deepEqual(await js('window.__registrationFixture.uploads'), ['새 초안']);
+  await click('파일로 등록');
+}
+
 /** 시작 전 중복 확인이 주기 조회보다 늦게 끝나도 한 번만 시작합니다. */
 async function verifyAnalysisPolling(): Promise<void> {
   await js(`(f => {
@@ -1346,12 +1386,13 @@ async function verifyPartialHistory(): Promise<void> {
 async function openReader(
   path: string,
   search: string = '',
-  options: { writable?: boolean; unavailable?: boolean; heading?: string } = {},
+  options: { writable?: boolean; extract?: boolean; unavailable?: boolean; heading?: string } = {},
 ): Promise<void> {
   await js(`(f => {
     const {connectionId, access} = f.registered;
     const document = ${JSON.stringify(path)};
     const permissions = ${!!options.writable} ? ['read','write'] : ['read'];
+    if (${!!options.extract}) permissions.push('ontology_write');
     f.connectionGateway.getState = async () => ({ok:true,data:{
       ...f.scope,status:'connected',selection:{tenant:access.tenant,profile:access.profileId},
       workspaces:[{id:access.tenant,permissions}],
@@ -1391,6 +1432,129 @@ async function openReader(
   await until(
     "document.querySelector('header h1')?.textContent === '운영 가이드'",
   );
+}
+
+/** 같은 판본 재조회로 저장자와 수정 시각을 갱신하고 저장 경고를 보존합니다. */
+async function verifyBodyAuthorship(): Promise<void> {
+  await openReader('author.md', '?panel=info', { writable: true });
+  await js(`(f => {
+    const author = (display_name, recorded_at) => ({status:'recorded',created:null,
+      updated:{actor:{display_name},recorded_at,origin:'human'}});
+    f.reader = {...f.reader, revision:'c'.repeat(64),
+      authorship:author('Alice','2026-01-02T10:10:00')};
+    window.dispatchEvent(new Event('focus'));
+    const execute = f.workspaceGateway.execute;
+    f.workspaceGateway.execute = async request => {
+      if (request.operation !== 'saveDocument') return execute(request);
+      const {document,content} = request.input;
+      f.reader = {...f.reader, content, body:'새 본문', revision:'d'.repeat(64),
+        authorship:author('Bob','2026-03-04T11:20:00')};
+      f.documentsGateway.content = async () => {
+        await new Promise(done => { f.releaseBody = done; });
+        return {ok:true,data:f.reader};
+      };
+      return {ok:true,data:{data:{document,revision:f.reader.revision,changed:true,
+        history_id:'old',cleanup_failures:[{}],retry_policy:'read_and_reconcile'}}};
+    };
+  })(window.__registrationFixture)`);
+  await until("document.body.innerText.includes('Alice')");
+  await click('본문 편집');
+  await input('textarea[name=document-markdown]', '새 본문');
+  await click('변경 확인');
+  await click('저장');
+  await until("document.body.innerText.includes('본문 저장 완료') && !!window.__registrationFixture.releaseBody");
+  assert.equal(await js("document.body.innerText.includes('Alice')"), false);
+  await js('window.__registrationFixture.releaseBody()');
+  await until("document.body.innerText.includes('Bob')");
+  for (const selector of ['header', 'aside li[aria-current=true]'])
+    assert.equal(await js(`document.querySelector('${selector}').innerText.includes('2026.03.04 11:20')`), true);
+  assert.equal(await js("document.body.innerText.includes('임시 파일 정리 경고 1개')"), true);
+}
+
+/** 준비와 실행은 실제 화면에서 요청하고 서버 응답만 대체합니다. */
+async function openExtraction(path: string): Promise<void> {
+  await openReader(path, '', { writable: true, extract: true });
+  await js(`(f => {
+    f.preparations = [];
+    f.knowledgeGateway.read = async () => ({ok:true,data:{
+      ...f.reader,sourceRevision:f.reader.revision,stateRevision:'1'.repeat(64),
+      machineGraph:{status:'missing',entities:[]},claims:[]}});
+    f.analysisProposalsGateway.execute = async ({operation,input}) => {
+      if (operation === 'read') return f.recovered;
+      f.preparations.push(input.expected_source_revision);
+      const {tenant,userId} = f.scope;
+      const hash = await crypto.subtle.digest('SHA-256',
+        new TextEncoder().encode([tenant,userId,input.request_id].join(':')));
+      const proposal_id = [...new Uint8Array(hash)].slice(0,16)
+        .map(n => n.toString(16).padStart(2,'0')).join('');
+      f.proposal = {proposal_id,state_revision:'2'.repeat(64),basis_status:'current',
+        basis:{target_document:input.document,documents:[{document:input.document,
+          source:{revision:input.expected_source_revision}}]},candidate_ref:null};
+      if (f.losePreparation) throw new Error('응답 유실');
+      return {ok:true,data:f.proposal};
+    };
+    f.losePreparation = false;
+    f.proposalExecutionGateway.start = async ({proposalId,requestId}) => ({ok:true,data:{
+      proposalId,executionId:requestId,local:{status:'exited',phase:'종료'},
+      server:{state:f.outcome}}});
+    window.dispatchEvent(new Event('wiki-data-changed'));
+  })(window.__registrationFixture)`);
+  await until("document.body.innerText.includes('관계 추출 필요')");
+}
+
+/** 실패·다른 요청은 잠금을 유지하고 원래 요청과 변경된 본문을 확인한 뒤에만 새 준비를 허용합니다. */
+async function verifyObsoleteExtraction(): Promise<void> {
+  await openExtraction('obsolete.md');
+  await js('window.__registrationFixture.losePreparation = true');
+  await click('관계 추출');
+  await until("document.body.innerText.includes('결과 확인')");
+  // 원문 판본이 그대로면 기준을 확인할 수 없다는 응답만으로 잠금을 풀지 않습니다.
+  await js(`(f => {
+    f.recovered = {ok:true,data:{...f.proposal,basis_status:'changed_or_unavailable'}};
+  })(window.__registrationFixture)`);
+  await click('결과 확인');
+  await js(`(f => {
+    f.reader = {...f.reader,revision:'c'.repeat(64), metadata:{title:'수정한 문서'}};
+    f.recovered = {ok:false,error:{code:'read_failed',message:'조회 실패'}};
+    window.dispatchEvent(new Event('focus'));
+  })(window.__registrationFixture)`);
+  await until("document.querySelector('h1').textContent === '수정한 문서'");
+  await click('결과 확인');
+  await js(`(f => {
+    f.recovered = {ok:true,data:{...f.proposal,basis_status:'changed_or_unavailable',proposal_id:'0'.repeat(32)}};
+  })(window.__registrationFixture)`);
+  await click('결과 확인');
+  await js(`(f => {
+    f.recovered.data.proposal_id = f.proposal.proposal_id;
+    f.losePreparation = false;
+    f.outcome = 'candidate_ready';
+  })(window.__registrationFixture)`);
+  await click('결과 확인');
+  assert.deepEqual(await js('window.__registrationFixture.preparations'), ['b'.repeat(64)]);
+  await click('관계 추출');
+  await until("document.body.innerText.includes('결과 비교·반영')");
+  assert.deepEqual(await js('window.__registrationFixture.preparations'), ['b'.repeat(64), 'c'.repeat(64)]);
+}
+
+/** 프로세스가 정상 종료돼도 취소한 실행에는 비교할 결과가 없습니다. */
+async function verifyCancelledExtraction(): Promise<void> {
+  await openExtraction('cancelled.md');
+  await js("window.__registrationFixture.outcome = 'cancelled'");
+  await click('관계 추출');
+  await until("document.body.innerText.includes('관계 추출을 취소했습니다')");
+  assert.doesNotMatch(String(await js('document.body.innerText')), /관계 추출을 마쳤습니다|결과 비교·반영/);
+  await js(`(f => {
+    f.outcome = 'ready';
+    f.proposalExecutionGateway.read = async ({proposalId,executionId}) => ({ok:true,data:{
+      proposalId,executionId,local:{status:'exited',phase:'cancelled'},
+      server:{state:'cancelled',candidate_ref:null}}});
+  })(window.__registrationFixture)`);
+  await click('관계 추출');
+  await until("document.body.innerText.includes('결과 미확인')");
+  assert.doesNotMatch(String(await js('document.body.innerText')), /관계 추출을 마쳤습니다|결과 비교·반영/);
+  await click('결과 확인');
+  await until("document.body.innerText.includes('관계 추출을 취소했습니다')");
+  assert.doesNotMatch(String(await js('document.body.innerText')), /관계 추출을 마쳤습니다|결과 비교·반영/);
 }
 
 /** 보관 시각만 있는 과거 버전을 저장 시각으로 표시하지 않습니다. */
@@ -1618,6 +1782,7 @@ async function verifyRegistrationFixtures(): Promise<void> {
   // 등록 직후 관계 추출은 자동으로 한 번만 시작되며, 이후 상태 변화나 새로고침이 다시 실행하지 않습니다.
   assert.equal(await js('window.__registrationFixture.executions()'), 1);
   await verifyDocumentDrafts();
+  await verifyPasteReturn();
   await verifyAnalysisPolling();
   await verifyBatchRecovery();
   await verifyBatchConversion();
@@ -1629,6 +1794,9 @@ async function verifyRegistrationFixtures(): Promise<void> {
   await verifyRelationReturn();
   await verifyUnknownRelations();
   await verifyInfoDraft();
+  await verifyBodyAuthorship();
+  await verifyObsoleteExtraction();
+  await verifyCancelledExtraction();
   console.log(
     'PASS receipt-schema fixtures: registration ready/running/partial/complete/error at wide/480/320px, saved-document actions and error visibility; exactly one automatic start (fixture API, no real AI)',
   );

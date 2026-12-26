@@ -7,9 +7,11 @@ import type {
 } from '@contracts/sources.contract';
 import {
   checkImport,
+  checkTargetExistence,
   chooseImportFile,
   discardImportFile,
   confirmImportScope,
+  findFreeTarget,
   importScopeKey,
   submitImport,
 } from '../api/importRegistration.api';
@@ -21,6 +23,7 @@ import {
   importDocumentSchema,
   initialImportValues,
 } from './importDocument.schema';
+import { baseNameFromTitle, targetWithNumber } from './importTargetName';
 import type { ImportDocumentValues } from './importDocument.schema';
 
 export type CompletedImport = Extract<
@@ -29,6 +32,11 @@ export type CompletedImport = Extract<
 >;
 export type ImportRegistrationSnapshot = {
   draft: ImportDocumentValues;
+  nameCheck:
+    | { status: 'checking' }
+    | { status: 'error'; message: string }
+    | { status: 'conflict'; values: ImportDocumentValues; numbered: string }
+    | null;
   file: SourceFile | null;
   busy: boolean;
   requestId: string | null;
@@ -54,6 +62,7 @@ export class ImportRegistrationSession {
     this.replacement = replacement;
     this.#snapshot = {
       draft: initialImportValues(scope.canExtract),
+      nameCheck: null,
       file: null,
       busy: false,
       requestId: null,
@@ -87,7 +96,62 @@ export class ImportRegistrationSession {
       this.#snapshot.completed
     )
       return;
-    this.#update({ draft });
+    this.#update({ draft, nameCheck: null });
+  };
+  /** 폼이 다시 열려도 초안과 조회 요청이 모두 그대로일 때만 이름 확인 결과를 사용합니다. */
+  checkAndSubmit = async (
+    draft: ImportDocumentValues,
+    values: ImportDocumentValues,
+  ): Promise<boolean> => {
+    const state = this.#snapshot;
+    if (
+      state.draft !== draft ||
+      state.nameCheck?.status === 'checking' ||
+      state.busy ||
+      state.requestId ||
+      state.completed ||
+      state.scopeInvalid
+    )
+      return false;
+    const base = baseNameFromTitle(values.title);
+    const resolved = { ...values, targetDocument: targetWithNumber(base, 1) };
+    const check = { status: 'checking' } as const;
+    this.#update({ nameCheck: check });
+    const existence = await checkTargetExistence(
+      this.scope,
+      resolved.targetDocument,
+    );
+    if (this.#snapshot.nameCheck !== check || this.#snapshot.draft !== draft)
+      return false;
+    if (existence === 'free') {
+      await this.submit(resolved);
+      // 요청을 만들기 전 입력 검증에서 멈춘 경우도 확인 중 상태를 해제합니다.
+      if (this.#snapshot.nameCheck === check) this.#update({ nameCheck: null });
+      return this.#snapshot.completed !== null;
+    }
+    const numbered =
+      existence === 'exists'
+        ? await findFreeTarget(this.scope, base, targetWithNumber)
+        : null;
+    if (this.#snapshot.nameCheck !== check || this.#snapshot.draft !== draft)
+      return false;
+    this.#update({
+      nameCheck: numbered
+        ? { status: 'conflict', values: resolved, numbered }
+        : {
+            status: 'error',
+            message:
+              existence === 'exists'
+                ? '같은 이름의 문서가 있고 번호를 붙일 이름을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.'
+                : '저장할 이름을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
+          },
+    });
+    return false;
+  };
+  /** 번호를 붙여 등록하지 않으면 입력한 초안만 남깁니다. */
+  dismissConflict = (): void => {
+    if (this.#snapshot.nameCheck?.status === 'conflict')
+      this.#update({ nameCheck: null });
   };
   /** 원래 범위로 돌아온 경우에만 차단을 해제하며 미확정 요청은 그대로 유지합니다. */
   revalidateScope = async (): Promise<void> => {
@@ -108,7 +172,12 @@ export class ImportRegistrationSession {
       this.#snapshot.scopeInvalid
     )
       return null;
-    this.#update({ busy: true, error: null, errorStage: null });
+    this.#update({
+      busy: true,
+      error: null,
+      errorStage: null,
+      nameCheck: null,
+    });
     const result = await chooseImportFile(this.scope);
     if (!result.ok) {
       this.#failure(result.error, 'file', false);
@@ -132,6 +201,7 @@ export class ImportRegistrationSession {
       return;
     this.#update({
       file,
+      nameCheck: null,
       draft: { ...this.#snapshot.draft, kind: 'file', fileId: file.fileId },
     });
   };
@@ -185,6 +255,7 @@ export class ImportRegistrationSession {
         : { ...base, kind: 'text', format: 'md', content: parsed.data.content };
     this.#update({
       draft: parsed.data,
+      nameCheck: null,
       requestId,
       busy: true,
       error: null,

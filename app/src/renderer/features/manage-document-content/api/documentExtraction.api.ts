@@ -104,7 +104,7 @@ function parsePrepared(
   value: unknown,
   current: DocumentContent,
   proposalId: string,
-): PreparedDocumentExtraction | null {
+): PreparedDocumentExtraction | 'obsolete' | null {
   const parsed = preparedSchema.safeParse(value);
   if (!parsed.success) return null;
   const record = parsed.data;
@@ -115,10 +115,11 @@ function parsePrepared(
   if (
     record.proposal_id !== proposalId ||
     record.basis.target_document !== current.document ||
-    source?.source.revision !== current.revision ||
-    record.basis_status !== 'current'
+    source?.source.revision !== current.revision
   )
     return null;
+  // 요청과 문서, 원래 판본까지 일치한 기록만 오래된 준비로 구분합니다.
+  if (record.basis_status !== 'current') return 'obsolete';
   return {
     document: current.document,
     proposalId: record.proposal_id,
@@ -199,7 +200,7 @@ export async function prepareDocumentExtraction(
         },
       };
     const prepared = parsePrepared(result.data, current, recovery.proposalId);
-    if (!prepared)
+    if (!prepared || prepared === 'obsolete')
       return failure(
         'outcome_unknown',
         '준비된 추출 결과의 문서와 버전을 확인하지 못했습니다. 같은 추출 결과을 다시 조회해 주세요.',
@@ -221,7 +222,7 @@ export async function prepareDocumentExtraction(
 export async function readPreparedDocumentExtraction(
   current: DocumentContent,
   proposalId: string,
-): Promise<DocumentExtractionResult<PreparedDocumentExtraction>> {
+): Promise<DocumentExtractionResult<PreparedDocumentExtraction | 'obsolete'>> {
   try {
     if (!(await matchesScope(current)))
       return failure('scope_changed', '연결과 작업 공간을 다시 확인해 주세요.');

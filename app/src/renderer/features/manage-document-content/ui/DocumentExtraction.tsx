@@ -118,6 +118,7 @@ export function DocumentExtractionBanner({
   // 연결 알림이 맨 위에 있으면 오류 줄에서 같은 링크를 반복하지 않습니다.
   const aiRequired = useAiConnection().status === 'required';
   const status = state.execution?.local.status;
+  const outcome = state.execution?.server?.state;
   const proposalId = state.prepared?.proposalId ?? state.recoveryId;
   const proposalLink = proposalId
     ? `/analysis-proposals?document=${encodeURIComponent(current.document)}&proposalId=${encodeURIComponent(proposalId)}`
@@ -167,6 +168,17 @@ export function DocumentExtractionBanner({
         </span>
       </div>
     );
+  // 기기 프로세스는 취소 뒤에도 정상 종료할 수 있어 서버의 후보 저장 결과를 확인합니다.
+  if (outcome === 'cancelled')
+    return (
+      <div className={chips.progress} role="status">
+        <span>취소됨</span>
+        <span className={chips.grow}>
+          관계 추출을 취소했습니다.
+          {detail}
+        </span>
+      </div>
+    );
   if (status === 'failed')
     return (
       <div className={chips.progress} data-tone="error" role="alert">
@@ -175,11 +187,30 @@ export function DocumentExtractionBanner({
           관계 추출 실행이 실패했습니다.
           {detail}
         </span>
-        {proposalLink && (
+        {outcome === 'candidate_ready' && proposalLink && (
           <Link className={styles.button} to={proposalLink}>
             결과 비교·반영
           </Link>
         )}
+      </div>
+    );
+  if (status === 'exited' && outcome !== 'candidate_ready')
+    return (
+      <div className={chips.progress} role="status">
+        <span>결과 미확인</span>
+        <span className={chips.grow}>
+          관계 후보가 저장됐는지 확인하지 못했습니다.
+          {detail}
+        </span>
+        <Button
+          variant="surface"
+          type="button"
+          onClick={(): void => {
+            void model.refresh();
+          }}
+        >
+          결과 확인
+        </Button>
       </div>
     );
   if (status === 'exited')
