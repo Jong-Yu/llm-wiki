@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { chromium, expect } from '@playwright/test';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 const out = new URL(
   '../../test-results/workspace-assignment/',
   import.meta.url,
@@ -31,8 +34,16 @@ const shot = async (name) =>
     path: fileURLToPath(new URL(`${name}.png`, out)),
     fullPage: true,
   });
+const temporary = await mkdtemp(join(tmpdir(), 'wiki-assignment-'));
 try {
-  await page.goto('file:///private/tmp/wiki-assignment-current.html');
+  // 실행마다 현재 렌더러를 새로 빌드해 다른 실행의 화면을 읽지 않습니다.
+  const html = join(temporary, 'index.html');
+  execFileSync(process.execPath, [
+    fileURLToPath(new URL('./build.mjs', import.meta.url)),
+    html,
+  ]);
+  const fixture = pathToFileURL(html).href;
+  await page.goto(fixture);
   await expect(
     page.getByRole('textbox', { name: '계정 이름', exact: true }),
   ).toBeVisible();
@@ -74,7 +85,7 @@ try {
     '배정 대기 안내·320px·지금 확인 Enter, 대기와 공개 가이드에서 업무 child 0회 mount',
   );
 
-  await page.goto('file:///private/tmp/wiki-assignment-current.html');
+  await page.goto(fixture);
   await page.evaluate(() => window.assignmentTest.waiting(true));
   await page.getByRole('link', { name: '관리자 영역 열기' }).click();
   await page.getByRole('button', { name: '새로고침' }).focus();
@@ -305,7 +316,7 @@ try {
 
   // 1분마다 스스로 다시 확인합니다(시간을 앞당겨 확인).
   await page.clock.install();
-  await page.goto('file:///private/tmp/wiki-assignment-current.html');
+  await page.goto(fixture);
   await page.evaluate(() => window.assignmentTest.waiting());
   await expect(waiting()).toBeVisible();
   const before = (await page.evaluate(() => window.assignmentTest.counts()))
@@ -319,7 +330,7 @@ try {
     .toBe(before + 1);
   checks.push('배정 대기 중 1분마다 자동 재확인');
 
-  await page.goto('file:///private/tmp/wiki-assignment-current.html');
+  await page.goto(fixture);
   await page.evaluate(() => window.assignmentTest.waiting());
   await expect(waiting()).toBeVisible();
   await page.evaluate(() => window.assignmentTest.mode('error'));
@@ -347,7 +358,7 @@ try {
     '재확인 네트워크 오류 시 대기 유지·업무 0회, 정상 배정 응답 후에만 업무 mount',
   );
 
-  await page.goto('file:///private/tmp/wiki-assignment-current.html');
+  await page.goto(fixture);
   await page.evaluate(() => window.assignmentTest.waiting());
   await expect(waiting()).toBeVisible();
   await page.evaluate(() => window.assignmentTest.mode('delayed'));
@@ -364,9 +375,8 @@ try {
     (await page.evaluate(() => window.assignmentTest.counts())).mounts,
     0,
   );
-  await page.goto(
-    'file:///private/tmp/wiki-assignment-current.html?initial-race',
-  );
+  await page.goto(`${fixture}?initial-race`);
+  assert.equal(new URL(page.url()).search, '?initial-race');
   await page.evaluate(() => window.assignmentTest.waiting());
   await expect(waiting()).toBeVisible();
   await page.getByRole('button', { name: '로그아웃', exact: true }).click();
@@ -387,5 +397,8 @@ try {
   );
   console.log(JSON.stringify({ passed: true, checks }, null, 2));
 } finally {
-  await browser.close();
+  await Promise.all([
+    browser.close(),
+    rm(temporary, { recursive: true, force: true }),
+  ]);
 }

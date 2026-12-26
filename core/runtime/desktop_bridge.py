@@ -19,7 +19,8 @@ import threading
 import uuid
 
 from .client_platform import ClientPlatformError, private_directory, read_private, write_new, is_windows
-from .client_process import WindowsJob, process_arguments, spawn_options, stop_windows, start_owned_process
+from .client_process import (WindowsJob, process_arguments, signal_owned_group, spawn_options,
+                             stop_windows, start_owned_process)
 
 # Electron이 사용하는 고정 진입점만 허용하며 사용자 입력으로 모듈을 추가하지 않는다.
 MODULES = frozenset({
@@ -209,18 +210,12 @@ async def _reap(process):
         await stop_windows(process)
         return
     # 정상 종료 뒤에도 같은 실행 그룹의 도구 자식이 남지 않게 회수한다.
-    try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        pass
+    await signal_owned_group(process, signal.SIGTERM)
     try:
         await asyncio.wait_for(process.wait(), 2)
     except TimeoutError:
         pass
-    try:
-        os.killpg(process.pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+    await signal_owned_group(process, signal.SIGKILL)
     await process.wait()
 
 

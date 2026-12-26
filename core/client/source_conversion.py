@@ -5,7 +5,6 @@
 """
 
 import asyncio
-from contextlib import suppress
 import errno
 from hashlib import sha256
 import json
@@ -22,7 +21,7 @@ from uuid import uuid4
 
 import httpx2
 from core.runtime.client_platform import is_windows, private_directory
-from core.runtime.client_process import WindowsJob, process_arguments, spawn_options, stop_windows
+from core.runtime.client_process import WindowsJob, process_arguments, signal_owned_group, spawn_options, stop_windows
 from .analysis import _private_directory, server_url
 from .transport import AnalysisClientError, api_call, request_when_free
 from .source_conversion_worker import atomic_json, transient_checkpoint_error
@@ -122,8 +121,7 @@ async def stop_worker(process):
         return
     # worker가 먼저 끝나도 OCR/Office 자식이 같은 전용 세션에 남을 수 있다.
     # 직접 만든 group만 정리하며 사용자의 다른 프로그램에는 신호를 보내지 않는다.
-    with suppress(ProcessLookupError):
-        os.killpg(process.pid, signal.SIGKILL)
+    await signal_owned_group(process, signal.SIGKILL)
     await process.wait()
 
 

@@ -15,9 +15,12 @@ export const conversation = (page: Page): Locator =>
 export const failure = (page: Page): Locator =>
   page.locator('[data-chat-run-failure]');
 
-/** 질문을 입력하고 Enter로 보냅니다. */
+/** 저장된 답변이 먼저 보여도 이전 실행이 끝나 전송할 수 있을 때 Enter를 누릅니다. */
 export async function ask(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
+  await expect(
+    page.getByRole('button', { name: /^(질문|답변) 보내기$/ }),
+  ).toBeEnabled();
   await composer(page).press('Enter');
 }
 

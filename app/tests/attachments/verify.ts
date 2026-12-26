@@ -136,7 +136,7 @@ async function verify(): Promise<void> {
   ]);
   for (const request of [
     '{limit:0}',
-    '{limit:12001}',
+    '{limit:20001}',
     `{limit:4,path:${JSON.stringify(second)}}`,
   ]) {
     const invalid = await invoke(`${api}.drop(dropped[0], ${request})`);
@@ -181,6 +181,12 @@ async function verify(): Promise<void> {
     transfer.items.add(nativeFile); window.dispatchEvent(new DragEvent('drop', {dataTransfer:transfer}));`);
   const replay = await invoke(`${api}.drop(nativeFile, {limit:4})`);
   assert.equal(!replay.ok && replay.error.code, 'invalid_request');
+  // 첫 읽기 잠금을 해제한 뒤 새 드롭으로 허용 상한도 확인합니다.
+  await dispatchDrop([first]);
+  const maximum = await invoke(`${api}.drop(dropped[0], {limit:20000})`);
+  assert(maximum.ok && maximum.data);
+  assert.equal(maximum.data.text, '가😀나');
+  assert.equal(maximum.data.truncated, false);
   assert.deepEqual(await readdir(privateRoot), []);
   web.debugger.detach();
   unregister();

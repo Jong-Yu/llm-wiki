@@ -6,15 +6,76 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, call, patch
 
 from PIL import Image
 
 from core.runtime import desktop_bridge
+
+
+@unittest.skipIf(sys.platform == "win32", "POSIX 전용 프로세스 그룹")
+class OwnedProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_cancel_during_creation_reaps_exiting_group_and_drains_output(self):
+        started = asyncio.Event()
+        child = SimpleNamespace(pid=42, returncode=None, wait=AsyncMock(return_value=0),
+                                stdout=SimpleNamespace(read=AsyncMock(side_effect=[b"output", b""])), stderr=None)
+
+        async def create(*args, **kwargs):
+            started.set()
+            await asyncio.sleep(0)
+            return child
+
+        def signal_group(pid, number):
+            if number:
+                raise PermissionError()
+            child.wait.assert_awaited()
+            raise ProcessLookupError()
+
+        with patch.object(sys, "platform", "darwin"), patch.object(asyncio, "create_subprocess_exec", create), \
+                patch.object(os, "killpg", side_effect=signal_group) as kill:
+            task = asyncio.create_task(desktop_bridge.start_owned_process(["fixture"]))
+            await started.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertEqual(kill.call_args_list, [call(42, signal.SIGKILL), call(42, 0)])
+            self.assertEqual(child.stdout.read.await_count, 2)
+
+    async def test_reap_checks_disappearance_on_either_signal(self):
+        for results in ([PermissionError(), ProcessLookupError(), ProcessLookupError()],
+                        [None, PermissionError(), ProcessLookupError()]):
+            child = SimpleNamespace(pid=42, returncode=None, wait=AsyncMock(return_value=0))
+            with self.subTest(results=results), patch.object(sys, "platform", "darwin"), \
+                    patch.object(os, "killpg", side_effect=results) as kill:
+                await desktop_bridge._reap(child)
+                self.assertIn(call(42, 0), kill.call_args_list)
+                self.assertIn(call(42, signal.SIGKILL), kill.call_args_list)
+                child.wait.assert_awaited()
+
+    async def test_reap_preserves_denial_for_live_leader_or_remaining_group(self):
+        for waiting, probe in ((True, ProcessLookupError()), (False, None), (False, PermissionError())):
+            denied = PermissionError("종료 거부")
+            child = SimpleNamespace(pid=42, returncode=None, wait=asyncio.Event().wait if waiting else AsyncMock())
+            with self.subTest(waiting=waiting, probe=probe), patch.object(sys, "platform", "darwin"), \
+                    patch.object(os, "killpg", side_effect=[denied, probe]) as kill:
+                with self.assertRaises(PermissionError) as error:
+                    await asyncio.wait_for(desktop_bridge._reap(child), 2)
+                self.assertIs(error.exception, denied)
+                self.assertEqual(kill.call_count, 1 if waiting else 2)
+
+    async def test_non_macos_denial_does_not_wait_or_probe(self):
+        child = SimpleNamespace(pid=42, wait=AsyncMock())
+        with patch.object(sys, "platform", "linux"), patch.object(os, "killpg", side_effect=PermissionError) as kill:
+            with self.assertRaises(PermissionError):
+                await desktop_bridge._reap(child)
+            child.wait.assert_not_awaited()
+            kill.assert_called_once_with(42, signal.SIGTERM)
 
 
 class DesktopBridgeCommandTests(unittest.TestCase):

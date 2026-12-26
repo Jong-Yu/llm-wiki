@@ -70,6 +70,7 @@ const glossary = {
   coverage: { complete: true, truncated: false, skipped: [] },
   access,
 };
+const comments = [{ reason: '원문과 일치합니다.', action: 'approve' }];
 const anchorId = 'c'.repeat(64);
 const neighbors = {
   index_revision: revision,
@@ -183,6 +184,7 @@ export async function verifyOntologyTransportBoundaries(): Promise<number> {
               }
             : {}),
           ...(mode === 'malformed' ? { effective_graph: {} } : {}),
+          ...(mode === 'with-comments' ? { comments } : {}),
           ...(mode === 'wrong-entity'
             ? { entity: { ...glossary.entity, id: 'other' } }
             : {}),
@@ -345,12 +347,20 @@ export async function verifyOntologyTransportBoundaries(): Promise<number> {
     assert(glossaryResult.ok);
     assert.deepEqual(
       ontologyGlossaryCardSchema.parse(glossaryResult.data.data),
-      glossary,
+      { ...glossary, comments: [] },
     );
     assert.deepEqual(received.at(-1), {
       path: '/api/v1/tenants/map-fixture/ontology/glossary',
       body: { ...glossaryRequest.input, profile: 'default' },
     });
+    mode = 'with-comments';
+    const commented = await api.execute(glossaryRequest);
+    assert(commented.ok);
+    assert.deepEqual(ontologyGlossaryCardSchema.parse(commented.data.data), {
+      ...glossary,
+      comments,
+    });
+    checks++;
     for (const invalid of ['wrong-entity', 'wrong-state']) {
       mode = invalid;
       const mismatched = await api.execute(glossaryRequest);

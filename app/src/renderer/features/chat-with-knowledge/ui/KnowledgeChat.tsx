@@ -237,6 +237,7 @@ function ConnectedKnowledgeChat({
   const messages = useRef<HTMLDivElement>(null);
   const followAnswer = useRef(true);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
+  const [blockedRunId, setBlockedRunId] = useState<string | null>(null);
   const running = chatRunActive(model.run);
   // 아직 저장되지 않은 생성 중 답변입니다. 저장된 답변이 생기면 비워 두 번 보이지 않게 합니다.
   const livePreview =
@@ -299,12 +300,10 @@ function ConnectedKnowledgeChat({
     model.thread.draftRevision &&
     model.conversation &&
     model.thread.draftRevision !== model.conversation.revision;
-  const canSend =
-    !scopeDisabled &&
-    !draftChanged &&
-    !!model.thread.draft.trim() &&
-    !aiUnavailable &&
-    canWrite;
+  const sendableDraft =
+    !draftChanged && !!model.thread.draft.trim() && !aiUnavailable && canWrite;
+  const canSend = !scopeDisabled && sendableDraft;
+  const waitingForRun = running && !uncertain && sendableDraft;
   const turns = useMemo(
     (): ChatTurn[] => (model.invalidScope ? [] : chatTurns(model.conversation)),
     [model.invalidScope, model.conversation],
@@ -588,7 +587,11 @@ function ConnectedKnowledgeChat({
   }
   /** 입력창에서 보낼 수 있는 질문만 전송합니다. */
   function sendQuestion(): void {
-    if (!canSend) return;
+    if (!canSend) {
+      // 답변이 먼저 보여도 실행이 끝날 때까지 초안만 유지하고 자동 전송하지 않습니다.
+      if (waitingForRun && model.run) setBlockedRunId(model.run.id);
+      return;
+    }
     void model.send();
   }
   /** IME 조합 중 Enter는 질문 제출로 해석하지 않습니다. */
@@ -1122,6 +1125,16 @@ function ConnectedKnowledgeChat({
                   </KitButton>
                 }
               />
+            )}
+            {waitingForRun && blockedRunId === model.run?.id && (
+              <StatusNotice
+                variant="box"
+                tone="info"
+                className={styles.footerNotice}
+              >
+                이전 응답을 마치는 중이에요. 질문 보내기 버튼이 나타나면 Enter를
+                다시 눌러 주세요.
+              </StatusNotice>
             )}
             {model.clarification ? (
               <ChatClarification

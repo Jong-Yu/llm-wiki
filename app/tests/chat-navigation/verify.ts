@@ -1160,9 +1160,30 @@ async function verify(): Promise<void> {
     await js("location.hash='/chat?conversationId='+'b'.repeat(32)");
     await until("document.querySelector('textarea')?.value==='B의 초안'");
     await js(
-      "window.__chatChecks.run.savedAnswer=true; window.__chatChecks.run.status='complete'; window.__chatChecks.run.localStatus='exited'; window.__chatChecks.run.errorCode=null; window.__chatChecks.run.preview=''; location.hash='/chat?conversationId='+'a'.repeat(32)",
+      "window.__chatChecks.run.savedAnswer=true; window.__chatChecks.run.status='complete'; window.__chatChecks.run.localStatus='running'; window.__chatChecks.run.errorCode=null; window.__chatChecks.run.preview=''; location.hash='/chat?conversationId='+'a'.repeat(32)",
     );
     await until("document.body.innerText.includes('완성된 최종 답변입니다.')");
+    // 서버에 답변이 저장돼도 로컬 실행이 끝나기 전에는 후속 질문을 보내지 않습니다.
+    const followUpCalls =
+      "window.__chatChecks.calls.filter(x=>x.operation==='questionContext'||x.operation==='appendTurn').length";
+    const beforeFollowUp = await js(followUpCalls);
+    const retryNotice =
+      "[...document.querySelectorAll('[role=status]')].some(x=>x.innerText.includes('Enter를 다시 눌러 주세요'))";
+    await until("document.querySelector('textarea')?.value==='A의 초안'");
+    await js(
+      "document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true}))",
+    );
+    await until(retryNotice);
+    await js("window.__chatChecks.run.localStatus='exited'");
+    await until(
+      'document.querySelector(\'[aria-label="질문 보내기"]\')?.disabled===false',
+    );
+    assert.equal(await js(retryNotice), false);
+    assert.equal(await js(followUpCalls), beforeFollowUp);
+    assert.equal(
+      await js("document.querySelector('textarea').value"),
+      'A의 초안',
+    );
     await js('window.__chatChecks.delayContext=true');
     await click('질문 보내기');
     await until(

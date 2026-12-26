@@ -4,7 +4,9 @@ import errno
 import asyncio
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
+import signal
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -46,6 +48,15 @@ def windows_checkpoint_reads():
 
 
 class SupervisionTest(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipIf(sys.platform == 'win32', 'POSIX 전용 프로세스 그룹')
+    async def test_stop_worker_checks_group_after_macos_exit_race(self):
+        process = SimpleNamespace(pid=42, returncode=None, wait=AsyncMock(return_value=0))
+        with patch.object(sys, 'platform', 'darwin'), \
+                patch.object(os, 'killpg', side_effect=[PermissionError(), ProcessLookupError()]) as kill:
+            await conversion.stop_worker(process)
+            self.assertEqual([entry.args for entry in kill.call_args_list], [(42, signal.SIGKILL), (42, 0)])
+            process.wait.assert_awaited()
+
     async def test_client_keeps_newer_unread_checkpoint_on_cancel_or_report_failure(self):
         from core.client.source_conversion_report import Conversion
         source = dict(source_id='a' * 32, source_version='b' * 32,

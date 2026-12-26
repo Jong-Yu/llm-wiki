@@ -79,6 +79,30 @@ class WindowsJob:
             self.job = None
 
 
+async def signal_owned_group(process, number):
+    """직접 만든 POSIX 그룹이 사라진 경우에만 신호 전송 실패를 무시한다."""
+    try:
+        os.killpg(process.pid, number)
+    except ProcessLookupError:
+        return
+    except PermissionError:
+        # macOS는 종료 직후 회수 전까지 EPERM을 줄 수 있다. 그룹에 남은 자식도 확인한다.
+        if sys.platform != "darwin":
+            raise
+        try:
+            await asyncio.wait_for(process.wait(), 0.5)
+        except TimeoutError:
+            pass
+        else:
+            try:
+                os.killpg(process.pid, 0)
+            except ProcessLookupError:
+                return
+            except PermissionError:
+                pass
+        raise
+
+
 async def stop_windows(process):
     job = getattr(process, "_wiki_job", None)
     if job is not None:
@@ -121,10 +145,7 @@ async def start_owned_process(arguments, **options):
             if child.returncode is None:
                 child.kill()  # bootstrap has not received its launch gate yet
         else:
-            try:
-                os.killpg(child.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
+            await signal_owned_group(child, signal.SIGKILL)
         async def discard(stream):
             if stream is not None:
                 while await stream.read(65536):
