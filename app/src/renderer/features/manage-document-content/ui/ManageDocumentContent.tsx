@@ -39,6 +39,7 @@ import type {
   DocumentRelationRow,
   DocumentRelations,
   DocumentRelationStatus,
+  SaveReceipt,
 } from '../api/documentContent.api';
 import {
   CheckIcon,
@@ -441,8 +442,8 @@ function LoadedDocument({
     updatedRecord && typeof updatedRecord.recorded_at === 'string'
       ? updatedRecord.recorded_at
       : null;
-  const versionCount = history.page
-    ? `${history.page.items.length + 1}${history.page.next_cursor ? '+' : ''}`
+  const versionCount = history.page?.complete
+    ? history.page.items.length + 1
     : null;
   return (
     <div
@@ -694,7 +695,7 @@ function LoadedDocument({
               </StatusNotice>
             )}
             {current.authorship?.status === 'pending_reconcile' &&
-              !model.receipt && (
+              model.receipt?.audit_status !== 'pending_reconcile' && (
                 <StatusNotice tone="warning" title="작성 기록 확인 중">
                   본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시
                   저장하지 마세요.
@@ -890,8 +891,8 @@ function LoadedDocument({
             <DocumentInfoEditor
               current={current}
               onCancel={(): void => setInfoEditing(false)}
-              onSaved={async (): Promise<void> => {
-                await model.refreshCurrent('history');
+              onSaved={async (receipt: SaveReceipt): Promise<void> => {
+                await model.metadataSaved(receipt);
                 setInfoEditing(false);
               }}
             />

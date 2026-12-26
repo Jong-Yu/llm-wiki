@@ -49,6 +49,29 @@ export async function verifyBulkRestore(browser, url, fixture) {
     return page;
   }
 
+  // 읽지 못한 항목만 남은 경우 새로고침으로 전체 조회를 확인한 뒤에만 빈 상태를 보입니다.
+  let skipped = true;
+  const incomplete = await open(async ({ operation }) => ({
+    ok: true,
+    data: {
+      connectionId,
+      operation,
+      access: expectedScope,
+      data: {
+        items: [],
+        complete: !skipped,
+        truncated: false,
+        skipped: skipped ? [{ code: 'read_failed' }] : [],
+      },
+    },
+  }));
+  await expect(incomplete.getByRole('alert')).toContainText('모두 확인하지 못했습니다');
+  await expect(incomplete.getByText('휴지통이 비어 있습니다')).toHaveCount(0);
+  skipped = false;
+  await incomplete.getByRole('alert').getByRole('button', { name: '새로고침' }).click();
+  await expect(incomplete.getByText('휴지통이 비어 있습니다')).toBeVisible();
+  await incomplete.close();
+
   async function selectAndRestore(page, total, skip = 0) {
     const boxes = page.getByRole('checkbox');
     await expect(boxes).toHaveCount(total);

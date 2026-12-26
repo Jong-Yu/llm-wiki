@@ -5,17 +5,11 @@ import type { DocumentContent } from '@contracts/documents.contract';
 export const editableMetadataSchema = z.object({
   title: z.string().trim().min(1, '제목을 입력해 주세요.').max(200),
   tags: z
-    .string()
-    .max(10100)
+    .array(z.string())
+    .max(100, '태그는 100개까지 입력하세요.')
     .refine(
-      (value: string): boolean =>
-        value.split(',').filter((item: string): boolean => !!item.trim())
-          .length <= 100 &&
-        value
-          .split(',')
-          .map((item: string): string => item.trim())
-          .filter(Boolean)
-          .every((item: string): boolean => item.length <= 100),
+      (tags: string[]): boolean =>
+        tags.every((tag: string): boolean => tag.length <= 100),
       '태그는 각각 100자 이내로 입력하세요.',
     ),
   description: z.string().max(4000),
@@ -32,12 +26,10 @@ export function metadataFields(base: DocumentContent): EditableMetadata {
         : (base.document.replace(/\.md$/, '').split('/').at(-1) ??
           base.document),
     tags: Array.isArray(metadata?.tags)
-      ? metadata.tags
-          .filter(
-            (value: unknown): value is string => typeof value === 'string',
-          )
-          .join(', ')
-      : '',
+      ? metadata.tags.filter(
+          (value: unknown): value is string => typeof value === 'string',
+        )
+      : [],
     description:
       typeof metadata?.description === 'string' ? metadata.description : '',
   };
@@ -110,13 +102,7 @@ export function draftMetadataFields(
     return editableMetadataSchema.parse({
       title: values.title,
       description: values.description ?? '',
-      tags: Array.isArray(values.tags)
-        ? values.tags
-            .filter(
-              (value: unknown): value is string => typeof value === 'string',
-            )
-            .join(', ')
-        : '',
+      tags: values.tags ?? [],
     });
   } catch {
     return initial;
@@ -143,14 +129,7 @@ export function replaceMetadata(
   const metadata = {
     ...base.metadata,
     title: values.title,
-    tags: [
-      ...new Set(
-        values.tags
-          .split(',')
-          .map((item: string): string => item.trim())
-          .filter(Boolean),
-      ),
-    ],
+    tags: values.tags,
     description: values.description,
   };
   return `---\n${Object.entries(metadata)

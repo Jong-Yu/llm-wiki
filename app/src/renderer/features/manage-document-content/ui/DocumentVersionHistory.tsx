@@ -18,6 +18,7 @@ import type {
   HistoryPage,
 } from '../api/documentContent.api';
 import type { DocumentHistoryModel } from '../model/useDocumentHistory';
+import { hasHistoryGaps } from '../model/useDocumentHistory';
 import { DocumentComparison } from './DocumentComparison';
 import { describeChange } from '../model/versionChange';
 import styles from './ManageDocumentContent.module.scss';
@@ -27,7 +28,7 @@ type VersionItem = HistoryPage['items'][number];
 
 /** 목록을 끝까지 읽었을 때만 오래된 순서로 버전 번호를 매기며, 일부만 읽었으면 번호를 추정하지 않습니다. */
 function versionNumber(page: HistoryPage | null, id: string): number | null {
-  if (!page || page.next_cursor) return null;
+  if (!page?.complete) return null;
   const index = page.items.findIndex(
     (item: VersionItem): boolean => item.history_id === id,
   );
@@ -96,8 +97,9 @@ export function DocumentVersionView({
     selectedNumber !== null && selectedNumber > 1 ? selectedNumber - 1 : null;
   const selectedLabel =
     selectedNumber !== null ? `버전 ${selectedNumber}` : '선택한 버전';
-  const currentNumber =
-    model.page && !model.page.next_cursor ? model.page.items.length + 1 : null;
+  const currentNumber = model.page?.complete
+    ? model.page.items.length + 1
+    : null;
   const mode: VersionComparisonTarget =
     against === 'previous' && canPrevious ? 'previous' : 'current';
   const leftText =
@@ -276,7 +278,6 @@ export function DocumentVersionList({
           : '버전을 확인하고 있습니다'}
       </p>
     );
-  const count = `${page.items.length + 1}${page.next_cursor ? '+' : ''}`;
   const latest = page.items[0];
   // 시안 DH-04: 현재 버전도 ‘19:52 · 본문 2줄 수정’처럼 마지막 저장 시각과 바뀐 내용을 적습니다.
   const updated = authorship?.status === 'recorded' ? authorship.updated : null;
@@ -299,7 +300,14 @@ export function DocumentVersionList({
       : '';
   return (
     <div className="grid gap-1">
-      <h3 className="m-0 text-sm font-semibold">버전 {count}</h3>
+      <h3 className="m-0 text-sm font-semibold">
+        {page.complete ? `버전 ${page.items.length + 1}` : '버전'}
+      </h3>
+      {hasHistoryGaps(page) && (
+        <p role="status" className="text-sm text-warning">
+          일부 버전을 확인하지 못했습니다. 보관 시각으로 표시합니다.
+        </p>
+      )}
       <ul className="m-0 grid list-none gap-1 p-0" aria-label="버전">
         <li
           className={cn(
@@ -326,12 +334,11 @@ export function DocumentVersionList({
             </KitButton>
           )}
         </li>
-        {page.items.map((item: VersionItem, index: number): JSX.Element => {
+        {page.items.map((item: VersionItem): JSX.Element => {
           const number = versionNumber(page, item.history_id);
           // 시안 DH-04: ‘시각 · 바뀐 내용’. 가장 처음 버전은 ‘처음 등록’, 작성자는 마우스를 올리면 보입니다.
-          const first = !page.next_cursor && index === page.items.length - 1;
           const change =
-            first && !item.reason?.trim()
+            number === 1 && !item.reason?.trim()
               ? '처음 등록'
               : describeChange(item.reason, item.origin);
           const sub = [historyTime(item.archived_at), change]

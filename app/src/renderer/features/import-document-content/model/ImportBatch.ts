@@ -1,6 +1,7 @@
 import type { SourceFile } from '@contracts/sources.contract';
 import {
   chooseImportFiles,
+  confirmImportScope,
   discardImportFile,
   findFreeTarget,
   importScopeKey,
@@ -109,9 +110,29 @@ export class ImportBatch {
     });
   }
 
+  /** 원래 범위를 확인한 세션만 다시 열고 미확정 요청은 결과 조회까지 보존합니다. */
+  revalidateScope = async (): Promise<void> => {
+    if (!this.#snapshot.scopeInvalid) return;
+    for (const [key, { session }] of this.#sessions) {
+      if (!session.getSnapshot().scopeInvalid) continue;
+      await session.revalidateScope();
+      const state = session.getSnapshot();
+      if (state.scopeInvalid) return;
+      this.#patchRow(key, { error: state.error });
+    }
+    // 파일 선택 중 범위가 바뀐 경우에는 아직 등록 세션이 없습니다.
+    if (await confirmImportScope(this.scope))
+      this.#update({ scopeInvalid: false, error: null });
+  };
+
   /** 네이티브 창에서 여러 파일을 고르고, 받은 파일마다 같은 이름을 확인합니다. */
   choose = async (): Promise<void> => {
-    if (this.#snapshot.choosing || this.#snapshot.uploading) return;
+    if (
+      this.#snapshot.choosing ||
+      this.#snapshot.uploading ||
+      this.#snapshot.scopeInvalid
+    )
+      return;
     this.#update({ choosing: true, error: null });
     const result = await chooseImportFiles(this.scope);
     if (!result.ok) {
@@ -238,6 +259,7 @@ export class ImportBatch {
     );
     return (
       pending.length > 0 &&
+      !this.#snapshot.scopeInvalid &&
       !this.#snapshot.uploading &&
       pending.every((row: BatchRow): boolean => {
         const target = this.#resolvedTarget(row);
@@ -260,7 +282,7 @@ export class ImportBatch {
   /** 실패한 파일만 다시 올리거나, 결과를 모르는 요청은 다시 보내지 않고 결과만 확인합니다. */
   retry = async (key: string): Promise<void> => {
     const row = this.#row(key);
-    if (!row || this.#snapshot.uploading) return;
+    if (!row || this.#snapshot.uploading || this.#snapshot.scopeInvalid) return;
     this.#update({ uploading: true, error: null });
     if (row.phase === 'failed') await this.#upload(key);
     else if (row.phase === 'unknown') {

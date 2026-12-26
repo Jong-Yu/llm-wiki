@@ -360,7 +360,7 @@ export function ImportBatchForm({
       row.phase === 'unknown' ||
       row.phase === 'uploading',
   );
-  const busy = state.uploading || state.choosing;
+  const busy = state.uploading || state.choosing || state.scopeInvalid;
   if (rows.length > 0 && done.length === rows.length && !state.uploading)
     return (
       <Finished
@@ -394,7 +394,9 @@ export function ImportBatchForm({
             <button
               type="button"
               className="text-primary underline"
-              onClick={onRefreshScope}
+              onClick={(): void => {
+                void batch.revalidateScope().then(onRefreshScope);
+              }}
             >
               현재 연결 확인
             </button>

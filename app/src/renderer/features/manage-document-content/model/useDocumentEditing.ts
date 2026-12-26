@@ -61,6 +61,7 @@ export type DocumentEditingModel = {
   compare: () => void;
   edit: () => void;
   save: () => Promise<void>;
+  metadataSaved: (saved: SaveReceipt) => Promise<void>;
   loadLatest: () => Promise<void>;
   refreshCurrent: (reason: 'return' | 'history') => Promise<string | null>;
   changeMerge: (content: string) => void;
@@ -199,7 +200,9 @@ export function useDocumentEditing({
     latestDraft.current = refreshed;
     setDraft(refreshed);
     setCurrent(received);
-    setReceipt(null);
+    setReceipt((saved: SaveReceipt | null): SaveReceipt | null =>
+      saved?.revision === received.revision ? saved : null,
+    );
     setError(null);
   }
   /** 접근 거부는 일반 재시도와 구별하여 이전 범위를 숨깁니다. */
@@ -243,6 +246,11 @@ export function useDocumentEditing({
     if (reason === 'history') setCurrent(result.data.current);
     adoptPristineContent(result.data.current);
     return result.data.current.revision;
+  }
+  /** 재조회 오류와 별개로 저장이 끝난 문서 정보의 정리·작성 기록 경고를 남깁니다. */
+  async function metadataSaved(saved: SaveReceipt): Promise<void> {
+    await refreshCurrent('history');
+    if (alive.current) setReceipt(saved);
   }
   /** 원래 기준을 유지하며 편집 내용만 바꿉니다. */
   function change(content: string): void {
@@ -385,13 +393,7 @@ export function useDocumentEditing({
             body: draftParts(sent.base, sent.content).body,
             metadata: {
               ...sent.base.metadata,
-              title: draftMetadataFields(sent.base, sent.content).title,
-              tags: draftMetadataFields(sent.base, sent.content)
-                .tags.split(',')
-                .map((tag: string): string => tag.trim())
-                .filter(Boolean),
-              description: draftMetadataFields(sent.base, sent.content)
-                .description,
+              ...draftMetadataFields(sent.base, sent.content),
             },
           },
           phase: 'edit',
@@ -592,6 +594,7 @@ export function useDocumentEditing({
     compare,
     edit,
     save,
+    metadataSaved,
     loadLatest,
     refreshCurrent,
     changeMerge,

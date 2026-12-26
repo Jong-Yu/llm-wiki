@@ -1112,9 +1112,17 @@ async function verifyDocumentDrafts(): Promise<void> {
 
   // 포커스 갱신으로 같은 편집기에 새 props가 와도 원래 본문과 판본을 묶어 보냅니다.
   await js(
-    '(f => { f.conflict = true; f.info(f.current); })(window.__registrationFixture)',
+    `(f => {
+      f.conflict = true;
+      f.info({...f.current, metadata:{...f.current.metadata,tags:['서울, 부산']},
+        content:f.current.content.replace('처음','서울, 부산')});
+    })(window.__registrationFixture)`,
   );
   await input('input[name=title]', '내 제목');
+  assert.equal(
+    await js('!!document.querySelector("button[aria-label=\'태그 서울, 부산 삭제\']")'),
+    true,
+  );
   await js(`(f => f.info({...f.current,revision:'c'.repeat(64),
     content:f.current.content.replace('첫 수정','동료 수정'),metadata:{title:'안내',tags:['동료']}}))(window.__registrationFixture)`);
   await js(
@@ -1126,11 +1134,149 @@ async function verifyDocumentDrafts(): Promise<void> {
     .object({ expected_revision: z.string(), content: z.string() })
     .parse(await js('window.__registrationFixture.writes.at(-1)'));
   assert.equal(sent.expected_revision, 'b'.repeat(64));
+  assert.ok(sent.content.includes('tags: ["서울, 부산"]'));
   assert.match(sent.content, /내 제목[\s\S]*첫 수정$/);
   assert.equal(
     await js("document.querySelector('input[name=title]').value"),
     '내 제목',
   );
+}
+
+/** 시작 전 중복 확인이 주기 조회보다 늦게 끝나도 한 번만 시작합니다. */
+async function verifyAnalysisPolling(): Promise<void> {
+  await js(`(f => {
+    const interval = window.setInterval;
+    window.setInterval = (callback, ms, ...args) => {
+      if (ms !== 4000) return interval(callback, ms, ...args);
+      f.poll = callback;
+      window.setInterval = interval;
+      return 0;
+    };
+    f.reads = f.starts = 0;
+    f.documentTasksGateway.list = async () => ({ok:true,
+      data:{items:[],scope:'this_device',cleanupWarningCount:0}});
+    f.analysisGateway.list = async () => {
+      if (++f.reads === 2) await new Promise(done => { f.releaseRead = done; });
+      return {ok:true,data:{items:[],nextCursor:null,complete:true,truncated:false,
+        skippedCount:0,requiresRefresh:false}};
+    };
+    f.analysis({inFlight:()=>false, start:async () => {
+      f.starts++;
+      return {ok:true,message:''};
+    }});
+  })(window.__registrationFixture)`);
+  await click('분석 시작');
+  await until('!!window.__registrationFixture.poll');
+  await js('window.__registrationFixture.poll()');
+  await until('window.__registrationFixture.reads === 3');
+  await js('window.__registrationFixture.releaseRead()');
+  await until("!!document.querySelector('button:enabled')");
+  assert.equal(await js('window.__registrationFixture.starts'), 1);
+
+  // 같은 대기 중이라도 연결 범위가 사라지면 시작하지 않습니다.
+  await js('(f => { f.reads = 1; f.releaseRead = null; })(window.__registrationFixture)');
+  await click('분석 시작');
+  await until('!!window.__registrationFixture.releaseRead');
+  await js("window.dispatchEvent(new Event('wiki-connection-changed'))");
+  await js('window.__registrationFixture.releaseRead()');
+  assert.equal(await js('window.__registrationFixture.starts'), 1);
+}
+
+/** 업로드 직후 연결 확인이 실패해도 원래 요청의 영수증만 다시 조회합니다. */
+async function verifyBatchRecovery(): Promise<void> {
+  await js(`(f => {
+    const connected = f.connectionGateway.getState;
+    f.uploads = [];
+    f.receipts = [];
+    f.documentsGateway.content = async () => f.missing;
+    f.sourcesGateway.chooseFile = async () => ({ok:true,files:['가','나'].map((name,i) =>
+      ({filename:name+'.md',fileId:String(i+3).repeat(32),sizeBytes:20,format:'md'}))});
+    f.sourcesGateway.register = async request => {
+      f.uploads.push(request.requestId);
+      f.connectionGateway.getState = async () => {
+        f.connectionGateway.getState = connected;
+        return {ok:false,error:{message:'일시 오류'}};
+      };
+      return {ok:true,data:{...f.registered,requestId:request.requestId}};
+    };
+    f.sourcesGateway.receipt = async ({requestId}) => {
+      f.receipts.push(requestId);
+      return {ok:true,data:{...f.registered,requestId}};
+    };
+    f.registration();
+  })(window.__registrationFixture)`);
+  await until('!!document.querySelector("[data-slot=dropzone]")');
+  await js('document.querySelector("[data-slot=dropzone]").click()');
+  await click('2개 등록');
+  await click('현재 연결 확인');
+  await click('결과 확인');
+  await until("document.body.innerText.includes('등록함')");
+  const uploads = await js('window.__registrationFixture.uploads');
+  assert.equal(await js('window.__registrationFixture.uploads.length'), 1);
+  assert.deepEqual(await js('window.__registrationFixture.receipts'), uploads);
+}
+
+/** 본문 재조회 성공·실패 모두 문서 정보 저장 영수증의 경고를 보존합니다. */
+async function verifyInfoReceipt(): Promise<void> {
+  for (const failed of [false, true]) {
+    await js(`(f => {
+      const document = 'info-${failed}.md';
+      let current = {...f.current, document};
+      f.writes = [];
+      f.documentsGateway.content = async () => ${failed} && f.writes.length
+        ? {ok:false,error:{code:'read_failed',message:'저장 뒤 조회 실패'}}
+        : {ok:true,data:current};
+      f.workspaceGateway.execute = async ({operation,input}) => {
+        if (operation !== 'saveDocument') return f.missing;
+        f.writes.push(input);
+        current = {...current, content:input.content, revision:'c'.repeat(64),
+          metadata:{...current.metadata,title:'새 제목'}};
+        return {ok:true,data:{data:{document, revision:current.revision, changed:true,
+          history_id:'old', cleanup_failures:[{}], audit_status:'pending_reconcile',
+          retry_policy:'read_and_reconcile'}}};
+      };
+      f.manage(document);
+    })(window.__registrationFixture)`);
+    await click('제목·태그·설명 고치기');
+    await input('input[name=title]', '새 제목');
+    await click('저장');
+    await until("!document.querySelector('input[name=title]')");
+    await until(failed
+      ? "document.body.innerText.includes('저장 뒤 조회 실패')"
+      : "document.querySelector('h1')?.textContent === '새 제목'");
+    assert.equal(await js('window.__registrationFixture.writes.length'), 1);
+    assert.equal(await js("document.body.innerText.includes('임시 파일 정리 경고 1개')"), true);
+    assert.equal(await js("document.body.innerText.includes('작성 기록은 확인 대기 중')"), true);
+  }
+}
+
+/** 앞 페이지에서 빠진 이력이 있으면 마지막 페이지가 완전해도 선후 관계를 추정하지 않습니다. */
+async function verifyPartialHistory(): Promise<void> {
+  await js(`(f => {
+    const document = 'history.md';
+    const current = {...f.current,document};
+    f.documentsGateway.content = async () => ({ok:true,data:current});
+    f.versions = [];
+    const item = history_id => ({history_id,revision:'d'.repeat(64),size_bytes:1,
+      archived_at:'2026-11-01T00:00:00Z',author:null,reason:null});
+    f.workspaceGateway.execute = async ({operation,input}) => {
+      const ok = data => ({ok:true,data:{data}});
+      if (operation === 'documentVersions') return ok({
+        document,current,catalog_revision:'e'.repeat(64),truncated:false,requires_refresh:false,
+        items:[item(input.cursor ? 'B' : 'D')],next_cursor:input.cursor ? null : 'next',
+        complete:!!input.cursor,skipped:input.cursor ? [] : [{history_id:'C',code:'read_failed'}]});
+      if (operation !== 'documentVersion') return f.missing;
+      f.versions.push(input.history_id);
+      return ok({...item(input.history_id),document,content:input.history_id});
+    };
+    f.manage(document);
+  })(window.__registrationFixture)`);
+  await click('이전 버전 더 보기');
+  await until('document.querySelectorAll("aside ul[aria-label=버전] li").length === 3');
+  assert.equal(await js('/버전 [0-9]|처음 등록/.test(document.body.innerText)'), false);
+  await click('비교');
+  await until("document.body.innerText.includes('바로 앞 버전을 확인하지 못해')");
+  assert.deepEqual(await js('window.__registrationFixture.versions'), ['D']);
 }
 
 /** 제품 등록 컴포넌트의 영수증별 상태를 별도 fixture 창에서 확인합니다. */
@@ -1183,6 +1329,10 @@ async function verifyRegistrationFixtures(): Promise<void> {
   // 등록 직후 관계 추출은 자동으로 한 번만 시작되며, 이후 상태 변화나 새로고침이 다시 실행하지 않습니다.
   assert.equal(await js('window.__registrationFixture.executions()'), 1);
   await verifyDocumentDrafts();
+  await verifyAnalysisPolling();
+  await verifyBatchRecovery();
+  await verifyInfoReceipt();
+  await verifyPartialHistory();
   console.log(
     'PASS receipt-schema fixtures: registration ready/running/partial/complete/error at wide/480/320px, saved-document actions and error visibility; exactly one automatic start (fixture API, no real AI)',
   );

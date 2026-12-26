@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { JSX } from 'react';
 import type { DocumentContent } from '@contracts/documents.contract';
-import { notifyReadChange } from '@renderer/shared/lib/readQueries';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { saveDocumentContent } from '../api/documentContent.api';
+import type { SaveReceipt } from '../api/documentContent.api';
 import {
   draftMetadataFields,
   editableMetadataSchema,
@@ -16,7 +16,7 @@ import { DocumentMetadataForm } from './DocumentMetadataForm';
 type DocumentInfoEditorProps = {
   current: DocumentContent;
   /** 저장이 끝나면 화면의 본문·버전을 다시 읽습니다. */
-  onSaved: () => Promise<unknown>;
+  onSaved: (receipt: SaveReceipt) => Promise<void>;
   onCancel: () => void;
 };
 
@@ -56,8 +56,7 @@ export function DocumentInfoEditor({
       );
       return;
     }
-    notifyReadChange();
-    await onSaved();
+    await onSaved(result.data);
     setBusy(false);
   }
   return (

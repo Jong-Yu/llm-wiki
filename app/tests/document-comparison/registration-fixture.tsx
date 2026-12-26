@@ -1,11 +1,17 @@
 import type { JSX } from 'react';
 import type { DocumentContent } from '@contracts/documents.contract';
 import { connectionGateway } from '@renderer/platform/connection';
+import { analysisGateway } from '@renderer/platform/analysis';
+import { documentTasksGateway } from '@renderer/platform/documentTasks';
 import { documentsGateway } from '@renderer/platform/documents';
 import { sourcesGateway } from '@renderer/platform/sources';
 import { workspaceGateway } from '@renderer/platform/workspace';
 import { ReadQueriesProvider } from '@renderer/shared/lib/readQueries';
 import { ImportBatch } from '@renderer/features/import-document-content/model/ImportBatch';
+import { ImportDocumentContent } from '@renderer/features/import-document-content/ui/ImportDocumentContent';
+import { useSourceAnalysis } from '@renderer/features/browse-document-library/model/useSourceAnalysis';
+import type { SourceAnalysisStarter } from '@renderer/features/browse-document-library/model/documentLibrary.types';
+import { ManageDocumentContent } from '@renderer/features/manage-document-content/ui/ManageDocumentContent';
 import { ImportRegistrationSession } from '@renderer/features/import-document-content/model/ImportRegistrationSession';
 import { ImportDocumentForm } from '@renderer/features/import-document-content/ui/ImportDocumentForm';
 import { useDocumentEditing } from '@renderer/features/manage-document-content/model/useDocumentEditing';
@@ -32,6 +38,7 @@ import { importProcessingSession } from '@renderer/features/import-document-cont
 import { ImportDocumentProgress } from '@renderer/features/import-document-content/ui/ImportDocumentProgress';
 import { initialImportValues } from '@renderer/features/import-document-content/model/importDocument.schema';
 import { Icon } from '@renderer/shared/ui/Icon';
+import { TooltipProvider } from '@renderer/shared/ui/kit';
 import styles from '@renderer/pages/register/RegisterDocumentPage.module.scss';
 import '@renderer/shared/theme/tokens.css';
 import '@renderer/shared/theme/controls.scss';
@@ -256,6 +263,20 @@ function Editing({ initial }: { initial: DocumentContent }): JSX.Element {
   );
 }
 
+/** 시작 직전 조회를 기다리는 동안 실제 주기 조회를 실행합니다. */
+const libraryScope = { ...registered.access, connectionId: scope.connectionId };
+function Analysis({ starter }: { starter: SourceAnalysisStarter }): JSX.Element {
+  const model = useSourceAnalysis(libraryScope, [registered.item], starter);
+  return (
+    <button
+      disabled={model.viewOf(registered.item).kind !== 'none'}
+      onClick={() => void model.start(registered.item)}
+    >
+      분석 시작
+    </button>
+  );
+}
+
 const session = importProcessingSession(scope, registered, draft);
 const container = document.getElementById('root');
 if (!container) throw new Error('Fixture root missing');
@@ -267,6 +288,26 @@ Reflect.set(window, '__registrationFixture', {
   documentsGateway,
   sourcesGateway,
   workspaceGateway,
+  analysisGateway,
+  documentTasksGateway,
+  analysis: (starter: SourceAnalysisStarter) =>
+    root.render(<Analysis starter={starter} />),
+  registration: () =>
+    root.render(
+      <MemoryRouter>
+        <ImportDocumentContent />
+      </MemoryRouter>,
+    ),
+  manage: (path: string) =>
+    root.render(
+      <MemoryRouter key={path} initialEntries={['/document?panel=info']}>
+        <ReadQueriesProvider identity={path}>
+          <TooltipProvider>
+            <ManageDocumentContent path={path} />
+          </TooltipProvider>
+        </ReadQueriesProvider>
+      </MemoryRouter>,
+    ),
   batch: () => new ImportBatch(scope),
   paste: () =>
     root.render(

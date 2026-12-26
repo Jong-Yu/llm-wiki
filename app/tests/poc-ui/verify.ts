@@ -440,7 +440,7 @@ async function verify(): Promise<void> {
       );
       draft = replaceMetadata(read.data, draft, {
         title: '수정 제목',
-        tags: '검증, 원문',
+        tags: ['검증', '원문'],
         description: '설명',
       });
       assert.equal(draftParts(read.data, draft).body, '# 문서\n사람 수정\n');

@@ -13,7 +13,7 @@ import {
   draftMetadataFields,
 } from '../model/documentMetadata';
 import type { EditableMetadata } from '../model/documentMetadata';
-import { DocumentTagInput, parseTags } from './DocumentTagInput';
+import { DocumentTagInput } from './DocumentTagInput';
 import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
 
@@ -96,14 +96,13 @@ export function DocumentMetadataForm({
               {(controlProps: FieldControlProps): JSX.Element => (
                 <DocumentTagInput
                   id={controlProps.id}
-                  value={parseTags(field.value)}
+                  value={field.value}
                   disabled={disabled}
                   invalid={controlProps['aria-invalid'] === true}
                   describedBy={controlProps['aria-describedby']}
                   onChange={(tags: string[]): void => {
-                    const next = tags.join(', ');
-                    field.onChange(next);
-                    onChange({ ...getValues(), tags: next });
+                    field.onChange(tags);
+                    onChange({ ...getValues(), tags });
                   }}
                 />
               )}
