@@ -328,6 +328,11 @@ async function readApi(
         /* 원격 실패 본문은 응답에 포함하지 않습니다. */
       }
       const { code, traceId } = metadata;
+      if (
+        response.status === 401 &&
+        (code === 'access_code_required' || code === 'access_code_invalid')
+      )
+        return apiFailure(code, '접속 코드를 확인해 주세요.', 401, traceId);
       if (response.status === 401)
         return apiFailure(
           'unauthorized',

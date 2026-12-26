@@ -22,6 +22,8 @@ export type AccountRequest = {
   serverUrl: string;
   name: string;
   mode: 'signup' | 'login';
+  /** 서버가 접속 코드를 요구할 때만 넣으며 이 PC에 저장하지 않습니다. */
+  accessCode?: string;
 };
 export type RememberedAccount = {
   name: string;
@@ -231,7 +233,9 @@ export function parseRememberedAccount(value: unknown): RememberedAccount {
 export function parseAccountRequest(value: unknown): AccountRequest {
   const data = record(value);
   if (
-    Object.keys(data).sort().join(',') !== 'mode,name,serverUrl' ||
+    !['mode,name,serverUrl', 'accessCode,mode,name,serverUrl'].includes(
+      Object.keys(data).sort().join(','),
+    ) ||
     (data.mode !== 'signup' && data.mode !== 'login')
   )
     throw new Error('invalid_request');
@@ -248,6 +252,9 @@ export function parseAccountRequest(value: unknown): AccountRequest {
     name,
     serverUrl: string(data.serverUrl, 2048).trim(),
     mode: data.mode,
+    ...(data.accessCode === undefined
+      ? {}
+      : { accessCode: string(data.accessCode, 64).trim() }),
   };
 }
 

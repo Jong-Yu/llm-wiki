@@ -7,6 +7,7 @@ from core.api.dependencies import credential, envelope
 from core.api.schemas import Envelope
 from core.api.errors import error_response
 from core.api.ingress import read_json_model, RequestInputError
+from core.modules.access.access_code import client_key
 from core.modules.access.auth import AuthError
 from core.modules.access.policy import PolicyError
 from anyio import to_thread
@@ -30,9 +31,17 @@ async def _authenticate_name(request, operation):
     auth = getattr(request.app.state, "auth", None)
     if auth is None:
         raise PolicyError()
+    client = client_key(request)
+    wait = auth.attempts.retry_after(client)
+    if wait:
+        return error_response(429, "too_many_attempts", "Too many failed attempts; try again later.",
+                              headers={"Retry-After": str(wait)})
     try:
-        value = await to_thread.run_sync(getattr(auth, operation), body.name)
+        value = await to_thread.run_sync(getattr(auth, operation), body.name, body.access_code)
     except AuthError as error:
+        # 이름 중복(409)도 등록된 이름을 알려 주므로 추측으로 센다.
+        if error.status in {401, 409}:
+            auth.attempts.failed(client)
         return error_response(error.status, error.code, error.message)
     # 토큰은 이 두 응답에서만 반환하며 프록시/브라우저에 캐시하지 않는다.
     value = AuthResult.model_validate(value).model_dump()

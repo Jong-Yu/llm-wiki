@@ -127,6 +127,15 @@ function workspaceDefaultFailure(): ApiFailure {
   );
 }
 
+/** 이름이 아니라 접속 코드나 시도 횟수 때문에 거절된 경우의 안내입니다. */
+const accessCodeMessages: Record<string, string> = {
+  access_code_required:
+    '이 서버는 접속 코드가 필요합니다. 관리자에게 받은 코드를 넣어 주세요.',
+  access_code_invalid: '접속 코드가 맞지 않습니다. 관리자에게 확인해 주세요.',
+  too_many_attempts:
+    '여러 번 실패해 잠시 막혔습니다. 10분쯤 뒤에 다시 시도해 주세요.',
+};
+
 /** 자격 증명은 main 메모리·선택한 보호 저장소에만 두고 공개 상태와 분리합니다. */
 export class ConnectionService {
   readonly #protection: ProtectedConnectionStore | undefined;
@@ -783,7 +792,11 @@ export class ConnectionService {
       controller,
       {
         method: 'POST',
-        body: { name: request.name },
+        // 옛 서버는 모르는 항목을 거절하므로 입력했을 때만 보냅니다.
+        body: {
+          name: request.name,
+          ...(request.accessCode ? { access_code: request.accessCode } : {}),
+        },
         loginDiagnostics: request.mode === 'login',
       },
     );
@@ -809,6 +822,9 @@ export class ConnectionService {
           'auth_outcome_unknown',
           '가입 결과를 확인하지 못했습니다. 같은 이름으로 로그인해 가입 여부를 확인하세요. 자동으로 다시 가입하지 않습니다.',
         );
+      const accessMessage = accessCodeMessages[response.error.code];
+      if (accessMessage)
+        return apiFailure(response.error.code, accessMessage, status);
       return apiFailure(
         response.error.code,
         request.mode === 'signup' && response.error.status === 409

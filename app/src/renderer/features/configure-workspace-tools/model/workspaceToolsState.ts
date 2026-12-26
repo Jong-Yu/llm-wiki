@@ -12,6 +12,18 @@ export function describeToolsConnectionFailure(
 ): ToolsFailure {
   if (error.code === 'auth_outcome_unknown' || error.status === 409)
     return { title: '로그인·가입 확인', detail: error.message };
+  if (
+    error.code === 'access_code_required' ||
+    error.code === 'access_code_invalid' ||
+    error.code === 'too_many_attempts'
+  )
+    return {
+      title:
+        error.code === 'too_many_attempts'
+          ? '잠시 뒤에 다시 시도해 주세요'
+          : '접속 코드를 확인해 주세요',
+      detail: error.message,
+    };
   if (error.code === 'unauthorized' || error.status === 401)
     return {
       title: '로그인하지 못했습니다',

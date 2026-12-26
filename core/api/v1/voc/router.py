@@ -31,9 +31,15 @@ async def submit_report(request: Request, token: Annotated[str, Depends(credenti
         raise RequestInputError(422, "invalid_screenshot", str(error)) from None
     attachments = value.attachments.model_dump(exclude_none=True) if value.attachments else None
 
+    limiter = request.app.state.auth.reports
+
     def execute():
         policy = request.app.state.policy
         user_id = policy.authenticate(token)
+        wait = limiter.retry_after(user_id)
+        if wait:
+            raise RequestInputError(429, "too_many_reports", "Too many error reports; try again later.")
+        limiter.failed(user_id)
 
         def before_commit():
             # 수신 이후 토큰이 회수되거나 다른 사용자에 연결되면 저장하지 않는다.

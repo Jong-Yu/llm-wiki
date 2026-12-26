@@ -31,6 +31,8 @@ class AccessContext(Model):
 
 class AuthRequest(Model):
     name: str = Field(min_length=1, max_length=160)
+    # 서버가 접속 코드를 켰을 때만 필요하다. 옛 앱은 보내지 않는다.
+    access_code: str | None = Field(default=None, max_length=64)
 
 
 class AuthResult(AccessContext):

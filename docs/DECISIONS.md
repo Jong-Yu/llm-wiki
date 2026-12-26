@@ -8,6 +8,7 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-207 | `access` | [이름 로그인에 팀 접속 코드와 시도 제한 더하기](domains/access/DECISIONS.md#d-207--이름-로그인에-팀-접속-코드와-시도-제한-더하기-2026-12-26) |
 | D-206 | `analysis` | [Claude로 추출할 때는 묶음을 절반 크기로 나누기](domains/analysis/DECISIONS.md#d-206--claude로-추출할-때는-묶음을-절반-크기로-나누기-2026-12-25) |
 | D-205 | `analysis` | [정하지 못한 관계는 문서 전체와 한 번 더 대조한 뒤 남은 것만 사람에게 묻기](domains/analysis/DECISIONS.md#d-205--정하지-못한-관계는-문서-전체와-한-번-더-대조한-뒤-남은-것만-사람에게-묻기-2026-12-24) |
 | D-204 | `sources` | [Word·Excel·PDF도 원본을 다시 열지 않아도 되게 읽는다](domains/sources/DECISIONS.md#d-204--wordexcelpdf도-원본을-다시-열지-않아도-되게-읽는다-2026-12-25) |

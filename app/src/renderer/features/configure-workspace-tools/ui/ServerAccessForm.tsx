@@ -47,7 +47,7 @@ export function ServerAccessForm({
     formState: { errors },
   } = useForm<ToolsConnectionValues>({
     resolver: zodResolver(toolsConnectionSchema),
-    defaultValues: { serverUrl, name },
+    defaultValues: { serverUrl, name, accessCode: '' },
   });
   // 실패했으면 이름·주소를 바로 고칠 수 있게 입력칸을 보입니다(시안 LG-07).
   const showRemembered =
@@ -58,8 +58,8 @@ export function ServerAccessForm({
     !!name &&
     !!serverUrl;
   /** 명시한 가입 또는 로그인만 수행하며 실패를 다른 작업으로 바꾸지 않습니다. */
-  function submit(values: ToolsConnectionValues): void {
-    void onConnect({ ...values, mode });
+  function submit({ accessCode, ...values }: ToolsConnectionValues): void {
+    void onConnect({ ...values, mode, ...(accessCode && { accessCode }) });
   }
   /** 입력은 보존하고 선택한 동작과 무관해진 이전 오류만 지웁니다. */
   function changeMode(next: 'login' | 'signup'): void {
@@ -146,6 +146,14 @@ export function ServerAccessForm({
               placeholder="https://wiki.example.com"
               description="관리자에게 받은 주소를 넣으세요."
               error={errors.serverUrl?.message}
+            />
+            <TextField
+              {...register('accessCode')}
+              label="접속 코드"
+              autoComplete="off"
+              spellCheck={false}
+              description="관리자에게 받은 코드가 있을 때만 넣으세요."
+              error={errors.accessCode?.message}
             />
           </>
         )}
