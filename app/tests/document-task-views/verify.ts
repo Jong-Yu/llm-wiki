@@ -381,6 +381,23 @@ assert.equal(
   1,
 );
 assert.equal(buildAnalysisProgressView(warned).cleanupWarningCount, 1);
+// 작성 기록을 확정하지 못한 저장은 완료로 두고 따로 알립니다. 문서가 바뀐 뒤에는 알리지 않습니다.
+assert.equal(completeView.authorshipPending, false);
+const unrecorded = structuredClone(completeDetail);
+assert.ok(unrecorded.receipts[0]?.receipt);
+unrecorded.receipts[0].receipt.audit_status = 'pending_reconcile';
+const unrecordedView = buildDocumentTaskView(linkedTask, {
+  analysis: unrecorded,
+});
+assert.equal(unrecordedView.state, 'complete');
+assert.equal(unrecordedView.authorshipPending, true);
+assert.equal(buildAnalysisProgressView(unrecorded).authorshipPending, true);
+assert.ok(unrecorded.receipts[0].current_output);
+unrecorded.receipts[0].current_output.status = 'changed';
+assert.equal(
+  buildDocumentTaskView(linkedTask, { analysis: unrecorded }).authorshipPending,
+  false,
+);
 const otherTask = {
   ...markdown,
   registration: {

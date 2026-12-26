@@ -90,6 +90,13 @@ export function AnalysisReceiptDetails({
               : '현재 문서의 반영 상태를 확인하지 못했습니다.'}
         </p>
       )}
+      {receipt.receipt?.audit_status === 'pending_reconcile' &&
+        receipt.current_output?.status !== 'changed' && (
+          <p>
+            본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시 저장하지
+            마세요.
+          </p>
+        )}
       {receipt.validation_report?.rule_results && (
         <details>
           <summary>자동 검사 결과</summary>

@@ -89,6 +89,8 @@ export type DocumentTaskView = {
   /** 보관한 원본은 그대로이고 변환한 글에서만 값을 가렸습니다. */
   maskedInConversion: boolean;
   cleanupWarningCount?: number;
+  /** 본문은 저장됐지만 저장할 때 작성 기록을 확정하지 못했습니다. */
+  authorshipPending?: boolean;
   textReviewScopes: readonly string[];
   textReviewUnits: readonly { label: string; content: string }[];
   primaryAction: { id: DocumentTaskAction; label: string } | null;

@@ -403,6 +403,8 @@ export const analysisReceiptSchema = z.object({
       review_status: z.literal('unreviewed'),
       execution: executionSchema.nullable().optional(),
       analysis_basis_revision: revision.nullable().optional(),
+      // 본문은 저장됐지만 작성 기록을 확정하지 못했을 때만 서버가 보냅니다.
+      audit_status: z.enum(['recorded', 'pending_reconcile']).optional(),
     })
     .catchall(z.json())
     .nullable(),

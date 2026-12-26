@@ -219,6 +219,21 @@ function cleanupWarnings(
   return count;
 }
 
+/** 현재 문서에 반영된 저장에서 작성 기록이 확정되지 않았는지 확인합니다. */
+function authorshipPending(
+  detail: AnalysisDetail | null,
+  targets: readonly string[],
+): boolean {
+  // 문서가 그 뒤 바뀌었다면 그 저장에서 이전 작성 기록도 정리됩니다.
+  return (detail?.receipts ?? []).some(
+    (item: AnalysisDetail['receipts'][number]): boolean =>
+      item.saved === true &&
+      item.receipt?.audit_status === 'pending_reconcile' &&
+      item.current_output?.status !== 'changed' &&
+      targets.includes(item.receipt.document),
+  );
+}
+
 /** 부분 결과는 저장 영수증·첫 본문 참조로 확인하며 추출 완료와 구별합니다. */
 function savedResults(
   title: string,
@@ -693,6 +708,7 @@ export function buildDocumentTaskView(
       (conversion?.cleanupWarning ? 1 : 0) +
         cleanupWarnings(detail, [task.targetDocument]),
     ),
+    authorshipPending: authorshipPending(detail, [task.targetDocument]),
     textReviewScopes: reviewScopes,
     textReviewUnits: textReviewUnits(conversion, reviewScopes),
     primaryAction,
@@ -788,6 +804,7 @@ export function buildAnalysisProgressView(
     warnings: [],
     ...sensitiveNotes([], [], job.conversion ?? null),
     cleanupWarningCount: cleanupWarnings(detail, targets),
+    authorshipPending: authorshipPending(detail, targets),
     textReviewScopes: [],
     textReviewUnits: [],
     // 쓰기 권한만으로 실행 준비를 추정하지 않습니다. 조회는 항상 새 실행과 분리합니다.

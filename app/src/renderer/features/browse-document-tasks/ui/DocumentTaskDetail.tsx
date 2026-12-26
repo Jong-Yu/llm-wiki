@@ -265,6 +265,12 @@ export function DocumentTaskDetail({
           있습니다. 저장을 다시 실행하지 마세요.
         </p>
       )}
+      {task.authorshipPending && (
+        <p className="m-0 rounded-md bg-warning-soft p-3 text-sm" role="status">
+          본문은 저장되었으며 작성 기록은 확인 대기 중입니다. 다시 저장하지
+          마세요.
+        </p>
+      )}
       {executionContent}
       {!done && (
         <footer className={styles.progressFooter}>

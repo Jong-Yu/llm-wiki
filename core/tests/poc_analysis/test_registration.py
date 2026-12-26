@@ -128,6 +128,31 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(graph['receipt']['source_revision'], receipt['receipt']['source_revision'])
         self.assertEqual(self.query()['result_summary']['status'], 'complete')
 
+    def test_unfinished_authorship_is_reported_without_repeating_the_save(self):
+        self.new(); self.claim()
+        args, _, parts = self.prepare('prepare_wiki')
+        args.update(content=parts['data/registration.md'], expected_revision=None)
+        with patch('core.modules.documents.changes.finish', side_effect=OSError('simulated audit failure')):
+            saved = self.results.write_wiki(self.job_id, **args)
+        self.assertEqual((saved['state'], saved['saved']), ('complete', True))
+        reported = {'audit_status': 'pending_reconcile', 'audit_error': 'OSError'}
+        self.assertEqual({key: saved['receipt'][key] for key in reported}, reported)
+        journal = (self.store.history_dir / 'pump.md' / 'changes.json').read_bytes()
+        replay = self.results.write_wiki(self.job_id, **args)
+        read = self.results.query(self.job_id, **self.scope, request_id=args['request_id'], authorize=self.auth)
+        self.assertEqual((replay['replayed'], replay['receipt']), (True, saved['receipt']))
+        self.assertEqual((read['receipt'], read['current_output']['status']), (saved['receipt'], 'current'))
+        self.assertEqual((self.store.history_dir / 'pump.md' / 'changes.json').read_bytes(), journal)
+        # 작성 기록이 남지 않아도 같은 작업의 관계 저장은 이어진다.
+        graph, _ = self.graph_args()
+        self.assertEqual(self.results.generate_ontology(self.job_id, **graph)['state'], 'complete')
+        self.assertEqual(self.query()['result_summary']['status'], 'complete')
+
+    def test_finished_authorship_keeps_the_existing_receipt_shape(self):
+        self.new(); self.claim()
+        _, saved = self.save_markdown()
+        self.assertFalse({'audit_status', 'audit_error'} & set(saved['receipt']))
+
     def test_preservation_diagnostics_use_the_fixed_markdown(self):
         for reference in (False, True):
             self.request.update(request_id=uuid4().hex, document='reference.md' if reference else 'pump.md')

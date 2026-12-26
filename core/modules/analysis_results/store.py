@@ -423,7 +423,8 @@ class ResultStore:
                                      reason="preserve_source" if registration(job) is not None else "analysis_wiki")
             result = {"source_revision": result.revision, "graph_revision": None, "changed": result.changed,
                       "history_entry": result.history_path.name if result.history_path is not None else None,
-                      "cleanup_failures": cleanup_details(self.store.data_dir, result.cleanup_failures)}
+                      "cleanup_failures": cleanup_details(self.store.data_dir, result.cleanup_failures),
+                      "audit_status": result.audit_status, "audit_error": result.audit_error}
         else:
             # 함수 호출의 **딕셔너리는 각 항목을 이름 있는 인자로 펼친다.
             # 예: {"entities": [...]} → generate(..., entities=[...]).
@@ -445,6 +446,9 @@ class ResultStore:
         receipt["history_entry"] = result.get("history_entry")
         if stage == "prepare_wiki":
             receipt["authorship_entry_created"] = authorship_entry_created and result["changed"]
+            if result["audit_status"] != "recorded":
+                # 본문은 저장됐고 작성 이력만 확정되지 않았다. 정상 영수증의 모양은 바꾸지 않는다.
+                receipt.update(audit_status=result["audit_status"], audit_error=result["audit_error"])
         else:
             observed = self._observe(receipt, actor)
         if observed["status"] == "current":
