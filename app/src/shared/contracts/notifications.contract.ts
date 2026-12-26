@@ -1,7 +1,10 @@
 import { z } from 'zod';
 import { isDocumentPath, sourceFormatSchema } from './documents.contract';
 import { sourceExpectedScopeSchema } from './sources.contract';
-import { conversionReportSchema } from './sourceConversion.contract';
+import {
+  conversionReportSchema,
+  MAX_CONVERSION_UNITS,
+} from './sourceConversion.contract';
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
@@ -297,7 +300,7 @@ export const notificationDetailDataSchema = z.object({
           .array(
             conversionReportSchema.shape.units.element.omit({ content: true }),
           )
-          .max(10000),
+          .max(MAX_CONVERSION_UNITS),
       }),
       revision,
       components: z.record(z.string(), z.string().max(4 * 1024 * 1024)),

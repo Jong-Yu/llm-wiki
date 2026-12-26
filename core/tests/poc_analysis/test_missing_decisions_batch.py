@@ -1,9 +1,12 @@
 """여러 미발견 관계 판단을 한 번에 보내는 missing-decisions/batch를 격리 서버에서 검사한다."""
 from copy import deepcopy
 from itertools import permutations
+from unittest.mock import patch
 from uuid import uuid4
 
 from core.api.dependencies import access_value
+from core.common.json_codec import canonical_json_hash
+from core.modules.analysis_inputs.contracts import InputCorruptError
 from core.modules.analysis_proposals.store import ProposalStore
 from core.modules.ontology.store import OntologyStore
 from core.tests.poc_mcp.test_server_integration import ServerFixture
@@ -63,6 +66,41 @@ class MissingDecisionBatchTests(ServerFixture):
         changed = self.client.post(self.path + "/missing-decisions/batch", json={**body, "reason": "다른 이유"},
                                    headers=self.headers())
         self.assertEqual(changed.status_code, 409, changed.text)
+
+    def test_single_decision_cannot_reuse_batch_item_id(self):
+        first, second = self.missing()
+        identifier = uuid4().hex
+        route = self.path + "/missing-decisions"
+        batch = self.body([{"decision_id": identifier, "old_claim_id": first}])
+        saved = self.client.post(route + "/batch", json=batch, headers=self.headers()).json()["data"]
+        single = {**batch, "request_id": identifier, "expected_state_revision": saved["state_revision"],
+                  "old_claim_id": second}
+        del single["items"]
+        rejected = self.client.post(route, json=single, headers=self.headers())
+        self.assertEqual(rejected.status_code, 409)
+        current = self.client.get(self.path, headers=self.headers()).json()["data"]
+        self.assertEqual(current["state_revision"], saved["state_revision"])
+        single["request_id"] = uuid4().hex
+        accepted = self.client.post(route, json=single, headers=self.headers()).json()["data"]
+        replay = self.client.post(route, json=single, headers=self.headers()).json()["data"]
+        self.assertEqual(len(accepted["decisions"]), 2)
+        self.assertEqual(replay["state_revision"], accepted["state_revision"])
+
+    def test_ambiguous_existing_decisions_block_resolution_and_completion(self):
+        scope = self.policy.authorize(self.token, self.tenant, "read")
+        proposals = ProposalStore(scope.store, access_value(scope))
+        proposal_id = self.proposal["proposal_id"]
+        path, manifest, basis, state = proposals._load(proposal_id)
+        identifier = uuid4().hex
+        state["decisions"] = [dict(decision_id=identifier, old_claim_id=claim, action="reextract")
+                              for claim in self.missing()]
+        revision = canonical_json_hash(state)
+        with patch.object(proposals, "_load", return_value=(path, manifest, basis, state)):
+            with self.assertRaises(InputCorruptError):
+                proposals.submit(proposal_id, uuid4().hex, revision, self.proposal["submission"], [identifier],
+                                 before_commit=self.fail)
+            with self.assertRaises(InputCorruptError):
+                proposals.complete(proposal_id, uuid4().hex, revision, "0" * 64, [], "확인", before_commit=self.fail)
 
     def test_hundred_decisions_use_one_event_then_continue_from_confirmed_revision(self):
         entities = [{"id": f"s{i}", "label": f"System{i}", "type": "system", "evidence": f"System{i}"}

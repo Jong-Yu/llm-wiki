@@ -46,6 +46,53 @@ def windows_checkpoint_reads():
 
 
 class SupervisionTest(unittest.IsolatedAsyncioTestCase):
+    async def test_client_keeps_newer_unread_checkpoint_on_cancel_or_report_failure(self):
+        from core.client.source_conversion_report import Conversion
+        source = dict(source_id='a' * 32, source_version='b' * 32,
+                      source_sha256='c' * 64, registration_revision='d' * 64)
+        catalog = dict(source_id=source['source_id'], current_version=source['source_version'],
+                       registration_revision=source['registration_revision'], access=dict(user_id='fixture'),
+                       versions=[dict(**source, format='pdf')])
+        for cancel in (True, False):
+            with self.subTest(cancel=cancel), TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                flag = root / 'cancel'
+                process = SimpleNamespace(stdin=SimpleNamespace(close=lambda: None), returncode=None, wait=AsyncMock())
+                write = conversion.atomic_json
+
+                async def read(path, *, final=False):
+                    if final:
+                        raise conversion.CheckpointReadError(PermissionError(errno.EACCES, '공유 충돌'))
+                    report = Conversion('pdf')
+                    report.add('one', dict(kind='pages', start=1, end=1), '첫 쪽', 'pdf_text')
+                    cached = json.loads(json.dumps(report.result))
+                    report.add('two', dict(kind='pages', start=2, end=2), '둘째 쪽', 'pdf_text')
+                    write(path, report.finish())
+                    if cancel:
+                        flag.touch()
+                    else:
+                        process.returncode = 0
+                    return cached
+
+                def save(path, value):
+                    if not cancel and path.name == 'report.json':
+                        raise OSError('보고 저장 실패')
+                    write(path, value)
+
+                with patch.object(conversion, 'api_call', return_value=catalog), \
+                        patch.object(conversion, 'download', return_value=root / 'original'), \
+                        patch.object(conversion, 'is_windows', return_value=False), \
+                        patch.object(asyncio, 'create_subprocess_exec', return_value=process), \
+                        patch.object(conversion, 'stop_worker'), patch.object(conversion, 'read_checkpoint', read), \
+                        patch.object(conversion, 'atomic_json', save):
+                    result = await conversion.convert_source(base_url='http://127.0.0.1:8766', tenant='test',
+                        token='fixture', source_ref=source, work_dir=root / 'work', http=object(), cancel_file=flag)
+                self.assertEqual(result['state'], 'cancelled' if cancel else 'failed')
+                checkpoint = json.loads((Path(result['work_dir']) / 'conversion.json').read_text())
+                self.assertEqual([unit['unit_id'] for unit in checkpoint['units']], ['one', 'two'])
+                self.assertEqual(json.loads(Path(result['result_file']).read_text()), result['conversion'])
+                self.assertEqual(len(result['conversion']['units']), 1)
+
     async def worker(self, directory, *, count=4, pause=.05, linger=0,
                      timeout=conversion.MAX_CONVERSION_SECONDS,
                      idle_timeout=conversion.MAX_IDLE_SECONDS, scale=1, script=SCRIPT,

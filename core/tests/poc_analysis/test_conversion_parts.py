@@ -53,6 +53,51 @@ class ConversionTransportPolicyTests(unittest.TestCase):
 class ConversionPartsTest(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = preview_tests.SourcePreviewTests.asyncSetUp
 
+    async def test_xlsx_structure_and_notes_survive_whole_and_split_reports(self):
+        from io import BytesIO
+        from openpyxl import Workbook
+        from openpyxl.comments import Comment
+        from core.common.access import access_dict
+        from core.modules.analysis_plans import conversion_parts
+        scope = self.policy.authorize(self.user['token'], self.tenant, 'source_write')
+        actor = access_dict(scope)
+        workbook = Workbook()
+        workbook.active['A1'] = '금액'
+        workbook.active['A1'].comment = Comment('잠정 값', '작성자')
+        raw = BytesIO()
+        workbook.save(raw)
+        raw.seek(0)
+        staged = self.sources.stage(raw, kind='file', title='현황', format='xlsx', filename='현황.xlsx')
+        receipt = self.sources.commit(staged, tenant=self.tenant, user_id=self.user['user_id'],
+                                      request_id=uuid4().hex, authorize=lambda: actor)['receipt']
+        catalog = self.sources.get_source(receipt['source_id'])
+        source = {key: catalog['versions'][-1][key] for key in ('source_id', 'source_version', 'source_sha256')}
+        source['registration_revision'] = catalog['registration_revision']
+        plans = PlanStore(scope.store, actor)
+        # 이전 변환기는 통합 문서 구조와 메모를 서로 다른 단위로 보냈다.
+        structure = dict(unit_id='workbook-structure', location=dict(kind='whole'), content='통합 문서 구조')
+        notes = dict(unit_id='workbook-notes', location=dict(kind='whole'), content='### 메모\n- Sheet!A1: 잠정 값')
+        cell = dict(unit_id='sheet-1-A1', location=dict(kind='cells', sheet='Sheet', cells='A1'), content='금액')
+        units = [structure, cell, notes]
+        body = dict(source_ref=source, method='xlsx_values', complete=True, unread_ranges=[], warnings=[])
+        for invalid in ([structure, dict(notes, unit_id='other')], [notes, notes], [cell, dict(cell, unit_id='other')]):
+            with self.assertRaises(ValueError):
+                plans.conversion(dict(body, request_id=uuid4().hex, units=invalid), lambda: actor)
+        for split in (False, True):
+            with self.subTest(split=split):
+                request = dict(body, request_id=uuid4().hex)
+                if split:
+                    refs = []
+                    for index, group in enumerate((units[:2], units[2:])):
+                        part = plans.conversion(dict(body, request_id=uuid4().hex, units=group,
+                            conversion_request_id=request['request_id'], part_index=index), lambda: actor, part=True)
+                        refs.append(dict(part_id=part['manifest']['id'], part_revision=part['revision']))
+                    saved = conversion_parts.complete(plans, dict(request, parts=refs), lambda: actor)
+                else:
+                    saved = plans.conversion(dict(request, units=units), lambda: actor)
+                loaded = plans.read('conversions', saved['manifest']['id'], saved['revision'])
+                self.assertEqual(loaded['components'], {unit['unit_id']: unit['content'] for unit in units})
+
     async def test_no_checkpoint_failed_attempt_is_preserved_and_can_receive_explicit_whole_input(self):
         from core.client.source_conversion import convert_source
         from core.client.source_conversion_report import empty_conversion

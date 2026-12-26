@@ -9,6 +9,8 @@ import { analysisLocationSchema } from './workspace.contract';
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
+// 전체 보고는 최대 64부분 × 부분당 1,000단위다(D-204).
+export const MAX_CONVERSION_UNITS = 64_000;
 export const SOURCE_CONVERSION_CHANNELS = {
   start: 'source-conversion:start',
   read: 'source-conversion:read',
@@ -57,7 +59,7 @@ export const conversionReportSchema = z
         'pptx_text',
       ])
       .nullable(),
-    units: z.array(conversionUnitSchema).max(10000),
+    units: z.array(conversionUnitSchema).max(MAX_CONVERSION_UNITS),
     complete: z.boolean(),
     unread_ranges: z.array(z.string().max(1000)).max(100),
     warnings: z.array(z.string().max(1000)).max(100),
@@ -173,7 +175,7 @@ export function conversionNeedsTextReview(
     report?.complete === false &&
     report.unread_ranges.length > 0 &&
     report.unread_ranges.every((range: string): boolean =>
-      /^(?:page|slide|frame) [1-9][0-9]*: ocr_low_or_missing_confidence_text_retained_manual_review_required$/.test(
+      /^(?:(?:page|slide|frame|block) [1-9][0-9]*|workbook): ocr_low_or_missing_confidence_text_retained_manual_review_required$/.test(
         range,
       ),
     ) &&

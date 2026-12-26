@@ -187,9 +187,13 @@ def prepare(self, job_id, *, tenant, user_id, run_id, expected_job_revision, sta
             manifest["component_references"] = references
             # 큰 보존 본문은 서버가 확인한 불변 참조를 유지하고 페이지로 전달한다.
             # 일반 분석 묶음·HTTP/MCP 요청·개별 AI 프롬프트 한도는 늘리지 않는다.
-            assembled_bytes = len(capture.encoded(manifest).encode("utf-8")) + sum(
-                len(component.encode("utf-8")) for component in components.values())
-            if assembled_bytes > limits.MAX_BUNDLE_BYTES:
+            manifest_bytes = len(capture.encoded(manifest).encode("utf-8"))
+            if manifest_bytes > limits.MAX_MANIFEST_BYTES:
+                # 그래프가 큰 맥락은 일반 묶음 한도 안에서 구성 파일로 한 번만 보관한다.
+                del references["data/context.json"]
+                manifest_bytes = len(capture.encoded(manifest).encode("utf-8"))
+            assembled_bytes = manifest_bytes + sum(item["size_bytes"] for item in manifest["components"].values())
+            if assembled_bytes > limits.MAX_BUNDLE_BYTES and "data/context.json" in references:
                 manifest.update(input_mode=limits.REGISTRATION_REFERENCE_MODE,
                                 input_budget_bytes=limits.MAX_REGISTRATION_BUNDLE_BYTES)
         revision = files.digest(capture.encoded(manifest).encode("utf-8"))

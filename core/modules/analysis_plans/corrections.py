@@ -12,7 +12,7 @@ MAX_EFFECTIVE_TEXT_BYTES = 20 * 1024 * 1024
 SOURCE_KEYS = ('source_id', 'source_version', 'source_sha256', 'registration_revision')
 TARGET_FIELDS = ('page', 'unit_id', 'whole_document')
 PAGE_RANGE = re.compile(r'^page ([1-9][0-9]*): (.+)$')
-UNIT_RANGE = re.compile(r'^(slide|frame) ([1-9][0-9]*): (.+)$')
+UNIT_RANGE = re.compile(r'^(slide|frame|block) ([1-9][0-9]*): (.+)$')
 LOW = 'ocr_low_or_missing_confidence_text_retained_manual_review_required'
 BLOCKED = re.compile(r'checkpoint|encrypted|password|corrupt|dependency_missing|language_load|'
                      r'engine_failed|conversion_cancelled|conversion_.*failed|worker|memory|resources|'
@@ -47,9 +47,16 @@ def range_target(manifest, components, value):
     page = PAGE_RANGE.fullmatch(value)
     if page and int(page[1]) <= 1000000:
         return dict(page=int(page[1]))
+    if value == 'workbook: ' + LOW and manifest.get('method') == 'xlsx_values':
+        matches = [unit for unit in manifest['units'] if unit['location']['kind'] == 'whole']
+        if (len(matches) == 1 and matches[0]['unit_id'] in {'workbook-structure', 'workbook-notes'}
+                and matches[0]['unit_id'] in components):
+            return unit_target(matches[0])
     match = UNIT_RANGE.fullmatch(value)
     if match:
         kind, number = match[1] + 's', int(match[2])
+        if kind == 'blocks' and (manifest.get('method') != 'docx_text' or match[3] != LOW):
+            return dict(whole_document=True)
         # 이미지 OCR은 경고에 frame N을, 저장 단위에는 pages N과 frame-N을 쓴다.
         kinds = (kind, 'pages') if kind == 'frames' and manifest.get('method') == 'ocr' else (kind,)
         matches = [unit for unit in manifest['units'] if unit['location'].get('kind') in kinds
@@ -57,6 +64,8 @@ def range_target(manifest, components, value):
         if (len(matches) == 1 and matches[0]['unit_id'] in components
                 and matches[0]['location']['start'] == matches[0]['location']['end'] == number):
             unit = matches[0]
+            if kind == 'blocks' and unit['unit_id'] != f'block-{number}':
+                return dict(whole_document=True)
             if unit['location']['kind'] != 'pages' or (number <= 1000000 and unit['unit_id'] == f'frame-{number}'):
                 return unit_target(unit)
     return dict(whole_document=True)

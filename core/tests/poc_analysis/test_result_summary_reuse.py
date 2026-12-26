@@ -58,6 +58,26 @@ class ResultSummaryReuseTests(unittest.TestCase):
         self.assertEqual(len(reused.call_args_list), 2)
         self.assertEqual(self.snapshot(), before)
 
+    def test_reclaimed_run_cannot_change_saved_basis_in_either_request_order(self):
+        fixture = self.fixture
+        job = fixture.query()
+        fixture.jobs.update(fixture.job_id, **fixture.scope, run_id=job["run_id"],
+                            expected_job_revision=job["job_revision"], reported_status="failed", authorize=fixture.auth)
+        fixture.claim(reclaim=True)
+        for request_id in ("f" * 32, "0" * 32):
+            with self.subTest(request_id=request_id):
+                current = fixture.query()
+                args = dict(self.arguments, request_id=request_id, run_id=current["run_id"],
+                            expected_job_revision=current["job_revision"])
+                with self.assertRaises(ResultError) as failure:
+                    fixture.results.write_wiki(fixture.job_id, **args)
+                self.assertEqual(failure.exception.code, "invalid_submission")
+                summary = fixture.query()["result_summary"]
+                self.assertEqual((summary["status"], summary["saved_count"]), ("partial", 1))
+                bases = {item["request_id"]: item["basis_current"] for item in summary["results"]}
+                self.assertTrue(bases[self.arguments["request_id"]])
+                self.assertIsNone(bases[request_id])
+
     def test_reuse_ends_with_each_summary_and_default_external_load_stays_uncached(self):
         with patch.object(files, "load", wraps=files.load) as loaded:
             first = self.summary()

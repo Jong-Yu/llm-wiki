@@ -384,11 +384,21 @@ class ProposalStore:
         with source_files.coordination(self.store):
             return self._view(proposal_id)
 
-    def _basis_and_state(self, proposal_id, expected_state_revision):
+    @staticmethod
+    def _check_decision_ids(state, new_ids=()):
+        """한 판단 ID가 여러 누락 관계의 대응 근거가 되지 않게 한다."""
+        used = {item["decision_id"] for item in state["decisions"]}
+        if len(used) != len(state["decisions"]):
+            raise limits.InputCorruptError("같은 판단 ID가 여러 번 기록되어 있습니다.")
+        if new_ids and (used | set(state["requests"]) | set(state["applications"])).intersection(new_ids):
+            raise limits.InputConflictError("proposal_request_conflict")
+
+    def _basis_and_state(self, proposal_id, expected_state_revision, *, new_decision_ids=()):
         """수정 시점의 초안 상태와 원문 기준을 함께 검사한다."""
         path, manifest, basis, state = self._load(proposal_id)
         if canonical_json_hash(state) != expected_state_revision:
             raise limits.InputConflictError("proposal_state_changed")
+        self._check_decision_ids(state, new_decision_ids)
         self._current(basis)
         return path, manifest, basis, state
 
@@ -570,7 +580,8 @@ class ProposalStore:
                 if state["requests"][request_id] != fingerprint:
                     raise limits.InputConflictError("proposal_request_conflict")
                 return self._view(proposal_id, replayed=True)
-            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision)
+            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision,
+                                                         new_decision_ids=[request_id])
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
             manifest, submission, normalized = self._read_candidate(path, state["candidate"])
@@ -640,12 +651,9 @@ class ProposalStore:
                 if state["requests"][request_id] != fingerprint:
                     raise limits.InputConflictError("proposal_request_conflict")
                 return self._view(proposal_id, replayed=True)
-            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision)
+            path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision, new_decision_ids=ids)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
                 raise limits.InputConflictError("proposal_candidate_changed")
-            used = set(state["requests"]) | set(state["applications"]) | {item["decision_id"] for item in state["decisions"]}
-            if used & set(ids):
-                raise limits.InputConflictError("proposal_request_conflict")
             _, _, normalized = self._read_candidate(path, state["candidate"])
             current = {item["claim_id"] for item in claims(normalized)}
             previous = {claim["claim_id"]: claim for claim in basis["previous"]["claims"]}
@@ -690,6 +698,7 @@ class ProposalStore:
                 return self._view(proposal_id, replayed=True)
             if canonical_json_hash(state) != expected_state_revision or state["candidate"] is None:
                 raise limits.InputConflictError("proposal_state_changed")
+            self._check_decision_ids(state)
             applied = [self._receipt(path, state, key) for key in state["applications"]]
             applied = [item for item in applied if item["saved"] is True and item["candidate_ref"] == state["candidate"]]
             if not applied:

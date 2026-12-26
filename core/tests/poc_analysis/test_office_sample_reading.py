@@ -13,6 +13,7 @@ from core.client import transport as client_transport
 from core.client.ai.lease import LeaseKeeper
 from core.client.source_conversion_worker import Checkpoints
 from core.modules.analysis_jobs.wiki_render import render
+from core.modules.analysis_plans import corrections
 
 
 def character(char, left, y=100, width=10):
@@ -20,6 +21,28 @@ def character(char, left, y=100, width=10):
 
 
 class PdfTextTests(unittest.TestCase):
+    def test_table_owns_only_characters_inside_its_borders(self):
+        rows = [(y, 0, 160) for y in (150, 200, 250)]
+        columns = [(x, 150, 250) for x in (0, 80, 160)]
+        for tail in ("-1%", "-10%", "-23%", "10"):
+            with self.subTest(tail=tail):
+                items = []
+                for y, left, right in ((220, "항목", "수치"), (170, "합계", "10"), (120, tail, "")):
+                    items.extend(character(c, 10 + i * 10, y) for i, c in enumerate(left))
+                    if right:
+                        items.append(character(" ", 40, y))
+                        items.extend(character(c, 90 + i * 10, y) for i, c in enumerate(right))
+                        items.extend([character("\r", 110, y), character("\n", 110, y)])
+                table = tables._table(rows, columns, items)
+                original = f"항목 수치\n합계 10\n{tail}"
+                text, count = tables.replace_tables(original, [table])
+                self.assertEqual(count, 1)
+                self.assertIn("| 합계 | 10 |", text)
+                self.assertEqual(text.splitlines()[-1], tail)
+                changed = original.replace("합계 10", "합계 -10%")
+                self.assertEqual(tables.replace_tables(changed, [table]), (changed, 0))
+                self.assertEqual(tables.replace_tables(original, [table, table]), (original, 0))
+
     def read(self, characters):
         return "".join(item[0] for item in tables._in_reading_order(characters))
 
@@ -51,6 +74,21 @@ def picture():
 
 
 class WordTests(unittest.TestCase):
+    def test_unresolved_picture_requires_review_of_the_block_with_its_text(self):
+        def build(document):
+            document.add_paragraph("본문")
+            document.add_picture(BytesIO(picture()), width=3_000_000)
+        found = dict(text="합계 19", origin="ai_picture_reading", low_confidence=True,
+                     warnings=["ai_and_ocr_numbers_differ"])
+        value = self.convert(build, read=found)
+        self.assertFalse(value["complete"])
+        self.assertIn("block 2: ai_and_ocr_numbers_differ", value["warnings"])
+        self.assertEqual(value["unread_ranges"], [f"block 2: {corrections.LOW}"])
+        components = {unit["unit_id"]: unit["content"] for unit in value["units"]}
+        self.assertIn("합계 19", components["block-2"])
+        self.assertEqual(corrections.review_targets(value, components), [dict(unit_id="block-2")])
+        self.assertFalse(corrections.needs_input(dict(manifest=value, components=components), dict(unit_id="block-2")))
+
     def convert(self, build, *, ocr="auto", read=None):
         from docx import Document
         document = Document()
@@ -125,6 +163,46 @@ class WordTests(unittest.TestCase):
 
 
 class ExcelTests(unittest.TestCase):
+    def test_picture_review_targets_the_workbook_even_when_the_anchor_has_a_cell_value(self):
+        from openpyxl import Workbook
+        from openpyxl.drawing.image import Image as SheetImage
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet["B2"] = "원래 셀"
+        sheet.add_image(SheetImage(BytesIO(picture())), "B2")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "original"
+            workbook.save(path)
+            with patch.object(formats, "picture_reader", return_value=lambda raw: dict(text="합계 19", low_confidence=True)):
+                value = formats.convert_file(path, "xlsx")
+        self.assertFalse(value["complete"])
+        self.assertEqual(value["unread_ranges"], [f"workbook: {corrections.LOW}"])
+        components = {unit["unit_id"]: unit["content"] for unit in value["units"]}
+        self.assertEqual(corrections.review_targets(value, components), [dict(unit_id="workbook-structure")])
+        self.assertIn("### Sheet!B2", components["workbook-structure"])
+        self.assertIn("합계 19", components["workbook-structure"])
+
+    def test_workbook_notes_share_one_location_and_render_like_separate_notes(self):
+        from openpyxl import Workbook
+        from openpyxl.comments import Comment
+        workbook = Workbook()
+        workbook.active["A1"] = "항목"
+        workbook.active["A1"].comment = Comment("메모 내용", "작성자")
+        workbook.create_sheet("빈 시트")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "original"
+            workbook.save(path)
+            value = formats.convert_file(path, "xlsx", ocr="never")
+        whole = [unit for unit in value["units"] if unit["location"]["kind"] == "whole"]
+        self.assertEqual(len(whole), 1)
+        text = WordTests.body(self, value)
+        self.assertIn("내용이 없는 시트: 빈 시트", text)
+        self.assertEqual(text.count("Sheet!A1: 메모 내용"), 1)
+        structure, notes = whole[0]["content"].split("### 메모", 1)
+        old = [{**whole[0], "content": structure}, *value["units"][1:],
+               dict(unit_id="workbook-notes", location=dict(kind="whole"), content="### 메모" + notes)]
+        self.assertEqual(text, WordTests.body(self, {**value, "units": old}))
+
     def test_pictures_comments_and_charts_do_not_block_the_workbook(self):
         from openpyxl import Workbook
         from openpyxl.chart import BarChart, Reference

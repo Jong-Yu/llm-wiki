@@ -192,6 +192,42 @@ export async function verifyImportProcessing(
   assert.equal(ocrFrame.getSnapshot().canExecute, false);
   const reviewReport = review.report;
   assert.ok(reviewReport && review.reference);
+  for (const format of ['docx', 'xlsx'] as const) {
+    const word = format === 'docx';
+    const item = { ...task.item, format };
+    const conversion: SourceConversionRun = {
+      ...review,
+      format,
+      report: {
+        ...reviewReport,
+        method: word ? 'docx_text' : 'xlsx_values',
+        unread_ranges: [
+          `${word ? 'block 2' : 'workbook'}: ocr_low_or_missing_confidence_text_retained_manual_review_required`,
+        ],
+        units: [
+          {
+            unit_id: word ? 'block-2' : 'workbook-structure',
+            location: word
+              ? { kind: 'blocks', start: 2, end: 2 }
+              : { kind: 'whole' },
+            content: '[그림 속 글자 · AI 전사]\n합계 19',
+          },
+        ],
+      },
+    };
+    const session = new ImportProcessingSession(
+      scope,
+      { item, cleanupWarningCount: 0 },
+      task.targetDocument,
+      true,
+      { ...api, conversionRead: async () => ({ ok: true, data: conversion }) },
+      { task: { ...task, item }, conversion, analysis: null, errors: [] },
+    );
+    await session.begin();
+    assert.equal(session.getSnapshot().phase, 'conversion_review', format);
+    assert.equal(session.getSnapshot().canPrepare, false);
+    assert.equal(calls.register, 0);
+  }
   const slides = [121, 122, 124, 128, 136];
   const slideReview: SourceConversionRun = {
     ...review,

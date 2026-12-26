@@ -17,6 +17,7 @@ from core.modules.sources.store import SourceStore
 from core.modules.sources import files
 from core.modules.sources.contracts import IMAGE_FORMATS, identifier
 from .contracts import ConversionCommand, PlanCommand
+from .conversion_parts import add_location
 
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 MAX_RECORDS = 1000
@@ -118,7 +119,8 @@ class PlanStore:
         units = value["units"]
         if len({unit["unit_id"] for unit in units}) != len(units):
             raise ValueError("Conversion unit IDs must be distinct")
-        if len({canonical_json_hash(unit["location"]) for unit in units}) != len(units):
+        seen = {}
+        if not all(add_location(seen, value["method"], unit) for unit in units):
             raise ValueError("Conversion locations must be distinct")
         if any(len(text) > 1000 for text in [*value["unread_ranges"], *value["warnings"]]):
             raise ValueError("Bounded warnings and unread ranges are required")

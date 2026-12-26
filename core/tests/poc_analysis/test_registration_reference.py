@@ -40,6 +40,38 @@ class RegistrationReferenceTests(unittest.TestCase):
             sha256=manifest['components']['data/registration.md']['sha256']), expected_revision=None)
         return args, manifest, parts
 
+    def test_large_graph_context_is_readable_after_registration_preparation(self):
+        from core.modules.ontology.store import OntologyStore
+        evidence = [' '.join(f'항목{i}' for i in range(start, start + 100)) for start in range(0, 600, 100)]
+        revision = self.store.save('context.md', '\n'.join(evidence), expected_revision=None).revision
+        entities = [dict(id=f'item{i}', type='system', label=f'항목{i}', evidence=evidence[i // 100]) for i in range(600)]
+        OntologyStore(self.store).generate('context.md', revision, entities, [])
+        self.new(); self.claim()
+        job = self.query()
+        fixed = self.inputs.prepare(self.job_id, **self.scope, run_id=job['run_id'],
+            expected_job_revision=job['job_revision'], stage='prepare_wiki', authorize=self.auth,
+            context_documents=[dict(document='context.md', required=True, reason='참고 자료')])
+        self.assertTrue(fixed['input_ready'])
+        args = dict(**self.scope, run_id=job['run_id'], bundle_id=fixed['bundle_id'],
+                    bundle_revision=fixed['bundle_revision'], authorize=self.auth)
+        manifest = self.inputs.read(self.job_id, **args)['manifest']
+        self.assertNotIn('data/context.json', manifest['component_references'])
+        self.assertGreater(manifest['components']['data/context.json']['size_bytes'], 1024 * 1024)
+        self.assertIn(evidence[0], self.inputs.read(self.job_id, **args, component='data/context.json')['content'])
+        self.assertIn(self.text, self.inputs.read(self.job_id, **args, component='data/registration.md')['content'])
+
+    def test_oversized_manifest_is_rejected_before_publication(self):
+        path = self.store.data_dir / '_test-manifest'
+        with self.assertRaises(contracts.InputLimitError):
+            files.publish(self.store, path, {'components': {}, 'label': '한' * 350000}, {})
+        self.assertFalse(path.exists())
+        self.new(); self.claim()
+        before = self.query()['job_revision']
+        with patch.object(contracts, 'MAX_MANIFEST_BYTES', 1024), self.assertRaises(contracts.InputLimitError):
+            self.prepare('prepare_wiki')
+        self.assertEqual(self.query()['job_revision'], before)
+        self.assertFalse(list((self.jobs.job_root(self.job_id) / 'inputs').glob('*')))
+
     def test_large_reference_exact_save_and_old_history_read(self):
         self.large()
         args, manifest, parts = self.reference_args()

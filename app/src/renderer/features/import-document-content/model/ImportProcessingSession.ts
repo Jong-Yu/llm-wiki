@@ -286,14 +286,34 @@ export class ImportProcessingSession {
     )
       return false;
     return report.unread_ranges.every((range: string): boolean => {
-      const scope = /^(page|slide|frame) ([1-9][0-9]*):/.exec(range);
+      // Excel 그림은 셀 값과 분리된 통합 문서 단위에만 연결한다.
+      if (range.startsWith('workbook:')) {
+        const whole = report.units.filter(
+          (unit: (typeof report.units)[number]): boolean =>
+            unit.location.kind === 'whole',
+        );
+        const found = whole[0];
+        return (
+          report.method === 'xlsx_values' &&
+          whole.length === 1 &&
+          !!found?.content.trim() &&
+          ['workbook-structure', 'workbook-notes'].includes(found.unit_id)
+        );
+      }
+      const scope = /^(page|slide|frame|block) ([1-9][0-9]*):/.exec(range);
       if (!scope) return false;
       const position = Number(scope[2]);
+      const kind =
+        scope[1] === 'slide'
+          ? 'slides'
+          : scope[1] === 'block'
+            ? 'blocks'
+            : 'pages';
       const matches = report.units.filter(
         (
           unit: NonNullable<SourceConversionRun['report']>['units'][number],
         ): boolean =>
-          unit.location.kind === (scope[1] === 'slide' ? 'slides' : 'pages') &&
+          unit.location.kind === kind &&
           typeof unit.location.start === 'number' &&
           typeof unit.location.end === 'number' &&
           unit.location.start <= position &&
@@ -306,7 +326,10 @@ export class ImportProcessingSession {
         !!found?.content.trim() &&
         (scope[1] !== 'frame' ||
           (report.method === 'ocr' && found.unit_id === `frame-${position}`)) &&
-        (found.location.kind === 'pages' || found.location.kind === 'slides') &&
+        (scope[1] !== 'block' ||
+          (report.method === 'docx_text' &&
+            found.unit_id === `block-${position}`)) &&
+        found.location.kind === kind &&
         found.location.start === position &&
         found.location.end === position
       );
