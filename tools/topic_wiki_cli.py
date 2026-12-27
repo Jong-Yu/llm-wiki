@@ -21,10 +21,11 @@ async def execute(args):
     if args.output.exists():
         raise SystemExit("output_exists")
     result = await builder.build(markdown, plan=json.loads(args.plan.read_text("utf-8")) if args.plan else None,
-                                 only=set(args.only) if args.only else None)
+                                 only=set(args.only) if args.only else None,
+                                 decided=json.loads(args.decided_terms.read_text("utf-8")) if args.decided_terms else ())
     write_wiki(result, args.output)
     pages = result["pages"].values()
-    emit_json({"type": "completed", "topics": len(result["pages"]), **{
+    emit_json({"type": "completed", "topics": len(result["pages"]), "terms": len(result["glossary"]), **{
         name: sum(len(page[name]) for page in pages)
         for name in ("facts", "conflicts", "undecided", "interpretations", "dropped")}})
 
@@ -35,6 +36,7 @@ def main(argv=None):
     parser.add_argument("--work-dir", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--plan", type=Path, help="Reuse this topic plan (JSON) instead of asking for a new one.")
+    parser.add_argument("--decided-terms", type=Path, help="Terms people decided (JSON list); the AI cannot change them.")
     parser.add_argument("--plan-only", action="store_true")
     parser.add_argument("--only", action="append", help="Topic key to build; repeatable.")
     add_ai_arguments(parser, default_timeout=1800)

@@ -40,6 +40,10 @@ def page(*facts, **extra):
     return {"aliases": ["세이브"], "facts": list(facts), "conflicts": [], "undecided": [], "interpretations": [], "links": [], **extra}
 
 
+def term(name, *others, quote="권한이 없으면 403을 반환합니다"):
+    return {"name": name, "others": list(others), "meaning": "뜻", "use": "-", "cites": [cite("S1", quote)], "question": ""}
+
+
 class TopicWikiTest(unittest.TestCase):
     def setUp(self):
         self.sections = wiki.split_sections(DOC)
@@ -88,6 +92,14 @@ class TopicWikiTest(unittest.TestCase):
             result = asyncio.run(wiki.Builder(Adapter(), folder).page(topic, {"topics": [topic]}, self.sections))
         self.assertEqual((result["facts"], result["dropped"]), ([GOOD], []))
 
+    def test_decided_terms_win_over_the_ai(self):
+        decided = [{**term("저장", "세이브"), "meaning": "사람이 정한 뜻", "cites": []}]
+        found = {"terms": [term("저장"), term("보관", "저장", "세이브"), term("임시 저장", "저장")]}
+        terms = wiki.settle_glossary(found, decided, self.sections)
+        self.assertEqual([(item["name"], item["decided"]) for item in terms], [("저장", True), ("임시 저장", False)])
+        self.assertEqual(terms[0]["meaning"], "사람이 정한 뜻")
+        self.assertEqual(wiki.glossary_text(terms, "다른 이야기"), "")
+
     def test_section_names_are_spelled_out_without_touching_other_names(self):
         self.assertEqual(wiki._named("S20처럼 S3에 두고 S21은", [cite("S20", ""), cite("S3", "")]), "슬라이드 20처럼 S3에 두고 S21은")
 
@@ -108,6 +120,8 @@ class TopicWikiTest(unittest.TestCase):
                 calls.append(prompt)
                 if schema is wiki.PLAN_SCHEMA:
                     value = {"topics": topics, "skipped": []}
+                elif schema is wiki.GLOSSARY_SCHEMA:
+                    value = {"terms": [term("저장", "세이브"), term("없는 근거", quote="원문에 없는 구절입니다")]}
                 elif schema is wiki.PAGE_SCHEMA:
                     value = page(GOOD if "page 'save'" in prompt else OTHER)
                 elif schema is wiki.REVIEW_SCHEMA:
@@ -121,8 +135,12 @@ class TopicWikiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for _ in range(2):
                 result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOC))
-            self.assertEqual(len(calls), 9)
+            self.assertEqual(len(calls), 10)
             wiki.write_wiki(result, Path(folder) / "wiki")
+            glossary = (Path(folder) / "wiki" / "glossary.md").read_text("utf-8")
+            self.assertIn("## 저장\n", glossary)
+            self.assertNotIn("없는 근거", glossary)
+            self.assertTrue(all("GLOSSARY" in prompt for prompt in calls if "Write the wiki page" in prompt))
             for name in ("save.md", "test.md"):
                 text = (Path(folder) / "wiki" / name).read_text("utf-8")
                 self.assertIn("## 문서 안에서 어긋나는 것", text)

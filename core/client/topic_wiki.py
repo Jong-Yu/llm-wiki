@@ -1,6 +1,6 @@
 """추출 글 하나를 AI가 쓰는 주제별 위키로 다시 정리한다. 서버·저장소·인증은 읽거나 쓰지 않는다.
 
-주제 나누기 → 주제별 쓰기 → 원문과 다시 대조 → 주제 사이 어긋남 찾기 순서로 개인 AI를 부른다.
+주제 나누기·용어집 → 주제별 쓰기 → 원문과 다시 대조 → 주제 사이 어긋남 찾기 순서로 개인 AI를 부른다.
 사실마다 원문 절과 구절을 남기고, 구절이 그 절에 없거나 문장의 숫자가 원문에 없으면 위키에 싣지 않는다.
 """
 
@@ -49,6 +49,8 @@ PAGE_SCHEMA = _object(
     undecided=_array(_object(text=TEXT, section=TEXT, quote=TEXT)),
     interpretations=_array(_object(text=TEXT, based_on=_array(TEXT))),
     links=_array(_object(topic=TEXT, why=TEXT)))
+GLOSSARY_SCHEMA = _object(terms=_array(_object(
+    name=TEXT, others=_array(TEXT), meaning=TEXT, use=TEXT, cites=_array(CITE), question={"type": "string"})))
 REVIEW_SCHEMA = _object(
     replace=_array(_object(fact=FACT, problem=TEXT)), remove=_array(_object(id=TEXT, problem=TEXT)),
     add=_array(FACT), remove_interpretations=_array({"type": "integer"}))
@@ -129,7 +131,54 @@ def plan_prompt(sections):
         "DOCUMENT:\n" + sections_text(sections, sections))
 
 
-def page_prompt(topic, plan, sections):
+def glossary_prompt(sections):
+    return (RULES + DATA_NOTICE +
+        "TASK: Make the glossary every wiki page will follow, from the whole document below, so pages use one word for one thing.\n"
+        "Include a term only when at least one of these holds: the document uses different names for the same concept; the document uses "
+        "one word for clearly different concepts; it is a core concept of this project with its own meaning here. Leave out ordinary words "
+        "and general technical terms used in their usual sense.\n"
+        "- One entry = one meaning. When one word has several meanings, write one entry per meaning, and make each `name` "
+        "unambiguous, such as '번들 구독' and '이벤트 구독'. Put the bare word in `others` of each.\n"
+        "- name: the name the document uses most for this meaning, or a clear qualified form of it. others: every other name in the document, "
+        "including translations and abbreviations.\n"
+        "- meaning: one or two Korean sentences saying what it is here and what it is not. use: when a writer must pick this entry over a similar one; "
+        "'-' if nothing to say.\n"
+        "- Code identifiers, field names, file names, commands and placeholders that differ, such as pkgId and packageId, are NOT "
+        "synonyms to unify: leave them out. They are reported elsewhere as conflicts.\n"
+        "- question: a short Korean question for a person, only when the document does not show whether two names mean the same thing "
+        "or which meaning applies. Otherwise an empty string. Do not merge names you are unsure about.\n"
+        "- cites: section id plus quote, 10-120 characters copied character for character from one line, that show the meaning or the names.\n\n"
+        "DOCUMENT:\n" + sections_text(sections, sections))
+
+
+def settle_glossary(glossary, decided, sections):
+    """근거가 확인된 용어만 남기고, 사람이 정한 용어는 AI가 만든 것보다 앞세운다. 사람이 정한 내용은 바꾸지 않는다."""
+    fixed = {word.casefold() for term in decided for word in [term["name"], *term["others"]]}
+    names, terms = {term["name"].casefold() for term in decided}, [{**term, "decided": True} for term in decided]
+    for term in glossary["terms"]:
+        words = {word.casefold() for word in [term["name"], *term["others"]]}
+        if term["name"].casefold() in names or len(words & fixed) > 1:
+            continue
+        if not term["cites"] or fact_problems({"text": "", "cites": term["cites"]}, sections):
+            continue
+        names.add(term["name"].casefold())
+        terms.append({**term, "decided": False})
+    return terms
+
+
+def glossary_text(terms, text):
+    """이 글에 나오는 용어만 골라 쓰기 지시로 만든다."""
+    lowered = text.casefold()
+    lines = [f"- {term['name']} (other names: {', '.join(term['others']) or '-'}): {term['meaning']} {term['use']}"
+             for term in terms if any(word.casefold() in lowered for word in [term["name"], *term["others"]])]
+    if not lines:
+        return ""
+    return ("GLOSSARY (follow it): call each thing by its glossary name, and say which meaning is intended when a word has several. When the "
+            "section uses another name, write it once in parentheses after the glossary name. Never rename code identifiers, field, file or class "
+            "names, commands, screen texts, quotes or numbers.\n" + "\n".join(lines) + "\n\n")
+
+
+def page_prompt(topic, plan, sections, terms=()):
     others = "\n".join(f"- {item['key']}: {item['title']} — {item['scope']}" for item in plan["topics"] if item is not topic)
     return (RULES + DATA_NOTICE +
         f"TASK: Write the wiki page '{topic['title']}' ({topic['scope']}) from the sections below.\n"
@@ -150,10 +199,11 @@ def page_prompt(topic, plan, sections):
         "links: other topic keys a reader needs next, and why.\n"
         f"aliases: improve this list: {', '.join(topic['aliases'])}\n\n"
         "OTHER TOPICS (their facts belong on their own pages; link instead):\n" + others +
-        "\n\nSECTIONS:\n" + sections_text(sections, topic["sections"]))
+        "\n\n" + glossary_text(terms, sections_text(sections, topic["sections"])) +
+        "SECTIONS:\n" + sections_text(sections, topic["sections"]))
 
 
-def review_prompt(topic, page, sections):
+def review_prompt(topic, page, sections, terms=()):
     failures = {fact["id"]: problems for fact in page["facts"] if (problems := fact_problems(fact, sections))}
     draft = {"facts": page["facts"], "interpretations": [
         {"index": index, **item} for index, item in enumerate(page["interpretations"])]}
@@ -167,6 +217,7 @@ def review_prompt(topic, page, sections):
         "- remove_interpretations: indexes of interpretations that do not follow from the facts they are based on.\n"
         "- Leave correct facts out of the result. Do not restyle.\n"
         "- quote: 10-120 characters copied character for character from one line of the cited section.\n\n"
+        + glossary_text(terms, sections_text(sections, topic["sections"])) +
         "SECTIONS:\n" + sections_text(sections, topic["sections"]) +
         "\n\nDRAFT:\n" + json.dumps(draft, ensure_ascii=False) +
         "\n\nFAILED CHECKS:\n" + json.dumps(failures, ensure_ascii=False))
@@ -295,12 +346,27 @@ def render_page(topic, page, titles):
 
 
 def render_index(plan, pages):
-    lines = ["# 주제 목록", ""]
+    lines = ["# 주제 목록", "", "용어는 [용어집](glossary.md)을 따른다.", ""]
     for topic in plan["topics"]:
         page = pages[topic["key"]]
         lines.append(f"- [{topic['title']}]({topic['key']}.md): {topic['scope']} 다른 말: {', '.join(page['aliases'][:8])}")
     if plan["skipped"]:
         lines += ["", "## 싣지 않은 슬라이드", "", *(f"- 슬라이드 {item['section'][1:]}: {item['reason']}" for item in plan["skipped"])]
+    return "\n".join(lines) + "\n"
+
+
+def render_glossary(terms):
+    lines = ["# 용어집", "", "위키의 모든 주제가 따르는 말이다. 같은 말이 다른 뜻으로 쓰이면 뜻마다 따로 적는다."]
+    for term in sorted(terms, key=lambda item: item["name"]):
+        lines += ["", f"## {term['name']}", "", f"{term['meaning']} {_slides(term['cites'])}" if term["cites"] else term["meaning"]]
+        if term["others"]:
+            lines.append("다른 이름: " + ", ".join(term["others"]))
+        if term["use"].strip() not in ("", "-"):
+            lines.append("가려 쓰기: " + term["use"])
+        if term["decided"]:
+            lines.append("사람이 정함")
+        elif term["question"].strip():
+            lines.append("사람에게 물을 것: " + term["question"])
     return "\n".join(lines) + "\n"
 
 
@@ -346,13 +412,16 @@ class Builder:
         if any(problems.values()):
             raise ValueError("topic_plan_incomplete: " + json.dumps(problems))
         for topic in plan["topics"]:
-            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", topic["key"]):
+            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", topic["key"]) or topic["key"] in ("index", "glossary"):
                 raise ValueError("invalid_topic_key")
         return plan
 
-    async def page(self, topic, plan, sections):
-        draft = await self.ask(f"write-{topic['key']}", page_prompt(topic, plan, sections), PAGE_SCHEMA)
-        review = await self.ask(f"review-{topic['key']}", review_prompt(topic, draft, sections), REVIEW_SCHEMA)
+    async def glossary(self, sections, decided=()):
+        return settle_glossary(await self.ask("glossary", glossary_prompt(sections), GLOSSARY_SCHEMA), decided, sections)
+
+    async def page(self, topic, plan, sections, terms=()):
+        draft = await self.ask(f"write-{topic['key']}", page_prompt(topic, plan, sections, terms), PAGE_SCHEMA)
+        review = await self.ask(f"review-{topic['key']}", review_prompt(topic, draft, sections, terms), REVIEW_SCHEMA)
         page = apply_review(draft, review, sections)
         if not page["dropped"]:
             return page
@@ -373,19 +442,20 @@ class Builder:
         return [{**candidates[index], "question": question} for index, question in
                 {item["index"]: item["question"] for item in kept["keep"]}.items() if 0 <= index < len(candidates)]
 
-    async def build(self, markdown, *, plan=None, only=None):
+    async def build(self, markdown, *, plan=None, only=None, decided=()):
         sections = split_sections(markdown)
         if plan is None:
             plan = await self.plan(sections)
         elif any(plan_problems(plan, sections).values()):
             raise ValueError("topic_plan_incomplete")
+        terms = await self.glossary(sections, decided)
         chosen = [topic for topic in plan["topics"] if only is None or topic["key"] in only]
         async with asyncio.TaskGroup() as group:
-            tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections)) for topic in chosen}
+            tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections, terms)) for topic in chosen}
         pages = {key: task.result() for key, task in tasks.items()}
         if only is None:
             pages = add_conflicts(pages, await self.conflicts(pages, sections))
-        return {"plan": {**plan, "topics": chosen}, "pages": pages}
+        return {"plan": {**plan, "topics": chosen}, "pages": pages, "glossary": terms}
 
 
 def write_wiki(result, output):
@@ -396,5 +466,6 @@ def write_wiki(result, output):
     titles = {topic["key"]: topic["title"] for topic in plan["topics"]}
     for topic in plan["topics"]:
         (output / f"{topic['key']}.md").write_text(render_page(topic, pages[topic["key"]], titles), "utf-8")
+    (output / "glossary.md").write_text(render_glossary(result["glossary"]), "utf-8")
     (output / "index.md").write_text(render_index(plan, pages), "utf-8")
     (output / "wiki.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), "utf-8")
