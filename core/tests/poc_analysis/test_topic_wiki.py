@@ -1,0 +1,112 @@
+import asyncio
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from core.client import topic_wiki as wiki
+
+DOC = """---
+title: x
+---
+## 목차
+
+- 슬라이드 1 · 저장
+
+## 슬라이드 1 · 저장 실패
+
+- 권한이 없으면 403을 반환합니다.
+
+## 슬라이드 2 · 인수 테스트
+
+- 권한 없는 저장은 500을 반환하는지 확인합니다.
+"""
+
+
+def cite(section, quote):
+    return {"section": section, "quote": quote}
+
+
+def fact(key, text, *cites):
+    return {"id": key, "heading": "저장", "text": text, "cites": list(cites)}
+
+
+GOOD = fact("f1", "권한이 없으면 403을 반환한다.", cite("S1", "권한이 없으면 403을 반환합니다"))
+OTHER = fact("f1", "권한 없는 저장은 500인지 확인한다.", cite("S2", "권한 없는 저장은 500을 반환하는지"))
+EMPTY_REVIEW = {"replace": [], "remove": [], "add": [], "remove_interpretations": []}
+
+
+def page(*facts, **extra):
+    return {"aliases": ["세이브"], "facts": list(facts), "conflicts": [], "undecided": [], "interpretations": [], "links": [], **extra}
+
+
+class TopicWikiTest(unittest.TestCase):
+    def setUp(self):
+        self.sections = wiki.split_sections(DOC)
+
+    def test_sections_leave_out_front_matter_and_contents(self):
+        self.assertEqual(list(self.sections), ["S1", "S2"])
+        self.assertTrue(self.sections["S1"]["text"].startswith("저장 실패"))
+        with self.assertRaises(ValueError):
+            wiki.split_sections("# 제목만")
+
+    def test_fact_needs_real_quote_section_and_number(self):
+        self.assertEqual(wiki.fact_problems(GOOD, self.sections), [])
+        for bad in (fact("f", "권한 오류"), fact("f", "권한 오류", cite("S9", "권한이 없으면")),
+                    fact("f", "권한 오류", cite("S1", "원문에 없는 구절입니다")),
+                    fact("f", "권한이 없으면 404를 반환한다.", cite("S1", "권한이 없으면 403을 반환합니다"))):
+            self.assertTrue(wiki.fact_problems(bad, self.sections))
+
+    def test_review_drops_what_still_fails_and_interpretations_on_it(self):
+        bad = fact("f2", "404를 반환한다.", cite("S1", "권한이 없으면 403을"))
+        draft = page(GOOD, bad, interpretations=[{"text": "가", "based_on": ["f1"]}, {"text": "나", "based_on": ["f1", "f2"]}])
+        result = wiki.apply_review(draft, EMPTY_REVIEW, self.sections)
+        self.assertEqual([item["id"] for item in result["facts"]], ["f1"])
+        self.assertEqual([item["fact"]["id"] for item in result["dropped"]], ["f2"])
+        self.assertEqual([item["text"] for item in result["interpretations"]], ["가"])
+        fixed = {**bad, "text": "403을 반환한다."}
+        result = wiki.apply_review(draft, {**EMPTY_REVIEW, "replace": [{"fact": fixed, "problem": "숫자"}]}, self.sections)
+        self.assertEqual([item["text"] for item in result["interpretations"]], ["가", "나"])
+
+    def test_plan_reports_missing_unknown_and_duplicate(self):
+        plan = {"topics": [{"key": "a", "sections": ["S1", "S9"]}, {"key": "a", "sections": []}], "skipped": []}
+        self.assertEqual(wiki.plan_problems(plan, self.sections),
+                         {"missing": ["S2"], "unknown": ["S9"], "duplicate_topics": ["a"]})
+
+    def test_build_resumes_and_puts_conflict_on_both_pages(self):
+        topics = [{"key": key, "title": key, "scope": "범위", "aliases": [], "sections": [section]}
+                  for key, section in (("save", "S1"), ("test", "S2"))]
+        calls = []
+
+        class Adapter:
+            model = None
+
+            async def run(self, *, prompt, schema, directory):
+                calls.append(prompt)
+                if schema is wiki.PLAN_SCHEMA:
+                    value = {"topics": topics, "skipped": []}
+                elif schema is wiki.PAGE_SCHEMA:
+                    value = page(GOOD if "page 'save'" in prompt else OTHER)
+                elif schema is wiki.REVIEW_SCHEMA:
+                    value = EMPTY_REVIEW
+                else:
+                    value = {"conflicts": [{"question": "몇 번인가?", "facts": ["save/f1", "test/f1", "none/f1"]}]}
+                return {"value": value, "execution": {}}
+
+        with tempfile.TemporaryDirectory() as folder:
+            for _ in range(2):
+                result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOC))
+            self.assertEqual(len(calls), 6)
+            wiki.write_wiki(result, Path(folder) / "wiki")
+            for name in ("save.md", "test.md"):
+                text = (Path(folder) / "wiki" / name).read_text("utf-8")
+                self.assertIn("## 문서 안에서 어긋나는 것", text)
+                self.assertIn("[슬라이드 1]", text)
+                self.assertIn("[슬라이드 2]", text)
+            self.assertEqual(len(json.loads((Path(folder) / "wiki" / "wiki.json").read_text("utf-8"))["pages"]), 2)
+            with self.assertRaises(FileExistsError):
+                wiki.write_wiki(result, Path(folder) / "wiki")
+
+
+if __name__ == "__main__":
+    unittest.main()
