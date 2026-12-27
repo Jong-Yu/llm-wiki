@@ -22,6 +22,7 @@ from core.api.v1.analysis_plans.router import router as analysis_plans
 from core.api.v1.analysis_proposals.router import router as analysis_proposals
 from core.api.v1.notifications.router import router as notifications
 from core.api.v1.source_previews.router import router as source_previews
+from core.api.v1.topics.router import router as topics
 from core.api.v1.voc.router import router as voc
 from core.api.schemas import ErrorEnvelope
 
@@ -50,3 +51,4 @@ router.include_router(relations, prefix="/tenants/{tenant}")
 
 router.include_router(notifications, prefix="/tenants/{tenant}")
 router.include_router(source_previews, prefix="/tenants/{tenant}")
+router.include_router(topics, prefix="/tenants/{tenant}")

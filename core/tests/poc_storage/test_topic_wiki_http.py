@@ -1,0 +1,134 @@
+"""AI가 쓴 주제별 위키의 저장·재대조·이력을 실제 인증 API와 격리 자료로 확인한다."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+from core.common.topic_sections import section_sources, split_documents
+from core.modules.access.policy import AccessPolicy
+from core.runtime.application import create_application
+from core.tests.poc_access.fixtures import grant_test_membership
+from tools.initialize_server import initialize_new_server
+
+BODY = "# 재시도\n\n## 기본\n\n푸시 재시도는 3회로 한다.\n\n## 예외\n\n선박 통신 단절 알림은 24시간까지 재시도한다.\n"
+
+
+def cite(section, quote):
+    return {"section": section, "quote": quote}
+
+
+class TopicWikiHTTP(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        paths = initialize_new_server(Path(folder.name).resolve() / "server")
+        self.policy = AccessPolicy(Path(paths["access_config"]), Path(paths["tenant_root"]))
+        self.client = self.enterContext(TestClient(create_application(self.policy), base_url="http://127.0.0.1:8766"))
+        user = self.client.post("/api/v1/auth/signup", json={"name": "위키 사용자"}).json()["data"]
+        self.user = grant_test_membership(self.policy, user)
+        self.headers = {"Authorization": "Bearer " + self.user["token"]}
+        self.prefix = "/api/v1/tenants/" + self.user["default_tenant"]
+        self.root = Path(paths["tenant_root"]) / self.user["default_tenant"]
+        self.document = self.save(BODY)
+        sections = split_documents([{"id": 1, "document": "재시도.md", "content": self.document["content"]}])
+        self.basic, self.exception = list(sections)
+        self.wiki = {
+            "documents": [{"id": 1, "document": "재시도.md", "revision": self.document["revision"]}],
+            "plan": {"topics": [{"key": "retry", "title": "재시도", "scope": "재시도 횟수", "aliases": [], "sections": list(sections)}],
+                     "skipped": []},
+            "pages": {"retry": {
+                "aliases": ["리트라이"], "conflicts": [], "undecided": [], "links": [],
+                "facts": [{"id": "f1", "heading": "횟수", "text": "푸시 재시도는 3회다.",
+                           "cites": [cite(self.basic, "푸시 재시도는 3회로 한다")]},
+                          {"id": "f2", "heading": "예외", "text": "통신 단절 알림은 24시간까지 재시도한다.",
+                           "cites": [cite(self.exception, "24시간까지 재시도한다")]}],
+                "interpretations": [{"text": "통신 단절은 3회 뒤에도 계속한다.", "based_on": ["f1", "f2"]}]}},
+            "glossary": [{"name": "푸시 재시도", "others": ["재시도"], "meaning": "다시 보내는 일", "use": "-", "question": "",
+                          "cites": [cite(self.basic, "푸시 재시도는 3회로 한다")], "decided": False}],
+            "sources": section_sources(sections)}
+
+    def save(self, content, revision=None):
+        response = self.client.put(self.prefix + "/documents/content", headers=self.headers,
+                                   json={"document": "재시도.md", "content": content, "expected_revision": revision})
+        self.assertEqual(response.status_code, 200, response.text)
+        return self.client.get(self.prefix + "/documents/content", headers=self.headers, params={"document": "재시도.md"}).json()["data"]
+
+    def publish(self, wiki=None, revision=None):
+        return self.client.put(self.prefix + "/topic-wiki", headers=self.headers,
+                               json={"wiki": wiki or self.wiki, "expected_revision": revision})
+
+    def read(self):
+        response = self.client.get(self.prefix + "/topic-wiki", headers=self.headers)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["data"]
+
+    def test_publish_read_and_keep_the_previous_version(self):
+        self.assertIsNone(self.read()["wiki"])
+        first = self.publish()
+        self.assertEqual(first.status_code, 200, first.text)
+        value = self.read()
+        self.assertEqual(value["revision"], first.json()["data"]["revision"])
+        self.assertEqual(value["wiki"], self.wiki)
+        self.assertEqual((value["changed_documents"], value["withheld_facts"], value["saved_by"]), ([], 0, self.user["user_id"]))
+        changed = deepcopy(self.wiki)
+        changed["pages"]["retry"]["aliases"] = ["다시 보내기"]
+        self.assertEqual(self.publish(changed).status_code, 409)
+        before = (self.root / "_topics/current.json").read_bytes()
+        self.assertEqual(self.publish(changed, value["revision"]).status_code, 200)
+        self.assertEqual((self.root / "_topics/history" / (value["revision"] + ".json")).read_bytes(), before)
+        listed = self.client.get(self.prefix + "/documents", headers=self.headers).json()["data"]["items"]
+        self.assertEqual([item["document"] for item in listed], ["재시도.md"])
+
+    def test_facts_of_a_changed_section_are_withheld(self):
+        self.publish()
+        self.save(self.document["content"].replace("24시간", "12시간"), self.document["revision"])
+        value = self.read()
+        page = value["wiki"]["pages"]["retry"]
+        self.assertEqual([fact["id"] for fact in page["facts"]], ["f1"])
+        self.assertEqual(page["interpretations"], [])
+        self.assertEqual((value["withheld_facts"], value["changed_documents"]), (1, ["재시도.md"]))
+        self.assertEqual(self.publish(revision=value["revision"]).json()["error"]["code"], "topic_document_changed")
+
+    def test_unverified_content_is_rejected_without_writing(self):
+        def broken(change):
+            wiki = deepcopy(self.wiki)
+            change(wiki)
+            return wiki
+        page = lambda wiki: wiki["pages"]["retry"]
+        cases = [
+            broken(lambda wiki: page(wiki)["facts"][0].update(text="푸시 재시도는 5회다.")),
+            broken(lambda wiki: page(wiki)["facts"][0]["cites"][0].update(quote="원문에 없는 구절입니다")),
+            broken(lambda wiki: page(wiki)["interpretations"][0].update(based_on=["f9"])),
+            broken(lambda wiki: wiki["sources"][self.basic].update(sha256="0" * 64)),
+            broken(lambda wiki: wiki["glossary"][0].update(decided=True)),
+            broken(lambda wiki: wiki["pages"].update(other=deepcopy(page(wiki)))),
+            broken(lambda wiki: wiki.update(note="모르는 항목")),
+        ]
+        for wiki in cases:
+            self.assertEqual(self.publish(wiki).status_code, 422)
+        self.assertFalse((self.root / "_topics").exists())
+
+    def test_decided_terms_and_document_numbers_stay(self):
+        revision = self.publish().json()["data"]["revision"]
+        path = self.root / "_topics/current.json"
+        record = json.loads(path.read_text("utf-8"))
+        record["wiki"]["glossary"][0].update(decided=True, meaning="사람이 정한 뜻")
+        from core.common.json_codec import canonical_json_bytes
+        path.write_bytes(canonical_json_bytes(record))
+        current = self.read()["revision"]
+        self.assertNotEqual(current, revision)
+        self.assertEqual(self.publish(revision=current).json()["error"]["code"], "topic_decided_terms_changed")
+        self.assertEqual(self.publish(record["wiki"], current).status_code, 200)
+
+    def test_reading_and_writing_need_membership(self):
+        other = self.client.post("/api/v1/auth/signup", json={"name": "다른 사용자"}).json()["data"]
+        headers = {"Authorization": "Bearer " + other["token"]}
+        self.assertEqual(self.client.get(self.prefix + "/topic-wiki", headers=headers).status_code, 403)
+        self.assertEqual(self.client.put(self.prefix + "/topic-wiki", headers=headers,
+                                         json={"wiki": self.wiki, "expected_revision": None}).status_code, 403)
+
+
+if __name__ == "__main__":
+    unittest.main()

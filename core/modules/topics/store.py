@@ -1,0 +1,136 @@
+"""AI가 쓴 주제별 위키를 워크스페이스의 `_topics/`에 보관한다. 추출 글과 원본은 바꾸지 않는다.
+
+서버는 AI를 부르지 않는다. 저장할 때 모든 사실의 구절과 숫자를 현재 추출 글과 다시 대조하고, 읽을 때는
+그 뒤 원문이 바뀌었거나 사라진 사실을 빼고 준다. 이전 판본은 `_topics/history/`에 전체 파일로 남긴다.
+"""
+
+import json
+import os
+
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.topic_sections import cited, fact_problems, section_sources, split_documents
+from core.modules.analysis_inputs.contracts import InputConflictError, InputCorruptError, InputValidationError
+from core.modules.documents.store import RevisionConflictError
+
+_NAME = "_topics"
+
+
+class TopicStore:
+    """한 워크스페이스의 위키 하나를 읽고 통째로 바꾼다."""
+
+    def __init__(self, store):
+        self.store = store
+        self.directory = store.data_dir / _NAME
+        self.path = self.directory / "current.json"
+
+    def _current(self):
+        self.store._check_path(self.path)
+        try:
+            raw = self.path.read_bytes()
+        except FileNotFoundError:
+            return None, None
+        try:
+            record = json.loads(raw)
+            if canonical_json_bytes(record) != raw or record["version"] != 1:
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise InputCorruptError("The topic wiki record is inconsistent") from None
+        return record, canonical_json_hash(record)
+
+    def _sections(self, documents):
+        """지금 있는 추출 글만 절로 나눈다. (절, 문서별 현재 판본)을 돌려준다."""
+        found, revisions = [], {}
+        for item in documents:
+            try:
+                snapshot = self.store.read(item["document"])
+            except FileNotFoundError:
+                continue
+            revisions[item["document"]] = snapshot.revision
+            found.append({**item, "content": snapshot.content})
+        try:
+            return (split_documents(found) if found else {}), revisions
+        except ValueError:
+            return {}, revisions
+
+    def read(self):
+        """원문과 여전히 맞는 내용만 돌려준다. 바뀐 문서와 뺀 사실 수를 함께 밝힌다."""
+        record, revision = self._current()
+        if record is None:
+            return {"revision": None, "wiki": None, "changed_documents": [], "withheld_facts": 0}
+        wiki = record["wiki"]
+        sections, revisions = self._sections(wiki["documents"])
+        now = section_sources(sections)
+        fresh = {key for key, item in wiki["sources"].items() if now.get(key) == item}
+        good = lambda cites: all(cite["section"] in fresh for cite in cites)
+        pages, withheld = {}, 0
+        for key, page in wiki["pages"].items():
+            facts = [fact for fact in page["facts"] if good(fact["cites"])]
+            kept = {fact["id"] for fact in facts}
+            withheld += len(page["facts"]) - len(facts)
+            pages[key] = {**page, "facts": facts,
+                "conflicts": [item for item in page["conflicts"] if good(item["sides"])],
+                "undecided": [item for item in page["undecided"] if good([item])],
+                "interpretations": [item for item in page["interpretations"] if set(item["based_on"]) <= kept]}
+        glossary = [term for term in wiki["glossary"] if term["decided"] or good(term["cites"])]
+        return {"revision": revision, "wiki": {**wiki, "pages": pages, "glossary": glossary},
+                "changed_documents": [item["document"] for item in wiki["documents"]
+                                      if revisions.get(item["document"]) != item["revision"]],
+                "withheld_facts": withheld, "saved_at": record["saved_at"], "saved_by": record["saved_by"]}
+
+    def publish(self, wiki, expected_revision, *, actor, saved_at, authorize):
+        """원문과 다시 대조한 위키만 현재 판본으로 바꾼다. 읽은 뒤 문서나 위키가 바뀌었으면 거부한다."""
+        with self.store._write_lock():
+            authorize()
+            previous, revision = self._current()
+            if revision != expected_revision:
+                raise RevisionConflictError(_NAME, expected_revision, revision)
+            sections, revisions = self._sections(wiki["documents"])
+            changed = [item["document"] for item in wiki["documents"] if revisions.get(item["document"]) != item["revision"]]
+            if changed:
+                raise InputConflictError("topic_document_changed", documents=changed)
+            self._verify(wiki, sections, previous["wiki"] if previous else None)
+            record = {"version": 1, "wiki": wiki, "saved_at": saved_at, "saved_by": actor, "previous": revision}
+            failures = []
+            history = self.directory / "history"
+            self.store._mkdir(history)
+            if previous is not None:
+                target = history / (revision + ".json")
+                if not target.exists():
+                    with self.store._staged_file(history, canonical_json_bytes(previous), failures) as staged:
+                        os.link(staged.path, target)
+            with self.store._staged_file(self.directory, canonical_json_bytes(record), failures) as staged:
+                os.replace(staged.path, self.path)
+                staged.consumed = True
+        return {"revision": canonical_json_hash(record), "topics": len(wiki["pages"]),
+                "facts": sum(len(page["facts"]) for page in wiki["pages"].values()), "cleanup_failures": len(failures)}
+
+    @staticmethod
+    def _verify(wiki, sections, previous):
+        if not sections or wiki["sources"] != section_sources(sections):
+            raise InputValidationError("The topic wiki does not match its documents")
+        ids = [item["id"] for item in wiki["documents"]]
+        names = [item["document"] for item in wiki["documents"]]
+        topics = [topic["key"] for topic in wiki["plan"]["topics"]]
+        if len(set(ids)) != len(ids) or len(set(names)) != len(names) or sorted(topics) != sorted(wiki["pages"]):
+            raise InputValidationError("Topic wiki identifiers are inconsistent")
+        if previous is not None:
+            # 문서 번호는 절 번호의 앞부분이라 다른 문서가 물려받으면 옛 근거가 엉뚱한 글을 가리킨다.
+            known = {item["id"]: item["document"] for item in previous["documents"]}
+            if any(known.get(item["id"], item["document"]) != item["document"] for item in wiki["documents"]):
+                raise InputValidationError("A document number cannot move to another document")
+            # 사람이 정한 용어는 AI가 다시 쓴 위키로 바뀌거나 사라지지 않는다.
+            decided = [term for term in previous["glossary"] if term["decided"]]
+            if [term for term in wiki["glossary"] if term["decided"]] != decided:
+                raise InputConflictError("topic_decided_terms_changed")
+        elif any(term["decided"] for term in wiki["glossary"]):
+            raise InputValidationError("Only people can decide a term")
+        for page in wiki["pages"].values():
+            facts = {fact["id"] for fact in page["facts"]}
+            if (len(facts) != len(page["facts"]) or any(fact_problems(fact, sections) for fact in page["facts"])
+                    or any(len(item["sides"]) < 2 or not all(cited(side, sections) for side in item["sides"])
+                           for item in page["conflicts"])
+                    or not all(cited(item, sections) for item in page["undecided"])
+                    or any(not item["based_on"] or not set(item["based_on"]) <= facts for item in page["interpretations"])):
+                raise InputValidationError("Topic wiki facts do not match their evidence")
+        if any(not term["decided"] and fact_problems({"text": "", "cites": term["cites"]}, sections) for term in wiki["glossary"]):
+            raise InputValidationError("Glossary terms do not match their evidence")
