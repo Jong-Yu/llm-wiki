@@ -20,7 +20,7 @@ Python 코드의 위치와 실행 흐름은 [core 길잡이](core/README.md)에�
 
 비밀 값과 개인 자료는 Git에 포함하지 않습니다. 새 컴퓨터의 실행 환경은 아래 설치 명령으로 준비하며 기존 자료·정책·토큰은 자동으로 대체하지 않습니다.
 
-Windows x64 포터블 0.10.0은 비밀번호·주민등록번호 같은 값을 등록할 때 가리고, 등록한 Word 양식 그대로 산출물을 만들며, 답변 속 도식을 그림으로 보여 줍니다. 원문 표현대로인 관계는 승인을 묻지 않습니다. 서버도 같은 버전이어야 PPT·PDF·Word·Excel·그림을 등록할 수 있습니다. 기존 앱을 종료한 뒤 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 별도 설치·로그인이 필요합니다. [다운로드와 변경 사항](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.10.0-portable)
+Windows x64 포터블 0.10.1은 0.10.0에서 그림 다시 읽기, 관계 다시 추출, 변환 승인, 저장 기록 표시의 버그를 고쳤습니다. 0.10.0과 마찬가지로 비밀번호·주민등록번호 같은 값을 등록할 때 가리고, 등록한 Word 양식 그대로 산출물을 만들며, 답변 속 도식을 그림으로 보여 줍니다. PPT·PDF·Word·Excel·그림을 등록하려면 앱과 서버가 모두 0.10.0 이상이어야 합니다. 기존 앱을 종료한 뒤 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 별도 설치·로그인이 필요합니다. [다운로드와 변경 사항](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.10.1-portable)
 
 ## 프로젝트 스킬
 
