@@ -635,6 +635,16 @@ def _judgment_items(identifier, material):
     return [_without_unset(item) for item in items]
 
 
+def judgment_groups(basis):
+    """현재 판단과 그 판단이 붙은 주장을 한 묶음씩 준다."""
+    groups = {}
+    for identifier, material in _selected_materials(basis, None):
+        if identifier.startswith("d"):
+            for item in _judgment_items(identifier, material):
+                groups.setdefault(item.get("review_evidence_id", item.get("evidence_id", item["item_id"])), []).append(item)
+    return groups
+
+
 def judgment_counts(basis):
     """접수 때 고정할 판단 수. 읽는 쪽이 이 수와 대조해 빠진 판단이 있으면 멈춘다."""
     materials = [(key, value) for key, value in _selected_materials(basis, None) if key.startswith("d")]

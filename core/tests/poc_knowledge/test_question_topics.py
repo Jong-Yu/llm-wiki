@@ -9,6 +9,7 @@ from uuid import uuid4
 from core.client.question_grounding import run_grounded_model
 from core.common.json_codec import canonical_json_hash
 from core.common.topic_sections import section_sources, split_documents
+from core.modules.reviews.store import ReviewStore
 from core.modules.topics.store import TopicStore
 from core.tests.poc_knowledge.test_question_grounding import QuestionGroundingHTTPTests
 from core.tests.poc_knowledge.test_question_grounding_client import FakeAdapter, FakeOwner, evidence, handoff_fixture, step
@@ -75,6 +76,20 @@ class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
         self.assertIn("## 문서 안에서 어긋나는 것", text)
         self.assertIn("## AI의 해석", text)
         self.assertEqual(result["terms"], ["푸시 재시도 (= 리트라이): 다시 보내는 일"])
+
+    def test_human_judgments_come_with_the_pages(self):
+        self.publish()
+        reviews = ReviewStore(self.store)
+        state = reviews.query("a.md")
+        reviews.review("a.md", action="reject", claim_id=state["claims"][0]["claim_id"], expected_state_revision=state["state_revision"],
+                       reason="사실과 다름", actor=self.actor)
+        run = self.start(text="재시도는?", context={"documents": ["retry.md", "a.md"], "required_documents": [], "mode": "on_demand"})
+        self.topics(run, "topics")
+        result = self.topics(run, "topic_pages", topics=["retry"])
+        self.assertEqual([item["kind"] for item in result["judgments"]], ["claim", "review"])
+        self.assertEqual(result["judgments"][0]["decision"], "reject")
+        self.assertIn(result["judgments"][1]["evidence_id"], result["evidence_ids"])
+        self.assertEqual(result["omitted_judgments"], 0)
 
     def test_documents_left_out_of_the_question_are_reported(self):
         self.publish()

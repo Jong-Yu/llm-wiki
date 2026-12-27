@@ -11,12 +11,13 @@ import re
 from core.common.excerpt_match import excerpt_found
 from core.common.json_codec import canonical_json_bytes
 from core.common.topic_sections import SECTION_KEY, section_sources, split_documents
-from core.modules.knowledge.question_evidence import MAX_QUOTE_CHARACTERS, MAX_READ_LINES, _line_number, _lines, resolve_evidence_ids
+from core.modules.knowledge.question_evidence import MAX_QUOTE_CHARACTERS, MAX_READ_LINES, _line_number, _lines, judgment_groups, resolve_evidence_ids
 from .store import TopicStore, matching_wiki
 
 MAX_INDEX_BYTES = 48 * 1024
 MAX_PAGES_BYTES = 80 * 1024
 MAX_TOPICS = 8
+MAX_JUDGMENT_BYTES = 24 * 1024
 FOUND_FACTS = 20
 TOPIC_ACTIONS = {"topics", "topic_pages"}
 
@@ -132,6 +133,28 @@ class TopicEvidence:
                 lines += [f"## {title}", *items]
         return {"topic": topic["key"], "title": topic["title"], "text": "\n".join(lines)}
 
+    def _judgments(self, text, served):
+        """위키는 사람의 판단을 모르고 쓴 글이라, 질문과 고른 페이지에 가까운 판단부터 함께 준다. (항목, 뺀 묶음 수)"""
+        wanted, scored = set(_grams(text)), []
+        for key, items in judgment_groups(self.basis).items():
+            grams = set(_grams(" ".join(entity.get("label", "") for item in items for entity in item.get("entities", []))))
+            scored.append((-len(grams & wanted) / max(1, len(grams)), len(scored), key, items))
+        given, omitted, size = [], 0, 0
+        for _, _, key, items in sorted(scored):
+            size += len(canonical_json_bytes(items))
+            if size > MAX_JUDGMENT_BYTES:
+                omitted += 1
+                continue
+            try:
+                resolve_evidence_ids(self.basis, [key])
+            except ValueError:
+                pass
+            else:
+                served[key] = None
+                items = [{**item, "evidence_id": key} for item in items]
+            given += items
+        return given, omitted
+
     def pages(self, keys, question):
         """고른 페이지를 통째로 준다. 크기를 넘는 페이지는 자르지 않고 이름만 알린다."""
         topics = {topic["key"]: topic for topic in self.wiki["plan"]["topics"]}
@@ -154,10 +177,12 @@ class TopicEvidence:
         terms = [f"{term['name']}" + (f" (= {', '.join(term['others'])})" if term["others"] else "") + f": {self._place(term['meaning'])}"
                  for term in self.wiki["glossary"] if any(word.casefold() in question.casefold() for word in [term["name"], *term["others"]])
                  or term["decided"] and term["name"].casefold() in text]
+        judgments, judgments_omitted = self._judgments(text, served)
         identifiers = list(served)
         citations = [citation for start in range(0, len(identifiers), 100)
                      for citation in resolve_evidence_ids(self.basis, identifiers[start:start + 100])]
         return {"kind": "topic_wiki", "action": "topic_pages", "pages": chosen, "facts_on_other_pages": others, "terms": terms,
+                "judgments": judgments, "omitted_judgments": judgments_omitted,
                 "omitted_pages": omitted, "documents_not_in_wiki": self.missing,
                 "documents_outside_question": self.outside, "evidence_ids": identifiers,
                 "citations": [{"evidence_id": key, "citation": value} for key, value in zip(identifiers, citations)]}
