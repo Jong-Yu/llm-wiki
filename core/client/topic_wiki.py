@@ -52,6 +52,10 @@ REVIEW_SCHEMA = _object(
     replace=_array(_object(fact=FACT, problem=TEXT)), remove=_array(_object(id=TEXT, problem=TEXT)),
     add=_array(FACT), remove_interpretations=_array({"type": "integer"}))
 KEEP_SCHEMA = _object(keep=_array(_object(index={"type": "integer"}, question=TEXT)))
+PLACE_SCHEMA = _object(
+    place=_array(_object(section=TEXT, topics=_array(TEXT))),
+    topics=_array(_object(key=TEXT, title=TEXT, scope=TEXT, aliases=_array(TEXT), sections=_array(TEXT))),
+    skipped=_array(_object(section=TEXT, reason=TEXT)))
 CROSS_SCHEMA = _object(conflicts=_array(_object(question=TEXT, facts=_array(TEXT))))
 
 
@@ -82,9 +86,13 @@ def plan_prompt(sections):
         "DOCUMENT:\n" + sections_text(sections, sections))
 
 
-def glossary_prompt(sections):
+def glossary_prompt(sections, terms=()):
+    """terms가 있으면 이미 있는 용어집에 더하거나 고칠 용어만 묻는다."""
+    known = "".join(f"- {term['name']} (other names: {', '.join(term['others']) or '-'}): {term['meaning']}\n" for term in terms)
     return (RULES + DATA_NOTICE +
-        "TASK: Make the glossary every wiki page will follow, from the whole document below, so pages use one word for one thing.\n"
+        "TASK: Make the glossary every wiki page will follow, from the text below, so pages use one word for one thing.\n"
+        + ("The glossary already has the terms listed under EXISTING TERMS. Return only entries that are new, or existing entries that this "
+           "text changes (another name, a corrected meaning) under exactly the same name. Return no entry that stays as it is.\n" if terms else "") +
         "Include a term only when at least one of these holds: the document uses different names for the same concept; the document uses "
         "one word for clearly different concepts; it is a core concept of this project with its own meaning here. Leave out ordinary words "
         "and general technical terms used in their usual sense.\n"
@@ -99,7 +107,99 @@ def glossary_prompt(sections):
         "- question: a short Korean question for a person, only when the document does not show whether two names mean the same thing "
         "or which meaning applies. Otherwise an empty string. Do not merge names you are unsure about.\n"
         "- cites: section id plus quote, 10-120 characters copied character for character from one line, that show the meaning or the names.\n\n"
+        + ("EXISTING TERMS:\n" + known + "\n" if terms else "") +
         "DOCUMENT:\n" + sections_text(sections, sections))
+
+
+def place_prompt(plan, sections, added):
+    topics = "\n".join(f"- {item['key']}: {item['title']} — {item['scope']}" for item in plan["topics"])
+    return (RULES + DATA_NOTICE +
+        "TASK: The wiki below already has topic pages. Some document sections are new or changed. Decide where each one belongs.\n"
+        "- place: a section and the keys of every existing topic it has facts for. Prefer existing topics.\n"
+        "- topics: a new topic only when people would ask about a subject no existing topic covers. List its section ids. "
+        "key: short lowercase English slug not used yet. title: Korean. scope: one Korean sentence. aliases: other words people use for it.\n"
+        "- skipped: only covers, dividers, thanks pages and tables of contents with no facts of their own.\n"
+        "- Every section below must appear in at least one of the three.\n\nEXISTING TOPICS:\n" + topics +
+        "\n\nNEW OR CHANGED SECTIONS:\n" + sections_text(sections, added))
+
+
+def place_problems(placed, plan, added):
+    known, new = {topic["key"] for topic in plan["topics"]}, [topic["key"] for topic in placed["topics"]]
+    used = ({item["section"] for item in placed["place"] if item["topics"]} | {item["section"] for item in placed["skipped"]}
+            | {key for topic in placed["topics"] for key in topic["sections"]})
+    return {"missing": [key for key in added if key not in used], "unknown_sections": sorted(used - set(added)),
+            "unknown_topics": sorted({key for item in placed["place"] for key in item["topics"]} - known - set(new)),
+            "bad_new_keys": [key for key in new if key in known or new.count(key) > 1 or not _topic_key(key)]}
+
+
+def place_sections(plan, placed):
+    """새로 온 절을 기존 주제에 더하고, 남은 절이 없는 주제는 뺀다. (새 계획, 다시 쓸 주제)를 돌려준다."""
+    gained = {}
+    for item in placed["place"]:
+        for key in item["topics"]:
+            gained.setdefault(key, []).append(item["section"])
+    topics = [{**topic, "sections": list(dict.fromkeys([*topic["sections"], *gained.get(topic["key"], [])]))}
+              for topic in [*plan["topics"], *placed["topics"]]]
+    used = {key for topic in topics for key in topic["sections"]}
+    skipped = [item for item in [*plan["skipped"], *placed["skipped"]] if item["section"] not in used]
+    return ({"topics": [topic for topic in topics if topic["sections"]], "skipped": skipped},
+            {topic["key"] for topic in placed["topics"]} | set(gained))
+
+
+def _topic_key(key):
+    return bool(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", key)) and key not in ("index", "glossary")
+
+
+def match_sections(old, new):
+    """글자가 같은 절끼리 옛 번호와 새 번호를 잇는다. 앞에 절이 끼어 번호가 밀려도 다시 쓰지 않기 위해서다."""
+    result = {key: key for key, item in old.items()
+              if key in new and (new[key]["document"], new[key]["sha256"]) == (item["document"], item["sha256"])}
+    names, free = {item["document"] for item in new.values()}, {}
+    for key in new:
+        if key not in result:
+            free.setdefault(new[key]["sha256"], []).append(key)
+    for key, item in old.items():
+        if key in result:
+            continue
+        # 이름이 바뀐 문서는 옛 문서가 사라졌을 때만 이어진 것으로 본다.
+        same = [other for other in free.get(item["sha256"], [])
+                if new[other]["document"] == item["document"] or item["document"] not in names]
+        if same:
+            result[key] = same[0]
+            free[item["sha256"]].remove(same[0])
+    return result
+
+
+def move_wiki(wiki, moved):
+    """옛 위키의 절 번호를 새 번호로 바꾸고, 사라진 절에 기댄 내용은 뺀다."""
+    text = lambda value: SECTION_KEY.sub(lambda match: moved.get(match[0], match[0]), value)
+    alive = lambda cites: all(cite["section"] in moved for cite in cites)
+    move = lambda item: {**item, "section": moved[item["section"]], **({"text": text(item["text"])} if "text" in item else {})}
+    pages = {}
+    for key, page in wiki["pages"].items():
+        facts = [{**fact, "text": text(fact["text"]), "cites": [move(cite) for cite in fact["cites"]]}
+                 for fact in page["facts"] if alive(fact["cites"])]
+        kept = {fact["id"] for fact in facts}
+        pages[key] = {**page, "facts": facts,
+            "conflicts": [{"question": text(item["question"]), "sides": [move(side) for side in item["sides"]]}
+                          for item in page["conflicts"] if alive(item["sides"])],
+            "undecided": [move(item) for item in page["undecided"] if alive([item])],
+            "interpretations": [{**item, "text": text(item["text"])} for item in page["interpretations"] if set(item["based_on"]) <= kept]}
+    glossary = [{**term, "cites": [move(cite) for cite in term["cites"] if cite["section"] in moved]} for term in wiki["glossary"]]
+    plan = {"topics": [{**topic, "sections": [moved[key] for key in topic["sections"] if key in moved]} for topic in wiki["plan"]["topics"]],
+            "skipped": [move(item) for item in wiki["plan"]["skipped"] if item["section"] in moved]}
+    return {"plan": plan, "pages": pages, "glossary": [term for term in glossary if term["cites"] or term["decided"]]}
+
+
+def merge_conflicts(existing, more):
+    """같은 절끼리의 어긋남은 한 번만 싣는다."""
+    result, seen = list(existing), {frozenset(side["section"] for side in item["sides"]) for item in existing}
+    for item in more:
+        key = frozenset(side["section"] for side in item["sides"])
+        if key not in seen:
+            seen.add(key)
+            result.append(item)
+    return result
 
 
 def settle_glossary(glossary, decided, sections):
@@ -258,7 +358,7 @@ def add_conflicts(pages, conflicts):
     result = {key: {**page, "conflicts": list(page["conflicts"])} for key, page in pages.items()}
     for item in conflicts:
         for topic in item["topics"]:
-            result[topic]["conflicts"].append({"question": item["question"], "sides": item["sides"]})
+            result[topic]["conflicts"] = merge_conflicts(result[topic]["conflicts"], [{"question": item["question"], "sides": item["sides"]}])
     return result
 
 
@@ -370,7 +470,7 @@ class Builder:
         if any(problems.values()):
             raise ValueError("topic_plan_incomplete: " + json.dumps(problems))
         for topic in plan["topics"]:
-            if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,79}", topic["key"]) or topic["key"] in ("index", "glossary"):
+            if not _topic_key(topic["key"]):
                 raise ValueError("invalid_topic_key")
         return plan
 
@@ -414,6 +514,57 @@ class Builder:
         if only is None:
             pages = add_conflicts(pages, await self.conflicts(pages, sections))
         return {"plan": {**plan, "topics": chosen}, "pages": pages, "glossary": terms, "sources": section_sources(sections)}
+
+    async def place(self, plan, sections, added):
+        prompt = place_prompt(plan, sections, added)
+        placed = await self.ask("place", prompt, PLACE_SCHEMA)
+        problems = place_problems(placed, plan, added)
+        if any(problems.values()):
+            placed = await self.ask("place-repair", prompt + "\n\nYOUR PREVIOUS ANSWER:\n" + json.dumps(placed, ensure_ascii=False)
+                + "\n\nPROBLEMS TO FIX (return the whole corrected answer):\n" + json.dumps(problems), PLACE_SCHEMA)
+            problems = place_problems(placed, plan, added)
+        if any(problems.values()):
+            raise ValueError("topic_place_incomplete: " + json.dumps(problems))
+        return placed
+
+    async def update(self, documents, previous):
+        """바뀐 절이 닿는 주제만 다시 쓴다. 나머지 주제는 글자 그대로 둔다."""
+        sections = split_documents(documents)
+        sources = section_sources(sections)
+        moved = match_sections(previous["sources"], sources)
+        wiki, added = move_wiki(previous, moved), [key for key in sections if key not in set(moved.values())]
+        lost = {topic["key"] for topic in previous["plan"]["topics"] if not set(topic["sections"]) <= set(moved)}
+        plan, gained, terms = wiki["plan"], set(), wiki["glossary"]
+        if added:
+            async with asyncio.TaskGroup() as group:
+                placing = group.create_task(self.place(plan, sections, added))
+                naming = group.create_task(self.ask("glossary-update", glossary_prompt({key: sections[key] for key in added}, terms), GLOSSARY_SCHEMA))
+            plan, gained = place_sections(plan, placing.result())
+            fresh = {item["name"].casefold(): item for item in naming.result()["terms"]
+                     if item["cites"] and not fact_problems({"text": "", "cites": item["cites"]}, sections)}
+            terms = settle_glossary({"terms": [*(fresh.pop(term["name"].casefold(), term) for term in terms if not term["decided"]), *fresh.values()]},
+                                    [term for term in terms if term["decided"]], sections)
+        else:
+            plan = {**plan, "topics": [topic for topic in plan["topics"] if topic["sections"]]}
+        if not plan["topics"]:
+            raise ValueError("topic_plan_incomplete")
+        rewrite = [topic for topic in plan["topics"] if topic["key"] in lost | gained]
+        async with asyncio.TaskGroup() as group:
+            tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections, terms)) for topic in rewrite}
+        pages = {topic["key"]: wiki["pages"].get(topic["key"]) for topic in plan["topics"]}
+        for key, task in tasks.items():
+            written = task.result()
+            old = pages[key]["conflicts"] if pages[key] else []
+            pages[key] = {**written, "conflicts": merge_conflicts(written["conflicts"], old)}
+        if rewrite:
+            # 어긋남은 다시 쓴 주제와, 그 주제와 같은 절을 쓰거나 서로 이어진 주제 사이에서만 새로 찾는다.
+            used = {key for topic in rewrite for key in topic["sections"]}
+            linked = {link["topic"] for key in tasks for link in pages[key]["links"]}
+            near = {topic["key"]: pages[topic["key"]] for topic in plan["topics"] if topic["key"] in tasks or topic["key"] in linked
+                    or used & set(topic["sections"]) or any(link["topic"] in tasks for link in pages[topic["key"]]["links"])}
+            pages = add_conflicts(pages, await self.conflicts(near, sections))
+        self.emit({"type": "updated", "sections": len(added), "rewritten": sorted(tasks), "kept": len(pages) - len(tasks)})
+        return {"plan": plan, "pages": pages, "glossary": terms, "sources": sources}
 
 
 def write_wiki(result, output):

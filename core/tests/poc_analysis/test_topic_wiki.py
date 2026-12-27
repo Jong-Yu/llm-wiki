@@ -157,6 +157,41 @@ class TopicWikiTest(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 wiki.write_wiki(result, Path(folder) / "wiki")
 
+    def test_shifted_sections_keep_their_facts(self):
+        old = wiki.section_sources(self.sections)
+        moved_doc = DOC.replace("## 슬라이드 2", "## 슬라이드 3").replace("## 슬라이드 1", "## 슬라이드 2")
+        new = wiki.section_sources(wiki.split_documents([{**DOCS[0], "content": moved_doc}]))
+        moved = wiki.match_sections(old, new)
+        self.assertEqual(moved, {"D1-1": "D1-2", "D1-2": "D1-3"})
+        value = wiki.move_wiki({"plan": {"topics": [{"key": "save", "title": "저장", "scope": "x", "aliases": [], "sections": ["D1-1"]}],
+            "skipped": []}, "pages": {"save": page(GOOD)}, "glossary": [{**term("저장"), "decided": False}]}, moved)
+        self.assertEqual(value["pages"]["save"]["facts"][0]["cites"][0]["section"], "D1-2")
+        self.assertEqual(value["glossary"][0]["cites"][0]["section"], "D1-2")
+
+    def test_update_rewrites_only_topics_the_change_touches(self):
+        topic = lambda key, *sections: {"key": key, "title": key, "scope": "x", "aliases": [], "sections": list(sections)}
+        previous = {"plan": {"topics": [topic("save", "D1-1"), topic("test", "D1-2")], "skipped": []},
+                    "pages": {"save": page(GOOD), "test": page(OTHER)}, "glossary": [], "sources": wiki.section_sources(self.sections)}
+        changed = [{**DOCS[0], "content": DOC.replace("500을 반환", "501을 반환")}]
+        new_fact = fact("f1", "권한 없는 저장은 501인지 확인한다.", cite("D1-2", "권한 없는 저장은 501을 반환하는지"))
+        asked = []
+
+        class Builder(wiki.Builder):
+            async def ask(self, name, prompt, schema):
+                asked.append(name)
+                return {"place": {"place": [{"section": "D1-2", "topics": ["test"]}], "topics": [], "skipped": []},
+                        "glossary-update": {"terms": []}, "write-test": page(new_fact), "review-test": EMPTY_REVIEW}.get(name, {"conflicts": []})
+
+        with tempfile.TemporaryDirectory() as work:
+            builder = Builder(None, work)
+            result = asyncio.run(builder.update(changed, previous))
+            self.assertEqual(result["pages"]["save"], previous["pages"]["save"])
+            self.assertEqual([item["text"] for item in result["pages"]["test"]["facts"]], [new_fact["text"]])
+            self.assertNotIn("write-save", asked)
+            asked.clear()
+            self.assertEqual(asyncio.run(builder.update(changed, result)), result)
+            self.assertEqual(asked, [])
+
 
 if __name__ == "__main__":
     unittest.main()
