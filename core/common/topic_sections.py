@@ -15,20 +15,20 @@ _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 
 
 def _heading_sections(markdown):
-    """코드 울타리 밖의 1~3단계 제목으로 나눈다. (제목, 본문) 순서쌍이며 제목 앞의 글은 문서 첫머리로 둔다."""
-    parts, title, lines, fence = [], "첫머리", [], None
-    for line in markdown.splitlines():
+    """코드 울타리 밖의 1~3단계 제목으로 나눈다. (제목, 본문, 시작, 끝)이며 제목 앞의 글은 문서 첫머리로 둔다."""
+    parts, title, start, text_start, position, fence = [], "첫머리", 0, 0, 0, None
+    for raw in markdown.splitlines(keepends=True):
+        line = raw.rstrip("\r\n")
         mark = _FENCE.match(line)
         if mark and (fence is None or line.strip().startswith(fence)):
             fence = mark[1] if fence is None else None
         heading = _HEADING.match(line) if fence is None else None
         if heading:
-            parts.append((title, "\n".join(lines).strip()))
-            title, lines = heading[1].strip(), []
-        else:
-            lines.append(line)
-    parts.append((title, "\n".join(lines).strip()))
-    return [(title, text) for title, text in parts if text and title != "목차"]
+            parts.append((title, markdown[text_start:position].strip(), start, position))
+            title, start, text_start = heading[1].strip(), position, position + len(raw)
+        position += len(raw)
+    parts.append((title, markdown[text_start:].strip(), start, position))
+    return [part for part in parts if part[1] and part[0] != "목차"]
 
 
 def split_documents(documents):
@@ -43,16 +43,19 @@ def split_documents(documents):
         slides = list(_SLIDE.finditer(body))
         if slides:
             ends = [match.start() for match in slides[1:]] + [len(body)]
-            found = [(int(match[1]), f"슬라이드 {match[1]}", match[2].strip(), body[match.end():end].strip())
+            found = [(int(match[1]), f"슬라이드 {match[1]}", match[2].strip(), body[match.end():end].strip(), match.start(), end)
                      for match, end in zip(slides, ends)]
         else:
-            found = [(number, title, title, text) for number, (title, text) in enumerate(_heading_sections(body), 1)]
-        for number, label, title, text in found:
+            found = [(number, title, title, text, start, end)
+                     for number, (title, text, start, end) in enumerate(_heading_sections(body), 1)]
+        front = len(item["content"]) - len(body)
+        for number, label, title, text, start, end in found:
             key = f"D{item['id']}-{number}"
             if key in sections:
                 raise ValueError("duplicate_section")
             # 제목도 근거로 인용할 수 있어 본문과 함께 둔다.
-            sections[key] = {"document": item["document"], "name": name, "label": label, "text": f"{title}\n{text}".strip()}
+            sections[key] = {"document": item["document"], "name": name, "label": label, "text": f"{title}\n{text}".strip(),
+                             "range": (front + start, front + end)}
     if not sections:
         raise ValueError("no_sections")
     return sections

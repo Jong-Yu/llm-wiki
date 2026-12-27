@@ -16,6 +16,24 @@ from core.modules.documents.store import RevisionConflictError
 _NAME = "_topics"
 
 
+def matching_wiki(wiki, sections):
+    """지금 글과 글자가 같은 절에 기댄 내용만 남긴다. (위키, 뺀 사실 수)를 돌려준다."""
+    now = section_sources(sections)
+    fresh = {key for key, item in wiki["sources"].items() if now.get(key) == item}
+    good = lambda cites: all(cite["section"] in fresh for cite in cites)
+    pages, withheld = {}, 0
+    for key, page in wiki["pages"].items():
+        facts = [fact for fact in page["facts"] if good(fact["cites"])]
+        kept = {fact["id"] for fact in facts}
+        withheld += len(page["facts"]) - len(facts)
+        pages[key] = {**page, "facts": facts,
+            "conflicts": [item for item in page["conflicts"] if good(item["sides"])],
+            "undecided": [item for item in page["undecided"] if good([item])],
+            "interpretations": [item for item in page["interpretations"] if set(item["based_on"]) <= kept]}
+    glossary = [term for term in wiki["glossary"] if term["decided"] or good(term["cites"])]
+    return {**wiki, "pages": pages, "glossary": glossary}, withheld
+
+
 class TopicStore:
     """한 워크스페이스의 위키 하나를 읽고 통째로 바꾼다."""
 
@@ -54,6 +72,9 @@ class TopicStore:
         except ValueError:
             return {}, revisions
 
+    def available(self):
+        return self.path.is_file()
+
     def basis(self):
         """다시 쓸 때의 기준이 되는 저장된 위키 전체. 바뀐 원문과 어긋난 사실도 들어 있어 답변에는 쓰지 않는다."""
         record, revision = self._current()
@@ -66,20 +87,8 @@ class TopicStore:
             return {"revision": None, "wiki": None, "changed_documents": [], "withheld_facts": 0}
         wiki = record["wiki"]
         sections, revisions = self._sections(wiki["documents"])
-        now = section_sources(sections)
-        fresh = {key for key, item in wiki["sources"].items() if now.get(key) == item}
-        good = lambda cites: all(cite["section"] in fresh for cite in cites)
-        pages, withheld = {}, 0
-        for key, page in wiki["pages"].items():
-            facts = [fact for fact in page["facts"] if good(fact["cites"])]
-            kept = {fact["id"] for fact in facts}
-            withheld += len(page["facts"]) - len(facts)
-            pages[key] = {**page, "facts": facts,
-                "conflicts": [item for item in page["conflicts"] if good(item["sides"])],
-                "undecided": [item for item in page["undecided"] if good([item])],
-                "interpretations": [item for item in page["interpretations"] if set(item["based_on"]) <= kept]}
-        glossary = [term for term in wiki["glossary"] if term["decided"] or good(term["cites"])]
-        return {"revision": revision, "wiki": {**wiki, "pages": pages, "glossary": glossary},
+        current, withheld = matching_wiki(wiki, sections)
+        return {"revision": revision, "wiki": current,
                 "changed_documents": [item["document"] for item in wiki["documents"]
                                       if revisions.get(item["document"]) != item["revision"]],
                 "withheld_facts": withheld, "saved_at": record["saved_at"], "saved_by": record["saved_by"]}

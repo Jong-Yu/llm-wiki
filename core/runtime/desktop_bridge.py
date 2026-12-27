@@ -26,7 +26,7 @@ from .client_process import (WindowsJob, process_arguments, signal_owned_group, 
 MODULES = frozenset({
     "tools.analysis_cli", "tools.question_cli", "tools.source_conversion_cli", "tools.proposal_cli",
     "tools.source_check_cli", "tools.source_preview_cli", "tools.source_image_recovery_cli", "tools.attach_file_cli",
-    "tools.search_terms_cli", "tools.web_search_cli", "tools.comparison_cli",
+    "tools.search_terms_cli", "tools.web_search_cli", "tools.comparison_cli", "tools.topic_wiki_sync_cli",
 })
 CANCEL = b'{"type":"cancel"}\n'
 

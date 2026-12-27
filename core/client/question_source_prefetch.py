@@ -69,7 +69,8 @@ def evidence_read_limit(handoff):
     if "template_ref" not in handoff:
         if "source_prefetch" in handoff:
             raise AIAdapterError("question_input_invalid")
-        return 6
+        # 위키 목차를 읽은 조회도 서버가 한 번으로 센다.
+        return 6 - (1 if handoff.get("topic_index_read") else 0)
     if (handoff.get("contract_version") not in {"personal-question-v5", "personal-question-v6"}
             or handoff.get("output", {}).get("max_evidence_reads") != TEMPLATE_MAX_READS
             or handoff.get("source_prefetch", {}).get("mode") != SOURCE_PREFETCH_MODE):

@@ -7,6 +7,7 @@ from core.api.schemas import Envelope
 from core.api.dependencies import authorized, credential, access_value, envelope, scope_key
 from core.api.operations import body_schema, json_operation, reauthorize, commit_guard as guard
 from core.modules.personal.drafts import DraftStore
+from core.modules.topics.store import TopicStore
 from core.modules.personal.question_runs import QuestionRunStore
 from core.modules.personal.store import PersonalStore
 from .router import RecordId
@@ -91,7 +92,9 @@ def question_input(question_run_id: RecordId, query: Annotated[models.InputRead,
                    request: Request, token: Annotated[str, Depends(credential)], scope=Depends(authorized)):
     """활성 run에만 현재 근거와 일치하는 고정 입력을 인계한다."""
     return envelope({**QuestionRunStore(scope).input(question_run_id, query.run_id,
-        authorize=guard(request, scope.tenant, token, "conversation_write", scope)), "access": access_value(scope)})
+        authorize=guard(request, scope.tenant, token, "conversation_write", scope)),
+        # 고정 입력의 지문 밖에 있는 안내다. 이전 앱은 무시하고 기존 방식으로 답한다.
+        **({"topic_wiki": True} if TopicStore(scope.store).available() else {}), "access": access_value(scope)})
 
 
 async def command(request, tenant, token, question_run_id, model, operation):

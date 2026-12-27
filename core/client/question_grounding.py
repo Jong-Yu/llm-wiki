@@ -10,11 +10,13 @@ from core.client.ai.contracts import AIAdapterError
 from core.client.question_citations import MAX_CITATIONS, render_evidence_citations
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
+from core.client import question_topics
 from core.client.question_source_prefetch import (
     JUDGMENT_CONTEXT_BYTES, LARGE_SOURCE_CONTEXT_BYTES, compact_source_reads, evidence_read_limit, check_prefetch_eligibility, judgment_guide,
     prefetch_selected_sources, source_answer_budget)
 
 MAX_READS = 6
+_INVOCATION_KEYS = ("provider", "cli_version", "requested_model", "reported_model", "prompt_sha256", "output_sha256", "token_usage")
 MAX_CONTEXT_BYTES = 192 * 1024
 TEMPLATE_MAX_CONTENT_CHARACTERS = 32000
 TEMPLATE_TARGET_CONTENT_CHARACTERS = 20000
@@ -539,7 +541,20 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
     draft, draft_step, template_attempts = None, None, []
     if hasattr(adapter, "persist_session"):
         adapter.persist_session = False
-    if handoff.get("contract_version") == "personal-question-v6":
+    needs_initial = True
+    if question_topics.usable(handoff) and not (check_draft or cover_question or batch_queries or compact_versions):
+        handoff, picked, needs_initial = await question_topics.read_topics(owner, adapter, handoff, registry, reads, _append_evidence)
+        max_reads = evidence_read_limit(handoff)
+        if picked is not None:
+            invocations.append({key: picked.get(key) for key in _INVOCATION_KEYS})
+            report = picked.get("token_usage")
+            if isinstance(report, dict):
+                usage.extend(report.get("reports", [report]))
+        if reads:
+            # 위키 문장은 원문을 다시 쓴 것이라 답변이 원문 구절을 따로 옮겨 적게 하지 않는다. 근거 줄은 서버가 이미 대조했다.
+            check_quotes = False
+            automatic_reads.append({"action": "topic_pages", "reason": "topic_wiki", "topics": reads[-1]["query"]["topics"]})
+    if handoff.get("contract_version") == "personal-question-v6" and needs_initial:
         # 실제 조회 영수증을 먼저 받아 같은 인용 registry와 6회 예산에 등록한다.
         owner.check_cancel()
         query = {"action": "initial", "query": "", "material_id": None, "start_line": 1,
@@ -657,8 +672,7 @@ async def run_grounded_model(owner, adapter, handoff, *, check_draft=False, cove
             level, gaps = step.pop("support", None), step.pop("support_gaps", [])
             if step["action"] == "answer":
                 support = {"level": level, "gaps": [gap.strip() for gap in gaps if gap.strip()][:MAX_SUPPORT_GAPS]}
-        invocations.append({key: execution.get(key) for key in (
-            "provider", "cli_version", "requested_model", "reported_model", "prompt_sha256", "output_sha256", "token_usage")})
+        invocations.append({key: execution.get(key) for key in _INVOCATION_KEYS})
         report = execution.get("token_usage")
         if isinstance(report, dict):
             usage.extend(report.get("reports", [report]))

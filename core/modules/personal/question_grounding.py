@@ -7,6 +7,7 @@ from core.common.sensitive import mask_basis
 from core.modules.knowledge.question_evidence import (QUESTION_SEARCH_POLICY, RANKED_SEARCH_POLICY,
                                                      SECTION_WINDOW_READ_POLICY, WHOLE_WINDOW_READ_POLICY,
                                                      read_evidence, resolve_evidence_ids)
+from core.modules.topics.evidence import TOPIC_ACTIONS, topic_evidence
 from .question_basis import QuestionBasisStore, is_basis_reference
 from .store import PersonalConflictError, PersonalLimitError
 from .template_grounding import TEMPLATE_MAX_EVIDENCE_READS
@@ -236,6 +237,11 @@ class QuestionGrounding:
                 self._check_initial_transport(record, result)
             elif query["action"] == "dialogue":
                 result = self._dialogue(record, query)
+            elif query["action"] in TOPIC_ACTIONS:
+                # 후속 질문은 앞선 질문의 낱말까지 있어야 어느 주제인지 드러난다.
+                asked = [turn["content"] for turn in record["data"].get("conversation_context", {}).get("turns", [])
+                         if turn.get("role") == "user"][-2:]
+                result = topic_evidence(self.scope.store, full_basis, query, " ".join([*asked, record["data"]["question"]]))
             else:
                 ranking = ({"question": record["data"]["question"], "served": self._served_before(events, query)}
                            if policy == QUESTION_SEARCH_POLICY and query["action"] == "search" else {})

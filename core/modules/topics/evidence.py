@@ -1,0 +1,173 @@
+"""질문이 고정한 문서에 맞는 위키 목차와 페이지를 근거 번호와 함께 준다.
+
+위키 문장 뒤의 [[s1:12:12]]는 고정된 추출 글의 줄이다. 답변은 위키가 아니라 그 줄을 인용하므로 기존 인용 검사와
+원본 미리보기가 그대로 쓰인다.
+"""
+
+from collections import Counter
+import math
+import re
+
+from core.common.excerpt_match import excerpt_found
+from core.common.json_codec import canonical_json_bytes
+from core.common.topic_sections import SECTION_KEY, section_sources, split_documents
+from core.modules.knowledge.question_evidence import MAX_QUOTE_CHARACTERS, MAX_READ_LINES, _line_number, _lines, resolve_evidence_ids
+from .store import TopicStore, matching_wiki
+
+MAX_INDEX_BYTES = 48 * 1024
+MAX_PAGES_BYTES = 80 * 1024
+MAX_TOPICS = 8
+FOUND_FACTS = 20
+TOPIC_ACTIONS = {"topics", "topic_pages"}
+
+
+class TopicEvidence:
+    """고정 근거 안의 문서와 글자가 같은 절만 쓴다. 질문을 접수한 뒤 바뀐 위키나 문서는 섞지 않는다."""
+
+    def __init__(self, wiki, basis):
+        self.basis = basis
+        frozen = {item["document"]: (f"s{index}", item["content"]) for index, item in enumerate(basis.get("documents", []), 1)}
+        self.documents = frozen
+        used = [{**item, "content": frozen[item["document"]][1]} for item in wiki["documents"] if item["document"] in frozen]
+        try:
+            self.sections = split_documents(used) if used else {}
+        except ValueError:
+            self.sections = {}
+        self.wiki, self.withheld = matching_wiki(wiki, self.sections)
+        now = section_sources(self.sections)
+        # 절이 바뀌거나 사라진 문서뿐 아니라 새 절이 생긴 문서도 위키가 다 담지 못한 것으로 본다.
+        changed = {item["document"] for one, other in ((wiki["sources"], now), (now, wiki["sources"]))
+                   for key, item in one.items() if other.get(key) != item}
+        written = {item["document"] for item in wiki["documents"]}
+        self.missing = sorted(name for name in frozen if name not in written or name in changed)
+        self.titles = {topic["key"]: topic["title"] for topic in wiki["plan"]["topics"]}
+
+    def _identifier(self, cite):
+        """구절이 있는 줄의 근거 번호. 한 줄에서 찾지 못하면 절 전체를 쓴다."""
+        section = self.sections[cite["section"]]
+        prefix, content = self.documents[section["document"]]
+        lines, (start, end) = _lines(content), section["range"]
+        first, last = _line_number(content, start), min(len(_lines(content)), _line_number(content, max(start, end - 1)))
+        for size in (1, 2, 3):
+            for line in range(first, last - size + 2):
+                if excerpt_found(cite["quote"], "".join(lines[line - 1:line - 1 + size])):
+                    return self._bounded(prefix, lines, line, line + size - 1)
+        return self._bounded(prefix, lines, first, last)
+
+    @staticmethod
+    def _bounded(prefix, lines, first, last):
+        if last - first + 1 > MAX_READ_LINES or len("".join(lines[first - 1:last])) > MAX_QUOTE_CHARACTERS:
+            return None
+        return f"{prefix}:{first}:{last}"
+
+    def _place(self, text):
+        name = lambda key: f"{self.sections[key]['name']} {self.sections[key]['label']}"
+        return SECTION_KEY.sub(lambda match: name(match[0]) if match[0] in self.sections else match[0], text)
+
+    def _line(self, text, cites, served):
+        """문장과 근거 번호. 번호를 붙일 수 없는 근거뿐이면 그 문장을 주지 않는다."""
+        found = [identifier for cite in cites if (identifier := self._identifier(cite))]
+        if not found:
+            return None
+        served.update(dict.fromkeys(found))
+        return self._place(text) + " " + "".join(f"[[{identifier}]]" for identifier in dict.fromkeys(found))
+
+    def _found(self, question):
+        """질문과 낱말이 겹치는 사실. 목차만으로는 드러나지 않는 페이지를 알려 준다."""
+        facts = [(key, fact) for key, page in self.wiki["pages"].items() for fact in page["facts"]]
+        counts = [Counter(_grams(f"{self.titles[key]} {fact['heading']} {fact['text']}")) for key, fact in facts]
+        if not facts:
+            return []
+        spread, average = Counter(gram for count in counts for gram in count), sum(sum(count.values()) for count in counts) / len(counts)
+        wanted, scored = set(_grams(question)), []
+        for index, count in enumerate(counts):
+            length = 1.2 * (0.25 + 0.75 * sum(count.values()) / average)
+            score = sum(math.log(1 + len(facts) / spread[gram]) * count[gram] * 2.2 / (count[gram] + length) for gram in wanted if gram in count)
+            if score:
+                scored.append((-score, index))
+        return [facts[index] for _, index in sorted(scored)[:FOUND_FACTS]]
+
+    def index(self, question):
+        """목차. 크기를 넘으면 질문과 가까운 주제부터 담고 뺀 수를 밝힌다."""
+        found = self._found(question)
+        near = Counter(key for key, _ in found)
+        topics = [topic for topic in self.wiki["plan"]["topics"] if self.wiki["pages"][topic["key"]]["facts"]]
+        lines, size = {}, 0
+        for topic in sorted(topics, key=lambda topic: -near[topic["key"]]):
+            page = self.wiki["pages"][topic["key"]]
+            line = " | ".join((f"{topic['key']}: {topic['title']}", topic["scope"], ", ".join(page["aliases"][:12]),
+                               ", ".join(dict.fromkeys(fact["heading"] for fact in page["facts"]))))
+            size += len(line.encode("utf-8")) + 1
+            if size > MAX_INDEX_BYTES:
+                break
+            lines[topic["key"]] = line
+        return {"kind": "topic_wiki", "action": "topics", "index": [lines[topic["key"]] for topic in topics if topic["key"] in lines],
+                "found_by_words": [f"{key}: {self._place(fact['text'])}" for key, fact in found],
+                "omitted_topics": len(topics) - len(lines), "documents_not_in_wiki": self.missing,
+                "evidence_ids": [], "citations": []}
+
+    def _page(self, topic, served):
+        page, lines = self.wiki["pages"][topic["key"]], [topic["scope"]]
+        groups = {}
+        for fact in page["facts"]:
+            if line := self._line(fact["text"], fact["cites"], served):
+                groups.setdefault(fact["heading"], []).append("- " + line)
+        for heading, facts in groups.items():
+            lines += [f"## {heading}", *facts]
+        conflicts = []
+        for item in page["conflicts"]:
+            sides = [line for side in item["sides"] if (line := self._line(side["text"], [side], served))]
+            if len(sides) > 1:
+                conflicts += [f"- {self._place(item['question'])}", *(f"  - {side}" for side in sides)]
+        undecided = ["- " + line for item in page["undecided"] if (line := self._line(item["text"], [item], served))]
+        facts = {fact["id"]: fact for fact in page["facts"]}
+        inferred = ["- " + line for item in page["interpretations"] if (line := self._line(
+            item["text"], [cite for key in item["based_on"] for cite in facts[key]["cites"]], served))]
+        for title, items in (("문서 안에서 어긋나는 것", conflicts), ("아직 정해지지 않은 것", undecided),
+                             ("AI의 해석 (원문에 직접 적힌 말이 아님)", inferred)):
+            if items:
+                lines += [f"## {title}", *items]
+        return {"topic": topic["key"], "title": topic["title"], "text": "\n".join(lines)}
+
+    def pages(self, keys, question):
+        """고른 페이지를 통째로 준다. 크기를 넘는 페이지는 자르지 않고 이름만 알린다."""
+        topics = {topic["key"]: topic for topic in self.wiki["plan"]["topics"]}
+        chosen, omitted, served, size = [], [], {}, 0
+        for key in list(dict.fromkeys(keys))[:MAX_TOPICS]:
+            if key not in topics:
+                continue
+            added = {}
+            page = self._page(topics[key], added)
+            length = len(canonical_json_bytes(page))
+            if chosen and size + length > MAX_PAGES_BYTES:
+                omitted.append({"topic": key, "title": topics[key]["title"]})
+                continue
+            size += length
+            chosen.append(page)
+            served.update(added)
+        taken = {page["topic"] for page in chosen}
+        others = [line for key, fact in self._found(question) if key not in taken and (line := self._line(fact["text"], fact["cites"], served))]
+        text = " ".join([question, *(page["text"] for page in chosen)]).casefold()
+        terms = [f"{term['name']}" + (f" (= {', '.join(term['others'])})" if term["others"] else "") + f": {self._place(term['meaning'])}"
+                 for term in self.wiki["glossary"] if any(word.casefold() in question.casefold() for word in [term["name"], *term["others"]])
+                 or term["decided"] and term["name"].casefold() in text]
+        identifiers = list(served)
+        citations = [citation for start in range(0, len(identifiers), 100)
+                     for citation in resolve_evidence_ids(self.basis, identifiers[start:start + 100])]
+        return {"kind": "topic_wiki", "action": "topic_pages", "pages": chosen, "facts_on_other_pages": others, "terms": terms,
+                "omitted_pages": omitted, "documents_not_in_wiki": self.missing, "evidence_ids": identifiers,
+                "citations": [{"evidence_id": key, "citation": value} for key, value in zip(identifiers, citations)]}
+
+
+def _grams(text):
+    return [word[index:index + 2] for word in re.sub(r"[^0-9a-z가-힣]+", " ", text.casefold()).split()
+            for index in range(max(1, len(word) - 1))]
+
+
+def topic_evidence(store, basis, query, question):
+    """위키가 없으면 빈 목차를 준다. 그때 클라이언트는 기존 방식으로 답한다."""
+    wiki = TopicStore(store).basis()["wiki"]
+    if wiki is None:
+        return {"kind": "topic_wiki", "action": query["action"], "index": [], "evidence_ids": [], "citations": []}
+    evidence = TopicEvidence(wiki, basis)
+    return evidence.index(question) if query["action"] == "topics" else evidence.pages(query.get("topics") or [], question)
