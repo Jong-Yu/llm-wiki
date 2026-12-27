@@ -502,7 +502,7 @@ export function useKnowledgeChat(
     attachments: ChatAttachment[];
   }): Promise<void> {
     await perform(async (): Promise<void> => {
-      // ‘이번만 허락’: 첨부·템플릿 없이 원래 질문 문장만, 이 한 번만 웹을 켭니다. 토글 값은 바꾸지 않습니다.
+      // 웹 검색을 허락한 질문: 첨부·템플릿 없이 원래 질문 문장만, 이 한 번만 웹을 켭니다. 토글 값은 바꾸지 않습니다.
       const webEnabled = once ? once.web : thread.webEnabled;
       if (
         stateRef.current.pending ||

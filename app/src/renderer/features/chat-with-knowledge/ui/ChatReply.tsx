@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { QueryFunctionContext } from '@tanstack/react-query';
 import { citationPlaces } from '../api/knowledgeChat.api';
 import { useReadQueries } from '@renderer/shared/lib/readQueries';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import type { JSX } from 'react';
 import type { ChatTurn } from '../model/chatState';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
@@ -37,6 +37,7 @@ import {
   AlertDescription,
   AlertTitle,
   Badge,
+  Button,
   Collapsible,
   CollapsibleContent,
   CollapsibleTrigger,
@@ -46,8 +47,6 @@ import { ChatAnswer } from './ChatAnswer';
 import { AnswerActions } from './AnswerActions';
 import { AnswerFileCard } from './AnswerFileCard';
 import { TemplateAnswerFile } from './TemplateAnswerFile';
-import { QuestionForm } from './QuestionForm';
-import type { QuestionOption } from './QuestionForm';
 import { TermQuestion } from './TermQuestion';
 import { splitTemplateResult } from '../model/templateSnapshot';
 import type { TemplateSnapshot } from '../model/templateSnapshot';
@@ -75,29 +74,23 @@ function SupportNotice({ support }: SupportNoticeProps): JSX.Element {
     </StatusNotice>
   );
 }
-const WEB_OPTIONS: QuestionOption[] = [
-  {
-    label: '이번만 허락',
-    description:
-      '질문 문장만 웹 검색에 보내 위키 밖 페이지를 읽고, 웹 근거는 따로 표시합니다.',
-  },
-  { label: '거부', description: '위키 문서로만 답한 지금 답을 둡니다.' },
-];
 type WebPermissionProps = {
   disabled: boolean;
   denied: boolean;
   onAllow: () => void;
   onDeny: () => void;
 };
-/** 자료로 답하지 못한 질문을 웹을 켜고 한 번 다시 물을지 묻습니다(D-186). 모양은 다른 질문과 같습니다. */
+/**
+ * 자료로 답하지 못한 질문을 웹을 켜고 한 번 다시 물어도 되는지 승인받습니다(D-186).
+ * 내용을 고르는 질문과 달리 누르면 바로 처리합니다.
+ */
 function WebPermission({
   disabled,
   denied,
   onAllow,
   onDeny,
 }: WebPermissionProps): JSX.Element {
-  const [selected, setSelected] = useState(-1);
-  const [sent, setSent] = useState(false);
+  const id = useId();
   if (denied)
     return (
       <div className={styles.answered}>
@@ -105,22 +98,37 @@ function WebPermission({
       </div>
     );
   return (
-    <QuestionForm
-      label="웹 검색 허락"
-      question="웹에서 더 찾아볼까요?"
-      options={WEB_OPTIONS}
-      selected={selected}
-      onSelect={setSelected}
-      disabled={sent}
-      canSend={selected === 1 || (selected === 0 && !disabled)}
-      onSend={(): void => {
-        if (selected === 1) onDeny();
-        else {
-          setSent(true);
-          onAllow();
-        }
-      }}
-    />
+    <div
+      role="group"
+      aria-label="웹 검색 승인"
+      aria-describedby={id}
+      className={styles.approval}
+    >
+      <div className={styles.approvalText}>
+        <div className={styles.approvalTitle}>웹에서 더 찾아볼까요?</div>
+        <div id={id} className={styles.approvalDescription}>
+          이번 한 번만, 질문 문장만 웹 검색에 보냅니다.
+        </div>
+      </div>
+      <div className={styles.approvalActions}>
+        <Button
+          size="sm"
+          variant="outline"
+          className="text-[13px]"
+          onClick={onDeny}
+        >
+          거절
+        </Button>
+        <Button
+          size="sm"
+          className="text-[13px]"
+          disabled={disabled}
+          onClick={onAllow}
+        >
+          허락
+        </Button>
+      </div>
+    </div>
   );
 }
 type ChatReplyProps = {
@@ -403,7 +411,7 @@ export function ChatReply({
           onDeny={(): void => setWebDenied(true)}
         />
       )}
-      {/* 한 답변에서 질문 창은 한 번에 하나만 엽니다. */}
+      {/* 한 답변에서 승인 창과 질문 창은 한 번에 하나만 엽니다. */}
       {asksTerms &&
         (!asksWeb || webDenied) &&
         templateSession &&

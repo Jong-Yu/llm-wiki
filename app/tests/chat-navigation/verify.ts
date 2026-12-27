@@ -130,16 +130,17 @@ async function verifyFollowUp(
   await setDraft('다음에 보낼 질문');
   if (mode === 'retry') await click('다시 묻기');
   else {
-    await until(
-      '!!document.querySelector(\'form[aria-label="웹 검색 허락"] input[value="이번만 허락"]\')',
-    );
-    await js(
-      'document.querySelector(\'form[aria-label="웹 검색 허락"] input[value="이번만 허락"]\').click()',
-    );
+    const card = `document.querySelector('[role=group][aria-label="웹 검색 승인"]')`;
+    await until(`!!${card}`);
     await captureVisual('web-permission');
-    await js(
-      'document.querySelector(\'form[aria-label="웹 검색 허락"] button[type=submit]\').click()',
+    // 고르고 보내는 질문과 달리 한 번 누르면 바로 다시 묻습니다.
+    assert.equal(
+      await js(
+        `[...${card}.querySelectorAll('button')].map(x=>x.innerText).join()`,
+      ),
+      '거절,허락',
     );
+    await js(`${card}.querySelector('button:last-child').click()`);
   }
   if (mode === 'retry') {
     await until('window.__chatChecks.replyStarted');

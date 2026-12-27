@@ -402,6 +402,42 @@
   font-size: var(--wiki-font-size-12);
   line-height: 20px;
 }
+// AI가 어떤 일을 해도 되는지 승인받는 창입니다. 질문 창과 달리 누르면 바로 처리합니다.
+.approval {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wiki-space-12) var(--wiki-space-16);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 720px;
+  padding: var(--wiki-space-12);
+  padding-left: var(--wiki-space-16);
+  border: 1px solid var(--wiki-color-border-default);
+  border-radius: var(--wiki-radius-12);
+  background-color: var(--wiki-color-surface-canvas);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 5%);
+}
+.approvalText {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.approvalTitle {
+  font-size: var(--wiki-font-size-14);
+  font-weight: 600;
+  line-height: 22px;
+}
+.approvalDescription {
+  color: var(--wiki-color-text-secondary);
+  font-size: var(--wiki-font-size-13);
+  line-height: 20px;
+}
+.approvalActions {
+  display: flex;
+  flex: none;
+  gap: var(--wiki-space-8);
+  margin-left: auto;
+}
 // 답한 뒤 창 대신 남는 한 줄입니다.
 .answered {
   display: flex;

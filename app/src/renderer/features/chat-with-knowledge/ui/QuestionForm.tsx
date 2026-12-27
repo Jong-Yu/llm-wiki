@@ -24,8 +24,8 @@ type QuestionFormProps = {
   /** 고른 선택지 순번이며 없으면 -1입니다. */
   selected: number;
   onSelect: (index: number) => void;
-  /** 직접 적는 칸입니다. 고르기만 하는 질문에서는 뺍니다. */
-  direct?: {
+  /** 직접 적는 칸입니다. */
+  direct: {
     value: string;
     onChange: (value: string) => void;
     onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
@@ -40,7 +40,7 @@ type QuestionFormProps = {
   notice?: string;
 };
 
-/** 채팅에서 사람에게 묻는 모든 질문이 쓰는 창입니다. 보내기 전에는 아무것도 저장하거나 실행하지 않습니다. */
+/** 채팅에서 뜻이나 내용을 묻는 모든 질문이 쓰는 창입니다. 보내기 전에는 아무것도 저장하거나 실행하지 않습니다. */
 export function QuestionForm({
   label,
   question,
@@ -134,29 +134,23 @@ export function QuestionForm({
         )}
       </div>
       <div className={styles.questionInput}>
-        {direct && (
-          <>
-            <label htmlFor={`${formId}-answer`} className={styles.srOnly}>
-              답변
-            </label>
-            <textarea
-              ref={textareaRef}
-              id={`${formId}-answer`}
-              aria-describedby={`${formId}-question`}
-              value={direct.value}
-              placeholder={
-                options.length > 0 ? '직접 답하기' : '답변을 입력하세요'
-              }
-              maxLength={direct.maxLength}
-              rows={1}
-              disabled={disabled}
-              onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
-                direct.onChange(event.currentTarget.value)
-              }
-              onKeyDown={direct.onKeyDown}
-            />
-          </>
-        )}
+        <label htmlFor={`${formId}-answer`} className={styles.srOnly}>
+          답변
+        </label>
+        <textarea
+          ref={textareaRef}
+          id={`${formId}-answer`}
+          aria-describedby={`${formId}-question`}
+          value={direct.value}
+          placeholder={options.length > 0 ? '직접 답하기' : '답변을 입력하세요'}
+          maxLength={direct.maxLength}
+          rows={1}
+          disabled={disabled}
+          onChange={(event: ChangeEvent<HTMLTextAreaElement>): void =>
+            direct.onChange(event.currentTarget.value)
+          }
+          onKeyDown={direct.onKeyDown}
+        />
         {notice && (
           <span role="status" className={styles.questionNotice}>
             {notice}
