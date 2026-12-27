@@ -63,7 +63,7 @@ class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
         self.assertIs(run["handoff"]["topic_wiki"], True)
         index = self.topics(run, "topics")
         self.assertTrue(index["index"][0].startswith("retry: 재시도 | "))
-        self.assertEqual(index["documents_not_in_wiki"], [])
+        self.assertEqual((index["documents_not_in_wiki"], index["documents_outside_question"]), ([], []))
         result = self.topics(run, "topic_pages", topics=["retry", "unknown"])
         text = result["pages"][0]["text"]
         for item in result["citations"]:
@@ -75,6 +75,13 @@ class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
         self.assertIn("## 문서 안에서 어긋나는 것", text)
         self.assertIn("## AI의 해석", text)
         self.assertEqual(result["terms"], ["푸시 재시도 (= 리트라이): 다시 보내는 일"])
+
+    def test_documents_left_out_of_the_question_are_reported(self):
+        self.publish()
+        run = self.start(text="A?", context={"documents": ["a.md"], "required_documents": [], "mode": "on_demand"})
+        index = self.topics(run, "topics")
+        self.assertEqual((index["index"], index["documents_outside_question"]), ([], ["retry.md"]))
+        self.assertEqual(index["documents_not_in_wiki"], ["a.md"])
 
     def test_changed_original_is_left_out_and_reported(self):
         self.publish()

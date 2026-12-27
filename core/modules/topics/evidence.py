@@ -40,6 +40,8 @@ class TopicEvidence:
                    for key, item in one.items() if other.get(key) != item}
         written = {item["document"] for item in wiki["documents"]}
         self.missing = sorted(name for name in frozen if name not in written or name in changed)
+        # 질문 하나에 고정하는 문서 수에는 한도가 있어, 위키에는 있지만 이 질문이 쓸 수 없는 문서를 밝힌다.
+        self.outside = sorted(written - set(frozen))
         self.titles = {topic["key"]: topic["title"] for topic in wiki["plan"]["topics"]}
 
     def _identifier(self, cite):
@@ -104,6 +106,7 @@ class TopicEvidence:
         return {"kind": "topic_wiki", "action": "topics", "index": [lines[topic["key"]] for topic in topics if topic["key"] in lines],
                 "found_by_words": [f"{key}: {self._place(fact['text'])}" for key, fact in found],
                 "omitted_topics": len(topics) - len(lines), "documents_not_in_wiki": self.missing,
+                "documents_outside_question": self.outside,
                 "evidence_ids": [], "citations": []}
 
     def _page(self, topic, served):
@@ -155,7 +158,8 @@ class TopicEvidence:
         citations = [citation for start in range(0, len(identifiers), 100)
                      for citation in resolve_evidence_ids(self.basis, identifiers[start:start + 100])]
         return {"kind": "topic_wiki", "action": "topic_pages", "pages": chosen, "facts_on_other_pages": others, "terms": terms,
-                "omitted_pages": omitted, "documents_not_in_wiki": self.missing, "evidence_ids": identifiers,
+                "omitted_pages": omitted, "documents_not_in_wiki": self.missing,
+                "documents_outside_question": self.outside, "evidence_ids": identifiers,
                 "citations": [{"evidence_id": key, "citation": value} for key, value in zip(identifiers, citations)]}
 
 

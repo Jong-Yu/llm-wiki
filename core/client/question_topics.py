@@ -14,6 +14,8 @@ GUIDE = (
     "sides. Say that a line under AI의 해석 is an inference. facts_on_other_pages were matched by wording only and may be unrelated. "
     "Do not search again for what the pages already state. Use search or read on the original only when the pages lack a detail the question "
     "needs, such as an example, a value in a figure or an exact name, or when the question concerns documents_not_in_wiki. "
+    "Statements from documents_outside_question were left out of the pages: if that list is not empty and the pages leave a gap, say that "
+    "documents outside this question may cover it. "
     "If neither states it, say the documents do not state it. "
 )
 
