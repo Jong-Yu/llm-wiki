@@ -1,12 +1,26 @@
 import { z } from 'zod';
 
-export const AI_SESSIONS_CHANNELS = { read: 'ai-sessions:read' } as const;
+export const AI_SESSIONS_CHANNELS = {
+  read: 'ai-sessions:read',
+  stopTopicWiki: 'ai-sessions:stop-topic-wiki',
+} as const;
+export const topicWikiStopSchema = z.strictObject({
+  connectionId: z.string().min(1),
+  id: z.string().regex(/^[a-f0-9]{32}$/),
+});
+export type TopicWikiStopRequest = z.infer<typeof topicWikiStopSchema>;
 export const aiSessionsRequestSchema = z.strictObject({
   connectionId: z.string().min(1),
   refreshUsage: z.boolean().optional(),
 });
 export const aiActivitySchema = z.object({
-  kind: z.enum(['analysis', 'question', 'proposal', 'comparison']),
+  kind: z.enum([
+    'analysis',
+    'question',
+    'proposal',
+    'comparison',
+    'topic_wiki',
+  ]),
   id: z.string(),
   connectionId: z.string(),
   status: z.enum(['starting', 'running', 'stopping']),
@@ -68,6 +82,8 @@ export type AiSessionsRequest = z.infer<typeof aiSessionsRequestSchema>;
 export type AiSessionsResult = z.infer<typeof resultSchema>;
 export type AiSessionsBridge = {
   read: (request: AiSessionsRequest) => Promise<AiSessionsResult>;
+  /** 돌고 있던 위키 정리를 멈췄으면 true, 이미 끝났으면 false입니다. */
+  stopTopicWiki: (request: TopicWikiStopRequest) => Promise<boolean>;
 };
 /** 외부 전송 값을 확인한 뒤에만 활동·한도 상태를 표시합니다. */
 export function parseAiSessionsResult(value: unknown): AiSessionsResult {

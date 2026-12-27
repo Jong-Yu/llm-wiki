@@ -499,6 +499,10 @@ export async function createWebServices(
     (value: unknown): Promise<unknown> =>
       comparisons.stopLocal(knowledgeComparisonReadSchema.parse(value)),
   );
+  // 웹 시험은 위키 정리를 실행하지 않습니다.
+  register(AI_SESSIONS_CHANNELS.stopTopicWiki, 1, (): Promise<unknown> =>
+    Promise.resolve(false),
+  );
   register(AI_SESSIONS_CHANNELS.read, 1, (value: unknown): Promise<unknown> =>
     sessions.read(aiSessionsRequestSchema.parse(value)),
   );

@@ -35,10 +35,12 @@ import type {
   KnowledgeComparisonPageResult,
   KnowledgeComparisonDetailResult,
 } from '@contracts/knowledgeComparisons.contract';
+import { TopicWikiService } from '@main/backend/TopicWikiService';
 import { AiSessionsService } from '@main/backend/AiSessionsService';
 import {
   AI_SESSIONS_CHANNELS,
   aiSessionsRequestSchema,
+  topicWikiStopSchema,
 } from '@contracts/aiSessions.contract';
 import type { AiSessionsResult } from '@contracts/aiSessions.contract';
 import { AccountPreferencesStore } from '@main/backend/AccountPreferencesStore';
@@ -328,11 +330,19 @@ export async function registerConnectionHandlers(
     recovery,
   );
   const comparisons = new KnowledgeComparisonService(service, recovery);
+  const topicWiki = new TopicWikiService(
+    service,
+    (): boolean => analysis.activeCount > 0,
+  );
+  analysis.connectSaved((context: AnalysisContext): void =>
+    topicWiki.refresh(context),
+  );
   const sessions = new AiSessionsService(service, [
     analysis,
     questions,
     proposalExecution,
     comparisons,
+    topicWiki,
   ]);
   registerAnalysisProposalHandlers(getWindow, rendererLocation, proposals);
   registerProposalExecutionHandlers(
@@ -581,6 +591,14 @@ export async function registerConnectionHandlers(
       sessions.read(aiSessionsRequestSchema.parse(value)),
   );
   register(
+    AI_SESSIONS_CHANNELS.stopTopicWiki,
+    1,
+    (value: unknown): Promise<boolean> => {
+      const request = topicWikiStopSchema.parse(value);
+      return topicWiki.stop(request.connectionId, request.id);
+    },
+  );
+  register(
     ANALYSIS_CHANNELS.list,
     1,
     (value: unknown): Promise<AnalysisPageResult> =>
@@ -616,6 +634,7 @@ export async function registerConnectionHandlers(
         stopConversions(),
         proposalExecution.shutdown(),
         comparisons.shutdown(),
+        topicWiki.shutdown(),
       ]);
     },
     {

@@ -190,6 +190,7 @@ export class AnalysisService {
   #requests = new Set<AbortController>();
   readonly #privateRoot: string | undefined;
   readonly #tasks: DocumentTaskService | undefined;
+  #saved: ((context: AnalysisContext) => void) | null = null;
   #executionGuard:
     | ((
         context: AnalysisContext,
@@ -225,6 +226,11 @@ export class AnalysisService {
     ) => Promise<ApiFailure | null>,
   ): void {
     this.#executionGuard = guard;
+  }
+
+  /** 분석 실행이 성공으로 끝난 뒤 한 번 알립니다. 저장 내용은 받는 쪽이 서버에서 다시 읽습니다. */
+  connectSaved(listener: (context: AnalysisContext) => void): void {
+    this.#saved = listener;
   }
 
   /** 모든 시작과 실행이 임시 인증 파일을 정리한 뒤 종료합니다. */
@@ -1038,6 +1044,7 @@ export class AnalysisService {
       },
       closed: Promise.resolve(),
     };
+    let succeeded = false;
     running.closed = observePersonalProcess(child, {
       onError: (): void => {
         this.#local.set(stateKey, {
@@ -1047,6 +1054,7 @@ export class AnalysisService {
         });
       },
       onClose: (code: number | null, stderr: string): void => {
+        succeeded = code === 0;
         const local = this.#local.get(stateKey);
         if (local?.status === 'running') {
           let failureCode: AnalysisLocal['failureCode'];
@@ -1155,6 +1163,7 @@ export class AnalysisService {
       onFinished: (): void => {
         if (this.#running.get(stateKey) === running)
           this.#running.delete(stateKey);
+        if (succeeded && !running.stopping) this.#saved?.(context);
       },
     });
     this.#running.set(stateKey, running);

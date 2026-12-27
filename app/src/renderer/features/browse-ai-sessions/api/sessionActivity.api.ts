@@ -108,6 +108,11 @@ export async function stopSessionActivity(activity: AiActivity): Promise<void> {
       requestId: crypto.randomUUID().replaceAll('-', ''),
     });
     unwrapSessionResult(result);
+  } else if (activity.kind === 'topic_wiki') {
+    await aiSessionsGateway.stopTopicWiki({
+      connectionId: scope.connectionId,
+      id: activity.id,
+    });
   } else if (activity.kind === 'comparison') {
     const result = await knowledgeComparisonsGateway.stopLocal({
       ...scope,

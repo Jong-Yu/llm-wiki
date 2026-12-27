@@ -20,9 +20,11 @@ try {
           ? ['live-usage']
           : process.argv.includes('--cli-connection')
             ? ['cli-connection']
-            : process.argv.includes('--verify')
-              ? ['verify']
-              : ['verify', 'lifetime', 'cli-connection']) {
+            : process.argv.includes('--topic-wiki')
+              ? ['topic-wiki']
+              : process.argv.includes('--verify')
+                ? ['verify']
+                : ['verify', 'lifetime', 'cli-connection', 'topic-wiki']) {
     await build({
       configFile: false,
       root: appRoot,
@@ -53,7 +55,9 @@ try {
           ...process.env,
           ELECTRON_RUN_AS_NODE: '',
           WIKI_RUNTIME_TEST_ROOT: temporary,
-          WIKI_RUNTIME_PYTHON: join(appRoot, '../.venv/bin/python'),
+          WIKI_RUNTIME_PYTHON:
+            process.env.WIKI_RUNTIME_PYTHON ??
+            join(appRoot, '../.venv/bin/python'),
         },
         stdio: 'inherit',
       },

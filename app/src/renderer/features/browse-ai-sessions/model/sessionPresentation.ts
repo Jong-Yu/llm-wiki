@@ -73,6 +73,7 @@ export function kindLabel(kind: AiActivity['kind']): string {
   if (kind === 'analysis') return '문서 분석';
   if (kind === 'question') return 'AI 질문';
   if (kind === 'comparison') return '관련 지식 찾기';
+  if (kind === 'topic_wiki') return '위키 정리';
   return '관계 재추출';
 }
 

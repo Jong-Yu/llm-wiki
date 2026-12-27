@@ -7,7 +7,13 @@ import type { AnalysisJob } from '@contracts/analysis.contract';
  * 이 기기에서 관찰한 것과, 서버 작업 기록(분석 job의 마지막 이벤트 시각)으로 복원한 것을 함께 담습니다.
  */
 export const finishedActivitySchema = z.object({
-  kind: z.enum(['analysis', 'question', 'proposal', 'comparison']),
+  kind: z.enum([
+    'analysis',
+    'question',
+    'proposal',
+    'comparison',
+    'topic_wiki',
+  ]),
   id: z.string(),
   endedAt: z.string(),
   document: z.string().optional(),

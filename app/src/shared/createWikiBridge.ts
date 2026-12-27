@@ -181,6 +181,7 @@ import {
 import type {
   AiSessionsRequest,
   AiSessionsResult,
+  TopicWikiStopRequest,
 } from '@contracts/aiSessions.contract';
 import {
   RECOVERY_CHANNELS,
@@ -561,6 +562,9 @@ export function createWikiBridge(
       /** 현재 범위의 실행 상태와 계정 한도를 읽기만 합니다. */
       read: async (request: AiSessionsRequest): Promise<AiSessionsResult> =>
         parseAiSessionsResult(await invoke(AI_SESSIONS_CHANNELS.read, request)),
+      /** 사용자가 고른 위키 정리만 멈춥니다. */
+      stopTopicWiki: async (request: TopicWikiStopRequest): Promise<boolean> =>
+        (await invoke(AI_SESSIONS_CHANNELS.stopTopicWiki, request)) === true,
     },
     recovery: {
       /** 현재 인증 범위의 보호 복구 자료만 전달합니다. */
