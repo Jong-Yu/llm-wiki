@@ -83,18 +83,14 @@ test.describe('진행 중 상태·취소·복원', () => {
       await expect(
         restored.getByRole('radio', { name: '하한 미달', exact: true }),
       ).toBeChecked();
-      await expect(composer(page)).toHaveCount(0);
+      await expect(composer(page)).toHaveValue('');
       expect(await aiCalls()).toHaveLength(1);
       await shot(page, '추가질문-선택한답변');
-      await restored
-        .getByRole('radio', { name: '하한 미달', exact: true })
-        .press('ArrowDown');
-      await expect(
-        restored.getByRole('radio', { name: '직접 입력', exact: true }),
-      ).toBeChecked();
-      await expect(composer(page)).toBeFocused();
       await composer(page).fill('하한 미달');
       await expect(composer(page)).toHaveValue('하한 미달');
+      await expect(restored.getByRole('radio', { checked: true })).toHaveCount(
+        0,
+      );
       await composer(page).dispatchEvent('keydown', {
         key: 'Enter',
         isComposing: true,

@@ -212,20 +212,24 @@ test.describe('선택한 외부 웹 근거', () => {
     // 기본 가짜 답은 끝 문단이 ‘문서에서 확인되지 않았습니다’라 근거 부족으로 봅니다(D-186).
     await ask(page, '센서 경고와 해제 조건을 알려 줘');
     const first = await answered(page);
-    const card = first.getByRole('group', { name: '웹 검색 허락' });
+    const card = first.getByRole('form', { name: '웹 검색 허락' });
     await expect(card).toBeVisible();
     await shot(page, '웹-허락-카드');
-    await card.getByRole('button', { name: '거부' }).click();
-    await expect(card).toContainText('거부함');
+    await expect(
+      card.getByRole('button', { name: '답변 보내기' }),
+    ).toBeDisabled();
+    await card.getByRole('radio', { name: '거부' }).check();
+    await card.getByRole('button', { name: '답변 보내기' }).click();
+    await expect(first).toContainText('웹에서 찾지 않고 지금 답을 둡니다');
+    await expect(card).toHaveCount(0);
     await expect(
       page.getByRole('button', { name: '웹 검색', exact: true }),
     ).toHaveAttribute('aria-pressed', 'false');
     await ask(page, '센서 경고와 해제 조건을 다시 알려 줘');
     const second = await answered(page);
-    await second
-      .getByRole('group', { name: '웹 검색 허락' })
-      .getByRole('button', { name: '이번만 허락' })
-      .click();
+    const again = second.getByRole('form', { name: '웹 검색 허락' });
+    await again.getByRole('radio', { name: '이번만 허락' }).check();
+    await again.getByRole('button', { name: '답변 보내기' }).click();
     await expect
       .poll(async (): Promise<string[]> =>
         app().evaluate(() =>
@@ -238,9 +242,9 @@ test.describe('선택한 외부 웹 근거', () => {
       .filter({ hasText: '답변' })
       .nth(2);
     await expect(third).toContainText('외부 웹', { timeout: 30000 });
-    await expect(
-      third.getByRole('group', { name: '웹 검색 허락' }),
-    ).toHaveCount(0);
+    await expect(third.getByRole('form', { name: '웹 검색 허락' })).toHaveCount(
+      0,
+    );
     // 웹 검색 단추는 그대로 꺼져 있습니다.
     await expect(
       page.getByRole('button', { name: '웹 검색', exact: true }),

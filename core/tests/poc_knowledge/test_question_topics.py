@@ -32,6 +32,7 @@ def wiki_for(store):
                                                           {"text": "24시간", **cite(exception, "24시간까지 재시도한다")}]}],
             "interpretations": [{"text": "단절 알림은 3회 뒤에도 계속한다.", "based_on": ["f1", "f2"]}]}},
         "glossary": [{"name": "푸시 재시도", "others": ["리트라이"], "meaning": "다시 보내는 일", "use": "-", "question": "",
+                      "maybe_same": ["푸시 재시도", "단절 알림"],
                       "cites": [cite(basic, "푸시 재시도는 3회로 한다")], "decided": False}],
         "sources": section_sources(sections)}
 
@@ -76,6 +77,20 @@ class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
         self.assertIn("## 문서 안에서 어긋나는 것", text)
         self.assertIn("## AI의 해석", text)
         self.assertEqual(result["terms"], ["푸시 재시도 (= 리트라이): 다시 보내는 일"])
+
+    def test_names_people_settled_come_with_the_pages(self):
+        self.publish()
+        served = []
+        for answer in (None, "different"):
+            if answer:
+                TopicStore(self.store).answer_names(["푸시 재시도", "단절 알림"], answer, actor="tester", saved_at="2026-12-27T00:00:00+00:00",
+                                                    authorize=lambda: None)
+            for text in ("푸시 재시도는 몇 번?", "간격은?"):
+                run = self.start(text=text)
+                result = self.topics(run, "topic_pages", topics=["retry"])
+                served.append((result["decided_names"], result["unsure_names"]))
+        asked, settled = ([], [["푸시 재시도", "단절 알림"]]), (["'푸시 재시도' and '단절 알림' are different things"], [])
+        self.assertEqual(served[::2], [asked, settled])
 
     def test_human_judgments_come_with_the_pages(self):
         self.publish()

@@ -242,6 +242,8 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   newsQuery: ['POST', 'news/query'],
   newsSeen: ['POST', 'news/seen', 'read'],
   newsDismiss: ['POST', 'news/dismiss', 'read'],
+  topicNames: ['GET', 'topic-wiki/names'],
+  answerTopicNames: ['POST', 'topic-wiki/names', 'write'],
   history: ['POST', 'history/query'],
   questionContext: ['POST', 'question-context/prepare'],
   saveDocument: ['PUT', 'documents/content', 'write'],

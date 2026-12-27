@@ -82,7 +82,7 @@ async def sync_topic_wiki(http, *, tenant, profile, adapter, cache, emit=lambda 
         return {"status": "current", "revision": current["revision"]}
     scope = hashlib.sha256(f"{http.base_url}\n{tenant}\n{profile or ''}".encode("utf-8")).hexdigest()[:32]
     work = _private_directory(_private_directory(cache) / scope)
-    builder = Builder(adapter, work, emit)
+    builder = Builder(adapter, work, emit, current["decided_names"])
     emit({"type": "started", "documents": len(documents)})
     if wiki is None:
         batch = _first_batch(documents)

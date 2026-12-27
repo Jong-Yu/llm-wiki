@@ -10,7 +10,7 @@ import re
 
 from core.common.excerpt_match import excerpt_found
 from core.common.json_codec import canonical_json_bytes
-from core.common.topic_sections import SECTION_KEY, section_sources, split_documents
+from core.common.topic_sections import SECTION_KEY, decided_line, name_pair, names_apart, section_sources, split_documents
 from core.modules.knowledge.question_evidence import MAX_QUOTE_CHARACTERS, MAX_READ_LINES, _line_number, _lines, judgment_groups, resolve_evidence_ids
 from .store import TopicStore, matching_wiki
 
@@ -25,8 +25,8 @@ TOPIC_ACTIONS = {"topics", "topic_pages"}
 class TopicEvidence:
     """고정 근거 안의 문서와 글자가 같은 절만 쓴다. 질문을 접수한 뒤 바뀐 위키나 문서는 섞지 않는다."""
 
-    def __init__(self, wiki, basis):
-        self.basis = basis
+    def __init__(self, wiki, basis, decided_names=()):
+        self.basis, self.decided = basis, decided_names
         frozen = {item["document"]: (f"s{index}", item["content"]) for index, item in enumerate(basis.get("documents", []), 1)}
         self.documents = frozen
         used = [{**item, "content": frozen[item["document"]][1]} for item in wiki["documents"] if item["document"] in frozen]
@@ -155,6 +155,15 @@ class TopicEvidence:
             given += items
         return given, omitted
 
+    def _names(self, question, text):
+        """질문이나 고른 페이지와 닿는 두 이름. (사람이 정한 말, 아직 모르는 짝)이다."""
+        near = lambda names: any(word in question.casefold() for word in name_pair(names)) or names_apart(names, text)
+        settled = {name_pair(item["names"]) for item in self.decided}
+        decided = [decided_line(item) for item in self.decided if near(item["names"])]
+        unsure = {name_pair(names): names for term in self.wiki["glossary"]
+                  if (names := term["maybe_same"]) and name_pair(names) not in settled and near(names)}
+        return decided, list(unsure.values())
+
     def pages(self, keys, question):
         """고른 페이지를 통째로 준다. 크기를 넘는 페이지는 자르지 않고 이름만 알린다."""
         topics = {topic["key"]: topic for topic in self.wiki["plan"]["topics"]}
@@ -177,11 +186,13 @@ class TopicEvidence:
         terms = [f"{term['name']}" + (f" (= {', '.join(term['others'])})" if term["others"] else "") + f": {self._place(term['meaning'])}"
                  for term in self.wiki["glossary"] if any(word.casefold() in question.casefold() for word in [term["name"], *term["others"]])
                  or term["decided"] and term["name"].casefold() in text]
+        decided_names, unsure_names = self._names(question, text)
         judgments, judgments_omitted = self._judgments(text, served)
         identifiers = list(served)
         citations = [citation for start in range(0, len(identifiers), 100)
                      for citation in resolve_evidence_ids(self.basis, identifiers[start:start + 100])]
         return {"kind": "topic_wiki", "action": "topic_pages", "pages": chosen, "facts_on_other_pages": others, "terms": terms,
+                "decided_names": decided_names, "unsure_names": unsure_names,
                 "judgments": judgments, "omitted_judgments": judgments_omitted,
                 "omitted_pages": omitted, "documents_not_in_wiki": self.missing,
                 "documents_outside_question": self.outside, "evidence_ids": identifiers,
@@ -195,8 +206,9 @@ def _grams(text):
 
 def topic_evidence(store, basis, query, question):
     """위키가 없으면 빈 목차를 준다. 그때 클라이언트는 기존 방식으로 답한다."""
-    wiki = TopicStore(store).basis()["wiki"]
+    saved = TopicStore(store).basis()
+    wiki = saved["wiki"]
     if wiki is None:
         return {"kind": "topic_wiki", "action": query["action"], "index": [], "evidence_ids": [], "citations": []}
-    evidence = TopicEvidence(wiki, basis)
+    evidence = TopicEvidence(wiki, basis, saved["decided_names"])
     return evidence.index(question) if query["action"] == "topics" else evidence.pages(query.get("topics") or [], question)

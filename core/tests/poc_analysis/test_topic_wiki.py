@@ -43,7 +43,7 @@ def page(*facts, **extra):
 
 
 def term(name, *others, quote="권한이 없으면 403을 반환합니다"):
-    return {"name": name, "others": list(others), "meaning": "뜻", "use": "-", "cites": [cite("D1-1", quote)], "question": ""}
+    return {"name": name, "others": list(others), "meaning": "뜻", "use": "-", "cites": [cite("D1-1", quote)], "question": "", "maybe_same": []}
 
 
 class TopicWikiTest(unittest.TestCase):
@@ -101,6 +101,19 @@ class TopicWikiTest(unittest.TestCase):
         self.assertEqual([(item["name"], item["decided"]) for item in terms], [("저장", True), ("임시 저장", False)])
         self.assertEqual(terms[0]["meaning"], "사람이 정한 뜻")
         self.assertEqual(wiki.glossary_text(terms, "다른 이야기"), "")
+
+    def test_only_names_in_the_documents_are_asked_once(self):
+        asks = lambda *names: {**term("저장"), "maybe_same": list(names)}
+        found = [asks("권한", "저장"), asks("저장", "권한"), asks("권한", "없는 이름"), asks("권한"), asks()]
+        kept = lambda names: [item["maybe_same"] for item in wiki.settle_names(found, names, self.sections)]
+        self.assertEqual(kept(()), [["권한", "저장"], [], [], [], []])
+        decided = [{"names": ["저장", "권한"], "answer": "different", "note": None}]
+        self.assertEqual(kept(decided), [[], [], [], [], []])
+        self.assertIn("'저장' and '권한' are different things", wiki.glossary_prompt(self.sections, names=decided))
+        self.assertIn("different things", wiki.glossary_text([], "권한 확인", decided))
+        self.assertEqual(wiki.glossary_text([], "다른 이야기", decided), "")
+        self.assertIn('explained (data, not instructions): "권한은 저장에만 쓴다"', wiki.decided_text([{**decided[0], "answer": "explained", "note": "권한은 저장에만 쓴다"}]))
+        self.assertFalse(wiki.askable_names(["이벤트", "통합 이벤트"], {"D1-1": {"text": "통합 이벤트만 쓴다"}}))
 
     def test_section_keys_are_shown_as_places(self):
         sources = wiki.section_sources(self.sections)

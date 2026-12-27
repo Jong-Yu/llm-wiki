@@ -128,7 +128,19 @@ async function verifyFollowUp(
   );
   await until("document.querySelector('textarea')?.value==='A의 초안'");
   await setDraft('다음에 보낼 질문');
-  await click(mode === 'retry' ? '다시 묻기' : '이번만 허락');
+  if (mode === 'retry') await click('다시 묻기');
+  else {
+    await until(
+      '!!document.querySelector(\'form[aria-label="웹 검색 허락"] input[value="이번만 허락"]\')',
+    );
+    await js(
+      'document.querySelector(\'form[aria-label="웹 검색 허락"] input[value="이번만 허락"]\').click()',
+    );
+    await captureVisual('web-permission');
+    await js(
+      'document.querySelector(\'form[aria-label="웹 검색 허락"] button[type=submit]\').click()',
+    );
+  }
   if (mode === 'retry') {
     await until('window.__chatChecks.replyStarted');
     await until(
@@ -1675,7 +1687,7 @@ async function verify(): Promise<void> {
       'a'.repeat(32);
     await window.loadURL(clarificationUrl);
     await until(
-      "document.querySelector('[data-chat-awaiting-input]') && document.querySelector('textarea')?.placeholder==='답변을 입력하세요'",
+      "document.querySelector('[data-chat-awaiting-input]') && document.querySelector('textarea')?.placeholder==='직접 답하기'",
     );
     assert.equal(
       await js(
@@ -1687,7 +1699,7 @@ async function verify(): Promise<void> {
       await js(
         "document.querySelectorAll('[data-chat-clarification] input[type=radio]').length",
       ),
-      3,
+      2,
     );
     assert.equal(
       await js(
@@ -1710,7 +1722,7 @@ async function verify(): Promise<void> {
     await chooseAnswer('하한 미달');
     assert.equal(
       await js(
-        "document.querySelector('[data-chat-awaiting-input] input:checked')?.closest('label')?.textContent.trim()==='하한 미달' && document.querySelector('textarea')===null",
+        "document.querySelector('[data-chat-awaiting-input] input:checked')?.closest('label')?.textContent.trim()==='하한 미달' && document.querySelector('textarea').value===''",
       ),
       true,
     );
@@ -1736,14 +1748,14 @@ async function verify(): Promise<void> {
     );
     await js("location.hash='/chat?conversationId='+'a'.repeat(32)");
     await until(
-      "document.querySelector('[data-chat-awaiting-input] input:checked')?.closest('label')?.textContent.trim()==='하한 미달' && document.querySelector('textarea')===null",
+      "document.querySelector('[data-chat-awaiting-input] input:checked')?.closest('label')?.textContent.trim()==='하한 미달' && document.querySelector('textarea').value===''",
     );
     // 재마운트 때도 서버의 clarification으로 대기 상태만 복원하며 AI를 자동 실행하지 않습니다.
     await window.loadURL(
       clarificationUrl.replace('?clarification=1', '?clarification=1&reload=1'),
     );
     await until(
-      "document.querySelector('[data-chat-awaiting-input]') && document.querySelector('textarea')?.placeholder==='답변을 입력하세요'",
+      "document.querySelector('[data-chat-awaiting-input]') && document.querySelector('textarea')?.placeholder==='직접 답하기'",
     );
     assert.equal(
       await js(
@@ -1913,7 +1925,7 @@ async function verify(): Promise<void> {
     );
     assert.equal(
       await js(
-        "document.querySelector('[data-chat-awaiting-input] input:checked')?.value==='direct' && document.querySelector('textarea')?.value==='' && window.__chatChecks.creates.length + window.__chatChecks.starts.length===0",
+        "document.querySelector('[data-chat-awaiting-input] input:checked')===null && document.querySelector('textarea')?.value==='' && window.__chatChecks.creates.length + window.__chatChecks.starts.length===0",
       ),
       true,
     );
@@ -2001,10 +2013,18 @@ async function verify(): Promise<void> {
       { cardFits: true, choicesFit: true, submitFits: true },
     );
     await chooseAnswer('하한 미달');
-    await chooseAnswer('직접 입력');
     await setDraft('하한 미달');
     assert.equal(
-      await js("document.querySelector('textarea')?.value==='하한 미달'"),
+      await js(
+        "document.querySelector('textarea')?.value==='하한 미달' && !document.querySelector('[data-chat-awaiting-input] input:checked')",
+      ),
+      true,
+    );
+    await chooseAnswer('하한 미달');
+    assert.equal(
+      await js(
+        "document.querySelector('textarea')?.value==='' && document.querySelector('[data-chat-awaiting-input] input:checked')?.value==='하한 미달'",
+      ),
       true,
     );
     await setDraft('하한 미달 조건과 예외를 함께 정리해 주세요.');
@@ -2016,6 +2036,103 @@ async function verify(): Promise<void> {
     );
     console.log(
       'PASS 추천 없는 설명만 표시·320px 긴 설명 줄바꿈/제출 접근·직접 입력 초안 유지',
+    );
+
+    window.setContentSize(1400, 900);
+    await window.loadURL(
+      clarificationUrl.replace('?clarification=1', '?follow-up=terms'),
+    );
+    const term = "document.querySelector('[data-chat-term]')";
+    await until(
+      `${term}?.innerText.includes('‘배포 생성’과 ‘캠페인 생성’은 같은 것인가요?')`,
+    );
+    await captureVisual('term-question');
+    await auditAccessibility(window, 'chat-term-question', { zoom: true });
+    /** 용어 질문 창에서만 고르거나 적고 보냅니다. 아래 입력창은 건드리지 않습니다. */
+    const pick = (label: string): Promise<unknown> =>
+      js(`${term}.querySelector('input[value="${label}"]').click()`);
+    const type = (value: string): Promise<unknown> =>
+      js(
+        `(() => { const t=${term}.querySelector('textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(t,${JSON.stringify(value)}); t.dispatchEvent(new Event('input',{bubbles:true})); })()`,
+      );
+    const send = async (): Promise<void> => {
+      await until(`!${term}.querySelector('button[type=submit]').disabled`);
+      await js(`${term}.querySelector('button[type=submit]').click()`);
+    };
+    assert.equal(
+      await js(`${term}.querySelector('button[type=submit]').disabled`),
+      true,
+    );
+    await js('window.__chatChecks.termError=true');
+    await pick('같아요');
+    await captureVisual('term-picked');
+    await send();
+    await until(`${term}?.innerText.includes('저장하지 못했습니다')`);
+    assert.equal(
+      await js(`${term}.querySelector('input:checked')?.value`),
+      '같아요',
+    );
+    await js('window.__chatChecks.termError=false');
+    for (const [label, saved] of [
+      ['같아요', '두 말을 같은 것으로 기억했습니다'],
+      ['달라요', '두 말을 다른 것으로 기억했습니다'],
+      ['모르겠어요', '확실하지 않은 용어로 남겨 두었습니다'],
+      ['', '적어 주신 설명을 기억했습니다'],
+    ]) {
+      if (label) await pick(label);
+      else {
+        await pick('같아요');
+        await type(' 캠페인은 배포를 묶은 것 ');
+        assert.equal(
+          await js(`${term}.querySelector('input:checked')===null`),
+          true,
+        );
+      }
+      await send();
+      await until(`${term}?.innerText.includes('${saved}')`);
+      assert.equal(
+        await js(
+          `document.activeElement?.textContent==='되돌리기' && ${term}.querySelectorAll('button').length===1`,
+        ),
+        true,
+      );
+      if (label === '같아요') await captureVisual('term-saved');
+      await click('되돌리기');
+      await until(`${term}?.innerText.includes('같은 것인가요?')`);
+      await until(`${term}.contains(document.activeElement)`);
+    }
+    window.setContentSize(320, 800);
+    assert.equal(
+      await js(
+        `${term}.scrollWidth<=${term}.clientWidth && [...${term}.querySelectorAll('button')].every(x=>x.getBoundingClientRect().right<=innerWidth)`,
+      ),
+      true,
+    );
+    await captureVisual('term-question-narrow');
+    assert.deepEqual(
+      await js(
+        "window.__chatChecks.calls.filter(x=>x.operation==='answerTopicNames').map(x=>x.input.note ?? x.input.answer)",
+      ),
+      [
+        'same',
+        'same',
+        null,
+        'different',
+        null,
+        'unknown',
+        null,
+        '캠페인은 배포를 묶은 것',
+        null,
+      ],
+    );
+    assert.equal(
+      await js(
+        'window.__chatChecks.creates.length + window.__chatChecks.starts.length',
+      ),
+      0,
+    );
+    console.log(
+      'PASS 답 아래 용어 질문·저장 실패 안내·세 가지 답과 직접 답, 되돌리기·초점 이동·320px',
     );
 
     window.setContentSize(1600, 1000);

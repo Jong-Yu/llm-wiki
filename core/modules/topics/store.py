@@ -9,7 +9,7 @@ import os
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.sensitive import mask_value
-from core.common.topic_sections import cited, fact_problems, section_sources, split_documents, supported_conflicts
+from core.common.topic_sections import askable_names, cited, fact_problems, name_pair, section_sources, split_documents, supported_conflicts
 from core.modules.analysis_inputs.contracts import InputConflictError, InputCorruptError, InputValidationError
 from core.modules.documents.store import RevisionConflictError
 
@@ -34,6 +34,24 @@ def matching_wiki(wiki, sections):
     return {**wiki, "pages": pages, "glossary": glossary}, withheld
 
 
+def _settled(answers):
+    """두 이름마다 되돌리지 않은 같다·다르다·설명 답."""
+    found = {}
+    for item in answers:
+        pair = name_pair(item["names"])
+        if item["answer"] in ("same", "different", "explained"):
+            found[pair] = item
+        elif item["answer"] is None and pair in found and found[pair]["by"] == item["by"]:
+            del found[pair]
+    return found
+
+
+def _unsure(answers):
+    """사람마다 되돌리지 않은 모르겠다는 답."""
+    last = {(name_pair(item["names"]), item["by"]): item for item in answers}
+    return {key: item for key, item in last.items() if item["answer"] == "unknown"}
+
+
 class TopicStore:
     """한 워크스페이스의 위키 하나를 읽고 통째로 바꾼다."""
 
@@ -41,6 +59,7 @@ class TopicStore:
         self.store = store
         self.directory = store.data_dir / _NAME
         self.path = self.directory / "current.json"
+        self.answers_path = self.directory / "name-answers.json"
 
     def _current(self):
         self.store._check_path(self.path)
@@ -55,6 +74,70 @@ class TopicStore:
         except (ValueError, KeyError, TypeError):
             raise InputCorruptError("The topic wiki record is inconsistent") from None
         return record, canonical_json_hash(record)
+
+    def _answers(self):
+        """사람이 남긴 답을 지우지 않고 쌓은 목록."""
+        self.store._check_path(self.answers_path)
+        try:
+            raw = self.answers_path.read_bytes()
+        except FileNotFoundError:
+            return []
+        try:
+            record = json.loads(raw)
+            if canonical_json_bytes(record) != raw or record["version"] != 1:
+                raise ValueError
+            return record["answers"]
+        except (ValueError, KeyError, TypeError):
+            raise InputCorruptError("The name answers are inconsistent") from None
+
+    def decided_names(self):
+        """사람이 정한 두 이름의 관계. 위키와 따로 보관해 AI가 다시 쓴 위키로는 바뀌지 않는다."""
+        return [{name: item[name] for name in ("names", "answer", "note")} for item in _settled(self._answers()).values()]
+
+    def names(self, user):
+        """아직 물을 두 이름과 이미 정한 두 이름. 모르겠다고 한 사람에게는 다시 묻지 않는다."""
+        answers = self._answers()
+        settled, unsure = _settled(answers), _unsure(answers)
+        items = [{"names": item["names"], "answer": item["answer"], "note": item["note"], "answered_at": item["at"], "mine": item["by"] == user}
+                 for item in settled.values()]
+        record, _ = self._current()
+        for term in record["wiki"]["glossary"] if record else ():
+            pair = name_pair(term["maybe_same"])
+            if pair and pair not in settled:
+                mine = unsure.get((pair, user))
+                items.append({"names": term["maybe_same"], "answer": "unknown" if mine else None, "note": None,
+                              "answered_at": mine["at"] if mine else None, "mine": mine is not None})
+        return {"items": list({name_pair(item["names"]): item for item in items}.values())}
+
+    def answer_names(self, names, answer, note=None, *, actor, saved_at, authorize):
+        """답을 덧붙인다. 다른 사람이 정한 것은 바꾸지 않으며 answer가 None이면 자기 답만 되돌린다."""
+        with self.store._write_lock():
+            authorize()
+            pair, answers = name_pair(names), self._answers()
+            settled, mine = _settled(answers).get(pair), _unsure(answers).get((pair, actor))
+            if settled is not None and settled["by"] != actor:
+                raise InputConflictError("names_already_decided")
+            current = settled or mine
+            note = mask_value(note)
+            if (answer, note) == ((current["answer"], current["note"]) if current else (None, None)):
+                return {"names": names, "answer": answer, "cleanup_failures": 0}
+            if current is not None and answer is not None:
+                raise InputConflictError("names_already_decided")
+            if current is None:
+                record, _ = self._current()
+                asked = {name_pair(term["maybe_same"]): term["maybe_same"] for term in record["wiki"]["glossary"]} if record else {}
+                if not pair or pair not in asked:
+                    raise InputValidationError("These names are not an open question")
+                names = asked[pair]
+            else:
+                names = current["names"]
+            failures = []
+            self.store._mkdir(self.directory)
+            entry = {"names": names, "answer": answer, "note": note, "by": actor, "at": saved_at}
+            with self.store._staged_file(self.directory, canonical_json_bytes({"version": 1, "answers": [*answers, entry]}), failures) as staged:
+                os.replace(staged.path, self.answers_path)
+                staged.consumed = True
+        return {"names": names, "answer": answer, "cleanup_failures": len(failures)}
 
     def _sections(self, documents):
         """지금 있는 추출 글만 절로 나눈다. (절, 문서별 현재 판본)을 돌려준다."""
@@ -78,7 +161,7 @@ class TopicStore:
     def basis(self):
         """다시 쓸 때의 기준이 되는 저장된 위키 전체. 바뀐 원문과 어긋난 사실도 들어 있어 답변에는 쓰지 않는다."""
         record, revision = self._current()
-        return {"revision": revision, "wiki": record["wiki"] if record else None}
+        return {"revision": revision, "wiki": record["wiki"] if record else None, "decided_names": self.decided_names()}
 
     def read(self):
         """원문과 여전히 맞는 내용만 돌려준다. 바뀐 문서와 뺀 사실 수를 함께 밝힌다."""
@@ -150,3 +233,5 @@ class TopicStore:
                 raise InputValidationError("Topic wiki facts do not match their evidence")
         if any(not term["decided"] and fact_problems({"text": "", "cites": term["cites"]}, sections) for term in wiki["glossary"]):
             raise InputValidationError("Glossary terms do not match their evidence")
+        if any(term["maybe_same"] and not askable_names(term["maybe_same"], sections) for term in wiki["glossary"]):
+            raise InputValidationError("Names to ask about are not in the documents")

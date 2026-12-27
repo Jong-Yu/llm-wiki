@@ -18,8 +18,9 @@ export const failure = (page: Page): Locator =>
 /** 저장된 답변이 먼저 보여도 이전 실행이 끝나 전송할 수 있을 때 Enter를 누릅니다. */
 export async function ask(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
+  // 답 아래 질문 창에도 보내기 단추가 있어 맨 아래 입력창의 단추를 봅니다.
   await expect(
-    page.getByRole('button', { name: /^(질문|답변) 보내기$/ }),
+    page.getByRole('button', { name: /^(질문|답변) 보내기$/ }).last(),
   ).toBeEnabled();
   await composer(page).press('Enter');
 }

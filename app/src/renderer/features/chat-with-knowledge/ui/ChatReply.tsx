@@ -3,8 +3,6 @@ import type { QueryFunctionContext } from '@tanstack/react-query';
 import { citationPlaces } from '../api/knowledgeChat.api';
 import { useReadQueries } from '@renderer/shared/lib/readQueries';
 import { useMemo, useState } from 'react';
-import { Check, ShieldQuestion, X } from 'lucide-react';
-import { Button } from '@renderer/shared/ui/kit';
 import type { JSX } from 'react';
 import type { ChatTurn } from '../model/chatState';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
@@ -48,6 +46,9 @@ import { ChatAnswer } from './ChatAnswer';
 import { AnswerActions } from './AnswerActions';
 import { AnswerFileCard } from './AnswerFileCard';
 import { TemplateAnswerFile } from './TemplateAnswerFile';
+import { QuestionForm } from './QuestionForm';
+import type { QuestionOption } from './QuestionForm';
+import { TermQuestion } from './TermQuestion';
 import { splitTemplateResult } from '../model/templateSnapshot';
 import type { TemplateSnapshot } from '../model/templateSnapshot';
 import type { TemplateSession } from '@contracts/templates.contract';
@@ -74,57 +75,52 @@ function SupportNotice({ support }: SupportNoticeProps): JSX.Element {
     </StatusNotice>
   );
 }
+const WEB_OPTIONS: QuestionOption[] = [
+  {
+    label: '이번만 허락',
+    description:
+      '질문 문장만 웹 검색에 보내 위키 밖 페이지를 읽고, 웹 근거는 따로 표시합니다.',
+  },
+  { label: '거부', description: '위키 문서로만 답한 지금 답을 둡니다.' },
+];
 type WebPermissionProps = {
   disabled: boolean;
+  denied: boolean;
   onAllow: () => void;
+  onDeny: () => void;
 };
-/** 시안 C-16 ‘거부 / 이번만 허락’: 자료로 답하지 못한 질문을 웹을 켜고 한 번 다시 물을지 묻습니다(D-186). */
-function WebPermission({ disabled, onAllow }: WebPermissionProps): JSX.Element {
-  const [decided, setDecided] = useState<'approved' | 'denied' | null>(null);
-  return (
-    <div
-      role="group"
-      aria-label="웹 검색 허락"
-      className="flex items-start gap-3 rounded-lg border bg-warning-soft/60 p-3 text-sm"
-    >
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-background text-warning">
-        <ShieldQuestion aria-hidden="true" className="size-4" />
-      </span>
-      <div className="grid flex-1 gap-1">
-        <span className="font-medium">웹에서 더 찾아볼까요?</span>
-        <span className="text-muted-foreground">
-          질문 문장만 웹 검색에 보내 위키 밖 페이지를 읽고, 웹 근거는 따로
-          표시합니다. 거부하면 위키 문서로만 답한 지금 답을 둡니다.
-        </span>
+/** 자료로 답하지 못한 질문을 웹을 켜고 한 번 다시 물을지 묻습니다(D-186). 모양은 다른 질문과 같습니다. */
+function WebPermission({
+  disabled,
+  denied,
+  onAllow,
+  onDeny,
+}: WebPermissionProps): JSX.Element {
+  const [selected, setSelected] = useState(-1);
+  const [sent, setSent] = useState(false);
+  if (denied)
+    return (
+      <div className={styles.answered}>
+        <span role="status">웹에서 찾지 않고 지금 답을 둡니다</span>
       </div>
-      {decided ? (
-        <span className="text-sm text-muted-foreground">
-          {decided === 'approved' ? '허락함' : '거부함'}
-        </span>
-      ) : (
-        <div className="flex shrink-0 gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={(): void => setDecided('denied')}
-          >
-            <X />
-            거부
-          </Button>
-          <Button
-            size="sm"
-            disabled={disabled}
-            onClick={(): void => {
-              setDecided('approved');
-              onAllow();
-            }}
-          >
-            <Check />
-            이번만 허락
-          </Button>
-        </div>
-      )}
-    </div>
+    );
+  return (
+    <QuestionForm
+      label="웹 검색 허락"
+      question="웹에서 더 찾아볼까요?"
+      options={WEB_OPTIONS}
+      selected={selected}
+      onSelect={setSelected}
+      disabled={sent}
+      canSend={selected === 1 || (selected === 0 && !disabled)}
+      onSend={(): void => {
+        if (selected === 1) onDeny();
+        else {
+          setSent(true);
+          onAllow();
+        }
+      }}
+    />
   );
 }
 type ChatReplyProps = {
@@ -149,6 +145,8 @@ type ChatReplyProps = {
   templateSession?: TemplateSession;
   /** 최근 답에만 줍니다. 근거가 부족하고 웹을 쓰지 않은 답에서만 카드가 보입니다(D-186). */
   onAllowWeb?: () => void;
+  /** 최근 답이고 답을 남길 권한이 있을 때만 두 말이 같은지 묻습니다. */
+  asksTerms?: boolean;
 };
 /** 저장된 답변 하나에 본문, 실제 근거, 요청한 파일, 가능한 동작만 붙입니다. */
 export function ChatReply({
@@ -171,8 +169,10 @@ export function ChatReply({
   templateSnapshot,
   templateSession,
   onAllowWeb,
+  asksTerms = false,
 }: ChatReplyProps): JSX.Element {
   const [expandedSources, setExpandedSources] = useState(false);
+  const [webDenied, setWebDenied] = useState(false);
   const { cache, snapshot } = useReadQueries();
   const positions = useQuery({
     queryKey: cache.key('chat-citation-lines', templateSession, turn.id),
@@ -320,6 +320,13 @@ export function ChatReply({
     </Alert>
   );
   const file = !!format && !!body.trim() && turn.status !== 'failed';
+  // Claude는 근거 충분 정도를 밝히고(D-180), 밝히지 않는 도구는 끝 문단의 ‘확인되지 않음’으로 판단합니다.
+  const asksWeb =
+    !!onAllowWeb &&
+    !webIncluded &&
+    turn.status !== 'failed' &&
+    (noWiki ||
+      (turn.support ? turn.support.level !== 'full' : endsWithLimitation));
   return (
     <AssistantMessage saved>
       {elapsedMs !== undefined && (
@@ -388,15 +395,21 @@ export function ChatReply({
       {turn.support && turn.support.level !== 'full' && (
         <SupportNotice support={turn.support} />
       )}
-      {onAllowWeb &&
-        !webIncluded &&
-        turn.status !== 'failed' &&
-        // Claude는 근거 충분 정도를 밝히고(D-180), 밝히지 않는 도구는 끝 문단의 ‘확인되지 않음’으로 판단합니다.
-        (noWiki ||
-          (turn.support
-            ? turn.support.level !== 'full'
-            : endsWithLimitation)) && (
-          <WebPermission disabled={disabled} onAllow={onAllowWeb} />
+      {asksWeb && onAllowWeb && (
+        <WebPermission
+          disabled={disabled}
+          denied={webDenied}
+          onAllow={onAllowWeb}
+          onDeny={(): void => setWebDenied(true)}
+        />
+      )}
+      {/* 한 답변에서 질문 창은 한 번에 하나만 엽니다. */}
+      {asksTerms &&
+        (!asksWeb || webDenied) &&
+        templateSession &&
+        !templateSnapshot &&
+        turn.status !== 'failed' && (
+          <TermQuestion session={templateSession} turn={turn} />
         )}
       {turn.status === 'failed' && (
         <StatusNotice variant="box" tone="warning">

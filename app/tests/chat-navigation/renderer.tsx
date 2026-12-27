@@ -165,6 +165,7 @@ const connection = {
           'conversation_write',
           'result_write',
           ...(templateEdit ? ['source_write'] : []),
+          ...(followUp === 'terms' ? ['write'] : []),
         ],
         profiles: [{ id: 'default' }],
       },
@@ -242,6 +243,8 @@ const checks = {
   creates: [] as QuestionCreateRequest[],
   starts: [] as string[],
   exports: [] as { title: string; content: string }[],
+  termAnswer: null as string | null,
+  termError: false,
   setReadOnly: (): void => {
     connection.data.workspaces[0].permissions = ['read'];
   },
@@ -295,6 +298,16 @@ function clarificationRecord(): ChatEnvelope {
           excerpt: '대조할 수 없는 구절',
         },
       ],
+    };
+  else if (followUp === 'terms')
+    events[1] = {
+      id: 'e'.repeat(32),
+      role: 'assistant',
+      reply_to: '4'.repeat(32),
+      recorded_at: '2026-12-27T00:00:00.000Z',
+      content:
+        '**배포라면 그렇습니다.** 배포 생성 화면에서 이름과 대상 선박을 넣고 저장하면, 목록에 새 배포가 ‘진행 중’으로 표시됩니다. [1]\n\n다만 문서에는 ‘캠페인 생성’과 ‘배포 생성’이 같은 것이라고 적힌 곳이 없습니다.',
+      citations: [{ kind: 'document', document: 'doc0.md', quote: '값' }],
     };
   else if (followUp === 'scope') {
     events[1] = {
@@ -955,6 +968,42 @@ Object.defineProperty(window, 'wiki', {
               },
             },
           };
+        if (
+          request.operation === 'topicNames' ||
+          request.operation === 'answerTopicNames'
+        ) {
+          if (request.operation === 'answerTopicNames') {
+            if (checks.termError)
+              return {
+                ok: false,
+                error: { code: 'storage_busy', status: 503, message: '바쁨' },
+              };
+            checks.termAnswer = request.input.answer;
+          }
+          return {
+            ok: true,
+            data: {
+              connectionId: 'fixture',
+              access: scope,
+              operation: request.operation,
+              data: {
+                items:
+                  followUp === 'terms'
+                    ? [
+                        {
+                          names: ['배포 생성', '캠페인 생성'],
+                          answer: checks.termAnswer,
+                          answered_at: checks.termAnswer
+                            ? '2026-12-27T00:01:00.000Z'
+                            : null,
+                          mine: checks.termAnswer !== null,
+                        },
+                      ]
+                    : [],
+              },
+            },
+          };
+        }
         if (request.operation === 'search')
           return {
             ok: true,

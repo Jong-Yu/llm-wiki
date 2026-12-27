@@ -20,6 +20,9 @@ GUIDE = (
     "Statements from documents_outside_question were left out of the pages: if that list is not empty and the pages leave a gap, say that "
     "documents outside this question may cover it. "
     "If neither states it, say the documents do not state it. "
+    "decided_names were settled by a person: follow them; they need no marker. unsure_names are pairs of names the documents do not say are the same "
+    "thing. When the answer would differ depending on whether they are, answer for the name the documents describe, then say the documents do not "
+    "tell whether the two are the same, writing both names exactly as listed. Otherwise do not bring the pair up. "
 )
 
 

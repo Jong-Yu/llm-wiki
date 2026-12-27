@@ -517,6 +517,23 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
+    // 같은 것인지 문서에 적혀 있지 않은 두 이름과 사람이 정한 답.
+    operation: z.literal('topicNames'),
+    input: z.strictObject({}),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
+    operation: z.literal('answerTopicNames'),
+    input: z.strictObject({
+      names: z.array(z.string().min(1).max(400)).length(2),
+      answer: z.enum(['same', 'different', 'explained', 'unknown']).nullable(),
+      note: z.string().min(1).max(1000).optional(),
+    }),
+  }),
+  z.strictObject({
+    connectionId,
+    expectedScope,
     operation: z.literal('reviewQueue'),
     input: z
       .strictObject({

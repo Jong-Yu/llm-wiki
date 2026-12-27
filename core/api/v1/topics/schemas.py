@@ -1,7 +1,7 @@
 """AI가 쓴 주제별 위키를 저장하는 입력 계약이다. 모르는 항목은 거부한다."""
 
-from typing import Annotated
-from pydantic import Field
+from typing import Annotated, Literal
+from pydantic import Field, model_validator
 
 from core.api.schemas import Model
 
@@ -77,6 +77,7 @@ class Term(Model):
     use: Text
     cites: list[Cite] = Field(max_length=50)
     question: str = Field(max_length=2000)
+    maybe_same: list[Name] = Field(default_factory=list, max_length=2)
     decided: bool
 
 
@@ -98,6 +99,19 @@ class Wiki(Model):
     pages: dict[Key, Page]
     glossary: list[Term] = Field(max_length=5000)
     sources: dict[Section, Source]
+
+
+class AnswerNames(Model):
+    profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    names: list[Name] = Field(min_length=2, max_length=2)
+    answer: Literal["same", "different", "explained", "unknown"] | None
+    note: str | None = Field(None, max_length=1000)
+
+    @model_validator(mode="after")
+    def note_only_explains(self):
+        if (self.answer == "explained") != bool(self.note and self.note.strip()):
+            raise ValueError("Only an explanation carries a note")
+        return self
 
 
 class PublishTopics(Model):

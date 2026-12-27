@@ -658,7 +658,7 @@ export const scenarios = [
   { id: 'C-13', group: 'AI 채팅', screen: 'AI 채팅', state: '대화 목록 패널', route: '/chat', kind: 'overlay', settle: 1000,
     act: async (page) => { await wait(page, 1500); await button(page, '대화 목록 열기').click(); } },
   { id: 'C-14', group: 'AI 채팅', screen: 'AI 채팅', state: '추가 질문 대기', route: '/chat', settle: 1000,
-    act: async (page) => { await freshChat(page); await ask(page, '보고서 형식을 골라줘 #추가질문'); await text(page, '답변을 기다리고 있어요').waitFor({ timeout: 60000 }); } },
+    act: async (page) => { await freshChat(page); await ask(page, '보고서 형식을 골라줘 #추가질문'); await page.locator('[data-chat-awaiting-input]').waitFor({ timeout: 60000 }); } },
   { id: 'C-15', group: 'AI 채팅', screen: 'AI 채팅', state: '답변 실패(실행 비정상 종료)', route: '/chat', settle: 1000,
     act: async (page) => { await freshChat(page); await ask(page, '센서 상태 #비정상종료'); await page.locator('[data-chat-run-failure]').waitFor({ timeout: 60000 }); await page.getByText('AI 실행 실패', {exact:true}).click(); } },
   { id: 'C-40', group: 'AI 채팅', screen: 'AI 채팅', state: '대화 목록 상태 점(실패 · 새 답)', route: '/chat', kind: 'overlay', settle: 1500,

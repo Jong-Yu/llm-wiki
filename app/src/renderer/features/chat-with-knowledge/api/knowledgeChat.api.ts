@@ -113,6 +113,7 @@ const readOperations = new Set<WorkspaceOperation>([
   'analysisPlan',
   'validateAnalysisPlan',
   'analysisPlanReceipt',
+  'topicNames',
 ]);
 const connectionsSchema = z.object({
   explicit_links: z.array(

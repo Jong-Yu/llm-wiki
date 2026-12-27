@@ -977,6 +977,10 @@ function ConnectedKnowledgeChat({
                       }
                       templateSnapshot={question?.registeredTemplate}
                       templateSession={access.session}
+                      asksTerms={
+                        latest?.id === turn.id &&
+                        access.permissions.includes('write')
+                      }
                       onAllowWeb={
                         latest?.id === turn.id && !!question?.question
                           ? (): void => {

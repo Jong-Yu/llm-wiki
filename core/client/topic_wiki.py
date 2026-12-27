@@ -13,7 +13,7 @@ import re
 import uuid
 
 from core.client.ai.contracts import AIAdapterError
-from core.common.topic_sections import SECTION_KEY, cited, fact_problems, section_sources, split_documents, supported_conflicts
+from core.common.topic_sections import SECTION_KEY, askable_names, cited, decided_line, fact_problems, name_pair, section_sources, split_documents, supported_conflicts
 
 PARALLEL = 5
 ATTEMPTS = 3
@@ -47,7 +47,7 @@ PAGE_SCHEMA = _object(
     interpretations=_array(_object(text=TEXT, based_on=_array(TEXT))),
     links=_array(_object(topic=TEXT, why=TEXT)))
 GLOSSARY_SCHEMA = _object(terms=_array(_object(
-    name=TEXT, others=_array(TEXT), meaning=TEXT, use=TEXT, cites=_array(CITE), question={"type": "string"})))
+    name=TEXT, others=_array(TEXT), meaning=TEXT, use=TEXT, cites=_array(CITE), question={"type": "string"}, maybe_same=_array(TEXT))))
 REVIEW_SCHEMA = _object(
     replace=_array(_object(fact=FACT, problem=TEXT)), remove=_array(_object(id=TEXT, problem=TEXT)),
     add=_array(FACT), remove_interpretations=_array({"type": "integer"}))
@@ -86,7 +86,7 @@ def plan_prompt(sections):
         "DOCUMENT:\n" + sections_text(sections, sections))
 
 
-def glossary_prompt(sections, terms=()):
+def glossary_prompt(sections, terms=(), names=()):
     """terms가 있으면 이미 있는 용어집에 더하거나 고칠 용어만 묻는다."""
     known = "".join(f"- {term['name']} (other names: {', '.join(term['others']) or '-'}): {term['meaning']}\n" for term in terms)
     return (RULES + DATA_NOTICE +
@@ -106,8 +106,11 @@ def glossary_prompt(sections, terms=()):
         "synonyms to unify: leave them out. They are reported elsewhere as conflicts.\n"
         "- question: a short Korean question for a person, only when the document does not show whether two names mean the same thing "
         "or which meaning applies. Otherwise an empty string. Do not merge names you are unsure about.\n"
+        "- maybe_same: when the question is whether two names mean the same thing, exactly those two names, each copied as the document writes it "
+        "and neither containing a section id. Otherwise an empty list.\n"
         "- cites: section id plus quote, 10-120 characters copied character for character from one line, that show the meaning or the names.\n\n"
-        + ("EXISTING TERMS:\n" + known + "\n" if terms else "") +
+        + decided_text(names) +
+        ("EXISTING TERMS:\n" + known + "\n" if terms else "") +
         "DOCUMENT:\n" + sections_text(sections, sections))
 
 
@@ -202,6 +205,24 @@ def merge_conflicts(existing, more):
     return result
 
 
+def decided_text(names, text=None):
+    """같은 것인지 사람이 정한 두 이름을 쓰기 지시로 만든다. text가 있으면 그 글에 나오는 것만 담는다."""
+    lines = ["- " + decided_line(item) for item in names if text is None or any(word in text.casefold() for word in name_pair(item["names"]))]
+    return "PEOPLE DECIDED (final; follow it and do not ask again):\n" + "\n".join(lines) + "\n\n" if lines else ""
+
+
+def settle_names(terms, names, sections):
+    """물을 수 있는 두 이름만 남긴다. 원문에 없거나 사람이 이미 정했거나 되풀이된 짝은 묻지 않는다."""
+    seen, result = {name_pair(item["names"]) for item in names}, []
+    for term in terms:
+        words = [word.strip() for word in term["maybe_same"]]
+        asks = askable_names(words, sections) and name_pair(words) not in seen
+        if asks:
+            seen.add(name_pair(words))
+        result.append({**term, "maybe_same": words if asks else []})
+    return result
+
+
 def settle_glossary(glossary, decided, sections):
     """근거가 확인된 용어만 남기고, 사람이 정한 용어는 AI가 만든 것보다 앞세운다. 사람이 정한 내용은 바꾸지 않는다."""
     fixed = {word.casefold() for term in decided for word in [term["name"], *term["others"]]}
@@ -217,19 +238,19 @@ def settle_glossary(glossary, decided, sections):
     return terms
 
 
-def glossary_text(terms, text):
+def glossary_text(terms, text, names=()):
     """이 글에 나오는 용어만 골라 쓰기 지시로 만든다."""
     lowered = text.casefold()
     lines = [f"- {term['name']} (other names: {', '.join(term['others']) or '-'}): {term['meaning']} {term['use']}"
              for term in terms if any(word.casefold() in lowered for word in [term["name"], *term["others"]])]
     if not lines:
-        return ""
-    return ("GLOSSARY (follow it): call each thing by its glossary name, and say which meaning is intended when a word has several. When the "
+        return decided_text(names, text)
+    return (decided_text(names, text) + "GLOSSARY (follow it): call each thing by its glossary name, and say which meaning is intended when a word has several. When the "
             "section uses another name, write it once in parentheses after the glossary name. Never rename code identifiers, field, file or class "
             "names, commands, screen texts, quotes or numbers.\n" + "\n".join(lines) + "\n\n")
 
 
-def page_prompt(topic, plan, sections, terms=()):
+def page_prompt(topic, plan, sections, terms=(), names=()):
     others = "\n".join(f"- {item['key']}: {item['title']} — {item['scope']}" for item in plan["topics"] if item is not topic)
     return (RULES + DATA_NOTICE +
         f"TASK: Write the wiki page '{topic['title']}' ({topic['scope']}) from the sections below.\n"
@@ -251,11 +272,11 @@ def page_prompt(topic, plan, sections, terms=()):
         "links: other topic keys a reader needs next, and why.\n"
         f"aliases: improve this list: {', '.join(topic['aliases'])}\n\n"
         "OTHER TOPICS (their facts belong on their own pages; link instead):\n" + others +
-        "\n\n" + glossary_text(terms, sections_text(sections, topic["sections"])) +
+        "\n\n" + glossary_text(terms, sections_text(sections, topic["sections"]), names) +
         "SECTIONS:\n" + sections_text(sections, topic["sections"]))
 
 
-def review_prompt(topic, page, sections, terms=()):
+def review_prompt(topic, page, sections, terms=(), names=()):
     failures = {fact["id"]: problems for fact in page["facts"] if (problems := fact_problems(fact, sections))}
     draft = {"facts": page["facts"], "interpretations": [
         {"index": index, **item} for index, item in enumerate(page["interpretations"])]}
@@ -269,7 +290,7 @@ def review_prompt(topic, page, sections, terms=()):
         "- remove_interpretations: indexes of interpretations that do not follow from the facts they are based on.\n"
         "- Leave correct facts out of the result. Do not restyle.\n"
         "- quote: 10-120 characters copied character for character from one line of the cited section.\n\n"
-        + glossary_text(terms, sections_text(sections, topic["sections"])) +
+        + glossary_text(terms, sections_text(sections, topic["sections"]), names) +
         "SECTIONS:\n" + sections_text(sections, topic["sections"]) +
         "\n\nDRAFT:\n" + json.dumps(draft, ensure_ascii=False) +
         "\n\nFAILED CHECKS:\n" + json.dumps(failures, ensure_ascii=False))
@@ -438,9 +459,11 @@ def wiki_payload(result, documents):
 class Builder:
     """단계 결과를 입력 해시로 저장해, 멈췄다 다시 돌리면 끝난 호출은 되풀이하지 않는다."""
 
-    def __init__(self, adapter, work, emit=lambda value: None):
+    def __init__(self, adapter, work, emit=lambda value: None, names=()):
         self.adapter, self.work, self.emit = adapter, Path(work), emit
         self.slots = asyncio.Semaphore(PARALLEL)
+        # 같은 것인지 사람이 정한 두 이름
+        self.names = names
 
     async def ask(self, name, prompt, schema):
         identity = json.dumps([prompt, schema, self.adapter.model], ensure_ascii=False, sort_keys=True)
@@ -482,11 +505,12 @@ class Builder:
         return plan
 
     async def glossary(self, sections, decided=()):
-        return settle_glossary(await self.ask("glossary", glossary_prompt(sections), GLOSSARY_SCHEMA), decided, sections)
+        terms = settle_glossary(await self.ask("glossary", glossary_prompt(sections, names=self.names), GLOSSARY_SCHEMA), decided, sections)
+        return settle_names(terms, self.names, sections)
 
     async def page(self, topic, plan, sections, terms=()):
-        draft = await self.ask(f"write-{topic['key']}", page_prompt(topic, plan, sections, terms), PAGE_SCHEMA)
-        review = await self.ask(f"review-{topic['key']}", review_prompt(topic, draft, sections, terms), REVIEW_SCHEMA)
+        draft = await self.ask(f"write-{topic['key']}", page_prompt(topic, plan, sections, terms, self.names), PAGE_SCHEMA)
+        review = await self.ask(f"review-{topic['key']}", review_prompt(topic, draft, sections, terms, self.names), REVIEW_SCHEMA)
         page = apply_review(draft, review, sections)
         if not page["dropped"]:
             return page
@@ -545,7 +569,7 @@ class Builder:
         if added:
             async with asyncio.TaskGroup() as group:
                 placing = group.create_task(self.place(plan, sections, added))
-                naming = group.create_task(self.ask("glossary-update", glossary_prompt({key: sections[key] for key in added}, terms), GLOSSARY_SCHEMA))
+                naming = group.create_task(self.ask("glossary-update", glossary_prompt({key: sections[key] for key in added}, terms, self.names), GLOSSARY_SCHEMA))
             plan, gained = place_sections(plan, placing.result())
             fresh = {item["name"].casefold(): item for item in naming.result()["terms"]
                      if item["cites"] and not fact_problems({"text": "", "cites": item["cites"]}, sections)}
@@ -555,6 +579,7 @@ class Builder:
             plan = {**plan, "topics": [topic for topic in plan["topics"] if topic["sections"]]}
         if not plan["topics"]:
             raise ValueError("topic_plan_incomplete")
+        terms = settle_names(terms, self.names, sections)
         rewrite = [topic for topic in plan["topics"] if topic["key"] in lost | gained]
         async with asyncio.TaskGroup() as group:
             tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections, terms)) for topic in rewrite}

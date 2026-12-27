@@ -13,6 +13,9 @@ from core.client.topic_wiki import Builder
 from core.client.topic_wiki_sync import sync_topic_wiki
 from core.common.topic_sections import section_sources, split_documents
 from core.modules.access.policy import AccessPolicy
+from core.modules.analysis_inputs.contracts import InputConflictError
+from core.modules.documents.store import WikiStore
+from core.modules.topics.store import TopicStore
 from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership
 from tools.initialize_server import initialize_new_server
@@ -51,6 +54,7 @@ class TopicWikiHTTP(unittest.TestCase):
                            "cites": [cite(self.exception, "24시간까지 재시도한다")]}],
                 "interpretations": [{"text": "통신 단절은 3회 뒤에도 계속한다.", "based_on": ["f1", "f2"]}]}},
             "glossary": [{"name": "푸시 재시도", "others": ["재시도"], "meaning": "다시 보내는 일", "use": "-", "question": "",
+                          "maybe_same": ["푸시 재시도", "단절 알림"],
                           "cites": [cite(self.basic, "푸시 재시도는 3회로 한다")], "decided": False}],
             "sources": section_sources(sections)}
 
@@ -117,6 +121,8 @@ class TopicWikiHTTP(unittest.TestCase):
                 {"text": "5회", **cite(self.basic, "푸시 재시도는 3회로 한다")}, {"text": "24시간", **cite(self.exception, "24시간까지 재시도한다")}]})),
             broken(lambda wiki: wiki["sources"][self.basic].update(sha256="0" * 64)),
             broken(lambda wiki: wiki["glossary"][0].update(decided=True)),
+            broken(lambda wiki: wiki["glossary"][0].update(maybe_same=["푸시 재시도", "문서에 없는 말"])),
+            broken(lambda wiki: wiki["glossary"][0].update(maybe_same=["푸시 재시도"])),
             broken(lambda wiki: wiki["pages"].update(other=deepcopy(page(wiki)))),
             broken(lambda wiki: wiki.update(note="모르는 항목")),
         ]
@@ -135,6 +141,66 @@ class TopicWikiHTTP(unittest.TestCase):
         self.assertNotEqual(current, revision)
         self.assertEqual(self.publish(revision=current).json()["error"]["code"], "topic_decided_terms_changed")
         self.assertEqual(self.publish(record["wiki"], current).status_code, 200)
+
+    def answer(self, answer, names=("단절 알림", "푸시 재시도"), headers=None, **note):
+        return self.client.post(self.prefix + "/topic-wiki/names", headers=headers or self.headers,
+                                json={"names": list(names), "answer": answer, **note})
+
+    def names(self, headers=None):
+        items = self.client.get(self.prefix + "/topic-wiki/names", headers=headers or self.headers).json()["data"]["items"]
+        return [(item["names"], item["answer"], item["mine"]) for item in items]
+
+    def test_people_settle_names_apart_from_the_wiki(self):
+        asked = ["푸시 재시도", "단절 알림"]
+        self.assertEqual((self.names(), self.answer("same").status_code), ([], 422))
+        revision = self.publish().json()["data"]["revision"]
+        self.assertEqual(self.names(), [(asked, None, False)])
+        self.assertEqual(self.answer("same", ["푸시 재시도", "다른 말"]).status_code, 422)
+        self.assertEqual(self.answer("same").status_code, 200)
+        self.assertEqual(self.names(), [(asked, "same", True)])
+        self.assertEqual((self.answer("same").status_code, self.answer("different").status_code), (200, 409))
+
+        other = self.client.post("/api/v1/auth/signup", json={"name": "다른 구성원"}).json()["data"]
+        self.assertEqual(self.answer("same", headers={"Authorization": "Bearer " + other["token"]}).status_code, 403)
+
+        # AI가 위키를 다시 써도 사람이 정한 답은 그대로이고, 답을 남겨도 위키 판본은 바뀌지 않는다.
+        changed = deepcopy(self.wiki)
+        changed["glossary"] = []
+        self.assertEqual(self.publish(changed, revision).status_code, 200)
+        self.assertEqual(self.names(), [(asked, "same", True)])
+        basis = self.client.get(self.prefix + "/topic-wiki/basis", headers=self.headers).json()["data"]
+        self.assertEqual(basis["decided_names"], [{"names": asked, "answer": "same", "note": None}])
+
+        self.assertEqual(self.publish(self.wiki, basis["revision"]).status_code, 200)
+        self.assertEqual(self.answer(None).status_code, 200)
+        self.assertEqual(self.names(), [(asked, None, False)])
+        self.assertEqual(self.answer("unknown").status_code, 200)
+        self.assertEqual(self.names(), [(asked, "unknown", True)])
+        kept = json.loads((self.root / "_topics/name-answers.json").read_text("utf-8"))["answers"]
+        self.assertEqual([item["answer"] for item in kept], ["same", None, "unknown"])
+
+    def test_an_explanation_is_kept_without_secrets(self):
+        self.publish()
+        for answer, note in (("explained", {}), ("explained", {"note": "  "}), ("same", {"note": "설명"})):
+            self.assertEqual(self.answer(answer, **note).status_code, 422)
+        self.assertEqual(self.answer("explained", note='단절 알림은 재시도의 한 종류. password = "Qx7!mZ92kLp0"').status_code, 200)
+        note = self.client.get(self.prefix + "/topic-wiki/names", headers=self.headers).json()["data"]["items"][0]["note"]
+        self.assertIn("한 종류", note)
+        self.assertNotIn("Qx7!mZ92kLp0", (self.root / "_topics/name-answers.json").read_text("utf-8"))
+
+    def test_only_the_person_who_settled_names_can_undo(self):
+        self.publish()
+        store = TopicStore(WikiStore(self.root))
+        act = lambda answer, actor: store.answer_names(["푸시 재시도", "단절 알림"], answer, actor=actor, saved_at="2026-12-27T00:00:00+00:00", authorize=lambda: None)
+        act("unknown", "a")
+        self.assertIsNone(store.names("b")["items"][0]["answer"])
+        act("different", "b")
+        for answer in (None, "same"):
+            with self.assertRaises(InputConflictError):
+                act(answer, "a")
+        self.assertEqual(store.decided_names(), [{"names": ["푸시 재시도", "단절 알림"], "answer": "different", "note": None}])
+        act(None, "b")
+        self.assertEqual(store.names("a")["items"][0]["answer"], "unknown")
 
     def test_reading_and_writing_need_membership(self):
         other = self.client.post("/api/v1/auth/signup", json={"name": "다른 사용자"}).json()["data"]
