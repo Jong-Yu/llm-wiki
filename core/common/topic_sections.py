@@ -94,3 +94,11 @@ def fact_problems(fact, sections):
 def cited(item, sections):
     return not fact_problems({"text": item["text"], "cites": [
         {"section": item["section"], "quote": item["quote"]}]}, sections)
+
+
+def supported_conflicts(pages, sections):
+    """양쪽이 모두 확인되는 어긋남만 남긴 페이지들. 근거가 여러 개인 사실은 한쪽 구절만으로 숫자가 다 확인되지 않아 사실 자체와도 견준다."""
+    known = {(fact["text"], cite["section"], cite["quote"]) for page in pages.values() for fact in page["facts"] for cite in fact["cites"]}
+    good = lambda side: (side["text"], side["section"], side["quote"]) in known or cited(side, sections)
+    return {key: {**page, "conflicts": [item for item in page["conflicts"] if len(item["sides"]) > 1 and all(map(good, item["sides"]))]}
+            for key, page in pages.items()}

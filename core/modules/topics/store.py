@@ -9,7 +9,7 @@ import os
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.sensitive import mask_value
-from core.common.topic_sections import cited, fact_problems, section_sources, split_documents
+from core.common.topic_sections import cited, fact_problems, section_sources, split_documents, supported_conflicts
 from core.modules.analysis_inputs.contracts import InputConflictError, InputCorruptError, InputValidationError
 from core.modules.documents.store import RevisionConflictError
 
@@ -140,11 +140,11 @@ class TopicStore:
                 raise InputConflictError("topic_decided_terms_changed")
         elif any(term["decided"] for term in wiki["glossary"]):
             raise InputValidationError("Only people can decide a term")
+        if supported_conflicts(wiki["pages"], sections) != wiki["pages"]:
+            raise InputValidationError("Topic wiki conflicts do not match their evidence")
         for page in wiki["pages"].values():
             facts = {fact["id"] for fact in page["facts"]}
             if (len(facts) != len(page["facts"]) or any(fact_problems(fact, sections) for fact in page["facts"])
-                    or any(len(item["sides"]) < 2 or not all(cited(side, sections) for side in item["sides"])
-                           for item in page["conflicts"])
                     or not all(cited(item, sections) for item in page["undecided"])
                     or any(not item["based_on"] or not set(item["based_on"]) <= facts for item in page["interpretations"])):
                 raise InputValidationError("Topic wiki facts do not match their evidence")

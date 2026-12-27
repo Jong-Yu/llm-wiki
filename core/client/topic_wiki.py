@@ -13,7 +13,7 @@ import re
 import uuid
 
 from core.client.ai.contracts import AIAdapterError
-from core.common.topic_sections import SECTION_KEY, cited, fact_problems, section_sources, split_documents
+from core.common.topic_sections import SECTION_KEY, cited, fact_problems, section_sources, split_documents, supported_conflicts
 
 PARALLEL = 5
 ATTEMPTS = 3
@@ -519,7 +519,7 @@ class Builder:
             tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections, terms)) for topic in chosen}
         pages = {key: task.result() for key, task in tasks.items()}
         if only is None:
-            pages = add_conflicts(pages, await self.conflicts(pages, sections))
+            pages = supported_conflicts(add_conflicts(pages, await self.conflicts(pages, sections)), sections)
         return {"plan": {**plan, "topics": chosen}, "pages": pages, "glossary": terms, "sources": section_sources(sections)}
 
     async def place(self, plan, sections, added):
@@ -570,6 +570,8 @@ class Builder:
             near = {topic["key"]: pages[topic["key"]] for topic in plan["topics"] if topic["key"] in tasks or topic["key"] in linked
                     or used & set(topic["sections"]) or any(link["topic"] in tasks for link in pages[topic["key"]]["links"])}
             pages = add_conflicts(pages, await self.conflicts(near, sections))
+        # 다시 쓴 주제의 옛 문장에 기댄 어긋남은 더는 확인되지 않을 수 있다.
+        pages = supported_conflicts(pages, sections)
         self.emit({"type": "updated", "sections": len(added), "rewritten": sorted(tasks), "kept": len(pages) - len(tasks)})
         return {"plan": plan, "pages": pages, "glossary": terms, "sources": sources}
 

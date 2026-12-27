@@ -86,6 +86,13 @@ class TopicWikiHTTP(unittest.TestCase):
         listed = self.client.get(self.prefix + "/documents", headers=self.headers).json()["data"]["items"]
         self.assertEqual([item["document"] for item in listed], ["재시도.md"])
 
+    def test_conflict_side_may_repeat_a_fact_with_several_quotes(self):
+        both = [cite(self.basic, "푸시 재시도는 3회로 한다"), cite(self.exception, "24시간까지 재시도한다")]
+        page = self.wiki["pages"]["retry"]
+        page["facts"].append({"id": "f3", "heading": "횟수", "text": "3회이며 단절은 24시간까지다.", "cites": both})
+        page["conflicts"].append({"question": "몇 회?", "sides": [{"text": "3회이며 단절은 24시간까지다.", **both[0]}, {"text": "24시간", **both[1]}]})
+        self.assertEqual(self.publish().status_code, 200)
+
     def test_facts_of_a_changed_section_are_withheld(self):
         self.publish()
         self.save(self.document["content"].replace("24시간", "12시간"), self.document["revision"])
@@ -106,6 +113,8 @@ class TopicWikiHTTP(unittest.TestCase):
             broken(lambda wiki: page(wiki)["facts"][0].update(text="푸시 재시도는 5회다.")),
             broken(lambda wiki: page(wiki)["facts"][0]["cites"][0].update(quote="원문에 없는 구절입니다")),
             broken(lambda wiki: page(wiki)["interpretations"][0].update(based_on=["f9"])),
+            broken(lambda wiki: page(wiki)["conflicts"].append({"question": "몇 회?", "sides": [
+                {"text": "5회", **cite(self.basic, "푸시 재시도는 3회로 한다")}, {"text": "24시간", **cite(self.exception, "24시간까지 재시도한다")}]})),
             broken(lambda wiki: wiki["sources"][self.basic].update(sha256="0" * 64)),
             broken(lambda wiki: wiki["glossary"][0].update(decided=True)),
             broken(lambda wiki: wiki["pages"].update(other=deepcopy(page(wiki)))),
