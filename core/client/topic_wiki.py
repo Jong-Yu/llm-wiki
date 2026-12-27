@@ -13,9 +13,11 @@ import re
 import unicodedata
 import uuid
 
+from core.client.ai.contracts import AIAdapterError
 from core.common.excerpt_match import excerpt_found
 
 PARALLEL = 5
+ATTEMPTS = 3
 _SECTION = re.compile(r"^## 슬라이드 (\d+) · (.*)$", re.M)
 _NUMBER = re.compile(r"\d+(?:[.,:]\d+)*")
 
@@ -50,6 +52,7 @@ PAGE_SCHEMA = _object(
 REVIEW_SCHEMA = _object(
     replace=_array(_object(fact=FACT, problem=TEXT)), remove=_array(_object(id=TEXT, problem=TEXT)),
     add=_array(FACT), remove_interpretations=_array({"type": "integer"}))
+KEEP_SCHEMA = _object(keep=_array(_object(index={"type": "integer"}, question=TEXT)))
 CROSS_SCHEMA = _object(conflicts=_array(_object(question=TEXT, facts=_array(TEXT))))
 
 
@@ -169,15 +172,46 @@ def review_prompt(topic, page, sections):
         "\n\nFAILED CHECKS:\n" + json.dumps(failures, ensure_ascii=False))
 
 
-def cross_prompt(pages):
+CROSS_FOCUS = {
+    "values": "values: status codes, numbers, limits, versions, file, class, folder, module and API names, field sets, URL shapes, dates.",
+    "duties": "duties: who owns, decides, stores, checks, displays or approves something; which component or service does it; scope "
+              "(user, workspace, space, bundle); actor names and roles.",
+    "procedure": "procedure: order of steps, what is required, allowed, forbidden or recommended, conditions, exceptions, timing, "
+                 "what must be redeployed or changed, and examples, tests or decisions that break a rule stated elsewhere.",
+}
+
+
+def cross_prompt(pages, focus):
     lines = [f"{key}/{fact['id']} [{','.join(cite['section'] for cite in fact['cites'])}] {fact['text']}"
              for key, page in pages.items() for fact in page["facts"]]
     return (RULES + DATA_NOTICE +
-        "TASK: The list holds every fact of the wiki as `topic/fact-id [sections] statement`. Find places where facts from different "
-        "sections cannot both be true or give different answers to the same question: different status codes, numbers, owners, order, "
-        "allowed versus forbidden. Give the question and the full `topic/fact-id` of every side. A general rule with its exception, "
-        "different cases, different phases, or the same fact in other words is not a conflict. Report only those you are sure of.\n\nFACTS:\n"
-        + "\n".join(lines))
+        "The list holds every fact of the wiki as `topic/fact-id [sections] statement`.\n\nFACTS:\n" + "\n".join(lines) +
+        "\n\nTASK: Go through the list subject by subject and find every place where facts from different sections would lead a reader to "
+        "different answers to the same question. Give the question and the full `topic/fact-id` of every side. Another step checks "
+        "each candidate against the original, so include probable ones. A general rule with its stated exception, clearly different "
+        "cases or phases, a detail only one side mentions, or the same fact in other words is not a conflict.\n"
+        f"Look only for this kind now - {CROSS_FOCUS[focus]}")
+
+
+def conflict_check_prompt(candidates, sections):
+    keys = dict.fromkeys(side["section"] for item in candidates for side in item["sides"])
+    return (RULES + DATA_NOTICE +
+        "TASK: Decide which candidate conflicts are real, using the original sections. Keep a candidate only if its sides are about the "
+        "same case and following one means not following the other, or they state different values for the same thing. Drop it when "
+        "the sides fit together, one is a stated exception, it rests on guessing how diagram labels belong together, or it repeats "
+        "another candidate. Return the candidate indexes to keep, each with a question rewritten so it names the exact difference.\n\nSECTIONS:\n"
+        + sections_text(sections, [key for key in sections if key in keys]) + "\n\nCANDIDATES:\n"
+        + json.dumps([{"index": index, **item} for index, item in enumerate(candidates)], ensure_ascii=False))
+
+
+def repair_prompt(topic, dropped, sections):
+    keys = dict.fromkeys(cite["section"] for item in dropped for cite in item["fact"]["cites"] if cite["section"] in sections)
+    return (RULES + DATA_NOTICE +
+        f"TASK: These facts of the wiki page '{topic['title']}' failed an automatic check. Return each in `replace` with the same id and "
+        "corrected text or quotes, or in `remove` if the sections do not support it. Leave `add` and `remove_interpretations` empty.\n"
+        "A quote is copied character for character from one line of the cited section and has at least 6 characters without spaces and |. "
+        "For a small table cell, quote the whole header line or neighbouring lines as separate cites. Every number in the text "
+        "must appear in a cited section.\n\nSECTIONS:\n" + sections_text(sections, keys) + "\n\nFAILED FACTS:\n" + json.dumps(dropped, ensure_ascii=False))
 
 
 def apply_review(page, review, sections):
@@ -202,21 +236,33 @@ def apply_review(page, review, sections):
     return {**page, "facts": facts, "interpretations": kept, "conflicts": conflicts, "undecided": undecided, "dropped": dropped}
 
 
-def add_cross_conflicts(pages, found):
-    """주제 사이에서 찾은 어긋남을 관련된 모든 주제에 양쪽 근거와 함께 싣는다."""
+def conflict_candidates(pages, found):
+    """AI가 짚은 사실들을 절마다 하나씩 묶는다. 서로 다른 절이 둘 이상인 것만 어긋남 후보다."""
     facts = {f"{key}/{fact['id']}": fact for key, page in pages.items() for fact in page["facts"]}
-    result = {key: {**page, "conflicts": list(page["conflicts"])} for key, page in pages.items()}
-    for item in found["conflicts"]:
-        keys = [key for key in dict.fromkeys(item["facts"]) if key in facts]
-        sides = [{"text": facts[key]["text"], **facts[key]["cites"][0]} for key in keys]
-        sections = {side["section"] for side in sides}
-        if len(sections) < 2:
-            continue
-        for topic in dict.fromkeys(key.split("/")[0] for key in keys):
-            known = [{side["section"] for side in conflict["sides"]} for conflict in result[topic]["conflicts"]]
-            if sections not in known:
-                result[topic]["conflicts"].append({"question": item["question"], "sides": sides})
+    result = []
+    for item in found:
+        keys, sides = [key for key in dict.fromkeys(item["facts"]) if key in facts], {}
+        for key in keys:
+            sides.setdefault(facts[key]["cites"][0]["section"], {"text": facts[key]["text"], **facts[key]["cites"][0]})
+        if len(sides) > 1:
+            result.append({"question": item["question"], "sides": list(sides.values()),
+                           "topics": list(dict.fromkeys(key.split("/")[0] for key in keys))})
     return result
+
+
+def add_conflicts(pages, conflicts):
+    """확인한 어긋남을 관련된 모든 주제에 양쪽 근거와 함께 싣는다."""
+    result = {key: {**page, "conflicts": list(page["conflicts"])} for key, page in pages.items()}
+    for item in conflicts:
+        for topic in item["topics"]:
+            result[topic]["conflicts"].append({"question": item["question"], "sides": item["sides"]})
+    return result
+
+
+def _named(text, cites):
+    """문장 속 S20 같은 절 번호를 슬라이드 20으로 푼다. 인용한 절만 바꿔 AWS S3 같은 이름은 건드리지 않는다."""
+    keys = {cite["section"] for cite in cites} - {"S3"}
+    return re.sub(r"(?<![A-Za-z0-9])S\d+(?![A-Za-z0-9])", lambda match: f"슬라이드 {match[0][1:]}" if match[0] in keys else match[0], text)
 
 
 def _slides(cites):
@@ -230,11 +276,11 @@ def render_page(topic, page, titles):
     for fact in page["facts"]:
         groups.setdefault(fact["heading"], []).append(fact)
     for heading, facts in groups.items():
-        lines += ["", f"### {heading}", "", *(f"- {fact['text']} {_slides(fact['cites'])}" for fact in facts)]
+        lines += ["", f"### {heading}", "", *(f"- {_named(fact['text'], fact['cites'])} {_slides(fact['cites'])}" for fact in facts)]
     if page["conflicts"]:
         lines += ["", "## 문서 안에서 어긋나는 것"]
         for item in page["conflicts"]:
-            lines += ["", f"- {item['question']}", *(f"  - {side['text']} {_slides([side])}" for side in item["sides"])]
+            lines += ["", f"- {_named(item['question'], item['sides'])}", *(f"  - {_named(side['text'], [side])} {_slides([side])}" for side in item["sides"])]
     if page["undecided"]:
         lines += ["", "## 아직 정해지지 않은 것", "", *(f"- {item['text']} {_slides([item])}" for item in page["undecided"])]
     if page["interpretations"]:
@@ -273,7 +319,15 @@ class Builder:
             return json.loads(path.read_text("utf-8"))["value"]
         async with self.slots:
             (self.work / "calls").mkdir(parents=True, exist_ok=True)
-            result = await self.adapter.run(prompt=prompt, schema=schema, directory=self.work / "calls" / uuid.uuid4().hex)
+            for attempt in range(ATTEMPTS):
+                try:
+                    result = await self.adapter.run(prompt=prompt, schema=schema, directory=self.work / "calls" / uuid.uuid4().hex)
+                    break
+                except AIAdapterError as error:
+                    # AI가 금지된 도구를 부르려 하면 그 호출만 버리고 새로 묻는다. 다른 오류는 그대로 멈춘다.
+                    if str(error) != "ai_unexpected_tool_activity" or attempt + 1 == ATTEMPTS:
+                        raise
+                    self.emit({"type": "retry", "name": name})
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(result, ensure_ascii=False), "utf-8")
@@ -299,7 +353,25 @@ class Builder:
     async def page(self, topic, plan, sections):
         draft = await self.ask(f"write-{topic['key']}", page_prompt(topic, plan, sections), PAGE_SCHEMA)
         review = await self.ask(f"review-{topic['key']}", review_prompt(topic, draft, sections), REVIEW_SCHEMA)
-        return apply_review(draft, review, sections)
+        page = apply_review(draft, review, sections)
+        if not page["dropped"]:
+            return page
+        repair = await self.ask(f"repair-{topic['key']}", repair_prompt(topic, page["dropped"], sections), REVIEW_SCHEMA)
+        fixed = {item["fact"]["id"]: item["fact"] for item in repair["replace"]}
+        merged = {**review, "replace": [item for item in review["replace"] if item["fact"]["id"] not in fixed] + [
+            {"fact": fact, "problem": "repair"} for fact in fixed.values()],
+            "add": [fixed.get(item["id"], item) for item in review["add"]]}
+        return apply_review(draft, merged, sections)
+
+    async def conflicts(self, pages, sections):
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(self.ask(f"cross-{focus}", cross_prompt(pages, focus), CROSS_SCHEMA)) for focus in CROSS_FOCUS]
+        candidates = conflict_candidates(pages, [item for task in tasks for item in task.result()["conflicts"]])
+        if not candidates:
+            return []
+        kept = await self.ask("conflict-check", conflict_check_prompt(candidates, sections), KEEP_SCHEMA)
+        return [{**candidates[index], "question": question} for index, question in
+                {item["index"]: item["question"] for item in kept["keep"]}.items() if 0 <= index < len(candidates)]
 
     async def build(self, markdown, *, plan=None, only=None):
         sections = split_sections(markdown)
@@ -312,7 +384,7 @@ class Builder:
             tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections)) for topic in chosen}
         pages = {key: task.result() for key, task in tasks.items()}
         if only is None:
-            pages = add_cross_conflicts(pages, await self.ask("cross", cross_prompt(pages), CROSS_SCHEMA))
+            pages = add_conflicts(pages, await self.conflicts(pages, sections))
         return {"plan": {**plan, "topics": chosen}, "pages": pages}
 
 

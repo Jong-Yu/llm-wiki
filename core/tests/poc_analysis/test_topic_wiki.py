@@ -68,6 +68,29 @@ class TopicWikiTest(unittest.TestCase):
         result = wiki.apply_review(draft, {**EMPTY_REVIEW, "replace": [{"fact": fixed, "problem": "숫자"}]}, self.sections)
         self.assertEqual([item["text"] for item in result["interpretations"]], ["가", "나"])
 
+    def test_failed_fact_is_repaired_once_before_it_is_dropped(self):
+        bad = fact("f1", "404를 반환한다.", cite("S1", "권한이 없으면 403을"))
+
+        class Adapter:
+            model = None
+
+            async def run(self, *, prompt, schema, directory):
+                if schema is wiki.PAGE_SCHEMA:
+                    value = page(bad)
+                elif "FAILED FACTS" in prompt:
+                    value = {**EMPTY_REVIEW, "replace": [{"fact": GOOD, "problem": "숫자"}]}
+                else:
+                    value = EMPTY_REVIEW
+                return {"value": value, "execution": {}}
+
+        topic = {"key": "save", "title": "저장", "scope": "범위", "aliases": [], "sections": ["S1"]}
+        with tempfile.TemporaryDirectory() as folder:
+            result = asyncio.run(wiki.Builder(Adapter(), folder).page(topic, {"topics": [topic]}, self.sections))
+        self.assertEqual((result["facts"], result["dropped"]), ([GOOD], []))
+
+    def test_section_names_are_spelled_out_without_touching_other_names(self):
+        self.assertEqual(wiki._named("S20처럼 S3에 두고 S21은", [cite("S20", ""), cite("S3", "")]), "슬라이드 20처럼 S3에 두고 S21은")
+
     def test_plan_reports_missing_unknown_and_duplicate(self):
         plan = {"topics": [{"key": "a", "sections": ["S1", "S9"]}, {"key": "a", "sections": []}], "skipped": []}
         self.assertEqual(wiki.plan_problems(plan, self.sections),
@@ -89,6 +112,8 @@ class TopicWikiTest(unittest.TestCase):
                     value = page(GOOD if "page 'save'" in prompt else OTHER)
                 elif schema is wiki.REVIEW_SCHEMA:
                     value = EMPTY_REVIEW
+                elif schema is wiki.KEEP_SCHEMA:
+                    value = {"keep": [{"index": 0, "question": "403인가 500인가?"}, {"index": 9, "question": "없음"}]}
                 else:
                     value = {"conflicts": [{"question": "몇 번인가?", "facts": ["save/f1", "test/f1", "none/f1"]}]}
                 return {"value": value, "execution": {}}
@@ -96,11 +121,12 @@ class TopicWikiTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for _ in range(2):
                 result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOC))
-            self.assertEqual(len(calls), 6)
+            self.assertEqual(len(calls), 9)
             wiki.write_wiki(result, Path(folder) / "wiki")
             for name in ("save.md", "test.md"):
                 text = (Path(folder) / "wiki" / name).read_text("utf-8")
                 self.assertIn("## 문서 안에서 어긋나는 것", text)
+                self.assertEqual(text.count("403인가 500인가?"), 1)
                 self.assertIn("[슬라이드 1]", text)
                 self.assertIn("[슬라이드 2]", text)
             self.assertEqual(len(json.loads((Path(folder) / "wiki" / "wiki.json").read_text("utf-8"))["pages"]), 2)
