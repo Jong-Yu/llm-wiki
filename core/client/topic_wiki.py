@@ -428,6 +428,13 @@ def render_glossary(terms, sources):
     return "\n".join(lines) + "\n"
 
 
+def wiki_payload(result, documents):
+    """서버가 받는 모양만 남긴다. 대조를 통과하지 못해 뺀 사실은 보내지 않는다."""
+    pages = {key: {name: page[name] for name in PAGE_SCHEMA["properties"]} for key, page in result["pages"].items()}
+    return {"documents": [{name: item[name] for name in ("id", "document", "revision")} for item in documents],
+            "plan": result["plan"], "pages": pages, "glossary": result["glossary"], "sources": result["sources"]}
+
+
 class Builder:
     """단계 결과를 입력 해시로 저장해, 멈췄다 다시 돌리면 끝난 호출은 되풀이하지 않는다."""
 

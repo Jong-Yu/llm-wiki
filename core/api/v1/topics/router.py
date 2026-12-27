@@ -5,7 +5,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Request
 from pydantic import JsonValue
 
-from core.api.dependencies import access_value, authorized, credential, masked_envelope
+from core.api.dependencies import access_value, authorized, credential, envelope, masked_envelope
 from core.api.operations import body_schema, commit_guard, json_operation
 from core.api.schemas import Envelope
 from core.modules.topics.store import TopicStore
@@ -19,6 +19,12 @@ Response = Envelope[dict[str, JsonValue]]
 def read_topics(scope=Depends(authorized)):
     """현재 추출 글과 맞는 주제·사실·용어만 읽는다. 뺀 사실 수와 바뀐 문서를 함께 알린다."""
     return masked_envelope({**TopicStore(scope.store).read(), "access": access_value(scope)})
+
+
+@router.get("/topic-wiki/basis", response_model=Response)
+def read_basis(scope=Depends(authorized)):
+    """위키를 다시 쓰는 개인 PC만 쓴다. 저장된 그대로여서 답변 근거로 쓰면 안 된다."""
+    return envelope({**TopicStore(scope.store).basis(), "access": access_value(scope)})
 
 
 @router.put("/topic-wiki", response_model=Response, openapi_extra=body_schema(PublishTopics))

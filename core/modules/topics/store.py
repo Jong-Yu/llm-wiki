@@ -8,6 +8,7 @@ import json
 import os
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.sensitive import mask_value
 from core.common.topic_sections import cited, fact_problems, section_sources, split_documents
 from core.modules.analysis_inputs.contracts import InputConflictError, InputCorruptError, InputValidationError
 from core.modules.documents.store import RevisionConflictError
@@ -46,11 +47,17 @@ class TopicStore:
             except FileNotFoundError:
                 continue
             revisions[item["document"]] = snapshot.revision
-            found.append({**item, "content": snapshot.content})
+            # 위키를 쓰는 AI는 비밀 값이 가려진 글을 받는다. 같은 글과 대조해야 근거가 맞는다(D-211).
+            found.append({**item, "content": mask_value(snapshot.content)})
         try:
             return (split_documents(found) if found else {}), revisions
         except ValueError:
             return {}, revisions
+
+    def basis(self):
+        """다시 쓸 때의 기준이 되는 저장된 위키 전체. 바뀐 원문과 어긋난 사실도 들어 있어 답변에는 쓰지 않는다."""
+        record, revision = self._current()
+        return {"revision": revision, "wiki": record["wiki"] if record else None}
 
     def read(self):
         """원문과 여전히 맞는 내용만 돌려준다. 바뀐 문서와 뺀 사실 수를 함께 밝힌다."""

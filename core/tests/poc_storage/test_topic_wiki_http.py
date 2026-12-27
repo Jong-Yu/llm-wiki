@@ -1,11 +1,16 @@
 """AI가 쓴 주제별 위키의 저장·재대조·이력을 실제 인증 API와 격리 자료로 확인한다."""
+import asyncio
 from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import httpx2
 from fastapi.testclient import TestClient
+from core.client.topic_wiki import Builder
+from core.client.topic_wiki_sync import sync_topic_wiki
 from core.common.topic_sections import section_sources, split_documents
 from core.modules.access.policy import AccessPolicy
 from core.runtime.application import create_application
@@ -128,6 +133,55 @@ class TopicWikiHTTP(unittest.TestCase):
         self.assertEqual(self.client.get(self.prefix + "/topic-wiki", headers=headers).status_code, 403)
         self.assertEqual(self.client.put(self.prefix + "/topic-wiki", headers=headers,
                                          json={"wiki": self.wiki, "expected_revision": None}).status_code, 403)
+
+    def test_client_builds_then_updates_only_what_changed(self):
+        secret = 'password = "Qx7!mZ92kLp0"'
+        self.save(self.document["content"] + "\n## 접속\n\n" + secret + "\n", self.document["revision"])
+        asked = []
+
+        async def ask(builder, name, prompt, schema):
+            asked.append(name)
+            self.assertNotIn("Qx7!mZ92kLp0", prompt)
+            page = {**self.wiki["pages"]["retry"], "facts": [item for item in self.wiki["pages"]["retry"]["facts"] if "24시간" in prompt or item["id"] == "f1"]}
+            topics = [{**self.wiki["plan"]["topics"][0], "sections": ["D1-1", "D1-2", "D1-3"]}]
+            return {"plan": {"topics": topics, "skipped": []}, "glossary": {"terms": self.wiki["glossary"]},
+                    "write-retry": page, "place": {"place": [{"section": "D2-1", "topics": ["retry"]}], "topics": [], "skipped": []},
+                    "review-retry": {"replace": [], "remove": [], "add": [], "remove_interpretations": []},
+                    "glossary-update": {"terms": []}}.get(name, {"conflicts": []})
+
+        def sync():
+            async def run():
+                async with httpx2.AsyncClient(transport=Transport(self.client), base_url="http://127.0.0.1:8766/", headers=self.headers) as http:
+                    return await sync_topic_wiki(http, tenant=self.user["default_tenant"], profile=None, adapter=None,
+                                                 cache=self.root.parent.parent / "cache")
+            with patch.object(Builder, "ask", ask):
+                return asyncio.run(run())
+
+        self.assertEqual(sync()["status"], "saved")
+        value = self.read()
+        self.assertEqual((value["withheld_facts"], len(value["wiki"]["pages"]["retry"]["facts"])), (0, 2))
+        asked.clear()
+        self.assertEqual(sync()["status"], "current")
+        self.assertEqual(asked, [])
+        self.client.put(self.prefix + "/documents/content", headers=self.headers,
+                        json={"document": "추가.md", "content": "# 추가\n\n기본 횟수를 다시 확인한다.\n", "expected_revision": None})
+        self.assertEqual(sync()["status"], "saved")
+        self.assertIn("place", asked)
+        self.assertNotIn("plan", asked)
+        self.assertEqual([item["id"] for item in self.read()["wiki"]["documents"]], [1, 2])
+
+
+class Transport(httpx2.AsyncBaseTransport):
+    """비동기 클라이언트의 요청을 이미 떠 있는 시험 서버로 넘긴다."""
+
+    def __init__(self, client):
+        self.client = client
+
+    async def handle_async_request(self, request):
+        body = await request.aread()
+        response = await asyncio.to_thread(self.client.request, request.method, str(request.url),
+                                           headers=dict(request.headers), content=body)
+        return httpx2.Response(response.status_code, content=response.content)
 
 
 if __name__ == "__main__":
