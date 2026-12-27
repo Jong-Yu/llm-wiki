@@ -22,6 +22,8 @@ title: x
 - 권한 없는 저장은 500을 반환하는지 확인합니다.
 """
 
+DOCS = [{"id": 1, "document": "구조.md", "content": DOC}]
+
 
 def cite(section, quote):
     return {"section": section, "quote": quote}
@@ -31,8 +33,8 @@ def fact(key, text, *cites):
     return {"id": key, "heading": "저장", "text": text, "cites": list(cites)}
 
 
-GOOD = fact("f1", "권한이 없으면 403을 반환한다.", cite("S1", "권한이 없으면 403을 반환합니다"))
-OTHER = fact("f1", "권한 없는 저장은 500인지 확인한다.", cite("S2", "권한 없는 저장은 500을 반환하는지"))
+GOOD = fact("f1", "권한이 없으면 403을 반환한다.", cite("D1-1", "권한이 없으면 403을 반환합니다"))
+OTHER = fact("f1", "권한 없는 저장은 500인지 확인한다.", cite("D1-2", "권한 없는 저장은 500을 반환하는지"))
 EMPTY_REVIEW = {"replace": [], "remove": [], "add": [], "remove_interpretations": []}
 
 
@@ -41,28 +43,28 @@ def page(*facts, **extra):
 
 
 def term(name, *others, quote="권한이 없으면 403을 반환합니다"):
-    return {"name": name, "others": list(others), "meaning": "뜻", "use": "-", "cites": [cite("S1", quote)], "question": ""}
+    return {"name": name, "others": list(others), "meaning": "뜻", "use": "-", "cites": [cite("D1-1", quote)], "question": ""}
 
 
 class TopicWikiTest(unittest.TestCase):
     def setUp(self):
-        self.sections = wiki.split_sections(DOC)
+        self.sections = wiki.split_documents(DOCS)
 
     def test_sections_leave_out_front_matter_and_contents(self):
-        self.assertEqual(list(self.sections), ["S1", "S2"])
-        self.assertTrue(self.sections["S1"]["text"].startswith("저장 실패"))
+        self.assertEqual(list(self.sections), ["D1-1", "D1-2"])
+        self.assertTrue(self.sections["D1-1"]["text"].startswith("저장 실패"))
         with self.assertRaises(ValueError):
-            wiki.split_sections("# 제목만")
+            wiki.split_documents([{"id": 1, "document": "a.md", "content": "# 제목만"}])
 
     def test_fact_needs_real_quote_section_and_number(self):
         self.assertEqual(wiki.fact_problems(GOOD, self.sections), [])
-        for bad in (fact("f", "권한 오류"), fact("f", "권한 오류", cite("S9", "권한이 없으면")),
-                    fact("f", "권한 오류", cite("S1", "원문에 없는 구절입니다")),
-                    fact("f", "권한이 없으면 404를 반환한다.", cite("S1", "권한이 없으면 403을 반환합니다"))):
+        for bad in (fact("f", "권한 오류"), fact("f", "권한 오류", cite("D1-9", "권한이 없으면")),
+                    fact("f", "권한 오류", cite("D1-1", "원문에 없는 구절입니다")),
+                    fact("f", "권한이 없으면 404를 반환한다.", cite("D1-1", "권한이 없으면 403을 반환합니다"))):
             self.assertTrue(wiki.fact_problems(bad, self.sections))
 
     def test_review_drops_what_still_fails_and_interpretations_on_it(self):
-        bad = fact("f2", "404를 반환한다.", cite("S1", "권한이 없으면 403을"))
+        bad = fact("f2", "404를 반환한다.", cite("D1-1", "권한이 없으면 403을"))
         draft = page(GOOD, bad, interpretations=[{"text": "가", "based_on": ["f1"]}, {"text": "나", "based_on": ["f1", "f2"]}])
         result = wiki.apply_review(draft, EMPTY_REVIEW, self.sections)
         self.assertEqual([item["id"] for item in result["facts"]], ["f1"])
@@ -73,7 +75,7 @@ class TopicWikiTest(unittest.TestCase):
         self.assertEqual([item["text"] for item in result["interpretations"]], ["가", "나"])
 
     def test_failed_fact_is_repaired_once_before_it_is_dropped(self):
-        bad = fact("f1", "404를 반환한다.", cite("S1", "권한이 없으면 403을"))
+        bad = fact("f1", "404를 반환한다.", cite("D1-1", "권한이 없으면 403을"))
 
         class Adapter:
             model = None
@@ -87,7 +89,7 @@ class TopicWikiTest(unittest.TestCase):
                     value = EMPTY_REVIEW
                 return {"value": value, "execution": {}}
 
-        topic = {"key": "save", "title": "저장", "scope": "범위", "aliases": [], "sections": ["S1"]}
+        topic = {"key": "save", "title": "저장", "scope": "범위", "aliases": [], "sections": ["D1-1"]}
         with tempfile.TemporaryDirectory() as folder:
             result = asyncio.run(wiki.Builder(Adapter(), folder).page(topic, {"topics": [topic]}, self.sections))
         self.assertEqual((result["facts"], result["dropped"]), ([GOOD], []))
@@ -100,17 +102,21 @@ class TopicWikiTest(unittest.TestCase):
         self.assertEqual(terms[0]["meaning"], "사람이 정한 뜻")
         self.assertEqual(wiki.glossary_text(terms, "다른 이야기"), "")
 
-    def test_section_names_are_spelled_out_without_touching_other_names(self):
-        self.assertEqual(wiki._named("S20처럼 S3에 두고 S21은", [cite("S20", ""), cite("S3", "")]), "슬라이드 20처럼 S3에 두고 S21은")
+    def test_section_keys_are_shown_as_places(self):
+        sources = wiki.section_sources(self.sections)
+        self.assertEqual(wiki._named("D1-2처럼 S3에 두고 D9-9는", sources), "D1-2처럼 S3에 두고 D9-9는".replace("D1-2", "슬라이드 2"))
+        two = wiki.section_sources(wiki.split_documents([*DOCS, {"id": 4, "document": "회의록.md", "content": "# 회의\n\n날짜: 5일\n\n```\n# 주석\n```\n## 결정\n\n3회로 한다."}]))
+        self.assertEqual(list(two)[2:], ["D4-1", "D4-2"])
+        self.assertEqual(wiki._places([cite("D4-2", ""), cite("D1-2", "")], two), "[구조 슬라이드 2, 회의록 결정]")
 
     def test_plan_reports_missing_unknown_and_duplicate(self):
-        plan = {"topics": [{"key": "a", "sections": ["S1", "S9"]}, {"key": "a", "sections": []}], "skipped": []}
+        plan = {"topics": [{"key": "a", "sections": ["D1-1", "D1-9"]}, {"key": "a", "sections": []}], "skipped": []}
         self.assertEqual(wiki.plan_problems(plan, self.sections),
-                         {"missing": ["S2"], "unknown": ["S9"], "duplicate_topics": ["a"]})
+                         {"missing": ["D1-2"], "unknown": ["D1-9"], "duplicate_topics": ["a"]})
 
     def test_build_resumes_and_puts_conflict_on_both_pages(self):
         topics = [{"key": key, "title": key, "scope": "범위", "aliases": [], "sections": [section]}
-                  for key, section in (("save", "S1"), ("test", "S2"))]
+                  for key, section in (("save", "D1-1"), ("test", "D1-2"))]
         calls = []
 
         class Adapter:
@@ -134,7 +140,7 @@ class TopicWikiTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder:
             for _ in range(2):
-                result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOC))
+                result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOCS))
             self.assertEqual(len(calls), 10)
             wiki.write_wiki(result, Path(folder) / "wiki")
             glossary = (Path(folder) / "wiki" / "glossary.md").read_text("utf-8")
