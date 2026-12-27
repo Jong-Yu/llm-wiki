@@ -6,6 +6,7 @@
 
 from collections import OrderedDict
 from copy import deepcopy
+import math
 import re
 from threading import Lock
 import unicodedata
@@ -21,6 +22,12 @@ MAX_PASSAGE_CHARACTERS = 3000
 MAX_RESULTS = 20
 MAX_READ_LINES = 100
 RANKED_SEARCH_POLICY = "coverage-tiers-v1"
+# 검색에 걸린 단락을 문서 순서가 아니라 드문 검색어·절 제목·원래 질문과의 가까움으로 늘어놓고, 한 번에 다
+# 주지 못한 단락은 어느 절 몇 번째 줄에 있는지 알려 준다. 걸린 단락의 범위와 이어 읽기는 바꾸지 않는다.
+QUESTION_SEARCH_POLICY = "question-ranked-v1"
+MAX_UNSERVED_BYTES = 3 * 1024
+# 검색어 점수 1에 대한 질문 가까움의 비중. 2026-12-27 실제 채팅 검색 563번을 다시 돌려 골랐다(D-233).
+_QUESTION_WEIGHT = 3
 # 요청한 원문 줄 창(최대 MAX_READ_LINES)을 단락 수가 아니라 응답 바이트 한도로만 나눠 한 번에 준다.
 WHOLE_WINDOW_READ_POLICY = "whole-window-v1"
 # 좁게 요청한 read도 그 줄이 속한 절의 제목부터 MIN_SECTION_LINES줄까지 넓혀 준다. 한두 줄씩 나눠 읽느라
@@ -110,6 +117,114 @@ def _search_tiers(candidates, query, selected):
         return candidates, None
     return ([item for index, item in enumerate(candidates) if index in primary]
             + [item for index, item in enumerate(candidates) if index not in primary], len(primary))
+
+
+def _headings(lines):
+    """코드 블록 밖 제목의 (줄 번호, 깊이, 제목 글). """
+    found, fenced = [], False
+    for number, line in enumerate(lines, 1):
+        if _FENCE.match(line):
+            fenced = not fenced
+        heading = None if fenced else _HEADING.match(line)
+        if heading:
+            found.append((number, len(heading[1]), line[heading.end():].strip().rstrip("#").strip()))
+    return found
+
+
+def _section_names(headings):
+    """제목마다 상위 제목을 붙인 이름. '예외'처럼 여러 절에 되풀이되는 소제목도 어느 절인지 알 수 있다."""
+    names, parents = [], []
+    for _, depth, title in headings:
+        parents = [value for value in parents if value[0] < depth] + [(depth, title)]
+        names.append(" > ".join(value for _, value in parents[-2:]))
+    return names
+
+
+def _is_contents(text, titles):
+    """줄 대부분이 같은 문서의 제목을 되풀이하는 목차인지 본다."""
+    lines = [re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", line).strip() for line in text.splitlines()]
+    lines = [re.sub(r"^\[(.*)\]\([^)]*\)$", r"\1", line) for line in lines if line]
+    return len(lines) >= 5 and sum(line in titles for line in lines) >= 0.8 * len(lines)
+
+
+def _served_lines(identifiers):
+    """이미 이 실행에 준 원문 줄 범위를 자료별로 모은다. 주장·검토 ID는 원문 줄이 아니어서 뺀다."""
+    served = {}
+    for identifier in identifiers:
+        match = _SPAN.fullmatch(identifier)
+        if match:
+            prefix, index, first, last = match.groups()
+            served.setdefault(("d" if prefix == "s" else prefix) + index, []).append((int(first), int(last)))
+    return served
+
+
+def _question_ranked(candidates, query, question, selected, served):
+    """걸린 단락을 버리지 않고 순서만 바꾼다. 단락마다 (절 제목 줄, 절 이름, 안내에서 뺄지)를 함께 돌려준다."""
+    from .question_index import terms as words
+
+    wanted = _terms(query)
+    asked = words(question) - set(wanted)
+    outline = {}
+    for identifier, material in selected:
+        headings = _headings(_lines(material["content"]))
+        outline[identifier] = (headings, _section_names(headings), {title for _, _, title in headings})
+    texts, places, last = [], [], []
+    position = {}
+    for item in candidates:
+        headings, sections, names = outline[item["material_id"]]
+        index = position.get(item["material_id"], 0)
+        while index < len(headings) and headings[index][0] <= item["start_line"]:
+            index += 1
+        position[item["material_id"]] = index
+        places.append((headings[index - 1][0], sections[index - 1]) if index else (0, ""))
+        texts.append(_fold(item["text"]))
+        # 제목 한 줄이나 목차는 답이 되는 내용이 아니므로 뒤로 보낸다.
+        last.append(_is_contents(item["text"], names)
+                    or all(_HEADING.match(line) for line in item["text"].splitlines()))
+    heads = [_fold(name) for _, name in places]
+    total = len(candidates)
+    average = sum(map(len, texts)) / total if total else 1
+
+    def rarity(term):
+        return math.log(1 + total / (1 + sum(term in text for text in texts)))
+
+    weights = {term: rarity(term) for term in wanted}
+    context = {term: rarity(term) for term in asked}
+    phrase = _fold(query)
+
+    def value(index):
+        text, head = texts[index], heads[index]
+        length = 0.7 + 0.3 * len(text) / average
+        score = sum(weight * ((count := text.count(term)) * 2.2 / (count + 1.2 * length) + (term in head))
+                    for term, weight in weights.items())
+        if len(wanted) > 1 and phrase in text:
+            score += sum(weights.values())
+        near = sum(weight * ((term in text) + 0.5 * (term in head)) for term, weight in context.items())
+        return score / (sum(weights.values()) or 1) + near / (sum(context.values()) or 1) * _QUESTION_WEIGHT
+
+    ranges = _served_lines(served)
+    seen = [any(first <= item["start_line"] and item["end_line"] <= end
+                for first, end in ranges.get(item["material_id"], ())) for item in candidates]
+    values = [value(index) for index in range(total)]
+    order = sorted(range(total), key=lambda index: (seen[index], last[index], -values[index]))
+    return [candidates[index] for index in order], [(*places[index], seen[index] or last[index]) for index in order]
+
+
+def _unserved_sections(candidates, places):
+    """이번에 주지 못한 단락의 '첫 줄-끝 줄 절 이름'. 순서는 검색 순서이며 다 싣지 못하면 남은 절 수를 밝힌다."""
+    sections = OrderedDict()
+    for item, (heading, name, omitted) in zip(candidates, places):
+        if not omitted:
+            sections.setdefault((item["material_id"], heading, name), []).append((item["start_line"], item["end_line"]))
+    listed, used, count = {}, 0, 0
+    for (identifier, _, name), ranges in sections.items():
+        entry = f"{min(first for first, _ in ranges)}-{max(end for _, end in ranges)} {name[:160]}".rstrip()
+        used += len(canonical_json_bytes(entry)) + 1 + (0 if identifier in listed else 16)
+        if used > MAX_UNSERVED_BYTES:
+            break
+        listed.setdefault(identifier, []).append(entry)
+        count += 1
+    return {"line_ranges": listed, "omitted_sections": len(sections) - count}
 
 
 # 같은 조회에서 한 문서 본문을 수백 번 줄로 나누므로 최근 본문의 결과를 재사용한다(2026-11-22 측정).
@@ -529,10 +644,12 @@ def judgment_counts(basis):
     return {"records": included, "superseded_events": superseded}
 
 
-def read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False):
+def read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False,
+                  question=None, served=()):
     """_read_evidence와 같다. 넓힌 read가 응답 한도에 걸려 요청한 줄을 다 담지 못하면 요청한 창 그대로 읽는다."""
     def run(value, widen):
-        return _read_evidence(basis, value, ranked_search=ranked_search, whole_window=whole_window, section_window=widen)
+        return _read_evidence(basis, value, ranked_search=ranked_search, whole_window=whole_window, section_window=widen,
+                              question=question, served=served)
 
     result = run(query, section_window)
     if section_window is True and query.get("action") == "read" and query.get("line_count") is not None:
@@ -548,13 +665,18 @@ def read_evidence(basis, query, *, ranked_search=False, whole_window=False, sect
     return result
 
 
-def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False):
+def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False,
+                   question=None, served=()):
     """검색·원문 범위·현재 주장·검토 이력을 고정 근거 안에서만 제한해 제공한다.
 
     whole_window는 read의 요청 줄 창을 limit 단락에서 끊지 않는다. 응답 바이트 한도와
     next_offset 이어읽기는 그대로라서, 짧은 단락이 많은 원문을 여러 모델 왕복으로 나눠 받지 않는다.
     section_window는 좁은 read 창을 그 절의 제목부터 넓힌다. 실제 범위는 read_window에 그대로 밝힌다.
+    question(이 실행이 답할 질문)을 주면 search를 _question_ranked 순서로 준다. served는 이 실행에 이미 준
+    근거 ID이며, 그 단락은 결과에서 빼지 않고 맨 뒤로 보낸다.
     """
+    if question is not None and (not isinstance(question, str) or ranked_search is True):
+        raise ValueError("question must be text and cannot be combined with ranked_search")
     if type(ranked_search) is not bool:
         raise ValueError("ranked_search must be a boolean")
     if type(whole_window) is not bool:
@@ -600,8 +722,10 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
             values = {"claims": _claim_items, "history": _history_items,
                       "judgments": _judgment_items}[action](material_id, material)
             candidates.extend(item for item in values if _score(item, text))
-    tier_boundary = None
-    if action == "search" and text:
+    tier_boundary = places = None
+    if action == "search" and text and question is not None:
+        candidates, places = _question_ranked(candidates, text, question, selected, served)
+    elif action == "search" and text:
         candidates.sort(key=lambda item: -_score(item["text"], text))
         if ranked_search:
             candidates, tier_boundary = _search_tiers(candidates, text, selected)
@@ -618,6 +742,8 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
         "total_matches": len(candidates), "complete": False, "truncated": False,
         "skipped": skipped, "next_offset": None}
     cursor = offset
+    # 남은 절 안내가 들어갈 자리를 비워 둔다. 단락을 더 담는 것보다 뒤쪽 위치를 알리는 편이 낫다.
+    budget = MAX_RESPONSE_BYTES - 512 - (MAX_UNSERVED_BYTES + 128 if places else 0)
     if window is not None:
         result["read_window"] = _read_window(*window, candidates, cursor, result["items"], skipped)
     if whole_window and action == "read" or action == "judgments":
@@ -641,7 +767,7 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
             candidate["citations"].append({"evidence_id": evidence_id, "citation": citation})
         if window is not None:
             candidate["read_window"] = _read_window(*window, candidates, cursor + 1, candidate["items"], skipped)
-        if len(canonical_json_bytes(candidate)) > MAX_RESPONSE_BYTES - 512:
+        if len(canonical_json_bytes(candidate)) > budget:
             if result["items"]:
                 break
             omission = {"item_id": evidence_id, "code": "evidence_item_limit"}
@@ -654,6 +780,8 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
         cursor += 1
     result["skipped"] = skipped
     more = cursor < len(candidates)
+    if more and places:
+        result["unserved_matches"] = _unserved_sections(candidates[cursor:], places[cursor:])
     result.update(next_offset=cursor if more else None, truncated=more or bool(skipped),
                   complete=not more and not skipped and bool(basis.get("complete", False)))
     if window is not None:

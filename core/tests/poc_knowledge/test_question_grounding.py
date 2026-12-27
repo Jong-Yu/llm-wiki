@@ -478,7 +478,9 @@ class QuestionGroundingHTTPTests(ServerFixture):
         self.assertEqual((context["selection"]["user_total"], context["selection"]["user_included"]), (6, 6))
         self.assertTrue(context["selection"]["user_complete"])
         self.assertEqual(handoff["contract_version"], "personal-question-v5")
-        self.assertEqual(handoff["instructions"], question_grounding.INSTRUCTIONS + " " + question_grounding.USER_DIALOGUE_INSTRUCTIONS)
+        self.assertEqual(handoff["instructions"], question_grounding.INSTRUCTIONS + " " + question_grounding.USER_DIALOGUE_INSTRUCTIONS
+                         + " " + question_grounding.QUESTION_SEARCH_INSTRUCTIONS
+                         + question_grounding.ANSWER_COMPLETENESS_INSTRUCTIONS)
         fixed_input = {key: value for key, value in handoff.items() if key != "access"}
         self.assertEqual(fixed_input["input_sha256"], sha256(canonical_json_bytes(
             {key: value for key, value in fixed_input.items() if key != "input_sha256"})).hexdigest())

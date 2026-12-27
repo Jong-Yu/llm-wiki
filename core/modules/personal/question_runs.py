@@ -22,8 +22,9 @@ from .question_interaction import INTERACTION_CONTRACT, MAX_EXCHANGES, continuat
 from .template_grounding import source_prefetch_contract, TEMPLATE_MAX_CITATIONS, TEMPLATE_MAX_EVIDENCE_READS, TEMPLATE_MAX_SOURCE_READS
 from .question_grounding import (QuestionGrounding, CONTRACT, PREFETCH_CONTRACT, GROUNDED_CONTRACTS,
     PREFETCH_INSTRUCTIONS, INSTRUCTIONS, MAX_EVIDENCE_READS,
-                                 RANKED_SEARCH_POLICY, USER_DIALOGUE_INSTRUCTIONS, dialogue_context)
-from core.modules.knowledge.question_evidence import SECTION_WINDOW_READ_POLICY
+                                 RANKED_SEARCH_POLICY, QUESTION_SEARCH_INSTRUCTIONS, ANSWER_COMPLETENESS_INSTRUCTIONS,
+                                 USER_DIALOGUE_INSTRUCTIONS, dialogue_context)
+from core.modules.knowledge.question_evidence import QUESTION_SEARCH_POLICY, SECTION_WINDOW_READ_POLICY
 
 LEASE_SECONDS = 300
 INPUT_CONTRACT_VERSION = "personal-question-v3"
@@ -98,7 +99,7 @@ class QuestionRunStore(QuestionGrounding):
     """현재 인증 사용자의 질문 실행을 기존 개인 원장과 동일 잠금에 연결한다."""
 
     def __init__(self, scope, *, user_dialogue=False, ranked_search=False, compact_initial_citations=False,
-                 whole_window_reads=False):
+                 whole_window_reads=False, question_search=False):
         if type(user_dialogue) is not bool:
             raise ValueError("user_dialogue must be a boolean")
         if type(ranked_search) is not bool:
@@ -107,8 +108,11 @@ class QuestionRunStore(QuestionGrounding):
             raise ValueError("compact_initial_citations must be a boolean")
         if type(whole_window_reads) is not bool:
             raise ValueError("whole_window_reads must be a boolean")
+        if type(question_search) is not bool or question_search and ranked_search:
+            raise ValueError("question_search must be a boolean and replaces ranked_search")
         self.user_dialogue = user_dialogue
         self.ranked_search = ranked_search
+        self.question_search = question_search
         self.whole_window_reads = whole_window_reads
         self.compact_initial_citations = compact_initial_citations
         self.scope, self.personal = scope, PersonalStore(scope)
@@ -240,6 +244,8 @@ class QuestionRunStore(QuestionGrounding):
                 data["source_prefetch"] = source_prefetch_contract(self._full_basis(question["basis"]))
             if self.ranked_search:
                 data["evidence_search_policy"] = RANKED_SEARCH_POLICY
+            if self.question_search and "template_ref" not in data:
+                data["evidence_search_policy"] = QUESTION_SEARCH_POLICY
             if self.whole_window_reads:
                 # 접수 때 고정해 배포가 바뀌어도 같은 작업의 조회 방식이 달라지지 않는다.
                 data["evidence_read_policy"] = SECTION_WINDOW_READ_POLICY
@@ -257,6 +263,8 @@ class QuestionRunStore(QuestionGrounding):
                     data["initial_citation_encoding"] = INITIAL_CITATION_ENCODING
                 if self.user_dialogue:
                     data["input_instructions"] += " " + USER_DIALOGUE_INSTRUCTIONS
+            if self.question_search and "template_ref" not in data:
+                data["input_instructions"] += " " + QUESTION_SEARCH_INSTRUCTIONS + ANSWER_COMPLETENESS_INSTRUCTIONS
         if interaction_contract is not None and data["input_contract_version"] not in GROUNDED_CONTRACTS:
             raise ValueError("User input requires an on-demand question")
         if self.compact_initial_citations and data["input_contract_version"] != PREFETCH_CONTRACT:

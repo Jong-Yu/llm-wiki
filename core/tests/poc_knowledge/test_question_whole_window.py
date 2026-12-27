@@ -6,7 +6,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes
-from core.modules.knowledge.question_evidence import (MAX_RESPONSE_BYTES, SECTION_WINDOW_READ_POLICY,
+from core.modules.knowledge.question_evidence import (MAX_RESPONSE_BYTES, QUESTION_SEARCH_POLICY, SECTION_WINDOW_READ_POLICY,
                                                       read_evidence, resolve_evidence_ids)
 from core.modules.personal.question_runs import QuestionRunStore
 from core.modules.personal.store import PersonalStore
@@ -193,6 +193,16 @@ class WholeWindowRunTests(ServerFixture):
         _, whole = self.evidence(execution, line_count=79)
         self.assertEqual(len(whole["evidence"]["items"]), 40)
         self.assertIsNone(whole["evidence"]["next_offset"])
+
+    def test_app_run_freezes_the_question_search_and_keeps_page_order(self):
+        execution = self.start()
+        data = self.get(f"/question-runs/{execution['run_id']}")["record"]["data"]
+        self.assertEqual(data["evidence_search_policy"], QUESTION_SEARCH_POLICY)
+        self.assertIn("unserved_matches", data["input_instructions"])
+        query = {"action": "search", "query": "rule", "material_id": None}
+        _, one = self.evidence(execution, **query)
+        _, two = self.evidence(execution, **query, offset=one["evidence"]["next_offset"])
+        self.assertFalse(set(one["evidence"]["evidence_ids"]) & set(two["evidence"]["evidence_ids"]))
 
     def test_unknown_frozen_read_policy_is_rejected_before_serving(self):
         _, execution = self.created(QuestionRunStore(self.scope, user_dialogue=True, whole_window_reads=True))
