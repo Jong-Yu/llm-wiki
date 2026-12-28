@@ -171,7 +171,8 @@ class ReviewSourceLayerReuseTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(self.reviews.query("a.md")["claims"][0]["decision"], "reject")
         path = self.reviews.ontology._path("a.md")
         path.write_bytes(path.read_bytes()[:-20])
-        self.assertEqual(self.reviews.query("a.md")["machine_graph"]["status"], "unavailable")
+        with self.assertRaises(ValueError):
+            self.reviews.query("a.md")
 
     def test_first_and_second_effective_failures_are_not_bypassed(self):
         for mode in ("public", "captured"):

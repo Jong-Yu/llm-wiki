@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, memo, useContext, useMemo } from 'react';
 import type { ComponentPropsWithoutRef, JSX } from 'react';
 import Markdown from 'react-markdown';
 import type { Components } from 'react-markdown';
@@ -158,6 +158,33 @@ function hideProseCitations(limit: number): (tree: Root) => void {
   return visit;
 }
 
+/** 입력창에 글자를 칠 때마다 지난 답변을 모두 다시 해석하지 않도록 글이 바뀔 때만 그립니다. */
+const AnswerMarkdown = memo(function AnswerMarkdown({
+  source,
+  clickable,
+  hideCitationNumbers,
+}: {
+  source: string;
+  clickable: boolean;
+  hideCitationNumbers: number;
+}): JSX.Element {
+  return (
+    <Markdown
+      skipHtml
+      remarkPlugins={
+        !clickable && hideCitationNumbers > 0
+          ? [
+              [remarkGfm, { singleTilde: false }],
+              [hideProseCitations, hideCitationNumbers],
+            ]
+          : [[remarkGfm, { singleTilde: false }]]
+      }
+      components={clickable ? linkedComponents : components}
+    >
+      {source}
+    </Markdown>
+  );
+});
 /** 모델 출력의 HTML을 실행하지 않는 읽기 전용 Markdown 본문입니다. */
 export function ChatAnswer({
   content,
@@ -202,20 +229,11 @@ export function ChatAnswer({
       data-secondary-ending={secondaryEnding || undefined}
     >
       <CitationUses.Provider value={citation}>
-        <Markdown
-          skipHtml
-          remarkPlugins={
-            !clickable && hideCitationNumbers > 0
-              ? [
-                  [remarkGfm, { singleTilde: false }],
-                  [hideProseCitations, hideCitationNumbers],
-                ]
-              : [[remarkGfm, { singleTilde: false }]]
-          }
-          components={clickable ? linkedComponents : components}
-        >
-          {source}
-        </Markdown>
+        <AnswerMarkdown
+          source={source}
+          clickable={clickable}
+          hideCitationNumbers={hideCitationNumbers}
+        />
       </CitationUses.Provider>
     </div>
   );

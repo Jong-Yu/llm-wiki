@@ -1,4 +1,4 @@
-import { Children, useEffect, useRef } from 'react';
+import { Children, memo, useEffect, useRef } from 'react';
 import type { ComponentPropsWithoutRef, JSX, ReactNode } from 'react';
 import type { ElementContent, Root, RootContent } from 'hast';
 import Markdown from 'react-markdown';
@@ -190,6 +190,29 @@ function sourcePositions(options: {
   };
 }
 
+/** 화면의 다른 값이 바뀔 때마다 긴 본문을 다시 해석하지 않도록 본문·근거가 바뀔 때만 그립니다. */
+const DocumentBody = memo(function DocumentBody({
+  content,
+  displayName,
+  bodyStartLine,
+  evidence,
+}: Pick<DocumentMarkdownProps, 'content' | 'displayName' | 'evidence'> & {
+  bodyStartLine: number;
+}): JSX.Element {
+  return (
+    <Markdown
+      remarkPlugins={plugins}
+      rehypePlugins={[
+        [sourcePositions, { bodyStartLine, content, displayName, evidence }],
+      ]}
+      components={components}
+      urlTransform={textUrl}
+    >
+      {content}
+    </Markdown>
+  );
+});
+
 /** 안전한 Markdown으로 저장된 본문을 표시하며 HTML을 실행하지 않습니다. */
 export function DocumentMarkdown({
   content,
@@ -257,19 +280,12 @@ export function DocumentMarkdown({
           </p>
         </div>
       ) : (
-        <Markdown
-          remarkPlugins={plugins}
-          rehypePlugins={[
-            [
-              sourcePositions,
-              { bodyStartLine, content, displayName, evidence },
-            ],
-          ]}
-          components={components}
-          urlTransform={textUrl}
-        >
-          {content}
-        </Markdown>
+        <DocumentBody
+          content={content}
+          displayName={displayName}
+          bodyStartLine={bodyStartLine}
+          evidence={evidence}
+        />
       )}
     </article>
   );
