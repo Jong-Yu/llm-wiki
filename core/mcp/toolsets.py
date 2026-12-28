@@ -11,7 +11,7 @@ from typing import Any
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS
 
-from core.mcp.guidance import GUIDANCE_TOOL, catalog, common_instructions
+from core.mcp.guidance import GUIDANCE_TOOL, CATALOG, COMMON_INSTRUCTIONS
 
 
 ALL = "all"
@@ -77,36 +77,35 @@ def validate(name: str) -> str:
     return name
 
 
-def tasks(name: str, *, tenant: bool) -> dict:
-    """묶음에 속한 업무 안내. all은 현재 서버 종류의 전체 카탈로그다."""
-    available = catalog(tenant)
+def tasks(name: str) -> dict:
+    """묶음에 속한 업무 안내. all은 전체 카탈로그다."""
     if name == ALL:
-        return available
-    return {task: available[task] for task in TOOLSETS[name].tasks if task in available}
+        return CATALOG
+    return {task: CATALOG[task] for task in TOOLSETS[name].tasks}
 
 
-def tool_names(name: str, *, tenant: bool) -> frozenset[str] | None:
+def tool_names(name: str) -> frozenset[str] | None:
     """노출할 도구 이름. None은 제한 없음(all)이다."""
     if name == ALL:
         return None
     names = set(ALWAYS_TOOLS) | set(TOOLSETS[name].extra_tools)
-    for task in tasks(name, tenant=tenant).values():
-        names.update(task.tools if tenant else task.legacy_tools)
+    for task in tasks(name).values():
+        names.update(task.tools)
     return frozenset(names)
 
 
-def instructions(name: str, *, tenant: bool) -> str:
+def instructions(name: str) -> str:
     """공통 규칙 + 역할 + 토큰 사용 원칙 + 묶음 업무의 기존 안내 원문만 조립한다."""
     toolset = TOOLSETS[name]
-    selected = tasks(name, tenant=tenant)
+    selected = tasks(name)
     lines = [
-        common_instructions(tenant),
+        COMMON_INSTRUCTIONS,
         f"This connection uses the '{name}' toolset. {toolset.role} Only this role's tools are listed; other work "
         "needs a connection with the matching toolset (" + ", ".join(TOOLSET_NAMES) + ").",
         "Token economy: " + toolset.economy,
         "Workflows:",
     ]
-    lines.extend(f"- {task.name}: " + (task.instructions if tenant else task.legacy_instructions)
+    lines.extend(f"- {task.name}: " + task.instructions
                  for task in selected.values())
     return "\n".join(lines)
 
@@ -190,13 +189,12 @@ class ToolsetMiddleware:
         result = await call_next(ctx)
         if name == ALL or not isinstance(result, dict):
             return result
-        tenant = bool(getattr(self.server, "guidance_tenant", False))
         method = ctx.method
         if method == "initialize":
-            return {**result, "instructions": instructions(name, tenant=tenant)}
+            return {**result, "instructions": instructions(name)}
         if method == "tools/list":
-            allowed = tool_names(name, tenant=tenant)
-            allowed_tasks = list(tasks(name, tenant=tenant))
+            allowed = tool_names(name)
+            allowed_tasks = list(tasks(name))
             view = TOOLSETS[name].read_view
             tools = []
             for tool in result.get("tools", []):
@@ -209,6 +207,6 @@ class ToolsetMiddleware:
                 tools.append(tool)
             return {**result, "tools": tools}
         if method == "prompts/list":
-            allowed = {"wiki_" + task for task in tasks(name, tenant=tenant)}
+            allowed = {"wiki_" + task for task in tasks(name)}
             return {**result, "prompts": [item for item in result.get("prompts", []) if item.get("name") in allowed]}
         return result

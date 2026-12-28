@@ -21,7 +21,7 @@ from core.modules.knowledge.impact_history import _review_prefix
 from core.modules.ontology.errors import OntologyValidationError
 from core.modules.access.policy import AccessDenied
 from core.modules.reviews import contracts
-from core.common.json_codec import canonical_json_hash, canonical_json_bytes
+from core.common.json_codec import canonical_json_bytes
 
 
 class CleanupTests(KnowledgeFixture, unittest.TestCase):

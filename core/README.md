@@ -124,10 +124,8 @@ entrypoint는 **처음 실행하는 문과 같은 파일 또는 함수**입니�
 
 | 파일 | 연결되는 실제 구현 |
 | --- | --- |
-| [mcp_server.py](mcp_server.py) | `runtime/mcp_cli.py`, `mcp/` |
 | [personal_launcher.py](personal_launcher.py) | `runtime/personal_launcher.py` |
 
-예전 `python -m core.mcp_server` 명령을 사용해도 실제 처리는 위 연결을 따라 진행됩니다. 새 코드를 읽거나 수정할 때는 표 오른쪽의 실제 구현을 먼저 봅니다.
 
 ## 4. 이름이 같은 두 tools
 

@@ -1,6 +1,5 @@
 """그림 복구 CLI의 단일 결과·안전한 오류와 실제 재조립 작업자를 검증한다."""
 
-import asyncio
 from contextlib import contextmanager, redirect_stdout
 from hashlib import sha256
 from io import StringIO

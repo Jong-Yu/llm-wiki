@@ -23,7 +23,7 @@ from core.modules.documents.store import WikiStore
 
 # 단일 저장소와 tenant 서버가 같은 기계 그래프 도구를 재사용하게 등록한다.
 def _register_ontology_tools(server: MCPServer, get_store: Callable[[], WikiStore]) -> None:
-    """legacy와 tenant가 공유하는 기계 그래프 도구를 등록한다."""
+    """기계 그래프 도구를 등록한다."""
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     @server.tool(annotations=read_only, structured_output=False)

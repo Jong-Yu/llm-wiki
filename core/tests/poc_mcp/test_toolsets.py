@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from mcp.shared.exceptions import MCPError
 
-from core.mcp.guidance import GUIDANCE_TOOL, catalog
+from core.mcp.guidance import GUIDANCE_TOOL, CATALOG
 from core.mcp.tenant import create_tenant_server
 from core.mcp import toolsets
 from core.mcp.tools.documents import MAX_READ_LINES
@@ -43,7 +43,7 @@ class ToolsetHTTP(ServerFixture):
         self.assertEqual(len(default_tools), 58)  # 57 + knowledge_lookup
         self.assertEqual(self.initialize()["result"]["instructions"], self.initialize("all")["result"]["instructions"])
         self.assertEqual({item["name"] for item in self.rpc("prompts/list", {})["result"]["prompts"]},
-                         {"wiki_" + name for name in catalog(True)})
+                         {"wiki_" + name for name in CATALOG})
 
     def test_each_role_lists_only_its_tools_prompts_and_guidance(self):
         full = self.rpc("tools/list", {})["result"]["tools"]
@@ -52,7 +52,7 @@ class ToolsetHTTP(ServerFixture):
             with self.subTest(toolset=name):
                 tools = self.rpc("tools/list", {}, name)["result"]["tools"]
                 names = {tool["name"] for tool in tools}
-                self.assertEqual(names, toolsets.tool_names(name, tenant=True))
+                self.assertEqual(names, toolsets.tool_names(name))
                 self.assertLess(len(json.dumps(tools, ensure_ascii=False).encode()), full_bytes * 0.55)
                 guide = next(tool for tool in tools if tool["name"] == GUIDANCE_TOOL)
                 self.assertEqual(guide["inputSchema"]["properties"]["task"]["enum"], ["catalog", *toolset.tasks])
@@ -62,7 +62,7 @@ class ToolsetHTTP(ServerFixture):
                 self.assertIn(f"'{name}' toolset", text)
                 self.assertIn("Token economy:", text)
                 for task in toolset.tasks:
-                    self.assertIn(catalog(True)[task].instructions, text)
+                    self.assertIn(CATALOG[task].instructions, text)
                 # 다른 역할 도구의 정의는 같은 연결의 목록에 남지 않는다.
                 for tool in full:
                     if tool["name"] not in names:
@@ -188,7 +188,7 @@ class ToolsetHTTP(ServerFixture):
         blocked = self.call(GUIDANCE_TOOL, {"task": "review"}, "write")
         self.assertFalse(blocked["ok"])
         self.assertIn("'write' toolset", blocked["error"]["message"])
-        self.assertEqual(len(self.call(GUIDANCE_TOOL, {"task": "catalog"})["tasks"]), len(catalog(True)))
+        self.assertEqual(len(self.call(GUIDANCE_TOOL, {"task": "catalog"})["tasks"]), len(CATALOG))
 
     def test_prompt_outside_role_and_unknown_toolset_are_errors(self):
         rendered = self.rpc("prompts/get", {"name": "wiki_edit", "arguments": {"request": "고쳐 줘"}}, "write")

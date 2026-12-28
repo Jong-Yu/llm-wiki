@@ -1,6 +1,5 @@
 """격리 tenant의 HTTP/MCP 문서 목록·전체 이력·복원 계약을 비교한다."""
 
-import asyncio
 from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
@@ -8,7 +7,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from core.api.dependencies import access_value
-from core.mcp.server import create_server
 from core.mcp.tools.document_management import DOCUMENT_MANAGEMENT_TOOLS, validate_arguments
 from core.modules.documents import changes, trash
 from core.modules.documents.history import read_version
@@ -275,6 +273,3 @@ class DocumentManagementTests(ServerFixture):
         schema = definitions["wiki_restore"]["inputSchema"]
         self.assertIn("expected_revision", schema["required"])
         self.assertEqual(schema["properties"]["expected_revision"]["type"], "string")
-        legacy = asyncio.run(create_server(self.store).list_tools())
-        self.assertEqual(len(legacy), 9)
-        self.assertFalse(DOCUMENT_MANAGEMENT_TOOLS & {tool.name for tool in legacy})

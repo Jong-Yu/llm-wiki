@@ -13,7 +13,7 @@ from core.modules.documents.store import WikiStore
 from core.modules.documents.metadata import parse_document
 from core.modules.sources.store import SourceStore
 from core.modules.analysis_jobs.store import JobStore
-from core.modules.analysis_jobs.contracts import JobConflictError, JobValidationError
+from core.modules.analysis_jobs.contracts import JobConflictError
 from core.modules.analysis_jobs import records
 from core.modules.analysis_inputs.store import InputStore
 from core.modules.analysis_inputs import bundles
@@ -24,7 +24,7 @@ from core.modules.analysis_proposals.executions import ProposalExecutionStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import RulesetRegistry
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 
 
 class RegistrationTest(unittest.TestCase):
@@ -248,16 +248,15 @@ class RegistrationTest(unittest.TestCase):
             self.jobs.create_registration(**{**self.request, 'request_id': uuid4().hex, 'document': 'other.md'})
 
     def start_wiki_plan(self, source, output):
-        from core.api.v1.analysis_plans.schemas import CreatePlan
         from core.modules.analysis_plans.store import PlanStore
 
         self.store.save(source, self.text, expected_revision=None)
         snapshot = ReviewStore(self.store).query(source)
         wiki = {key: snapshot[key] for key in ('document', 'source_revision', 'graph_revision', 'state_revision')}
         plans = PlanStore(self.store, self.actor, rulesets=self.rules)
-        body = CreatePlan(request_id=uuid4().hex, wiki_ref=wiki, outputs=[
-            dict(document='pump.md', title='펌프', purpose='판본 확인', outputs=[output])])
-        plan = plans.create(body.model_dump(exclude={'profile'}), self.auth)
+        body = dict(request_id=uuid4().hex, source_ref=None, wiki_ref=wiki, conversion_ref=None, locations=[],
+            context_documents=[], outputs=[dict(document='pump.md', title='펌프', purpose='판본 확인', locations=[], outputs=[output])])
+        plan = plans.create(body, self.auth)
         job = plans.handoff(plan['manifest']['id'], plan['revision'], uuid4().hex, self.auth)['jobs'][0]
         self.job_id = job['job_id']
         self.claim()
@@ -307,13 +306,12 @@ class RegistrationTest(unittest.TestCase):
         self.assertEqual(result['reuse_basis']['status'], 'current')
 
     def test_handoff_receipt_keeps_pending_job_intent_without_published_state(self):
-        from core.api.v1.analysis_plans.schemas import CreatePlan
         from core.modules.analysis_plans.store import PlanStore
 
         plans = PlanStore(self.store, self.actor, rulesets=self.rules)
-        body = CreatePlan(request_id=uuid4().hex, source_ref=self.source, outputs=[
-            dict(document='pump.md', title='펌프', purpose='인계 확인', outputs=['wiki'])])
-        plan = plans.create(body.model_dump(exclude={'profile'}), self.auth)
+        body = dict(request_id=uuid4().hex, source_ref=self.source, wiki_ref=None, conversion_ref=None, locations=[],
+            context_documents=[], outputs=[dict(document='pump.md', title='펌프', purpose='인계 확인', locations=[], outputs=['wiki'])])
+        plan = plans.create(body, self.auth)
         plan_id = plan['manifest']['id']
         self.assertEqual(plans.handoff_receipt(plan_id, uuid4().hex)['jobs'][0]['state'], 'not_received')
         write = records.write
@@ -476,38 +474,6 @@ class RegistrationTest(unittest.TestCase):
             bundle_id=prepared['bundle_id'], bundle_revision=prepared['bundle_revision'], request_id=uuid4().hex,
             document='pump.md', content=self.text, expected_revision=None, authorize=self.auth)
         self.assertTrue(saved['saved'])
-
-    def test_artifact_cannot_reuse_extraction_after_rebase(self):
-        from core.modules.analysis_inputs import artifacts, contracts, files
-        context = self.store.save('context.md', '처음 기준', expected_revision=None)
-        created = self.jobs.create(**self.scope, request_id=uuid4().hex,
-            **{key: self.source[key] for key in ('source_id', 'source_version', 'source_sha256')},
-            expected_registration_revision=self.source['registration_revision'], targets=['pump.md'],
-            outputs=['wiki'], authorize=self.auth)
-        self.job_id = created['job_id']
-        job = self.claim()
-        run = dict(**self.scope, run_id=job['run_id'], authorize=self.auth)
-        first = self.inputs.prepare(self.job_id, **run, expected_job_revision=job['job_revision'],
-            stage='read_source', context_documents=[dict(document='context.md', required=True, reason='참고')])
-        source = dict(bundle_id=first['bundle_id'], bundle_revision=first['bundle_revision'])
-        reading = self.inputs.submit_extraction(self.job_id, **run, **source, expected_job_revision=first['job_revision'],
-            request_id=uuid4().hex, content=self.text, method='verbatim')
-        upload = dict(**run, **source, expected_job_revision=reading['job_revision'], request_id=uuid4().hex,
-            extraction_id=reading['extraction_id'], extraction_revision=reading['extraction_revision'],
-            filename='note.txt', media_type='text/plain', content_sha256=files.digest(b'note'))
-        saved = artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
-        self.store.save('context.md', '새 기준', expected_revision=context.revision)
-        second = self.inputs.prepare(self.job_id, **run, stage='read_source', rebase=True,
-            rebase_reason='참고 문서 변경', expected_job_revision=saved['job_revision'])
-        replay = artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
-        self.assertTrue(replay['replayed'])
-        self.assertEqual(replay['artifact_id'], saved['artifact_id'])
-        upload.update(request_id=uuid4().hex, expected_job_revision=second['job_revision'],
-                      bundle_id=second['bundle_id'], bundle_revision=second['bundle_revision'])
-        with self.assertRaises(contracts.InputConflictError) as conflict:
-            artifacts.submit(self.inputs, self.job_id, **upload, stream=BytesIO(b'note'))
-        self.assertEqual(conflict.exception.code, 'extraction_basis_changed')
-        self.assertEqual(self.query()['job_revision'], second['job_revision'])
 
     def test_excel_range_and_overlapping_cell_survive_registration(self):
         from openpyxl import Workbook

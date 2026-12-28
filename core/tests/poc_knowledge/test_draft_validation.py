@@ -15,7 +15,7 @@ from core.modules.ontology.store import OntologyStore
 from core.modules.ontology.validation import _graph
 from core.modules.reviews.contracts import ReviewConflictError
 from core.modules.reviews.store import ReviewStore
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from core.tests.poc_knowledge.test_storage import ACTOR
 
 

@@ -6,11 +6,13 @@
 
 # review는 인용에 근거한 수용/수정/거절/보류의 입구이고 실제 기록은 _mutate가 맡는다.
 # undo는 옛 이벤트를 지우지 않고 되돌림 이벤트를 더한다. reason은 판단 이유, actor는 서버가 확인한 실행 주체다.
+from datetime import datetime, timezone
+from uuid import uuid4
 from copy import deepcopy
 from hashlib import sha256
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
-from . import contracts, events
+from . import contracts
 from .contracts import ReviewConflictError, ReviewValidationError
 from .values import _token, _reason, _actor, _input, _target_entities
 from .state import _is_policy, _epoch
@@ -61,10 +63,10 @@ def _mutate(self, document, *, action, claim_id, event_id, expected_state_revisi
             for entity in _target_entities(before["value"], snapshot["machine_graph"]["entities"]) + _target_entities(after["value"], snapshot["machine_graph"]["entities"]):
                 if entity["id"] not in {item["id"] for item in entities}:
                     entities.append(entity)
-            event = {"id": events.uuid4().hex, "action": action, "claim_id": claim_id,
+            event = {"id": uuid4().hex, "action": action, "claim_id": claim_id,
                      "collection": claim["collection"], "target": {"claim": deepcopy(claim["value"]), "entities": entities},
                      "before": before, "after": after, "reason": reason, "actor": deepcopy(actor),
-                     "timestamp": events.datetime.now(events.timezone.utc).isoformat(),
+                     "timestamp": datetime.now(timezone.utc).isoformat(),
                      **{name: tokens[name] for name in ("source_revision", "graph_revision", "history_revision")},
                      "undo_of": None if undone is None else undone["id"],
                      "previous_hash": None if not ledger["events"] else ledger["events"][-1]["hash"]}

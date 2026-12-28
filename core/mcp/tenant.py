@@ -19,11 +19,12 @@ from core.mcp.schemas import (
     CONCEPT_TOOLS, CORRESPONDENCE_TOOLS, _CONCEPT_TARGET_GUIDE,
     _CORRESPONDENCE_CHANGE_GUIDE, _CORRESPONDENCE_VALUE_GUIDE,
 )
-from core.mcp.server import WikiMCPServer, _register_tools
+from core.mcp.server import WikiMCPServer
 from core.mcp.guidance import GUIDANCE_TOOL, compact_instructions, register_guidance
 from core.mcp.tools.concepts import _register_concept_tools
 from core.mcp.tools.correspondences import _register_correspondence_tools
-from core.mcp.tools.ontology import _register_impact_tool
+from core.mcp.tools.documents import _register_document_tools
+from core.mcp.tools.ontology import _register_impact_tool, _register_ontology_tools
 from core.mcp.tools.reviews import _register_review_tools
 from core.mcp.tools.cleanup import CLEANUP_TOOLS, _register_cleanup_tools
 from core.mcp.tools.analysis_jobs import _job_authorizer, _register_analysis_job_tools, validate_arguments as validate_job_arguments
@@ -123,11 +124,12 @@ class TenantMCPServer(WikiMCPServer):
             "For direct wiki_write explicitly declare origin when known; transport alone never proves AI authorship."
         )
         super().__init__("llm-wiki", version="0.4.7", log_level="WARNING", instructions=(
-            full_instructions if guidance_mode == "full" else compact_instructions(True)))
+            full_instructions if guidance_mode == "full" else compact_instructions()))
         self.policy = policy
         self.rulesets = rulesets
         self._stdio_token = token
-        _register_tools(self, self._store)
+        _register_document_tools(self, self._store)
+        _register_ontology_tools(self, self._store)
         _register_document_management_tools(self, self._store)
         _register_knowledge_query_tools(self, self._store)
         _register_authored_relation_tools(self, self._store)
@@ -139,8 +141,7 @@ class TenantMCPServer(WikiMCPServer):
         _register_analysis_job_tools(self, self._store)
         _register_extraction_tools(self, self._store)
         _register_result_tools(self, self._store)
-        self.guidance_tenant = True
-        register_guidance(self, tenant=True)
+        register_guidance(self)
         self.use_toolset(toolset)
 
     @staticmethod

@@ -15,7 +15,8 @@ from core.modules.analysis_jobs import records, registration
 from core.modules.analysis_jobs.contracts import JobConflictError, JobValidationError
 from core.modules.analysis_plans import corrections
 from core.modules.analysis_plans.store import PlanStore, stable_id
-from core.modules.notifications.store import LOW, NotificationStore
+from core.modules.analysis_plans.corrections import LOW
+from core.modules.notifications.store import NotificationStore
 from core.tests.poc_analysis import test_notifications as notification_cases
 from core.tests.poc_analysis import test_registration as registration_cases
 from core.tests.poc_analysis import test_source_preview as preview_cases

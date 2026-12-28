@@ -10,7 +10,7 @@ from core.modules.access.policy import AccessPolicy
 from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import RulesetRegistry
 from core.runtime.application import create_application
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from tools.initialize_server import initialize_new_server
 
 root = Path(sys.argv[1]).resolve()

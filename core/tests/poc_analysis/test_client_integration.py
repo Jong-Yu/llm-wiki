@@ -19,7 +19,7 @@ from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.analysis_results.diagnostics import empty_report
 from core.runtime.application import create_application
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from core.modules.documents.metadata import parse_document
 from core.modules.analysis_jobs.store import JobStore
 from core.client.transport import AnalysisClientError, client_error_code, tool_call

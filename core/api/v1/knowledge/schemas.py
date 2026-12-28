@@ -35,12 +35,6 @@ class SearchQuery(Model):
         return value
 
 
-class ConnectionsQuery(KnowledgeQuery):
-    """문서 연결 목록의 한도는 링크와 후보에 각각 적용한다."""
-    limit: int = Field(20, ge=1, le=100, strict=False)
-    integer_query = field_validator("limit", mode="before")(SearchQuery.integer_query.__func__)
-
-
 class ProfileRequest(Model):
     """POST 본문에서 선택 관점만 받는다. 사용자·tenant·업무 권한은 서버가 정한다."""
     profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
@@ -48,38 +42,6 @@ class ProfileRequest(Model):
 
 class ContextRequest(ProfileRequest):
     documents: list[str] = Field(min_length=1, max_length=8)
-
-
-class FindRequest(ProfileRequest):
-    text: str = Field(min_length=1, max_length=200)
-    documents: list[str] | None = Field(None, min_length=1, max_length=8)
-    include_history: bool = False
-    application_context: dict[str, JsonValue] | None = None
-    as_of: str | None = Field(None, max_length=100)
-    limit: int = Field(20, ge=1, le=100)
-
-
-class ConceptRequest(ProfileRequest):
-    target: dict[str, JsonValue]
-    documents: list[str] | None = Field(None, min_length=1, max_length=8)
-    correspondence_ids: list[str] | None = Field(None, max_length=8)
-    expansion: Literal["none", "direct_confirmed"] = "none"
-    application_context: dict[str, JsonValue] | None = None
-    as_of: str | None = Field(None, max_length=100)
-    limit: int = Field(20, ge=1, le=100)
-
-
-class ImpactBaseline(Model):
-    source_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    graph_revision: str | None = Field(pattern=r"^[0-9a-f]{64}$")
-    review_revision: str | None = Field(pattern=r"^[0-9a-f]{64}$")
-    history_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class ImpactRequest(ProfileRequest):
-    document: str = Field(min_length=1, max_length=4096)
-    baseline: ImpactBaseline | None = None
-    limit: int = Field(20, ge=1, le=100)
 
 
 class AggregateRequest(ProfileRequest):

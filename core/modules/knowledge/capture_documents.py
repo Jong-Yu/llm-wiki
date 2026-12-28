@@ -13,12 +13,6 @@ from copy import deepcopy
 from hashlib import sha256
 
 
-def document_raw(self, document):
-    return {name: self.raw.get((kind, document)) for name, kind in (("source", "source"), ("graph", "graph"), ("review", "review"))}
-
-def document_ledger(self, document):
-    return deepcopy(self._parsed_reviews.get(document))
-
 def document(self, document, purpose="content", required_by=None, *, root=False, full=True):
     """캡처한 원문·그래프·원장을 함께 평가한다. 빠진 의존 자료를 현재 사실로 메우지 않는다."""
     # root는 명시 조회 대상 여부, full은 그래프/검토까지 읽을지 나타낸다. 읽기 실패도 해당 구성의 상태로 남긴다.

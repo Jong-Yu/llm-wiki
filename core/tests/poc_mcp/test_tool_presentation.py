@@ -1,14 +1,11 @@
 """클라이언트에 보이는 도구 이름·동작 표시·스키마 분량과 입력 오류 안내를 실제 HTTP MCP로 검사한다."""
 
-import asyncio
 import json
 import unittest
 
-from core.mcp.guidance import PROMPT_DESCRIPTIONS, _messages, catalog, compact_instructions
+from core.mcp.guidance import PROMPT_DESCRIPTIONS, _messages, CATALOG, compact_instructions
 from core.mcp.presentation import TOOL_TITLES, without_schema_titles
-from core.mcp.server import create_server
 from core.mcp.tenant import create_tenant_server
-from core.modules.documents.store import WikiStore
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
@@ -59,15 +56,6 @@ class ToolPresentationIntegration(ServerFixture):
         # 실제 매개변수 이름 'title'은 스키마 키워드가 아니므로 남는다.
         self.assertIn("title", registration["inputSchema"]["properties"])
 
-    def test_legacy_tools_also_have_titles(self):
-        directory = self.base / "legacy"
-        directory.mkdir(mode=0o700)
-        tools = asyncio.run(create_server(WikiStore(directory)).list_tools())
-        self.assertTrue(tools)
-        for tool in tools:
-            self.assertEqual(tool.title, TOOL_TITLES[tool.name])
-            self.assertEqual(schema_titles(tool.input_schema), 0)
-
     def test_profile_guidance_is_stated_once_in_instructions_not_per_tool(self):
         tools = self.rpc("tools/list", {})["tools"]
         for tool in tools:
@@ -78,7 +66,7 @@ class ToolPresentationIntegration(ServerFixture):
         for mode in ("full", "compact"):
             with self.subTest(mode=mode):
                 self.assertIn(ACCESS_SENTENCE, create_tenant_server(self.policy, self.token, guidance_mode=mode).instructions)
-        self.assertIn(ACCESS_SENTENCE, compact_instructions(True))
+        self.assertIn(ACCESS_SENTENCE, compact_instructions())
         for name in ("wiki_write", "ontology_generate", "ontology_review", "ontology_policy"):
             description = next(tool for tool in tools if tool["name"] == name)["description"]
             self.assertIn("four revision fields before changing data", description)
@@ -126,18 +114,17 @@ class PromptPresentationTests(unittest.TestCase):
     """프롬프트 메뉴의 한국어 표시와 빈 입력 처리를 검사한다."""
 
     def test_every_prompt_has_korean_description_and_confirmed_terms(self):
-        for tenant in (True, False):
-            for name, task in catalog(tenant).items():
-                with self.subTest(task=name, tenant=tenant):
-                    self.assertTrue(PROMPT_DESCRIPTIONS[name])
-                    for retired in ("판본", "영수증", "기계 그래프", "독립 관계"):
-                        self.assertNotIn(retired, task.title + PROMPT_DESCRIPTIONS[name])
+        for name, task in CATALOG.items():
+            with self.subTest(task=name):
+                self.assertTrue(PROMPT_DESCRIPTIONS[name])
+                for retired in ("판본", "영수증", "기계 그래프", "독립 관계"):
+                    self.assertNotIn(retired, task.title + PROMPT_DESCRIPTIONS[name])
 
     def test_empty_prompt_fields_are_omitted_and_empty_request_asks_first(self):
-        empty = _messages("answer", True, {"request": "", "document": "", "tenant": "", "profile": " "})
+        empty = _messages("answer", {"request": "", "document": "", "tenant": "", "profile": " "})
         self.assertEqual(empty[1]["content"]["text"], "{}")
         self.assertIn("No request was provided: ask the user", empty[0]["content"]["text"])
-        filled = _messages("answer", True, {"request": "현재 조건은?", "document": "", "tenant": "personal", "profile": ""})
+        filled = _messages("answer", {"request": "현재 조건은?", "document": "", "tenant": "personal", "profile": ""})
         self.assertEqual(json.loads(filled[1]["content"]["text"]), {"request": "현재 조건은?", "tenant": "personal"})
         self.assertNotIn("No request was provided", filled[0]["content"]["text"])
 

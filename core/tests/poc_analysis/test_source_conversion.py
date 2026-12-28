@@ -524,7 +524,7 @@ class RegistrationFlowTest(unittest.IsolatedAsyncioTestCase):
         from core.modules.extraction_rules.publish import publish
         from core.modules.extraction_rules.store import RulesetRegistry
         from core.runtime.application import create_application
-        from core.runtime.extraction_schema import build_submission_schema
+        from core.modules.ontology.submission import build_submission_schema
 
         with TemporaryDirectory() as temporary:
             root = Path(temporary).resolve(); (root / 'data').mkdir(); (root / 'tenancy').mkdir()

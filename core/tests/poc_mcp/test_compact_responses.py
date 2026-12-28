@@ -10,7 +10,7 @@ from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import RulesetRegistry
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from core.runtime.application import create_application
 from core.mcp.response_views import project
 from core.tests.poc_mcp.test_server_integration import ServerFixture

@@ -4,7 +4,6 @@ import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch

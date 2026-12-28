@@ -128,12 +128,6 @@ class ConceptCapture:
     def _component(self, kind, key):
         return capture_io._component(self, kind, key)
 
-    def document_raw(self, document):
-        return capture_documents.document_raw(self, document)
-
-    def document_ledger(self, document):
-        return capture_documents.document_ledger(self, document)
-
     def document(self, document, purpose="content", required_by=None, *, root=False, full=True):
         # capture_documents에 같은 객체 self를 넘겨 바이트/오류 캐시와 예산을 공유한다.
         return capture_documents.document(self, document, purpose, required_by, root=root, full=full)

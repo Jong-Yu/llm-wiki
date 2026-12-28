@@ -1,15 +1,13 @@
 """원문 근거 검토와 전문가 업무 판단을 별도 권한으로 기존 원장에 연결한다."""
 
 from typing import Annotated
-from fastapi import APIRouter, Depends, Query, Request, Path
+from fastapi import APIRouter, Depends, Request
 from pydantic import JsonValue
-from core.api.dependencies import authorized, credential, access_value, masked_envelope, scope_key
+from core.api.dependencies import credential, access_value
 from core.api.operations import json_operation, body_schema, reauthorize
 from core.api.schemas import Envelope
-from core.modules.access.policy import AccessScope
 from core.modules.reviews.store import ReviewStore
-from core.modules.reviews.projection import list_events, read_event
-from .schemas import DocumentReview, DocumentReviewUndo, DocumentPolicy, EventListQuery, EventQuery
+from .schemas import DocumentReview, DocumentReviewUndo, DocumentPolicy
 
 router = APIRouter(tags=["reviews"])
 
@@ -69,19 +67,3 @@ async def policy(request: Request, tenant: str, token: Annotated[str, Depends(cr
 async def policy_undo(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
     """같은 관점의 마지막 전문가 판단을 삭제 없이 새 역이벤트로 되돌린다."""
     return await _mutate_request(request, tenant, token, DocumentReviewUndo, "ontology_policy", "policy_undo")
-
-
-@router.get("/documents/events", response_model=Envelope[dict[str, JsonValue]])
-def events(query: Annotated[EventListQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
-    """전체 원장을 검증한 후 현재 범위·판본에 맞는 출력 페이지만 반환한다."""
-    value = list_events(scope.store, query.document, tenant=scope.tenant, scope_key=scope_key(scope),
-                        domain=scope.domain, viewpoint=scope.viewpoint, limit=query.limit, cursor=query.cursor)
-    return masked_envelope({**value, "access": access_value(scope)})
-
-
-@router.get("/documents/events/{event_id}", response_model=Envelope[dict[str, JsonValue]])
-def event(event_id: Annotated[str, Path(pattern=r"^[a-f0-9]{32}$")],
-          query: Annotated[EventQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
-    """과거 이벤트의 당시 주장·이유·주체·판본과 현재 보류 여부를 읽는다."""
-    value = read_event(scope.store, query.document, event_id, domain=scope.domain, viewpoint=scope.viewpoint)
-    return masked_envelope({**value, "access": access_value(scope)})

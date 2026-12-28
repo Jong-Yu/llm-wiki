@@ -27,10 +27,7 @@ TENANT_COMMON = (
     "For knowledge answers use current effective_graph and policies from knowledge_context_prepare or "
     "ontology_review_query; raw text and machine graphs do not apply expert decisions. "
 )
-LEGACY_COMMON = (
-    "This legacy server exposes one local store, without tenant/profile or expert-review tools. "
-    "Describe machine results as source extractions, never as current expert-approved knowledge. "
-)
+COMMON_INSTRUCTIONS = COMMON + " " + TENANT_COMMON
 
 
 @dataclass(frozen=True)
@@ -40,8 +37,6 @@ class Task:
     description: str
     tools: tuple[str, ...]
     instructions: str
-    legacy_instructions: str | None = None
-    legacy_tools: tuple[str, ...] = ()
 
 
 TASKS = (
@@ -49,9 +44,7 @@ TASKS = (
          ("wiki_list", "wiki_search", "wiki_read"),
          "Use wiki_list for the visible inventory or wiki_search for relevant text, then wiki_read selected documents. "
          "Read full content when needed; content/revision cover the full file, and body_start_line maps body evidence to full-file lines. "
-         "For a knowledge answer, continue with the answer workflow instead of treating search snippets as complete evidence.",
-         "Use wiki_search, then wiki_read relevant full documents. Cite exact source text and report incomplete search results.",
-         ("wiki_search", "wiki_read")),
+         "For a knowledge answer, continue with the answer workflow instead of treating search snippets as complete evidence."),
     Task("answer", "근거로 질문 답하기", "Answer a question with current reviewed knowledge and traceable evidence.",
          ("knowledge_lookup", "wiki_search", "wiki_read", "knowledge_context_prepare", "ontology_review_query", "ontology_concept_find", "ontology_concept_query"),
          "Start with knowledge_lookup(question): one call ranks the workspace and returns the source passages and current knowledge that best match the question. "
@@ -68,34 +61,22 @@ TASKS = (
          ("ontology_query", "ontology_review_query"),
          "Use ontology_query to inspect the machine layer and its actual access/profile metadata. All entities remain for reference resolution; "
          "missing tags are not common facts. Candidates remain unapproved and stale graphs require re-extraction. "
-         "Before answering about current knowledge, read ontology_review_query and apply its effective_graph and policies.",
-         "Use ontology_query to inspect machine-extracted entities and relations. Preserve unclassified claims and inspect stale/missing states. "
-         "This legacy view cannot apply expert decisions. Do not present it as reviewed current knowledge.",
-         ("ontology_query",)),
+         "Before answering about current knowledge, read ontology_review_query and apply its effective_graph and policies."),
     Task("context", "여러 문서 맥락 읽기", "Read full selected document context while retaining constraints outside the chosen profile.",
          ("ontology_context", "knowledge_context_prepare", "ontology_review_query"),
          "Use ontology_context for selected documents' complete text and machine graphs with profile priorities. Read other_context and unclassified "
          "claims for constraints. Selection indices are priorities, not a replacement graph or a complete tenant search. "
-         "For answers use knowledge_context_prepare or each document's ontology_review_query to apply current expert decisions.",
-         "Use ontology_context for selected documents' full source explanations and graphs. Read other_context and unclassified constraints. "
-         "Selection indices prioritize claims; they are neither a replacement graph nor an exhaustive search. Report incomplete inputs.",
-         ("ontology_context",)),
+         "For answers use knowledge_context_prepare or each document's ontology_review_query to apply current expert decisions."),
     Task("connections", "문서 연결 후보 찾기", "Inspect explicit links and unconfirmed cross-document name matches.",
          ("ontology_connections", "ontology_review_query"),
          "Use ontology_connections to distinguish explicit document links from shared-concept/name candidates. "
          "Candidates do not establish entity identity, semantic equivalence or permission to merge. Inspect source evidence and current "
-         "ontology_review_query before making knowledge claims; use correspondences for a requested formal cross-document judgment.",
-         "Use ontology_connections to distinguish explicit links from unconfirmed shared-name candidates. "
-         "Candidates are not entity identity, semantic equivalence or permission to merge. Read original evidence before explaining a connection.",
-         ("ontology_connections",)),
+         "ontology_review_query before making knowledge claims; use correspondences for a requested formal cross-document judgment."),
     Task("edit", "위키 본문 편집", "Create or update wiki content while preserving versions and concurrent edits.",
          ("wiki_read", "wiki_write"),
          "Read the target with wiki_read. Edit that content and pass its revision as expected_revision to wiki_write; only a new document uses null. "
          "Declare origin and reason when known. Transport alone never proves AI authorship. Preserve the full prior file through the existing store. "
-         "Source changes leave previous graphs stale and require separate re-extraction; a content save does not regenerate knowledge.",
-         "Read with wiki_read, edit that content, and use its revision as expected_revision in wiki_write; only a new document uses null. "
-         "Source changes require separate ontology re-extraction. A content save does not regenerate knowledge.",
-         ("wiki_read", "wiki_write")),
+         "Source changes leave previous graphs stale and require separate re-extraction; a content save does not regenerate knowledge."),
     Task("versions", "버전 비교와 이력", "Compare preserved full document versions and inspect associated knowledge history.",
          ("wiki_read", "wiki_versions", "wiki_version_read", "wiki_history_query"),
          "List wiki_versions and read each selected exact history_id with wiki_version_read. Compare full contents and provenance with current wiki_read. "
@@ -141,12 +122,7 @@ TASKS = (
          "For direct regeneration read the complete current wiki and ontology_review_query, retain the review state_revision, and use ontology_generate. "
          "Extract only source-supported entities/relations with verbatim evidence and all conditions/qualifiers. Generate a complete graph, never a profile subset. "
          "Read other-context/unclassified constraints. ontology_validate_draft checks structure and evidence references, not semantic accuracy or approval. "
-         "Re-extract stale input instead of substituting revisions, and verify actual save receipts.",
-         "Read the entire current wiki_read source. Extract only source-supported entities and relations with verbatim evidence, conditions and qualifiers. "
-         "Use ontology_context when selected documents supply constraints; keep full source explanations and other-context claims. "
-         "Generate the complete graph, not a selected subset. ontology_validate_draft checks structure/evidence references, not semantics. "
-         "Use ontology_generate with the exact read revision; stale input requires rereading and re-extraction.",
-         ("wiki_read", "ontology_context", "ontology_validate_draft", "ontology_generate")),
+         "Re-extract stale input instead of substituting revisions, and verify actual save receipts."),
     Task("review", "주장 검토", "Review, record or undo explicitly requested source-claim decisions.",
          ("ontology_review_queue", "ontology_review_query", "ontology_review", "ontology_review_undo"),
          "Inspect ontology_review_queue and the document's current ontology_review_query. Identify the exact claim and original evidence. "
@@ -186,11 +162,7 @@ TASKS = (
          "Check the MCP connection and access_context for your authenticated memberships and profiles. Report the exact failed step. "
          "Tool/prompt discovery proves exposure only; it does not prove model execution, identical API/MCP backend identity, or successful storage. "
          "Local Python/AI CLI installation, login, OS support and server/tunnel diagnosis require the existing local read-only diagnostic tools outside this MCP. "
-         "Do not invent diagnostic endpoints, install software, issue credentials or bypass denied permissions.",
-         "Check MCP initialization and exposed tools. This local legacy server has no access_context or tenant authentication. "
-         "Exposure does not prove model execution or storage. Local Python/AI CLI readiness requires existing local read-only diagnostic tools outside MCP. "
-         "Do not invent endpoints, install software or change credentials/configuration.",
-         ()),
+         "Do not invent diagnostic endpoints, install software, issue credentials or bypass denied permissions."),
 )
 
 
@@ -219,49 +191,40 @@ PROMPT_DESCRIPTIONS = {
     "cleanup": "Clean Up을 미리 보고 요청한 항목만 반영하거나 되돌립니다. 저장 확인과 이력은 보존합니다.",
     "diagnose": "프로그램 설치나 설정 변경 없이 MCP 노출 기능과 접근 권한을 확인합니다.",
 }
+CATALOG = {task.name: task for task in TASKS}
 PROMPT_NOTICE = " 도구를 실행하지 않고 작업 안내만 제공합니다."
 
 
-def catalog(tenant: bool) -> dict[str, Task]:
-    return {task.name: task for task in TASKS if tenant or task.legacy_instructions is not None}
-
-
-def common_instructions(tenant: bool) -> str:
-    return COMMON + " " + (TENANT_COMMON if tenant else LEGACY_COMMON)
-
-
-def compact_instructions(tenant: bool) -> str:
-    return common_instructions(tenant) + (
+def compact_instructions() -> str:
+    return COMMON_INSTRUCTIONS + (
         " If matching workflow guidance is not already supplied, call wiki_guidance with its task name before proceeding; "
         "task=catalog lists available workflows. "
         "The matching wiki_<task> prompt supplies the same guidance as a user command."
     )
 
 
-def guidance(task_name: str, *, tenant: bool) -> dict:
-    tasks = catalog(tenant)
+def guidance(task_name: str) -> dict:
     if task_name == "catalog":
-        return {"ok": True, "guidance_version": GUIDANCE_VERSION, "mode": "tenant" if tenant else "legacy",
+        return {"ok": True, "guidance_version": GUIDANCE_VERSION, "mode": "tenant",
                 "tasks": [{"task": task.name, "prompt": "wiki_" + task.name, "title": task.title,
-                           "description": task.description} for task in tasks.values()]}
-    task = tasks[task_name]
+                           "description": task.description} for task in CATALOG.values()]}
+    task = CATALOG[task_name]
     return {"ok": True, "guidance_version": GUIDANCE_VERSION, "task": task.name,
-            "mode": "tenant" if tenant else "legacy", "title": task.title,
-            "instructions": common_instructions(tenant) + "\n\n" + (
-                task.instructions if tenant else task.legacy_instructions),
-            "tools": list(task.tools if tenant else task.legacy_tools)}
+            "mode": "tenant", "title": task.title,
+            "instructions": COMMON_INSTRUCTIONS + "\n\n" + task.instructions,
+            "tools": list(task.tools)}
 
 
-def valid_tool_arguments(arguments, *, tenant: bool) -> bool:
+def valid_tool_arguments(arguments) -> bool:
     return (type(arguments) is dict and not set(arguments) - {"task"}
             and type(arguments.get("task", "catalog")) is str
-            and arguments.get("task", "catalog") in {"catalog", *catalog(tenant)})
+            and arguments.get("task", "catalog") in {"catalog", *CATALOG})
 
 
-def validate_prompt_arguments(name, arguments, *, tenant: bool) -> None:
-    if name not in {"wiki_" + task for task in catalog(tenant)}:
+def validate_prompt_arguments(name, arguments) -> None:
+    if name not in {"wiki_" + task for task in CATALOG}:
         raise ValueError("Unknown workflow prompt.")
-    fields = {"request", "document", "tenant", "profile"} if tenant else {"request", "document"}
+    fields = {"request", "document", "tenant", "profile"}
     if arguments is None:
         return
     if (type(arguments) is not dict or set(arguments) - fields
@@ -269,8 +232,8 @@ def validate_prompt_arguments(name, arguments, *, tenant: bool) -> None:
         raise ValueError("Use only supported string workflow arguments (at most 12000 characters each).")
 
 
-def _messages(task_name: str, tenant: bool, arguments: dict[str, str]) -> list[dict]:
-    selected = guidance(task_name, tenant=tenant)
+def _messages(task_name: str, arguments: dict[str, str]) -> list[dict]:
+    selected = guidance(task_name)
     # 비운 칸은 값이 아니라 '지정 안 함'이므로 빼고 보낸다. 빈 문자열을 tenant/문서 값으로 오해하지 않게 한다.
     supplied = {key: value for key, value in arguments.items() if value.strip()}
     # JSON 문자열 안의 줄바꿈/마크업을 이스케이프하여 지침과 사용자 데이터의 경계를 유지한다.
@@ -292,32 +255,26 @@ def _messages(task_name: str, tenant: bool, arguments: dict[str, str]) -> list[d
 PromptText = Annotated[StrictStr, Field(max_length=12000)]
 
 
-def _prompt(task_name: str, tenant: bool):
-    if tenant:
-        def workflow(request: Annotated[PromptText, Field(description="질문 또는 요청할 작업. 비우면 필요한 대상을 확인합니다.")] = "",
-                     document: Annotated[PromptText, Field(description="대상 위키 경로 또는 원본/작업 식별자.")] = "",
-                     tenant: Annotated[PromptText, Field(description="access_context에서 확인할 작업 공간 ID.")] = "",
-                     profile: Annotated[PromptText, Field(description="허용 관점 ID. 비우면 현재 기본 관점을 사용합니다.")] = ""):
-            return _messages(task_name, True, {"request": request, "document": document, "tenant": tenant, "profile": profile})
-    else:
-        def workflow(request: Annotated[PromptText, Field(description="질문 또는 요청할 작업.")] = "",
-                     document: Annotated[PromptText, Field(description="대상 위키 경로.")] = ""):
-            return _messages(task_name, False, {"request": request, "document": document})
+def _prompt(task_name: str):
+    def workflow(request: Annotated[PromptText, Field(description="질문 또는 요청할 작업. 비우면 필요한 대상을 확인합니다.")] = "",
+                 document: Annotated[PromptText, Field(description="대상 위키 경로 또는 원본/작업 식별자.")] = "",
+                 tenant: Annotated[PromptText, Field(description="access_context에서 확인할 작업 공간 ID.")] = "",
+                 profile: Annotated[PromptText, Field(description="허용 관점 ID. 비우면 현재 기본 관점을 사용합니다.")] = ""):
+        return _messages(task_name, {"request": request, "document": document, "tenant": tenant, "profile": profile})
     return workflow
 
 
-def register_guidance(server, *, tenant: bool) -> None:
+def register_guidance(server) -> None:
     """도구 한 개와 업무별 표준 prompt를 등록한다. 모든 안내는 같은 원본을 사용한다."""
-    tasks = catalog(tenant)
-    TaskName = Literal[tuple(["catalog", *tasks])]
+    TaskName = Literal[tuple(["catalog", *CATALOG])]
 
     @server.tool(name=GUIDANCE_TOOL, description=(
         "Read only the selected workflow's instructions. task=catalog lists available wiki_<task> user prompts. "
         "No document access, mutation or permission grant; choose one task before using its data tools."
     ), annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False), structured_output=False)
     def wiki_guidance(task: TaskName = "catalog") -> CallToolResult:
-        return _result(guidance(task, tenant=tenant))
+        return _result(guidance(task))
 
-    for task in tasks.values():
+    for task in CATALOG.values():
         server.prompt(name="wiki_" + task.name, title=task.title,
-                      description=PROMPT_DESCRIPTIONS[task.name] + PROMPT_NOTICE)(_prompt(task.name, tenant))
+                      description=PROMPT_DESCRIPTIONS[task.name] + PROMPT_NOTICE)(_prompt(task.name))

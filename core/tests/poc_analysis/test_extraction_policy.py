@@ -15,7 +15,7 @@ from core.modules.extraction_rules.contracts import RulesetCompatibilityError, R
 from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import RulesetRegistry, read_release, reference
 from core.modules.ontology.validation import _graph
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 
 
 class ExtractionPolicyContracts(unittest.TestCase):

@@ -1,7 +1,6 @@
 """서버의 문서와 위키를 견주어 달라진 만큼만 개인 AI로 다시 쓰고 저장한다."""
 
 import hashlib
-from pathlib import Path
 import shutil
 from urllib.parse import urlencode
 

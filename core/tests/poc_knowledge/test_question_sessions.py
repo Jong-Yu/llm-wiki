@@ -2,14 +2,13 @@
 import asyncio
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from types import SimpleNamespace
 from uuid import uuid4
 import unittest
 
 from core.client.ai.contracts import AIAdapterError
 from core.client.question import _QuestionExecution
 from core.client.question_ai import assemble_question
-from core.client.question_sessions import QuestionSessions, pointer_name
+from core.client.question_sessions import pointer_name
 from core.common.json_codec import canonical_json_hash
 from core.runtime.client_platform import private_directory
 

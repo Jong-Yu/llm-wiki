@@ -2,7 +2,6 @@
 
 from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from io import BytesIO
 import os
 from pathlib import Path
 import shutil

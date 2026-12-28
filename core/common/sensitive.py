@@ -74,7 +74,6 @@ _WORD = re.compile(r"(?i:true|false|null|none|nil|undefined|empty|blank|yes|no|n
 _ALGORITHM = re.compile(r"(?i:(?:pbkdf\d?|bcrypt|scrypt|argon\d?(?:id|i|d)?|hmac|sha|md|aes|aria|seed|des|3des|rsa|ecc?|ecdsa|oauth|"
                         r"openid|oidc|saml|tls|ssl|iso|base|utf|https?|jwt|otp|totp|sms|sso|ldap|kisa|cbc|gcm|hs|rs|v)"
                         r"[\d\-_./]*(?i:bits?|cbc|gcm|ecb|encoder|hash|hmac|sha|aes|with|rsa|\d|[\-_./])*)")
-_RANGE = re.compile(r"[\d.,]+(?:[~\-–]\d+)?[%+]?|\d+(?:\.\d+)+")
 _FILLER = re.compile(r"(?i:[*xX●○•·._\-?#0]+|(?:your|my|insert|replace|enter|change|put)[_\-].*|.*[_\-]here)")
 _REFERENCE = re.compile(r"\$\{.*|\$\(.*|\$[A-Z_][A-Z0-9_]*|#\{.*|\{.*|%[A-Za-z_]+%|:[A-Za-z_]+|@[A-Za-z_]+|\[.*|\(.*|https?://.*|/.*|"
                         r"(?i:enc)\(.*|\?.*")

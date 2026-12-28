@@ -7,7 +7,6 @@
 형식이나 요청 크기를 일반 API에 적용하지 않고 전송별 핸들러에 남긴다.
 """
 
-import secrets
 from collections.abc import Callable
 
 import anyio
@@ -69,17 +68,13 @@ class HttpAccessMiddleware:
     """
 
     def __init__(
-        self, app: ASGIApp, *, policy: AccessPolicy | None = None,
-        token: str | None = None,
+        self, app: ASGIApp, *, policy: AccessPolicy,
         transport_security: TransportSecuritySettings | None = None,
         enforce_mcp_post: bool = True,
         error_response: Callable[..., Response] | None = None,
     ):
-        if (token is None) == (policy is None):
-            raise ValueError("Select exactly one authentication mode.")
         self.app = app
         self.policy = policy
-        self.token = token.encode("ascii") if token is not None else None
         self.security = TransportSecurityMiddleware(transport_security or transport_security_settings())
         self.enforce_mcp_post = enforce_mcp_post
         self.error_response = error_response
@@ -95,8 +90,8 @@ class HttpAccessMiddleware:
             await self.app(scope, receive, send)
             return
         credential = bearer(scope)
-        valid = self.policy is not None and _public_auth(scope)
-        if self.policy is not None and not valid:
+        valid = _public_auth(scope)
+        if not valid:
             try:
                 with span("authorization"):
                     await anyio.to_thread.run_sync(self.policy.authenticate, credential)
@@ -108,8 +103,6 @@ class HttpAccessMiddleware:
                     scope, receive, send
                 )
                 return
-        elif self.policy is None and credential is not None:
-            valid = secrets.compare_digest(credential.encode("ascii"), self.token)
         if not valid:
             await self._error(scope, 401, "unauthenticated", "Unauthorized",
                               {"WWW-Authenticate": "Bearer"})(scope, receive, send)

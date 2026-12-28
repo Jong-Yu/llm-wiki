@@ -10,7 +10,7 @@ from pydantic import Field, StrictInt, StrictStr
 
 from core.mcp.results import _error_details, _invoke, _relative_path
 from core.mcp.schemas import RevisionInput
-from core.common.access import access_dict, author_dict
+from core.common.access import author_dict
 from core.mcp.request_context import _authorized_scope
 from core.mcp.tools.analysis_jobs import _job_authorizer
 from core.modules.access.policy import AccessDenied
@@ -24,7 +24,7 @@ MAX_READ_LINES = 200
 
 # 공통 도구들을 같은 저장소 공급 함수(get_store)에 연결한다. 함수 정의만으로 문서를 읽지는 않는다.
 def _register_document_tools(server: MCPServer, get_store: Callable[[], WikiStore]) -> None:
-    """고정 저장소와 요청별 허용 저장소가 같은 문서 도구를 사용하게 한다."""
+    """요청별 허용 저장소에 문서 도구를 연결한다."""
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     # 본문과 revision을 함께 반환한다. 수정할 때는 이 본문에 연결된 버전을 그대로 기준으로 사용한다.

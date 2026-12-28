@@ -16,7 +16,6 @@ from core.tests.poc_mcp.test_server_integration import ServerFixture
 class KnowledgeQueryTransportTests(ServerFixture):
     routes = {
         "knowledge_context_prepare": "/question-context/prepare",
-        "ontology_review_queue": "/review-queue/query",
         "wiki_history_query": "/history/query",
     }
 
@@ -37,6 +36,10 @@ class KnowledgeQueryTransportTests(ServerFixture):
         return self.client.post(self.prefix + self.routes[name], headers=self.headers(), json=payload)
 
     def equal(self, name, **fields):
+        if name not in self.routes:  # MCP에만 있는 조회
+            result = self.call(name, **fields)
+            self.assertTrue(result["ok"], result)
+            return result
         http = self.http(name, fields)
         self.assertEqual(http.status_code, 200, http.text)
         result = self.call(name, **fields)

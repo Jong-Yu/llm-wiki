@@ -136,7 +136,6 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   ],
   savedResult: ['GET', ['saved-results', 'record_id']],
   createSavedResult: ['POST', 'saved-results', 'result_write'],
-  comparison: ['GET', ['comparisons', 'record_id']],
   personalReceipt: [
     'GET',
     ['personal-requests', 'kind', undefined, 'request_id'],

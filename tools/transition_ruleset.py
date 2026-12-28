@@ -8,7 +8,7 @@ from core.common.json_codec import canonical_json_bytes
 from core.modules.extraction_rules import files
 from core.modules.extraction_rules.administration import RulesetAdministration, MAX_PLAN_BYTES, write_new
 from core.modules.extraction_rules.store import RulesetRegistry
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 
 
 def main():

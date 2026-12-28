@@ -10,7 +10,6 @@ from core.modules.analysis_inputs.contracts import InputCorruptError, InputLimit
 
 MAX_TEXT_BYTES = 4 * 1024 * 1024
 MAX_EFFECTIVE_TEXT_BYTES = 20 * 1024 * 1024
-SOURCE_KEYS = ('source_id', 'source_version', 'source_sha256', 'registration_revision')
 TARGET_FIELDS = ('page', 'unit_id', 'whole_document')
 PAGE_RANGE = re.compile(r'^page ([1-9][0-9]*): (.+)$')
 UNIT_RANGE = re.compile(r'^(slide|frame|block) ([1-9][0-9]*): (.+)$')
@@ -149,15 +148,6 @@ def validate_reference(value):
     if type(value) is not dict or set(value) != {'correction_id', 'correction_revision'}:
         raise JobValidationError('A complete page correction reference is required.')
     identifier(value['correction_id']); revision(value['correction_revision'])
-
-
-def unit_at(manifest, components, page):
-    """한 쪽에 정확히 하나로 연결된 원래 변환 단위만 보정한다."""
-    matches = [unit for unit in manifest['units'] if unit['location'].get('kind') == 'pages'
-               and unit['location'].get('start') == page and unit['location'].get('end') == page]
-    if len(matches) != 1 or matches[0]['unit_id'] not in components:
-        raise JobValidationError('The page must identify exactly one preserved conversion unit.')
-    return matches[0]
 
 
 def validate_content(content, method, selected, bound):

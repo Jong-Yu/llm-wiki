@@ -263,9 +263,9 @@ class ResultStore:
         """정리 경고가 객체/딕셔너리 중 어느 형태든 응답에 넣을 공통 형태로 맞춘다."""
         failures = getattr(value, "cleanup_failures", ())
         if failures and isinstance(failures[0], dict):
-            from core.modules.sources.validation import validate_serialized_cleanup
+            from core.modules.sources.validation import cleanup_failures
             result = list(failures)
-            validate_serialized_cleanup(result)
+            cleanup_failures(result)
             return result
         return cleanup_details(self.store.data_dir, failures) if failures else []
 

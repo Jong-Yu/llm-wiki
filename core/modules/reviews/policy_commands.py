@@ -6,11 +6,13 @@
 
 # policy는 원문 인용 없이 요청한 전문가 업무 판단을 기록하는 입구다.
 # 정책의 근거는 실제 이벤트(Action log)이며 원문에 없던 인용을 만들지 않는다. 현재 관점과 이전/이후 상태를 함께 남긴다.
+from datetime import datetime, timezone
+from uuid import uuid4
 from copy import deepcopy
 from hashlib import sha256
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
-from . import contracts, events
+from . import contracts
 from .contracts import ReviewConflictError, ReviewValidationError
 from .values import _token, _reason, _actor, _target_entities
 from .state import _scope, _epoch, _is_policy, _inactive_policy, _policy_visible
@@ -50,7 +52,7 @@ def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revisio
                              and event["scope"] == scope and _epoch(event) == _epoch(tokens)), None)
             if undone is not None and previous is not undone:
                 raise ReviewValidationError("Undo only the latest policy event for this claim and scope")
-            identifier = events.uuid4().hex
+            identifier = uuid4().hex
             before = _inactive_policy() if previous is None else deepcopy(previous["after"])
             after = (deepcopy(undone["before"]) if undone is not None
                      else self._normalize_policy(replacement, entities, snapshot, claim["collection"], scope, identifier))
@@ -68,7 +70,7 @@ def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revisio
                      "before_effective": _policy_visible(before, source_state),
                      "after_effective": _policy_visible(after, source_state),
                      "reason": reason, "actor": deepcopy(actor), "scope": scope,
-                     "timestamp": events.datetime.now(events.timezone.utc).isoformat(),
+                     "timestamp": datetime.now(timezone.utc).isoformat(),
                      **{name: tokens[name] for name in ("source_revision", "graph_revision", "history_revision")},
                      "base_state_revision": tokens["state_revision"],
                      "undo_of": None if undone is None else undone["id"],

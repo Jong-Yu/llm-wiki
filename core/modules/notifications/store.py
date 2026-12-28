@@ -22,8 +22,6 @@ from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 from core.modules.analysis_plans.corrections import target, target_key, review_targets, selection_revision
 
-LOW = 'ocr_low_or_missing_confidence_text_retained_manual_review_required'
-PAGE = re.compile(r'^page ([1-9][0-9]*): ' + LOW + r'$')
 READ_RETENTION_DAYS = 7
 MAX_TIDY_PER_LIST = 500
 MAX_DETAIL_BYTES = 8 * 1024 * 1024 - 16384
@@ -65,24 +63,6 @@ def report_only(value):
     return (value['state'] in ('failed', 'stopped') and value['conversion_ref'] is not None
             and not value['pages'] and not value['approval'] and not value['execution']
             and not value.get('blocked_reason'))
-
-
-def review_pages(manifest, components):
-    """Only retained low-confidence pages are human-approvable; gaps/errors are not."""
-    if manifest.get('complete') or not manifest.get('unread_ranges'):
-        return []
-    pages = []
-    for warning in manifest['unread_ranges']:
-        match = PAGE.fullmatch(warning)
-        if not match:
-            return []
-        page = int(match[1])
-        units = [unit for unit in manifest['units'] if unit['location'].get('kind') == 'pages'
-                 and unit['location'].get('start') == page and unit['location'].get('end') == page]
-        if len(units) != 1 or not components.get(units[0]['unit_id'], '').strip():
-            return []
-        pages.append(page)
-    return sorted(set(pages))
 
 
 class NotificationStore:

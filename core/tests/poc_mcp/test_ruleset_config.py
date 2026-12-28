@@ -20,7 +20,7 @@ class RulesetConfigTests(unittest.TestCase):
     def test_schema_validation_reuses_only_identical_bounded_bytes(self):
         """같은 스키마만 재사용하며 바뀌거나 잘못된 스키마는 다시 검사한다."""
         from core.modules.extraction_rules import store
-        from core.runtime.extraction_schema import build_submission_schema
+        from core.modules.ontology.submission import build_submission_schema
         store._check_schema.cache_clear()
         self.addCleanup(store._check_schema.cache_clear)
         schema = build_submission_schema()

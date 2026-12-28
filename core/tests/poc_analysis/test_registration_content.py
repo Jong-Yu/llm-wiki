@@ -6,8 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from pydantic import ValidationError
-from core.api.v1.analysis_plans.schemas import CreateConversion, CreatePlan
-from core.common.json_codec import canonical_json_hash
+from core.api.v1.analysis_plans.schemas import CreateConversion
 from core.api.v1.notifications.schemas import Approve, ContentQuery, CreateWorkflow, PageCorrection, PageDecisions
 from core.modules.analysis_jobs import records, registration
 from core.modules.analysis_jobs.contracts import JobConflictError, JobValidationError
@@ -15,7 +14,8 @@ from core.modules.analysis_inputs.contracts import InputLimitError
 from core.modules.analysis_results.contracts import ResultError
 from core.modules.analysis_plans import corrections
 from core.modules.analysis_plans.store import PlanStore
-from core.modules.notifications.store import LOW
+from core.modules.analysis_plans.corrections import LOW
+from core.modules.notifications import store as notification_store
 from core.tests.poc_analysis import test_page_corrections as previous
 from core.tests.poc_analysis import test_registration as registration_cases
 
@@ -170,7 +170,7 @@ class RegistrationContentTests(unittest.TestCase):
         registered = self.sources.commit(staged, **self.scope, request_id=uuid4().hex, authorize=self.auth)
         catalog = self.sources.get_source(registered['receipt']['source_id'])
         original = catalog['versions'][-1]
-        self.source = {key: original[key] for key in corrections.SOURCE_KEYS if key != 'registration_revision'}
+        self.source = {key: original[key] for key in notification_store.SOURCE_KEYS if key != 'registration_revision'}
         self.source['registration_revision'] = catalog['registration_revision']
         self.request.update(source_ref=self.source)
         values = dict(pdf=False, method='pptx_text', units=[
@@ -577,36 +577,6 @@ class RegistrationContentAPITests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(updated['conversion'], compact['conversion'])
             self.assertEqual(updated['corrections'][0]['content_sha256'], sha256('전체 수정'.encode()).hexdigest())
             self.assertNotIn('content', updated['corrections'][0])
-
-    async def test_plan_api_passes_normalized_command_without_profile(self):
-        workflow, _ = self.fixture()
-        scope = self.policy.authorize(self.user['token'], self.tenant, 'source_write')
-        base = f'/api/v1/tenants/{self.tenant}'
-        conversion = await self.http.post(base + '/analysis-conversions', json=dict(
-            request_id=uuid4().hex, profile=scope.profile_id, source_ref=workflow['source_ref'],
-            method='ocr', complete=True, units=[dict(unit_id=f'p{page}',
-                location=dict(kind='pages', start=page, end=page), content=f'Ready synthetic page {page}.')
-                for page in (1, 2)]))
-        self.assertEqual(conversion.status_code, 201, conversion.text)
-        converted = conversion.json()['data']
-        body = dict(request_id=uuid4().hex, profile=scope.profile_id,
-            source_ref=workflow['source_ref'], conversion_ref=dict(conversion_id=converted['manifest']['id'],
-                conversion_revision=converted['revision']),
-            outputs=[dict(document='api-plan.md', title='Synthetic plan', purpose='Normalized input', outputs=['wiki'])])
-        expected = CreatePlan(**body).model_dump(exclude={'profile'})
-        endpoint = base + '/analysis-plans'
-        response = await self.http.post(endpoint, json=body)
-        self.assertEqual(response.status_code, 201, response.text)
-        saved = response.json()['data']
-        self.assertEqual(saved['manifest']['plan'], expected)
-        self.assertEqual(saved['manifest']['payload_hash'], canonical_json_hash(expected))
-        self.assertNotIn('profile', saved['manifest']['plan'])
-        self.assertIsNone(saved['manifest']['plan']['wiki_ref'])
-        self.assertEqual(saved['manifest']['plan']['locations'], [])
-        self.assertEqual(saved['manifest']['plan']['outputs'][0]['locations'], [])
-        replay = await self.http.post(endpoint, json=body)
-        self.assertEqual(replay.status_code, 200, replay.text)
-        self.assertEqual(replay.json()['data']['revision'], saved['revision'])
 
     async def test_summary_and_original_selected_chunks_share_exact_workflow_revision(self):
         workflow, endpoint = self.fixture()

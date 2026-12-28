@@ -16,7 +16,7 @@ from core.modules.documents.metadata import parse_document
 from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.ontology.store import OntologyStore
 from core.modules.sources.store import SourceStore
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from core.tests.poc_analysis.test_draft_workflow import DraftWorkflowTests, isolated_server
 from core.tests.poc_analysis.test_segmented_analysis_client import RetainedLimitAdapter
 

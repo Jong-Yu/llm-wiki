@@ -6,13 +6,14 @@
 
 # ledger는 검토와 정책 이벤트를 순서대로 보존하는 원장이다. _ledger는 그 전체 연결을 검증한다.
 # _commit_locked는 호출자가 가진 잠금 안에서 완성한 원장 전체를 공개한다. 성공 후 임시 파일 정리 문제는 별도 경고다.
+from datetime import datetime
 from copy import deepcopy
 import json
 import os
 from core.common.read_changes import before_change
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from core.modules.ontology.snapshots import _unique_object, _reject_constant
-from . import contracts, events, values
+from . import contracts, values
 from core.modules.ontology.storage import document_identity, validate_document_id
 from .contracts import ReviewValidationError, ReviewCorruptError, ReviewLimitError
 from .values import _token, _reason, _actor
@@ -48,7 +49,7 @@ def _ledger(self, raw, document):
                 _token(event[name], name)
             _reason(event["reason"])
             _actor(event["actor"])
-            timestamp = events.datetime.fromisoformat(event["timestamp"])
+            timestamp = datetime.fromisoformat(event["timestamp"])
             if timestamp.tzinfo is None or timestamp.utcoffset().total_seconds() != 0:
                 raise ReviewValidationError("event timestamp must be UTC")
             if event["previous_hash"] != previous_hash:

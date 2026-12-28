@@ -291,12 +291,6 @@ class PlanStore:
             raise InputConflictError("client_conversion_required")
         return manifest, actual, components
 
-    def validate(self, plan_id, revision):
-        """현재 준비 가능 여부만 확인하고 실행이나 원본 생성을 하지 않는다."""
-        with self.sources._coordination_lock():
-            manifest, actual, _ = self.validate_locked(plan_id, revision)
-            return {"plan_id": plan_id, "plan_revision": actual, "ready": manifest["ready"], "execution_started": False}
-
     def handoff(self, plan_id, revision, request_id, authorize):
         """문서별 선택 문자와 목적을 기존 단일 대상 job에 각각 인계한다.
 

@@ -6,11 +6,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, GetPydanticSchema, StrictStr
 
-from core.modules.ontology.submission import (
-    REVISION_PATTERN, SourceRevisionInput, EntityId, EvidenceInput, PredicateInput, ViewpointInput,
-    ContextInput, IdentifierInput, ProvenanceInput, EntityInput, QualifiersInput,
-    SourceAnchorInput, MappingInput, RelationInput, RelationCandidateInput, AttributeInput,
-)
+from core.modules.ontology.submission import REVISION_PATTERN, SourceRevisionInput
 
 
 # SDK는 str 이외의 인자에 담긴 "null"·"[]" 등을 JSON으로 다시 해석한다.

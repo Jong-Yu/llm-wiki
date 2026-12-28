@@ -11,7 +11,6 @@ from core.api.dependencies import access_value
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.reviews.cleanup import CleanupStore
-from core.modules.access.policy import AccessDenied
 from core.api.concurrency import run_owned_thread
 
 

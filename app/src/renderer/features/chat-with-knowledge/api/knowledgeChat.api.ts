@@ -78,7 +78,6 @@ const readOperations = new Set<WorkspaceOperation>([
   'conversations',
   'conversation',
   'savedResult',
-  'comparison',
   'personalReceipt',
   'topicNames',
 ]);

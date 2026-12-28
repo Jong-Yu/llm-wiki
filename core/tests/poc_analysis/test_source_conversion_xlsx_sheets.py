@@ -3,14 +3,12 @@
 from io import BytesIO
 import json
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 import unittest
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from core.client import source_conversion_formats as formats
-from core.client import source_conversion_xlsx as xlsx_view
 
 NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 RID = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id'

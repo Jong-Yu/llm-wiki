@@ -11,11 +11,7 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
-REL = "http://schemas.openxmlformats.org/package/2006/relationships"
 OFFICE_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
-CONTENT = "http://schemas.openxmlformats.org/package/2006/content-types"
-
-
 def part_path(target, base="xl"):
     """OPC 내부 경로만 해석한다. 외부 URI나 package 밖 이동은 허용하지 않는다."""
     url = urlsplit(target)

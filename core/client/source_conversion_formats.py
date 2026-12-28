@@ -20,7 +20,7 @@ from . import source_conversion_xlsx as xlsx_view
 from . import source_conversion_presentation as presentation_view
 from . import source_conversion_relations as relations_view
 from . import source_conversion_tables as tables_view
-from .source_conversion_report import CheckpointError, Conversion, OutputLimit, LOW_CONFIDENCE, MAX_TEXT, MAX_UNITS
+from .source_conversion_report import CheckpointError, Conversion, OutputLimit, LOW_CONFIDENCE, MAX_TEXT
 
 MAX_PAGES = 500
 MAX_PIXELS = 40_000_000

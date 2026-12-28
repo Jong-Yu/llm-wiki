@@ -2,7 +2,6 @@
 
 from io import BytesIO
 import json
-import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -10,7 +9,6 @@ from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 from core.client import source_conversion_formats as formats
-from core.client import source_conversion_xlsx as xlsx_view
 
 NS = '{http://schemas.openxmlformats.org/spreadsheetml/2006/main}'
 SHEETS = ('계획 | 원문', '요율 표', '숨김 근거')

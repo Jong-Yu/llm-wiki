@@ -38,7 +38,6 @@ _DETAIL = re.compile(r" · (?:선 모양 [A-Za-z]+|연결선 id=[^ ]+)")
 _REFERENCE = re.compile(r"(?P<name>[^\[\]→←↔—:,]+?) \[id=(?P<id>[^\]]+)\]")
 _FENCE = re.compile(r"\s*(`{3,}|~{3,})")
 _HEADING = re.compile(r"\s{0,3}#{1,6}(?:\s|$)")
-_BULLET = re.compile(r"\s*(?:[-*+•▪◦]|\d{1,3}[.)])\s+")
 _CODE_LINE = re.compile(
     r"\s*(?:@[A-Za-z]\w*(?:\(.*)?$|//|/\*|\*/|\* @|</?[A-Za-z][\w.-]*[ >/]|(?:import|package|public|private|protected|"
     r"static|const|let|var|return|export|class|interface|enum|function|def|void)\b.*[\w;{(})\"'*]$"

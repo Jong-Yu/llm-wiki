@@ -1,10 +1,8 @@
 """선택한 개체의 용어 카드를 실제 HTTP/MCP 권한·판본 경계에서 비교한다."""
 
-import asyncio
 from copy import deepcopy
 from unittest.mock import patch
 
-from core.mcp.server import create_server
 from core.modules.documents.store import WikiStore
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
@@ -107,5 +105,3 @@ class GlossaryTransportTests(ServerFixture):
         self.assertIn("profile", schema["properties"])
         self.assertNotIn("actor", schema["properties"])
         self.assertFalse(schema["additionalProperties"])
-        legacy = asyncio.run(create_server(self.store).list_tools())
-        self.assertNotIn("ontology_glossary_query", {item.name for item in legacy})

@@ -22,7 +22,7 @@ import pypdfium2
 from PIL import Image
 
 from core.client import source_conversion_formats as formats
-from core.client.ai import page_images, workflow
+from core.client.ai import page_images
 from core.client.ai.claude import ClaudeAdapter
 from core.client.ai.codex import CodexAdapter
 from core.client.ai.contracts import AIAdapterError

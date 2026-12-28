@@ -174,7 +174,7 @@ def prepare_launch(*, token_file, access_config, tenant_root, lock_timeout=5,
                          if not key.startswith(("LLM_WIKI_", "PYTHON"))}
     # 토큰 원문은 argv에 넣지 않고 자식 프로세스 환경으로 전달한다.
     child_environment[PERSONAL_TOKEN_ENV] = token
-    argv = (str(PROJECT_PYTHON), "-B", "-m", "core.mcp_server",
+    argv = (str(PROJECT_PYTHON), "-B", "-m", "core.runtime.mcp_cli",
             "--access-config", str(access_config), "--tenant-root", str(tenant_root),
             "--transport", "stdio", "--token-env", PERSONAL_TOKEN_ENV,
             "--lock-timeout", str(lock_timeout))

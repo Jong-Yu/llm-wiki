@@ -13,7 +13,7 @@ from core.client.analysis import prepare
 from core.client.transport import AnalysisClientError, client_error_code
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.extraction_rules.content import components as rule_components
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from core.tests.poc_analysis import test_draft_workflow as fixtures
 
 

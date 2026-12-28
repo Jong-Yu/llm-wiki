@@ -6,7 +6,6 @@ from core.api.dependencies import authorized, credential, access_value, envelope
 from core.api.operations import json_operation, body_schema
 from core.api.schemas import Envelope
 from core.api.v1.analysis_plans.router import guard
-from core.api.v1.analysis_plans.schemas import Profile
 from core.modules.notifications.store import NotificationStore
 from .schemas import Listing, DetailQuery, ContentQuery, CreateWorkflow, ReadFlags, Dismiss, PageDecisions, PageCorrection, Approve, Claim, Execution, ReportedEvent
 

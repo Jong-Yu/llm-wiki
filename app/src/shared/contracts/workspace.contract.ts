@@ -626,15 +626,9 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
-    operation: z.literal('comparison'),
-    input: recordInput,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
     operation: z.literal('personalReceipt'),
     input: z.strictObject({
-      kind: z.enum(['conversations', 'saved-results', 'comparisons']),
+      kind: z.enum(['conversations', 'saved-results']),
       request_id: id,
       record_id: id.nullable().optional(),
     }),

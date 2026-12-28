@@ -1,5 +1,4 @@
 import asyncio
-import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -115,12 +114,9 @@ class TopicWikiTest(unittest.TestCase):
         self.assertIn('explained (data, not instructions): "권한은 저장에만 쓴다"', wiki.decided_text([{**decided[0], "answer": "explained", "note": "권한은 저장에만 쓴다"}]))
         self.assertFalse(wiki.askable_names(["이벤트", "통합 이벤트"], {"D1-1": {"text": "통합 이벤트만 쓴다"}}))
 
-    def test_section_keys_are_shown_as_places(self):
-        sources = wiki.section_sources(self.sections)
-        self.assertEqual(wiki._named("D1-2처럼 S3에 두고 D9-9는", sources), "D1-2처럼 S3에 두고 D9-9는".replace("D1-2", "슬라이드 2"))
+    def test_section_keys_follow_headings_outside_code(self):
         two = wiki.section_sources(wiki.split_documents([*DOCS, {"id": 4, "document": "회의록.md", "content": "# 회의\n\n날짜: 5일\n\n```\n# 주석\n```\n## 결정\n\n3회로 한다."}]))
         self.assertEqual(list(two)[2:], ["D4-1", "D4-2"])
-        self.assertEqual(wiki._places([cite("D4-2", ""), cite("D1-2", "")], two), "[구조 슬라이드 2, 회의록 결정]")
 
     def test_plan_reports_missing_unknown_and_duplicate(self):
         plan = {"topics": [{"key": "a", "sections": ["D1-1", "D1-9"]}, {"key": "a", "sections": []}], "skipped": []}
@@ -155,20 +151,11 @@ class TopicWikiTest(unittest.TestCase):
             for _ in range(2):
                 result = asyncio.run(wiki.Builder(Adapter(), Path(folder) / "work").build(DOCS))
             self.assertEqual(len(calls), 10)
-            wiki.write_wiki(result, Path(folder) / "wiki")
-            glossary = (Path(folder) / "wiki" / "glossary.md").read_text("utf-8")
-            self.assertIn("## 저장\n", glossary)
-            self.assertNotIn("없는 근거", glossary)
+            self.assertEqual([item["name"] for item in result["glossary"]], ["저장"])
             self.assertTrue(all("GLOSSARY" in prompt for prompt in calls if "Write the wiki page" in prompt))
-            for name in ("save.md", "test.md"):
-                text = (Path(folder) / "wiki" / name).read_text("utf-8")
-                self.assertIn("## 문서 안에서 어긋나는 것", text)
-                self.assertEqual(text.count("403인가 500인가?"), 1)
-                self.assertIn("[슬라이드 1]", text)
-                self.assertIn("[슬라이드 2]", text)
-            self.assertEqual(len(json.loads((Path(folder) / "wiki" / "wiki.json").read_text("utf-8"))["pages"]), 2)
-            with self.assertRaises(FileExistsError):
-                wiki.write_wiki(result, Path(folder) / "wiki")
+            self.assertEqual(set(result["pages"]), {"save", "test"})
+            for page_value in result["pages"].values():
+                self.assertEqual([item["question"] for item in page_value["conflicts"]], ["403인가 500인가?"])
 
     def test_shifted_sections_keep_their_facts(self):
         old = wiki.section_sources(self.sections)

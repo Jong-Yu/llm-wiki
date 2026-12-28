@@ -9,7 +9,6 @@ import unicodedata
 
 MIN_EXCERPT_CHARACTERS = 6
 MAX_EXCERPT_CHARACTERS = 200
-MATCHES = ("verified", "not_found", "no_excerpt", "unparsed", "no_quote")
 _ELLIPSIS = re.compile(r"\.{3,}|…")
 _IGNORED = set("\"'“”‘’「」『』《》〈〉`*_|")
 _STRIKE = re.compile(r"(?<![~\\])~~(?![\s~])((?:[^~\r\n]|~(?!~))+)(?<![\s\\])~~(?!~)")

@@ -19,7 +19,7 @@ from core.modules.sources.contracts import identifier, SourceLimitError
 from core.modules.documents.listing import _decode_cursor, _encode_cursor, CatalogChangedError
 
 
-KINDS = {"conversations", "saved-results", "comparisons", "result-drafts", "question-runs", "knowledge-comparisons"}
+KINDS = {"conversations", "saved-results", "result-drafts", "question-runs", "knowledge-comparisons"}
 MAX_EVENTS = 100
 # 대화는 주고받은 횟수로 막지 않는다. 답을 만드는 실행기가 한 번에 받는 크기(8 MiB) 안에서만 저장한다.
 MAX_CONVERSATION_BYTES = 7 * 1024 * 1024

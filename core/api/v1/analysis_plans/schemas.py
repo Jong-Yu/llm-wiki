@@ -20,13 +20,6 @@ class SourceRef(Model):
     registration_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class WikiRef(Model):
-    document: str = Field(min_length=1, max_length=4096)
-    source_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    graph_revision: str | None = Field(pattern=r"^[0-9a-f]{64}$")
-    state_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
 class Location(Model):
     kind: Literal["whole", "pages", "slides", "lines", "cells", "blocks", "paragraphs"]
     start: int | None = Field(None, ge=1, le=1000000)
@@ -109,44 +102,3 @@ class CompleteConversionParts(Profile):
     unread_ranges: list[str] = Field(default_factory=list, max_length=100)
     warnings: list[str] = Field(default_factory=list, max_length=100)
     parts: list[ConversionPartRef] = Field(min_length=1, max_length=64)
-
-
-class ContextDocument(Model):
-    document: str = Field(min_length=1, max_length=4096)
-    required: bool
-    reason: str = Field(min_length=1, max_length=1000)
-
-
-class PlannedOutput(Model):
-    document: str = Field(min_length=1, max_length=4096)
-    title: str = Field(min_length=1, max_length=200)
-    purpose: str = Field(min_length=1, max_length=1000)
-    locations: list[SourceLocation] = Field(default_factory=list, max_length=100)
-    outputs: list[Literal["wiki", "ontology"]] = Field(min_length=1, max_length=2)
-
-
-class CreatePlan(Profile):
-    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    source_ref: SourceRef | None = None
-    wiki_ref: WikiRef | None = None
-    conversion_ref: ConversionRef | None = None
-    locations: list[SourceLocation] = Field(default_factory=list, max_length=100)
-    outputs: list[PlannedOutput] = Field(min_length=1, max_length=8)
-    context_documents: list[ContextDocument] = Field(default_factory=list, max_length=7)
-
-    @model_validator(mode="after")
-    def source_choice(self):
-        """등록 원본과 기존 Wiki 중 실제 분석할 출처 하나만 지정한다."""
-        if (self.source_ref is None) == (self.wiki_ref is None):
-            raise ValueError("Select exactly one original or Wiki source")
-        if self.wiki_ref is not None and self.conversion_ref is not None:
-            raise ValueError("Wiki content does not use a binary conversion reference")
-        return self
-
-
-class ValidatePlan(Profile):
-    expected_plan_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-
-
-class HandoffPlan(ValidatePlan):
-    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")

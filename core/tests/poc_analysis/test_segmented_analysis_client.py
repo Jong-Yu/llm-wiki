@@ -19,7 +19,7 @@ from core.common.json_codec import canonical_json_bytes
 from core.modules.analysis_results.diagnostics import empty_report, schema as diagnostic_schema
 from core.modules.documents.metadata import parse_document
 from core.runtime.client_platform import private_directory
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 
 
 def captured(source):

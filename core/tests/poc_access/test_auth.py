@@ -19,9 +19,7 @@ from core.modules.access.auth import AuthError, initialize_auth
 from core.modules.access.policy import AccessDenied, AccessPolicy, PolicyError, _PERMISSIONS
 from core.modules.documents.store import StorageBusyError
 from core.runtime.application import create_application
-from core.runtime.http_security import HttpAccessMiddleware
 from core.tests.poc_access.fixtures import grant_test_membership
-from starlette.applications import Starlette
 import core.modules.access.access_code as codes
 import core.modules.access.auth as auth_module
 
@@ -504,12 +502,6 @@ class AccessTests(AuthFixture):
 
 
 class HttpTests(AuthFixture):
-    def test_shared_token_mode_has_no_public_auth_exceptions(self):
-        app = HttpAccessMiddleware(Starlette(), token="T" * 48)
-        with TestClient(app, base_url="http://127.0.0.1:8766") as client:
-            for path in ("/api/v1/auth/signup", "/api/v1/auth/login"):
-                self.assertEqual(client.post(path, json={"name": "거부"}).status_code, 401)
-
     def test_http_permission_revocation_and_sensitive_failures(self):
         app = create_application(self.policy, auth=self.auth)
         with TestClient(app, base_url="http://127.0.0.1:8766", raise_server_exceptions=False) as client:

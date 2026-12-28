@@ -27,7 +27,7 @@ from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.ontology.store import OntologyStore
 from core.runtime.application import create_application
 from core.runtime.client_platform import private_directory, write_new
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from core.tests.poc_access.fixtures import grant_test_membership
 from core.tests.poc_analysis.test_source_line_reference import prompt_data
 

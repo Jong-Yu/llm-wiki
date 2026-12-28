@@ -23,7 +23,7 @@ from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.analysis_results.diagnostics import empty_report
 from core.modules.personal.comparisons import ComparisonStore
 from core.runtime.application import create_application
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 from core.tests.poc_knowledge.test_storage import ENTITIES
 
 

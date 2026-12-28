@@ -9,27 +9,7 @@ from decimal import Decimal, InvalidOperation
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from core.modules.reviews.values import _actor
-from .contracts import (
-    MAX_CORRESPONDENCE_BYTES,
-    MAX_CORRESPONDENCE_EVENTS,
-    MAX_DEPENDENCY_DOCUMENTS,
-    MAX_DEPENDENCY_CORRESPONDENCES,
-    MAX_REFERENCE_DEPTH,
-    MAX_CAPTURE_BYTES,
-    MAX_DETAIL_BYTES,
-    MAX_RECEIPT_BYTES,
-    MAX_FIND_FILES,
-    MAX_FIND_ENTRIES,
-    MAX_FIND_BYTES,
-    MAX_FIND_OUTPUT_BYTES,
-    HEX,
-    UUID,
-    CorrespondenceValidationError,
-    CorrespondenceCorruptError,
-    CorrespondenceLimitError,
-    CorrespondenceConflictError,
-)
+from .contracts import HEX, UUID, CorrespondenceValidationError
 
 def fields(value, required, optional=(), name="value"):
     if not isinstance(value, dict) or not set(required) <= set(value) <= set(required) | set(optional):

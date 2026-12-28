@@ -13,11 +13,12 @@ import unittest
 from core.api.v1.analysis_plans.schemas import CreateConversion
 from core.api.v1.notifications.schemas import Approve, Claim, CreateWorkflow, Execution, PageDecisions, ReadFlags, Dismiss, ReportedEvent
 from core.common.json_codec import canonical_json_hash
-from core.modules.analysis_jobs.contracts import JobConflictError, JobValidationError
+from core.modules.analysis_jobs.contracts import JobConflictError
 from core.modules.analysis_jobs.store import JobStore
 from core.modules.analysis_plans.store import PlanStore
 from core.modules.analysis_plans.contracts import PlanCommand
-from core.modules.notifications.store import LOW, NotificationStore, identity, review_pages
+from core.modules.analysis_plans.corrections import LOW
+from core.modules.notifications.store import NotificationStore, identity
 from core.tests.poc_analysis.test_registration import RegistrationTest
 
 
@@ -350,13 +351,6 @@ class NotificationTest(unittest.TestCase):
             self.service().mutate(self.workflow_id, 'pages', body.model_copy(update={
                 'decisions': PageDecisions(request_id=body.request_id, expected_revision=body.expected_revision,
                     decisions=[dict(page=2, state='held')]).decisions}), self.auth)
-
-    def test_hard_errors_or_missing_text_are_not_approvable(self):
-        report = self.conversion()
-        manifest = deepcopy(report['manifest'])
-        manifest['unread_ranges'].append('remaining source: conversion_checkpoint_read_failed')
-        self.assertEqual(review_pages(manifest, report['components']), [])
-        self.assertEqual(review_pages(report['manifest'], dict(report['components'], page1=' ')), [])
 
     def test_index_pagination_isolation_and_no_text_copy(self):
         self.conversion()

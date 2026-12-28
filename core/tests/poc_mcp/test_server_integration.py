@@ -339,7 +339,7 @@ class RegistrationIntegration(ServerFixture):
         super().setUp()
         from core.modules.extraction_rules.publish import publish
         from core.modules.extraction_rules.store import RulesetRegistry
-        from core.runtime.extraction_schema import build_submission_schema
+        from core.modules.ontology.submission import build_submission_schema
         schema = build_submission_schema()
         rules_root = self.base / "rules"
         publish(rules_root, tenant_root=self.root, ruleset_id="integration", ruleset_version="v1",

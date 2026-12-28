@@ -383,72 +383,6 @@ def add_conflicts(pages, conflicts):
     return result
 
 
-def _place(key, sources):
-    """원본의 자리 이름. 문서가 여럿이면 문서 이름을 앞에 붙인다."""
-    item = sources[key]
-    several = len({source["document"] for source in sources.values()}) > 1
-    return (re.sub(r"\.md$", "", item["document"]) + " " if several else "") + item["label"]
-
-
-def _named(text, sources):
-    """문장 속 D1-20 같은 절 번호를 슬라이드 20처럼 읽을 수 있는 이름으로 푼다."""
-    return SECTION_KEY.sub(lambda match: _place(match[0], sources) if match[0] in sources else match[0], text)
-
-
-def _places(cites, sources):
-    keys = sorted({cite["section"] for cite in cites}, key=lambda key: [int(part) for part in key[1:].split("-")])
-    return "[" + ", ".join(_place(key, sources) for key in keys) + "]"
-
-
-def render_page(topic, page, titles, sources):
-    lines = [f"# {topic['title']}", "", topic["scope"], "", "다른 말: " + ", ".join(dict.fromkeys(page["aliases"])), "", "## 사실"]
-    groups = {}
-    for fact in page["facts"]:
-        groups.setdefault(fact["heading"], []).append(fact)
-    for heading, facts in groups.items():
-        lines += ["", f"### {heading}", "", *(f"- {_named(fact['text'], sources)} {_places(fact['cites'], sources)}" for fact in facts)]
-    if page["conflicts"]:
-        lines += ["", "## 문서 안에서 어긋나는 것"]
-        for item in page["conflicts"]:
-            lines += ["", f"- {_named(item['question'], sources)}", *(f"  - {_named(side['text'], sources)} {_places([side], sources)}" for side in item["sides"])]
-    if page["undecided"]:
-        lines += ["", "## 아직 정해지지 않은 것", "", *(f"- {_named(item['text'], sources)} {_places([item], sources)}" for item in page["undecided"])]
-    if page["interpretations"]:
-        facts = {fact["id"]: fact for fact in page["facts"]}
-        lines += ["", "## AI의 해석 (원문에 직접 적힌 말이 아님)", ""]
-        for item in page["interpretations"]:
-            lines.append(f"- {_named(item['text'], sources)} (바탕: {_places([cite for key in item['based_on'] for cite in facts[key]['cites']], sources)[1:-1]})")
-    links = [item for item in page["links"] if item["topic"] in titles and item["topic"] != topic["key"]]
-    if links:
-        lines += ["", "## 이어서 볼 주제", "", *(f"- [{titles[item['topic']]}]({item['topic']}.md): {item['why']}" for item in links)]
-    return "\n".join(lines) + "\n"
-
-
-def render_index(plan, pages, sources):
-    lines = ["# 주제 목록", "", "용어는 [용어집](glossary.md)을 따른다.", ""]
-    for topic in plan["topics"]:
-        page = pages[topic["key"]]
-        lines.append(f"- [{topic['title']}]({topic['key']}.md): {topic['scope']} 다른 말: {', '.join(page['aliases'][:8])}")
-    if plan["skipped"]:
-        lines += ["", "## 싣지 않은 부분", "", *(f"- {_place(item['section'], sources)}: {item['reason']}" for item in plan["skipped"])]
-    return "\n".join(lines) + "\n"
-
-
-def render_glossary(terms, sources):
-    lines = ["# 용어집", "", "위키의 모든 주제가 따르는 말이다. 같은 말이 다른 뜻으로 쓰이면 뜻마다 따로 적는다."]
-    for term in sorted(terms, key=lambda item: item["name"]):
-        lines += ["", f"## {term['name']}", "", f"{_named(term['meaning'], sources)} {_places(term['cites'], sources)}" if term["cites"] else term["meaning"]]
-        if term["others"]:
-            lines.append("다른 이름: " + ", ".join(term["others"]))
-        if term["use"].strip() not in ("", "-"):
-            lines.append("가려 쓰기: " + term["use"])
-        if term["decided"]:
-            lines.append("사람이 정함")
-        elif term["question"].strip():
-            lines.append("사람에게 물을 것: " + term["question"])
-    return "\n".join(lines) + "\n"
-
-
 def wiki_payload(result, documents):
     """서버가 받는 모양만 남긴다. 대조를 통과하지 못해 뺀 사실은 보내지 않는다."""
     pages = {key: {name: page[name] for name in PAGE_SCHEMA["properties"]} for key, page in result["pages"].items()}
@@ -599,16 +533,3 @@ class Builder:
         pages = supported_conflicts(pages, sections)
         self.emit({"type": "updated", "sections": len(added), "rewritten": sorted(tasks), "kept": len(pages) - len(tasks)})
         return {"plan": plan, "pages": pages, "glossary": terms, "sources": sources}
-
-
-def write_wiki(result, output):
-    """새 폴더에만 쓴다. 이미 있는 폴더는 덮어쓰지 않는다."""
-    output = Path(output)
-    output.mkdir(parents=True)
-    plan, pages, sources = result["plan"], result["pages"], result["sources"]
-    titles = {topic["key"]: topic["title"] for topic in plan["topics"]}
-    for topic in plan["topics"]:
-        (output / f"{topic['key']}.md").write_text(render_page(topic, pages[topic["key"]], titles, sources), "utf-8")
-    (output / "glossary.md").write_text(render_glossary(result["glossary"], sources), "utf-8")
-    (output / "index.md").write_text(render_index(plan, pages, sources), "utf-8")
-    (output / "wiki.json").write_text(json.dumps(result, ensure_ascii=False, indent=1), "utf-8")

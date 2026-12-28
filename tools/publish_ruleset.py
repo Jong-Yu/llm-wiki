@@ -9,7 +9,7 @@ from pathlib import Path
 
 from core.modules.extraction_rules.publish import publish
 from core.modules.extraction_rules.store import reference
-from core.runtime.extraction_schema import build_submission_schema
+from core.modules.ontology.submission import build_submission_schema
 
 
 # 발행 경로·규약 ID/버전·이유를 명시한 요청만 처리하고 결과 참조를 JSON으로 출력한다.

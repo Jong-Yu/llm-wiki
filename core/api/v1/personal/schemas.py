@@ -3,7 +3,7 @@
 from typing import Literal
 from pydantic import Field, model_validator, field_validator, model_serializer
 from core.api.schemas import Model
-from core.api.v1.knowledge.schemas import QuestionContextRequest, ClaimSelection, SearchQuery
+from core.api.v1.knowledge.schemas import QuestionContextRequest, SearchQuery
 
 
 class PersonalProfile(Model):
@@ -87,35 +87,3 @@ class CreateSavedResult(CreateConversation):
         if direct == stored or (direct and (self.conversation_id or self.turn_id)) or (stored and (self.content is not None or self.context_request is not None)):
             raise ValueError("Select exactly one result source")
         return self
-
-
-class ClaimMapping(Model):
-    document: str = Field(min_length=1, max_length=4096)
-    old_claim_id: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
-    new_claim_id: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
-    disposition: Literal["same", "changed", "missing", "new"]
-    reason: str = Field(min_length=1, max_length=1000)
-
-    @model_validator(mode="after")
-    def endpoints(self):
-        """미발견과 신규 주장을 비교 완료나 삭제로 자동 바꾸지 않는다."""
-        both = self.old_claim_id is not None and self.new_claim_id is not None
-        if ((self.disposition in {"same", "changed"} and not both)
-                or (self.disposition == "missing" and (self.old_claim_id is None or self.new_claim_id is not None))
-                or (self.disposition == "new" and (self.new_claim_id is None or self.old_claim_id is not None))):
-            raise ValueError("Mapping endpoints do not match its disposition")
-        return self
-
-
-class CreateComparison(CreateConversation):
-    baseline_result_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    context_request: QuestionContextRequest
-    mappings: list[ClaimMapping] = Field(default_factory=list, max_length=100)
-
-
-class CompleteComparison(PersonalProfile):
-    request_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
-    outcome: Literal["reviewed", "deferred"]
-    reason: str = Field(min_length=1, max_length=1000)
-    reviewed_claims: list[ClaimSelection] = Field(default_factory=list, max_length=100)
