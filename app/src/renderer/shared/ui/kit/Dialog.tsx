@@ -11,9 +11,6 @@ export function Dialog(
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 
-export const DialogTrigger = DialogPrimitive.Trigger;
-export const DialogClose = DialogPrimitive.Close;
-
 export type DialogContentProps = ComponentProps<
   typeof DialogPrimitive.Content
 > & {

@@ -38,42 +38,6 @@
 }
 
 // 템플릿 시안에서 직접 조합한 label·입력에 쓰는 기존 클래스입니다.
-.field {
-  display: grid;
-  gap: var(--wiki-space-6);
-  label {
-    font-weight: 600;
-  }
-  input:where(:not([data-slot])),
-  textarea:where(:not([data-slot])) {
-    width: 100%;
-    min-width: 0;
-    box-sizing: border-box;
-    border: 1px solid var(--wiki-color-border-control);
-    border-radius: var(--wiki-component-control-radius);
-    background: var(--wiki-color-surface-canvas);
-    color: var(--wiki-color-text-primary);
-    padding: var(--wiki-space-7) var(--wiki-space-12);
-    font: inherit;
-  }
-  input:where(:not([data-slot])) {
-    min-height: var(--wiki-component-control-height);
-    line-height: var(--wiki-component-control-line-height);
-  }
-  textarea:where(:not([data-slot])) {
-    min-height: 16rem;
-    resize: vertical;
-    line-height: 1.6;
-  }
-  input:where(:not([data-slot]))[aria-invalid='true'],
-  textarea:where(:not([data-slot]))[aria-invalid='true'] {
-    border-color: var(--wiki-color-status-danger);
-  }
-  small {
-    color: var(--wiki-color-text-secondary);
-    font-size: var(--wiki-font-size-12);
-  }
-}
 .dropZone {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -123,11 +87,6 @@
   gap: var(--wiki-space-8);
   margin-top: var(--wiki-space-16);
 }
-.caption {
-  font-size: var(--wiki-font-size-12);
-  color: var(--wiki-color-text-secondary);
-  margin-right: auto;
-}
 .notice {
   padding: var(--wiki-space-12) 0;
   margin-bottom: var(--wiki-space-16);
@@ -167,7 +126,6 @@
   padding-inline: var(--wiki-space-12);
 }
 .error,
-.field .error,
 .dropZone .error {
   color: var(--wiki-color-status-danger);
   font-size: var(--wiki-font-size-12);
@@ -249,9 +207,6 @@
   }
   .actions {
     justify-content: flex-start;
-  }
-  .caption {
-    width: 100%;
   }
 }
 

@@ -1,7 +1,6 @@
-import type { JSX, ReactNode } from 'react';
+import type { JSX } from 'react';
 import { cn } from '../../lib/cn';
 import { Skeleton } from './Skeleton';
-import { Spinner } from './Spinner';
 
 /*
  * 공통 상태 표시(시안 states) — 화면마다 달랐던 불러오는 중·실패·비어 있음·권한 없음·
@@ -65,18 +64,5 @@ export function LoadingProse({
       <Skeleton className="h-4 w-4/5" />
       <Skeleton className="h-4 w-2/3" />
     </div>
-  );
-}
-
-/** 짧은 진행 한 줄(단추 옆·상자 안) */
-export function Pending({ children }: { children: ReactNode }): JSX.Element {
-  return (
-    <span
-      data-slot="pending"
-      className="inline-flex items-center gap-2 text-sm text-muted-foreground"
-    >
-      <Spinner />
-      {children}
-    </span>
   );
 }

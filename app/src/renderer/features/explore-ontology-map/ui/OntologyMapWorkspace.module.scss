@@ -197,52 +197,6 @@
   min-height: 0;
   overflow: hidden;
 }
-.focusBar {
-  padding: 0;
-  flex: 0 1 auto;
-  min-width: 0;
-  flex-wrap: wrap;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  > div {
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-  h2 {
-    margin: 0;
-    font-size: 14px;
-    line-height: 20px;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  span {
-    font-size: 12px;
-    color: var(--wiki-color-text-secondary);
-  }
-  > button:where(:not([data-slot])) {
-    flex: none;
-  }
-}
-.focusCard {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  padding: 4px 8px;
-  border-color: transparent;
-  background-color: transparent;
-  text-align: left;
-  h2 {
-    margin: 0;
-  }
-  &[aria-pressed='true'] {
-    background-color: var(--wiki-color-action-surface);
-  }
-}
 .machine {
   color: var(--wiki-color-relation-machine);
 }
@@ -608,9 +562,6 @@
   padding-right: 12px;
   font: 16px/26px var(--wiki-font-family-ui);
 }
-.goMove {
-  margin-top: 20px;
-}
 .referenceDisclosure {
   margin-top: 20px;
   padding-top: 12px;
@@ -643,102 +594,6 @@
     background-color: var(--wiki-color-button-primary-hover-background);
   }
 }
-.conceptHeading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-  padding-bottom: 20px;
-  border-bottom: 1px solid var(--wiki-color-border-default);
-  h3 {
-    margin: 0;
-    font-size: 18px;
-    line-height: 26px;
-  }
-  > span {
-    color: var(--wiki-color-text-secondary);
-    font-size: 12px;
-  }
-  > a:where(:not([data-slot])) {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    width: 100%;
-    min-height: 24px;
-  }
-}
-.conceptDetail section {
-  margin-top: 24px;
-  h3 {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0 0 8px;
-  }
-  h3 > span {
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--wiki-color-text-secondary);
-  }
-}
-.connectionList {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  li + li {
-    border-top: 1px solid var(--wiki-color-border-default);
-  }
-}
-.connectionList button:where(:not([data-slot])) {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  padding: 12px 0;
-  border: 0;
-  border-radius: 0;
-  background-color: transparent;
-  text-align: left;
-  > .connectionText {
-    display: grid;
-    flex: 1;
-    gap: 4px;
-    min-width: 0;
-  }
-  > svg {
-    flex: none;
-    color: var(--wiki-color-text-secondary);
-  }
-  strong {
-    font-weight: 500;
-    overflow-wrap: anywhere;
-  }
-  small {
-    font-size: 12px;
-  }
-  &:hover {
-    background-color: var(--wiki-color-surface-hover);
-  }
-}
-.conditionSummary {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  font-size: 12px;
-  color: var(--wiki-color-text-secondary);
-  overflow-wrap: anywhere;
-}
-.connectionMeta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  color: var(--wiki-color-text-secondary);
-  > span {
-    white-space: nowrap;
-  }
-}
 .valueText {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -766,11 +621,6 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
-}
-.anchorQuote {
-  margin: 8px 0;
-  padding-left: 12px;
-  border-left: 2px solid var(--wiki-color-border-default);
 }
 
 @container workspace (width < 900px) {

@@ -1,9 +1,7 @@
-import { documentDisplayName } from '@renderer/domains/documents';
 import { claimTitle } from '@renderer/domains/ontology';
 import type { KnowledgeJson } from '@contracts/knowledge.contract';
 import { reviewQueueItemSchema } from './reviewQueue.schema';
 import type {
-  ReviewQueueResponse,
   ReviewQueueResponseItem,
   TodoResponse,
   TodoResponseItem,
@@ -12,7 +10,6 @@ import type {
   ReviewQueueItem,
   ReviewQueueKind,
   ReviewQueuePage,
-  ReviewQueueState,
   TodoKind,
 } from './reviewQueue.types';
 
@@ -144,42 +141,6 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
     ].join('\n'),
     href: `/ontology?path=${path}&document=${path}&view=detail&claim=${encodeURIComponent(item.claim.claim_id)}`,
     actionLabel: '주장 검토',
-  };
-}
-
-/** 다음 페이지와 실제 자료 누락을 구분하고 대응 항목도 건수에서 보존합니다. */
-export function presentReviewQueue(
-  value: ReviewQueueResponse,
-  scopeKey: string,
-): ReviewQueuePage {
-  const items = value.items.map(presentItem);
-  const messages: string[] = [];
-  if (!value.scope_complete)
-    messages.push(
-      '일부 자료를 확인하지 못했습니다. 조회된 항목만으로 전체 검토 대상이 없다고 판단할 수 없습니다.',
-    );
-  if (value.truncated)
-    messages.push(
-      '조회 한도에 도달했습니다. 일부 검토 대상은 이 목록에 포함되지 않았습니다.',
-    );
-  return {
-    kindCounts: { all: 0, relation: 0, content: 0, extract: 0 },
-    documents: [],
-    scopeKey,
-    items,
-    nextCursor: value.next_cursor,
-    totalItems: value.total_items,
-    snapshotRevision: value.snapshot_revision,
-    scopeComplete: value.scope_complete,
-    complete: value.complete,
-    truncated: value.truncated,
-    skipped: value.skipped,
-    requiresRefresh: value.requires_refresh,
-    messages,
-    hiddenCorrespondenceCount: items.filter(
-      (entry: ReviewQueueItem): boolean =>
-        entry.kind === 'correspondence_judgment',
-    ).length,
   };
 }
 
@@ -315,58 +276,3 @@ export type TodoFilter = {
   document: string | null;
   query: string;
 };
-export type TodoDocument = { path: string; name: string; count: number };
-type TodoSummary = {
-  visible: ReviewQueueItem[];
-  kindCounts: Record<TodoKind | 'all', number>;
-  documents: TodoDocument[];
-  counts: Record<ReviewQueueState, number>;
-};
-
-/** 화면에서 거르는 종류·문서·검색을 한 번에 적용합니다. 종류 건수는 문서·검색을 적용한 뒤에 셉니다. */
-export function summarizeTodo(
-  items: readonly ReviewQueueItem[],
-  filter: TodoFilter,
-): TodoSummary {
-  const needle = filter.query.trim().toLocaleLowerCase();
-  const documents = new Map<string, TodoDocument>();
-  const kindCounts: Record<TodoKind | 'all', number> = {
-    all: 0,
-    relation: 0,
-    content: 0,
-    extract: 0,
-  };
-  const counts: Record<ReviewQueueState, number> = {
-    unreviewed: 0,
-    defer: 0,
-    pending: 0,
-  };
-  const visible: ReviewQueueItem[] = [];
-  for (const item of items) {
-    if (item.document) {
-      const known = documents.get(item.document);
-      if (known) known.count += 1;
-      else
-        documents.set(item.document, {
-          path: item.document,
-          name: documentDisplayName(item.document),
-          count: 1,
-        });
-    }
-    if (filter.document && item.document !== filter.document) continue;
-    if (
-      needle &&
-      ![item.title, item.document ? documentDisplayName(item.document) : '']
-        .join(' ')
-        .toLocaleLowerCase()
-        .includes(needle)
-    )
-      continue;
-    const kind = todoKind(item.kind);
-    kindCounts.all += 1;
-    kindCounts[kind] += 1;
-    counts[item.status] += 1;
-    if (filter.kind === 'all' || filter.kind === kind) visible.push(item);
-  }
-  return { visible, kindCounts, documents: [...documents.values()], counts };
-}

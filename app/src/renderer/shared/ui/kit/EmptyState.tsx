@@ -1,5 +1,5 @@
 import type { ElementType, JSX, ReactNode } from 'react';
-import { FileQuestionMarkIcon, InfoIcon, SearchXIcon } from 'lucide-react';
+import { InfoIcon, SearchXIcon } from 'lucide-react';
 import { Button } from './Button';
 import {
   Empty,
@@ -70,32 +70,6 @@ export function NoResults({
           {clearLabel}
         </Button>
       ) : null}
-    </EmptyState>
-  );
-}
-
-export type InvalidAddressProps = {
-  /** 찾지 못한 대상의 이름(예: 문서, 템플릿) */
-  what: string;
-  backLabel: string;
-  onBack: () => void;
-};
-
-/** 잘못된 주소 — 등록 진행·원본·템플릿·분석 작업·없는 주소 공통 */
-export function InvalidAddress({
-  what,
-  backLabel,
-  onBack,
-}: InvalidAddressProps): JSX.Element {
-  return (
-    <EmptyState
-      icon={FileQuestionMarkIcon}
-      title={`${what}을 찾을 수 없습니다`}
-      description="주소가 바뀌었거나 삭제되었을 수 있습니다. 목록에서 다시 골라 주세요."
-    >
-      <Button variant="outline" onClick={onBack}>
-        {backLabel}
-      </Button>
     </EmptyState>
   );
 }

@@ -1,11 +1,4 @@
 /* 문서 상세 요약 줄의 칩·말풍선·진행 표시·태그 입력 스타일 */
-.chipRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wiki-space-8);
-  margin: calc(var(--wiki-space-12) * -1) 0 var(--wiki-space-16);
-}
 .chip {
   box-sizing: border-box;
   appearance: none;
@@ -51,53 +44,8 @@
     outline-offset: 2px;
   }
 }
-.chevron {
-  transition: transform 0.12s ease;
-  [aria-expanded='true'] > & {
-    transform: rotate(180deg);
-  }
-}
-.popoverRoot {
-  position: relative;
-}
-.popover {
-  position: absolute;
-  z-index: 20;
-  top: calc(100% + 8px);
-  left: 0;
-  box-sizing: border-box;
-  width: min(400px, calc(100vw - 48px));
-  max-height: min(420px, 60vh);
-  overflow: auto;
-  padding: var(--wiki-space-12) var(--wiki-space-16);
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-radius-8);
-  background: var(--wiki-color-surface-canvas);
-  box-shadow: var(--wiki-shadow-overlay);
-  dl {
-    display: grid;
-    grid-template-columns: 76px minmax(0, 1fr);
-    gap: 6px 12px;
-    margin: 0;
-  }
-  dt {
-    color: var(--wiki-color-text-secondary);
-  }
-  dd {
-    margin: 0;
-    min-width: 0;
-  }
-}
 .muted {
   color: var(--wiki-color-text-secondary);
-}
-.popoverNote {
-  margin: var(--wiki-space-8) 0 0;
-  padding-top: var(--wiki-space-8);
-  border-top: 1px solid var(--wiki-color-border-default);
-  color: var(--wiki-color-text-secondary);
-  font-size: var(--wiki-font-size-12);
-  line-height: 18px;
 }
 .grow {
   flex: 1 1 240px;
@@ -125,60 +73,8 @@
     font-weight: 600;
   }
 }
-.skeleton {
-  display: grid;
-  gap: var(--wiki-space-16);
-}
-.versionBar {
-  display: flex;
-  flex-direction: column;
-  gap: var(--wiki-space-12);
-  margin-bottom: var(--wiki-space-16);
-  padding: var(--wiki-space-12) var(--wiki-space-16);
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-radius-8);
-}
 // 변경 보기는 "어떤 버전인지"와 "무엇과 비교하고 무엇을 할지"를 두 줄로 나눕니다.
-.versionHead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--wiki-space-4) var(--wiki-space-12);
-  h3 {
-    margin: 0;
-    font-size: var(--wiki-font-size-16);
-  }
-  span {
-    color: var(--wiki-color-text-secondary);
-  }
-}
-.versionControls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--wiki-space-8) var(--wiki-space-12);
-}
-.versionActions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8);
-}
 // 비교 대상 둘은 하나로 이어진 선택 막대로 보여 줍니다.
-.segment {
-  display: inline-flex;
-  gap: 0;
-  .chip {
-    border-radius: 0;
-    &:first-child {
-      border-radius: 999px 0 0 999px;
-    }
-    &:last-child {
-      margin-left: -1px;
-      border-radius: 0 999px 999px 0;
-    }
-  }
-}
 .tagInput {
   box-sizing: border-box;
   display: flex;
@@ -228,55 +124,4 @@
       background: var(--wiki-color-surface-hover);
     }
   }
-}
-.editHeader {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wiki-space-12);
-  margin-bottom: var(--wiki-space-12);
-  > h1 {
-    flex: 1 1 240px;
-    min-width: 0;
-  }
-}
-.editorBody {
-  display: grid;
-  grid-template-columns: 48px minmax(0, 1fr);
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: var(--wiki-component-control-radius);
-  overflow: hidden;
-  font: var(--wiki-font-size-13) / 1.65 var(--wiki-font-family-mono);
-  min-height: 430px;
-  &:focus-within {
-    outline: 2px solid var(--wiki-color-action-primary);
-    outline-offset: 2px;
-  }
-}
-.gutter {
-  margin: 0;
-  padding: var(--wiki-space-16) 10px var(--wiki-space-16) 0;
-  overflow: hidden;
-  text-align: right;
-  background: var(--wiki-color-surface-subtle);
-  color: var(--wiki-color-text-secondary);
-  border-right: 1px solid var(--wiki-color-border-default);
-  font: inherit;
-  white-space: pre;
-  user-select: none;
-}
-.lineEditor {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 430px;
-  padding: var(--wiki-space-16);
-  border: 0;
-  outline: 0;
-  resize: none;
-  background: var(--wiki-color-surface-canvas);
-  color: var(--wiki-color-text-primary);
-  font: inherit;
-  tab-size: 2;
-  white-space: pre;
-  overflow: auto;
 }

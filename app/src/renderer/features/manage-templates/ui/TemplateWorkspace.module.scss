@@ -14,28 +14,12 @@
     outline-offset: 2px;
   }
 }
-.finder {
-  display: grid;
-  gap: var(--wiki-space-8);
-  margin-bottom: var(--wiki-space-12);
-}
-.toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--wiki-space-8);
-  min-width: 0;
-}
 .search {
   display: flex;
   flex: 1 1 240px;
   min-width: 0;
 }
 // 워크스페이스 관리 시안도 같은 검색 입력 클래스를 참조합니다.
-.searchInput {
-  @include search-input.control;
-}
 .list {
   list-style: none;
   padding: 0;
@@ -94,25 +78,6 @@
     color: var(--wiki-color-action-primary);
   }
 }
-.fileName {
-  min-width: 0;
-  max-width: 360px;
-  color: var(--wiki-color-text-secondary);
-  overflow-wrap: anywhere;
-}
-.textButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--wiki-space-8);
-  min-height: var(--wiki-component-control-height-small);
-  padding: var(--wiki-space-5) 0;
-  border: 0;
-  background: transparent;
-  color: var(--wiki-color-action-primary);
-  font: inherit;
-  cursor: pointer;
-}
 .pagination {
   display: flex;
   justify-content: flex-end;
@@ -121,26 +86,6 @@
   margin-top: var(--wiki-space-24);
   button:where(:not([data-slot])) {
     padding-inline: var(--wiki-space-8);
-  }
-}
-.state {
-  min-height: 320px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--wiki-space-12);
-  text-align: center;
-  h2,
-  p {
-    margin: 0;
-  }
-  h2 {
-    font-size: var(--wiki-font-size-20);
-  }
-  p,
-  > svg {
-    color: var(--wiki-color-text-secondary);
   }
 }
 .form,
@@ -152,97 +97,16 @@
   margin: 0;
   padding: 0;
 }
-.editorFields {
-  display: grid;
-  gap: var(--wiki-space-16);
-}
 .fields label {
   font-weight: 600;
 }
-.dropZone {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--wiki-space-12);
-  padding: var(--wiki-space-16) 0;
-  border-block: 1px solid var(--wiki-color-border-default);
-  h3 {
-    margin: 0;
-    font-size: var(--wiki-font-size-13);
-    font-weight: 600;
-    overflow-wrap: anywhere;
-  }
-  p {
-    margin: 0;
-  }
-  small,
-  p,
-  > svg {
-    color: var(--wiki-color-text-secondary);
-    font-size: var(--wiki-font-size-12);
-  }
-  > .error {
-    grid-column: 2 / -1;
-  }
-}
-.fileContent {
-  display: grid;
-  gap: var(--wiki-space-4);
-  min-width: 0;
-}
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: var(--wiki-space-8);
-  margin-top: var(--wiki-space-16);
-}
-.caption {
-  font-size: var(--wiki-font-size-12);
-  color: var(--wiki-color-text-secondary);
-  margin-right: auto;
-}
-.error,
-.dropZone .error {
+.error {
   color: var(--wiki-color-status-danger);
-  font-size: var(--wiki-font-size-12);
-}
-.editToolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--wiki-space-12);
-  margin-bottom: var(--wiki-space-24);
-}
-.editToolbar span {
-  color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
 }
 .form :focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
   outline-offset: 2px;
-}
-.chipRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8);
-  margin-bottom: var(--wiki-space-16);
-}
-.documentBody {
-  min-width: 0;
-  font-size: var(--wiki-font-size-16);
-  max-width: var(--wiki-layout-content-reading-width);
-  padding-bottom: var(--wiki-space-24);
-  line-height: var(--wiki-font-line-height-reading);
-  h2 {
-    font-size: var(--wiki-font-size-20);
-    line-height: 1.4;
-    margin: var(--wiki-space-24) 0 var(--wiki-space-12);
-  }
-  p {
-    margin: 0 0 var(--wiki-space-16);
-  }
 }
 .preservedText {
   white-space: pre-wrap;
@@ -251,18 +115,6 @@
 @container workspace (width < 720px) {
   .list li {
     grid-template-columns: minmax(0, 1fr) auto;
-  }
-  .fileName {
-    grid-column: 1 / -1;
-    max-width: 100%;
-    grid-row: 2;
-  }
-  .dropZone {
-    grid-template-columns: auto minmax(0, 1fr);
-    > button:where(:not([data-slot])) {
-      grid-column: 2;
-      justify-self: start;
-    }
   }
 }
 

@@ -11,8 +11,6 @@ export function AlertDialog(
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
 }
 
-export const AlertDialogTrigger = AlertDialogPrimitive.Trigger;
-
 export type AlertDialogContentProps = ComponentProps<
   typeof AlertDialogPrimitive.Content
 > & {

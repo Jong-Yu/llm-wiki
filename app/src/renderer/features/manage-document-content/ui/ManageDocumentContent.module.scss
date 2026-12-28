@@ -35,22 +35,6 @@
     outline-offset: 2px;
   }
 }
-.eyebrow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wiki-space-8);
-  margin-bottom: var(--wiki-space-12);
-  font-size: var(--wiki-font-size-12);
-  a:where(:not([data-slot])) {
-    color: var(--wiki-color-text-secondary);
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    gap: var(--wiki-space-8);
-    min-height: 32px;
-  }
-}
 .badge {
   display: inline-flex;
   padding: 2px 8px;
@@ -177,10 +161,6 @@
   min-width: 0;
   display: grid;
   gap: var(--wiki-space-16);
-}
-.editToolbar,
-.editToolbar {
-  margin: 0;
 }
 .metadataFields {
   box-sizing: border-box;

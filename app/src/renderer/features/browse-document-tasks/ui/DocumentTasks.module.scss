@@ -22,34 +22,6 @@
   }
 }
 
-.resultList,
-.warningList {
-  margin: 0;
-  padding-inline-start: var(--wiki-space-16);
-  li + li {
-    margin-top: var(--wiki-space-8);
-  }
-}
-
-.resultList {
-  list-style: none;
-  padding: 0;
-}
-
-.attemptList {
-  padding-inline-start: var(--wiki-space-24);
-  li {
-    overflow-wrap: anywhere;
-  }
-  > li {
-    margin-block: var(--wiki-space-16);
-  }
-  time {
-    margin-inline-start: var(--wiki-space-8);
-    color: var(--wiki-color-text-secondary);
-  }
-}
-
 .toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -78,8 +50,7 @@
 }
 
 .listNote,
-.meta,
-.secondary {
+.meta {
   color: var(--wiki-color-text-secondary);
 }
 
@@ -251,143 +222,14 @@
       font-size: var(--wiki-font-size-12);
     }
   }
-  li[data-state='complete'] .stepMark {
-    border-color: transparent;
-    background: var(--wiki-color-status-success-surface);
-    color: var(--wiki-color-status-success);
-  }
   li:is([data-state='current'], [data-state='unconfirmed']) {
     border-color: var(--wiki-color-action-primary);
-    .stepMark {
-      color: var(--wiki-color-action-primary);
-      border-color: currentColor;
-    }
   }
   li:is([data-state='failed'], [data-state='stopped'], [data-state='review']) {
     border-color: var(--wiki-color-status-warning);
     div > span {
       color: var(--wiki-color-status-warning);
     }
-  }
-}
-
-.stepMark {
-  // 시안 DH-13 단계 번호: 28 원 · 연한 테두리 · 13px 500
-  display: grid;
-  place-items: center;
-  flex: 0 0 28px;
-  height: 28px;
-  box-sizing: border-box;
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: 9999px;
-  color: var(--wiki-color-text-secondary);
-  font-size: var(--wiki-font-size-13);
-  font-weight: var(--wiki-font-weight-medium, 500);
-}
-
-.progressFocus {
-  padding: var(--wiki-space-24);
-  border-radius: var(--wiki-radius-8);
-  background: var(--wiki-color-surface-subtle);
-  min-width: 0;
-}
-
-.focusTitle {
-  margin: 0 0 var(--wiki-space-8);
-  min-height: 28px;
-  font-size: var(--wiki-font-size-20);
-  line-height: 28px;
-  font-weight: var(--wiki-font-weight-semibold);
-  overflow-wrap: anywhere;
-}
-
-.progressDescription {
-  margin: 0 0 var(--wiki-space-24);
-  min-height: 40px;
-  color: var(--wiki-color-text-secondary);
-  overflow-wrap: anywhere;
-  &[role='alert'] {
-    color: var(--wiki-color-status-danger);
-  }
-}
-
-.progressMeasure {
-  min-height: 100px;
-}
-
-.progressQuantity {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8) var(--wiki-space-16);
-  margin-bottom: var(--wiki-space-12);
-  font-variant-numeric: tabular-nums;
-  strong {
-    font-size: var(--wiki-font-size-24);
-    font-weight: var(--wiki-font-weight-semibold);
-  }
-}
-
-.progressTrack {
-  display: block;
-  appearance: none;
-  width: 100%;
-  height: var(--wiki-space-8);
-  border: 0;
-  border-radius: var(--wiki-radius-4);
-  overflow: hidden;
-  background: var(--wiki-color-border-default);
-  &::-webkit-progress-bar {
-    background: var(--wiki-color-border-default);
-  }
-  &::-webkit-progress-value {
-    background: var(--wiki-color-action-primary);
-    border-radius: inherit;
-  }
-  &::-moz-progress-bar {
-    background: var(--wiki-color-action-primary);
-  }
-}
-
-.measureCaption {
-  display: flex;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8);
-  margin-top: var(--wiki-space-8);
-  color: var(--wiki-color-text-secondary);
-  font-size: var(--wiki-font-size-12);
-}
-
-.progressOperation {
-  display: grid;
-  gap: var(--wiki-space-8);
-  color: var(--wiki-color-text-secondary);
-  strong {
-    color: var(--wiki-color-text-primary);
-    font-size: var(--wiki-font-size-20);
-    line-height: 28px;
-    font-weight: var(--wiki-font-weight-semibold);
-  }
-}
-
-.progressAction {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--wiki-space-16);
-  min-height: 40px;
-  margin-top: var(--wiki-space-12);
-  p {
-    margin: 0;
-    min-width: 0;
-    overflow-wrap: anywhere;
-    color: var(--wiki-color-text-secondary);
-  }
-  > a:where(:not([data-slot])),
-  > button:where(:not([data-slot])) {
-    flex-shrink: 0;
   }
 }
 
@@ -407,12 +249,6 @@
   display: inline-flex;
   align-items: center;
 }
-.loadingBlock {
-  height: var(--wiki-space-24);
-  width: 60%;
-  border-radius: var(--wiki-radius-4);
-  background: var(--wiki-color-border-default);
-}
 
 .savedLink {
   display: grid;
@@ -427,23 +263,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--wiki-space-8);
-}
-
-.reviewScopes {
-  overflow-wrap: anywhere;
-  line-height: var(--wiki-component-control-line-height);
-}
-
-.reviewUnits {
-  display: grid;
-  gap: var(--wiki-space-8);
-
-  pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    font: inherit;
-    line-height: var(--wiki-component-control-line-height);
-  }
 }
 
 .explanation h2 {
@@ -476,45 +295,6 @@
     svg {
       flex-shrink: 0;
     }
-  }
-}
-
-.previous {
-  border-top: 1px solid var(--wiki-color-border-default);
-  padding-top: var(--wiki-space-12);
-  color: var(--wiki-color-text-secondary);
-}
-
-.record {
-  border-top: 1px solid var(--wiki-color-border-default);
-  padding-top: var(--wiki-space-12);
-  summary {
-    cursor: pointer;
-    min-height: var(--wiki-component-control-height-small);
-    color: var(--wiki-color-text-secondary);
-  }
-  dl {
-    margin-top: var(--wiki-space-12);
-  }
-}
-
-.related,
-.activity {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8);
-}
-
-.activity {
-  flex-wrap: nowrap;
-  flex-shrink: 0;
-  white-space: nowrap;
-  a:where(:not([data-slot])) {
-    color: inherit;
-  }
-  .attention {
-    color: var(--wiki-color-status-warning);
   }
 }
 
@@ -579,18 +359,8 @@
       gap: var(--wiki-space-8);
     }
   }
-  .progressFocus {
-    padding: var(--wiki-space-16);
-  }
-  .progressAction {
-    flex-direction: column;
-    align-items: stretch;
-  }
   .results > div {
     grid-template-columns: 1fr;
     gap: var(--wiki-space-4);
-  }
-  .related > a:where(:not([data-slot])) {
-    flex: 1;
   }
 }

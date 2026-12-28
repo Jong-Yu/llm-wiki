@@ -30,10 +30,6 @@ function getBridge(): NotificationsBridge {
     throw new Error('알림은 최신 데스크톱 앱에서 확인해 주세요.');
   return window.wiki.notifications;
 }
-/** 서버 알림 지원 여부를 확인합니다. */
-export function hasNotificationsBridge(): boolean {
-  return !!window.wiki?.notifications;
-}
 export const notificationsGateway: NotificationsBridge = {
   recoverImages: (
     request: NotificationRecoverImagesRequest,

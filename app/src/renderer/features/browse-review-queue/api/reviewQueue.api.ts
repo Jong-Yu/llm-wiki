@@ -2,15 +2,8 @@ import { sameAccessRevision } from '@contracts/connection.contract';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { workspaceGateway } from '@renderer/platform/workspace';
-import {
-  reviewQueueSchema,
-  reviewStateSchema,
-  todoSchema,
-} from '../model/reviewQueue.schema';
-import {
-  presentReviewQueue,
-  presentTodo,
-} from '../model/reviewQueuePresentation';
+import { reviewStateSchema, todoSchema } from '../model/reviewQueue.schema';
+import { presentTodo } from '../model/reviewQueuePresentation';
 import type {
   ReviewQueuePage,
   ReviewQueueState,
@@ -132,104 +125,6 @@ function scopeKey(scope: ReviewScope): string {
     scope.viewpoint,
     scope.expectedScope.accessRevision ?? scope.expectedScope.policyRevision,
   ]);
-}
-
-/** 실제 tenant 집계 한 페이지만 조회하고 원시 종류·판본·범위 불일치를 거부합니다. */
-export async function readReviewQueuePage(
-  states: readonly ReviewQueueState[],
-  cursor: string | null,
-): Promise<ReviewQueuePage> {
-  const selected = reviewStateSchema
-    .array()
-    .min(1)
-    .max(3)
-    .parse([...states]);
-  if (new Set(selected).size !== selected.length)
-    throw new ReviewQueueError(
-      'invalid_request',
-      '중복되지 않은 검토 상태를 선택해 주세요.',
-    );
-  const scope = await readScope();
-  const result = await workspaceGateway
-    .execute({
-      connectionId: scope.connectionId,
-      expectedScope: scope.expectedScope,
-      operation: 'reviewQueue',
-      input: {
-        coverage: 'tenant',
-        documents: [],
-        correspondence_ids: [],
-        states: selected,
-        limit: 20,
-        cursor,
-      },
-    })
-    .catch(rethrowKnownFailure);
-  const latest = await readScope();
-  if (scopeKey(scope) !== scopeKey(latest))
-    throw new ReviewQueueError(
-      'scope_changed',
-      '조회 중 연결 범위가 변경되어 이전 검토 목록을 숨겼습니다.',
-    );
-  if (!result.ok)
-    throw new ReviewQueueError(
-      result.error.code,
-      result.error.message,
-      result.error.status,
-    );
-  const response = result.data;
-  const access = response.access;
-  if (
-    response.connectionId !== scope.connectionId ||
-    response.operation !== 'reviewQueue' ||
-    access.userId !== scope.expectedScope.userId ||
-    access.tenant !== scope.expectedScope.tenant ||
-    access.profileId !== scope.expectedScope.profileId ||
-    access.domain !== scope.domain ||
-    access.viewpoint !== scope.viewpoint ||
-    !sameAccessRevision(access, scope.expectedScope)
-  )
-    throw new ReviewQueueError(
-      'scope_changed',
-      '서버의 현재 조회 범위를 확인할 수 없어 이전 목록을 숨겼습니다.',
-    );
-  const parsed = reviewQueueSchema.safeParse(response.data);
-  if (!parsed.success)
-    throw new ReviewQueueError(
-      'invalid_response',
-      '검토 목록 응답의 항목과 버전을 확인할 수 없습니다.',
-    );
-  const value = parsed.data;
-  const keys = new Set(
-    value.items.map((item: (typeof value.items)[number]): string => item.key),
-  );
-  if (value.scope.tenant !== scope.expectedScope.tenant)
-    throw new ReviewQueueError(
-      'scope_changed',
-      '검토 목록의 작업 공간이 달라 이전 목록을 숨겼습니다.',
-    );
-  if (
-    JSON.stringify([...value.scope.states].sort()) !==
-      JSON.stringify([...selected].sort()) ||
-    keys.size !== value.items.length ||
-    value.total_items < value.items.length ||
-    value.items.some(
-      (item: (typeof value.items)[number]): boolean =>
-        !selected.includes(item.status),
-    ) ||
-    (cursor !== null && value.next_cursor === cursor) ||
-    (value.next_cursor !== null && value.items.length === 0) ||
-    value.scope_complete !== (value.skipped.length === 0) ||
-    value.complete !== (value.scope_complete && value.next_cursor === null)
-  )
-    throw new ReviewQueueError(
-      'invalid_response',
-      '검토 목록의 선택 범위 또는 페이지 상태가 일치하지 않습니다.',
-    );
-  return {
-    ...presentReviewQueue(value, scopeKey(scope)),
-    canJudge: scope.canJudge,
-  };
 }
 
 /** 할 일 묶음 조회의 거르기입니다(종류·문서·글자). 바뀌면 첫 쪽부터 다시 읽습니다. */

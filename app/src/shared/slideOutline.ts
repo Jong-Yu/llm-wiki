@@ -251,11 +251,6 @@ function bodyLines(block: TextBlock): string[] {
   );
 }
 
-/** 실제 본문 폭에서 줄바꿈을 적용한 줄 수입니다. */
-export function lineCount(block: OutlineBlock): number {
-  return block.kind === 'table' ? block.rows.length : bodyLines(block).length;
-}
-
 /**
  * 제목(H1)은 표지, H2는 슬라이드, H3 이하는 슬라이드 안의 굵은 줄입니다.
  * 내용이 많으면 같은 제목에 "(계속)"을 붙여 슬라이드를 나누고, 표는 셀 줄 수와 행 높이에 맞춰 별도 슬라이드에 둡니다.

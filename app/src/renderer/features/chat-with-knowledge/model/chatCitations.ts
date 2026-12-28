@@ -94,13 +94,6 @@ export function citationTitle(value: KnowledgeValue): string {
     ? documentDisplayName(document, citationText(value, 'title') || undefined)
     : '근거 자료';
 }
-/** 근거 이름 옆에는 실제로 저장된 위치만 표시합니다. */
-export function citationChip(value: KnowledgeValue): string {
-  const name = citationTitle(value);
-  if (citationText(value, 'kind') === 'web') return `웹 · ${name}`;
-  const lines = citationLines(value);
-  return lines ? `${name} · ${lines}` : name;
-}
 /** 기계 주장·전문가 Action log·문서 인용을 같은 종류로 표시하지 않습니다. */
 export function citationKind(value: KnowledgeValue): string {
   const kind = citationText(value, 'kind');

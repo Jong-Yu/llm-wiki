@@ -34,27 +34,6 @@
   color: var(--wiki-color-text-secondary);
 }
 // 대상 문서와 문서의 AI 작업은 문서 상세와 같은 알약 칩으로 보입니다.
-.toolbarLink {
-  box-sizing: border-box;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--wiki-space-6);
-  min-height: 28px;
-  padding: 3px 12px;
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: 999px;
-  font-size: var(--wiki-font-size-13);
-  text-decoration: none;
-}
-.toolbarLink {
-  border-color: color-mix(
-    in srgb,
-    var(--wiki-color-action-primary) 35%,
-    transparent
-  );
-  background: var(--wiki-color-action-surface);
-  color: var(--wiki-color-action-primary);
-}
 .toolbar > :nth-child(3) {
   margin-left: auto;
 }
@@ -299,14 +278,6 @@
   margin: 0 0 var(--wiki-space-24);
 }
 // 원문 전체 비교 밖의 기술 정보는 한 묶음으로 접어 두고 필요할 때만 엽니다.
-.advanced > summary {
-  color: var(--wiki-color-text-secondary);
-}
-.advancedBody {
-  display: grid;
-  gap: var(--wiki-space-12);
-  padding-top: var(--wiki-space-12);
-}
 .initialContent > h2 {
   margin-bottom: var(--wiki-space-16);
 }
@@ -437,36 +408,7 @@
   padding: 0;
   overflow: visible;
 }
-.applyStep {
-  display: grid;
-  gap: var(--wiki-space-12);
-  margin-block: var(--wiki-space-16);
-  padding: var(--wiki-space-16);
-  border: 1.5px solid var(--wiki-color-action-primary);
-  border-radius: var(--wiki-radius-8);
-  background-color: var(--wiki-color-action-surface);
-}
-.applyStep h2 {
-  margin: 0;
-}
-.applyStep .form {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--wiki-space-12);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
 // 확인 체크를 맨 위 한 줄에 두고 그 아래에 두 버튼을 나란히 놓습니다.
-.applyStep .form label {
-  order: -1;
-  flex: 1 1 100%;
-  flex-direction: row;
-  align-items: center;
-  gap: var(--wiki-space-8);
-}
 // 진단·기록은 접을 수 있는 구역으로 두고 본문처럼 길게 늘어놓지 않습니다.
 .content > .form:has(> .executionPrepare:only-child:not([open])) {
   margin-bottom: var(--wiki-space-8);

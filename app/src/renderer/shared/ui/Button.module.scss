@@ -12,16 +12,6 @@
   @include button.primary;
 }
 
-.secondary {
-  color: var(--wiki-color-text-secondary);
-  background: transparent;
-  border-color: var(--wiki-color-border-control);
-}
-
-.secondary:enabled:hover {
-  background: var(--wiki-color-surface-hover);
-}
-
 .small {
   min-height: var(--wiki-component-control-height-small);
   padding-block: 5px;

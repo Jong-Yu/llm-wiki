@@ -154,19 +154,6 @@
 .info i {
   background-color: var(--wiki-color-action-primary);
 }
-.warn i {
-  background-color: var(--wiki-color-status-warning);
-}
-.bad i {
-  background-color: var(--wiki-color-status-danger);
-}
-.titleGroup {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
 .actions {
   display: flex;
   align-items: center;
@@ -501,13 +488,6 @@ article.assistant > .answer {
     background-color: var(--wiki-color-surface-hover);
   }
 }
-.evidenceActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 4px;
-}
 .citation {
   border: 0;
   border-radius: var(--wiki-component-control-radius);
@@ -519,52 +499,6 @@ article.assistant > .answer {
   font-size: 12px;
   min-width: 32px;
   line-height: 20px;
-}
-.empty {
-  box-sizing: border-box;
-  min-height: 100%;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  flex-direction: column;
-  text-align: center;
-  color: var(--wiki-color-text-secondary);
-  padding: 16px;
-  h2 {
-    font-size: 20px;
-    line-height: 31px;
-    color: var(--wiki-color-text-primary);
-    font-weight: 650;
-    margin-bottom: 6px;
-  }
-  p {
-    font-size: 13px;
-    line-height: 20px;
-  }
-  small {
-    display: block;
-    margin-top: 14px;
-    font-size: 12px;
-  }
-}
-.examples {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: var(--wiki-space-8);
-  margin-top: 20px;
-}
-.root .example {
-  min-height: 0;
-  padding: 5px 12px;
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--wiki-color-text-primary);
-  font-size: 12px;
-  &:hover:not(:disabled) {
-    background-color: var(--wiki-color-surface-hover);
-  }
 }
 // 보낸 질문에 적용한 답변 양식 이름입니다.
 .templateTag {
@@ -588,9 +522,6 @@ article.assistant > .answer {
 .footerNotice {
   flex-shrink: 0;
   margin-bottom: var(--wiki-space-12);
-}
-.inAnswer {
-  margin-bottom: var(--wiki-space-8);
 }
 .evidenceCard {
   display: grid;
@@ -725,69 +656,6 @@ article.assistant > .answer {
     }
   }
 }
-.historyHeaderActions {
-  display: flex;
-  align-items: center;
-  gap: 0;
-}
-.historyItem {
-  display: flex;
-  align-items: center;
-  flex: none;
-  gap: 8px;
-  width: 100%;
-  box-sizing: border-box;
-  text-align: left;
-  padding: 8px 10px;
-  color: var(--wiki-color-text-secondary);
-  background-color: transparent;
-  border: 0;
-  border-radius: 6px;
-  min-height: 40px;
-  cursor: pointer;
-  > svg {
-    flex: none;
-    opacity: 0.75;
-  }
-  &[aria-pressed='true'] {
-    color: var(--wiki-color-text-primary);
-    background-color: var(--wiki-color-surface-hover);
-    .historyTitle {
-      font-weight: 600;
-    }
-    > svg {
-      color: var(--wiki-color-action-primary);
-      opacity: 1;
-    }
-  }
-}
-.historyTitle {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  font-weight: 400;
-}
-.historyMark {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background-color: var(--wiki-color-action-primary);
-}
-.historyMark[data-mark='running'] {
-  background-color: var(--wiki-color-status-warning);
-}
-.historyMark[data-mark='failed'] {
-  background-color: var(--wiki-color-status-danger);
-}
-.historyDraft {
-  flex: none;
-  font-size: 10px;
-  line-height: 16px;
-  color: var(--wiki-color-text-secondary);
-}
 .connectionEmpty {
   padding: 24px;
   font-family: var(--wiki-font-family-ui);
@@ -832,9 +700,6 @@ article.assistant > .answer {
     border-left: 0;
   }
 }
-.historyItem:hover:not(:disabled):not([aria-pressed='true']) {
-  background-color: var(--wiki-color-surface-hover);
-}
 .root :is(button, a):where(:not([data-slot])):focus-visible {
   outline: 2px solid var(--wiki-color-action-primary);
   outline-offset: 2px;
@@ -848,79 +713,10 @@ article.assistant > .answer {
 }
 
 /* 대화가 없을 때의 짧은 안내 */
-.historyEmpty {
-  display: grid;
-  justify-items: center;
-  gap: var(--wiki-space-4);
-  padding: var(--wiki-space-32) var(--wiki-space-16);
-  text-align: center;
-  color: var(--wiki-color-text-secondary);
-  strong {
-    color: var(--wiki-color-text-primary);
-  }
-}
-.evidenceLabel {
-  font-size: 12px;
-  color: var(--wiki-color-text-secondary);
-}
 .filePreview {
   margin-top: var(--wiki-space-8);
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-13);
-}
-
-.fileCard {
-  display: flex;
-  align-items: center;
-  gap: var(--wiki-space-12);
-  margin-top: var(--wiki-space-8);
-  padding: var(--wiki-space-12) var(--wiki-space-16);
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: 12px;
-  background-color: var(--wiki-color-surface-hover);
-}
-.fileTile {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 34px;
-  height: 40px;
-  border-radius: 7px;
-  background-color: var(--wiki-color-status-success-surface);
-  color: var(--wiki-color-status-success);
-  font-family: var(--wiki-font-family-mono, ui-monospace, monospace);
-  font-size: 11px;
-  font-weight: 700;
-}
-.fileText {
-  flex: 1;
-  min-width: 0;
-  strong,
-  .previewTrigger {
-    display: block;
-    max-width: 100%;
-    overflow: hidden;
-    font-size: 14px;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  small {
-    color: var(--wiki-color-text-secondary);
-    font-size: var(--wiki-font-size-12);
-  }
-}
-.answerActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8);
-  margin-top: var(--wiki-space-8);
-}
-.answerActions .button {
-  min-height: 28px;
-  padding: 4px 12px;
-  line-height: 18px;
-  font-size: 12px;
 }
 .root .action {
   display: inline-flex;
@@ -939,43 +735,6 @@ article.assistant > .answer {
     color: var(--wiki-color-text-primary);
   }
 }
-.root .actionBox {
-  border-color: var(--wiki-color-border-control);
-  color: var(--wiki-color-text-primary);
-}
-.downloadMenu {
-  position: relative;
-}
-.formatMenu {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  box-sizing: border-box;
-  min-width: 180px;
-  max-width: calc(100vw - 16px);
-  max-height: min(320px, calc(100dvh - 16px));
-  overflow: auto;
-  padding: 4px;
-  border: 1px solid var(--wiki-color-border-control);
-  border-radius: 10px;
-  background-color: var(--wiki-color-surface-canvas);
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.25);
-}
-.root .formatItem {
-  display: block;
-  width: 100%;
-  min-height: 0;
-  padding: 7px 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--wiki-color-text-primary);
-  font-size: var(--wiki-font-size-13);
-  text-align: left;
-  &:hover {
-    background-color: var(--wiki-color-surface-hover);
-  }
-}
 .root .citation {
   padding-inline: var(--wiki-space-8);
   max-width: 100%;
@@ -992,19 +751,6 @@ article.assistant > .answer {
   }
   .root .questionToggle {
     min-height: var(--wiki-component-control-height-touch);
-  }
-}
-
-.fileText .previewTrigger {
-  padding: 0;
-  min-height: 0;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  text-align: start;
-  font-weight: 700;
-  &:hover {
-    text-decoration: underline;
   }
 }
 
