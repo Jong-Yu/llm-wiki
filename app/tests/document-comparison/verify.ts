@@ -2388,7 +2388,10 @@ async function verify(): Promise<void> {
     expected_revision: null,
   });
   await js("location.hash='#/document?path=empty-fixture.md'");
-  await until('!!document.querySelector(\'[aria-label="문서 본문"]\')');
+  // 빈 문서에는 본문 영역이 없습니다. 이전 문서의 본문이 잠깐 남은 것을 도착으로 보지 않습니다.
+  await until(
+    "document.body.innerText.includes('본문 쓰기')",
+  );
   await click('본문 편집');
   await click('변경 확인');
   await until("document.body.innerText.includes('두 본문 모두 비어 있습니다')");
