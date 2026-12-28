@@ -10,7 +10,7 @@ from copy import deepcopy
 import unicodedata
 
 from core.common.json_codec import canonical_json_hash
-from core.common.read_index import read_index, CanonicalIndexUnavailable
+from core.common.read_index import read_index
 from core.common.read_changes import lock_stamp
 from core.modules.documents.listing import (CatalogChangedError, InvalidCursorError,
                                            _decode_cursor, _encode_cursor)
@@ -18,11 +18,11 @@ from core.modules.knowledge.schema import ConceptValidationError
 from core.modules.knowledge.schema import token as revision_token
 from core.modules.ontology.anchors import normalize_anchor
 from core.modules.reviews.values import actor_basis, _actor
-from .ontology_exploration_index import NAMESPACE, observations, signature
+from .index_refresh import refresh
+from .ontology_exploration_index import NAMESPACE
 from .values import _claim_origin, _display_collection
 
 
-_RETRY_CAPTURE_CODES = frozenset({"read_error", "permission_denied", "not_found", "observation_failed"})
 # 서버가 허용하는 개념 유형 9가지. 유형별 개수·개념 표 거르기는 이 값만 받는다.
 CONCEPT_TYPES = ("person", "organization", "system", "physical_object", "substance", "place",
                  "process", "concept", "document")
@@ -150,48 +150,11 @@ def _project(owner, document, stamp):
         "concept_count": len(concepts), "relation_count": len(edges), "anchor_count": len(anchors)}
 
 
-class IndexPreparationStopped(Exception):
-    """종료 시 완성된 파생 행은 보존하고 다음 준비에서 나머지를 계속한다."""
-
-
 def _ensure(owner, index, scope, should_stop=None):
-    observed = observations(owner.store)
-    files = observed["files"]
-    history = defaultdict(list)
-    for path, value in sorted(files.items()):
-        if path.startswith("_history/"):
-            history[path[len("_history/"):].rpartition("/")[0]].append((path, value))
-    documents = sorted(path[5:] for path in files if path.startswith("wiki/") and path.endswith(".md"))
-    manifests = index.lookup(NAMESPACE, scope, filters={"state": "manifest"})
-    active = set(documents)
-    for key, (_, manifest) in list(manifests.items()):
-        if manifest["owner"] not in active:
-            index.replace_owner(NAMESPACE, scope, manifest["owner"], [])
-            del manifests[key]
-    for document in documents:
-        if should_stop is not None and should_stop():
-            raise IndexPreparationStopped()
-        key = "m:" + document
-        previous = manifests.get(key)
-        previous_value = previous[1] if previous else {}
-        current = signature(files, document, previous_value.get("document_id"), history=history[document])
-        # File metadata cannot prove that a transient read/permission failure
-        # persists. Keep the failed projection visible for this response, but
-        # retry its canonical capture on the next request without requiring a
-        # source write. Deterministic stale/missing/corrupt states still reuse
-        # their observed signature until the underlying files change.
-        retry_capture = any(item["code"] in _RETRY_CAPTURE_CODES for item in previous_value.get("skipped", []))
-        if previous and previous[0] == current and not retry_capture:
-            continue
-        rows, manifest = _project(owner, document, files["wiki/" + document][3])
-        current = signature(files, document, manifest.get("document_id"), history=history[document])
-        index.replace_owner(NAMESPACE, scope, document,
-            [(row_key, current, payload) for row_key, payload in [*rows, (key, manifest)]])
-        manifests[key] = current, manifest
-    expected_rows = sum(2 + value["concept_count"] + value["relation_count"] + value["anchor_count"]
-                        for _, value in manifests.values())
-    if index.count(NAMESPACE, scope) != expected_rows:
-        raise CanonicalIndexUnavailable("Ontology projection rows are incomplete", reason="corrupt")
+    observed, manifests = refresh(owner.store, index, NAMESPACE, scope,
+        manifest_key=lambda document: "m:" + document, should_stop=should_stop,
+        project=lambda document, files: _project(owner, document, files["wiki/" + document][3]),
+        row_count=lambda value: 2 + value["concept_count"] + value["relation_count"] + value["anchor_count"])
     skipped = [*observed["skipped"], *(item for _, value in manifests.values() for item in value["skipped"])]
     unique = {(item["document"], item["code"]): item for item in skipped}
     coverage = {"complete": not unique, "skipped": [unique[key] for key in sorted(unique)],

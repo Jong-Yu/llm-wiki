@@ -18,6 +18,7 @@ from core.modules.access.policy import AccessDenied, AccessPolicy, PolicyError
 from core.modules.documents.store import RevisionConflictError
 from core.modules.knowledge.concepts import ConceptStore
 from core.modules.knowledge import ontology_exploration as exploration
+from core.modules.knowledge.index_refresh import IndexPreparationStopped
 from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.runtime.application import create_application
@@ -277,7 +278,7 @@ s.save('a.md', before.content+'Other Python writer.\\n', expected_revision=befor
             nonlocal count
             count += 1
             return count >= 3
-        with self.assertRaises(exploration.IndexPreparationStopped):
+        with self.assertRaises(IndexPreparationStopped):
             exploration.prepare_index(self.service, should_stop=cancelled)
         self.assertEqual(before, self.canonical())
         self.worker.run_once()

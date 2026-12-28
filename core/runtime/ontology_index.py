@@ -18,7 +18,8 @@ from core.common.read_metrics import collect
 from core.common.read_snapshots import RECONCILE_SECONDS
 from core.modules.documents.store import StorageBusyError, WikiStore
 from core.modules.knowledge.concepts import ConceptStore
-from core.modules.knowledge.ontology_exploration import IndexPreparationStopped, prepare_index
+from core.modules.knowledge.index_refresh import IndexPreparationStopped
+from core.modules.knowledge.ontology_exploration import prepare_index
 
 
 LOGGER = logging.getLogger("core.ontology_index")

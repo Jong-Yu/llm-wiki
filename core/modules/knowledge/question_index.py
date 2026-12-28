@@ -7,10 +7,11 @@ import re
 import unicodedata
 
 from core.common.json_codec import canonical_json_hash
-from core.common.read_index import read_index, CanonicalIndexUnavailable
+from core.common.read_index import read_index
 from core.modules.reviews.values import actor_basis, _actor
 from .concepts import ConceptStore
-from .ontology_exploration_index import observations, signature
+from .index_refresh import refresh
+from .ontology_exploration_index import observations
 from .values import _authored_entities, _relation_creations
 
 NAMESPACE = "question_grounding_v1"
@@ -159,46 +160,20 @@ def _project(owner, document):
         "ref": ref, "status": graph.get("status", "unavailable"), "attention": attention,
         "term_count": min(len(ordered), MAX_TERMS),
         "skipped": omissions, "truncated": limited or capture.truncated, "row_count": len(rows) + 1}
-    rows.append(("manifest", manifest))
     return rows, manifest
 
 
 def ensure_locked(store, actor, index, *, should_stop=None):
     """기존 변경 관측과 문서별 교체를 사용하며 Wiki 잠금을 다시 잡지 않는다."""
-    observed = observations(store)
-    files, scope = observed["files"], _scope(actor)
-    history = defaultdict(list)
-    for path, value in sorted(files.items()):
-        if path.startswith("_history/"):
-            history[path[9:].rpartition("/")[0]].append((path, value))
-    documents = sorted(p[5:] for p in files if p.startswith("wiki/") and p.endswith(".md"))
-    manifests = index.lookup(NAMESPACE, scope, filters={"state": "manifest"})
-    active = set(documents)
-    for key, (_, previous) in list(manifests.items()):
-        if previous["owner"] not in active:
-            index.replace_owner(NAMESPACE, scope, previous["owner"], [])
-            del manifests[key]
     owner = ConceptStore(store, actor)
-    for document in documents:
-        if should_stop is not None and should_stop():
-            from .ontology_exploration import IndexPreparationStopped
-            raise IndexPreparationStopped()
-        key = document + ":manifest"
-        old = manifests.get(key)
-        before = old[1] if old else {}
-        stamp = signature(files, document, before.get("document_id"), history=history[document])
-        retry = any(s["code"] in {"read_error", "permission_denied", "not_found", "observation_failed"}
-                    for s in before.get("skipped", []))
-        if old and old[0] == stamp and before.get("projection_version") == PROJECTION_VERSION and not retry:
-            continue
+
+    def project(document, files):
         rows, manifest = _project(owner, document)
-        stamp = signature(files, document, manifest.get("document_id"), history=history[document])
-        index.replace_owner(NAMESPACE, scope, document,
-            [(document + ":" + key, stamp, row) for key, row in rows])
-        manifests[key] = stamp, manifest
-    if index.count(NAMESPACE, scope) != sum(m["row_count"] for _, m in manifests.values()):
-        raise CanonicalIndexUnavailable("Question projection rows are incomplete", reason="corrupt")
-    return observed, manifests
+        return [(document + ":" + key, row) for key, row in rows], manifest
+
+    return refresh(store, index, NAMESPACE, _scope(actor), manifest_key=lambda document: document + ":manifest",
+        project=project, row_count=lambda manifest: manifest["row_count"], should_stop=should_stop,
+        current=lambda manifest: manifest.get("projection_version") == PROJECTION_VERSION)
 
 
 def _body_scores(postings, term_counts, k1=1.2, b=0.3):
