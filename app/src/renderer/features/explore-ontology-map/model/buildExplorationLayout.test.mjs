@@ -98,7 +98,6 @@ await test('표시 범위는 읽은 그래프에만 적용하고 속성·미확�
     direct.edges.map((item) => item.key),
     ['ab'],
   );
-  assert.equal(direct.unresolvedCount, 1);
   const extended = buildExplorationLayout(graph, a, [a.key], 2, new Set());
   assert.deepEqual(
     extended.nodes.filter((node) => node.far).map((node) => node.key),

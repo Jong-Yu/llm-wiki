@@ -173,7 +173,7 @@ export function resolveExplorationAnchor(
 }
 
 /** 시작점별로 읽은 페이지를 보관해 중복 관계와 같은 이름의 타 문서 개체를 구분합니다. */
-function graphFromSeeds(seeds: ExplorationSeed[]): OntologyCanvasGraph {
+export function graphFromSeeds(seeds: ExplorationSeed[]): OntologyCanvasGraph {
   const concepts = new Map<string, MapConcept>();
   const edges = new Map<string, MapEdge>();
   for (const seed of seeds) {
@@ -226,7 +226,7 @@ function graphFromSeeds(seeds: ExplorationSeed[]): OntologyCanvasGraph {
 }
 
 /** 관계 페이지의 문서 해시를 전체 검색 해시로 비교하지 않고 관측 당시 검색 기준을 보관합니다. */
-function explorationSeedFromPage(
+export function explorationSeedFromPage(
   concept: OntologyMapConcept,
   page: OntologyNeighborPage,
   previous: ExplorationSeed | null,
@@ -288,7 +288,7 @@ function explorationSeedFromPage(
 }
 
 /** 실제 전체 검색 기준의 변경이나 명시적 판본 오류가 있을 때만 새로 읽기를 안내합니다. */
-function explorationSeedIsStale(
+export function explorationSeedIsStale(
   seed: ExplorationSeed,
   searchIndex: string | null,
 ): boolean {

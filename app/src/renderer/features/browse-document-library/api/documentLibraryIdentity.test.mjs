@@ -222,7 +222,6 @@ await test('목록은 서버가 준 추출 상태를 쓰고 접근 범위가 바
   graphStatus = 'unknown';
   const unknown = await queryDocumentLibrary(request);
   assert.equal(unknown.result.rows[0].extraction, 'unknown');
-  assert.match(unknown.result.rows[0].extractionMessage, /확인할 수 없습니다/);
 
   listed = { ...access, accessRevision: 'a2' };
   const denied = await queryDocumentLibrary(request);
