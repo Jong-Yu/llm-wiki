@@ -301,7 +301,7 @@ def _fix_slots(original, numbers, directory, cache, cancel_file):
     return {slot["id"] for binding in bindings for slot in binding["slots"]}
 
 
-def _prepare(original, numbers, directory, language, cancel_file):
+def _prepare(original, numbers, directory, cancel_file):
     """기존 OCR 결과를 고정하고 저신뢰 그림만 원본 해상도의 비공개 파일로 남긴다."""
     from PIL import Image
     cache, images = {}, []
@@ -505,7 +505,7 @@ async def _supervise(operation, cancel_file, timeout):
 
 async def recover_images(*, base_url, tenant, token, request, work_dir, profile=None, cancel_file=None,
                          provider="codex", cli=None, model=None, timeout=DEFAULT_TIMEOUT,
-                         ocr_language="kor+eng", on_event=None, http=None, adapter=None):
+                         ocr_language="kor+eng", http=None, adapter=None):
     """현재 접근권·원본 hash를 전후 확인한다. 서버에는 GET만 하며 모든 로컬 원본을 정리한다."""
     validate_request(request)
     base_url = server_url(base_url)
@@ -570,7 +570,7 @@ def _worker():
         request = json.loads(raw)
         original, directory = Path(request["original"]), Path(request["directory"])
         if request["mode"] == "prepare":
-            value = _prepare(original, request["numbers"], directory, request["language"], request["cancel_file"])
+            value = _prepare(original, request["numbers"], directory, request["cancel_file"])
         elif request["mode"] == "assemble":
             value = _assemble(original, request["numbers"], directory, request["cancel_file"], request["replacements"])
         else:

@@ -208,7 +208,7 @@ class ResultStore:
                     # 큰 진단은 불변 제출에서 복원한다. 저장 전 거부를 미확인 상태로 남기지 않는다.
                     record["diagnostics"] = None
                     rule_checks.start(record["validation_report"], "R-A05")
-                    self._reject(record, directory, stage, "diagnostic_limit")
+                    self._reject(record, directory, "diagnostic_limit")
                     self._raise_record(record)
             # 접수 근거를 기록한 뒤에만 원문·그래프를 쓴다. 불명확한 결과는 조회로 확인한다.
             self._write_receipt(directory / "receipt.json", record)
@@ -217,11 +217,11 @@ class ResultStore:
             try:
                 return _ResultSave(self, job, actor, payload, record, directory, authorize).run()
             except (AccessDenied, PolicyError) as error:
-                self._reject(record, directory, stage, "access_denied" if isinstance(error, AccessDenied) else "access_unavailable")
+                self._reject(record, directory, "access_denied" if isinstance(error, AccessDenied) else "access_unavailable")
                 raise
             except StorageBusyError:
                 # 다른 쓰기가 잠금을 보유한 경우다. 입력 기준을 바꾸지 않고 나중에 재시도한다.
-                self._reject(record, directory, stage, "storage_busy", state="storage_busy")
+                self._reject(record, directory, "storage_busy", state="storage_busy")
                 raise
             except (ResultError, inputs_limits.InputConflictError, job_limits.JobConflictError,
                     ValueError, TypeError, RevisionConflictError) as error:
@@ -231,7 +231,7 @@ class ResultStore:
                     return self._response(record, job, replayed=False)
                 code = ("conflict" if isinstance(error, RevisionConflictError) else getattr(error, "code", None)
                         or ("invalid_ontology" if isinstance(error, OntologyValidationError) else "invalid_submission"))
-                self._reject(record, directory, stage, code, details=getattr(error, "details", {}))
+                self._reject(record, directory, code, details=getattr(error, "details", {}))
                 # from error는 이번 오류의 원인이 된 원래 예외도 함께 추적할 수 있게 남긴다.
                 raise ResultError(code, request_id=request_id, state="rejected",
                                   validation_report=record["validation_report"]) from error
@@ -242,7 +242,7 @@ class ResultStore:
                 self._best_effort_receipt(directory, record)
                 return self._response(record, job, replayed=False)
 
-    def _reject(self, record, directory, stage, code, *, state="rejected", details=None):
+    def _reject(self, record, directory, code, *, state="rejected", details=None):
         """저장 전 거부 사유를 기록한다. 원시 제출이나 기존 위키/그래프는 삭제하지 않는다."""
         record.update(state=state, saved=False, error_code=code)
         rule_checks.failure(record["validation_report"], code)

@@ -88,7 +88,7 @@ async def _store_result(client, tool, arguments, directory):
 
 
 async def run_analysis(http, client, *, tenant, job_id, run_id, directory, original, source_ref,
-                       job_revision, lease_revision, fixed_input, adapter, profile=None, context_documents=None,
+                       job_revision, lease_revision, fixed_input, adapter, context_documents=None,
                        completed_stages=None, prior_receipts=None, semantic_check=False, input_view="full",
                        rules_view="full", execution_configuration=None, execution_config_sha256=None,
                        session_registry=None, timings=None, part_cache=None, lease=None):

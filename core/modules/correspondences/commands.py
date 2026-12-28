@@ -64,7 +64,7 @@ def _mutate(owner, cid, operation, change, expected):
                 raise FileNotFoundError("Correspondence not found")
             # Recompute both permitted token forms; never guess token kind from a hash.
             try:
-                plan, deps, prepared = owner._prepared(cid, raw, ledger, operation, change, ctx, validate=False)
+                _, deps, prepared = owner._prepared(cid, raw, ledger, operation, change, ctx, validate=False)
             except _SupersededTarget as error:
                 raise CorrespondenceConflictError(cid, expected, None) from error
             allowed = [prepared] if prepared is not None else []

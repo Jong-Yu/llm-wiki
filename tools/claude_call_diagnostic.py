@@ -132,7 +132,7 @@ def select_settings(runtime, environment):
             "claude": str(native) if native.is_file() else "claude", "model": None}, "bundled_default", 0
 
 
-def app_environment(settings, source):
+def app_environment(source):
     """Match RuntimeSettingsService.environment without forwarding server/API secrets."""
     result = {key: source[key] for key in _APP_ENV if source.get(key)}
     result["PYTHONNOUSERSITE"] = "1"
@@ -334,7 +334,7 @@ def collect(runtime, test=False, *, source_environment=None, worker=False):
     previous_directory = Path.cwd()
     try:
         # Devnull also suppresses unexpected imported-library output, without retaining it.
-        with _environment(app_environment(settings, source)), open(os.devnull, "w") as sink, \
+        with _environment(app_environment(source)), open(os.devnull, "w") as sink, \
                 redirect_stdout(sink), redirect_stderr(sink):
             os.chdir(selected)
             imported_path = str(selected.resolve())
@@ -406,7 +406,7 @@ def main(argv=None):
             arguments.append("--open-report")
         existing = {candidate for candidate in _report_candidates(output) if candidate.exists()}
         try:
-            child = subprocess.run(arguments, cwd=settings["root"], env=app_environment(settings, os.environ),
+            child = subprocess.run(arguments, cwd=settings["root"], env=app_environment(os.environ),
                                    timeout=60, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
             if child.returncode in (0, 1) and any(candidate.exists() for candidate in _report_candidates(output)
                                                   if candidate not in existing):

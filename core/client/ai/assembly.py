@@ -162,11 +162,6 @@ def _stage_schema(manifest, components, stage, target_document, *, sentence_targ
     return schema, "published_ruleset", source["revision"]
 
 
-def _cli_schema(schema, stage):
-    """버전별 허용 형식을 가진 발행 스키마의 사본을 CLI에 제공한다."""
-    return deepcopy(schema)
-
-
 def _sentence_input(fixed, manifest, components, trusted, schema, document, revision, target, expected_hash):
     """전체 파일은 로컬에서 검증하고 모델 자료는 선택한 문장과 그 좌표로 새로 만든다."""
     from core.modules.analysis_proposals.sentences import sentence_window
@@ -201,7 +196,7 @@ def _sentence_input(fixed, manifest, components, trusted, schema, document, revi
         "published_schema_sha256": sha256(components["rules/submission.schema.json"].encode()).hexdigest(),
         "observation": "client_assembled_input", "model_execution_certified": False,
         "cache_prefix_characters": len(common)}
-    return {"prompt": prompt, "schema": schema, "cli_schema": _cli_schema(schema, "extract_ontology"),
+    return {"prompt": prompt, "schema": schema, "cli_schema": deepcopy(schema),
             "manifest": manifest, "assembly": assembly, "cache_prefix_characters": len(common)}
 
 
@@ -235,7 +230,7 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
                                source_revision, sentence_target, sentence_sha256)
     # 전체 규약을 자료에서 먼저 분리한다. 선택에서 제외한 규약을 DATA로 다시 보내지 않는다.
     data = {name: value for name, value in components.items() if name not in trusted}
-    cli_schema = _cli_schema(schema, stage)
+    cli_schema = deepcopy(schema)
     trusted, rules_audit = select_rules(trusted, stage=stage, view=rules_view, output_schema=cli_schema)
     from . import input_view as views
     # 추출 단계에서만 명시 보기를 사용한다. 다른 단계의 원래 입력 계약은 유지한다.

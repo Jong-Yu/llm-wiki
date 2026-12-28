@@ -507,31 +507,26 @@ def xlsx(path, result, *, picture_text=None):
     values = load_workbook(BytesIO(raw), read_only=True, data_only=True, keep_links=False)
     raw_formulas, populated_bounds = {}, {}
     structure, structure_text = None, ""
-    safe_view = True
     result.result["execution"]["converter"] = "openpyxl"
     try:
         try:
             raw_formulas = xlsx_view.raw_formula_cells(path)
         except (OSError, ValueError, KeyError, ElementTree.ParseError, StopIteration):
             result.note("original_formula_cache_metadata_not_read", "workbook")
-            safe_view = False
         try:
             structure = xlsx_view.read_structure(path, populated_bounds=populated_bounds)
             structure_text = xlsx_view.structure_markdown(structure)
             for issue in structure["issues"]:
                 result.note(issue["code"], issue["scope"])
-                safe_view = False
         except CheckpointError:
             raise
         except (OSError, ValueError, KeyError, ElementTree.ParseError, StopIteration):
             result.note("original_workbook_structure_not_read", "workbook")
-            safe_view = False
         for sheet_index, sheet in enumerate(formulas, 1):
             # 저장된 dimension이 실제 값보다 작아도 수식과 캐시를 같은 범위로 읽는다.
             rows, columns = populated_bounds.get(sheet.title, (sheet.max_row, sheet.max_column))
             if len(sheet.title) > 200 or (rows or 0) * (columns or 0) > 1_000_000:
                 result.note("worksheet_dimension_limit", f"sheet {sheet_index}")
-                safe_view = False
                 continue
             if rows == 0:
                 continue

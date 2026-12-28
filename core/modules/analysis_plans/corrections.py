@@ -181,7 +181,7 @@ def load(plans, reference, *, workflow_id, source_ref, conversion_ref, report, p
     """보정 본문·소유 관점·원보고 위치/hash를 함께 확인한다. 구 page 보정도 그대로 읽는다."""
     validate_reference(reference)
     selected = target(selected_target if selected_target is not None else dict(page=page))
-    manifest, actual, components = plans._load_locked('corrections',
+    manifest, _, components = plans._load_locked('corrections',
         reference['correction_id'], reference['correction_revision'])
     bound = binding(report, selected)
     content = components.get('text')

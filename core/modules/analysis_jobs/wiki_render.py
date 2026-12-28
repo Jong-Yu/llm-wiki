@@ -672,7 +672,7 @@ def _page(label, number, text, running, version):
     running은 _running_lines의 결과에 이미 적은 줄의 집합을 더한 값이며 4판부터 쓴다.
     """
     if running is not None:
-        titles, repeated, written = running
+        _, repeated, written = running
         lines = []
         for line, in_table in _page_lines(text, version):
             if in_table:

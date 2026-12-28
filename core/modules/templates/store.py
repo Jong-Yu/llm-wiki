@@ -467,7 +467,6 @@ class TemplateStore:
                 metadata["author"] = author
             revision = canonical_json_hash(metadata)
             metadata["revision"] = revision
-            blob_path = files.checked(self.store, directory / "files" / (metadata["sha256"] + ".bin"))
             updated = {**catalog, "current_revision": revision, "versions": [*catalog["versions"], revision],
                        "requests": {**catalog["requests"], key: {"input_sha256": digest, "revision": revision}}}
             if before_commit is not None:

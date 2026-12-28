@@ -505,7 +505,7 @@ def _shape_text(tree, result, scope, *, notes=False, archive=None, relations=Non
     return output
 
 
-def _inherited_content(archive, part, relations, result, scope, visited=None, *, picture_text=None, slide_size=None,
+def _inherited_content(archive, relations, result, scope, visited=None, *, picture_text=None, slide_size=None,
                        literal_text_guard=None):
     """공통 문자는 표시 여부를 단정하지 않고 보존한다.
 
@@ -568,7 +568,7 @@ def _inherited_content(archive, part, relations, result, scope, visited=None, *,
                 output.extend([f"### {label} 그림 속 글자 (표시 여부 미검증)", *picture_output])
             if target_relations is None:
                 raise ValueError("Unreadable layout or master relationships")
-            output.extend(_inherited_content(archive, target, target_relations, result, scope, visited,
+            output.extend(_inherited_content(archive, target_relations, result, scope, visited,
                                              picture_text=picture_text, slide_size=slide_size,
                                              literal_text_guard=literal_text_guard))
         except OutputLimit:
@@ -643,7 +643,7 @@ def pptx(path, result, *, picture_text=None, selected_slides=None, literal_text_
                     blips -= sum(len(picture.findall(".//" + A + "blip")) for picture in slide.iter(P + "pic"))
                 if blips:
                     result.note("picture_or_shape_fill_content_not_read", scope)
-                text.extend(_inherited_content(archive, part, slide_relations, result, scope,
+                text.extend(_inherited_content(archive, slide_relations, result, scope,
                                                picture_text=picture_text, slide_size=slide_size,
                                                literal_text_guard=literal_text_guard))
                 for relation, target in slide_relations.values():
@@ -661,7 +661,7 @@ def pptx(path, result, *, picture_text=None, selected_slides=None, literal_text_
                             notes_relations = _relationships(archive, target)
                             note_text = _shape_text(notes_tree, result, scope + " notes", notes=True,
                                                     archive=archive, relations=notes_relations)
-                            note_text.extend(_inherited_content(archive, target, notes_relations, result, scope + " notes",
+                            note_text.extend(_inherited_content(archive, notes_relations, result, scope + " notes",
                                                                 literal_text_guard=literal_text_guard))
                             if any(value.strip() for value in note_text):
                                 text.extend(["### 발표자 노트", *note_text])

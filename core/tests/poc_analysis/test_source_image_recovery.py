@@ -148,7 +148,7 @@ class SourceImageRecoveryTests(unittest.IsolatedAsyncioTestCase):
     async def run_conversion(self, mode, original, numbers, directory, language, cancel_file, replacements=None):
         # 모의 reader는 격리 자식에 전달하지 않고 동일 파서를 현재 테스트 과정에서 실행한다.
         if mode == 'prepare':
-            return recovery._prepare(original, numbers, directory, language, cancel_file)
+            return recovery._prepare(original, numbers, directory, cancel_file)
         return recovery._assemble(original, numbers, directory, cancel_file, replacements)
 
     def handle(self, request):

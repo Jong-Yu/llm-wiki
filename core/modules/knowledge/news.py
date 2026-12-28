@@ -144,7 +144,7 @@ class NewsStore:
     def query(self, *, limit=50):
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Invalid news page size")
-        now, since = self._window()
+        _, since = self._window()
         skipped = []
         with self.store._write_lock():
             entries, unavailable, _, truncated = _scan(self.store)
