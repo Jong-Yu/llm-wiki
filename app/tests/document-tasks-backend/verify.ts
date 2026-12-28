@@ -615,7 +615,7 @@ async function verifyRegistrationIsolation(): Promise<void> {
   other.generation += 1;
   const originalContext = connection.analysisContext;
   const analysis = new AnalysisService(connection, recovery, undefined, tasks);
-  const posts = postCount;
+  let posts = postCount;
   const gets = receiptGets;
   receiptVisible = false;
   try {
@@ -647,6 +647,24 @@ async function verifyRegistrationIsolation(): Promise<void> {
       await readProcessJournal(recovery, context, 'pending-analysis'),
       original,
     );
+
+    // 여러 문서를 함께 등록하면 접수가 겹쳐도 거절하지 않고 모두 보냅니다.
+    const together = ['4', '5', '6'].map((digit) => ({
+      ...first,
+      targetDocument: `together-${digit}.md`,
+      registration: { requestId: digit.repeat(32), title: item.title },
+    }));
+    const sent = postCount;
+    const results = await Promise.all([
+      ...together.map((request) => analysis.start(request)),
+      analysis.start(together[0]!),
+    ]);
+    assert.deepEqual(
+      results.map((result) => (result.ok ? null : result.error.code)),
+      ['network_error', 'network_error', 'network_error', 'analysis_busy'],
+    );
+    assert.equal(postCount, sent + 3);
+    posts += 3;
 
     connection.analysisContext = async () => other;
     const switched = await analysis.start(first);

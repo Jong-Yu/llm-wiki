@@ -191,6 +191,7 @@ export class AnalysisService {
   readonly #privateRoot: string | undefined;
   readonly #tasks: DocumentTaskService | undefined;
   #saved: ((context: AnalysisContext) => void) | null = null;
+  #registering: Promise<void> = Promise.resolve();
   #executionGuard:
     | ((
         context: AnalysisContext,
@@ -786,14 +787,24 @@ export class AnalysisService {
     retryConfirmedMissingRegistration: boolean = false,
     expectedContext?: AnalysisContext,
   ): Promise<AnalysisDetailResult> {
-    const finish = this.#starts.begin('registration');
+    const finish = this.#starts.begin(
+      creationKey(request.registration?.requestId),
+    );
     if (!finish)
       return apiFailure(
         'analysis_busy',
         '이 앱에서 이미 분석을 실행하고 있습니다. 기존 작업을 먼저 확인해 주세요.',
       );
     const epoch = this.#epoch;
+    // 여러 문서를 함께 등록하면 접수가 겹치므로 거절하지 않고 차례로 처리합니다.
+    const before = this.#registering;
+    let release = (): void => {};
+    this.#registering = new Promise<void>((resolve: () => void): void => {
+      release = resolve;
+    });
     try {
+      await before;
+      if (epoch !== this.#epoch) return changed();
       const context = await this.#connection.analysisContext(
         request.connectionId,
         true,
@@ -959,6 +970,7 @@ export class AnalysisService {
         '분석을 시작하지 못했습니다. 작업 목록과 서버 저장 상태를 먼저 확인해 주세요.',
       );
     } finally {
+      release();
       finish();
     }
   }
