@@ -9,7 +9,6 @@ from datetime import datetime, timezone, timedelta
 from hashlib import sha256
 from uuid import uuid4
 from core.common.json_codec import canonical_json_hash
-from core.common.evidence_transport import INITIAL_CITATION_ENCODING, initial_citation_encoding
 from core.common.excerpt_match import excerpt_match
 from core.modules.sources import files
 from core.modules.personal.store import PersonalStore, PersonalConflictError
@@ -22,7 +21,7 @@ from .question_interaction import INTERACTION_CONTRACT, MAX_EXCHANGES, continuat
 from .template_grounding import source_prefetch_contract, TEMPLATE_MAX_CITATIONS, TEMPLATE_MAX_EVIDENCE_READS, TEMPLATE_MAX_SOURCE_READS
 from .question_grounding import (QuestionGrounding, CONTRACT, PREFETCH_CONTRACT, GROUNDED_CONTRACTS,
     PREFETCH_INSTRUCTIONS, INSTRUCTIONS, MAX_EVIDENCE_READS,
-                                 RANKED_SEARCH_POLICY, QUESTION_SEARCH_INSTRUCTIONS, ANSWER_COMPLETENESS_INSTRUCTIONS,
+                                 QUESTION_SEARCH_INSTRUCTIONS, ANSWER_COMPLETENESS_INSTRUCTIONS,
                                  USER_DIALOGUE_INSTRUCTIONS, dialogue_context)
 from core.modules.knowledge.question_evidence import QUESTION_SEARCH_POLICY, SECTION_WINDOW_READ_POLICY
 
@@ -98,23 +97,16 @@ def _live(runtime):
 class QuestionRunStore(QuestionGrounding):
     """현재 인증 사용자의 질문 실행을 기존 개인 원장과 동일 잠금에 연결한다."""
 
-    def __init__(self, scope, *, user_dialogue=False, ranked_search=False, compact_initial_citations=False,
-                 whole_window_reads=False, question_search=False):
+    def __init__(self, scope, *, user_dialogue=False, whole_window_reads=False, question_search=False):
         if type(user_dialogue) is not bool:
             raise ValueError("user_dialogue must be a boolean")
-        if type(ranked_search) is not bool:
-            raise ValueError("ranked_search must be a boolean")
-        if type(compact_initial_citations) is not bool:
-            raise ValueError("compact_initial_citations must be a boolean")
         if type(whole_window_reads) is not bool:
             raise ValueError("whole_window_reads must be a boolean")
-        if type(question_search) is not bool or question_search and ranked_search:
-            raise ValueError("question_search must be a boolean and replaces ranked_search")
+        if type(question_search) is not bool:
+            raise ValueError("question_search must be a boolean")
         self.user_dialogue = user_dialogue
-        self.ranked_search = ranked_search
         self.question_search = question_search
         self.whole_window_reads = whole_window_reads
-        self.compact_initial_citations = compact_initial_citations
         self.scope, self.personal = scope, PersonalStore(scope)
         self.actor = {key: getattr(scope, key) for key in ("user_id", "tenant", "profile_id", "domain", "viewpoint", "policy_revision")}
         if getattr(scope, "access_revision", None):
@@ -166,11 +158,6 @@ class QuestionRunStore(QuestionGrounding):
                 value[key] = deepcopy(data[key])
         if data["input_contract_version"] == PREFETCH_CONTRACT:
             value["initial_evidence"] = {"action": "initial", "sha256": data["initial_evidence_sha256"]}
-            encoding = initial_citation_encoding(data)
-            if encoding is not None:
-                value["initial_evidence"]["citation_encoding"] = encoding
-        elif initial_citation_encoding(data) is not None:
-            raise ValueError("Initial citation encoding requires the prefetch contract")
         return {**value, "input_sha256": canonical_json_hash(value)}
 
     def _fresh(self, record, *, wiki_locked=False):
@@ -242,8 +229,6 @@ class QuestionRunStore(QuestionGrounding):
                 data["output_contract"]["max_source_reads"] = TEMPLATE_MAX_SOURCE_READS
                 data["output_contract"]["max_citations"] = TEMPLATE_MAX_CITATIONS
                 data["source_prefetch"] = source_prefetch_contract(self._full_basis(question["basis"]))
-            if self.ranked_search:
-                data["evidence_search_policy"] = RANKED_SEARCH_POLICY
             if self.question_search and "template_ref" not in data:
                 data["evidence_search_policy"] = QUESTION_SEARCH_POLICY
             if self.whole_window_reads:
@@ -255,20 +240,16 @@ class QuestionRunStore(QuestionGrounding):
                 if basis["retrieval"]["question_sha256"] != sha256(data["question"].encode()).hexdigest():
                     raise PersonalConflictError()
                 query = data["question"][:basis["retrieval"]["query_prefix_length"]]
-                initial = initial_evidence(basis, query, compact_citations=self.compact_initial_citations)
+                initial = initial_evidence(basis, query)
                 data.update(input_contract_version=PREFETCH_CONTRACT,
                     input_instructions=PREFETCH_INSTRUCTIONS + INSTRUCTIONS,
                     initial_evidence=initial, initial_evidence_sha256=canonical_json_hash(initial))
-                if self.compact_initial_citations:
-                    data["initial_citation_encoding"] = INITIAL_CITATION_ENCODING
                 if self.user_dialogue:
                     data["input_instructions"] += " " + USER_DIALOGUE_INSTRUCTIONS
             if self.question_search and "template_ref" not in data:
                 data["input_instructions"] += " " + QUESTION_SEARCH_INSTRUCTIONS + ANSWER_COMPLETENESS_INSTRUCTIONS
         if interaction_contract is not None and data["input_contract_version"] not in GROUNDED_CONTRACTS:
             raise ValueError("User input requires an on-demand question")
-        if self.compact_initial_citations and data["input_contract_version"] != PREFETCH_CONTRACT:
-            raise ValueError("Initial citation encoding requires the prefetch contract")
         def guard():
             before_commit()
             current = self.personal._read("conversations", conversation_id)

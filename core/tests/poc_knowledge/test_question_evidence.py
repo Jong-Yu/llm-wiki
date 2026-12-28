@@ -58,6 +58,12 @@ def basis_fixture():
             "retrieved_at": "2026-11-06T00:00:00Z"}]}}
 
 
+def source_basis(content):
+    basis = basis_fixture()
+    basis["documents"][0].update(content=content, source_revision=sha256(content.encode()).hexdigest())
+    return basis
+
+
 class QuestionEvidenceTests(unittest.TestCase):
     def setUp(self):
         self.basis = basis_fixture()

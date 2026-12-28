@@ -21,7 +21,6 @@ MAX_QUOTE_CHARACTERS = 10000
 MAX_PASSAGE_CHARACTERS = 3000
 MAX_RESULTS = 20
 MAX_READ_LINES = 100
-RANKED_SEARCH_POLICY = "coverage-tiers-v1"
 # 검색에 걸린 단락을 문서 순서가 아니라 드문 검색어·절 제목·원래 질문과의 가까움으로 늘어놓고, 한 번에 다
 # 주지 못한 단락은 어느 절 몇 번째 줄에 있는지 알려 준다. 걸린 단락의 범위와 이어 읽기는 바꾸지 않는다.
 QUESTION_SEARCH_POLICY = "question-ranked-v1"
@@ -77,46 +76,6 @@ def _score(value, query):
     folded = _fold(value if isinstance(value, str) else "\n".join(_strings(value)))
     terms = _terms(query)
     return sum(1 for term in terms if term in folded) + (len(terms) if _fold(query) in folded else 0)
-
-
-def _search_tiers(candidates, query, selected):
-    """강한 일치·검색어별 첫 근거·바로 인접한 일치를 먼저 주고 나머지도 보존한다.
-
-    원문을 요약하거나 AND로 거르지 않는다. 두 번째 군은 같은 검색의
-    next_offset으로 전부 읽을 수 있고, 군 안의 기존 정렬은 유지한다.
-    """
-    terms = _terms(query)
-    if len(terms) < 2 or not candidates:
-        return candidates, None
-    folded = [_fold(item["text"]) for item in candidates]
-    matches = [{term for term in terms if term in text} for text in folded]
-    maximum = max(map(len, matches))
-    if maximum < 2:
-        return candidates, None
-    primary = {index for index, found in enumerate(matches) if len(found) == maximum}
-    covered = set().union(*(matches[index] for index in primary))
-    for term in terms:
-        if term not in covered:
-            first = next((index for index, found in enumerate(matches) if term in found), None)
-            if first is not None:
-                primary.add(first)
-                covered.update(matches[first])
-    # 최초 1군에서 한 단계만 넓힌다. 연쇄 확장으로 문서 전체를 붙이지 않는다.
-    anchors = frozenset(primary)
-    for identifier, material in selected:
-        lines = _lines(material["content"])
-        indices = sorted((index for index, item in enumerate(candidates)
-                          if item["material_id"] == identifier), key=lambda index: candidates[index]["start_line"])
-        for before, after in zip(indices, indices[1:]):
-            if before not in anchors and after not in anchors:
-                continue
-            gap = lines[candidates[before]["end_line"]:candidates[after]["start_line"] - 1]
-            if not any(line.strip() for line in gap):
-                primary.update((before, after))
-    if len(primary) == len(candidates):
-        return candidates, None
-    return ([item for index, item in enumerate(candidates) if index in primary]
-            + [item for index, item in enumerate(candidates) if index not in primary], len(primary))
 
 
 def _headings(lines):
@@ -654,11 +613,11 @@ def judgment_counts(basis):
     return {"records": included, "superseded_events": superseded}
 
 
-def read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False,
+def read_evidence(basis, query, *, whole_window=False, section_window=False,
                   question=None, served=()):
     """_read_evidence와 같다. 넓힌 read가 응답 한도에 걸려 요청한 줄을 다 담지 못하면 요청한 창 그대로 읽는다."""
     def run(value, widen):
-        return _read_evidence(basis, value, ranked_search=ranked_search, whole_window=whole_window, section_window=widen,
+        return _read_evidence(basis, value, whole_window=whole_window, section_window=widen,
                               question=question, served=served)
 
     result = run(query, section_window)
@@ -675,7 +634,7 @@ def read_evidence(basis, query, *, ranked_search=False, whole_window=False, sect
     return result
 
 
-def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, section_window=False,
+def _read_evidence(basis, query, *, whole_window=False, section_window=False,
                    question=None, served=()):
     """검색·원문 범위·현재 주장·검토 이력을 고정 근거 안에서만 제한해 제공한다.
 
@@ -685,10 +644,8 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
     question(이 실행이 답할 질문)을 주면 search를 _question_ranked 순서로 준다. served는 이 실행에 이미 준
     근거 ID이며, 그 단락은 결과에서 빼지 않고 맨 뒤로 보낸다.
     """
-    if question is not None and (not isinstance(question, str) or ranked_search is True):
-        raise ValueError("question must be text and cannot be combined with ranked_search")
-    if type(ranked_search) is not bool:
-        raise ValueError("ranked_search must be a boolean")
+    if question is not None and not isinstance(question, str):
+        raise ValueError("question must be text")
     if type(whole_window) is not bool:
         raise ValueError("whole_window must be a boolean")
     if type(section_window) is not bool:
@@ -732,13 +689,11 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
             values = {"claims": _claim_items, "history": _history_items,
                       "judgments": _judgment_items}[action](material_id, material)
             candidates.extend(item for item in values if _score(item, text))
-    tier_boundary = places = None
+    places = None
     if action == "search" and text and question is not None:
         candidates, places = _question_ranked(candidates, text, question, selected, served)
     elif action == "search" and text:
         candidates.sort(key=lambda item: -_score(item["text"], text))
-        if ranked_search:
-            candidates, tier_boundary = _search_tiers(candidates, text, selected)
     if offset > len(candidates):
         raise ValueError("Evidence page offset is outside the query result")
     result = {"kind": "question_evidence", "action": action, "items": [], "evidence_ids": [], "citations": [],
@@ -759,8 +714,6 @@ def _read_evidence(basis, query, *, ranked_search=False, whole_window=False, sec
     if whole_window and action == "read" or action == "judgments":
         limit = max(limit, len(candidates))
     while cursor < len(candidates) and len(result["items"]) < limit:
-        if cursor == tier_boundary and result["items"]:
-            break
         item = deepcopy(candidates[cursor])
         evidence_id = item.get("evidence_id", item.get("item_id"))
         try:

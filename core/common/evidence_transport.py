@@ -15,15 +15,6 @@ INITIAL_CITATION_ENCODING = "source-span-v1"
 _SOURCE_ID = re.compile(r"s([1-9][0-9]{0,2}):([1-9][0-9]{0,6}):([1-9][0-9]{0,6})\Z")
 
 
-def initial_citation_encoding(data):
-    """The absent policy is legacy; present null/unknown policies are errors."""
-    if "initial_citation_encoding" not in data:
-        return None
-    if data["initial_citation_encoding"] != INITIAL_CITATION_ENCODING:
-        raise ValueError("Unknown frozen initial citation encoding")
-    return INITIAL_CITATION_ENCODING
-
-
 def _sources(response):
     sources = {}
     identifiers = set()

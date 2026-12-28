@@ -1,30 +1,14 @@
 """Lossless citation references, bounded admission and real receipt compatibility."""
 
-import asyncio
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
-from hashlib import sha256
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
-from uuid import uuid4
 
-from core.client.ai.contracts import AIAdapterError
-from core.client.question_ai import assemble_question
-from core.client.question_grounding import _append_evidence, run_grounded_model
-from core.client.transport import AnalysisClientError
-from core.common.evidence_transport import (INITIAL_CITATION_ENCODING, compact_initial_citations,
-    expand_initial_citations, initial_citation_encoding)
-from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.evidence_transport import INITIAL_CITATION_ENCODING, compact_initial_citations, expand_initial_citations
+from core.common.json_codec import canonical_json_bytes
 from core.modules.knowledge.aggregation import prepare_question
 from core.modules.knowledge.question_evidence import initial_evidence, resolve_evidence_ids
-from core.modules.ontology.store import OntologyStore
-from core.modules.personal.question_runs import QuestionRunStore
-from core.tests.poc_knowledge.test_question_grounding_client import (FakeAdapter, FakeOwner, handoff_fixture,
-    record_for, step)
-from core.tests.poc_knowledge import test_question_prefetch as prefetch_tests
-from core.tests.poc_knowledge.test_storage import ACTOR, ENTITIES, RELATIONS, KnowledgeFixture
-from core.tests.poc_mcp.test_server_integration import ServerFixture
+from core.tests.poc_knowledge.test_storage import ACTOR, KnowledgeFixture, ENTITIES, RELATIONS
 
 
 def response_fixture(text=None):
@@ -87,9 +71,6 @@ class CitationCodecTests(unittest.TestCase):
         for encoding in [None, "future", False]:
             with self.subTest(encoding=encoding), self.assertRaises(ValueError):
                 expand_initial_citations(wire, expected_encoding=encoding)
-        for value in [None, "future", False]:
-            with self.subTest(value=value), self.assertRaises(ValueError):
-                initial_citation_encoding({"initial_citation_encoding": value})
         unknown = deepcopy(wire); unknown["citation_encoding"] = "future"
         with self.assertRaises(ValueError):
             expand_initial_citations(unknown, expected_encoding=INITIAL_CITATION_ENCODING)
@@ -125,16 +106,6 @@ class CitationCodecTests(unittest.TestCase):
             bad = deepcopy(wire); change(bad)
             with self.subTest(change=change), self.assertRaises(ValueError):
                 expand_initial_citations(bad, expected_encoding=INITIAL_CITATION_ENCODING)
-
-    def test_registry_and_model_view_are_identical_for_same_items(self):
-        original = response_fixture(); wire = compact_initial_citations(original)
-        legacy_registry, legacy_reads, compact_registry, compact_reads = {}, [], {}, []
-        _append_evidence({"action": "initial"}, original, legacy_registry, legacy_reads)
-        _append_evidence({"action": "initial"}, wire, compact_registry, compact_reads,
-                         citation_encoding=INITIAL_CITATION_ENCODING)
-        self.assertEqual((legacy_registry, legacy_reads), (compact_registry, compact_reads))
-        with self.assertRaises(AIAdapterError):
-            _append_evidence({"action": "read"}, wire, {}, [])
 
 
 class CitationAdmissionTests(KnowledgeFixture, unittest.TestCase):
@@ -223,198 +194,5 @@ class CitationAdmissionTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(self.tree(), before)
 
 
-class CitationTransportClientTests(unittest.IsolatedAsyncioTestCase):
-    def handoff(self, wire):
-        handoff = handoff_fixture()
-        handoff.update(contract_version="personal-question-v6", initial_evidence={"action": "initial",
-            "sha256": canonical_json_hash(wire), "citation_encoding": INITIAL_CITATION_ENCODING})
-        handoff["input_sha256"] = canonical_json_hash({k:v for k,v in handoff.items() if k != "input_sha256"})
-        return handoff
-
-    async def test_wire_hash_checked_before_decode_and_no_model_on_bad_hash(self):
-        wire = compact_initial_citations(response_fixture()); handoff = self.handoff(wire)
-        handoff["initial_evidence"]["sha256"] = "0" * 64
-        with TemporaryDirectory() as directory:
-            owner = FakeOwner(directory, [wire]); adapter = FakeAdapter([])
-            with patch("core.client.question_grounding.expand_initial_citations", side_effect=AssertionError("decode before hash")):
-                with self.assertRaises(AIAdapterError): await run_grounded_model(owner, adapter, handoff)
-            self.assertFalse(adapter.calls)
-
-    async def test_actual_answer_keeps_full_quote_raw_wire_hash_and_usage_with_aliases_off(self):
-        original = response_fixture(); wire = compact_initial_citations(original); handoff = self.handoff(wire)
-        with TemporaryDirectory() as directory:
-            owner = FakeOwner(directory, [wire]); adapter = FakeAdapter([step("answer", content="Conditions remain [[c1:1]].", evidence_ids=["c1:1"])])
-            result, _ = await run_grounded_model(owner, adapter, handoff, select_tools=True)
-            self.assertEqual(result["value"]["citations"], [original["citations"][1]["citation"]])
-            self.assertEqual(len(adapter.calls), 1)
-            self.assertNotIn("quote_ref", adapter.calls[0]["prompt"])
-            self.assertNotIn("citation_encoding", adapter.calls[0]["prompt"])
-            self.assertNotIn("question_version_aliases", result["execution"])
-            self.assertEqual(result["execution"]["question_automatic_reads"][0]["evidence_sha256"], canonical_json_hash(wire))
-
-    async def test_expanded_context_limit_is_still_enforced(self):
-        wire = compact_initial_citations(response_fixture()); handoff = self.handoff(wire)
-        with TemporaryDirectory() as directory, patch("core.client.question_grounding.MAX_CONTEXT_BYTES", 1000):
-            owner = FakeOwner(directory, [wire]); adapter = FakeAdapter([])
-            with self.assertRaises(AIAdapterError): await run_grounded_model(owner, adapter, handoff)
-            self.assertFalse(adapter.calls)
-
-    def test_handoff_policy_is_pinned_and_old_record_or_unknown_policy_is_rejected(self):
-        wire = compact_initial_citations(response_fixture()); handoff = self.handoff(wire)
-        record = record_for(handoff); record["data"]["initial_evidence_sha256"] = canonical_json_hash(wire)
-        with self.assertRaises(AnalysisClientError): assemble_question(handoff, record)
-        record["data"]["initial_citation_encoding"] = INITIAL_CITATION_ENCODING
-        assemble_question(handoff, record)
-        for value in [None, "future"]:
-            record["data"]["initial_citation_encoding"] = value
-            with self.assertRaises(AnalysisClientError): assemble_question(handoff, record)
-
-
-class CitationTransportHTTPTests(ServerFixture):
-    def setUp(self):
-        super().setUp()
-        from core.api.dependencies import access_value
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store; self.actor = access_value(self.scope)
-        self.body = "A uses B. " + "The exact source condition remains available. " * 20 + "\nB is a pump.\n"
-        source = self.store.save("a.md", self.body, expected_revision=None)
-        OntologyStore(self.store).generate("a.md", source.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
-        self.context = {"documents": ["a.md"], "required_documents": ["a.md"], "mode": "on_demand",
-                        "retrieval_scope": "selected", "lookup_question": "A B"}
-
-    post = prefetch_tests.QuestionPrefetchHTTPTests.post
-    get = prefetch_tests.QuestionPrefetchHTTPTests.get
-    conversation = prefetch_tests.QuestionPrefetchHTTPTests.conversation
-    append = prefetch_tests.QuestionPrefetchHTTPTests.append
-    evidence_payload = prefetch_tests.QuestionPrefetchHTTPTests.evidence_payload
-    evidence = prefetch_tests.QuestionPrefetchHTTPTests.evidence
-    answer_payload = prefetch_tests.QuestionPrefetchHTTPTests.answer_payload
-    submit = prefetch_tests.QuestionPrefetchHTTPTests.submit
-
-    def start(self, *, compact=True):
-        factory = lambda scope, **options: QuestionRunStore(scope, compact_initial_citations=compact, **options)
-        with patch("core.api.v1.personal.workflows_router.QuestionRunStore", side_effect=factory):
-            return prefetch_tests.QuestionPrefetchHTTPTests.start(self, context=self.context, text="Does A use B?")
-
-    def test_create_delivery_replay_restart_and_submission_use_exact_source(self):
-        execution = self.start()
-        record = execution["active"]["record"]
-        self.assertEqual(record["data"]["initial_citation_encoding"], INITIAL_CITATION_ENCODING)
-        assemble_question(execution["handoff"], record)
-        request, receipt = self.evidence(execution, action="initial")
-        wire = receipt["evidence"]
-        self.assertEqual(canonical_json_hash(wire), execution["handoff"]["initial_evidence"]["sha256"])
-        self.assertEqual(wire["citation_encoding"], INITIAL_CITATION_ENCODING)
-        replay = self.post(f"/question-runs/{execution['run_id']}/evidence", request)
-        self.assertTrue(replay["replayed"]); self.assertEqual(replay["evidence"], wire)
-        restarted = QuestionRunStore(self.scope).evidence_receipt(execution["run_id"], request["request_id"])
-        self.assertEqual(restarted["evidence"], wire)
-        expanded = expand_initial_citations(wire, expected_encoding=INITIAL_CITATION_ENCODING)
-        self.submit(execution, self.answer_payload(execution, {"evidence": expanded}))
-        self.assertEqual(self.store.read("a.md").content, self.body)
-
-    def test_end_to_end_client_expands_before_saved_answer(self):
-        execution = self.start(); fixture = self
-        wire = execution["active"]["record"]["data"]["initial_evidence"]
-        identifier = next(c["evidence_id"] for c in wire["citations"] if "quote_ref" in c["citation"])
-        class HttpOwner(FakeOwner):
-            async def query_evidence(owner, query):
-                owner.queries.append(deepcopy(query)); return fixture.evidence(execution, **query)[1]["evidence"]
-        with TemporaryDirectory() as directory:
-            owner = HttpOwner(directory); adapter = FakeAdapter([step("answer", content=f"A uses B [[{identifier}]].", evidence_ids=[identifier])])
-            result, _ = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"], select_tools=True))
-            payload = self.answer_payload(execution, {"evidence": wire}, ids=result["evidence_ids"], citations=result["value"]["citations"])
-            payload["content"] = result["value"]["content"]
-            payload["execution"]["output_sha256"] = sha256(payload["content"].encode()).hexdigest()
-            self.submit(execution, payload)
-
-    def test_legacy_default_and_create_request_replay_do_not_change_frozen_policy(self):
-        execution = self.start(compact=False)
-        self.assertNotIn("initial_citation_encoding", execution["active"]["record"]["data"])
-        self.assertNotIn("citation_encoding", execution["handoff"]["initial_evidence"])
-        record = execution["active"]["record"]
-        store = QuestionRunStore(self.scope, compact_initial_citations=True)
-        request_id = next(iter(record["requests"]))
-        payload = {"request_id": request_id, "conversation_id": record["data"]["conversation_id"],
-            "question_turn_id": record["data"]["question_turn_id"],
-            "expected_conversation_revision": execution["conversation"]["revision"]}
-        replay = store.create(**payload, before_commit=lambda: None)
-        self.assertTrue(replay["replayed"])
-        self.assertNotIn("initial_citation_encoding", replay["record"]["data"])
-
-    def test_initial_encoding_does_not_bypass_read_cap_staleness_or_revocation(self):
-        execution = self.start(); self.evidence(execution, action="initial")
-        for _ in range(5): self.evidence(execution)
-        self.post(f"/question-runs/{execution['run_id']}/evidence", self.evidence_payload(execution), 413)
-        current = self.start(); source = self.store.read("a.md")
-        self.store.save("a.md", source.content + "changed\n", expected_revision=source.revision)
-        self.post(f"/question-runs/{current['run_id']}/evidence", self.evidence_payload(current, action="initial"), 409)
-        self.change_policy(lambda p: p["users"][self.user["user_id"]]["memberships"][self.tenant].update(permissions=["read"]))
-        self.post(f"/question-runs/{current['run_id']}/evidence", self.evidence_payload(current, action="initial"), 403)
-
-    def test_new_lease_requires_new_delivery_and_old_citation_cannot_be_reused(self):
-        execution = self.start(); _, served = self.evidence(execution, action="initial")
-        expanded = expand_initial_citations(served["evidence"], expected_encoding=INITIAL_CITATION_ENCODING)
-        with patch("core.modules.personal.question_runs._now", return_value=datetime.now(timezone.utc) + timedelta(seconds=301)):
-            reclaimed = self.post(f"/question-runs/{execution['run_id']}/claim", {"request_id": uuid4().hex,
-                "expected_state_revision": execution["active"]["state_revision"], "reclaim": True})
-        execution["active"] = reclaimed
-        self.post(f"/question-runs/{execution['run_id']}/answers", self.answer_payload(execution, {"evidence": expanded}), 422)
-        self.evidence(execution, action="initial")
-
-    def test_server_rejects_wrong_exact_substring_and_corrupt_policy(self):
-        execution = self.start(); record = deepcopy(execution["active"]["record"])
-        store = QuestionRunStore(self.scope)
-        bad = deepcopy(record["data"]["initial_evidence"])
-        claim = next(c for c in bad["citations"] if c["citation"]["kind"] == "claim")
-        claim["citation"].pop("quote", None)
-        source = next(i for i in bad["items"] if i["kind"] == "source")
-        claim["citation"]["quote_ref"] = {"evidence_id": source["evidence_id"], "start": 1, "end": 8}
-        with self.assertRaises(ValueError): store._check_initial_transport(record, bad)
-        record["data"]["initial_citation_encoding"] = "unknown"
-        with self.assertRaises(ValueError): store._input(record)
-        with self.assertRaises(ValueError): store._check_initial_transport(record, bad)
-
-    def test_small_wire_fallback_retains_pinned_handoff_and_exact_submission(self):
-        source = self.store.read("a.md")
-        self.store.save("a.md", "A uses B.\n", expected_revision=source.revision)
-        execution = self.start()
-        self.assertEqual(execution["handoff"]["initial_evidence"]["citation_encoding"], INITIAL_CITATION_ENCODING)
-        _, receipt = self.evidence(execution, action="initial")
-        self.assertNotIn("citation_encoding", receipt["evidence"])
-        expanded = expand_initial_citations(receipt["evidence"], expected_encoding=INITIAL_CITATION_ENCODING)
-        self.assertEqual(expanded, receipt["evidence"])
-        self.submit(execution, self.answer_payload(execution, {"evidence": expanded}))
-
-    def test_tampered_retained_receipt_cannot_replay_or_validate_submission(self):
-        execution = self.start(); request, receipt = self.evidence(execution, action="initial")
-        expanded = expand_initial_citations(receipt["evidence"], expected_encoding=INITIAL_CITATION_ENCODING)
-        payload = self.answer_payload(execution, {"evidence": expanded})
-        store = QuestionRunStore(self.scope)
-        for mode in ["hash", "reference", "policy"]:
-            with self.subTest(mode=mode):
-                record = deepcopy(receipt["record"])
-                event = next(e for e in record["events"] if e["id"] == request["request_id"])
-                if mode == "policy":
-                    record["data"]["initial_citation_encoding"] = "future"
-                else:
-                    row = next(r for r in event["evidence"]["citations"] if "quote_ref" in r["citation"])
-                    row["citation"]["quote_ref"]["start"] += 1
-                    if mode == "reference": event["evidence_sha256"] = canonical_json_hash(event["evidence"])
-                with self.assertRaises(ValueError):
-                    store._evidence_receipt(record, request["request_id"], replayed=True)
-                with self.assertRaises(ValueError):
-                    store._grounded_citations(record, payload)
-
-    def test_constructor_rejects_nonboolean_and_nonprefetch_use(self):
-        for value in [None, 1, "true"]:
-            with self.assertRaises(ValueError): QuestionRunStore(self.scope, compact_initial_citations=value)
-        with patch.dict(self.context, {"retrieval_scope": None}):
-            # The explicit developer option must not silently change v5 behavior.
-            conversation, qid = self.append(self.conversation(), context={k:v for k,v in self.context.items()
-                if k not in {"retrieval_scope", "lookup_question"}})
-            with self.assertRaises(ValueError):
-                QuestionRunStore(self.scope, compact_initial_citations=True).create(request_id=uuid4().hex,
-                    conversation_id=conversation["record"]["id"], question_turn_id=qid,
-                    expected_conversation_revision=conversation["revision"], before_commit=lambda: None)
+if __name__ == "__main__":
+    unittest.main()

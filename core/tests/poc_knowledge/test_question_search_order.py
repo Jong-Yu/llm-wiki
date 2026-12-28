@@ -5,7 +5,7 @@ import unittest
 from core.common.json_codec import canonical_json_bytes
 from core.modules.knowledge.question_evidence import (MAX_RESPONSE_BYTES, read_evidence, resolve_evidence_ids)
 from core.modules.personal.question_runs import QuestionRunStore
-from core.tests.poc_knowledge.test_question_ranked_search import source_basis
+from core.tests.poc_knowledge.test_question_evidence import source_basis
 
 TITLES = [f"Page {n} rules" for n in range(1, 41)] + ["Refund approval"]
 CONTENT = ("## Contents\n\n" + "\n".join(f"- {title}" for title in TITLES) + "\n\n"
@@ -75,10 +75,9 @@ class QuestionSearchOrderTests(unittest.TestCase):
                   again.get("unserved_matches", {}).get("line_ranges", {}).get("d1", [])}
         self.assertFalse(starts & listed)
 
-    def test_question_must_be_text_and_excludes_the_development_ranking(self):
-        for kwargs in ({"question": 1}, {"question": "a", "ranked_search": True}):
-            with self.assertRaisesRegex(ValueError, "question"):
-                read_evidence(source_basis(CONTENT), {"action": "search", "query": "a"}, **kwargs)
+    def test_question_must_be_text(self):
+        with self.assertRaisesRegex(ValueError, "question"):
+            read_evidence(source_basis(CONTENT), {"action": "search", "query": "a"}, question=1)
         with self.assertRaisesRegex(ValueError, "question_search"):
             QuestionRunStore(None, question_search=1)
 

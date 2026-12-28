@@ -2,9 +2,8 @@
 from copy import deepcopy
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
-from core.common.evidence_transport import expand_initial_citations, initial_citation_encoding
 from core.common.sensitive import mask_basis
-from core.modules.knowledge.question_evidence import (QUESTION_SEARCH_POLICY, RANKED_SEARCH_POLICY,
+from core.modules.knowledge.question_evidence import (QUESTION_SEARCH_POLICY,
                                                      SECTION_WINDOW_READ_POLICY, WHOLE_WINDOW_READ_POLICY,
                                                      read_evidence, resolve_evidence_ids)
 from core.modules.topics.evidence import TOPIC_ACTIONS, topic_evidence
@@ -134,19 +133,6 @@ class QuestionGrounding:
         # 가리기 전에 등록한 문서의 값도 AI 입력·인용·답변으로 나가지 않는다(D-211).
         return mask_basis(QuestionBasisStore(self.scope).load(basis) if is_basis_reference(basis) else basis)
 
-    def _check_initial_transport(self, record, result):
-        encoding = initial_citation_encoding(record["data"])
-        if encoding is not None and record["data"]["input_contract_version"] != PREFETCH_CONTRACT:
-            raise ValueError("Initial citation encoding requires the prefetch contract")
-        expanded = expand_initial_citations(result, expected_encoding=encoding)
-        if encoding is not None:
-            basis = self._full_basis(record["data"]["basis"])
-            if ([row["evidence_id"] for row in expanded["citations"]] != expanded["evidence_ids"]
-                    or any(row["citation"] != resolve_evidence_ids(basis, [row["evidence_id"]])[0]
-                           for row in expanded["citations"])):
-                raise ValueError("Transported citations disagree with the frozen source")
-        return expanded
-
     def _dialogue(self, record, query):
         data = record["data"]
         conversation = self.personal._read("conversations", data["conversation_id"])
@@ -220,8 +206,7 @@ class QuestionGrounding:
             full_basis = self._full_basis(record["data"]["basis"])
             source_query = {key: value for key, value in query.items() if key not in {"start_character", "character_count"}}
             policy = record["data"].get("evidence_search_policy")
-            initial_citation_encoding(record["data"])
-            if policy not in {None, RANKED_SEARCH_POLICY, QUESTION_SEARCH_POLICY}:
+            if policy not in {None, QUESTION_SEARCH_POLICY}:
                 raise ValueError("Unknown frozen evidence search policy")
             read_policy = record["data"].get("evidence_read_policy")
             if read_policy not in {None, WHOLE_WINDOW_READ_POLICY, SECTION_WINDOW_READ_POLICY}:
@@ -234,7 +219,6 @@ class QuestionGrounding:
                 result = deepcopy(record["data"]["initial_evidence"])
                 if canonical_json_hash(result) != record["data"]["initial_evidence_sha256"]:
                     raise ValueError("The frozen initial evidence is inconsistent")
-                self._check_initial_transport(record, result)
             elif query["action"] == "dialogue":
                 result = self._dialogue(record, query)
             elif query["action"] in TOPIC_ACTIONS:
@@ -245,7 +229,7 @@ class QuestionGrounding:
             else:
                 ranking = ({"question": record["data"]["question"], "served": self._served_before(events, query)}
                            if policy == QUESTION_SEARCH_POLICY and query["action"] == "search" else {})
-                result = read_evidence(full_basis, source_query, ranked_search=policy == RANKED_SEARCH_POLICY, **ranking,
+                result = read_evidence(full_basis, source_query, **ranking,
                                        whole_window=whole_window, section_window=section_window)
             event = {"operation": "evidence", "run_id": payload["run_id"], "runtime": runtime, "query": query,
                      "evidence": result, "evidence_sha256": canonical_json_hash(result)}
@@ -262,9 +246,6 @@ class QuestionGrounding:
             raise FileNotFoundError("Evidence request not found")
         if canonical_json_hash(event["evidence"]) != event["evidence_sha256"]:
             raise ValueError("The retained evidence response is inconsistent")
-        initial_citation_encoding(record["data"])
-        if event["query"]["action"] == "initial":
-            self._check_initial_transport(record, event["evidence"])
         return {**self._project(record), "request_id": request_id, "replayed": replayed,
                 "evidence_run_id": event["run_id"],
                 "evidence": deepcopy(event["evidence"]), "evidence_sha256": event["evidence_sha256"]}
@@ -284,13 +265,11 @@ class QuestionGrounding:
         maximum = record["data"]["output_contract"].get("max_citations", 64)
         if not isinstance(ids, list) or len(ids) > maximum or len(ids) != len(set(ids)):
             raise ValueError("Use unique evidence IDs returned by this question's reads")
-        initial_citation_encoding(record["data"])
         for event in record["events"]:
             if (event.get("operation") == "evidence" and event.get("run_id") == payload["run_id"]
                     and event["query"]["action"] == "initial"):
                 if canonical_json_hash(event["evidence"]) != event["evidence_sha256"]:
                     raise ValueError("The retained evidence response is inconsistent")
-                self._check_initial_transport(record, event["evidence"])
         served = {value for event in record["events"] if event.get("operation") == "evidence" and event.get("run_id") == payload["run_id"]
                   for value in event["evidence"]["evidence_ids"]}
         if not set(ids).issubset(served):

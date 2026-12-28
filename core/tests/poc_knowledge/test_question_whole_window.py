@@ -62,9 +62,6 @@ class WholeWindowReadTests(unittest.TestCase):
             with self.subTest(query=query):
                 self.assertEqual(canonical_json_bytes(read_evidence(target, query)),
                                  canonical_json_bytes(read_evidence(target, query, whole_window=True)))
-        ranked = {"action": "search", "query": "rule applies", "limit": 2}
-        self.assertEqual(read_evidence(basis, ranked, ranked_search=True),
-                         read_evidence(basis, ranked, ranked_search=True, whole_window=True))
 
     def test_narrow_read_starts_at_its_section_heading_and_keeps_requested_lines(self):
         content = ("# Guide\n\n" + "".join(f"Intro {n}.\n" for n in range(80))

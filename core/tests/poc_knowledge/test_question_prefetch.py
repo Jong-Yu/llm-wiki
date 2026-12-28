@@ -21,6 +21,7 @@ from core.modules.knowledge.aggregation import lookup_question, prepare_question
 from core.modules.knowledge.question_evidence import initial_evidence, read_evidence, resolve_evidence_ids, MAX_RESPONSE_BYTES
 from core.modules.knowledge.question_index import discover, NAMESPACE, _scope
 from core.modules.ontology.store import OntologyStore
+from core.modules.personal.question_runs import QuestionRunStore
 from core.modules.personal.workflow_io import observe_basis
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
@@ -524,6 +525,19 @@ class QuestionPrefetchHTTPTests(ServerFixture):
         basis = execution["handoff"]["basis"]
         self.assertNotIn("unrelated.md", [d["document"] for d in basis["documents"]])
         self.assertEqual(basis["retrieval"]["query_prefix_length"], len("Does A use B?"))
+
+    def test_changed_receipt_cannot_replay_or_validate_submission(self):
+        execution = self.start(context=self.context_for())
+        request, receipt = self.evidence(execution, action="initial")
+        payload = self.answer_payload(execution, receipt)
+        record = deepcopy(receipt["record"])
+        event = next(e for e in record["events"] if e["id"] == request["request_id"])
+        event["evidence"]["citations"][0]["citation"]["quote"] += " changed"
+        store = QuestionRunStore(self.policy.authorize(self.token, self.tenant, "read"))
+        with self.assertRaises(ValueError):
+            store._evidence_receipt(record, request["request_id"], replayed=True)
+        with self.assertRaises(ValueError):
+            store._grounded_citations(record, payload)
 
 
 class QuestionPrefetchClientTests(unittest.IsolatedAsyncioTestCase):

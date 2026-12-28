@@ -5,7 +5,6 @@ import json
 
 from jsonschema import Draft202012Validator
 from core.common.json_codec import canonical_json_hash
-from core.common.evidence_transport import expand_initial_citations
 from core.client.ai.contracts import AIAdapterError
 from core.client.question_citations import MAX_CITATIONS, render_evidence_citations
 from core.client import question_quote_check as quote_check
@@ -169,12 +168,8 @@ def _evidence_query(step):
             "start_character": step["start_character"] or 0, "character_count": step["character_count"] or 4000}
 
 
-def _append_evidence(query, response, registry, reads, *, citation_encoding=None):
+def _append_evidence(query, response, registry, reads):
     """단일/묶음 조회가 동일한 실제 인용 검사와 원본 응답 보존을 사용한다."""
-    try:
-        response = expand_initial_citations(response, expected_encoding=citation_encoding)
-    except (ValueError, TypeError, KeyError) as error:
-        raise AIAdapterError("ai_invalid_result") from error
     if (len(response["citations"]) != len(response["evidence_ids"])
             or set(response["evidence_ids"]) != {item["evidence_id"] for item in response["citations"]}
             or len(response["evidence_ids"]) != len(set(response["evidence_ids"]))):
@@ -494,11 +489,10 @@ class _GroundedRun:
                  "line_count": 60, "offset": 0, "limit": 10, "start_character": 0, "character_count": 4000}
         response = await self.owner.query_evidence(query)
         self.owner.check_cancel()
-        initial = self.handoff["initial_evidence"]
         digest = canonical_json_hash(response)
-        if digest != initial["sha256"]:
+        if digest != self.handoff["initial_evidence"]["sha256"]:
             raise AIAdapterError("ai_invalid_result")
-        _append_evidence(query, response, self.registry, self.reads, citation_encoding=initial.get("citation_encoding"))
+        _append_evidence(query, response, self.registry, self.reads)
         self.automatic_reads.append({"action": "initial", "reason": "local_question_index", "evidence_sha256": digest})
 
     async def read_template_sources(self):
