@@ -338,6 +338,119 @@ def _question_snapshots(store, resources, skipped, used=0):
     return snapshots, used
 
 
+def _question_scope(store, actor, documents, required_documents, claims, *, retrieval_scope, question, search_terms,
+                    allow_empty):
+    """질문에 쓸 문서를 정한다. 전체 범위면 검색으로 고르고, 고른 방법을 함께 돌려준다."""
+    if search_terms is not None and (retrieval_scope != "workspace" or not isinstance(search_terms, str)
+                                     or not search_terms.strip() or len(search_terms) > MAX_SEARCH_TERMS_CHARACTERS):
+        raise ValueError("Search terms need workspace retrieval and 1-2000 characters")
+    if retrieval_scope is None:
+        if question is not None:
+            raise ValueError("Select a question retrieval scope")
+        return documents, None, allow_empty
+    if retrieval_scope not in {"selected", "workspace"} or not isinstance(question, str) or not question.strip():
+        raise ValueError("Question retrieval requires an explicit scope and question")
+    if retrieval_scope == "workspace":
+        from .question_index import discover
+        pinned = list(dict.fromkeys([*required_documents, *(c["document"] for c in claims)]))
+        # AI가 만든 검색어는 문서 순위에만 쓰고, 고른 수는 질문 전용 한도까지 넓힌다(D-182).
+        retrieval = discover(store, actor, question, documents, pinned, search_text=search_terms,
+                             limit=QUESTION_WORKSPACE_DOCUMENTS)
+        documents = retrieval.pop("documents")
+        if search_terms is not None:
+            retrieval["search_terms_sha256"] = sha256(search_terms.encode()).hexdigest()
+        allow_empty = allow_empty or not documents
+    else:
+        retrieval = {"coverage": "explicit_selection_only", "complete": True, "truncated": False,
+                     "skipped": [], "absence_proven": False, "policy": "question_grounding_v1"}
+    retrieval["question_sha256"] = sha256(question.encode()).hexdigest()
+    retrieval["query_prefix_length"] = len(question)
+    return documents, retrieval, allow_empty
+
+
+def _selected_claims(claims, snapshots, skipped) -> list:
+    """사용자가 고른 주장이 지금도 같은 상태인지 확인한다. 달라졌으면 skipped에 남긴다."""
+    selected_claims = []
+    by_document = {item["document"]: item["knowledge"] for item in snapshots}
+    for selection in claims:
+        knowledge = by_document.get(selection["document"])
+        claim = next((item for item in knowledge["claims"] if item["claim_id"] == selection["claim_id"]), None) if knowledge else None
+        if knowledge and claim is None:
+            # 독립 추가는 현재 관점에서 활성인 경우에만 current_claims에 들어간다.
+            claim = next((item for item in knowledge["current_claims"]
+                          if item.get("authored_event_id") and item["claim_id"] == selection["claim_id"]), None)
+        current = bool(knowledge and knowledge["state_revision"] == selection["state_revision"] and claim)
+        selected_claims.append({"selection": selection, "status": "current" if current else "changed_or_unavailable",
+            "claim": claim if current else None})
+        if not current:
+            skipped.append({"kind": "claim", "reference": selection["claim_id"], "code": "selection_changed"})
+    return selected_claims
+
+
+class _OriginalSkipped(Exception):
+    """이번 질문에 담지 않은 원본의 이유 코드."""
+
+
+def _read_original(sources, plans, reference, room) -> dict:
+    """선택한 원본의 글자를 읽는다. 문서 형식이면 개인 PC가 만든 고정 변환본을 쓴다."""
+    stream, manifest = sources.open_original(reference["source_id"], reference["source_version"])
+    with stream:
+        # open_original은 원시 바이트 전체의 크기/hash를 이미 검사한다.
+        # 바이너리는 다시 UTF-8로 해석하거나 서버에서 변환하지 않는다.
+        if manifest["source_sha256"] != reference["source_sha256"]:
+            raise _OriginalSkipped("selection_changed")
+        conversion_ref = reference.get("conversion_ref")
+        if conversion_ref is None and manifest["format"] not in {"md", "txt"}:
+            raise _OriginalSkipped("client_conversion_required")
+        if conversion_ref is None:
+            if manifest["size_bytes"] > room:
+                raise _OriginalSkipped("capture_limit")
+            content = stream.read(MAX_AGGREGATE_BYTES + 1)
+    if conversion_ref is None:
+        if sha256(content).hexdigest() != reference["source_sha256"] or len(content) != manifest["size_bytes"]:
+            raise _OriginalSkipped("selection_changed")
+        return {"source_ref": reference, "manifest": manifest, "content": content.decode("utf-8")}
+    # 분석 계획과 같은 불변 묶음 조회를 재사용해 소유자·revision과
+    # 각 문자 파일의 크기/hash를 검사한다. 다른 원본의 변환은 섞지 않는다.
+    conversion = plans.read("conversions", conversion_ref["conversion_id"], conversion_ref["conversion_revision"])
+    converted = conversion["manifest"]
+    if any(converted["source_ref"][key] != reference[key]
+            for key in ("source_id", "source_version", "source_sha256")):
+        raise _OriginalSkipped("conversion_source_changed")
+    if not converted["complete"] or converted["unread_ranges"]:
+        raise _OriginalSkipped("conversion_incomplete")
+    # 기존 질문 인용은 content에서 확인한다. 구성별 본문도 함께 보존해
+    # 페이지/셀 위치와 인용을 다시 대조할 수 있게 한다. complete는 PC의
+    # 보고이며, 원시 파일 전체의 판독 정확도를 서버가 검증한 뜻은 아니다.
+    content = "\n\n".join(conversion["components"][unit["unit_id"]] for unit in converted["units"])
+    return {"source_ref": reference, "manifest": manifest, "content": content,
+        "conversion": {"conversion_ref": conversion_ref, "manifest": converted,
+            "components": conversion["components"]}}
+
+
+def _question_originals(store, actor, source_refs, used, skipped) -> tuple:
+    """선택한 원본을 남은 용량까지 담고, 담은 목록과 지금까지 쓴 크기를 돌려준다."""
+    sources = SourceStore(store)
+    plans, originals = PlanStore(store, actor), []
+    for reference in source_refs:
+        try:
+            original = _read_original(sources, plans, reference, MAX_AGGREGATE_BYTES - used)
+            size = len(canonical_json_bytes(original))
+            if used + size > MAX_AGGREGATE_BYTES:
+                raise _OriginalSkipped("capture_limit")
+            used += size
+            originals.append(original)
+        except _OriginalSkipped as reason:
+            skipped.append({"kind": "source", "reference": reference, "code": str(reason)})
+        except StorageBusyError:
+            raise
+        except InputConflictError as error:
+            skipped.append({"kind": "source", "reference": reference, "code": error.code})
+        except (OSError, ValueError) as error:
+            skipped.append({"kind": "source", "reference": reference, "code": _error_code(error)})
+    return originals, used
+
+
 def prepare_question(store, actor, *, documents, required_documents, claims, source_refs, allow_empty=False, web=None,
                      retrieval_scope=None, lookup_question=None, search_terms=None):
     """선택 근거의 전체 본문·현재 판단·고정 원본을 읽어 질문 준비값을 반환한다.
@@ -345,30 +458,8 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
     snapshot_revision은 이 조회의 내용 지문이다. 영구 보관이나 쓰기 CAS가 아니며
     다음 질문/저장 때는 해당 자료의 현재 권한과 판본을 다시 검사해야 한다.
     """
-    retrieval = None
-    if search_terms is not None and (retrieval_scope != "workspace" or not isinstance(search_terms, str)
-                                     or not search_terms.strip() or len(search_terms) > MAX_SEARCH_TERMS_CHARACTERS):
-        raise ValueError("Search terms need workspace retrieval and 1-2000 characters")
-    if retrieval_scope is not None:
-        if retrieval_scope not in {"selected", "workspace"} or not isinstance(lookup_question, str) or not lookup_question.strip():
-            raise ValueError("Question retrieval requires an explicit scope and question")
-        if retrieval_scope == "workspace":
-            from .question_index import discover
-            pinned = list(dict.fromkeys([*required_documents, *(c["document"] for c in claims)]))
-            # AI가 만든 검색어는 문서 순위에만 쓰고, 고른 수는 질문 전용 한도까지 넓힌다(D-182).
-            retrieval = discover(store, actor, lookup_question, documents, pinned, search_text=search_terms,
-                                 limit=QUESTION_WORKSPACE_DOCUMENTS)
-            documents = retrieval.pop("documents")
-            if search_terms is not None:
-                retrieval["search_terms_sha256"] = sha256(search_terms.encode()).hexdigest()
-            allow_empty = allow_empty or not documents
-        else:
-            retrieval = {"coverage": "explicit_selection_only", "complete": True, "truncated": False,
-                         "skipped": [], "absence_proven": False, "policy": "question_grounding_v1"}
-        retrieval["question_sha256"] = sha256(lookup_question.encode()).hexdigest()
-        retrieval["query_prefix_length"] = len(lookup_question)
-    elif lookup_question is not None:
-        raise ValueError("Select a question retrieval scope")
+    documents, retrieval, allow_empty = _question_scope(store, actor, documents, required_documents, claims,
+        retrieval_scope=retrieval_scope, question=lookup_question, search_terms=search_terms, allow_empty=allow_empty)
     # 외부 자료는 개인 PC의 보고다. 형식과 보관한 문자 hash만 검사하며 서버에서 웹에 접속하지 않는다.
     web = validate_web_evidence(web) if web is not None else None
     # 새 선택 항목을 생략한 기존 md/txt 요청은 이전 응답 구조와 지문을 유지한다.
@@ -394,76 +485,8 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
     extra = documents[MAX_LOOKUP_DOCUMENTS:] if retrieval_scope == "workspace" else []
     primary = [resource for resource in resources if resource["reference"] not in extra]
     snapshots, used = _question_snapshots(store, primary, skipped)
-    selected_claims, originals = [], []
-    by_document = {item["document"]: item["knowledge"] for item in snapshots}
-    for selection in claims:
-        knowledge = by_document.get(selection["document"])
-        claim = next((item for item in knowledge["claims"] if item["claim_id"] == selection["claim_id"]), None) if knowledge else None
-        if knowledge and claim is None:
-            # 독립 추가는 현재 관점에서 활성인 경우에만 current_claims에 들어간다.
-            claim = next((item for item in knowledge["current_claims"]
-                          if item.get("authored_event_id") and item["claim_id"] == selection["claim_id"]), None)
-        current = bool(knowledge and knowledge["state_revision"] == selection["state_revision"] and claim)
-        selected_claims.append({"selection": selection, "status": "current" if current else "changed_or_unavailable",
-            "claim": claim if current else None})
-        if not current:
-            skipped.append({"kind": "claim", "reference": selection["claim_id"], "code": "selection_changed"})
-    sources = SourceStore(store)
-    plans = PlanStore(store, actor)
-    for reference in source_refs:
-        try:
-            stream, manifest = sources.open_original(reference["source_id"], reference["source_version"])
-            with stream:
-                # open_original은 원시 바이트 전체의 크기/hash를 이미 검사한다.
-                # 바이너리는 다시 UTF-8로 해석하거나 서버에서 변환하지 않는다.
-                if manifest["source_sha256"] != reference["source_sha256"]:
-                    skipped.append({"kind": "source", "reference": reference, "code": "selection_changed"})
-                    continue
-                conversion_ref = reference.get("conversion_ref")
-                if conversion_ref is None and manifest["format"] not in {"md", "txt"}:
-                    skipped.append({"kind": "source", "reference": reference, "code": "client_conversion_required"})
-                    continue
-                if conversion_ref is None:
-                    if manifest["size_bytes"] > MAX_AGGREGATE_BYTES - used:
-                        skipped.append({"kind": "source", "reference": reference, "code": "capture_limit"})
-                        continue
-                    content = stream.read(MAX_AGGREGATE_BYTES + 1)
-            if conversion_ref is None:
-                if sha256(content).hexdigest() != reference["source_sha256"] or len(content) != manifest["size_bytes"]:
-                    skipped.append({"kind": "source", "reference": reference, "code": "selection_changed"})
-                    continue
-                original = {"source_ref": reference, "manifest": manifest, "content": content.decode("utf-8")}
-            else:
-                # 분석 계획과 같은 불변 묶음 조회를 재사용해 소유자·revision과
-                # 각 문자 파일의 크기/hash를 검사한다. 다른 원본의 변환은 섞지 않는다.
-                conversion = plans.read("conversions", conversion_ref["conversion_id"], conversion_ref["conversion_revision"])
-                converted = conversion["manifest"]
-                if any(converted["source_ref"][key] != reference[key]
-                        for key in ("source_id", "source_version", "source_sha256")):
-                    skipped.append({"kind": "source", "reference": reference, "code": "conversion_source_changed"})
-                    continue
-                if not converted["complete"] or converted["unread_ranges"]:
-                    skipped.append({"kind": "source", "reference": reference, "code": "conversion_incomplete"})
-                    continue
-                # 기존 질문 인용은 content에서 확인한다. 구성별 본문도 함께 보존해
-                # 페이지/셀 위치와 인용을 다시 대조할 수 있게 한다. complete는 PC의
-                # 보고이며, 원시 파일 전체의 판독 정확도를 서버가 검증한 뜻은 아니다.
-                content = "\n\n".join(conversion["components"][unit["unit_id"]] for unit in converted["units"])
-                original = {"source_ref": reference, "manifest": manifest, "content": content,
-                    "conversion": {"conversion_ref": conversion_ref, "manifest": converted,
-                        "components": conversion["components"]}}
-            size = len(canonical_json_bytes(original))
-            if used + size > MAX_AGGREGATE_BYTES:
-                skipped.append({"kind": "source", "reference": reference, "code": "capture_limit"})
-                continue
-            used += size
-            originals.append(original)
-        except StorageBusyError:
-            raise
-        except InputConflictError as error:
-            skipped.append({"kind": "source", "reference": reference, "code": error.code})
-        except (OSError, ValueError) as error:
-            skipped.append({"kind": "source", "reference": reference, "code": _error_code(error)})
+    selected_claims = _selected_claims(claims, snapshots, skipped)
+    originals, used = _question_originals(store, actor, source_refs, used, skipped)
     if extra:
         # 선택한 원본까지 담은 뒤 남은 용량만 추가 후보에 쓴다.
         optional = [resource for resource in resources if resource["reference"] in extra]

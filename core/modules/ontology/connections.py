@@ -170,6 +170,216 @@ def connection_documents(ontology, skipped: list) -> tuple:
     return sorted(documents), complete, entries
 
 
+class _ConnectionScan:
+    """한 번의 잠금 안에서 문서와 그래프를 한도까지 읽고 연결을 계산한다.
+
+    문서당 상태를 이 객체가 모으므로 각 단계는 앞 단계가 읽은 값만 쓴다."""
+
+    def __init__(self, ontology, document, limit):
+        self.ontology, self.store = ontology, ontology.store
+        self.document, self.limit = document, limit
+        self.skipped, self.truncated, self.scan_complete = [], False, True
+        self.snapshots, self.raw_graphs, self.identities = {}, {}, {}
+        self.graph_errors, self.source_errors = {}, {}
+        self.explicit, self.ready, self.validated = [], {}, {}
+        self.remaining = [constants.MAX_CONNECTION_BYTES]
+        self.scanned = self.scan_entries = 0
+
+    def skip(self, name, code):
+        self.truncated = True
+        if len(self.skipped) < constants.MAX_CONNECTION_DOCUMENTS:
+            self.skipped.append({"document": name, "code": code})
+
+    def capture(self):
+        """요청 문서를 먼저 읽고, 남은 한도로 다른 문서와 그래프를 읽는다."""
+        focus = self.ontology._read_source(self.document)
+        self.remaining[0] -= len(focus.content.encode("utf-8"))
+        self.snapshots[self.document] = focus
+        names, self.scan_complete, self.scan_entries = self.ontology._connection_documents(self.skipped)
+        self.truncated = bool(self.skipped) or not self.scan_complete
+        for name in [self.document, *(name for name in names if name != self.document)]:
+            if self.scanned >= constants.MAX_CONNECTION_DOCUMENTS:
+                self.truncated, self.scan_complete = True, False
+                break
+            if self._capture_source(name):
+                self._capture_graph(name)
+
+    def _capture_source(self, name) -> bool:
+        """문서 한 개를 읽는다. 같은 파일의 다른 이름이거나 읽지 못했으면 False다."""
+        counted = False
+        try:
+            path = self.store._document_path(self.store.wiki_dir, name)
+            info = path.stat()
+            identity = (info.st_dev, info.st_ino)
+            # Filesystem aliases (case/Unicode on macOS) remain one
+            # source identity, with the focus spelling taking priority.
+            if identity in self.identities:
+                return False
+            if not stat.S_ISREG(info.st_mode):
+                raise OntologyValidationError("source must be a regular file")
+            counted = True
+            self.identities[identity] = name
+            if name != self.document:
+                if info.st_size > self.remaining[0]:
+                    raise _ContextBudgetError()
+                raw = self.ontology._context_bytes(path, self.remaining, name, "source")
+                self.snapshots[name] = DocumentSnapshot(raw.decode("utf-8"), self.store._revision(raw))
+            return True
+        except (OSError, ValueError, TypeError) as error:
+            if name == self.document:
+                raise
+            # Count failed documents too, so failures cannot evade the
+            # document processing budget.
+            counted = True
+            self.source_errors[name] = _scan_error(error)
+            self.skip(name, self.source_errors[name])
+            self.scan_complete = False
+            return False
+        finally:
+            self.scanned += counted
+
+    def _capture_graph(self, name):
+        try:
+            cache = self.ontology._path(name)
+            try:
+                size = cache.stat().st_size
+            except FileNotFoundError:
+                size = 0
+            if size > constants.MAX_ONTOLOGY_BYTES:
+                raise OntologyCorruptError("Stored ontology exceeds the 1 MiB byte limit")
+            if size > self.remaining[0]:
+                raise _ContextBudgetError()
+            self.raw_graphs[name] = self.ontology._context_bytes(cache, self.remaining, name, "ontology")
+        except (OSError, ValueError, TypeError) as error:
+            self.graph_errors[name] = _scan_error(error)
+            self.skip(name, self.graph_errors[name])
+
+    def links(self):
+        """읽은 문서의 Markdown 링크 중 요청 문서에서 나가거나 들어오는 것을 모은다."""
+        count, seen = 0, set()
+        for name, source in self.snapshots.items():
+            try:
+                parsed = parse_document(source.content)
+            except ValueError:
+                self.skip(name, "invalid_document_metadata")
+                continue
+            for href, evidence in _source_links(source.content, parsed=parsed):
+                if count >= constants.MAX_CONNECTION_LINKS:
+                    self.truncated = True
+                    return
+                count += 1
+                link = self._link(name, href, seen)
+                if link is None:
+                    continue
+                if len(self.explicit) >= self.limit:
+                    self.truncated = True
+                    return
+                fragment = link.pop("fragment")
+                self.explicit.append({"source_document": name, "source_revision": source.revision, **link,
+                                      "direction": "outgoing" if name == self.document else "incoming",
+                                      "href": href, "fragment": fragment, "evidence": evidence})
+
+    def _link(self, name, href, seen):
+        """링크가 가리키는 문서를 잠금 안에서 확인한다. 요청 문서와 무관하거나 이미 나온 링크는 None이다."""
+        if isinstance(href, str) and len(href) > constants.MAX_LINK_HREF_CHARACTERS:
+            self.skip(name, "link_href_too_long")
+            return None
+        destination = _link_target(name, href)
+        if destination is None:
+            return None
+        target, fragment = destination
+        try:
+            path = self.store._document_path(self.store.wiki_dir, target)
+        except OSError as error:
+            self.skip(name, _connection_error(error))
+            return None
+        except (ValueError, TypeError):
+            # Includes symlinks and paths outside the wiki.
+            return None
+        failure = None
+        try:
+            info = path.stat()
+            target = self.identities.get((info.st_dev, info.st_ino), target)
+            failure = None if stat.S_ISREG(info.st_mode) else "invalid_argument"
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            failure = _connection_error(error)
+        if target == name or self.document not in (name, target) or (name, target) in seen:
+            return None
+        if failure is not None:
+            self.skip(target, failure)
+        seen.add((name, target))
+        source = self.snapshots.get(target)
+        return {"target_document": target, "target_revision": None if source is None else source.revision,
+                "target_status": self._target_status(target, failure), "fragment": fragment}
+
+    def _target_status(self, target, failure):
+        if target in self.snapshots:
+            return "resolved"
+        if target in self.source_errors:
+            return "unscanned" if self.source_errors[target] == "byte_budget" else "unavailable"
+        if failure is not None:
+            return "unavailable"
+        return "missing" if self.scan_complete else "unscanned"
+
+    def graphs(self, *, capture_validated) -> list:
+        """저장된 그래프를 검증해 문서별 상태를 돌려주고 쓸 수 있는 것을 ready에 둔다."""
+        states = []
+        for name, source in self.snapshots.items():
+            state = {"document": name, "source_revision": source.revision}
+            if name in self.graph_errors:
+                corrupt = self.graph_errors[name] == "ontology_corrupt"
+                states.append({**state, "status": "corrupt" if corrupt else "unavailable"})
+                continue
+            raw = self.raw_graphs[name]
+            try:
+                graph = _query_snapshot(name, source, raw)
+            except OntologyCorruptError:
+                self.skip(name, "ontology_corrupt")
+                states.append({**state, "status": "corrupt"})
+                continue
+            states.append({key: graph[key] for key in (
+                "document", "source_revision", "status", "indexed_revision", "needs_reextraction",
+            ) if key in graph})
+            if capture_validated:
+                proof = _ValidatedGraph.capture(self.store, name, source, raw, graph)
+                if proof is not None:
+                    self.validated[name] = proof
+            if graph["status"] == "ready":
+                self.ready[name] = graph
+        states.extend({"document": name, "source_revision": None, "status": "unavailable"}
+                      for name in self.source_errors)
+        return states
+
+    def candidates(self) -> list:
+        """요청 문서의 개념과 이름이 겹치는 다른 문서의 개념을 가까운 순서로 고른다."""
+        focus = self.ready.get(self.document)
+        if focus is None:
+            return []
+        by_label = {}
+        for entity in focus["entities"]:
+            by_label.setdefault(_candidate_key(entity["label"]), []).append(entity)
+        matches = []
+        for name, graph in self.ready.items():
+            if name == self.document:
+                continue
+            for other in graph["entities"]:
+                matches.extend((_candidate_rank(entity, other), entity, name, graph["source_revision"], other)
+                               for entity in by_label.get(_candidate_key(other["label"]), ()))
+        matches.sort(key=lambda match: match[0])
+        self.truncated = self.truncated or len(matches) > self.limit
+        return [{
+            "status": "candidate", "reason": CANDIDATE_REASONS[rank],
+            "source_entity": {"document": self.document, "source_revision": focus["source_revision"], **entity},
+            "target_entity": {"document": name, "source_revision": revision, **other},
+        } for rank, entity, name, revision, other in matches[:self.limit]]
+
+
+def _scan_error(error):
+    return "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
+
+
 def connections_snapshot_locked(ontology, document: str, limit: int = 20, *, capture_validated=False) -> tuple:
     """Derive explicit links and unmerged concept candidates from one snapshot.
 
@@ -181,226 +391,23 @@ def connections_snapshot_locked(ontology, document: str, limit: int = 20, *, cap
     if type(limit) is not int or not 1 <= limit <= constants.MAX_CONNECTION_LIMIT:
         raise ValueError(f"limit must be an integer from 1 to {constants.MAX_CONNECTION_LIMIT}")
     ontology.store._document_path(ontology.store.wiki_dir, document)
-    skipped = []
-    truncated = False
-
-    def skip(name, code):
-        nonlocal truncated
-        truncated = True
-        if len(skipped) < constants.MAX_CONNECTION_DOCUMENTS:
-            skipped.append({"document": name, "code": code})
-
-    snapshots = {}
-    raw_graphs = {}
-    graph_errors = {}
-    source_errors = {}
-    identities = {}
-    explicit = []
-    # The requested source is mandatory and is always captured first.
-    remaining = [constants.MAX_CONNECTION_BYTES]
-    focus = ontology._read_source(document)
-    remaining[0] -= len(focus.content.encode("utf-8"))
-    snapshots[document] = focus
-    scanned_bytes = len(focus.content.encode("utf-8"))
-    names, scan_complete, scan_entries = ontology._connection_documents(skipped)
-    truncated = bool(skipped) or not scan_complete
-    names = [document] + [name for name in names if name != document]
-    scanned = 0
-    for name in names:
-        if scanned >= constants.MAX_CONNECTION_DOCUMENTS:
-            truncated = True
-            scan_complete = False
-            break
-        try:
-            path = ontology.store._document_path(ontology.store.wiki_dir, name)
-            info = path.stat()
-            identity = (info.st_dev, info.st_ino)
-            # Filesystem aliases (case/Unicode on macOS) remain one
-            # source identity, with the focus spelling taking priority.
-            if identity in identities:
-                continue
-            if not stat.S_ISREG(info.st_mode):
-                raise OntologyValidationError("source must be a regular file")
-            scanned += 1
-            identities[identity] = name
-            if name != document:
-                if info.st_size > constants.MAX_CONNECTION_BYTES - scanned_bytes:
-                    source_errors[name] = "byte_budget"
-                    skip(name, "byte_budget")
-                    scan_complete = False
-                    continue
-                source_raw = ontology._context_bytes(path, remaining, name, "source")
-                source = DocumentSnapshot(source_raw.decode("utf-8"), ontology.store._revision(source_raw))
-                size = len(source.content.encode("utf-8"))
-                if size > constants.MAX_CONNECTION_BYTES - scanned_bytes:
-                    source_errors[name] = "byte_budget"
-                    skip(name, "byte_budget")
-                    scan_complete = False
-                    continue
-                snapshots[name] = source
-                scanned_bytes = constants.MAX_CONNECTION_BYTES - remaining[0]
-        except (OSError, ValueError, TypeError) as error:
-            if name == document:
-                raise
-            # Count failed documents too, so failures cannot evade the
-            # document processing budget.
-            if name not in source_errors and name not in identities.values():
-                scanned += 1
-            source_errors[name] = "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
-            skip(name, source_errors[name])
-            scan_complete = False
-            continue
-        try:
-            cache = ontology._path(name)
-            try:
-                cache_size = cache.stat().st_size
-            except FileNotFoundError:
-                cache_size = 0
-            if cache_size > constants.MAX_ONTOLOGY_BYTES:
-                raise OntologyCorruptError("Stored ontology exceeds the 1 MiB byte limit")
-            if cache_size > constants.MAX_CONNECTION_BYTES - scanned_bytes:
-                graph_errors[name] = "byte_budget"
-                skip(name, "byte_budget")
-                continue
-            raw = ontology._context_bytes(cache, remaining, name, "ontology")
-            if raw is not None:
-                if len(raw) > constants.MAX_CONNECTION_BYTES - scanned_bytes:
-                    graph_errors[name] = "byte_budget"
-                    skip(name, "byte_budget")
-                    continue
-                scanned_bytes = constants.MAX_CONNECTION_BYTES - remaining[0]
-            raw_graphs[name] = raw
-        except (OSError, ValueError, TypeError) as error:
-            graph_errors[name] = "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
-            skip(name, graph_errors[name])
-
-    # Resolve target identity while the same writer lock is held. The
-    # bounded parser also excludes images, code and raw HTML/comments.
-    link_count = 0
-    seen = set()
-    links_done = False
-    for name, source in snapshots.items():
-        if links_done:
-            break
-        try:
-            parsed = parse_document(source.content)
-        except ValueError:
-            skip(name, "invalid_document_metadata")
-            continue
-        for href, evidence in _source_links(source.content, parsed=parsed):
-            if link_count >= constants.MAX_CONNECTION_LINKS:
-                truncated = True
-                links_done = True
-                break
-            link_count += 1
-            if isinstance(href, str) and len(href) > constants.MAX_LINK_HREF_CHARACTERS:
-                skip(name, "link_href_too_long")
-                continue
-            destination = _link_target(name, href)
-            if destination is None:
-                continue
-            target, fragment = destination
-            try:
-                target_path = ontology.store._document_path(ontology.store.wiki_dir, target)
-            except OSError as error:
-                skip(name, _connection_error(error))
-                continue
-            except (ValueError, TypeError):
-                # Includes symlinks and paths outside the wiki.
-                continue
-            try:
-                target_info = target_path.stat()
-                target = identities.get((target_info.st_dev, target_info.st_ino), target)
-                status = "unavailable" if not stat.S_ISREG(target_info.st_mode) else None
-                target_error = "invalid_argument" if status is not None else None
-            except FileNotFoundError:
-                status = None
-                target_error = None
-            except OSError as error:
-                status = "unavailable"
-                target_error = _connection_error(error)
-            if target == name or document not in (name, target) or (name, target) in seen:
-                continue
-            if target_error is not None:
-                skip(target, target_error)
-            seen.add((name, target))
-            target_source = snapshots.get(target)
-            if target_source is not None:
-                status = "resolved"
-            elif target in source_errors:
-                status = "unscanned" if source_errors[target] == "byte_budget" else "unavailable"
-            elif status is None:
-                status = "missing" if scan_complete else "unscanned"
-            if len(explicit) >= limit:
-                truncated = True
-                links_done = True
-                break
-            explicit.append({
-                "source_document": name, "source_revision": source.revision,
-                "target_document": target,
-                "target_revision": None if target_source is None else target_source.revision,
-                "target_status": status,
-                "direction": "outgoing" if name == document else "incoming",
-                "href": href, "fragment": fragment,
-                "evidence": evidence,
-            })
-
-    states = []
-    ready = {}
-    validated = {}
-    for name, source in snapshots.items():
-        if name in graph_errors:
-            status = "corrupt" if graph_errors[name] == "ontology_corrupt" else "unavailable"
-            states.append({"document": name, "source_revision": source.revision, "status": status})
-            continue
-        try:
-            graph = _query_snapshot(name, source, raw_graphs[name])
-        except OntologyCorruptError:
-            skip(name, "ontology_corrupt")
-            states.append({"document": name, "source_revision": source.revision, "status": "corrupt"})
-            continue
-        states.append({key: graph[key] for key in (
-            "document", "source_revision", "status", "indexed_revision", "needs_reextraction",
-        ) if key in graph})
-        if capture_validated:
-            proof = _ValidatedGraph.capture(ontology.store, name, source, raw_graphs[name], graph)
-            if proof is not None:
-                validated[name] = proof
-        if graph["status"] == "ready":
-            ready[name] = graph
-    states.extend({"document": name, "source_revision": None, "status": "unavailable"} for name in source_errors)
-    candidates = []
-    focus_graph = ready.get(document)
-    if focus_graph is not None:
-        focus_entities = {}
-        for entity in focus_graph["entities"]:
-            focus_entities.setdefault(_candidate_key(entity["label"]), []).append(entity)
-        matches = []
-        for name, graph in ready.items():
-            if name == document:
-                continue
-            for other in graph["entities"]:
-                matches.extend((_candidate_rank(entity, other), entity, name, graph["source_revision"], other)
-                               for entity in focus_entities.get(_candidate_key(other["label"]), ()))
-        matches.sort(key=lambda match: match[0])
-        truncated = truncated or len(matches) > limit
-        candidates = [{
-            "status": "candidate", "reason": CANDIDATE_REASONS[rank],
-            "source_entity": {"document": document, "source_revision": focus_graph["source_revision"], **entity},
-            "target_entity": {"document": name, "source_revision": revision, **other},
-        } for rank, entity, name, revision, other in matches[:limit]]
+    scan = _ConnectionScan(ontology, document, limit)
+    scan.capture()
+    scan.links()
+    states = scan.graphs(capture_validated=capture_validated)
+    candidates = scan.candidates()
     result = {
-        "document": document, "source_revision": focus.revision,
+        "document": document, "source_revision": scan.snapshots[document].revision,
         "layer": "machine", "review_tool": "ontology_review_query",
-        "explicit_links": explicit, "candidates": candidates,
-        "ontology_states": states, "skipped": skipped,
-        "truncated": truncated, "scanned": scanned,
+        "explicit_links": scan.explicit, "candidates": candidates,
+        "ontology_states": states, "skipped": scan.skipped,
+        "truncated": scan.truncated, "scanned": scan.scanned,
     }
-    captured = {"sources": snapshots, "raw_graphs": raw_graphs, "graphs": ready,
-                    "graph_errors": graph_errors, "source_errors": source_errors,
-                    "identities": identities, "scan_complete": scan_complete,
-                    "scan_entries": scan_entries,
-                    "captured_bytes": constants.MAX_CONNECTION_BYTES - remaining[0]}
+    captured = {"sources": scan.snapshots, "raw_graphs": scan.raw_graphs, "graphs": scan.ready,
+                "graph_errors": scan.graph_errors, "source_errors": scan.source_errors,
+                "identities": scan.identities, "scan_complete": scan.scan_complete,
+                "scan_entries": scan.scan_entries,
+                "captured_bytes": constants.MAX_CONNECTION_BYTES - scan.remaining[0]}
     if capture_validated:
-        captured["validated_graphs"] = validated
+        captured["validated_graphs"] = scan.validated
     return result, captured

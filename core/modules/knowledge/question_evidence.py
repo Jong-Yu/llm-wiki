@@ -777,61 +777,70 @@ def _append_initial_group(basis, result, group, seen):
     return candidate, seen | pending
 
 
-def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None, body_passages=True,
-                     compact_reviews=False):
-    """고정 근거의 관계·판단·원문을 묶어 첫 호출에 제공한다. 모델은 호출하지 않는다.
+class _GroupCollector:
+    """고정 근거에서 질문과 겹치는 관계·판단·원문 단락을 묶음으로 모은다."""
 
-    max_bytes(None이면 응답 한도)·body_passages·compact_reviews의 기본값은 앱 첫 근거와 같다. MCP 질문 조회는
-    원문 단락을 따로 고르므로 본문 단락 없이 더 작은 한도로 지식 묶음만 받고, 검토 이벤트는 판단 식별·이유만
-    남긴 축약형(_compact_review)으로 받아 같은 한도에 더 많은 판단을 담는다.
-    """
-    from .question_index import folded, mentions, overlap_counter, terms, searchable, without_evidence
-    from collections import defaultdict
-
-    if type(compact_citations) is not bool or type(body_passages) is not bool or type(compact_reviews) is not bool:
-        raise ValueError("compact_citations, body_passages and compact_reviews must be booleans")
-    review_item = _compact_review if compact_reviews else (lambda item: item)
-    if max_bytes is None:
-        max_bytes = MAX_RESPONSE_BYTES
-    elif type(max_bytes) is not int or not 8 * 1024 <= max_bytes <= MAX_RESPONSE_BYTES:
-        raise ValueError("max_bytes must be from 8 KiB to the response limit")
-
-    def matching(context):
-        return {key for key, entity in context.items() if mentions(entity["label"], question)
-                or any(mentions(i["value"], question) for i in entity.get("identifiers", []))}
-
-    wanted = terms(question)
-    overlap = overlap_counter(wanted)
-    groups = {}
-    omissions = []
-    scanned = 0
     # 문서8개/고정 근거 크기 외에도 초기 조립 항목 수를 제한한다.
-    max_records = 10000
-    for material_id, material in _materials(basis):
-        if not material_id.startswith("d"):
-            continue
-        knowledge = material["knowledge"]
+    MAX_RECORDS = 10000
+
+    def __init__(self, question, review_item):
+        from .question_index import overlap_counter, terms
+
+        self.question, self.review_item = question, review_item
+        self.overlap = overlap_counter(terms(question))
+        self.groups, self.omissions, self.scanned = {}, [], 0
+
+    def _omit(self, material_id, code):
+        self.omissions.append({"material_id": material_id, "code": code})
+
+    def _matching(self, entities):
+        from .question_index import mentions
+
+        return {key for key, entity in entities.items() if mentions(entity["label"], self.question)
+                or any(mentions(i["value"], self.question) for i in entity.get("identifiers", []))}
+
+    def knowledge(self, material_id, material) -> bool:
+        """문서 한 개의 관계·속성을 대상 이름별로 묶는다. 항목 한도에 닿으면 False다."""
+        records = _claim_items(material_id, material)
+        local = self._scored(records, material["knowledge"])
+        by_claim, by_event = {}, {}
+        for row in _history_items(material_id, material):
+            by_claim.setdefault(row["event"].get("claim_id"), []).append(row)
+            by_event[row["event"]["id"]] = row
+        creations = _relation_creations(material["knowledge"])
+        for key, (score, items) in local.items():
+            if not score:
+                continue
+            group = self.groups.setdefault(key, {"items": [], "score": 0})
+            group["score"] = max(group["score"], score)
+            for raw in items:
+                self._add_record(group["items"], raw, material_id, material, creations)
+                self._add_history(group["items"], raw, by_claim, by_event)
+        if self.scanned > self.MAX_RECORDS:
+            self._omit(material_id, "initial_record_limit")
+            return False
+        return True
+
+    def _scored(self, records, knowledge) -> dict:
+        """같은 대상을 다루는 항목을 모으고 질문과 가장 많이 겹친 항목의 점수를 붙인다."""
+        from .question_index import searchable
+
         entities = {e["id"]: e for e in knowledge.get("machine_graph", {}).get("entities", [])}
         entities.update({e["id"]: e for e in (knowledge.get("effective_graph") or {}).get("entities", [])})
-        matched = matching(entities)
-        history = _history_items(material_id, material)
-        histories = {h["event"]["id"]: h for h in history}
-        creations = _relation_creations(knowledge)
-        records = _claim_items(material_id, material)
+        matched = self._matching(entities)
         claim_values = {i["claim_id"]: i["source_value"] for i in records if i["kind"] == "claim"}
-        local = defaultdict(list)
-        local_scores = defaultdict(int)
+        local = {}
         for item in records:
-            scanned += 1
-            if scanned > max_records:
+            self.scanned += 1
+            if self.scanned > self.MAX_RECORDS:
                 break
             value = item.get("source_value", item.get("value", {}).get("value", {}))
             if value is None and item["kind"] == "policy":
                 # 철회 정책에는 현재 값이 없지만 대상 주장에 연결된 inactive 상태를 보존한다.
                 value = claim_values.get(item["value"]["claim_id"], {})
-            reviewed = item.get("reviewed_value") or value
             if not isinstance(value, dict):
                 continue
+            reviewed = item.get("reviewed_value") or value
             endpoints = {v for v in (value.get("subject"), value.get("object"), reviewed.get("subject"), reviewed.get("object"))
                          if isinstance(v, str)}
             if not endpoints:
@@ -840,137 +849,174 @@ def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None
             historical = item["kind"] == "authored_relation" and item["value"].get("status") != "active"
             if historical:
                 context = {e["id"]: e for e in item["entities"]}
-                matches = matching(context)
-            labels = tuple(sorted(folded(context[e]["label"]) if e in context else e for e in endpoints))
-            # 동일 표면 이름은 함께 포장하되 문서별 ID/맥락은 유지하며 동일성으로 승격하지 않는다.
-            key = ("relation", labels) if "object" in value else ("attribute", labels, value.get("property"))
-            if historical and not endpoints.issubset(context):
-                key = ("unresolved", item["item_id"])
-            local[key].append(item)
+                matches = self._matching(context)
             # 옛 그래프 안에서만 유효한 ID 자체는 질문의 개체명으로 세지 않는다.
             text = searchable(item, exclude=("id", "subject", "object") if historical else ())
-            score = 10 * len(endpoints & matches) + overlap(text)
-            local_scores[key] = max(local_scores[key], score)
-        for key, items in local.items():
-            if not local_scores[key]:
-                continue
-            group = groups.setdefault(key, {"items": [], "score": 0})
-            group["score"] = max(group["score"], local_scores[key])
-            for raw in items:
-                item = without_evidence(raw)
-                claim_id = raw.get("claim_id", raw.get("value", {}).get("claim_id"))
-                if claim_id in knowledge.get("cleanup", {}).get("archived_claim_ids", []):
-                    item["archived"] = True
-                item["source_evidence_ids"] = []
-                revision = knowledge.get("machine_graph", {}).get("source_revision", knowledge.get("source_revision"))
-                if raw["kind"] == "authored_relation":
-                    event = creations.get((raw["value"].get("event_id"), claim_id), {})
-                    revision = event.get("source_revision")
-                values = [raw.get("source_value"), raw.get("reviewed_value"), raw.get("value", {}).get("value")]
-                for value in values:
-                    evidence = value.get("evidence") if isinstance(value, dict) else None
-                    quote = evidence.get("quote") if isinstance(evidence, dict) else None
-                    if not quote:
-                        continue
-                    # 본문과 옛 전체 파일 근거 모두 검증 당시의 전체 파일 줄 번호를 쓴다.
-                    first, last = evidence.get("start_line"), evidence.get("end_line")
-                    if revision != material["source_revision"] or type(first) is not int or type(last) is not int:
-                        omissions.append({"material_id": material_id, "code": "initial_quote_unavailable"})
-                        continue
-                    try:
-                        _span_quote(material, first, last)
-                    except ValueError:
-                        omissions.append({"material_id": material_id, "code": "initial_quote_limit"})
-                        continue
-                    lines = _lines(material["content"])
-                    if quote not in "".join(lines[first - 1:last]):
-                        omissions.append({"material_id": material_id, "code": "initial_quote_unavailable"})
-                        continue
-                    passage = _span_item(material_id, material, first, last, lines=lines)
-                    group["items"].append(passage)
-                    item["source_evidence_ids"].append(passage["evidence_id"])
-                group["items"].append(item)
-                for h in history:
-                    if h["event"].get("claim_id") != claim_id:
-                        continue
-                    event_id = h["event"]["id"]
-                    relevant = (event_id == raw.get("value", {}).get("event_id")
-                                or h["item_id"] == raw.get("review_evidence_id")
-                                or h["is_current_judgment"] or h["pending"]
-                                or h["event"].get("action") in {"policy_undo", "relation_undo"})
-                    if relevant:
-                        group["items"].append(review_item(without_evidence(h)))
-                # 적용 정책의 실제 Action log도 함께 제공한다.
-                for event_id in (raw.get("value", {}).get("event_id"), raw.get("value", {}).get("decision_event_id")):
-                    if event_id in histories:
-                        group["items"].append(review_item(without_evidence(histories[event_id])))
-        if scanned > max_records:
-            omissions.append({"material_id": material_id, "code": "initial_record_limit"})
-            break
+            score = 10 * len(endpoints & matches) + self.overlap(text)
+            row = local.setdefault(self._key(item, value, endpoints, context, historical), [0, []])
+            row[0] = max(row[0], score)
+            row[1].append(item)
+        return local
 
-    # 추출되지 않은 자료와 정의/설명도 원문 단락에서 찾는다. 이 검색은 의미상 완전성을 증명하지 않는다.
-    for material_id, material in (_materials(basis) if body_passages else []):
+    @staticmethod
+    def _key(item, value, endpoints, context, historical):
+        # 동일 표면 이름은 함께 포장하되 문서별 ID/맥락은 유지하며 동일성으로 승격하지 않는다.
+        from .question_index import folded
+
+        if historical and not endpoints.issubset(context):
+            return "unresolved", item["item_id"]
+        labels = tuple(sorted(folded(context[e]["label"]) if e in context else e for e in endpoints))
+        return ("relation", labels) if "object" in value else ("attribute", labels, value.get("property"))
+
+    def _add_record(self, target, raw, material_id, material, creations):
+        """판단 항목 앞에 그 근거 원문을 놓는다. 원문을 확인하지 못하면 이유를 남긴다."""
+        from .question_index import without_evidence
+
+        knowledge = material["knowledge"]
+        item = without_evidence(raw)
+        claim_id = _claim_id(raw)
+        if claim_id in knowledge.get("cleanup", {}).get("archived_claim_ids", []):
+            item["archived"] = True
+        item["source_evidence_ids"] = []
+        revision = knowledge.get("machine_graph", {}).get("source_revision", knowledge.get("source_revision"))
+        if raw["kind"] == "authored_relation":
+            revision = creations.get((raw["value"].get("event_id"), claim_id), {}).get("source_revision")
+        for value in (raw.get("source_value"), raw.get("reviewed_value"), raw.get("value", {}).get("value")):
+            evidence = value.get("evidence") if isinstance(value, dict) else None
+            if isinstance(evidence, dict) and evidence.get("quote"):
+                passage = self._quoted_passage(material_id, material, evidence, revision)
+                if passage is not None:
+                    target.append(passage)
+                    item["source_evidence_ids"].append(passage["evidence_id"])
+        target.append(item)
+
+    def _quoted_passage(self, material_id, material, evidence, revision):
+        # 본문과 옛 전체 파일 근거 모두 검증 당시의 전체 파일 줄 번호를 쓴다.
+        first, last = evidence.get("start_line"), evidence.get("end_line")
+        if revision != material["source_revision"] or type(first) is not int or type(last) is not int:
+            return self._omit(material_id, "initial_quote_unavailable")
+        try:
+            _span_quote(material, first, last)
+        except ValueError:
+            return self._omit(material_id, "initial_quote_limit")
         lines = _lines(material["content"])
-        passages, skipped = _passages(material_id, material, 1, len(lines))
-        omissions.extend({"material_id": material_id, **s} for s in skipped[:4])
-        ranked = sorted(((overlap(p["text"]), p) for p in passages), key=lambda row: -row[0])
+        if evidence["quote"] not in "".join(lines[first - 1:last]):
+            return self._omit(material_id, "initial_quote_unavailable")
+        return _span_item(material_id, material, first, last, lines=lines)
+
+    def _add_history(self, target, raw, by_claim, by_event):
+        """이 항목의 현재 판단·보류·취소 기록과, 적용 정책을 만든 실제 기록을 붙인다."""
+        from .question_index import without_evidence
+
+        value = raw.get("value", {})
+        for row in by_claim.get(_claim_id(raw), ()):
+            event = row["event"]
+            if (event["id"] == value.get("event_id") or row["item_id"] == raw.get("review_evidence_id")
+                    or row["is_current_judgment"] or row["pending"]
+                    or event.get("action") in {"policy_undo", "relation_undo"}):
+                target.append(self.review_item(without_evidence(row)))
+        for event_id in (value.get("event_id"), value.get("decision_event_id")):
+            if event_id in by_event:
+                target.append(self.review_item(without_evidence(by_event[event_id])))
+
+    def passages(self, material_id, material):
+        """추출되지 않은 자료와 정의/설명도 원문 단락에서 찾는다. 의미상 완전성을 증명하지 않는다."""
+        passages, skipped = _passages(material_id, material, 1, len(_lines(material["content"])))
+        self.omissions.extend({"material_id": material_id, **s} for s in skipped[:4])
+        ranked = sorted(((self.overlap(p["text"]), p) for p in passages), key=lambda row: -row[0])
         for score, passage in ranked[:2]:
             if score:
-                groups[("passage", material_id, passage["start_line"])] = {"items": [passage], "score": score}
+                self.groups[("passage", material_id, passage["start_line"])] = {"items": [passage], "score": score}
 
-    result = {"kind": "question_evidence", "action": "initial", "items": [], "evidence_ids": [], "citations": [],
-        "scope": {"coverage": "matching_groups_in_frozen_basis", "absence_proven": False,
-                  "basis_snapshot_revision": basis["snapshot_revision"],
-                  "retrieval": {k: deepcopy(v) for k, v in basis.get("retrieval", {"coverage": "explicit_selection_only"}).items()
-                                if k != "selected_documents"},
-                  "identity": "document_local_no_automatic_merge", "semantic_completeness": "not_proven"},
-        "total_matches": len(groups), "complete": False, "truncated": False, "skipped": [],
-        "next_offset": None, "scanned_records": min(scanned, max_records)}
-    empty = deepcopy(result)
-    seen, selected, omitted_groups = set(), set(), {}
-    ordered = sorted(groups.items(), key=lambda entry: (-entry[1]["score"], str(entry[0])))
+
+def _claim_id(record):
+    return record.get("claim_id", record.get("value", {}).get("claim_id"))
+
+
+def _fit_groups(basis, empty, ordered, limit, omissions):
+    """점수가 높은 묶음부터 한도 안에 통째로 담는다. 못 담은 묶음은 순서 번호로 돌려준다."""
+    result, seen, selected, omitted = empty, set(), set(), {}
     for number, (key, group) in enumerate(ordered):
         if number >= 64:
             omissions.append({"code": "initial_group_count_limit"})
             break
         candidate, candidate_seen = _append_initial_group(basis, result, group, seen)
-        if len(canonical_json_bytes(candidate)) > max_bytes - 4096:
-            omission = {"code": "initial_group_byte_limit", "group": canonical_json_hash(key),
-                        "material_ids": sorted({i["material_id"] for i in group["items"]})}
-            omissions.append(omission)
-            omitted_groups[number] = omission
+        if len(canonical_json_bytes(candidate)) > limit:
+            omitted[number] = {"code": "initial_group_byte_limit", "group": canonical_json_hash(key),
+                               "material_ids": sorted({i["material_id"] for i in group["items"]})}
+            omissions.append(omitted[number])
             continue
         result, seen = candidate, candidate_seen
         selected.add(number)
+    return result, selected, omitted
+
+
+def _refit_compacted(basis, empty, ordered, limit, omissions, result, selected, omitted):
+    """인용을 줄여 생긴 자리에 빠졌던 묶음을 다시 담는다. 이미 담은 묶음은 밀어내지 않는다."""
+    from core.common.evidence_transport import compact_initial_citations
+
+    kept_items = {item.get("item_id", item.get("evidence_id")): deepcopy(item) for item in result["items"]}
+    kept_citations = {row["evidence_id"]: deepcopy(row) for row in result["citations"]}
+    result = compact_initial_citations(result)
+    for number, omission in omitted.items():
+        candidate, seen = deepcopy(empty), set()
+        for index in sorted(selected | {number}):
+            candidate, seen = _append_initial_group(basis, candidate, ordered[index][1], seen)
+        # One source ID may first occur in a new claim group rather than
+        # its old passage group. Keep the entire retained item, including
+        # context_limited, instead of inheriting the new group's metadata.
+        candidate["items"] = [deepcopy(kept_items.get(item.get("item_id", item.get("evidence_id")), item))
+                              for item in candidate["items"]]
+        candidate["citations"] = [deepcopy(kept_citations.get(row["evidence_id"], row))
+                                  for row in candidate["citations"]]
+        candidate = compact_initial_citations(candidate)
+        if len(canonical_json_bytes(candidate)) <= limit:
+            result = candidate
+            selected.add(number)
+            omissions.remove(omission)
+    return result
+
+
+def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None, body_passages=True,
+                     compact_reviews=False):
+    """고정 근거의 관계·판단·원문을 묶어 첫 호출에 제공한다. 모델은 호출하지 않는다.
+
+    max_bytes(None이면 응답 한도)·body_passages·compact_reviews의 기본값은 앱 첫 근거와 같다. MCP 질문 조회는
+    원문 단락을 따로 고르므로 본문 단락 없이 더 작은 한도로 지식 묶음만 받고, 검토 이벤트는 판단 식별·이유만
+    남긴 축약형(_compact_review)으로 받아 같은 한도에 더 많은 판단을 담는다.
+    """
+    if type(compact_citations) is not bool or type(body_passages) is not bool or type(compact_reviews) is not bool:
+        raise ValueError("compact_citations, body_passages and compact_reviews must be booleans")
+    if max_bytes is None:
+        max_bytes = MAX_RESPONSE_BYTES
+    elif type(max_bytes) is not int or not 8 * 1024 <= max_bytes <= MAX_RESPONSE_BYTES:
+        raise ValueError("max_bytes must be from 8 KiB to the response limit")
+
+    found = _GroupCollector(question, _compact_review if compact_reviews else (lambda item: item))
+    materials = list(_materials(basis))
+    for material_id, material in materials:
+        if material_id.startswith("d") and not found.knowledge(material_id, material):
+            break
+    for material_id, material in materials if body_passages else ():
+        found.passages(material_id, material)
+
+    retrieval = basis.get("retrieval", {"coverage": "explicit_selection_only"})
+    empty = {"kind": "question_evidence", "action": "initial", "items": [], "evidence_ids": [], "citations": [],
+        "scope": {"coverage": "matching_groups_in_frozen_basis", "absence_proven": False,
+                  "basis_snapshot_revision": basis["snapshot_revision"],
+                  "retrieval": {k: deepcopy(v) for k, v in retrieval.items() if k != "selected_documents"},
+                  "identity": "document_local_no_automatic_merge", "semantic_completeness": "not_proven"},
+        "total_matches": len(found.groups), "complete": False, "truncated": False, "skipped": [],
+        "next_offset": None, "scanned_records": min(found.scanned, found.MAX_RECORDS)}
+    ordered = sorted(found.groups.items(), key=lambda entry: (-entry[1]["score"], str(entry[0])))
+    omissions, budget = found.omissions, max_bytes - 4096
+    result, selected, omitted = _fit_groups(basis, deepcopy(empty), ordered, budget, omissions)
     if compact_citations:
-        from core.common.evidence_transport import compact_initial_citations
-        # Preserve every group the legacy budget admitted. A new earlier group
-        # must not displace an existing later group merely because it now fits.
-        retained_items = {item.get("item_id", item.get("evidence_id")): deepcopy(item) for item in result["items"]}
-        retained_citations = {row["evidence_id"]: deepcopy(row) for row in result["citations"]}
-        result = compact_initial_citations(result)
-        for number, omission in omitted_groups.items():
-            candidate, candidate_seen = deepcopy(empty), set()
-            for index in sorted(selected | {number}):
-                candidate, candidate_seen = _append_initial_group(basis, candidate, ordered[index][1], candidate_seen)
-            # One source ID may first occur in a new claim group rather than
-            # its old passage group. Keep the entire retained item, including
-            # context_limited, instead of inheriting the new group's metadata.
-            candidate["items"] = [deepcopy(retained_items.get(item.get("item_id", item.get("evidence_id")), item))
-                                  for item in candidate["items"]]
-            candidate["citations"] = [deepcopy(retained_citations.get(row["evidence_id"], row))
-                                      for row in candidate["citations"]]
-            candidate = compact_initial_citations(candidate)
-            if len(canonical_json_bytes(candidate)) <= max_bytes - 4096:
-                result = candidate
-                selected.add(number)
-                omissions.remove(omission)
+        result = _refit_compacted(basis, empty, ordered, budget, omissions, result, selected, omitted)
     # 결과를 작게 유지하되 누락 건수와 추가 조회 경로를 숨기지 않는다.
-    result["skipped"] = omissions[:12]
-    result["omitted_count"] = len(omissions)
-    retrieval = basis.get("retrieval", {})
-    limited = bool(omissions) or not retrieval.get("complete", True)
-    result.update(truncated=limited, complete=not limited and bool(basis.get("complete")))
+    limited = bool(omissions) or not basis.get("retrieval", {}).get("complete", True)
+    result.update(skipped=omissions[:12], omitted_count=len(omissions), truncated=limited,
+                  complete=not limited and bool(basis.get("complete")))
     result["scope"]["follow_up"] = "Use claims/history/read on the frozen materials; prepare a new scope for outside documents."
     if len(canonical_json_bytes(result)) > max_bytes:
         raise ValueError("Initial evidence metadata exceeds its byte limit")
