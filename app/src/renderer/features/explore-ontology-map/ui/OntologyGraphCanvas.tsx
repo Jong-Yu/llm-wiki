@@ -1,21 +1,16 @@
 import {
   Box,
   Building2,
-  Check,
-  CircleHelp,
   Cpu,
   FileText,
   FlaskConical,
   Lightbulb,
   MapPin,
   Minus,
-  Network,
   Plus,
   Shapes,
-  Sparkles,
   User,
   Workflow,
-  X,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
@@ -28,7 +23,6 @@ import {
   useState,
 } from 'react';
 import type {
-  CSSProperties,
   FocusEvent,
   JSX,
   KeyboardEvent,
@@ -43,7 +37,7 @@ import type {
 } from '../model/ontologyMap.types';
 import { buildExplorationLayout } from '../model/buildExplorationLayout';
 import { valueObject } from '../model/buildOntologyGraph';
-import { ontologyTermLabel, ontologyTypes } from '../model/ontologyLabels';
+import { ontologyTypes } from '../model/ontologyLabels';
 import {
   attributeRowHeight,
   buildOntologyLayout,
@@ -54,17 +48,15 @@ import { ontologyValueLabel } from '../model/ontologyLabels';
 import type {
   LayoutEdge,
   LayoutNode,
-  MapRectangle,
   OntologyDepth,
   OntologyLayout,
 } from '../model/buildOntologyLayout';
-import {
-  Button,
-  ScreenNotices,
-  ToggleGroup,
-  ToggleGroupItem,
-} from '@renderer/shared/ui/kit';
+import { Button, ScreenNotices } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
+import { OntologyConceptCard } from './OntologyConceptCard';
+import { OntologyGraphEdges } from './OntologyGraphEdges';
+import { OntologyMapToolbar } from './OntologyMapToolbar';
+import type { Direction, Origin } from '../model/ontologyMapStyle';
 
 export type OntologyGraphCanvasProps = {
   /** 지도 머리글 왼쪽에 놓는 선택 개념 표시입니다. */
@@ -150,7 +142,6 @@ type ViewPosition = {
   fit: boolean;
   fitAll?: boolean;
 };
-type Direction = 'in' | 'out' | 'all';
 export type OntologyGraphView = {
   view: ViewPosition;
   depth: OntologyDepth;
@@ -160,44 +151,12 @@ export type OntologyGraphView = {
   hiddenTypes?: string[];
 };
 type DragPosition = { x: number; y: number; view: ViewPosition };
-type Origin = MapEdge['origin'];
-const origins: Origin[] = ['machine', 'expert', 'candidate'];
-const originLabels: Record<Origin, string> = {
-  machine: 'AI 추출',
-  expert: '전문가 판단',
-  candidate: '후보',
-};
-const originIcons: Record<Origin, LucideIcon> = {
-  machine: Sparkles,
-  expert: Check,
-  candidate: CircleHelp,
-};
-const originStroke: Record<Origin, string> = {
-  machine: 'var(--wiki-color-ui-info)',
-  expert: 'var(--wiki-color-ui-expert)',
-  candidate: 'var(--wiki-color-ui-candidate)',
-};
-const originChip: Record<Origin, string> = {
-  machine: 'border-info/40 bg-info-soft text-info',
-  expert: 'border-expert/50 bg-expert-soft text-expert',
-  candidate: 'border-candidate/50 bg-candidate-soft text-candidate',
-};
 const maxFitZoom = 1.1;
 const maxZoom = 2;
 /** 단일 클릭은 더블클릭과 구분하려고 짧게 기다린 뒤 상세를 엽니다. */
 const clickDelay = 180;
 /** 포인터가 잠깐 벗어나도 강조가 깜빡이지 않게 해제를 늦춥니다. */
 const leaveDelay = 250;
-
-/** 표시 위치만 CSS로 전달하고 관계·원문 데이터는 변경하지 않습니다. */
-function rectangleStyle(rectangle: MapRectangle): CSSProperties {
-  return {
-    left: rectangle.x,
-    top: rectangle.y,
-    width: rectangle.width,
-    height: rectangle.height,
-  };
-}
 
 /** 선택 개념 변경은 표시 수명만 새로 시작하며 원본 그래프의 범위를 바꾸지 않습니다. */
 const noFilters: string[] = [];
@@ -774,77 +733,23 @@ function OntologyGraphViewport({
     const relationTotal =
       node.concept.relationCount ?? degree.get(node.key) ?? 0;
     return (
-      <button
-        key={node.key}
-        ref={(element: HTMLButtonElement | null): void => {
-          if (element) nodeElements.current.set(node.key, element);
-          else nodeElements.current.delete(node.key);
-        }}
-        type="button"
-        className={cn(
-          'absolute flex flex-col overflow-hidden rounded-lg border bg-card p-0 text-left text-foreground shadow-sm transition-opacity focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          (node.topic || picked) &&
-            'border-primary shadow-md ring-2 ring-primary/30',
-          dim && 'opacity-30',
-          !dim &&
-            node.far &&
-            !picked &&
-            hoverNode !== node.key &&
-            'opacity-60 hover:opacity-100 focus-visible:opacity-100',
-        )}
-        style={rectangleStyle(node)}
-        aria-pressed={picked}
-        data-topic={node.topic || undefined}
-        data-distance={node.topic ? 0 : node.far ? 2 : 1}
-        onClick={(): void => clickConcept(node.concept)}
-        onDoubleClick={(): void => doubleClickConcept(node.concept)}
-        onKeyDown={(event: KeyboardEvent<HTMLButtonElement>): void =>
-          keyConcept(event, node.concept)
-        }
-        onMouseEnter={(): void => enterNode(node.key)}
-        onMouseLeave={leaveNode}
-        onFocus={(): void => enterNode(node.key)}
-        onBlur={leaveNode}
-        title={`${node.concept.entity.label} · ${node.concept.document}`}
-      >
-        <span
-          className="flex h-7 shrink-0 items-center gap-2 px-3 text-xs font-medium"
-          style={{
-            color,
-            backgroundColor: `color-mix(in srgb, ${color} 12%, transparent)`,
-          }}
-        >
-          <TypeIcon className="size-3.5" aria-hidden="true" />
-          <span className="truncate">
-            {ontologyTermLabel(node.concept.entity.type)}
-          </span>
-        </span>
-        <strong className="flex min-h-0 flex-1 items-center truncate px-3 font-semibold">
-          <span className="truncate">{node.concept.entity.label}</span>
-        </strong>
-        {/* 시안 카드: 속성 이름 · 값 줄(카드 높이에 들어가는 만큼) */}
-        {attributeRows(node).map(
-          ([name, value]: [string, string], index: number): JSX.Element => (
-            <span
-              key={`${name}:${index}`}
-              className="flex h-6 shrink-0 items-center justify-between gap-2 border-t px-3 text-xs"
-            >
-              <span className="truncate text-muted-foreground">{name}</span>
-              <span className="truncate font-mono">{value}</span>
-            </span>
-          ),
-        )}
-        <span className="flex h-7 shrink-0 items-center gap-3 border-t bg-muted/30 px-3 text-xs text-muted-foreground">
-          <span className="flex items-center gap-1">
-            <Network className="size-3" aria-hidden="true" />
-            관계 {relationTotal}
-          </span>
-          <span className="flex items-center gap-1">
-            <FileText className="size-3" aria-hidden="true" />
-            문서 {conceptDocuments.get(node.concept.entity.label) ?? 1}
-          </span>
-        </span>
-      </button>
+      <OntologyConceptCard
+        node={node}
+        nodeElements={nodeElements}
+        picked={picked}
+        dim={dim}
+        hoverNode={hoverNode}
+        clickConcept={clickConcept}
+        doubleClickConcept={doubleClickConcept}
+        keyConcept={keyConcept}
+        enterNode={enterNode}
+        leaveNode={leaveNode}
+        color={color}
+        TypeIcon={TypeIcon}
+        attributeRows={attributeRows}
+        relationTotal={relationTotal}
+        conceptDocuments={conceptDocuments}
+      />
     );
   }
 
@@ -885,229 +790,35 @@ function OntologyGraphViewport({
               transformOrigin: exploration ? '0 0' : undefined,
             }}
           >
-            <svg
-              className="pointer-events-none absolute inset-0 size-full overflow-visible"
-              viewBox={`0 0 ${layout.width} ${layout.height}`}
-            >
-              <defs>
-                {origins.map((origin: Origin): JSX.Element => (
-                  <marker
-                    key={origin}
-                    id={`${marker}-${origin}`}
-                    viewBox="0 0 10 10"
-                    refX="9"
-                    refY="5"
-                    markerWidth="7"
-                    markerHeight="7"
-                    orient="auto"
-                  >
-                    <path d="M0 0L10 5L0 10z" fill={originStroke[origin]} />
-                  </marker>
-                ))}
-              </defs>
-              {layout.edges.map((edge: LayoutEdge): JSX.Element => {
-                const state = states.get(edge.key);
-                const on = state?.on ?? true;
-                const strong =
-                  hoverEdge === edge.key || selectedKey === edge.key;
-                return (
-                  <g key={edge.key}>
-                    <path
-                      d={edge.path}
-                      fill="none"
-                      stroke={originStroke[edge.assertion.origin]}
-                      strokeOpacity={on ? (edge.far ? 0.55 : 1) : 0.15}
-                      strokeWidth={strong ? 3 : 2}
-                      strokeDasharray={
-                        edge.assertion.origin === 'candidate'
-                          ? '6 4'
-                          : undefined
-                      }
-                      markerEnd={`url(#${marker}-${edge.assertion.origin})`}
-                    />
-                    <path
-                      d={edge.path}
-                      fill="none"
-                      stroke="transparent"
-                      strokeWidth={14}
-                      className="pointer-events-auto cursor-pointer"
-                      data-hit="true"
-                      onMouseEnter={(): void => enterEdge(edge.key)}
-                      onMouseLeave={leaveEdge}
-                      onClick={(): void => onSelectAssertion(edge.assertion)}
-                    />
-                  </g>
-                );
-              })}
-            </svg>
-            {layout.nodes.map(renderConcept)}
-            {layout.edges.map((edge: LayoutEdge): JSX.Element => {
-              const state = states.get(edge.key);
-              const show = state?.show ?? true;
-              const selected = selectedKey === edge.key;
-              const origin = edge.assertion.origin;
-              const OriginIcon = originIcons[origin];
-              return (
-                <div
-                  key={edge.key}
-                  className={cn(
-                    'absolute -translate-x-1/2 -translate-y-1/2',
-                    selected ? 'z-20' : 'z-10',
-                    !show && 'invisible',
-                    state?.on === false && 'opacity-20',
-                  )}
-                  style={{
-                    left: edge.pill.x + edge.pill.width / 2,
-                    top: edge.pill.y + edge.pill.height / 2,
-                  }}
-                >
-                  <button
-                    data-slot="edge-pill"
-                    type="button"
-                    className={cn(
-                      'flex max-w-40 items-center gap-1 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      originChip[origin],
-                      (selected || hoverEdge === edge.key) &&
-                        'ring-2 ring-ring/40',
-                    )}
-                    aria-pressed={selected}
-                    tabIndex={show ? 0 : -1}
-                    title={
-                      edge.assertion.description ??
-                      `${edge.assertion.label} · ${originLabels[origin]}`
-                    }
-                    aria-label={
-                      edge.assertion.description ?? edge.assertion.label
-                    }
-                    onClick={(): void => onSelectAssertion(edge.assertion)}
-                    onMouseEnter={(): void => enterEdge(edge.key)}
-                    onMouseLeave={leaveEdge}
-                  >
-                    <OriginIcon
-                      className="size-3 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">{edge.assertion.label}</span>
-                  </button>
-                  {selected && edgePopover && (
-                    <div className="absolute left-1/2 top-full z-30 mt-2 grid w-64 -translate-x-1/2 gap-2 rounded-lg border bg-popover p-3 text-sm text-popover-foreground shadow-lg">
-                      {edgePopover(edge.assertion)}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            <OntologyGraphEdges
+              layout={layout}
+              marker={marker}
+              states={states}
+              hoverEdge={hoverEdge}
+              selectedKey={selectedKey}
+              enterEdge={enterEdge}
+              leaveEdge={leaveEdge}
+              onSelectAssertion={onSelectAssertion}
+              renderConcept={renderConcept}
+              edgePopover={edgePopover}
+            />
           </div>
         </div>
 
         {/* 왼쪽 위: 중심과 보이는 범위 (시안 OE-02 · 03). 문서 지도 전체 보기에는 없습니다(시안 OD-01). */}
-        <div
-          className="absolute left-4 top-4 flex flex-wrap items-start gap-2"
-          style={{
-            right: 16 + coveredRight,
-            display: overview ? 'none' : undefined,
-          }}
-        >
-          <div
-            className="flex max-w-full flex-wrap items-center gap-2 rounded-lg border bg-popover p-1.5 pl-3 text-sm shadow-md"
-            aria-label="지도 중심"
-            role="group"
-          >
-            {/* 사용자 결정(12-17): ‘중심’ 글자 없이 이름만 둡니다(묶음 이름 ‘지도 중심’은 읽기 도구용으로 남김). */}
-            <span className="flex min-w-0 items-center">{heading}</span>
-            {/* 사용자 요청(12-17): 높이를 옆의 진입 · 진출 · 모두 전환(p-0.5 · 단추 24px)과 같게 둡니다. */}
-            <span
-              className="flex items-center rounded-md border p-0.5"
-              role="group"
-              aria-label="보이는 범위"
-            >
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-6 rounded-sm"
-                aria-label="한 단계 줄이기"
-                disabled={depth <= 1}
-                onClick={(): void => changeDepth(1)}
-              >
-                <Minus />
-              </Button>
-              <span
-                className="w-14 text-center tabular-nums"
-                aria-live="polite"
-              >
-                {depth}단계
-              </span>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="size-6 rounded-sm"
-                aria-label="한 단계 넓히기"
-                disabled={depth >= 2 || !!exploration?.loading}
-                onClick={(): void => changeDepth(2)}
-              >
-                <Plus />
-              </Button>
-            </span>
-            <ToggleGroup
-              type="single"
-              variant="segmented"
-              className="[&>*]:text-xs"
-              aria-label="관계 방향"
-              value={direction}
-              onValueChange={(value: string): void => {
-                if (value === 'in' || value === 'out' || value === 'all')
-                  changeDirection(value);
-              }}
-            >
-              <ToggleGroupItem value="in">진입</ToggleGroupItem>
-              <ToggleGroupItem value="out">진출</ToggleGroupItem>
-              <ToggleGroupItem value="all">모두</ToggleGroupItem>
-            </ToggleGroup>
-            {depth === 2 && exploration?.loading ? (
-              <span className="text-xs text-muted-foreground" role="status">
-                연결 불러오는 중…
-              </span>
-            ) : depth === 2 && exploration?.incomplete ? (
-              <span className="text-xs text-muted-foreground" role="status">
-                2단계 일부만 표시
-              </span>
-            ) : depth === 2 &&
-              layout.nodes.some((node: LayoutNode): boolean => !!node.far) ? (
-              <span className="text-xs text-muted-foreground">
-                2단계는 흐리게
-              </span>
-            ) : (
-              hiddenCount > 0 && (
-                <span className="text-xs text-muted-foreground">
-                  나머지 {hiddenCount}개 숨김
-                </span>
-              )
-            )}
-            {exploration?.toolbar}
-            {exploration && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="중심 풀기"
-                title="중심 풀기"
-                onClick={exploration.onClear}
-              >
-                <X />
-              </Button>
-            )}
-            {documentMap && (
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="중심 풀고 문서 전체 보기"
-                title="문서 전체 보기"
-                onClick={documentMap.onLeaveFocus}
-              >
-                <X />
-              </Button>
-            )}
-          </div>
-        </div>
+        <OntologyMapToolbar
+          coveredRight={coveredRight}
+          overview={overview}
+          heading={heading}
+          depth={depth}
+          changeDepth={changeDepth}
+          exploration={exploration}
+          direction={direction}
+          changeDirection={changeDirection}
+          layout={layout}
+          hiddenCount={hiddenCount}
+          documentMap={documentMap}
+        />
 
         {/* 배율은 ‘− 110% +’ 하나입니다. 시안에서 보기 상자 · 끌기 배율은 개념을 고르기 전 기본 지도(OE-01)에만 있고,
             앱 지도는 늘 중심 개념이 있어 OE-02 · OD-01처럼 둡니다(12-17 사용자 지적). */}

@@ -1,6 +1,6 @@
 import { documentDisplayName } from '@renderer/domains/documents';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import type { ChangeEvent, JSX, MouseEvent, ReactNode, RefObject } from 'react';
+import type { JSX, MouseEvent, ReactNode, RefObject } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import {
   ArrowLeftIcon,
@@ -14,8 +14,6 @@ import {
   FileWarningIcon,
   PauseIcon,
   RefreshCwIcon,
-  SearchIcon,
-  XIcon,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import {
@@ -26,12 +24,9 @@ import {
   Button,
   EmptyState,
   ErrorState,
-  InputGroup,
   LoadingRows,
   PermissionNotice,
   SaveUnknown,
-  ToggleGroup,
-  ToggleGroupItem,
 } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
 import { friendlyError } from '@renderer/shared/lib/friendlyError';
@@ -48,7 +43,6 @@ import {
   reviewQueueKindLabel,
   reviewQueueSkippedReason,
   todoKind,
-  todoKindLabels,
 } from '../model/reviewQueuePresentation';
 import type { TodoFilter } from '../model/reviewQueuePresentation';
 import type {
@@ -57,6 +51,7 @@ import type {
   ReviewQueueState,
   TodoKind,
 } from '../model/reviewQueue.types';
+import { ReviewQueueToolbar } from './ReviewQueueToolbar';
 
 type ReviewQueueEntryProps = {
   item: ReviewQueueItem;
@@ -138,17 +133,6 @@ const kindLooks: Record<TodoKind, { icon: LucideIcon; tone: string }> = {
   content: { icon: FileWarningIcon, tone: 'bg-warning-soft text-warning' },
   extract: { icon: FileSearchIcon, tone: 'bg-muted text-muted-foreground' },
 };
-const kindToggleIcons: Record<TodoKind, { icon: LucideIcon; tone: string }> = {
-  relation: { icon: CircleDashedIcon, tone: 'text-info' },
-  content: { icon: FileWarningIcon, tone: 'text-warning' },
-  extract: { icon: FileSearchIcon, tone: '' },
-};
-const todoKinds: readonly (TodoKind | 'all')[] = [
-  'all',
-  'relation',
-  'content',
-  'extract',
-];
 
 /**
  * 추출 상태 항목은 제목에 실제 상태(관계 추출 전 · 다시 추출 필요)가 있어 덧붙임 문구를 두지 않습니다(시안 TD-04).
@@ -921,99 +905,18 @@ export function ReviewQueue({
     </div>
   );
   const toolbar = (
-    <>
-      <TodoTabs
-        tab="todo"
-        unread={unreadNews}
-        count={page ? kindCounts.all : null}
-      />
-      <div className="flex flex-wrap items-center gap-2">
-        <ToggleGroup
-          type="single"
-          variant="outline"
-          size="sm"
-          aria-label="종류로 거르기"
-          value={todo.kind}
-          onValueChange={(value: string): void => {
-            if (value) setTodo({ ...todo, kind: value as TodoKind | 'all' });
-          }}
-        >
-          {todoKinds.map((kind: TodoKind | 'all'): JSX.Element => {
-            const look = kind === 'all' ? null : kindToggleIcons[kind];
-            const KindIcon = look?.icon;
-            return (
-              <ToggleGroupItem key={kind} value={kind} data-todo-kind={kind}>
-                {KindIcon && <KindIcon className={look.tone} />}
-                {kind === 'all' ? '전체' : todoKindLabels[kind]}
-                <span className="tabular-nums text-muted-foreground">
-                  {kindCounts[kind]}
-                </span>
-              </ToggleGroupItem>
-            );
-          })}
-        </ToggleGroup>
-        {todo.document && (
-          <Badge variant="outline" className="h-8 gap-2 pl-3 pr-1 text-sm">
-            문서: {documentDisplayName(todo.document)}
-            <button
-              type="button"
-              data-slot="chip-remove"
-              aria-label="문서 거르기 풀기"
-              className="focus-ring rounded-sm p-0.5 hover:bg-muted"
-              onClick={clearDocument}
-            >
-              <XIcon className="!size-3.5" />
-            </button>
-          </Badge>
-        )}
-        <div className="ml-auto flex items-center gap-2">
-          <InputGroup
-            icon={SearchIcon}
-            type="search"
-            aria-label="할 일 찾기"
-            placeholder="개념 · 문서로 찾기"
-            containerClassName={cn('h-8 w-64', tooLong && 'border-destructive')}
-            aria-invalid={tooLong}
-            aria-describedby={tooLong ? searchErrorId : undefined}
-            trailing={
-              todo.query && (
-                <button
-                  type="button"
-                  aria-label="검색어 지우기"
-                  className="focus-ring rounded-sm"
-                  onClick={(): void => setTodo({ ...todo, query: '' })}
-                >
-                  <XIcon className="size-4" />
-                </button>
-              )
-            }
-            value={todo.query}
-            onChange={(event: ChangeEvent<HTMLInputElement>): void =>
-              setTodo({ ...todo, query: event.target.value })
-            }
-          />
-          <Button
-            variant="outline"
-            size="icon-sm"
-            onClick={reload}
-            disabled={model.busy}
-            aria-label="새로고침"
-            title="새로고침"
-          >
-            <RefreshCwIcon className={cn(model.busy && 'animate-spin')} />
-          </Button>
-        </div>
-        {tooLong && (
-          <p
-            id={searchErrorId}
-            role="alert"
-            className="w-full text-sm text-destructive"
-          >
-            검색어는 200자까지 입력할 수 있습니다.
-          </p>
-        )}
-      </div>
-    </>
+    <ReviewQueueToolbar
+      unreadNews={unreadNews}
+      page={page}
+      kindCounts={kindCounts}
+      todo={todo}
+      setTodo={setTodo}
+      clearDocument={clearDocument}
+      tooLong={tooLong}
+      searchErrorId={searchErrorId}
+      reload={reload}
+      model={model}
+    />
   );
   // 거른 목록은 조회 중·실패에도 조건을 수정할 수 있게 합니다.
   const headerRefresh = (

@@ -6,7 +6,7 @@ import { mergeReviewQueuePages } from './reviewQueuePages';
 import { reviewStateSchema } from './reviewQueue.schema';
 import type { ReviewQueuePage, ReviewQueueState } from './reviewQueue.types';
 
-type ReviewQueueModel = {
+export type ReviewQueueModel = {
   page: ReviewQueuePage | null;
   busy: boolean;
   error: string | null;

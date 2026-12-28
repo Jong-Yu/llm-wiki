@@ -31,7 +31,12 @@ import type {
 } from './RegistrationContentSubmission';
 
 type Inspection = Extract<NotificationInspectionResult, { ok: true }>['data'];
-type Phase = 'loading' | 'recovering' | 'discarding' | SubmissionPhase | null;
+export type Phase =
+  | 'loading'
+  | 'recovering'
+  | 'discarding'
+  | SubmissionPhase
+  | null;
 type ImageRecoveryData = Extract<
   NotificationRecoverImagesResult,
   { ok: true }
@@ -43,7 +48,7 @@ type EditValues = {
   target: string;
   contentOrigins: RegistrationContentOrigins;
 };
-type WorkflowModel = {
+export type WorkflowModel = {
   detail: NotificationDetail | null;
   inspection: Inspection | null;
   readinessError: string | null;

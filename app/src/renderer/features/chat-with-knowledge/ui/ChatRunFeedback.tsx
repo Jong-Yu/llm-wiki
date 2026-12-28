@@ -55,7 +55,7 @@ import {
 
 /** 시험한 일반 질문 1,530개 중 약 96%가 이 시간 안에 끝났습니다. */
 const SLOW_ANSWER_MS = 3 * 60_000;
-type Problem =
+export type Problem =
   | 'pending'
   | 'uncertain'
   | 'connection'

@@ -11,24 +11,10 @@ import { ConnectionNotice, EmptyState } from '@renderer/shared/ui/PageNotice';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import { getAiConnectionPresentation } from '@renderer/shared/lib/useAiConnection';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import {
-  Fragment,
-  useEffect,
-  useMemo,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from 'react';
+import { useEffect, useMemo, useLayoutEffect, useRef, useState } from 'react';
 import type { JSX, KeyboardEvent } from 'react';
 import { Link } from 'react-router';
-import {
-  MessageSquare,
-  PanelLeft,
-  PanelRight,
-  Plus,
-  Sparkles,
-  Settings,
-} from 'lucide-react';
+import { PanelLeft, PanelRight, Plus, Sparkles, Settings } from 'lucide-react';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { chatTitleKey, useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { Button as KitButton, Hint } from '@renderer/shared/ui/kit';
@@ -41,7 +27,6 @@ import {
 } from '../api/knowledgeChat.api';
 import type { ChatAccess, MentionSearch } from '../api/knowledgeChat.api';
 import { useKnowledgeChat } from '../model/useKnowledgeChat';
-import { partialSearch } from '../model/chatCitations';
 import { answerFileTitle } from '../model/fileSummary';
 import {
   buildChatTranscript,
@@ -54,35 +39,27 @@ import {
   supportsAttachmentDrop,
   supportsFileAttachment,
 } from '@renderer/platform/attachments';
-import { templateById } from '../model/answerTemplates';
 import { splitOutputDirective } from '../model/outputIntent';
 import {
   registeredTemplateId,
   splitTemplateResult,
 } from '../model/templateSnapshot';
 import { chatRunActive, chatRunUncertain, chatTurns } from '../model/chatState';
-import type {
-  ChatRunNotice as ChatRunNoticeValue,
-  ChatThread,
-  ChatTurn,
-} from '../model/chatState';
+import type { ChatThread, ChatTurn } from '../model/chatState';
 import {
   chatLocationForThread,
   chatLocationSearch,
 } from '../model/chatNavigation';
 import type { ChatLocation } from '../model/chatNavigation';
 import { useServerUnreachable } from '@renderer/shared/lib/serverReachability';
-import { shortAgo } from '@renderer/shared/lib/shortAgo';
 import {
   ChatRunFeedback,
-  ChatRunNotice,
   ChatSaveStatus,
   chatProblem,
 } from './ChatRunFeedback';
 import { splitQuestion } from '../model/externalMaterial';
 import { sessionContinuationHint } from '../model/sessionContinuation';
 import { ChatComposer } from './ChatComposer';
-import { ChatReply } from './ChatReply';
 import { ChatClarification } from './ChatClarification';
 import { ChatQuestionMessage } from './ChatQuestionMessage';
 import { useChatPanes } from './useChatPanes';
@@ -98,13 +75,15 @@ import { SkeletonBar } from '@renderer/shared/ui/Skeleton';
 import { ChatSkeleton } from './ChatSkeleton';
 import composerStyles from './ChatComposer.module.scss';
 import styles from './KnowledgeChat.module.scss';
+import { ChatNotFound } from './ChatNotFound';
+import type { RecentThread } from './ChatNotFound';
+import { downloadTitle, ChatTranscript } from './ChatTranscript';
 
 export type KnowledgeChatProps = {
   onArtifact: (id: string) => void;
   location: ChatLocation;
   onNavigate: (location: ChatLocation, replace?: boolean) => void;
 };
-type RecentThread = ChatThread & { updated: string };
 type ConnectedKnowledgeChatProps = KnowledgeChatProps & { access: ChatAccess };
 /** 빈 화면에서 눌러 입력창에 채우는 예시 질문입니다. 보내지는 않습니다. */
 const EXAMPLE_QUESTIONS: readonly string[] = [
@@ -183,19 +162,6 @@ export function KnowledgeChat({
       onNavigate={onNavigate}
     />
   );
-}
-
-/** 파일 이름으로 쓸 제목에서 제어 문자를 빼고 비면 기본값을 씁니다. */
-function downloadTitle(title: string): string {
-  const cleaned = Array.from(title)
-    .filter((character: string): boolean => {
-      const code = character.charCodeAt(0);
-      return code >= 32 && code !== 127;
-    })
-    .join('')
-    .trim()
-    .slice(0, 200);
-  return cleaned && cleaned !== '새 대화' ? cleaned : 'AI 답변';
 }
 /** 대화·목록·근거를 같은 화면에서 탐색하며 대상 선택과 복귀 위치를 주소로 유지합니다. */
 function ConnectedKnowledgeChat({
@@ -290,7 +256,7 @@ function ConnectedKnowledgeChat({
       onPick: addDocumentScope,
       disabled: modelDisabled,
     }),
-    [access.session, addDocumentScope, modelDisabled],
+    [access.session, addDocumentScope, modelDisabled, setCatalogueRequested],
   );
   // 연결 여부는 다른 화면과 같은 공통 훅으로 판단합니다. 진단 점검 항목은 실패 사유 안내에만 씁니다.
   const ai = useAiConnection();
@@ -720,60 +686,12 @@ function ConnectedKnowledgeChat({
       >
         {navigationError ? (
           // 시안 NF-02: 문서용 ‘찾을 수 없음’과 같은 모양(이유 · 최근 대화 · 새 대화)입니다.
-          <section
-            className="mx-auto grid w-full max-w-form gap-5 px-6 pt-10"
-            role="alert"
-            aria-labelledby="missing-chat-title"
-          >
-            <div className="grid gap-1">
-              <h1 id="missing-chat-title" className="m-0 text-xl font-semibold">
-                이 대화를 찾을 수 없습니다
-              </h1>
-              <p className="m-0 text-sm text-muted-foreground">
-                {navigationError}
-              </p>
-            </div>
-            {recentThreads.length > 0 && (
-              <div className="grid gap-1">
-                <h2 className="m-0 text-sm font-medium text-muted-foreground">
-                  최근 대화
-                </h2>
-                <ul className="m-0 grid list-none gap-0.5 p-0">
-                  {recentThreads.map((item: RecentThread): JSX.Element => (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        data-slot="recent-chat"
-                        className="focus-ring flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-sm text-foreground hover:bg-muted"
-                        onClick={(): void => selectThread(item.id)}
-                      >
-                        <MessageSquare
-                          className="size-4 shrink-0 text-muted-foreground"
-                          aria-hidden="true"
-                        />
-                        <span className="min-w-0 flex-1 truncate">
-                          {item.title}
-                        </span>
-                        {item.updated && (
-                          <time
-                            className="shrink-0 text-xs text-muted-foreground"
-                            dateTime={item.updated}
-                          >
-                            {shortAgo(item.updated)}
-                          </time>
-                        )}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            <div className="flex gap-2 border-t pt-4">
-              <KitButton variant="outline" onClick={startNewChat}>
-                새 대화
-              </KitButton>
-            </div>
-          </section>
+          <ChatNotFound
+            navigationError={navigationError}
+            recentThreads={recentThreads}
+            selectThread={selectThread}
+            startNewChat={startNewChat}
+          />
         ) : !locationMatches ? (
           <>
             <div className={styles.header} aria-hidden="true">
@@ -902,124 +820,25 @@ function ConnectedKnowledgeChat({
                   </div>
                 </div>
               )}
-              {visibleMessages.map(
-                (message: ChatMessage): JSX.Element | null => {
-                  const { turn, question } = message;
-                  if (message.kind === 'question')
-                    return (
-                      <Fragment key={turn.id}>
-                        <ChatQuestionMessage question={message.question} />
-                        {model.thread.runNotices
-                          .filter(
-                            (notice: ChatRunNoticeValue): boolean =>
-                              notice.questionTurnId === turn.id &&
-                              !(
-                                notice.runId === model.run?.id &&
-                                notice.status === 'failed' &&
-                                failedRun &&
-                                !working &&
-                                (problem === 'failed' ||
-                                  problem === 'connection')
-                              ),
-                          )
-                          .map((notice: ChatRunNoticeValue): JSX.Element => (
-                            <ChatRunNotice
-                              key={notice.runId}
-                              notice={notice}
-                              askDisabled={
-                                actionsDisabled || !!model.clarification
-                              }
-                              onAsk={(): void => {
-                                model.setDraft(question?.question ?? '');
-                                textarea.current?.focus();
-                              }}
-                            />
-                          ))}
-                      </Fragment>
-                    );
-                  if (turn.clarification && model.clarification?.id === turn.id)
-                    return null;
-                  if (turn.clarification)
-                    return (
-                      <ChatClarification
-                        key={turn.id}
-                        turn={turn}
-                        awaiting={false}
-                      />
-                    );
-                  return (
-                    <ChatReply
-                      key={turn.id}
-                      turn={turn}
-                      elapsedMs={message.elapsedMs}
-                      versions={message.siblings}
-                      onVersion={(id: string): void => {
-                        const group = message.siblings?.[0];
-                        if (!group) return;
-                        setPickedAnswers(
-                          (
-                            current: Record<string, string>,
-                          ): Record<string, string> => ({
-                            ...current,
-                            [group]: id,
-                          }),
-                        );
-                        if (location.answer)
-                          onNavigate(chatLocationForThread(model.thread), true);
-                      }}
-                      citations={message.citations}
-                      noWiki={question?.noEvidence ?? false}
-                      partialSearch={partialSearch(turn.basis)}
-                      title={downloadTitle(model.thread.title)}
-                      suggested={
-                        templateById(question?.template?.id ?? '')
-                          ?.suggestedFormat
-                      }
-                      templateSnapshot={question?.registeredTemplate}
-                      templateSession={access.session}
-                      asksTerms={
-                        latest?.id === turn.id &&
-                        access.permissions.includes('write')
-                      }
-                      onAllowWeb={
-                        latest?.id === turn.id && !!question?.question
-                          ? (): void => {
-                              void model.askWithWebOnce(question.question);
-                            }
-                          : undefined
-                      }
-                      downloading={downloading}
-                      disabled={
-                        actionsDisabled ||
-                        !!model.clarification ||
-                        !question?.question
-                      }
-                      onAsk={(): void => {
-                        model.setDraft(question?.question ?? '');
-                        if (question?.registeredTemplate)
-                          model.setTemplate(
-                            `tpl-${question.registeredTemplate.template.id}`,
-                          );
-                        textarea.current?.focus();
-                      }}
-                      selectedUse={
-                        location.answer === turn.id && selectedUse
-                          ? Number(location.use)
-                          : undefined
-                      }
-                      onEvidence={(index: number, use?: number): void =>
-                        selectEvidence(turn, index, use)
-                      }
-                      onDownload={(format: ExportFormat): void => {
-                        void downloadAnswer(turn, format);
-                      }}
-                      onCopyError={(): void =>
-                        setDownloadError('복사하지 못했습니다.')
-                      }
-                    />
-                  );
-                },
-              )}
+              <ChatTranscript
+                visibleMessages={visibleMessages}
+                model={model}
+                failedRun={failedRun}
+                working={working}
+                problem={problem}
+                actionsDisabled={actionsDisabled}
+                textarea={textarea}
+                setPickedAnswers={setPickedAnswers}
+                location={location}
+                onNavigate={onNavigate}
+                access={access}
+                latest={latest}
+                downloading={downloading}
+                selectedUse={selectedUse}
+                selectEvidence={selectEvidence}
+                downloadAnswer={downloadAnswer}
+                setDownloadError={setDownloadError}
+              />
               {model.submittedQuestion && (
                 <ChatQuestionMessage
                   key={model.submittedQuestion.id}

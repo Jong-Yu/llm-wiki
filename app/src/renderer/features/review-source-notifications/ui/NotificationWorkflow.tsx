@@ -6,14 +6,12 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ChangeEvent, InputEvent, JSX, SubmitEvent } from 'react';
+import type { ChangeEvent, JSX, SubmitEvent } from 'react';
 import { useForm, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { Link } from 'react-router';
 import { isDocumentPath } from '@contracts/documents.contract';
 import { notificationLocation } from '@contracts/notifications.contract';
-import { registrationContentOriginsSchema } from '@contracts/registrationDrafts.contract';
 import type { RegistrationContentOrigins } from '@contracts/registrationDrafts.contract';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
@@ -22,19 +20,12 @@ import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { conversionFailureExplanation } from '@renderer/shared/lib/sourceConversionFailure';
 import {
-  ChevronLeftIcon,
-  ChevronRightIcon,
   CircleCheckIcon,
   CircleHelpIcon,
-  ExternalLinkIcon,
   InfoIcon,
-  Maximize2Icon,
-  Minimize2Icon,
   RefreshCwIcon,
-  RotateCcwIcon,
   SparklesIcon,
   TriangleAlertIcon,
-  XIcon,
 } from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
@@ -47,22 +38,14 @@ import {
   Button,
   Hint,
   Input,
-  Label,
   Popover,
   PopoverContent,
   PopoverTrigger,
   ResizableHandle,
   ResizablePanel,
   ResizablePanelGroup,
-  Switch,
-  Textarea,
 } from '@renderer/shared/ui/kit';
-import { MetadataPopover } from '@renderer/shared/ui/MetadataPopover';
-import {
-  contentText,
-  originalContentText,
-  notificationSession,
-} from '../model/notificationView';
+import { contentText, notificationSession } from '../model/notificationView';
 import type { NotificationDetail } from '../model/notificationView';
 import {
   registrationUnits,
@@ -73,9 +56,11 @@ import { imageRecoveryUnits } from '../model/imageRecovery';
 import { useNotificationWorkflow } from '../model/useNotificationWorkflow';
 import { canUseRegistrationContent } from '../model/RegistrationContentSubmission';
 import type { ContentDraft } from '../model/RegistrationContentSubmission';
-import { OriginalPage } from './OriginalPage';
-import { OriginalContent } from './OriginalContent';
-import styles from './Notifications.module.scss';
+import { RegistrationOriginalPane } from './RegistrationOriginalPane';
+import { RegistrationContentPane } from './RegistrationContentPane';
+import { RegistrationPageNav } from './RegistrationPageNav';
+import { contentSchema } from '../model/registrationForm';
+import type { ContentValues } from '../model/registrationForm';
 
 export type NotificationWorkflowProps = {
   scope: SourceConversionScope & { canPrepare: boolean };
@@ -84,13 +69,6 @@ export type NotificationWorkflowProps = {
   initialTargetDocument?: string;
   onContinued?: (jobId: string) => void;
 };
-const contentSchema = z.object({
-  contents: z.record(z.string(), z.string()),
-  blanks: z.array(z.string()),
-  target: z.string(),
-  contentOrigins: registrationContentOriginsSchema,
-});
-type ContentValues = z.infer<typeof contentSchema>;
 
 /** 계정·원본이 바뀌는 즉시 이전 폼과 비동기 수명을 분리합니다. */
 export function NotificationWorkflow(
@@ -674,186 +652,44 @@ function NotificationWorkflowContent({
     draft.status === '이 기기에 초안 저장됨';
   const footer = !workflow?.target_document && !verifiedTarget && reviewing;
   const originalPane = (
-    <section
-      className="flex h-full min-h-0 min-w-0 flex-col bg-muted/50"
-      aria-label="원본"
-    >
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b px-4 text-sm">
-        <span className="min-w-0 truncate font-medium">
-          원본{selected ? ` · ${selected.label}` : ''}
-        </span>
-        <span className="ml-auto flex items-center gap-1">
-          {showBlank && selected ? (
-            <span className="mr-2 flex items-center gap-2">
-              <Switch
-                id="registration-blank"
-                aria-label={
-                  selected.page
-                    ? '원본에서 빈 페이지입니다'
-                    : '내용이 없는 구간입니다'
-                }
-                checked={blankChecked}
-                disabled={!writable}
-                onCheckedChange={(checked: boolean): void => {
-                  model.beginEdit(selected);
-                  form.setValue(
-                    'blanks',
-                    checked
-                      ? [...blanks, selected.key]
-                      : blanks.filter(
-                          (key: string): boolean => key !== selected.key,
-                        ),
-                    { shouldDirty: true },
-                  );
-                }}
-              />
-              <Label htmlFor="registration-blank" className="font-normal">
-                {selected.page ? '빈 쪽' : '빈 구간'}
-              </Label>
-            </span>
-          ) : null}
-          {originalHref && (
-            <Hint label="원본 열기">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-muted-foreground"
-                asChild
-              >
-                <Link
-                  to={originalHref}
-                  aria-label="원본 열기"
-                  state={{
-                    workflowReturnTo: `/documents?workflowId=${workflowId}`,
-                  }}
-                >
-                  <ExternalLinkIcon />
-                </Link>
-              </Button>
-            </Hint>
-          )}
-          <Hint label={zoom ? '너비 맞춤' : '크게 보기'}>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              aria-label={zoom ? '너비 맞춤' : '크게 보기'}
-              aria-pressed={zoom}
-              disabled={!imageShown}
-              onClick={(): void => setZoom(!zoom)}
-            >
-              {zoom ? <Minimize2Icon /> : <Maximize2Icon />}
-            </Button>
-          </Hint>
-        </span>
-      </div>
-      <div className="relative m-4 min-h-0 flex-1">
-        {blankChecked ? (
-          <div className="grid h-full place-items-center rounded-md border border-border bg-background text-sm text-muted-foreground shadow-sm">
-            (빈 쪽으로 표시함)
-          </div>
-        ) : visualPreview && visualFormat ? (
-          <OriginalContent
-            scope={scope}
-            workflowId={workflowId}
-            sourceFormat={visualFormat}
-            page={visualPage}
-            zoom={zoom}
-            onAvailable={setImageShown}
-            onAccessLost={model.invalidate}
-          />
-        ) : selected?.page || wholePreview ? (
-          <OriginalPage
-            key={`${selected?.key}:${wholePreview ? previewPage : selected?.page}`}
-            scope={scope}
-            workflowId={workflowId}
-            page={wholePreview ? previewPage : (selected?.page ?? 1)}
-            zoom={zoom}
-            onAvailable={setImageShown}
-            onAccessLost={model.invalidate}
-          />
-        ) : (
-          <div className="h-full overflow-auto rounded-md border border-border bg-background p-6 shadow-sm">
-            <p className="mb-3 text-xs font-medium text-muted-foreground">
-              {selected?.whole_document ? '원본 문서' : '변환 당시 내용'}
-            </p>
-            <pre className="font-mono text-sm leading-6 break-words whitespace-pre-wrap">
-              {selected && detail
-                ? (originalContentText(detail, selected) ??
-                  '문자로 변환하지 못했습니다. 원본을 확인하고 등록할 내용을 입력해 주세요.')
-                : detail
-                  ? '보관된 변환 내용이 없습니다. 원본 파일을 열어 확인할 수 있습니다.'
-                  : '원본을 불러오고 있습니다…'}
-            </pre>
-          </div>
-        )}
-        {recoveryControl}
-      </div>
-    </section>
+    <RegistrationOriginalPane
+      selected={selected}
+      showBlank={showBlank}
+      blankChecked={blankChecked}
+      writable={writable}
+      model={model}
+      form={form}
+      blanks={blanks}
+      originalHref={originalHref}
+      workflowId={workflowId}
+      zoom={zoom}
+      imageShown={imageShown}
+      setZoom={setZoom}
+      visualPreview={visualPreview}
+      visualFormat={visualFormat}
+      scope={scope}
+      visualPage={visualPage}
+      setImageShown={setImageShown}
+      wholePreview={wholePreview}
+      previewPage={previewPage}
+      detail={detail}
+      recoveryControl={recoveryControl}
+    />
   );
   const contentPane = (
-    <section
-      className="flex h-full min-h-0 min-w-0 flex-col"
-      aria-label="등록할 내용"
-    >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b px-4 text-sm">
-        <label htmlFor="registration-content" className="font-medium">
-          등록할 내용
-        </label>
-        {referenceUnit && (
-          <span className="text-xs text-muted-foreground">
-            구간별 내용은 참고용입니다. 수정은 문서 전체에서 이어가세요.
-          </span>
-        )}
-        {referenceUnit &&
-          mixedDrafts &&
-          pendingUnitKeys.includes(selected.key) && (
-            <Hint label="이 구간의 초안 취소">
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="ml-auto"
-                aria-label="이 구간의 초안 취소"
-                disabled={!writable}
-                onClick={discardUnitDraft}
-              >
-                <RotateCcwIcon />
-              </Button>
-            </Hint>
-          )}
-      </div>
-      {detail && selected ? (
-        blankChecked ? (
-          <div className="m-4 grid flex-1 place-items-center rounded-md border border-dashed border-border text-sm text-muted-foreground">
-            이 {selected.page ? '쪽' : '구간'}은 ‘빈 쪽’으로 등록합니다.
-          </div>
-        ) : (
-          <Textarea
-            id="registration-content"
-            className="m-4 w-auto min-h-0 flex-1 resize-none font-mono text-sm leading-6"
-            value={displayedContent(selected)}
-            readOnly={!writable || referenceUnit}
-            aria-label={`${selected.label} 등록할 내용`}
-            placeholder="변환된 문자가 없습니다. 원본을 보며 등록할 내용을 입력해 주세요. 그림·도표가 있다면 필요한 내용을 글로 적어 주세요."
-            // 같은 문자를 다시 입력한 것도 명시 입력으로 기록하려고 값이 같아도 오는 input 사건을 씁니다.
-            onChange={(): void => {}}
-            onInput={(event: InputEvent<HTMLTextAreaElement>): void => {
-              changeContent(event.currentTarget.value);
-            }}
-          />
-        )
-      ) : (
-        <div
-          className="m-4 grid flex-1 place-items-center rounded-md border border-dashed border-border p-4 text-center text-sm text-muted-foreground"
-          role="status"
-        >
-          {detail
-            ? '표시할 변환 내용이 없습니다. 위의 원인과 다음 행동을 확인해 주세요.'
-            : error
-              ? '문서 접근 상태를 다시 확인해 주세요.'
-              : '등록할 내용을 불러오고 있습니다…'}
-        </div>
-      )}
-    </section>
+    <RegistrationContentPane
+      referenceUnit={referenceUnit}
+      mixedDrafts={mixedDrafts}
+      pendingUnitKeys={pendingUnitKeys}
+      selected={selected}
+      writable={writable}
+      discardUnitDraft={discardUnitDraft}
+      detail={detail}
+      blankChecked={blankChecked}
+      displayedContent={displayedContent}
+      changeContent={changeContent}
+      error={error}
+    />
   );
   if (!detail && error)
     return (
@@ -1022,169 +858,25 @@ function NotificationWorkflowContent({
             </div>
           )}
         <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1">
-          <nav
-            className="flex items-center rounded-md border border-border shadow-sm"
-            aria-label="문서 내용 탐색"
-          >
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="rounded-r-none"
-              aria-label="이전 확인 페이지"
-              disabled={
-                (wholePreview ? previewPage <= 1 : index <= 0) || !!phase
-              }
-              onClick={(): void => {
-                if (wholePreview) setPreviewPage(previewPage - 1);
-                else select(visible[index - 1]);
-              }}
-            >
-              <ChevronLeftIcon />
-            </Button>
-            <MetadataPopover
-              control
-              segment
-              prefix={
-                range === 'review' && !wholePreview && reviewCount > 0 ? (
-                  <>
-                    <TriangleAlertIcon className="size-4 shrink-0 text-warning" />
-                    <span>
-                      확인 필요{' '}
-                      <b className="tabular-nums">
-                        {index + 1} / {visible.length}
-                      </b>
-                    </span>
-                  </>
-                ) : undefined
-              }
-              label={
-                wholePreview
-                  ? `원본 ${previewPage} / ${previewTotal}페이지`
-                  : (selected?.label ?? '불러오는 중')
-              }
-              popoverLabel="페이지 선택"
-              disabled={!!phase || !selected}
-            >
-              {(close: () => void): JSX.Element => (
-                <div className={styles.pagePicker}>
-                  <div className={styles.pickerHeading}>
-                    <strong>위치 선택</strong>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      aria-label="페이지 선택 닫기"
-                      onClick={close}
-                    >
-                      <XIcon />
-                    </Button>
-                  </div>
-                  <label>
-                    {selected?.page || wholePreview
-                      ? '페이지 번호'
-                      : '내용 순서'}
-                    <div className={styles.pickerJump}>
-                      <input
-                        type="number"
-                        min={1}
-                        max={wholePreview ? previewTotal : lastPosition}
-                        aria-label="이동할 위치"
-                        value={position}
-                        placeholder={String(
-                          wholePreview
-                            ? previewPage
-                            : (selected?.page ?? selected?.position ?? 1),
-                        )}
-                        onChange={(
-                          event: ChangeEvent<HTMLInputElement>,
-                        ): void => setPosition(event.target.value)}
-                      />
-                      <span>
-                        / {wholePreview ? previewTotal : lastPosition}
-                      </span>
-                      <Button
-                        size="sm"
-                        disabled={
-                          !position ||
-                          (wholePreview
-                            ? !(
-                                Number.isInteger(Number(position)) &&
-                                Number(position) >= 1 &&
-                                Number(position) <= previewTotal
-                              )
-                            : !units.some(
-                                (unit: RegistrationUnit): boolean =>
-                                  (unit.page ?? unit.position) ===
-                                  Number(position),
-                              ))
-                        }
-                        onClick={(): void => {
-                          if (wholePreview) {
-                            setPreviewPage(Number(position));
-                            setPosition('');
-                            close();
-                            return;
-                          }
-                          const unit = units.find(
-                            (entry: RegistrationUnit): boolean =>
-                              (entry.page ?? entry.position) ===
-                              Number(position),
-                          );
-                          if (unit) {
-                            setRange('all');
-                            select(unit);
-                            close();
-                          }
-                        }}
-                      >
-                        이동
-                      </Button>
-                    </div>
-                  </label>
-                  {!wholePreview && units.length > 1 && (
-                    <label>
-                      탐색 범위
-                      <select
-                        aria-label="탐색 범위"
-                        value={range}
-                        onChange={(
-                          event: ChangeEvent<HTMLSelectElement>,
-                        ): void => {
-                          setRange(
-                            event.target.value === 'all' ? 'all' : 'review',
-                          );
-                          setSelection(null);
-                        }}
-                      >
-                        <option value="review">확인 필요</option>
-                        <option value="all">전체</option>
-                      </select>
-                    </label>
-                  )}
-                  <span>
-                    {wholePreview ? previewTotal : visible.length}개{' '}
-                    {range === 'review' ? '확인 대상' : '내용 구간'}
-                  </span>
-                </div>
-              )}
-            </MetadataPopover>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className="rounded-l-none"
-              aria-label="다음 확인 페이지"
-              disabled={
-                (wholePreview
-                  ? previewPage >= previewTotal
-                  : index < 0 || index >= visible.length - 1) || !!phase
-              }
-              onClick={(): void => {
-                if (wholePreview) setPreviewPage(previewPage + 1);
-                else select(visible[index + 1]);
-              }}
-            >
-              <ChevronRightIcon />
-            </Button>
-          </nav>
+          <RegistrationPageNav
+            wholePreview={wholePreview}
+            previewPage={previewPage}
+            index={index}
+            phase={phase}
+            setPreviewPage={setPreviewPage}
+            select={select}
+            visible={visible}
+            range={range}
+            reviewCount={reviewCount}
+            previewTotal={previewTotal}
+            selected={selected}
+            lastPosition={lastPosition}
+            position={position}
+            setPosition={setPosition}
+            units={units}
+            setRange={setRange}
+            setSelection={setSelection}
+          />
           <span className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
             {phase === 'discarding' ? (
               <span>수정 취소 중…</span>

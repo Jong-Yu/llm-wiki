@@ -15,8 +15,6 @@ import type {
 } from '@renderer/shared/lib/documentEvidence';
 import { ConnectionNotice } from '@renderer/shared/ui/PageNotice';
 import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
-import { PropertyItem } from '@renderer/shared/ui/PropertyItem';
-import { PropertyList } from '@renderer/shared/ui/PropertyList';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import {
   documentTitleKey,
@@ -32,7 +30,6 @@ import { useDocumentEditing } from '../model/useDocumentEditing';
 import { useDocumentExtraction } from '../model/useDocumentExtraction';
 import { useDocumentHistory } from '../model/useDocumentHistory';
 import { contentDraftKey } from '../model/documentDraft';
-import { authorshipLabel } from '../model/documentMetadata';
 import { readDocumentRelations } from '../api/documentContent.api';
 import type {
   ContentSession,
@@ -43,14 +40,11 @@ import type {
 import {
   CheckIcon,
   InfoIcon,
-  NetworkIcon,
   PencilIcon,
   TriangleAlertIcon,
-  XIcon,
 } from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
 import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
-import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
 import {
   Alert,
   AlertDescription,
@@ -58,29 +52,22 @@ import {
   Badge as KitBadge,
   Button as KitButton,
   EmptyState,
-  Hint,
   LoadingProse,
   PermissionNotice,
-  Separator,
   Tabs,
   TabsContent,
   TabsList,
   TabsTrigger,
 } from '@renderer/shared/ui/kit';
-import { DocumentInfoEditor } from './DocumentInfoEditor';
 import { DocumentMarkdown } from './DocumentMarkdown';
-import { DocumentEditor, DocumentEditorActions } from './DocumentEditor';
+import { DocumentEditor } from './DocumentEditor';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
-import {
-  DocumentVersionList,
-  DocumentVersionView,
-} from './DocumentVersionHistory';
-import {
-  DocumentExtractionBanner,
-  DocumentExtractionButton,
-} from './DocumentExtraction';
-import chips from './DocumentChips.module.scss';
+import { DocumentVersionView } from './DocumentVersionHistory';
+import { DocumentExtractionBanner } from './DocumentExtraction';
 import styles from './ManageDocumentContent.module.scss';
+import { DocumentActions } from './DocumentActions';
+import { DocumentRelationsTab } from './DocumentRelationsTab';
+import { DocumentInfoPanel } from './DocumentInfoPanel';
 
 function formatWikiSize(bytes: number): string {
   return (
@@ -116,27 +103,6 @@ function relationBadge(
       : status === 'missing'
         ? { label: '관계 추출 필요', variant: 'neutral' }
         : { label: '관계 상태 확인 불가', variant: 'destructive' };
-}
-
-/** 관계 탭의 판단 표시입니다. 원문 근거가 있는 관계는 승인 없이 쓰므로 ‘AI 추출’로 표시합니다(D-199). */
-function decisionBadge(row: DocumentRelationRow): {
-  label: string;
-  variant: 'success' | 'neutral' | 'info' | 'destructive' | 'outline';
-} {
-  switch (row.decision) {
-    case 'accept':
-      return { label: '승인', variant: 'success' };
-    case 'edit':
-      return { label: '수정', variant: 'success' };
-    case 'defer':
-      return { label: '보류', variant: 'neutral' };
-    case 'reject':
-      return { label: '반려', variant: 'destructive' };
-    default:
-      return row.candidate
-        ? { label: '판단 대기', variant: 'info' }
-        : { label: 'AI 추출', variant: 'outline' };
-  }
 }
 
 type DocumentTabs = {
@@ -480,75 +446,21 @@ function LoadedDocument({
             }
           />
         )}
-        <HeaderActions>
-          {conflictPreview ? (
-            <KitButton
-              variant="outline"
-              disabled={model.busy}
-              onClick={(): void => setEditing(false)}
-            >
-              읽기로
-            </KitButton>
-          ) : editing ? (
-            <DocumentEditorActions
-              model={model}
-              onClose={(): void => setEditing(false)}
-            />
-          ) : (
-            <>
-              {!session.canWrite && (
-                <KitBadge variant="neutral">
-                  읽기 전용 · 편집 권한 없음
-                </KitBadge>
-              )}
-              {session.canWrite && dirty && (
-                <span className="flex items-center gap-1 text-sm text-muted-foreground">
-                  <span className="inline-block size-2 rounded-full bg-warning" />
-                  미저장 초안 있음
-                </span>
-              )}
-              <Hint label="문서 정보 · 버전">
-                <KitButton
-                  variant="outline"
-                  size="icon"
-                  aria-label="문서 정보"
-                  aria-pressed={panelOpen}
-                  onClick={(): void =>
-                    updateParameters((next: URLSearchParams): void => {
-                      if (panelOpen) next.delete('panel');
-                      else next.set('panel', 'info');
-                    })
-                  }
-                >
-                  <InfoIcon />
-                </KitButton>
-              </Hint>
-              {session.canWrite && (
-                <>
-                  <Button
-                    variant={relationNeedsRun ? 'surface' : 'primary'}
-                    type="submit"
-                    disabled={
-                      model.busy ||
-                      model.restoration !== null ||
-                      versionId !== null
-                    }
-                    onClick={(): void => {
-                      setEditing(true);
-                    }}
-                  >
-                    <Icon name="pencil" /> 본문 편집
-                  </Button>
-                  <DocumentExtractionButton
-                    model={extraction}
-                    disabled={extractionBlocked}
-                    relationStatus={relationStatus}
-                  />
-                </>
-              )}
-            </>
-          )}
-        </HeaderActions>
+        <DocumentActions
+          conflictPreview={conflictPreview}
+          model={model}
+          setEditing={setEditing}
+          editing={editing}
+          session={session}
+          dirty={dirty}
+          panelOpen={panelOpen}
+          updateParameters={updateParameters}
+          relationNeedsRun={relationNeedsRun}
+          versionId={versionId}
+          extraction={extraction}
+          extractionBlocked={extractionBlocked}
+          relationStatus={relationStatus}
+        />
         {!editing && !session.canWrite && <PermissionNotice what="본문 편집" />}
         <header className="grid gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -823,165 +735,30 @@ function LoadedDocument({
               )}
             </TabsContent>
           )}
-          <TabsContent value="relations" className="mt-0 grid gap-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-sm text-muted-foreground">
-                {relationValue
-                  ? `개념 ${relationValue.entityCount} · 관계 ${relationValue.rows.length} · 판단 대기 ${pendingCount}`
-                  : !relationChecked && '관계를 확인하고 있습니다'}
-              </span>
-              <KitButton
-                size="sm"
-                variant="outline"
-                className="ml-auto"
-                asChild
-              >
-                <Link to={`/ontology${query}`}>
-                  <NetworkIcon />
-                  지도에서 보기
-                </Link>
-              </KitButton>
-              <KitButton size="sm" variant="outline" asChild>
-                <Link to="/review">할 일에서 판단</Link>
-              </KitButton>
-            </div>
-            {relationChecked && relationStatus === 'unknown' ? (
-              <StatusNotice tone="warning" title="관계를 불러오지 못했습니다">
-                <KitButton
-                  size="sm"
-                  variant="outline"
-                  onClick={refreshRelations}
-                >
-                  관계 다시 확인
-                </KitButton>
-              </StatusNotice>
-            ) : relationValue && relationValue.rows.length === 0 ? (
-              <EmptyState
-                icon={NetworkIcon}
-                title={
-                  relationValue.status === 'missing'
-                    ? '아직 관계를 추출하지 않았습니다'
-                    : '관계가 없습니다'
-                }
-                description="‘관계 추출’을 실행하면 본문에서 개념과 관계를 찾습니다."
-              />
-            ) : (
-              <ul
-                aria-label="이 문서의 관계"
-                className="divide-y rounded-lg border"
-              >
-                {relationValue?.rows.map(
-                  (row: DocumentRelationRow): JSX.Element => {
-                    const decision = decisionBadge(row);
-                    return (
-                      <li
-                        key={row.key}
-                        className="flex items-center gap-3 px-4 py-3"
-                      >
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">
-                          {row.subject} →{' '}
-                          {relationPredicateLabel(row.predicate)} → {row.object}
-                        </span>
-                        <KitBadge variant={decision.variant}>
-                          {decision.label}
-                        </KitBadge>
-                      </li>
-                    );
-                  },
-                )}
-              </ul>
-            )}
-          </TabsContent>
+          <DocumentRelationsTab
+            relationValue={relationValue}
+            pendingCount={pendingCount}
+            relationChecked={relationChecked}
+            query={query}
+            relationStatus={relationStatus}
+            refreshRelations={refreshRelations}
+          />
         </Tabs>
       </div>
       {panelOpen && (
-        <aside
-          aria-label="문서 정보"
-          className="grid grid-cols-1 content-start gap-4 border-t pt-4 @min-[900px]/workspace:sticky @min-[900px]/workspace:top-[calc(-1*var(--page-gutter,24px))] @min-[900px]/workspace:-my-[var(--page-gutter,24px)] @min-[900px]/workspace:-mr-[var(--page-gutter,24px)] @min-[900px]/workspace:min-h-[calc(100vh-120px)] @min-[900px]/workspace:border-t-0 @min-[900px]/workspace:border-l @min-[900px]/workspace:bg-card @min-[900px]/workspace:p-4"
-        >
-          <div className="flex items-start gap-2">
-            <div className="grid flex-1">
-              <h2 className="m-0 text-lg font-semibold">문서 정보</h2>
-              <p className="m-0 text-xs text-muted-foreground">
-                속성 · 원본 · 버전
-              </p>
-            </div>
-            <KitButton
-              variant="ghost"
-              size="icon-sm"
-              aria-label="문서 정보 닫기"
-              onClick={(): void =>
-                updateParameters((next: URLSearchParams): void => {
-                  next.delete('panel');
-                })
-              }
-            >
-              <XIcon />
-            </KitButton>
-          </div>
-          {/* 시안 DH-04: 머리 아래 줄을 긋고, 이름 칸은 100px로 둡니다. */}
-          <Separator />
-          {session.canWrite && model.info.draft ? (
-            <DocumentInfoEditor model={model.info} />
-          ) : (
-            session.canWrite &&
-            !editing &&
-            !!current.documentId && (
-              // D-186 6번 A안: 본문 편집에서 뺀 제목·태그·설명은 여기서 고칩니다.
-              <KitButton
-                size="sm"
-                variant="outline"
-                className="w-fit"
-                disabled={model.busy || dirty}
-                onClick={(): void => model.info.begin(current)}
-              >
-                <PencilIcon />
-                제목·태그·설명 고치기
-              </KitButton>
-            )
-          )}
-          <PropertyList className="[grid-template-columns:100px_minmax(0,1fr)]!">
-            <PropertyItem
-              label="설명"
-              valueClassName={description ? undefined : chips.muted}
-            >
-              {description || '없음'}
-            </PropertyItem>
-            <PropertyItem
-              label="태그"
-              valueClassName={tags.length > 0 ? undefined : chips.muted}
-            >
-              {/* 시안 DH-04: 태그는 칩으로 보입니다. 형식·크기는 제목 아래 줄과 같아 빼었습니다. */}
-              {tags.length > 0 ? (
-                <span className="flex flex-wrap gap-1">
-                  {tags.map((tag: string): JSX.Element => (
-                    <KitBadge key={tag} variant="neutral">
-                      {tag}
-                    </KitBadge>
-                  ))}
-                </span>
-              ) : (
-                '없음'
-              )}
-            </PropertyItem>
-            <PropertyItem label="원본">
-              {current.metadata?.source
-                ? '변환 당시 버전 연결됨'
-                : '연결된 원본 없음'}
-            </PropertyItem>
-            <PropertyItem label="작성">
-              {authorshipLabel(current.authorship, session.principal)}
-            </PropertyItem>
-            <PropertyItem label="저장 위치">{current.document}</PropertyItem>
-          </PropertyList>
-          <Separator />
-          <DocumentVersionList
-            model={history}
-            authorship={current.authorship}
-            selectedId={versionId}
-            onSelect={selectVersion}
-          />
-        </aside>
+        <DocumentInfoPanel
+          updateParameters={updateParameters}
+          session={session}
+          model={model}
+          editing={editing}
+          current={current}
+          dirty={dirty}
+          description={description}
+          tags={tags}
+          history={history}
+          versionId={versionId}
+          selectVersion={selectVersion}
+        />
       )}
     </div>
   );
