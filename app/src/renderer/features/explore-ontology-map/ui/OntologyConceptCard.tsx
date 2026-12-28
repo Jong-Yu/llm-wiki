@@ -50,7 +50,6 @@ export function OntologyConceptCard({
 }: OntologyConceptCardProps): JSX.Element {
   return (
     <button
-      key={node.key}
       ref={(element: HTMLButtonElement | null): void => {
         if (element) nodeElements.current.set(node.key, element);
         else nodeElements.current.delete(node.key);

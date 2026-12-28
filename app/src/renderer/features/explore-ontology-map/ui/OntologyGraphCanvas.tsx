@@ -734,6 +734,7 @@ function OntologyGraphViewport({
       node.concept.relationCount ?? degree.get(node.key) ?? 0;
     return (
       <OntologyConceptCard
+        key={node.key}
         node={node}
         nodeElements={nodeElements}
         picked={picked}
