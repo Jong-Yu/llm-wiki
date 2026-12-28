@@ -63,15 +63,7 @@ async function scoped<T>(
     sent = true;
     const result = await operation();
     if (!sameScope(scope, await connectionGateway.getState())) {
-      return {
-        ok: false,
-        error: {
-          ...scopeError(),
-          ...(!result.ok && result.error.recovery
-            ? { recovery: result.error.recovery }
-            : {}),
-        },
-      };
+      return { ok: false, error: scopeError() };
     }
     return result;
   } catch {

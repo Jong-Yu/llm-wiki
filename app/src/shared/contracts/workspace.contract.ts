@@ -27,7 +27,6 @@ const revision = z.string().regex(/^[a-f0-9]{64}$/);
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const cursor = z.string().min(1).max(16384).nullable().optional();
 const documents = z.array(document).min(1).max(8);
-const optionalDocuments = documents.nullable().optional();
 const correspondenceIds = z.array(text).max(8).optional();
 const limit = z.number().int().min(1).max(100).optional();
 const historyId = z
@@ -45,12 +44,6 @@ const aggregate = {
   correspondence_ids: correspondenceIds,
   limit,
   cursor,
-};
-const conceptScope = {
-  documents: optionalDocuments,
-  application_context: knowledgeValueSchema.nullable().optional(),
-  as_of: z.string().max(100).nullable().optional(),
-  limit,
 };
 const claimBase = {
   document,
@@ -105,19 +98,6 @@ const personalPage = z.strictObject({
 });
 const recordInput = z.strictObject({ record_id: id });
 const creation = { request_id: id, title: z.string().min(1).max(200) };
-const changeReason = {
-  expected_state_revision: revision,
-  reason: z.string().min(1).max(1000),
-};
-const correspondenceScope = {
-  application_context: knowledgeValueSchema.nullable().optional(),
-  as_of: z.string().max(100).nullable().optional(),
-};
-const correspondenceUndo = z.strictObject({
-  correspondence_id: id,
-  event_id: id,
-  ...changeReason,
-});
 
 /** 원본 전체·닫힌 줄/페이지 범위·시트/셀 위치를 서로 섞지 않습니다. */
 const analysisRangeLocationSchema = z
@@ -194,113 +174,6 @@ export const analysisLocationSchema = z.union([
     column: z.number().int().min(1),
   }),
 ]);
-const analysisSourceRef = z.strictObject({
-  source_id: id,
-  source_version: id,
-  source_sha256: revision,
-  registration_revision: revision,
-});
-const analysisWikiRef = z.strictObject({
-  document,
-  source_revision: revision,
-  graph_revision: revision.nullable(),
-  state_revision: revision,
-});
-const analysisLocations = z.array(analysisLocationSchema).max(100);
-const conversionUnit = z.strictObject({
-  unit_id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
-  location: analysisLocationSchema,
-  content: z.string().max(4 * 1024 * 1024),
-});
-export const createConversionInputSchema = z
-  .strictObject({
-    request_id: id,
-    source_ref: analysisSourceRef,
-    method: z.enum([
-      'verbatim',
-      'pdf_text',
-      'ocr',
-      'xlsx_values',
-      'docx_text',
-      'pptx_text',
-    ]),
-    units: z.array(conversionUnit).min(1).max(1000),
-    complete: z.boolean(),
-    unread_ranges: z.array(z.string().max(1000)).max(100).optional(),
-    warnings: z.array(z.string().max(1000)).max(100).optional(),
-  })
-  .refine(
-    (value: {
-      units: z.infer<typeof conversionUnit>[];
-      complete: boolean;
-      unread_ranges?: string[];
-    }): boolean =>
-      (!value.complete || !value.unread_ranges?.length) &&
-      new Set(
-        value.units.map(
-          (unit: z.infer<typeof conversionUnit>): string => unit.unit_id,
-        ),
-      ).size === value.units.length &&
-      value.units.reduce(
-        (total: number, unit: z.infer<typeof conversionUnit>): number =>
-          total + new TextEncoder().encode(unit.content).byteLength,
-        0,
-      ) <=
-        4 * 1024 * 1024,
-    '변환 단위의 ID·전체 UTF-8 크기와 미독 범위/완전성 표시를 확인해 주세요.',
-  );
-const plannedOutput = z.strictObject({
-  document,
-  title: z.string().min(1).max(200),
-  purpose: z.string().min(1).max(1000),
-  locations: analysisLocations.optional(),
-  outputs: z
-    .array(z.enum(['wiki', 'ontology']))
-    .min(1)
-    .max(2)
-    .refine(
-      (value: ('wiki' | 'ontology')[]): boolean =>
-        new Set(value).size === value.length,
-    ),
-});
-export const createAnalysisPlanInputSchema = z
-  .strictObject({
-    request_id: id,
-    source_ref: analysisSourceRef.nullable().optional(),
-    wiki_ref: analysisWikiRef.nullable().optional(),
-    conversion_ref: z
-      .strictObject({ conversion_id: id, conversion_revision: revision })
-      .nullable()
-      .optional(),
-    locations: analysisLocations.optional(),
-    outputs: z.array(plannedOutput).min(1).max(8),
-    context_documents: z
-      .array(
-        z.strictObject({
-          document,
-          required: z.boolean(),
-          reason: z.string().min(1).max(1000),
-        }),
-      )
-      .max(7)
-      .optional(),
-  })
-  .refine(
-    (value: {
-      source_ref?: unknown;
-      wiki_ref?: unknown;
-      conversion_ref?: unknown;
-      outputs: z.infer<typeof plannedOutput>[];
-    }): boolean =>
-      (value.source_ref != null) !== (value.wiki_ref != null) &&
-      !(value.wiki_ref != null && value.conversion_ref != null) &&
-      new Set(
-        value.outputs.map(
-          (output: z.infer<typeof plannedOutput>): string => output.document,
-        ),
-      ).size === value.outputs.length,
-    '등록 원본과 Wiki 중 한 출처와 중복 없는 산출 문서를 지정해 주세요.',
-  );
 
 // 업무별 명시 입력만 받습니다. profile·tenant·actor·주소·HTTP 메서드는 main이 정합니다.
 export const workspaceRequestSchema = z.discriminatedUnion('operation', [
@@ -404,24 +277,8 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
-    operation: z.literal('connections'),
-    input: z.strictObject({ document, limit }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
     operation: z.literal('context'),
     input: z.strictObject({ documents }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('conceptFind'),
-    input: z.strictObject({
-      text: z.string().min(1).max(200),
-      ...conceptScope,
-      include_history: z.boolean().optional(),
-    }),
   }),
   z.strictObject({
     connectionId,
@@ -446,35 +303,6 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
     expectedScope,
     operation: z.literal('ontologyGlossary'),
     input: ontologyGlossaryInputSchema,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('conceptQuery'),
-    input: z.strictObject({
-      target: knowledgeValueSchema,
-      ...conceptScope,
-      correspondence_ids: z.array(text).max(8).nullable().optional(),
-      expansion: z.enum(['none', 'direct_confirmed']).optional(),
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('impact'),
-    input: z.strictObject({
-      document,
-      limit,
-      baseline: z
-        .strictObject({
-          source_revision: revision,
-          graph_revision: revision.nullable(),
-          review_revision: revision.nullable(),
-          history_revision: revision,
-        })
-        .nullable()
-        .optional(),
-    }),
   }),
   z.strictObject({
     connectionId,
@@ -530,41 +358,6 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
       answer: z.enum(['same', 'different', 'explained', 'unknown']).nullable(),
       note: z.string().min(1).max(1000).optional(),
     }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('reviewQueue'),
-    input: z
-      .strictObject({
-        coverage: z.enum(['selected', 'tenant']).optional(),
-        documents: z.array(document).max(8).default([]),
-        correspondence_ids: correspondenceIds,
-        limit,
-        cursor,
-        states: z
-          .array(z.enum(['unreviewed', 'defer', 'pending']))
-          .min(1)
-          .max(3)
-          .refine(
-            (values: string[]): boolean =>
-              new Set(values).size === values.length,
-          )
-          .optional(),
-      })
-      .refine(
-        (value: {
-          coverage?: 'selected' | 'tenant';
-          documents: string[];
-          correspondence_ids?: string[];
-        }): boolean =>
-          // 전체 공간과 명시 문서 선택을 섞지 않고 기존 선택 조회는 문서를 요구합니다.
-          value.coverage === 'tenant'
-            ? value.documents.length === 0 &&
-              (value.correspondence_ids?.length ?? 0) === 0
-            : value.documents.length > 0,
-        { message: '조회 범위를 확인해 주세요.' },
-      ),
   }),
   z.strictObject({
     connectionId,
@@ -727,18 +520,6 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
-    operation: z.literal('events'),
-    input: pageInput,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('event'),
-    input: z.strictObject({ document, event_id: id }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
     operation: z.literal('conversations'),
     input: personalPage,
   }),
@@ -809,12 +590,6 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
-    operation: z.literal('savedResults'),
-    input: personalPage,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
     operation: z.literal('savedResult'),
     input: recordInput,
   }),
@@ -851,63 +626,8 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
   z.strictObject({
     connectionId,
     expectedScope,
-    operation: z.literal('comparisons'),
-    input: personalPage,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
     operation: z.literal('comparison'),
     input: recordInput,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('createComparison'),
-    input: z.strictObject({
-      ...creation,
-      baseline_result_id: id,
-      context_request: questionContextInput,
-      mappings: z
-        .array(
-          z
-            .strictObject({
-              document,
-              old_claim_id: revision.nullable().optional(),
-              new_claim_id: revision.nullable().optional(),
-              disposition: z.enum(['same', 'changed', 'missing', 'new']),
-              reason: z.string().min(1).max(1000),
-            })
-            .refine(
-              (value: {
-                disposition: 'same' | 'changed' | 'missing' | 'new';
-                old_claim_id?: string | null;
-                new_claim_id?: string | null;
-              }): boolean =>
-                value.disposition === 'missing'
-                  ? value.old_claim_id != null && value.new_claim_id == null
-                  : value.disposition === 'new'
-                    ? value.old_claim_id == null && value.new_claim_id != null
-                    : value.old_claim_id != null && value.new_claim_id != null,
-              '대응 분류에 맞는 이전·새 주장 ID가 필요합니다.',
-            ),
-        )
-        .max(100)
-        .optional(),
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('completeComparison'),
-    input: z.strictObject({
-      record_id: id,
-      request_id: id,
-      expected_revision: revision,
-      outcome: z.enum(['reviewed', 'deferred']),
-      reason: z.string().min(1).max(1000),
-      reviewed_claims: z.array(claimSelection).max(100).optional(),
-    }),
   }),
   z.strictObject({
     connectionId,
@@ -918,160 +638,6 @@ export const workspaceRequestSchema = z.discriminatedUnion('operation', [
       request_id: id,
       record_id: id.nullable().optional(),
     }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondenceFind'),
-    input: z.strictObject({
-      documents,
-      text: z.string().max(2000).nullable().optional(),
-      ...correspondenceScope,
-      limit,
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondenceDraft'),
-    input: z.strictObject({ draft: knowledgeValueSchema }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondencePropose'),
-    input: z.strictObject({
-      draft: knowledgeValueSchema,
-      correspondence_id: id,
-      ...changeReason,
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondenceQuery'),
-    input: z.strictObject({ correspondence_id: id, ...correspondenceScope }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondencePrepare'),
-    input: z.strictObject({
-      correspondence_id: id,
-      operation: z.enum(['review', 'review_undo', 'policy', 'policy_undo']),
-      change: knowledgeValueSchema,
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondenceReview'),
-    input: z.strictObject({
-      correspondence_id: id,
-      ...changeReason,
-      action: z.enum(['accept', 'reject', 'defer', 'edit']),
-      replacement: knowledgeValueSchema.nullable().optional(),
-      decision: z.enum(['accepted', 'deferred']).nullable().optional(),
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondenceReviewUndo'),
-    input: correspondenceUndo,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondencePolicy'),
-    input: z.strictObject({
-      correspondence_id: id,
-      ...changeReason,
-      replacement: knowledgeValueSchema,
-      judgment_id: id.nullable().optional(),
-      supersedes_event_id: id.nullable().optional(),
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('correspondencePolicyUndo'),
-    input: correspondenceUndo,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('extraction'),
-    input: z.strictObject({ extraction_id: id, job_id: id }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('extractionContent'),
-    input: z.strictObject({
-      extraction_id: id,
-      job_id: id,
-      extraction_revision: revision,
-      offset: z
-        .number()
-        .int()
-        .min(0)
-        .max(4 * 1024 * 1024)
-        .optional(),
-      limit: z.number().int().min(1).max(65536).optional(),
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('artifactReceipt'),
-    input: z.strictObject({ job_id: id, request_id: id }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope: workspaceScopeSchema,
-    operation: z.literal('createConversion'),
-    input: createConversionInputSchema,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('conversion'),
-    input: z.strictObject({ conversion_id: id }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope: workspaceScopeSchema,
-    operation: z.literal('createAnalysisPlan'),
-    input: createAnalysisPlanInputSchema,
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('analysisPlan'),
-    input: z.strictObject({ plan_id: id }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('validateAnalysisPlan'),
-    input: z.strictObject({ plan_id: id, expected_plan_revision: revision }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope: workspaceScopeSchema,
-    operation: z.literal('handoffAnalysisPlan'),
-    input: z.strictObject({
-      plan_id: id,
-      request_id: id,
-      expected_plan_revision: revision,
-    }),
-  }),
-  z.strictObject({
-    connectionId,
-    expectedScope,
-    operation: z.literal('analysisPlanReceipt'),
-    input: z.strictObject({ plan_id: id, request_id: id }),
   }),
 ]);
 export type WorkspaceRequest = z.infer<typeof workspaceRequestSchema>;
@@ -1097,24 +663,7 @@ const error = z.object({
   traceId: id.optional(),
   retry: z.enum(['none', 'read_again', 'same_basis', 'reconcile']).optional(),
   cleanupWarningCount: z.number().int().min(0).optional(),
-  recovery: z
-    .discriminatedUnion('operation', [
-      z.strictObject({
-        operation: z.literal('conversion'),
-        input: z.strictObject({ conversion_id: id }),
-      }),
-      z.strictObject({
-        operation: z.literal('analysisPlan'),
-        input: z.strictObject({ plan_id: id }),
-      }),
-      z.strictObject({
-        operation: z.literal('analysisPlanReceipt'),
-        input: z.strictObject({ plan_id: id, request_id: id }),
-      }),
-    ])
-    .optional(),
 });
-export type WorkspaceRecovery = NonNullable<z.infer<typeof error>['recovery']>;
 const result = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), data: response }),
   z.object({ ok: z.literal(false), error }),

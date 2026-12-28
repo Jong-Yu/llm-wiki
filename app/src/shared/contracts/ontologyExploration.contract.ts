@@ -68,7 +68,6 @@ export const ontologyDocumentRefSchema = z.strictObject({
   state_revision: revision.nullable(),
   status: text,
 });
-export type OntologyDocumentRef = z.infer<typeof ontologyDocumentRefSchema>;
 
 const entityRef = z.strictObject({ document, entity_id: text });
 const anchorRef = z.strictObject({ document, anchor_id: revision });

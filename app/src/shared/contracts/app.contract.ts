@@ -19,7 +19,6 @@ import type { SourcesBridge } from './sources.contract';
 import type { KnowledgeBridge } from './knowledge.contract';
 import type { WorkspaceBridge } from './workspace.contract';
 import type { AnalysisBridge } from './analysis.contract';
-import type { ArtifactsBridge } from './artifacts.contract';
 import type { FileExportsBridge } from './fileExports.contract';
 import type { AttachmentBridge } from './attachments.contract';
 import type { UpdateBridge } from './update.contract';
@@ -93,7 +92,6 @@ export type WikiBridge = {
   knowledge: KnowledgeBridge;
   workspace: WorkspaceBridge;
   analysis: AnalysisBridge;
-  artifacts: ArtifactsBridge;
   resultDrafts: ResultDraftBridge;
   questionRuns: QuestionRunsBridge;
   sourceConversion: SourceConversionBridge;

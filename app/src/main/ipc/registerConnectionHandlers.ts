@@ -1,7 +1,6 @@
 import type { ConnectionBridge } from '@contracts/connection.contract';
 import type { DocumentsBridge } from '@contracts/documents.contract';
 import type { SourcesBridge } from '@contracts/sources.contract';
-import type { ArtifactsBridge } from '@contracts/artifacts.contract';
 import type { KnowledgeComparisonsBridge } from '@contracts/knowledgeComparisons.contract';
 import type { AiSessionsBridge } from '@contracts/aiSessions.contract';
 import type { AnalysisBridge } from '@contracts/analysis.contract';
@@ -78,21 +77,9 @@ import type {
   AnalysisReadRequest,
   AnalysisJob,
 } from '@contracts/analysis.contract';
-import { ArtifactService } from '@main/backend/ArtifactService';
 import { TemplateService } from '@main/backend/TemplateService';
 import { TemplateThumbnailService } from '@main/backend/TemplateThumbnailService';
 import { registerTemplateHandlers } from './registerTemplateHandlers';
-import {
-  ARTIFACTS_CHANNELS,
-  chooseArtifactFileRequestSchema,
-  artifactUploadRequestSchema,
-  artifactDownloadRequestSchema,
-} from '@contracts/artifacts.contract';
-import type {
-  ChooseArtifactFileResult,
-  ArtifactUploadResult,
-  ArtifactDownloadResult,
-} from '@contracts/artifacts.contract';
 import {
   ANALYSIS_CHANNELS,
   analysisListRequestSchema,
@@ -107,7 +94,6 @@ import type {
 import type { BrowserWindow } from 'electron';
 import {
   CONNECTION_CHANNELS,
-  parseConnectRequest,
   parseAccountRequest,
   parseRememberedAccount,
   parseSelectWorkspaceRequest,
@@ -161,7 +147,6 @@ type RegisteredMethods = IpcMethods<
 > &
   IpcMethods<DocumentsBridge, typeof DOCUMENT_CHANNELS> &
   IpcMethods<SourcesBridge, typeof SOURCE_CHANNELS> &
-  IpcMethods<ArtifactsBridge, typeof ARTIFACTS_CHANNELS> &
   IpcMethods<KnowledgeComparisonsBridge, typeof KNOWLEDGE_COMPARISON_CHANNELS> &
   IpcMethods<AiSessionsBridge, typeof AI_SESSIONS_CHANNELS> &
   IpcMethods<AnalysisBridge, typeof ANALYSIS_CHANNELS> &
@@ -232,7 +217,6 @@ export async function registerConnectionHandlers(
   const templateThumbnails = new TemplateThumbnailService({
     workRoot: join(app.getPath('userData'), 'template-thumbnails'),
   });
-  const artifacts = new ArtifactService(service);
   registerTemplateHandlers(
     getWindow,
     rendererLocation,
@@ -405,12 +389,6 @@ export async function registerConnectionHandlers(
     (value: unknown): Promise<ConnectionResult> =>
       service.authenticate(parseAccountRequest(value)),
   );
-  register(
-    CONNECTION_CHANNELS.connect,
-    1,
-    (value: unknown): Promise<ConnectionResult> =>
-      service.connect(parseConnectRequest(value)),
-  );
   // 확인 중 화면에는 이미 공개 가능한 기억된 이름·서버 외에는 전달하지 않습니다.
   register(CONNECTION_CHANNELS.accountHint, 0, (): RememberedAccount | null => {
     const state = service.getState();
@@ -436,9 +414,6 @@ export async function registerConnectionHandlers(
   );
   register(CONNECTION_CHANNELS.restoreSaved, 0, (): Promise<ConnectionResult> =>
     service.restoreSaved(),
-  );
-  register(CONNECTION_CHANNELS.forgetSaved, 0, (): Promise<ConnectionResult> =>
-    service.forgetSaved(),
   );
   register(
     CONNECTION_CHANNELS.workspaceCounts,
@@ -535,30 +510,6 @@ export async function registerConnectionHandlers(
     1,
     (value: unknown): Promise<WorkspaceResult> =>
       workspace.execute(parseWorkspaceRequest(value)),
-  );
-  register(
-    ARTIFACTS_CHANNELS.chooseFile,
-    1,
-    (value: unknown): Promise<ChooseArtifactFileResult> =>
-      artifacts.chooseFile(
-        chooseArtifactFileRequestSchema.parse(value),
-        getWindow() ?? undefined,
-      ),
-  );
-  register(
-    ARTIFACTS_CHANNELS.upload,
-    1,
-    (value: unknown): Promise<ArtifactUploadResult> =>
-      artifacts.upload(artifactUploadRequestSchema.parse(value)),
-  );
-  register(
-    ARTIFACTS_CHANNELS.download,
-    1,
-    (value: unknown): Promise<ArtifactDownloadResult> =>
-      artifacts.download(
-        artifactDownloadRequestSchema.parse(value),
-        getWindow() ?? undefined,
-      ),
   );
   register(
     KNOWLEDGE_COMPARISON_CHANNELS.list,

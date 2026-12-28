@@ -1,5 +1,4 @@
 export const CONNECTION_CHANNELS = {
-  connect: 'connection:connect',
   authenticate: 'connection:authenticate',
   getState: 'connection:get-state',
   accountHint: 'connection:account-hint',
@@ -7,7 +6,6 @@ export const CONNECTION_CHANNELS = {
   selectWorkspace: 'connection:select-workspace',
   disconnect: 'connection:disconnect',
   restoreSaved: 'connection:restore-saved',
-  forgetSaved: 'connection:forget-saved',
   forgetRecent: 'connection:forget-recent',
   workspaceCounts: 'connection:workspace-counts',
 } as const;
@@ -45,11 +43,6 @@ export function sameAccessRevision(
     : left.policyRevision === right.policyRevision;
 }
 
-export type ConnectRequest = {
-  serverUrl: string;
-  token: string;
-  remember?: boolean;
-};
 export type ConnectionProtection = {
   availability: 'protected' | 'session_only';
   backend:
@@ -128,7 +121,6 @@ export type ConnectionResult =
 export type AccountHint = RememberedAccount | null;
 export type ConnectionBridge = {
   authenticate: (request: AccountRequest) => Promise<ConnectionResult>;
-  connect: (request: ConnectRequest) => Promise<ConnectionResult>;
   getState: () => Promise<ConnectionResult>;
   accountHint?: () => Promise<AccountHint>;
   refreshAccess: () => Promise<ConnectionResult>;
@@ -137,7 +129,6 @@ export type ConnectionBridge = {
   ) => Promise<ConnectionResult>;
   disconnect: () => Promise<ConnectionResult>;
   restoreSaved: () => Promise<ConnectionResult>;
-  forgetSaved: () => Promise<ConnectionResult>;
   /** 최근 계정 목록에서 한 계정을 뺍니다. 지금 기억한 계정은 뺄 수 없습니다. */
   forgetRecent: (account: RememberedAccount) => Promise<ConnectionResult>;
   /** 연결된 계정의 공간별 문서 수를 읽습니다. 실패한 공간은 빠집니다. */
@@ -258,25 +249,6 @@ export function parseAccountRequest(value: unknown): AccountRequest {
   };
 }
 
-/** 연결 입력의 필드·길이와 토큰 제어문자 여부를 검사합니다. */
-export function parseConnectRequest(value: unknown): ConnectRequest {
-  const data = record(value);
-  if (
-    !['serverUrl,token', 'remember,serverUrl,token'].includes(
-      Object.keys(data).sort().join(','),
-    ) ||
-    (data.remember !== undefined && typeof data.remember !== 'boolean')
-  )
-    throw new Error('연결 입력을 확인해 주세요.');
-  const token = string(data.token).trim();
-  if (!/^[\x21-\x7e]+$/.test(token))
-    throw new Error('개인 토큰을 확인해 주세요.');
-  return {
-    serverUrl: string(data.serverUrl, 2048).trim(),
-    token,
-    ...(typeof data.remember === 'boolean' ? { remember: data.remember } : {}),
-  };
-}
 /** 연결 식별자·작업 공간·관점만 포함된 선택 요청을 받습니다. */
 export function parseSelectWorkspaceRequest(
   value: unknown,

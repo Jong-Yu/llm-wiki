@@ -11,7 +11,7 @@ import {
   SLIDE_TABLE,
   slideRowHeight,
 } from '../../shared/slideOutline';
-export { slidesFrom, lineCount } from '../../shared/slideOutline';
+export { slidesFrom } from '../../shared/slideOutline';
 import type { OutlineBlock } from '../../shared/markdownOutline';
 export { outline } from '../../shared/markdownOutline';
 export type { OutlineBlock } from '../../shared/markdownOutline';

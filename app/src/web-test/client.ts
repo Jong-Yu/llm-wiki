@@ -15,12 +15,10 @@ import './client.css';
 async function invoke(channel: string, ...args: unknown[]): Promise<unknown> {
   if (
     channel === CONNECTION_CHANNELS.authenticate ||
-    channel === CONNECTION_CHANNELS.connect ||
     channel === CONNECTION_CHANNELS.disconnect ||
     channel === CONNECTION_CHANNELS.selectWorkspace ||
     channel === CONNECTION_CHANNELS.refreshAccess ||
-    channel === CONNECTION_CHANNELS.restoreSaved ||
-    channel === CONNECTION_CHANNELS.forgetSaved
+    channel === CONNECTION_CHANNELS.restoreSaved
   )
     invalidateBrowserFiles();
   if (channel === SOURCE_CHANNELS.chooseFile && args.length === 1)

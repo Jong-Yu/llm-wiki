@@ -63,7 +63,6 @@ import type {
   AccountRequest,
   RememberedAccount,
   AccessContext,
-  ConnectRequest,
   ConnectionResult,
   ConnectionSnapshot,
   SelectWorkspaceRequest,
@@ -485,25 +484,6 @@ export class ConnectionService {
     return this.getState();
   }
 
-  /** 저장된 인증정보만 명시 삭제하며 현재 세션과 서버 자료는 유지합니다. */
-  async forgetSaved(): Promise<ConnectionResult> {
-    const protectionGeneration = ++this.#protectionGeneration;
-    this.#rememberRequested = false;
-    this.#remembered = false;
-    this.#restoreIssue = 'none';
-    if (
-      this.#protection &&
-      !(await this.#protection.forget(
-        (): boolean => protectionGeneration === this.#protectionGeneration,
-      ))
-    )
-      return apiFailure(
-        'protection_delete_failed',
-        '저장된 연결을 삭제하지 못했습니다. 저장 파일은 보존되어 다음 실행에서 복원될 수 있습니다. 보호 저장 진단을 확인해 주세요.',
-      );
-    return this.getState();
-  }
-
   /** 네트워크 없이 메모리를 비우고 복원 차단을 먼저 기록합니다. */
   async logout(): Promise<ConnectionResult> {
     this.disconnect();
@@ -887,44 +867,6 @@ export class ConnectionService {
         '로그인 응답을 확인하지 못했습니다. 같은 이름으로 로그인해 현재 계정을 확인하세요.',
       );
     }
-  }
-
-  /** 새 연결이 검증된 경우에만 기존 공개 상태와 토큰을 교체합니다. */
-  async connect(request: ConnectRequest): Promise<ConnectionResult> {
-    const initialization = this.initialize();
-    const initialGeneration = this.#generation;
-    await initialization;
-    if (initialGeneration !== this.#generation) return superseded();
-    const { controller, generation } = this.#begin();
-    let serverUrl: string;
-    try {
-      serverUrl = apiUrl(request.serverUrl);
-    } catch {
-      this.#pending = null;
-      return apiFailure(
-        'invalid_url',
-        'HTTPS 서버 주소를 입력해 주세요. HTTP는 이 컴퓨터의 로컬 서버에만 허용됩니다.',
-      );
-    }
-    const result = await this.#read(serverUrl, request.token, controller);
-    if (generation !== this.#generation) return superseded();
-    this.#pending = null;
-    if ('ok' in result) return result;
-    this.#active = {
-      status: 'connected',
-      connectionId: randomUUID(),
-      serverUrl,
-      ...result,
-      selection: null,
-      checkedAt: new Date().toISOString(),
-    };
-    this.#token = request.token;
-    this.#restoreIssue = 'none';
-    this.#rememberRequested = request.remember === true;
-    this.#protectionGeneration += 1;
-    await this.#persist(generation);
-    if (generation !== this.#generation) return superseded();
-    return this.getState();
   }
 
   /** 현재 토큰으로 소속을 다시 읽고 대기 계정의 서버 기본 배정만 활성화합니다. */

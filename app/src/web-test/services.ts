@@ -19,7 +19,6 @@ import {
   CONNECTION_CHANNELS,
   parseAccountRequest,
   parseRememberedAccount,
-  parseConnectRequest,
   parseSelectWorkspaceRequest,
 } from '@contracts/connection.contract';
 import {
@@ -44,12 +43,6 @@ import {
   WORKSPACE_CHANNELS,
   parseWorkspaceRequest,
 } from '@contracts/workspace.contract';
-import {
-  ARTIFACTS_CHANNELS,
-  chooseArtifactFileRequestSchema,
-  artifactUploadRequestSchema,
-  artifactDownloadRequestSchema,
-} from '@contracts/artifacts.contract';
 import {
   ANALYSIS_CHANNELS,
   analysisListRequestSchema,
@@ -384,19 +377,6 @@ export async function createWebServices(
       return connection.authenticate(request);
     },
   );
-  register(
-    CONNECTION_CHANNELS.connect,
-    1,
-    async (value: unknown): Promise<unknown> => {
-      const request = parseConnectRequest(value);
-      if (canonicalServerUrl(request.serverUrl) !== allowedServer)
-        return failure(
-          'forbidden_server',
-          '시작할 때 지정한 테스트 서버 주소만 사용할 수 있습니다.',
-        );
-      return connection.connect(request);
-    },
-  );
   register(CONNECTION_CHANNELS.getState, 0, (): unknown =>
     connection.getState(),
   );
@@ -414,9 +394,6 @@ export async function createWebServices(
   );
   register(CONNECTION_CHANNELS.restoreSaved, 0, (): Promise<unknown> =>
     connection.restoreSaved(),
-  );
-  register(CONNECTION_CHANNELS.forgetSaved, 0, (): Promise<unknown> =>
-    connection.forgetSaved(),
   );
   register(CONNECTION_CHANNELS.workspaceCounts, 0, (): Promise<unknown> =>
     connection.workspaceCounts(),
@@ -463,18 +440,6 @@ export async function createWebServices(
   register(WORKSPACE_CHANNELS.execute, 1, (value: unknown): Promise<unknown> =>
     workspace.execute(parseWorkspaceRequest(value)),
   );
-  register(ARTIFACTS_CHANNELS.chooseFile, 1, (value: unknown): WebFailure => {
-    chooseArtifactFileRequestSchema.parse(value);
-    return unsupported();
-  });
-  register(ARTIFACTS_CHANNELS.upload, 1, (value: unknown): WebFailure => {
-    artifactUploadRequestSchema.parse(value);
-    return unsupported();
-  });
-  register(ARTIFACTS_CHANNELS.download, 1, (value: unknown): WebFailure => {
-    artifactDownloadRequestSchema.parse(value);
-    return unsupported();
-  });
   register(
     KNOWLEDGE_COMPARISON_CHANNELS.list,
     1,

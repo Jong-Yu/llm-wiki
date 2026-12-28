@@ -159,7 +159,6 @@ export const myAccessRequestSchema = z.object({
   admin_count: z.number().int().min(0),
   renotify_after: time.optional(),
 });
-export type AccessRequestInfo = z.infer<typeof accessRequestSchema>;
 export type AdminOverview = z.infer<typeof adminOverviewSchema>;
 export type AdminEvent = z.infer<typeof adminEventSchema>;
 export type AdminHistory = z.infer<typeof adminHistorySchema>;

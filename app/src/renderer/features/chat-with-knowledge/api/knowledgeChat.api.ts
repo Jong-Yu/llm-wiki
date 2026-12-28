@@ -41,26 +41,10 @@ import { exportMarkdownFile } from '@renderer/platform/fileExports';
 import { useAiConnection } from '@renderer/platform/aiConnection';
 import { executeRuntime } from '@renderer/platform/runtime';
 import { workspaceGateway } from '@renderer/platform/workspace';
-import {
-  LINK_SEEDS,
-  composeDocuments,
-  discoveryTerms,
-  linkedDocuments,
-  mergeTerms,
-  rankDocuments,
-  searchBrief,
-} from './chatDiscovery';
 
 export type ChatAccess = {
   session: QuestionSession;
   permissions: string[];
-};
-export type ChatDiscovery = {
-  documents: string[];
-  partial: boolean;
-  queries: string[];
-  /** 문서 간 명시 링크 덕분에 새로 포함된 문서 수입니다. */
-  linked: number;
 };
 
 /** 요청 실패와 저장 결과 미확인을 구분하여 재시도 의도를 보존합니다. */
@@ -86,45 +70,18 @@ export class ChatRequestError extends Error {
 const readOperations = new Set<WorkspaceOperation>([
   'search',
   'ontology',
-  'connections',
   'context',
-  'conceptFind',
-  'conceptQuery',
-  'impact',
-  'reviewQueue',
   'history',
   'questionContext',
   'documentVersions',
   'documentVersion',
   'conversations',
   'conversation',
-  'savedResults',
   'savedResult',
-  'comparisons',
   'comparison',
   'personalReceipt',
-  'correspondenceFind',
-  'correspondenceQuery',
-  'correspondencePrepare',
-  'extraction',
-  'extractionContent',
-  'artifactReceipt',
-  'conversion',
-  'analysisPlan',
-  'validateAnalysisPlan',
-  'analysisPlanReceipt',
   'topicNames',
 ]);
-const connectionsSchema = z.object({
-  explicit_links: z.array(
-    z.object({
-      source_document: z.string().refine(isDocumentPath),
-      target_document: z.string().refine(isDocumentPath),
-      target_status: z.string(),
-    }),
-  ),
-  truncated: z.boolean(),
-});
 const searchSchema = z.object({
   matches: z.array(
     z.object({
@@ -333,23 +290,6 @@ export async function runChat(
   }
 }
 
-/** 선택한 AI에게 질문 문장만 보내 동의어까지 풀어 받습니다. 실패하면 빈 목록으로 기존 검색을 계속합니다. */
-async function expandedTerms(
-  session: QuestionSession,
-  question: string,
-  material: string,
-): Promise<string[]> {
-  try {
-    const result = await questionRunsGateway.searchTerms({
-      ...session,
-      question: searchBrief(question, material),
-    });
-    return result.terms;
-  } catch {
-    return [];
-  }
-}
-
 type ScopeDocument = {
   path: string;
   revision: string;
@@ -467,74 +407,6 @@ export async function findMentionDocuments(
   };
 }
 
-/** 조사를 뗀 검색어별로 조회하고, 구체적인 검색어가 걸린 문서를 앞에 두어 상위 8개를 고릅니다. */
-export async function discoverChatDocuments(
-  session: QuestionSession,
-  question: string,
-  material: string = '',
-): Promise<ChatDiscovery> {
-  const queries = mergeTerms(
-    await expandedTerms(session, question, material),
-    discoveryTerms(question),
-  );
-  const hits = new Map<string, string[]>();
-  let partial = false;
-  for (const query of queries) {
-    const value = await requestChat({
-      ...session,
-      operation: 'search',
-      input: { query, limit: 50 },
-    });
-    const parsed = searchSchema.safeParse(value);
-    if (!parsed.success)
-      throw new ChatRequestError(
-        'invalid_response',
-        '문서 검색 응답의 구조를 확인할 수 없습니다. 질문은 보존했습니다.',
-      );
-    partial ||= parsed.data.truncated || parsed.data.skipped.length > 0;
-    hits.set(
-      query,
-      parsed.data.matches.map(
-        (match: (typeof parsed.data.matches)[number]): string => match.document,
-      ),
-    );
-  }
-  const ranked = rankDocuments(hits);
-  // 상위 문서와 명시 링크로 이어진 문서를 함께 읽습니다. 링크 조회는 부가 단계라 실패해도 검색 결과로 계속합니다.
-  const linkedBySeed: string[][] = [];
-  for (const seed of ranked.slice(0, LINK_SEEDS)) {
-    try {
-      const value = await requestChat({
-        ...session,
-        operation: 'connections',
-        input: { document: seed, limit: 20 },
-      });
-      const parsed = connectionsSchema.safeParse(value);
-      if (!parsed.success) {
-        partial = true;
-        continue;
-      }
-      partial ||= parsed.data.truncated;
-      linkedBySeed.push(linkedDocuments(seed, parsed.data.explicit_links));
-    } catch (reason: unknown) {
-      // 권한·연결 범위 오류는 숨기지 않고 그대로 알립니다.
-      if (
-        reason instanceof ChatRequestError &&
-        (reason.code === 'scope_changed' || reason.code === 'forbidden')
-      )
-        throw reason;
-      partial = true;
-    }
-  }
-  const composed = composeDocuments(ranked, linkedBySeed);
-  return {
-    documents: composed.documents,
-    partial: partial || ranked.length > 8,
-    queries,
-    linked: composed.added,
-  };
-}
-
 /** 현재 제공자와 실제 설치 진단을 읽으며 모델 호출은 시작하지 않습니다. */
 export async function readChatRuntime(
   diagnose: boolean = false,
@@ -548,27 +420,6 @@ export async function readChatRuntime(
     throw new ChatRequestError(
       'runtime_unavailable',
       '개인 AI 실행 환경을 확인할 수 없습니다. 설정에서 AI 연결을 확인해 주세요.',
-    );
-  }
-}
-
-/** 고른 모델을 바로 저장해 다음 질문부터 쓰며, 저장된 결과의 실행 설정을 돌려받습니다. */
-export async function selectChatModel(
-  provider: AiProvider,
-  model: string,
-): Promise<RuntimeSnapshot> {
-  try {
-    const snapshot = await executeRuntime({
-      operation: 'select-model',
-      provider,
-      model,
-    });
-    useAiConnection.update(snapshot);
-    return snapshot;
-  } catch {
-    throw new ChatRequestError(
-      'model_unavailable',
-      '모델을 바꾸지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
     );
   }
 }

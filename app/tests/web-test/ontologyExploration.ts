@@ -432,7 +432,7 @@ export async function verifyOntologyTransportBoundaries(): Promise<number> {
     assert(!late.ok && late.error.code === 'scope_changed');
     checks++;
     // 전송 후 연결이 바뀐 쓰기는 원래 요청 ID로 확인하며 재전송하지 않습니다.
-    permissions = ['read', 'source_write'];
+    permissions = ['read', 'ontology_review'];
     for (const mutation of [false, true]) {
       for (const outcome of ['valid', 'error', 'invalid', 'rejected']) {
         const changed = new ConnectionService();
@@ -447,11 +447,13 @@ export async function verifyOntologyTransportBoundaries(): Promise<number> {
           connectionId: login.data.connectionId,
           ...(mutation
             ? {
-                operation: 'handoffAnalysisPlan',
+                operation: 'cleanupUndo',
                 input: {
-                  plan_id: '1'.repeat(32),
-                  request_id: '2'.repeat(32),
-                  expected_plan_revision: revision,
+                  document: 'missing.md',
+                  request_id: '1'.repeat(32),
+                  event_id: '2'.repeat(32),
+                  expected_state_revision: revision,
+                  reason: '격리 지연 응답 검증',
                 },
               }
             : {}),
@@ -473,10 +475,6 @@ export async function verifyOntologyTransportBoundaries(): Promise<number> {
         );
         if (mutation) {
           assert.equal(failure.error.retry, 'reconcile');
-          assert.deepEqual(failure.error.recovery, {
-            operation: 'analysisPlanReceipt',
-            input: { plan_id: '1'.repeat(32), request_id: '2'.repeat(32) },
-          });
         }
         assert.equal(requests, before + 1);
         checks++;

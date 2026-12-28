@@ -71,20 +71,32 @@ const access = {
   },
   meta: { trace_id: 'c'.repeat(32) },
 };
+const TOKEN = 'isolated-voc-token-for-the-login-check';
 const originalFetch = globalThis.fetch;
 let calls = [];
 let respond;
 globalThis.fetch = async (url, init) => {
   calls.push({ url, init });
+  if (String(url).endsWith('/auth/login'))
+    return Response.json({
+      ...access,
+      data: {
+        ...access.data,
+        token: TOKEN,
+        access_revision: 'isolated-access',
+        display_name: 'VOC 검증',
+      },
+    });
   if (String(url).endsWith('/access-context')) return Response.json(access);
   return respond(url, init);
 };
 
 async function connected() {
   const service = new product.ConnectionService();
-  const result = await service.connect({
+  const result = await service.authenticate({
     serverUrl: 'http://127.0.0.1:49999/prefix/',
-    token: 'isolated-voc-token',
+    name: 'VOC 검증',
+    mode: 'login',
   });
   assert(result.ok && result.data.status === 'connected');
   assert.equal(result.data.selection, null);
@@ -110,12 +122,12 @@ try {
     assert.equal(calls[1].init.method, 'POST');
     assert.equal(
       calls[1].init.headers.Authorization,
-      'Bearer isolated-voc-token',
+      `Bearer ${TOKEN}`,
     );
     assert.equal(calls[1].init.redirect, 'error');
     assert.deepEqual(JSON.parse(calls[1].init.body), { content });
     assert(
-      !JSON.stringify(await service.getState()).includes('isolated-voc-token'),
+      !JSON.stringify(await service.getState()).includes(TOKEN),
     );
   });
 

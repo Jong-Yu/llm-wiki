@@ -1,6 +1,5 @@
 import { sameAccessRevision } from '@contracts/connection.contract';
 import type {
-  ConnectRequest,
   AccountRequest,
   ConnectionBridge,
   ConnectionResult,
@@ -66,16 +65,12 @@ export const connectionGateway: ConnectionBridge = {
     changed(getConnectionBridge().authenticate(request)),
   restoreSaved: async (): Promise<ConnectionResult> =>
     changed(getConnectionBridge().restoreSaved()),
-  forgetSaved: async (): Promise<ConnectionResult> =>
-    getConnectionBridge().forgetSaved(),
   forgetRecent: async (account: RememberedAccount): Promise<ConnectionResult> =>
     getConnectionBridge().forgetRecent(account),
   accountHint: async (): Promise<RememberedAccount | null> =>
     getConnectionBridge().accountHint?.() ?? null,
   workspaceCounts: async (): Promise<WorkspaceCounts> =>
     getConnectionBridge().workspaceCounts(),
-  connect: async (request: ConnectRequest): Promise<ConnectionResult> =>
-    getConnectionBridge().connect(request),
   getState: async (): Promise<ConnectionResult> =>
     getConnectionBridge().getState(),
   refreshAccess: async (): Promise<ConnectionResult> =>

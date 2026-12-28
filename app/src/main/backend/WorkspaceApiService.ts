@@ -1,12 +1,10 @@
 import { fetchServerApi } from './serverFetch';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
-import { createHash } from 'node:crypto';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import type {
   WorkspaceRequest,
   WorkspaceResult,
-  WorkspaceRecovery,
 } from '@contracts/workspace.contract';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import {
@@ -121,26 +119,6 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   ],
   cleanupApply: ['POST', 'documents/cleanup', 'ontology_review'],
   cleanupUndo: ['POST', 'documents/cleanup-undos', 'ontology_review'],
-  createConversion: ['POST', 'analysis-conversions', 'source_write'],
-  conversion: ['GET', ['analysis-conversions', 'conversion_id']],
-  createAnalysisPlan: ['POST', 'analysis-plans', 'source_write'],
-  analysisPlan: ['GET', ['analysis-plans', 'plan_id']],
-  validateAnalysisPlan: [
-    'POST',
-    ['analysis-plans', 'plan_id', 'validate'],
-    undefined,
-    ['plan_id'],
-  ],
-  handoffAnalysisPlan: [
-    'POST',
-    ['analysis-plans', 'plan_id', 'handoffs'],
-    'source_write',
-    ['plan_id'],
-  ],
-  analysisPlanReceipt: [
-    'GET',
-    ['analysis-plans', 'plan_id', 'handoffs', 'request_id'],
-  ],
   conversations: ['GET', 'conversations', ['limit', 'cursor']],
   conversation: ['GET', ['conversations', 'record_id']],
   createConversation: ['POST', 'conversations', 'conversation_write'],
@@ -156,71 +134,13 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
     'read',
     ['record_id'],
   ],
-  savedResults: ['GET', 'saved-results', ['limit', 'cursor']],
   savedResult: ['GET', ['saved-results', 'record_id']],
   createSavedResult: ['POST', 'saved-results', 'result_write'],
-  comparisons: ['GET', 'comparisons', ['limit', 'cursor']],
   comparison: ['GET', ['comparisons', 'record_id']],
-  createComparison: ['POST', 'comparisons', 'comparison_write'],
-  completeComparison: [
-    'POST',
-    ['comparisons', 'record_id', 'completions'],
-    'comparison_write',
-    ['record_id'],
-  ],
   personalReceipt: [
     'GET',
     ['personal-requests', 'kind', undefined, 'request_id'],
     ['record_id'],
-  ],
-  correspondenceFind: ['POST', 'correspondences/find'],
-  correspondenceDraft: ['POST', 'correspondences/drafts/prepare'],
-  correspondencePropose: ['POST', 'correspondences', 'ontology_write'],
-  correspondenceQuery: [
-    'POST',
-    ['correspondences', 'correspondence_id', 'query'],
-    undefined,
-    ['correspondence_id'],
-  ],
-  correspondencePrepare: [
-    'POST',
-    ['correspondences', 'correspondence_id', 'changes/prepare'],
-    undefined,
-    ['correspondence_id'],
-  ],
-  correspondenceReview: [
-    'POST',
-    ['correspondences', 'correspondence_id', 'reviews'],
-    'ontology_review',
-    ['correspondence_id'],
-  ],
-  correspondenceReviewUndo: [
-    'POST',
-    ['correspondences', 'correspondence_id', 'review-undos'],
-    'ontology_review',
-    ['correspondence_id'],
-  ],
-  correspondencePolicy: [
-    'POST',
-    ['correspondences', 'correspondence_id', 'policies'],
-    'ontology_policy',
-    ['correspondence_id'],
-  ],
-  correspondencePolicyUndo: [
-    'POST',
-    ['correspondences', 'correspondence_id', 'policy-undos'],
-    'ontology_policy',
-    ['correspondence_id'],
-  ],
-  extraction: ['GET', ['extractions', 'extraction_id'], ['job_id']],
-  extractionContent: [
-    'GET',
-    ['extractions', 'extraction_id', 'content'],
-    ['job_id', 'extraction_revision', 'offset', 'limit'],
-  ],
-  artifactReceipt: [
-    'GET',
-    ['analysis-jobs', 'job_id', 'artifacts/requests', 'request_id'],
   ],
   search: [
     'GET',
@@ -228,16 +148,11 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
     ['query', 'limit', 'group_sources', 'include_status'],
   ],
   ontology: ['GET', 'documents/ontology', ['document']],
-  connections: ['GET', 'documents/connections', ['document', 'limit']],
   context: ['POST', 'knowledge/context/query'],
-  conceptFind: ['POST', 'concepts/find'],
-  conceptQuery: ['POST', 'concepts/query'],
   ontologySearch: ['POST', 'ontology/search'],
   ontologyTypes: ['POST', 'ontology/types'],
   ontologyNeighbors: ['POST', 'ontology/neighbors'],
   ontologyGlossary: ['POST', 'ontology/glossary'],
-  impact: ['POST', 'documents/impact/query'],
-  reviewQueue: ['POST', 'review-queue/query'],
   todo: ['POST', 'todo/query'],
   newsQuery: ['POST', 'news/query'],
   newsSeen: ['POST', 'news/seen', 'read'],
@@ -286,8 +201,6 @@ const routes: { [O in Operation]: RouteSpec<O> } = {
   reviewUndo: ['POST', 'documents/review-undos', 'ontology_review'],
   policy: ['POST', 'documents/policies', 'ontology_policy'],
   policyUndo: ['POST', 'documents/policy-undos', 'ontology_policy'],
-  events: ['GET', 'documents/events', ['document', 'limit', 'cursor']],
-  event: ['GET', ['documents/events', 'event_id'], ['document']],
 };
 
 /** 검증된 operation의 선언만 읽으며 사용자 입력으로 HTTP 메서드나 권한을 정하지 않습니다. */
@@ -319,10 +232,7 @@ function route<O extends Operation>(request: {
 }
 
 /** 변경 결과를 확정할 수 없으면 현재 자료의 대조를 요구하고 자동 재전송하지 않습니다. */
-function unknownOutcome(
-  traceId?: string,
-  recovery?: WorkspaceRecovery,
-): Failure {
+function unknownOutcome(traceId?: string): Failure {
   return {
     ok: false,
     error: {
@@ -331,18 +241,14 @@ function unknownOutcome(
         '저장 결과를 확인하지 못했습니다. 현재 본문과 이력을 다시 읽어 변경 내용을 대조해 주세요.',
       retry: 'reconcile',
       ...(traceId ? { traceId } : {}),
-      ...(recovery ? { recovery } : {}),
     },
   };
 }
 
 /** 늦은 조회는 숨기고 이미 보낸 쓰기는 원래 범위의 영수증으로 확인하게 합니다. */
-function scopeChangedOutcome(
-  mutation: boolean,
-  recovery?: WorkspaceRecovery,
-): Failure {
+function scopeChangedOutcome(mutation: boolean): Failure {
   return mutation
-    ? unknownOutcome(undefined, recovery)
+    ? unknownOutcome()
     : apiFailure(
         'scope_changed',
         '조회 중 연결 범위가 변경되어 이전 결과를 숨겼습니다.',
@@ -354,7 +260,6 @@ export function workspaceHttpFailure(
   status: number,
   value: unknown,
   mutation: boolean,
-  recovery?: WorkspaceRecovery,
 ): Failure {
   const metadata = errorEnvelopeSchema.safeParse(value);
   const code = metadata.success ? metadata.data.error.code : 'http_error';
@@ -388,8 +293,7 @@ export function workspaceHttpFailure(
         ...(traceId ? { traceId } : {}),
       },
     };
-  else if (mutation && status >= 500)
-    failure = unknownOutcome(traceId, recovery);
+  else if (mutation && status >= 500) failure = unknownOutcome(traceId);
   else {
     const message =
       status === 401
@@ -427,42 +331,6 @@ export async function readWorkspaceJsonBody(
   return readApiJsonBody(response, MAX_RESPONSE_BYTES);
 }
 
-/** 서버와 같은 고정 ID로만 미확정 계획/변환/인계를 읽고 POST를 반복하지 않습니다. */
-function planningRecovery(
-  request: WorkspaceRequest,
-  context: AnalysisContext,
-): WorkspaceRecovery | undefined {
-  if (request.operation === 'handoffAnalysisPlan')
-    return {
-      operation: 'analysisPlanReceipt',
-      input: {
-        plan_id: request.input.plan_id,
-        request_id: request.input.request_id,
-      },
-    };
-  if (
-    request.operation !== 'createConversion' &&
-    request.operation !== 'createAnalysisPlan'
-  )
-    return undefined;
-  const kind =
-    request.operation === 'createConversion' ? 'conversions' : 'plans';
-  const fixedId = createHash('sha256')
-    .update(
-      [
-        kind,
-        context.selection.tenant,
-        context.active.userId,
-        request.input.request_id,
-      ].join(':'),
-    )
-    .digest('hex')
-    .slice(0, 32);
-  return request.operation === 'createConversion'
-    ? { operation: 'conversion', input: { conversion_id: fixedId } }
-    : { operation: 'analysisPlan', input: { plan_id: fixedId } };
-}
-
 type Connection = Pick<
   ConnectionService,
   | 'analysisContext'
@@ -495,7 +363,6 @@ export class WorkspaceApiService {
       request.connectionId,
     );
     if ('ok' in context) return context;
-    const recovery = planningRecovery(request, context);
     if (
       request.expectedScope &&
       !matchesExpectedScope(request.expectedScope, context)
@@ -584,13 +451,8 @@ export class WorkspaceApiService {
           /* 오류 본문을 읽지 못해도 HTTP 권한 거부는 유지합니다. */
         }
         if (!this.#connection.isAnalysisCurrent(context))
-          return scopeChangedOutcome(mutation, recovery);
-        const failure = workspaceHttpFailure(
-          response.status,
-          value,
-          mutation,
-          recovery,
-        );
+          return scopeChangedOutcome(mutation);
+        const failure = workspaceHttpFailure(response.status, value, mutation);
         this.#connection.invalidateApiScope(
           failure.error.code,
           failure.error.status,
@@ -599,7 +461,7 @@ export class WorkspaceApiService {
       }
       const value = await readWorkspaceJsonBody(response);
       if (!this.#connection.isAnalysisCurrent(context))
-        return scopeChangedOutcome(mutation, recovery);
+        return scopeChangedOutcome(mutation);
       const parsed = envelopeSchema.parse(value);
       const access = accessSchema.parse(parsed.data.access);
       // 지도 페이지는 전체 지식 JSON으로 위장하지 않고 별도 경량 계약까지 검사합니다.
@@ -641,7 +503,7 @@ export class WorkspaceApiService {
       ) {
         this.#connection.invalidateApiScope('scope_changed');
         return mutation
-          ? unknownOutcome(parsed.meta.trace_id, recovery)
+          ? unknownOutcome(parsed.meta.trace_id)
           : apiFailure(
               'scope_changed',
               '서버의 현재 사용자 또는 작업 공간의 조회 설정이 변경되어 결과를 숨겼습니다.',
@@ -668,7 +530,7 @@ export class WorkspaceApiService {
         },
       };
     } catch (error: unknown) {
-      if (mutation) return unknownOutcome(undefined, recovery);
+      if (mutation) return unknownOutcome();
       if (!this.#connection.isAnalysisCurrent(context))
         return scopeChangedOutcome(false);
       if (timeout.aborted)

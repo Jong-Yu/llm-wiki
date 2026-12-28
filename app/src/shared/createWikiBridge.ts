@@ -262,20 +262,6 @@ import type {
   ResultDraftResult,
 } from '@contracts/resultDrafts.contract';
 import {
-  ARTIFACTS_CHANNELS,
-  parseChooseArtifactFileResult,
-  parseArtifactUploadResult,
-  parseArtifactDownloadResult,
-} from '@contracts/artifacts.contract';
-import type {
-  ChooseArtifactFileRequest,
-  ChooseArtifactFileResult,
-  ArtifactUploadRequest,
-  ArtifactUploadResult,
-  ArtifactDownloadRequest,
-  ArtifactDownloadResult,
-} from '@contracts/artifacts.contract';
-import {
   KNOWLEDGE_CHANNELS,
   parseDocumentKnowledgeResult,
 } from '@contracts/knowledge.contract';
@@ -347,7 +333,6 @@ import type {
   AttachmentPickResult,
 } from '@contracts/attachments.contract';
 import type {
-  ConnectRequest,
   AccountRequest,
   ConnectionResult,
   RememberedAccount,
@@ -907,29 +892,6 @@ export function createWikiBridge(
           await invoke(RESULT_DRAFT_CHANNELS.execute, request),
         ),
     },
-    artifacts: {
-      /** 파일 경로와 바이너리는 main에 두고 선택 결과만 받습니다. */
-      chooseFile: async (
-        request: ChooseArtifactFileRequest,
-      ): Promise<ChooseArtifactFileResult> =>
-        parseChooseArtifactFileResult(
-          await invoke(ARTIFACTS_CHANNELS.chooseFile, request),
-        ),
-      /** 고정한 작업·추출 판본과 선택 파일을 한 번만 전송합니다. */
-      upload: async (
-        request: ArtifactUploadRequest,
-      ): Promise<ArtifactUploadResult> =>
-        parseArtifactUploadResult(
-          await invoke(ARTIFACTS_CHANNELS.upload, request),
-        ),
-      /** 원본 바이트는 main에서 검사하고 사용자가 선택한 새 파일로 저장합니다. */
-      download: async (
-        request: ArtifactDownloadRequest,
-      ): Promise<ArtifactDownloadResult> =>
-        parseArtifactDownloadResult(
-          await invoke(ARTIFACTS_CHANNELS.download, request),
-        ),
-    },
     knowledge: {
       /** 선택한 위키의 검증된 지식만 공개합니다. */
       read: async (
@@ -1050,8 +1012,6 @@ export function createWikiBridge(
       restoreSaved: async (): Promise<ConnectionResult> =>
         parseConnectionResult(await invoke(CONNECTION_CHANNELS.restoreSaved)),
       /** 활성 연결과 별도로 OS 보호 저장의 자격증명을 삭제합니다. */
-      forgetSaved: async (): Promise<ConnectionResult> =>
-        parseConnectionResult(await invoke(CONNECTION_CHANNELS.forgetSaved)),
       /** 최근 계정 목록에서 이름·주소 한 쌍만 뺍니다. */
       forgetRecent: async (
         account: RememberedAccount,
@@ -1079,11 +1039,6 @@ export function createWikiBridge(
           ),
         ) as WorkspaceCounts;
       },
-      /** 서버 연결 요청과 비밀 없는 응답만 지정된 채널로 전달합니다. */
-      connect: async (request: ConnectRequest): Promise<ConnectionResult> =>
-        parseConnectionResult(
-          await invoke(CONNECTION_CHANNELS.connect, request),
-        ),
       /** main에 보관된 현재 연결의 공개 상태를 조회합니다. */
       getState: async (): Promise<ConnectionResult> =>
         parseConnectionResult(await invoke(CONNECTION_CHANNELS.getState)),

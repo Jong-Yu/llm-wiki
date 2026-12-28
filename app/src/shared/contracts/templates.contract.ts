@@ -263,7 +263,6 @@ export type TemplateDownloadResultRequest = z.infer<
 >;
 export type TemplateMetadata = z.infer<typeof templateMetadataSchema>;
 export type TemplateSummary = z.infer<typeof templateSummarySchema>;
-export type TemplateGeneration = z.infer<typeof templateGenerationSchema>;
 export type TemplateDetail = z.infer<typeof templateDetailSchema>;
 export type TemplateFile = z.infer<typeof templateFileSchema>;
 export type TemplatePreparedResult = z.infer<

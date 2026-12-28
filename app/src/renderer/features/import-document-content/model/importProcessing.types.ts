@@ -11,7 +11,6 @@ import type {
   ConversionSource,
 } from '@contracts/sourceConversion.contract';
 import type { SourceRegistrationRecord } from '@contracts/sources.contract';
-import type { WorkspaceRecovery } from '@contracts/workspace.contract';
 import type {
   DocumentTaskResult,
   DocumentTaskDetailResult,
@@ -30,7 +29,6 @@ export type ImportProcessingError = {
   code: string;
   message: string;
   status?: number;
-  recovery?: WorkspaceRecovery;
   notSent?: boolean;
 };
 export type ImportProcessingResult<T> =
