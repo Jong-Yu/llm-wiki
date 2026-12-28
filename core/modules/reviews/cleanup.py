@@ -8,6 +8,7 @@ from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_hash as digest
 from core.modules.documents.listing import _encode_cursor, _decode_cursor
 from core.modules.documents.history import _offset
+from .render import verified_query
 from .store import ReviewStore
 from .values import _actor, _reason, _token, actor_basis
 from .state import _scope
@@ -25,11 +26,15 @@ class CleanupStore:
 
     def _snapshot(self, document):
         source, raw, ledger, tokens = self.reviews._snapshot_locked(document)
-        snapshot = self.reviews._render(source, raw, ledger, tokens, **self.scope)
-        # Same full validation as review queries; cleanup must not conceal corrupt layers.
-        if snapshot["status"] == "ready" and snapshot["machine_graph"].get("schema_version") in (3, 4, 5, 6):
-            self.reviews._validate_all_layers(source, raw, ledger, tokens)
-        return ledger, snapshot
+
+        def load():
+            snapshot = self.reviews._render(source, raw, ledger, tokens, **self.scope)
+            # Same full validation as review queries; cleanup must not conceal corrupt layers.
+            if snapshot["status"] == "ready" and snapshot["machine_graph"].get("schema_version") in (3, 4, 5, 6):
+                self.reviews._validate_all_layers(source, raw, ledger, tokens)
+            return snapshot
+        key = ("cleanup", str(self.store.data_dir), tokens["state_revision"], self.scope["domain"], self.scope["viewpoint"])
+        return ledger, verified_query(key, load)
 
     def _revision(self, snapshot):
         return digest({"kind": "cleanup_preview", "state_revision": snapshot["state_revision"],

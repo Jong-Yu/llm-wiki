@@ -8,6 +8,7 @@
 from bisect import bisect_right
 from collections import Counter
 from functools import lru_cache
+from hashlib import sha256
 import json
 import re
 
@@ -320,27 +321,52 @@ def mask(text):
     return value, dict(masker.counts)
 
 
+# 가릴 것이 없다고 확인한 긴 글의 지문. 같은 문서를 볼 때마다 다시 훑지 않는다. 글과 찾은 값은 두지 않는다.
+_clean = set()
+_CLEAN_MIN_CHARACTERS, _CLEAN_MAX_ENTRIES = 2000, 4096
+
+
 def mask_text(text):
-    return mask(text)[0]
+    if len(text) < _CLEAN_MIN_CHARACTERS:
+        return mask(text)[0]
+    digest = sha256(text.encode("utf-8", "surrogatepass")).digest()
+    if digest in _clean:
+        return text
+    masked = mask(text)[0]
+    if masked == text:
+        if len(_clean) >= _CLEAN_MAX_ENTRIES:
+            _clean.clear()
+        _clean.add(digest)
+    return masked
 
 
 def mask_value(value):
     """JSON 값 안의 모든 문자열을 가린다. 키와 자료 모양은 바꾸지 않는다."""
-    if isinstance(value, str):
-        masked = mask_text(value)
-        if masked != value and value.lstrip()[:1] in {"{", "["}:
+    seen = {}  # 같은 근거 문장이 응답 안에 여러 번 나온다. 한 번만 훑는다.
+
+    def masked_text(text):
+        masked = mask_text(text)
+        if masked != text and text.lstrip()[:1] in {"{", "["}:
             # 글 속에 JSON이 통째로 들어 있으면 풀어서 가린다. 이스케이프가 잘려 읽지 못하는 JSON이 되지 않게 한다.
             try:
-                inner = json.loads(value)
+                inner = json.loads(text)
             except ValueError:
                 return masked
-            return json.dumps(mask_value(inner), ensure_ascii=False)
+            return json.dumps(convert(inner), ensure_ascii=False)
         return masked
-    if isinstance(value, dict):
-        return {key: mask_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(mask_value(item) for item in value)
-    return value
+
+    def convert(item):
+        if isinstance(item, str):
+            if item not in seen:
+                seen[item] = masked_text(item)
+            return seen[item]
+        if isinstance(item, dict):
+            return {key: convert(part) for key, part in item.items()}
+        if isinstance(item, (list, tuple)):
+            return type(item)(convert(part) for part in item)
+        return item
+
+    return convert(value)
 
 
 def mask_units(units):

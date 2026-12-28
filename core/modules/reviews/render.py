@@ -6,7 +6,11 @@
 
 # _render는 기계 그래프에 같은 원문/생성 세대의 검토 결과를 겹쳐 보여 준다.
 # _apply_policies는 선택한 정확한 업무 관점에 해당하는 정책을 따로 반영한다. 옛 판단은 pending 이력으로 남긴다.
+from collections import OrderedDict
 from contextlib import nullcontext
+from hashlib import sha256
+import pickle
+from threading import Lock
 from core.modules.ontology.errors import OntologyCorruptError
 from core.modules.ontology.constants import VIEWPOINTS
 from core.modules.ontology.snapshots import _query_snapshot
@@ -15,7 +19,7 @@ from core.modules.ontology.context import _context_selection
 from . import contracts, values
 from .values import _copy_value
 from .contracts import ReviewCorruptError, ReviewValidationError
-from .state import _is_policy, _policy_key, _epoch, _source_layer_matches
+from .state import _is_policy, _policy_key, _epoch
 
 
 def _awaits_judgment(claim):
@@ -166,6 +170,30 @@ def _apply_policies(self, result, ledger, domain, viewpoint):
     result["selection"]["effective"] = _context_selection(effective, domain, viewpoint)
 
 
+# 같은 판본을 볼 때마다 큰 그래프를 서너 번 다시 검증하지 않도록, 검증을 마친 결과를 서버 메모리에만 둔다.
+# 원문·그래프·원장·이력 중 하나라도 바뀌면 열쇠가 달라져 처음부터 검증한다. 실패는 기억하지 않는다.
+_verified, _verified_guard = OrderedDict(), Lock()
+_VERIFIED_MAX_BYTES = 64 * 1024 * 1024
+
+
+def verified_query(key, load):
+    """호출자가 결과를 고쳐도 보관본이 바뀌지 않도록 매번 새로 풀어 준다."""
+    with _verified_guard:
+        packed = _verified.get(key)
+        if packed is not None:
+            _verified.move_to_end(key)
+    if packed is not None:
+        return pickle.loads(packed)
+    value = load()
+    packed = pickle.dumps(value, pickle.HIGHEST_PROTOCOL)
+    with _verified_guard:
+        _verified[key] = packed
+        _verified.move_to_end(key)
+        while sum(map(len, _verified.values())) > _VERIFIED_MAX_BYTES:
+            _verified.popitem(last=False)
+    return value
+
+
 def query(self, document, *, domain=None, viewpoint=None, wiki_locked=False):
     """같은 잠금에서 원문·그래프·전체 원장을 읽어 현재 유효값과 보류 이력을 함께 반환한다."""
     # 외부에서 부르는 조회 입구다. 같은 잠금에서 캡처하고 유효 그래프를 검증해 반환하며 파일을 저장하지 않는다.
@@ -175,15 +203,11 @@ def query(self, document, *, domain=None, viewpoint=None, wiki_locked=False):
         raise ReviewValidationError("viewpoint filter is invalid")
     self._path(document)
     with nullcontext() if wiki_locked else self.store._write_lock():
-        source, graph_raw, ledger, tokens = self._snapshot_locked(document)
-        result = self._render(source, graph_raw, ledger, tokens, domain, viewpoint)
-        if result["status"] == "ready" and result["machine_graph"].get("schema_version") in (3, 4, 5, 6):
-            try:
-                source_layer = (result if _source_layer_matches(ledger, domain, viewpoint)
-                    else self._render(source, graph_raw, ledger, tokens, policies=False))
-                self._validate_effective(source, source_layer)
-                self._validate_effective(source, result)
-            except (ValueError, TypeError) as error:
-                raise ReviewCorruptError("Current reviewed graph is inconsistent") from error
-        return result
-
+        source = self.ontology._read_source(document)
+        graph_raw = self.ontology._read_bytes(self.ontology._path(document))
+        ledger_raw = self._read_bytes(document)
+        history_revision = self._history_revision(document)
+        key = (str(self.store.data_dir), document, source.revision, history_revision, domain, viewpoint,
+               *(None if raw is None else sha256(raw).digest() for raw in (graph_raw, ledger_raw)))
+        return verified_query(key, lambda: self._query_captured(
+            document, source, graph_raw, ledger_raw, history_revision, domain=domain, viewpoint=viewpoint))

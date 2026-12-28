@@ -38,7 +38,9 @@ class ReviewCopyTests(KnowledgeFixture, unittest.TestCase):
         query = query or (lambda: self.reviews.query("a.md"))
         before = self.tree()
         with original_copies():
+            render._verified.clear()
             expected = query()
+        render._verified.clear()
         actual = query()
         self.assertEqual(canonical_json_bytes(actual), canonical_json_bytes(expected))
         self.assertEqual(self.tree(), before)
@@ -136,12 +138,14 @@ class ReviewCopyTests(KnowledgeFixture, unittest.TestCase):
         ):
             self.compare(query)
         with patch.object(self.reviews, "_validate_effective", wraps=self.reviews._validate_effective) as validate:
+            render._verified.clear()
             self.reviews.query("a.md")
         self.assertEqual(validate.call_count, 2)
         failure = ValueError("isolated effective validation failure")
         for reference in (False, True):
             with self.subTest(reference=reference), \
                     patch.object(self.reviews, "_validate_effective", side_effect=failure):
+                render._verified.clear()
                 with self.assertRaisesRegex(ValueError, "Current reviewed graph is inconsistent"):
                     if reference:
                         with original_copies():

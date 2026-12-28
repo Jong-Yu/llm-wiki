@@ -99,6 +99,14 @@ class SensitiveTests(unittest.TestCase):
         self.assertNotIn("pass77", masked)
         self.assertTrue(json.loads(masked)["content"].endswith("\n다음 줄"))
 
+    def test_repeated_long_text_gives_the_same_result_every_time(self):
+        clean = "비밀번호 입력 화면을 연다. " * 200
+        secret = clean + "비밀번호: fake1234"
+        for _ in range(2):
+            self.assertEqual(mask_text(clean), clean)
+            self.assertEqual(mask_text(secret), clean + f"비밀번호: {P}")
+            self.assertEqual(mask_value([secret, secret, clean]), [mask_text(secret), mask_text(secret), clean])
+
     def test_digits_inside_a_long_hexadecimal_id_stay(self):
         # 검증번호까지 우연히 맞는 13자리가 든 지문이다. 가리면 응답이 거부되고 판본 대조가 깨진다.
         value = "a29b754029b27083107069d15781a30156e192c5205124082235b51285952ca7"

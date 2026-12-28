@@ -19,8 +19,7 @@ from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTIT
 
 @contextmanager
 def independent_source_render():
-    with patch.object(render, "_source_layer_matches", return_value=False), \
-            patch.object(capture, "_source_layer_matches", return_value=False):
+    with patch.object(capture, "_source_layer_matches", return_value=False):
         yield
 
 
@@ -31,6 +30,7 @@ class ReviewSourceLayerReuseTests(KnowledgeFixture, unittest.TestCase):
         self.generate()
 
     def query(self, mode, document="a.md", **options):
+        render._verified.clear()  # 검증 횟수를 세려고 기억해 둔 결과를 쓰지 않는다.
         if mode == "public":
             return self.reviews.query(document, **options)
         with self.wiki._write_lock():
@@ -154,6 +154,24 @@ class ReviewSourceLayerReuseTests(KnowledgeFixture, unittest.TestCase):
             path.parent.mkdir(exist_ok=True)
             path.write_bytes(canonical_json_bytes(graph))
             self.compare(1, validations=0 if version < 3 else 2, document=name)
+
+    def test_same_versions_reuse_the_verified_result_without_sharing_it(self):
+        first = self.reviews.query("a.md")
+        with patch.object(self.reviews, "_render", wraps=self.reviews._render) as projected:
+            reused = self.reviews.query("a.md")
+            self.assertEqual(projected.call_count, 0)
+            self.assertEqual(canonical_json_bytes(reused), canonical_json_bytes(first))
+            reused["claims"].clear()
+            reused["machine_graph"]["relations"].clear()
+            self.assertEqual(canonical_json_bytes(self.reviews.query("a.md")), canonical_json_bytes(first))
+            self.reviews.query("a.md", domain="work")
+            self.assertGreater(projected.call_count, 0)
+        self.reviews.review("a.md", action="reject", claim_id=first["claims"][0]["claim_id"],
+            expected_state_revision=first["state_revision"], reason="isolated decision", actor=ACTOR)
+        self.assertEqual(self.reviews.query("a.md")["claims"][0]["decision"], "reject")
+        path = self.reviews.ontology._path("a.md")
+        path.write_bytes(path.read_bytes()[:-20])
+        self.assertEqual(self.reviews.query("a.md")["machine_graph"]["status"], "unavailable")
 
     def test_first_and_second_effective_failures_are_not_bypassed(self):
         for mode in ("public", "captured"):
