@@ -249,6 +249,14 @@ type CurrentConnection = Pick<
   'isAnalysisCurrent' | 'invalidateApiScope'
 >;
 
+const statusMessages: ReadonlyMap<number, string> = new Map([
+  [401, '개인 토큰이 올바르지 않거나 만료되었습니다.'],
+  [403, '이 작업을 실행할 권한이 없습니다.'],
+  [404, '요청한 자료나 이력을 찾을 수 없습니다.'],
+  [413, '요청 또는 자료가 허용 크기를 초과했습니다.'],
+  [422, '입력한 항목과 기준 판본을 확인해 주세요.'],
+]);
+
 /** 실패 응답을 안내로 바꾸고 막힌 권한은 연결에 알립니다. 기다리는 사이 범위가 바뀌었으면 null입니다. */
 export async function workspaceResponseFailure(
   connection: CurrentConnection,
@@ -306,21 +314,9 @@ export function workspaceHttpFailure(
     };
   else if (mutation && status >= 500) failure = unknownOutcome(traceId);
   else {
-    const message =
-      status === 401
-        ? '개인 토큰이 올바르지 않거나 만료되었습니다.'
-        : status === 403
-          ? '이 작업을 실행할 권한이 없습니다.'
-          : status === 404
-            ? '요청한 자료나 이력을 찾을 수 없습니다.'
-            : status === 413
-              ? '요청 또는 자료가 허용 크기를 초과했습니다.'
-              : status === 422
-                ? '입력한 항목과 기준 판본을 확인해 주세요.'
-                : '서버에서 요청을 처리하지 못했습니다.';
     failure = apiFailure(
       status === 401 ? 'unauthorized' : status === 403 ? 'forbidden' : code,
-      message,
+      statusMessages.get(status) ?? '서버에서 요청을 처리하지 못했습니다.',
       status,
       traceId,
     );

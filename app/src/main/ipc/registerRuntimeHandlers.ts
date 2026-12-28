@@ -7,12 +7,53 @@ import {
 } from '@contracts/runtime.contract';
 import type {
   RuntimePathKind,
+  RuntimeRequest,
   RuntimeResult,
+  RuntimeSnapshot,
 } from '@contracts/runtime.contract';
 import { RuntimeSettingsService } from '@main/settings/RuntimeSettingsService';
 import { ExecutionStarts } from '@main/backend/ExecutionStarts';
 import { discoverBundledRuntime } from '@main/settings/bundledRuntime';
 import { isAppSender } from './isAppSender';
+
+/** 화면에서 고른 실행 설정 동작 하나를 실행하고 바뀐 상태를 돌려줍니다. */
+function runOperation(
+  service: RuntimeSettingsService,
+  request: Exclude<
+    RuntimeRequest,
+    { operation: 'path-options' | 'browse-path' | 'save-path' | 'restore-path' }
+  >,
+): RuntimeSnapshot | Promise<RuntimeSnapshot> {
+  switch (request.operation) {
+    case 'select-provider':
+      service.selectProvider(request.provider);
+      return service.refreshConnection();
+    case 'select-model':
+      return service.selectModel(request.provider, request.model);
+    case 'select-effort':
+      return service.selectEffort(request.effort);
+    case 'choose':
+      return service.choose(request.kind);
+    case 'save':
+      return service.save();
+    case 'diagnose':
+      return service.diagnose();
+    case 'discover-cli':
+      return service.discoverCli();
+    case 'connect-cli':
+      return service.connectCli();
+    case 'check-cli-login':
+      return service.checkCliLogin();
+    case 'cancel-cli-login':
+      return service.cancelCliLogin();
+    case 'test-ai':
+      return service.testAi();
+    case 'diagnose-claude':
+      return service.diagnoseClaude();
+    case 'read':
+      return service.refreshConnection();
+  }
+}
 
 /** 시작 시 설정을 한 번 적용하고 허용 창의 제한된 환경 작업만 연결합니다. */
 export async function registerRuntimeHandlers(
@@ -98,33 +139,7 @@ export async function registerRuntimeHandlers(
           );
           return { ok: true, data };
         }
-        const data =
-          request.operation === 'select-provider'
-            ? (service.selectProvider(request.provider),
-              await service.refreshConnection())
-            : request.operation === 'select-model'
-              ? await service.selectModel(request.provider, request.model)
-              : request.operation === 'select-effort'
-                ? await service.selectEffort(request.effort)
-                : request.operation === 'choose'
-                  ? await service.choose(request.kind)
-                  : request.operation === 'save'
-                    ? await service.save()
-                    : request.operation === 'diagnose'
-                      ? await service.diagnose()
-                      : request.operation === 'discover-cli'
-                        ? await service.discoverCli()
-                        : request.operation === 'connect-cli'
-                          ? await service.connectCli()
-                          : request.operation === 'check-cli-login'
-                            ? await service.checkCliLogin()
-                            : request.operation === 'cancel-cli-login'
-                              ? service.cancelCliLogin()
-                              : request.operation === 'test-ai'
-                                ? await service.testAi()
-                                : request.operation === 'diagnose-claude'
-                                  ? await service.diagnoseClaude()
-                                  : await service.refreshConnection();
+        const data = await runOperation(service, request);
         return { ok: true, data };
       } catch {
         return {

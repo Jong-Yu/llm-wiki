@@ -1,5 +1,6 @@
 import { pickScope } from '@contracts/access.contract';
 import type { AnalysisJob } from '@contracts/analysis.contract';
+import type { DocumentTask } from '@contracts/documentTasks.contract';
 import { analysisGateway } from '@renderer/platform/analysis';
 import {
   documentTasksGateway,
@@ -82,6 +83,33 @@ function jobLabel(job: AnalysisJob): string {
   return `${name} ${name === '내용' ? '확인 필요' : '중단'}`;
 }
 
+/** 등록 작업 한 건의 현재 단계를 목록에 보일 상태와 이름으로 바꿉니다. */
+function taskAnalysis(
+  task: DocumentTask,
+): Pick<SourceAnalysis, 'kind' | 'label'> {
+  const conversion = task.conversions.at(-1);
+  const summary = task.analysisSummary;
+  if (task.registration.state === 'unconfirmed')
+    return { kind: 'attention', label: '저장 확인 필요' };
+  if (conversion && ['running', 'cancelling'].includes(conversion.state))
+    return { kind: 'running', label: '문자 변환 중' };
+  if (conversion?.state === 'partial')
+    return { kind: 'attention', label: '내용 확인 필요' };
+  if (conversion && conversion.state !== 'complete')
+    return { kind: 'attention', label: '문자 변환 중단' };
+  if (summary?.resultStatus === 'complete')
+    return { kind: 'complete', label: '등록 완료' };
+  if (
+    summary?.reportedStatus === 'failed' ||
+    summary?.reportedStatus === 'stopped' ||
+    summary?.state === 'cancelled' ||
+    task.registration.state === 'rejected' ||
+    task.registration.jobId
+  )
+    return { kind: 'attention', label: '진행 확인 필요' };
+  return { kind: 'pending', label: 'Wiki 생성 대기' };
+}
+
 /** 작업 목록을 모두 읽어 원본 판본별 대표 작업을 정합니다. 조회는 새 실행을 만들지 않습니다. */
 export async function readSourceAnalysisIndex(
   connectionId: string,
@@ -140,48 +168,15 @@ export async function readSourceAnalysisIndex(
           )
             continue;
           const conversion = task.conversions.at(-1);
-          const summary = task.analysisSummary;
-          const kind: SourceAnalysis['kind'] =
+          const { kind, label } =
             current?.entry.jobId === task.registration.jobId
-              ? current.entry.kind
-              : task.registration.state === 'unconfirmed'
-                ? 'attention'
-                : conversion &&
-                    ['running', 'cancelling'].includes(conversion.state)
-                  ? 'running'
-                  : conversion && conversion.state !== 'complete'
-                    ? 'attention'
-                    : summary?.resultStatus === 'complete'
-                      ? 'complete'
-                      : summary?.reportedStatus === 'failed' ||
-                          summary?.reportedStatus === 'stopped' ||
-                          summary?.state === 'cancelled' ||
-                          task.registration.state === 'rejected'
-                        ? 'attention'
-                        : task.registration.jobId
-                          ? 'attention'
-                          : 'pending';
+              ? current.entry
+              : taskAnalysis(task);
           best.set(key, {
             createdAt: task.createdAt,
             entry: {
               kind,
-              label:
-                current?.entry.jobId === task.registration.jobId
-                  ? current.entry.label
-                  : task.registration.state === 'unconfirmed'
-                    ? '저장 확인 필요'
-                    : conversion &&
-                        ['running', 'cancelling'].includes(conversion.state)
-                      ? '문자 변환 중'
-                      : conversion?.state === 'partial'
-                        ? '내용 확인 필요'
-                        : conversion && conversion.state !== 'complete'
-                          ? '문자 변환 중단'
-                          : kind === 'complete'
-                            ? '등록 완료'
-                            : kind === 'attention'
-                              ? '진행 확인 필요'
-                              : 'Wiki 생성 대기',
+              label,
               jobId: task.registration.jobId ?? '',
               progressPath: documentTaskPath(task.taskId),
               pageCount:

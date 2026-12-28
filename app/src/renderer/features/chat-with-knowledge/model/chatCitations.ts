@@ -94,22 +94,17 @@ export function citationTitle(value: KnowledgeValue): string {
     ? documentDisplayName(document, citationText(value, 'title') || undefined)
     : '근거 자료';
 }
+const citationKinds: ReadonlyMap<string, string> = new Map([
+  ['policy', '전문가 판단 · Action log'],
+  ['review', '검토 이력'],
+  ['claim', '온톨로지 주장'],
+  ['source', '보관 원본'],
+  ['web', '외부 웹 자료 · 미검토'],
+  ['document', '문서 인용'],
+]);
 /** 기계 주장·전문가 Action log·문서 인용을 같은 종류로 표시하지 않습니다. */
 export function citationKind(value: KnowledgeValue): string {
-  const kind = citationText(value, 'kind');
-  return kind === 'policy'
-    ? '전문가 판단 · Action log'
-    : kind === 'review'
-      ? '검토 이력'
-      : kind === 'claim'
-        ? '온톨로지 주장'
-        : kind === 'source'
-          ? '보관 원본'
-          : kind === 'web'
-            ? '외부 웹 자료 · 미검토'
-            : kind === 'document'
-              ? '문서 인용'
-              : '저장된 근거';
+  return citationKinds.get(citationText(value, 'kind')) ?? '저장된 근거';
 }
 
 /** 외부 링크는 공개 웹 주소만 표시하며 자격 증명·내부 호스트·파일 실행 주소를 제외합니다. */

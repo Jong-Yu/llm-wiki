@@ -21,6 +21,66 @@ import type { DocumentTaskDetailResult } from '@contracts/documentTasks.contract
 
 type RestoredTask = Extract<DocumentTaskDetailResult, { ok: true }>['data'];
 
+type SavedProgressOptions = {
+  following: boolean;
+  complete: boolean;
+  active: boolean;
+  stopped: boolean;
+  wikiSaved: boolean;
+  extract: boolean;
+  localMessage: string;
+};
+
+/** 서버에 저장된 결과와 로컬 실행 상태로 지금 단계와 안내 문장을 정합니다. */
+function savedProgress({
+  following,
+  complete,
+  active,
+  stopped,
+  wikiSaved,
+  extract,
+  localMessage,
+}: SavedProgressOptions): Pick<ImportProcessingSnapshot, 'phase' | 'message'> {
+  if (following)
+    return {
+      phase: 'running',
+      message:
+        '문서·관계 저장이 확인됐습니다. 후속 AI 작업이 계속 진행 중입니다.',
+    };
+  if (complete)
+    return {
+      phase: 'complete',
+      message: extract
+        ? 'Markdown 본문과 관계 추출의 저장 결과를 확인했습니다. 근거로 판단할 수 없는 관계만 할 일에 올립니다.'
+        : 'Markdown 본문의 저장 결과를 확인했습니다.',
+    };
+  if (active)
+    return {
+      phase: 'running',
+      message:
+        '선택한 개인 CLI가 작업을 진행 중입니다. 실제 저장 결과를 확인하고 있습니다.',
+    };
+  if (stopped)
+    return {
+      phase: 'stopped',
+      message:
+        localMessage ||
+        '분석이 중단되었습니다. 작업 상태를 확인한 뒤 다시 실행해 주세요.',
+    };
+  if (wikiSaved)
+    return {
+      phase: 'partial',
+      message:
+        'Markdown 본문은 저장됐습니다. 후속 관계 추출 상태를 확인해 주세요.',
+    };
+  return {
+    phase: 'ready',
+    message:
+      localMessage ||
+      '분석 작업이 준비됐습니다. 개인 AI 실행은 아직 완료되지 않았습니다.',
+  };
+}
+
 /** 화면을 떠나도 동일 세션의 원본·요청·영수증을 유지하는 등록 후 처리 흐름입니다. */
 export class ImportProcessingSession {
   readonly #scope: SourceConversionScope;
@@ -622,17 +682,15 @@ export class ImportProcessingSession {
     this.#update({
       detail,
       document: wikiSaved ? this.#targetDocument : null,
-      phase: following
-        ? 'running'
-        : complete
-          ? 'complete'
-          : active
-            ? 'running'
-            : stopped
-              ? 'stopped'
-              : wikiSaved
-                ? 'partial'
-                : 'ready',
+      ...savedProgress({
+        following,
+        complete,
+        active,
+        stopped,
+        wikiSaved,
+        extract: this.#extract,
+        localMessage: detail.local.message,
+      }),
       error:
         stopped && !complete
           ? detail.local.message ||
@@ -651,21 +709,6 @@ export class ImportProcessingSession {
           ): number => count + receipt.cleanup_failures.length,
           0,
         ),
-      message: following
-        ? '문서·관계 저장이 확인됐습니다. 후속 AI 작업이 계속 진행 중입니다.'
-        : complete
-          ? this.#extract
-            ? 'Markdown 본문과 관계 추출의 저장 결과를 확인했습니다. 근거로 판단할 수 없는 관계만 할 일에 올립니다.'
-            : 'Markdown 본문의 저장 결과를 확인했습니다.'
-          : active
-            ? '선택한 개인 CLI가 작업을 진행 중입니다. 실제 저장 결과를 확인하고 있습니다.'
-            : stopped
-              ? detail.local.message ||
-                '분석이 중단되었습니다. 작업 상태를 확인한 뒤 다시 실행해 주세요.'
-              : wikiSaved
-                ? 'Markdown 본문은 저장됐습니다. 후속 관계 추출 상태를 확인해 주세요.'
-                : detail.local.message ||
-                  '분석 작업이 준비됐습니다. 개인 AI 실행은 아직 완료되지 않았습니다.',
     });
     return true;
   }
