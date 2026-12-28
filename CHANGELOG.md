@@ -2,7 +2,7 @@
 
 ## 0.1.0 — 2026-11-09
 
-앱 버전 **0.1.0**, 게시 태그 **app-0.1.0**을 [앱 배포 전용 저장소](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.0)에 정식 공개했습니다. 실제 `npm run release -- --mac --win`으로 Mac·Windows 설치 파일과 Mac 개인 실행기 ZIP을 초안에 올린 뒤 함께 공개했습니다.
+앱 버전 **0.1.0**, 게시 태그 **app-0.1.0**을 앱 배포 전용 저장소에 정식 공개했습니다. 실제 `npm run release -- --mac --win`으로 Mac·Windows 설치 파일과 Mac 개인 실행기 ZIP을 초안에 올린 뒤 함께 공개했습니다.
 
 - 문서와 원본을 등록하고 판본·전체 수정 이력을 보존합니다.
 - 온톨로지의 개체·관계·속성·조건을 검색하고 지도와 원문 근거로 확인합니다.

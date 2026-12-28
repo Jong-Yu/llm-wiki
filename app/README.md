@@ -166,7 +166,7 @@ node app/scripts/build-design-tokens.mjs --check
 
 기본 실행 설정은 `WIKI_CLIENT_ROOT`·`WIKI_PYTHON`이며 개발 실행에서는 프로젝트 `.venv`를 찾습니다. 이전 `WIKI_ANALYSIS_PROJECT_ROOT`·`WIKI_CLIENT_PYTHON`·`WIKI_ANALYSIS_PYTHON`도 시작 때 정규화합니다. 저장된 앱 설정이 있으면 그 설정을 사용합니다. 그림 글자 읽기 모델은 선택한 Python 환경의 `share/llm-wiki-ocr`에서 찾으므로 따로 고르지 않습니다. 이전에 저장한 Tesseract 경로는 파일에 남지만 쓰지 않습니다. Windows x64 배포본은 개인 실행기·Python·필수 패키지·한국어/영어 OCR·Office 원본 렌더러를 포함하고 처음 시작할 때 자동 선택합니다. Codex·Claude Code는 포함하지 않습니다. macOS/Linux 패키지는 기존 외부 실행 환경을 사용합니다.
 
-Windows 앱의 **AI 호출 확인**이 실패할 때는 [Claude 진단 v2 ZIP](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/claude-windows-diagnostic-v2)을 내려받아 안의 `diagnose-claude-windows.cmd`와 `claude_call_diagnostic.py`를 현재 쓰는 `LLM Wiki.exe` 옆에 함께 풉니다. 같은 이름의 이전 진단 파일만 교체하고 CMD 파일을 더블클릭합니다. 소스에서는 `scripts/diagnose-claude-windows.cmd`와 `../tools/claude_call_diagnostic.py`입니다. 저장된 앱 설정의 실행기로 같은 고정 연결 질문을 한 번 호출하고 새 `claude-connection-report*.txt`를 열어 줍니다. 보고서의 `protocol`은 `claude-call-diagnostic-v2`입니다.
+Windows 앱의 **AI 호출 확인**이 실패할 때는 소스 저장소의 [`diagnose-claude-windows.cmd`](scripts/diagnose-claude-windows.cmd)와 [`claude_call_diagnostic.py`](../tools/claude_call_diagnostic.py)를 내려받아 현재 쓰는 `LLM Wiki.exe` 옆에 함께 둡니다. 같은 이름의 이전 진단 파일만 교체하고 CMD 파일을 더블클릭합니다. 저장된 앱 설정의 실행기로 같은 고정 연결 질문을 한 번 호출하고 새 `claude-connection-report*.txt`를 열어 줍니다. 보고서의 `protocol`은 `claude-call-diagnostic-v2`입니다.
 
 v2는 호출 단계·종료 코드·숫자 CLI 버전·알려진 알림 종류/고정 분류·필드 존재·배포 소스 해시를 기록합니다. 미등록 이름은 원문 대신 해시만 남기며 응답/알림 본문·계정·토큰·개인 경로는 담지 않습니다. 기존 보고서는 새 이름으로 보존합니다. 설정·로그인·앱 응답 검사 조건을 바꾸지 않으며 진단 자체는 앱 수정본이 아닙니다. Python 파일을 직접 실행할 때는 `--runtime <개인 실행기 폴더> --output <새 보고서 경로>`가 필수이고, 실제 호출은 `--test`를 붙인 경우에만 수행합니다.
 
@@ -184,17 +184,11 @@ npm run package               # 현재 OS: macOS DMG/ZIP, Windows NSIS, Linux ta
 
 설치 프로그램 없이 ZIP 전체를 새 폴더에 풀어 실행할 수 있습니다. 기존 설치 파일·공개 업데이트 경로는 유지합니다.
 
-0.3.0은 [0.1.3-rc.2](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.3-rc.2-portable)의 실시간 AI 답변·추가 질문 카드·상황별 설명/추천·AI 호출 확인 복원과 변환/분석 재시도 보완을 이어받았습니다. 이번 작업 화면은 기존 서버 API를 사용하므로 rc.2에서 새 서버 계약을 추가하지 않습니다. 구버전·다른 기기의 분석은 **AI 실행 기록**에서 찾습니다.
+0.3.0은 0.1.3-rc.2의 실시간 AI 답변·추가 질문 카드·상황별 설명/추천·AI 호출 확인 복원과 변환/분석 재시도 보완을 이어받았습니다. 이번 작업 화면은 기존 서버 API를 사용하므로 rc.2에서 새 서버 계약을 추가하지 않습니다. 구버전·다른 기기의 분석은 **AI 실행 기록**에서 찾습니다.
 
 Windows x64 포터블 0.10.1은 0.10.0에서 그림 다시 읽기, 관계 다시 추출, 변환 승인, 저장 기록 표시의 버그를 고쳤습니다. 0.10.0과 마찬가지로 비밀번호·주민등록번호 같은 값을 등록할 때 가리고, 등록한 Word 양식 그대로 산출물을 만들며, 답변 속 도식을 그림으로 보여 줍니다. PPT·PDF·Word·Excel·그림을 등록하려면 앱과 서버가 모두 0.10.0 이상이어야 합니다. 기존 앱을 완전히 종료하고 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 따로 설치하고 로그인합니다. [Windows 포터블과 SHA-256](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.10.1-portable)
 
 Mac0.6.1 패키지는 로컬에서 검증했으나 공개하지 않았으며 현재 설치본 교체는 기존 앱 정상 종료 대기입니다. [공개·검증 기록](../docs/domains/platform/HISTORY.md#2026-11-26--등록-재설계와-060064-배포)을 따릅니다.
-
-Windows 변환 중단 진단과 분석 재시도·진행 표시 보완은 [0.1.3-rc.1 포터블 사전 릴리스](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.3-rc.1-portable)에서 확인할 수 있습니다. 기존 0.1.2에 이번 수정만 포함한 후보판이며, 실제 Windows의 동일 문서 전체 처리와 원인 확정은 아직 남아 있습니다. 전체 변환 120초 제한·부분 입력의 분석 차단은 유지하며, 정식 최신판과 자동 업데이트 대상은 바꾸지 않습니다. ZIP 전체를 새 폴더에 풀어 사용하고 기존 자료·설정을 삭제하지 않습니다.
-
-기존0.1.0 포터블은 [GitHub 포터블 Release](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.0-portable)에서 ZIP·SHA256을 내려받습니다. 기존 설치판 Release는 게시 후 파일 추가가 잠겨 있어 별도 포터블 배포를 만들었으며, 현재 설치판의 최신 업데이트 대상은 [0.1.2](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.2)입니다. 해당 0.1.0 Mac 포터블의 개인 실행기 ZIP은 당시 공개 파일을 재사용하며 내부 파일 내용이 포터블 빌드와 같음을 확인했습니다. GitHub 게시는 OS의 실행 파일 서명·공증을 대신하지 않습니다.
-
-Windows 0.1.0 포터블의 공개 수정본은 [포터블 fix4](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.0-portable-windows-fix4)입니다. fix3에서 남은 Claude 첫 안내 메시지 거부를 고치고([D-143](../docs/domains/platform/DECISIONS.md#d-143--claude-상태-알림과-실행-환경-진단의-호환-2026-11-22)), 회사 프록시·인증서·Git Bash 설정을 Claude에 넘기며, 이전 포터블의 실행기 경로를 자동으로 바꿉니다([D-144](../docs/domains/platform/DECISIONS.md#d-144--이전-앱-사본의-실행기-경로를-현재-앱-실행기로-바꾸기-2026-11-22)). fix1~3과 달리 현재 작업 트리 전체로 다시 빌드한 사전 릴리스입니다. 실제 Windows 호출 성공 확인은 남아 있습니다. 이전 수정본의 원인은 [실행 기록](../docs/domains/platform/HISTORY.md#2026-11-0922--windows-개인-실행기-fix14)을 따릅니다.
 
 새 ZIP을 별도 폴더에 모두 풀어 실행하면, 저장된 실행기 경로가 이전 포터블 폴더의 `resources/personal-runtime`일 때 이 앱의 실행기로 자동으로 바꿔 저장합니다. 직접 고른 외부 실행기(개발 폴더의 `.venv` 등)는 그대로 둡니다. 기존 설정·로그인·사용자 자료를 삭제할 필요는 없습니다.
 
@@ -237,7 +231,7 @@ Word·PDF·Excel·PowerPoint 내보내기는 앱에 포함된 라이브러리(`m
 
 ### 자동 업데이트와 릴리스
 
-현재 정식 배포는 [LLM Wiki 0.1.2](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.2)입니다. AI가 작성한 작업별 중간 설명을 표시하고 완료되면 최종 답변만 남기며, 파일 결과가 없을 때 내려받기 버튼을 숨깁니다. Mac 등 외부 개인 실행기를 사용하는 환경에서는 같은 버전의 실행기 ZIP도 함께 갱신합니다. 같은 태그로 재게시하지 않습니다.
+현재 공개하는 앱은 Windows x64 포터블뿐이고 자동 업데이트를 하지 않습니다. 설치형의 마지막 버전은 0.1.2이며 공개를 끝냈습니다. 아래는 설치형을 다시 배포할 때의 절차입니다. Mac 등 외부 개인 실행기를 사용하는 환경에서는 같은 버전의 실행기 ZIP도 함께 갱신합니다. 같은 태그로 재게시하지 않습니다.
 
 앱 배포 전용 저장소는 [Jong-Yu/llm-wiki-releases](https://github.com/Jong-Yu/llm-wiki-releases/releases)입니다. `config/electron-builder.json`의 `publish` 설정을 릴리스 사전 확인·게시와 설치 앱의 `app-update.yml`에서 함께 사용합니다. `tagNamePrefix: app-`를 사용하므로 현재0.1.2의 게시 태그는 `app-0.1.2`, 다음0.1.3은 `app-0.1.3`입니다. 소스 저장소의 릴리스를 앱 다운로드 채널로 사용하지 않습니다.
 

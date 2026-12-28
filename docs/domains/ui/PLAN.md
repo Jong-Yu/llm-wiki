@@ -2,7 +2,7 @@
 
 ## 현재 공개 앱 — Windows 포터블 0.7.0 (2026-12-11)
 
-채팅 인용의 문장별 구절 강조, 다중 파일 등록, 할 일·최근 소식, 템플릿 즐겨찾기, 관리자 화면을 포함합니다. [0.7.0 다운로드](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.7.0-portable) · [배포 검증](../platform/HISTORY.md#2026-12-11--windows-포터블-070과-mac-서버)
+채팅 인용의 문장별 구절 강조, 다중 파일 등록, 할 일·최근 소식, 템플릿 즐겨찾기, 관리자 화면을 포함합니다. [배포 검증](../platform/HISTORY.md#2026-12-11--windows-포터블-070과-mac-서버)
 
 ## 문서 등록 목표와 개발 반영
 
