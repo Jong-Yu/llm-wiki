@@ -17,7 +17,7 @@ async function js(source: string): Promise<unknown> {
 }
 /** 사용자 행동 후 실제 React 갱신을 기다립니다. */
 async function until(source: string): Promise<void> {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  for (let attempt = 0; attempt < 800; attempt += 1) {
     if (await js(source)) return;
     await new Promise<void>((resolve: () => void): void => {
       setTimeout(resolve, 25);

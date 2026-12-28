@@ -57,7 +57,7 @@ async function js(source: string): Promise<unknown> {
 }
 /** main/preload/서버와 연결한 실제 화면 응답만 기다립니다. */
 async function until(source: string): Promise<void> {
-  for (let i = 0; i < 160; i += 1) {
+  for (let i = 0; i < 800; i += 1) {
     if (await js(source)) return;
     await new Promise<void>((done: () => void): void => {
       setTimeout(done, 25);

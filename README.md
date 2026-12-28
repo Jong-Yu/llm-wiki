@@ -132,7 +132,7 @@ MCP 프롬프트 메뉴에서 아래 `wiki_<task>`를 선택하면 공통 규칙
 | 독립 관계·문서 대응·변경 영향 | `wiki_relations`, `wiki_correspondences`, `wiki_impact` |
 | Clean Up·연결 진단 | `wiki_cleanup`, `wiki_diagnose` |
 
-예를 들어 `wiki_edit`에 `document="운영.md"`, `request="마지막 문단에 복구 절차를 추가해줘"`를 전달합니다. 프롬프트 메뉴가 없으면 `wiki_guidance` 도구에 `{"task":"catalog"}`로 목록을 요청하고 `{"task":"edit"}`처럼 필요한 안내 하나를 읽습니다. AI에게 “위키 편집 안내를 읽고 운영.md를 수정해줘”처럼 요청할 수도 있습니다. 같은 안내를 이미 받았다면 다시 조회할 필요가 없습니다. legacy 서버에는 `search/graph/context/connections/edit/extract/diagnose`만 노출됩니다.
+예를 들어 `wiki_edit`에 `document="운영.md"`, `request="마지막 문단에 복구 절차를 추가해줘"`를 전달합니다. 프롬프트 메뉴가 없으면 `wiki_guidance` 도구에 `{"task":"catalog"}`로 목록을 요청하고 `{"task":"edit"}`처럼 필요한 안내 하나를 읽습니다. AI에게 “위키 편집 안내를 읽고 운영.md를 수정해줘”처럼 요청할 수도 있습니다. 같은 안내를 이미 받았다면 다시 조회할 필요가 없습니다.
 
 서버의 공통 안내를 짧게 시작하려면 기존 `core.runtime.http_cli` 또는 `core.runtime.mcp_cli` 실행 인수에 `--guidance-mode compact`를 추가합니다. 기본 `full`은 기존 전체 안내를 유지합니다. 선택 프롬프트 22개와 안내 도구는 두 모드 모두에서 제공하며, 현재 프로세스에는 서버 재시작·클라이언트 재연결 후 반영됩니다.
 

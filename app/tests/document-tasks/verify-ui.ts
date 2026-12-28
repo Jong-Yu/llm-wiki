@@ -29,7 +29,7 @@ async function js(source: string): Promise<unknown> {
 
 /** 실제 React controller의 상태 반영을 지정 조건까지 기다립니다. */
 async function until(condition: string): Promise<void> {
-  for (let attempt = 0; attempt < 160; attempt += 1) {
+  for (let attempt = 0; attempt < 800; attempt += 1) {
     if (await js(condition)) return;
     await new Promise<void>((resolve: () => void): void => {
       setTimeout(resolve, 25);

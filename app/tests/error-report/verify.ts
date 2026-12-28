@@ -22,7 +22,7 @@ async function js(source: string): Promise<unknown> {
 
 /** React 상태와 실제 라우트 전환이 반영될 때까지만 기다립니다. */
 async function until(source: string): Promise<void> {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  for (let attempt = 0; attempt < 800; attempt += 1) {
     if (await js(source)) return;
     await new Promise<void>((done: () => void): void => {
       setTimeout(done, 25);

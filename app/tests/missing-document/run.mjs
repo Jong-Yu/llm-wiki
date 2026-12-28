@@ -103,11 +103,12 @@ try {
     { document: '배터리-관리-시스템.md', openedAt: '2026-12-06T09:00:00Z' },
   ]);
   await page.goto(`http://127.0.0.1:${address.port}`);
+  // 첫 화면은 개발 서버가 코드를 처음 변환하느라 바쁜 컴퓨터에서 5초를 넘기기도 합니다.
   await expect(
     page.getByRole('heading', {
       name: '‘온도센서-인터페이스.md’ 문서를 찾을 수 없습니다',
     }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 30_000 });
   const similar = page.getByRole('link', { name: /온도-센서-인터페이스/ });
   await expect(similar).toBeVisible();
   await expect(similar).toContainText('이름이 비슷함');

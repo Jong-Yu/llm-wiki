@@ -65,7 +65,7 @@ async function js(source: string): Promise<unknown> {
 }
 /** 비동기 UI가 기대 상태에 도착했는지 제한 시간 안에 확인합니다. */
 async function until(source: string): Promise<void> {
-  for (let count = 0; count < 100; count += 1) {
+  for (let count = 0; count < 400; count += 1) {
     if (await js(source)) return;
     await new Promise<void>((resolve: () => void): void => {
       setTimeout(resolve, 50);

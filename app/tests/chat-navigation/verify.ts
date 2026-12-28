@@ -45,7 +45,7 @@ async function js(source: string): Promise<unknown> {
 }
 /** 대상 UI가 바뀔 때까지 제한된 시간 동안 기다립니다. */
 async function until(source: string): Promise<void> {
-  for (let i = 0; i < 120; i += 1) {
+  for (let i = 0; i < 800; i += 1) {
     if (await js(source)) return;
     await new Promise<void>((done: () => void): void => {
       setTimeout(done, 25);

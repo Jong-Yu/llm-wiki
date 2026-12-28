@@ -27,7 +27,7 @@
 
 온톨로지는 보관 중인 검토 초안이 있으면 새로 선택한 관계 대신 이전 검토를 다시 여는 분기도 있습니다. 모달을 닫아 초안을 보존하는 동작과 사용자가 지금 선택한 대상을 여는 동작을 분리해야 합니다.
 
-근거: [실제 라우터](../../../app/src/renderer/app/App.tsx), [상위 메뉴](../../../app/src/renderer/app/AppShell.tsx), [온톨로지 진입점](../../../app/src/renderer/pages/ontology/OntologyMapPage.tsx), [채팅 진입점](../../../app/src/renderer/pages/chat/KnowledgeChatPage.tsx), [문서 간 관계 진입점](../../../app/src/renderer/pages/connections/DocumentConnectionsPage.tsx).
+근거: [실제 라우터](../../../app/src/renderer/app/App.tsx), [상위 메뉴](../../../app/src/renderer/app/AppShell.tsx), [온톨로지 진입점](../../../app/src/renderer/pages/ontology/OntologyMapPage.tsx), [채팅 진입점](../../../app/src/renderer/pages/chat/KnowledgeChatPage.tsx).
 
 ## 2. 전체 화면 구조
 
@@ -245,9 +245,9 @@ Wiki 상세의 AI 작업에서 실제 지원하는 추출 준비·입력 확인�
 - [문서 상세와 원본 이동](../../../app/src/renderer/features/manage-document-content/ui/ManageDocumentContent.tsx)
 - [재추출과 비교 링크](../../../app/src/renderer/features/manage-document-content/ui/DocumentExtraction.tsx)
 - [온톨로지와 문서 선택](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyMapWorkspace.tsx)
-- [새 관계 입력](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyRelationPage.tsx), [정정](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyCorrectionPage.tsx), [검토](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyReviewPage.tsx), [정리](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyCleanupPage.tsx)
+- 새 관계 입력(현재 코드에서는 삭제됨), [정정](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyCorrectionPage.tsx), [검토](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyReviewPage.tsx), [정리](../../../app/src/renderer/features/explore-ontology-map/ui/OntologyCleanupPage.tsx)
 - [채팅 목록과 근거 영역](../../../app/src/renderer/features/chat-with-knowledge/ui/KnowledgeChat.tsx)
-- [공용 작업 페이지](../../../app/src/renderer/shared/ui/WorkspacePage.tsx), [화면 너비별 영역 전환](../../../app/src/renderer/shared/ui/AdaptiveWorkspace.tsx), [화면 보관](../../../app/src/renderer/app/RetainedWorkspace.tsx)
+- [공용 작업 페이지](../../../app/src/renderer/shared/ui/WorkspacePage.tsx), 화면 너비별 영역 전환(현재 코드에서는 삭제됨), [화면 보관](../../../app/src/renderer/app/RetainedWorkspace.tsx)
 - [세션 목록](../../../app/src/renderer/features/browse-ai-sessions/ui/AiSessions.tsx), [분석 작업](../../../app/src/renderer/features/browse-ai-sessions/ui/AnalysisJobWorkspace.tsx), [결과 비교](../../../app/src/renderer/pages/analysis/AnalysisProposalPage.tsx)
 - [현재 UI 계획](PLAN.md), [전문가 관계 추가의 현재 범위](../reviews/PLAN.md)
 

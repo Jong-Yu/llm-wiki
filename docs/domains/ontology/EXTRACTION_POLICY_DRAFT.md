@@ -242,7 +242,7 @@ IMP05 별도 시간 장부·조회 엔진은 사용자 결정으로 도입 대�
 
 ### IMP-02 관계별 의미 계약
 
-[현재 검증기](../../../core/modules/ontology/validation.py)는 술어·끝점 참조·한정어·중복을 확인한다. [어휘](../../../core/modules/ontology/constants.py)와 [제출 스키마](../../../core/runtime/extraction_schema.py)는 이미 버전별로 고정돼 있고 [의미 원문](../../../.agent/ontology_semantics.md)에 방향 지침도 있다. 추가할 대상은 이 기반과 연결되는 술어별 방향/끝점 역할/지원 유형/필수 보존 의미/금지 오용의 명세다. 같은 버전의 명세에서 설명·출력 제약·검사 기준을 일관되게 생성하는 방안을 우선 검토한다.
+[현재 검증기](../../../core/modules/ontology/validation.py)는 술어·끝점 참조·한정어·중복을 확인한다. [어휘](../../../core/modules/ontology/constants.py)와 [제출 스키마](../../../core/modules/ontology/submission.py)는 이미 버전별로 고정돼 있고 [의미 원문](../../../.agent/ontology_semantics.md)에 방향 지침도 있다. 추가할 대상은 이 기반과 연결되는 술어별 방향/끝점 역할/지원 유형/필수 보존 의미/금지 오용의 명세다. 같은 버전의 명세에서 설명·출력 제약·검사 기준을 일관되게 생성하는 방안을 우선 검토한다.
 
 예를 들어 `precedes`는 사건 순서이며 `causes`의 근거가 아니고, 예정 출고의 주어가 특정 주문인지 일반 업무 과정인지 확인해야 한다. 넓은 개체 유형만으로 이 차이를 모두 잡을 수 없으므로 명확한 형식 오류와 원문 의미 검토를 구분한다. 충분히 검증되지 않은 유형 조합은 경고/검토로 시작하고, 유효한 원문 관계를 막는 계약은 강제하지 않는다. [RDFS의 domain/range](https://www.w3.org/TR/rdf-schema/#ch_domain)로 주체/객체의 클래스가 함의되는 의미를 입력 거부 조건과 혼동해 대상의 유형을 자동 보충하지 않는다.
 

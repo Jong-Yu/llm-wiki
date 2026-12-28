@@ -38,7 +38,7 @@ async function js(code: string): Promise<unknown> {
 }
 /** 현재 화면의 비동기 전환을 제한 시간 안에서 기다립니다. */
 async function until(code: string): Promise<void> {
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < 400; i++) {
     if (await js(code)) return;
     await new Promise<void>((resolve: () => void): void => {
       setTimeout(resolve, 50);

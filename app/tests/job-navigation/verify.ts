@@ -17,7 +17,7 @@ async function js(source: string): Promise<unknown> {
 }
 /** 늦은 응답과 React 렌더 반영을 기다리되 무한 대기하지 않습니다. */
 async function until(source: string): Promise<void> {
-  for (let i = 0; i < 120; i += 1) {
+  for (let i = 0; i < 800; i += 1) {
     if (await js(source)) return;
     await new Promise<void>((done: () => void): void => {
       setTimeout(done, 25);

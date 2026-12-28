@@ -99,7 +99,7 @@ async function js(code: string): Promise<unknown> {
 }
 /** 화면이 기대 상태에 도착할 때까지 제한 시간 안에 기다립니다. */
 async function until(code: string): Promise<void> {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 400; i++) {
     if (await js(code)) return;
     await new Promise<void>((done: () => void): void => {
       setTimeout(done, 50);

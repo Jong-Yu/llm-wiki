@@ -86,10 +86,9 @@
 
 | 화면 | 주소 | 주요 구성 |
 | --- | --- | --- |
-| 문서 목록·진행 | [DocumentLibraryPage](../src/renderer/pages/documents/DocumentLibraryPage.tsx) · `/documents` | DocumentLibrary → SearchInput + SelectInput + 표 + 링크 안의 Badge. 작업 참조로 들어오면 [진행 상세](../src/renderer/pages/documents/DocumentProgressPage.tsx) |
+| 문서 목록·진행 | [DocumentLibraryPage](../src/renderer/pages/documents/DocumentLibraryPage.tsx) · `/documents` | DocumentLibrary → SearchInput + SelectInput + 표 + 링크 안의 Badge. 휴지통은 같은 화면의 탭([TrashPanel](../src/renderer/features/browse-document-library/ui/TrashPanel.tsx)). 작업 참조로 들어오면 [진행 상세](../src/renderer/pages/documents/DocumentProgressPage.tsx) |
 | 문서 등록 | [RegisterDocumentPage](../src/renderer/pages/register/RegisterDocumentPage.tsx) · `/register` | ImportDocumentContent → 등록 폼 → WorkspaceSection + TextField + TextareaField |
 | 문서·원본 상세 | [DocumentDetailPage](../src/renderer/pages/document/DocumentDetailPage.tsx) · `/document`, [SourceDetailPage](../src/renderer/pages/source/SourceDetailPage.tsx) · `/source` | 문서 본문·편집·메타정보·판본 비교, 원본 판본·미리보기·연결 문서 |
-| 휴지통 | [DocumentTrashPage](../src/renderer/pages/documents/DocumentTrashPage.tsx) · `/documents/trash` | 접근 상태 → DocumentTrashView |
 | 지식 지도·검토함 | [OntologyMapPage](../src/renderer/pages/ontology/OntologyMapPage.tsx) · `/ontology`, [ReviewQueuePage](../src/renderer/pages/review/ReviewQueuePage.tsx) · `/review` | 지도 검색·그래프·선택 상세, 검토 목록과 선택 주장의 OntologyClaimWorkbench |
 | 채팅·산출물 | [KnowledgeChatPage](../src/renderer/pages/chat/KnowledgeChatPage.tsx) · `/chat`, [ArtifactPreviewPage](../src/renderer/pages/artifact/ArtifactPreviewPage.tsx) · `/artifact` | 대화 목록·작성·답변·근거 패널, 산출물 본문과 ReadingProperties |
 | 템플릿 | [TemplatesPage](../src/renderer/pages/templates/TemplatesPage.tsx) · `/templates` | TemplateWorkspace가 주소에 따라 TemplateList·상세·TemplateEditor를 선택 |
