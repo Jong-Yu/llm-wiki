@@ -79,7 +79,7 @@ def collect():
         metrics = RequestMetrics()
         token = _CURRENT.set(metrics)
     except Exception:
-        pass
+        pass  # 측정은 보조 정보라 실패해도 요청을 처리한다.
     try:
         yield metrics
     finally:

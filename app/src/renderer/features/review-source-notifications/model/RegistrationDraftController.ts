@@ -43,6 +43,7 @@ export class RegistrationDraftController {
   /** 새 요청 전에 미확인 쓰기를 동일 ID와 기준으로 확인합니다. */
   save(draft: RegistrationDraft): Promise<number> {
     const snapshot = structuredClone(draft);
+    // 앞선 저장의 실패는 그 요청에 이미 전달했으므로 다음 저장을 막지 않습니다.
     const task = this.#queue
       .catch((): void => {})
       .then(async (): Promise<number> => {
@@ -64,6 +65,7 @@ export class RegistrationDraftController {
 
   /** 등록 성공 또는 명시 취소 뒤에만 tombstone을 확정합니다. */
   clear(reason: 'registered' | 'discarded'): Promise<number> {
+    // 앞선 저장의 실패는 그 요청에 이미 전달했으므로 다음 저장을 막지 않습니다.
     const task = this.#queue
       .catch((): void => {})
       .then(async (): Promise<number> => {

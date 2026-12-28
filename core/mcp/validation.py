@@ -307,7 +307,7 @@ def describe_argument_error(name, arguments, schema, validate=None) -> str:
         except ValidationError as error:
             return validation_error_message(error)
         except Exception:
-            pass
+            pass  # 검사기 자체의 오류는 설명이 되지 못하므로 아래의 필수·타입 비교로 넘어간다.
     properties = schema.get("properties", {})
     missing = [field for field in schema.get("required", []) if field not in arguments]
     if missing:

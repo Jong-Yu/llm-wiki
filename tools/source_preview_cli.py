@@ -62,7 +62,7 @@ def sanitize_package(original: Path, target: Path) -> bool:
                     image.verify()
                 safe_media.add(item.filename)
             except Exception:
-                pass
+                pass  # 열리지 않는 그림은 안전 목록에 넣지 않아 미리보기에서 빠진다.
         for item in entries:
             name = item.filename
             if name.startswith("/") or ".." in Path(name).parts or "\\" in name:

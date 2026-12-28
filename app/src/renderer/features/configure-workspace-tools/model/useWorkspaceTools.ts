@@ -132,6 +132,7 @@ export function useWorkspaceTools(
           )
             setConnection(result.data);
         })
+        // 읽지 못하면 지금 보이는 연결 상태를 그대로 둡니다.
         .catch((): void => {});
     };
     window.addEventListener('wiki-connection-changed', changed);

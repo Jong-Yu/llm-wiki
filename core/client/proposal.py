@@ -172,6 +172,7 @@ class ProposalExecution:
             except asyncio.CancelledError:
                 raise
             except Exception:
+                # 응답을 잃어도 저장됐을 수 있다. 성공 여부는 바로 아래 영수증 조회로만 정한다.
                 pass
         self.request_id = arguments["request_id"]
         self.result_ref = result_reference(arguments)
@@ -238,6 +239,7 @@ class ProposalExecution:
             except asyncio.CancelledError:
                 raise
             except Exception:
+                # 응답을 잃어도 저장됐을 수 있다. 성공 여부는 바로 아래 영수증 조회로만 정한다.
                 pass
         self.request_id, self.pending = body["request_id"], "link"
         self.link_request_id = self.request_id

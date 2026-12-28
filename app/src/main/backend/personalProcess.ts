@@ -452,6 +452,7 @@ export async function runPersonalCommand(
     child.once('error', done);
   });
   const stop = (): void => {
+    // 멈춘 결과는 아래에서 기다리는 종료 이벤트로만 판단합니다.
     void stopPersonalProcess(child, closed, terminateGraceMs).catch(
       (): void => {},
     );

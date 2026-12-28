@@ -50,6 +50,7 @@ export class SingleRun {
     const controller = this.#controller;
     if (!controller) return;
     this.#cancelRequested = true;
+    // 멈춤 파일을 남기지 못해도 바로 뒤에서 프로세스를 직접 멈춥니다.
     if (this.cancelFile)
       await writeFile(this.cancelFile, '', { mode: 0o600 }).catch(
         (): void => {},

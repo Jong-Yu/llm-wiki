@@ -102,6 +102,7 @@ export function WorkspacePicker({
       .then((value: WorkspaceCounts): void => {
         if (live) setCounts(value);
       })
+      // 문서 수를 읽지 못하면 숫자 없이 이름만 보입니다.
       .catch((): void => undefined);
     return (): void => {
       live = false;

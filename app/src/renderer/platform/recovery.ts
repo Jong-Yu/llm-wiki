@@ -69,6 +69,7 @@ export function createRecoverySlot<T>(
   /** 이어지는 입력은 직전 확정 revision을 사용하며 실패 후에는 다시 열어 검토합니다. */
   function serial<R>(operation: () => Promise<R>): Promise<R> {
     const task = queue.then(operation);
+    // 실패는 호출한 쪽에 전달하고, 줄에서는 다음 작업이 이어지게만 합니다.
     queue = task.catch((): void => {});
     return task;
   }

@@ -200,6 +200,7 @@ export function useNotificationWorkflow(
       if (pending.current === 'discarding') return;
       const sequence = editSequence.current;
       const timer = window.setTimeout((): void => {
+        // 저장 실패는 초안 상태 문구로 알리고 입력은 화면에 그대로 둡니다.
         void saveDraft(value)
           .then((): void => {
             if (editSequence.current === sequence) unsaved.current = false;
@@ -347,6 +348,7 @@ export function useNotificationWorkflow(
             workflowId,
             requestId: request.requestId,
           })
+          // 화면을 떠난 뒤의 취소입니다. 닿지 않아도 이미 보낸 요청의 결과는 다음 조회에서 확인합니다.
           .catch((): void => {});
       }
     };

@@ -353,6 +353,7 @@ export class ImportBatch {
           .then((): Promise<void> =>
             importProcessingSession(this.scope, completed, draft).beginBatch(),
           )
+          // 실패는 해당 문서의 처리 상태에 남습니다. 뒤 문서의 처리는 계속합니다.
           .catch((): void => undefined);
       return;
     }

@@ -69,6 +69,7 @@ export function WorkspaceLogin({
       .then((result: RememberedAccount | null): void => {
         if (live) setHint(result);
       })
+      // 지난 계정 표시는 입력을 돕는 정보라 없어도 로그인할 수 있습니다.
       .catch((): void => {});
     return (): void => {
       live = false;

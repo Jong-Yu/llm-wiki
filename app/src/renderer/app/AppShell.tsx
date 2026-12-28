@@ -367,6 +367,7 @@ export function AppShell({ children }: AppShellProps): JSX.Element {
         .then((next: UpdateStatus): void => {
           if (active) setUpdate(next);
         })
+        // 업데이트 표시는 보조 정보입니다. 다음 주기에 다시 읽습니다.
         .catch((): void => undefined);
     };
     refresh();

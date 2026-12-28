@@ -289,6 +289,7 @@ export class ProposalExecutionService {
     executionId: string,
     revision: string,
   ): Promise<boolean> {
+    // 지우지 못하면 false를 돌려주고 기록은 다음 확인 때 다시 정리합니다.
     const removed = await this.#recovery
       ?.removeContext?.(
         context,
@@ -311,6 +312,7 @@ export class ProposalExecutionService {
     const request = parsed.data;
     const context = await this.#context(request);
     if ('ok' in context) return context;
+    // 기기 기록은 정리에만 쓰므로 읽지 못해도 서버 상태 조회는 계속합니다.
     const journal = await this.#journalRevision(context, request).catch(
       (): null => null,
     );

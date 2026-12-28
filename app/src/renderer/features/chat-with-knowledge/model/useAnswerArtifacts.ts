@@ -50,6 +50,7 @@ export function useAnswerArtifacts(
         savedAnswers.current.set(turn.id, saved);
         return saved;
       })
+      // 저장 실패는 null로 알리고 화면이 다시 시도하도록 안내합니다.
       .catch((): null => null)
       .finally((): void => {
         savingAnswers.current.delete(turn.id);
