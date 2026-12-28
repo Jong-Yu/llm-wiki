@@ -56,7 +56,7 @@ type QuestionBasisOptions = {
   onPhase: (phase: string) => void;
   /** 문서 찾기를 시작할 때 한 번 부릅니다. */
   onSearch: () => void;
-  onFound: (count: number, notice: string) => void;
+  onFound: (notice: string) => void;
 };
 
 /** 웹 조사·검색어 풀기·근거 준비를 차례로 하고, 모두 준비된 질문 범위만 돌려줍니다. */
@@ -124,7 +124,6 @@ export async function prepareQuestionBasis(
     : 0;
   const partialRetrieval = partialSearch(basis);
   onFound(
-    preparedCount,
     `${partialRetrieval ? '검색 범위 일부만 확인했습니다. ' : ''}${restricted ? '선택한 문서에서' : '허용된 공간에서'} 관련 문서 ${preparedCount}개와 검토 근거를 준비했습니다.${web ? ` ${webBasisSummary({ web }) ?? ''}` : ''}`,
   );
   return context;

@@ -29,7 +29,6 @@ export type DocumentTaskStep = {
   id: DocumentTaskStage;
   title: string;
   state: DocumentTaskStepState;
-  note: string;
   /** 현재 결과 저장 또는 해당 단계의 실패·중단 보고 시각입니다. */
   recordedAt?: string;
 };
@@ -78,7 +77,6 @@ export type DocumentTaskView = {
   completedStepCount: number;
   completionLabel: string;
   measurement: DocumentTaskMeasurement | null;
-  operation: { title: string; note: string };
   explanation: { title: string; body: string; next: string };
   results: readonly DocumentTaskResult[];
   hasPreviousResults: boolean;

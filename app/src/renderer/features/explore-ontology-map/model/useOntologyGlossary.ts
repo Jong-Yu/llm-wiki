@@ -19,7 +19,6 @@ type GlossaryState = {
   error: OntologyFailure | null;
 };
 type GlossaryView = {
-  visible: boolean;
   loading: boolean;
   card: OntologyGlossaryCard | null;
   error: OntologyFailure | null;
@@ -105,7 +104,6 @@ export function useOntologyGlossary(
 
   const current = visible && state?.key === key ? state : null;
   return {
-    visible,
     loading: visible && current === null,
     card: current?.card ?? null,
     error: current?.error ?? null,

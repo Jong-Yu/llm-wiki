@@ -9,9 +9,7 @@ export type LibraryScope = DocumentListPage['access'] & {
 export type ExtractionState = 'ready' | 'stale' | 'missing' | 'unknown';
 export type LibraryRow = {
   item: DocumentListItem;
-  snippet: string | null;
   extraction: ExtractionState;
-  extractionMessage: string | null;
 };
 export type LibraryResult = {
   scope: LibraryScope;
@@ -19,7 +17,6 @@ export type LibraryResult = {
   nextCursor: string | null;
   incomplete: boolean;
   skipped: DocumentListPage['skipped'];
-  requiresRefresh: boolean;
 };
 export type LibraryOutcome =
   | { status: 'ready'; result: LibraryResult }

@@ -34,7 +34,6 @@ const searchSchema = z.object({
     z.object({
       document: z.string().min(1).max(4096).refine(isDocumentPath),
       revision: z.string().regex(/^[a-f0-9]{64}$/),
-      snippet: z.string(),
       graph_status: z.enum(['ready', 'stale', 'missing', 'unknown']),
     }),
   ),
@@ -101,11 +100,11 @@ export function sameScope(
 }
 
 /** 서버가 목록과 함께 준 상태만 쓰며 원본은 연결된 문서들의 상태를 모아 표시합니다. */
-function toRow(item: DocumentListItem, snippet: string | null): LibraryRow {
+function toRow(item: DocumentListItem): LibraryRow {
   if (item.kind === 'source') {
     const states = (item.linkedDocuments ?? []).map(
       (wiki: DocumentListItem): LibraryRow['extraction'] =>
-        toRow(wiki, null).extraction,
+        toRow(wiki).extraction,
     );
     const extraction =
       states.length === 0
@@ -114,17 +113,12 @@ function toRow(item: DocumentListItem, snippet: string | null): LibraryRow {
             (state: LibraryRow['extraction']): boolean =>
               states.includes(state),
           ) ?? 'ready');
-    return { item, snippet, extraction, extractionMessage: null };
+    return { item, extraction };
   }
   const extraction = item.graphStatus ?? 'unknown';
   return {
     item,
-    snippet,
     extraction,
-    extractionMessage:
-      extraction === 'unknown'
-        ? '이 문서의 추출 상태를 확인할 수 없습니다.'
-        : null,
   };
 }
 
@@ -216,11 +210,9 @@ export async function queryDocumentLibrary(
       loaded = {
         scope,
         rows: [
-          ...items.map((item: DocumentListItem, index: number): LibraryRow =>
-            toRow(item, data.matches[index]?.snippet ?? null),
-          ),
+          ...items.map((item: DocumentListItem): LibraryRow => toRow(item)),
           ...sourceItems.map((item: DocumentListItem): LibraryRow =>
-            toRow(item, null),
+            toRow(item),
           ),
         ],
         nextCursor: null,
@@ -229,7 +221,6 @@ export async function queryDocumentLibrary(
           data.skipped.length > 0 ||
           data.sources?.truncated === true,
         skipped: data.skipped,
-        requiresRefresh: false,
       };
     } else {
       const response = await documentsGateway.list({
@@ -266,12 +257,11 @@ export async function queryDocumentLibrary(
       loaded = {
         scope,
         rows: data.items.map((item: DocumentListItem): LibraryRow =>
-          toRow(item, null),
+          toRow(item),
         ),
         nextCursor: data.nextCursor,
         incomplete: data.truncated || data.skipped.length > 0,
         skipped: data.skipped,
-        requiresRefresh: data.requiresRefresh,
       };
     }
     if (!sameScope(scope, selectedScope(await connectionGateway.getState())))

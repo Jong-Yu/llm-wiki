@@ -39,10 +39,6 @@ export type OntologyLayout = {
   edges: LayoutEdge[];
   /** 관계 이름 걸러보기 선택과 무관하게 현재 범위에서 센 관계 이름별 개수입니다. */
   relationCounts: RelationCount[];
-  /** 직접 연결된 관계 중 반대편 개념을 이 지도에서 찾지 못한 개수입니다. */
-  unresolvedCount: number;
-  /** 선택 개념에 직접 이어진 관계 개수입니다. */
-  directCount: number;
 };
 export type OntologyDepth = 1 | 2;
 
@@ -343,7 +339,6 @@ export function buildOntologyLayout(
       count,
     }))
     .sort((a: RelationCount, b: RelationCount): number => b.count - a.count);
-  const direct = connectedAssertions(graph, focus);
   const topic: LayoutNode = placed.get(focus.key) ?? {
     key: focus.key,
     concept: focus,
@@ -360,13 +355,6 @@ export function buildOntologyLayout(
     topic,
     nodes,
     relationCounts,
-    unresolvedCount: direct.filter(
-      (assertion: MapEdge): boolean =>
-        assertion.object === null ||
-        !byKey.has(assertion.object) ||
-        !byKey.has(assertion.subject),
-    ).length,
-    directCount: direct.length,
   };
 }
 
@@ -505,7 +493,5 @@ export function buildOverviewLayout(
         count,
       }))
       .sort((a: RelationCount, b: RelationCount): number => b.count - a.count),
-    unresolvedCount: 0,
-    directCount: layout.edges.length,
   };
 }

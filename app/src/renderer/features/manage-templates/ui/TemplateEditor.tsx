@@ -39,7 +39,6 @@ type TemplateEditorProps = {
   session: TemplateSession;
   initial?: TemplateDetail;
   onSaved: (detail: TemplateDetail) => void;
-  onCancel: () => void;
 };
 
 /** 편집 기준을 읽은 판본에 고정하고 충돌·실패에도 파일과 지침 초안을 보존합니다. */

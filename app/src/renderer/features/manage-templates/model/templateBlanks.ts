@@ -5,7 +5,6 @@ export type TemplateBlank = {
   instruction: string | null;
   name: string;
   placeholder: string;
-  location: string | null;
   explained: boolean;
 };
 
@@ -38,7 +37,6 @@ export function templateBlanks(
         instruction: line?.trim() ?? null,
         name,
         placeholder: match[0],
-        location: field.location ?? null,
         explained: line !== undefined,
       });
     }

@@ -75,8 +75,6 @@ export type KnowledgeChatModel = {
   ready: boolean;
   invalidScope: boolean;
   phase: string;
-  /** 이번 질문에서 찾은 문서 수입니다. 찾는 중이면 null입니다. */
-  foundCount: number | null;
   error: string;
   recoveryNotice: string;
   /** 끝난 실행의 저장 여부를 자동으로 다시 읽는 중인지 나타냅니다. */
@@ -101,7 +99,6 @@ export type KnowledgeChatModel = {
   removeAttachment: (id: string) => void;
   setTemplate: (value: string) => void;
   setWebEnabled: (value: boolean) => void;
-  setWebQuery: (value: string) => void;
   send: () => Promise<void>;
   /** 근거가 부족했던 질문을 사용자가 허락한 경우에만 웹을 켜고 한 번 다시 묻습니다(D-186). */
   askWithWebOnce: (question: string) => Promise<void>;
@@ -176,7 +173,6 @@ export function useKnowledgeChat(
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
   // 이번 질문에서 찾은 문서 수입니다. 찾는 중이거나 질문이 없으면 null이며 저장하지 않습니다.
-  const [foundCount, setFoundCount] = useState<number | null>(null);
   const [error, setError] = useState('');
   const [recoveryNotice, setRecoveryNotice] = useState('');
   const [invalidScope, setInvalidScope] = useState(false);
@@ -405,7 +401,6 @@ export function useKnowledgeChat(
     const questionTurnId = chatId();
     readSerial.current += 1;
     setSubmitted({ id: questionTurnId, content, threadId: thread.id });
-    setFoundCount(null);
     setPhase('답변을 보내고 있어요');
     let current = await readConversation(session, thread.conversationId);
     if (
@@ -493,7 +488,6 @@ export function useKnowledgeChat(
       // 전송 전 시작한 읽기가 이후의 낙관적 질문이나 실제 저장 결과를 덮지 못하게 합니다.
       readSerial.current += 1;
       setSubmitted({ id: questionTurnId, content, threadId: thread.id });
-      setFoundCount(null);
       setPhase('관련 문서와 연결된 근거를 찾고 있어요');
       const context = await prepareQuestionBasis(session, question, {
         webEnabled,
@@ -505,10 +499,7 @@ export function useKnowledgeChat(
             noEvidenceQuestion: null,
             searchNotice: '관련 문서와 검토 근거를 준비하고 있어요.',
           }),
-        onFound: (count: number, searchNotice: string): void => {
-          setFoundCount(count);
-          patchThread({ searchNotice });
-        },
+        onFound: (searchNotice: string): void => patchThread({ searchNotice }),
       });
       let current: ChatEnvelope;
       if (thread.conversationId)
@@ -1035,7 +1026,6 @@ export function useKnowledgeChat(
     ready,
     invalidScope,
     phase,
-    foundCount,
     error,
     recoveryNotice,
     runtime,

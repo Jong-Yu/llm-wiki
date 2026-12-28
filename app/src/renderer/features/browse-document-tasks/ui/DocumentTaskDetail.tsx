@@ -405,7 +405,6 @@ function registrationSteps(
         : conversion.state === 'complete'
           ? 'complete'
           : 'waiting',
-      note: '',
     },
     ...other.map((step: DocumentTaskStep): DocumentTaskStep =>
       needsReview && step.state === 'review'

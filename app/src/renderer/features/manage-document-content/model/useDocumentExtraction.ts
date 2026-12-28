@@ -35,7 +35,6 @@ export type DocumentExtractionModel = {
   state: ExtractionState;
   busy: boolean;
   canPrepare: boolean;
-  prepare: () => Promise<void>;
   start: () => Promise<void>;
   run: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -243,7 +242,6 @@ export function useDocumentExtraction({
     state,
     busy: state.pending,
     canPrepare: canPrepareExtraction(state),
-    prepare,
     start,
     run,
     refresh,

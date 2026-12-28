@@ -33,8 +33,6 @@ export type MapConcept = {
   key: string;
   document: string;
   entity: KnowledgeEntity;
-  /** 부분 조회의 속성과 직접 연결 전체 수를 전체 지식으로 가장하지 않고 전달합니다. */
-  attributeCount?: number;
   relationCount?: number;
   /** 전체 원문이 아닌 위치 요약이며 개체 조회·주제 추가의 대상으로 쓰지 않습니다. */
   sourceAnchor?: OntologyMapSourceAnchor;

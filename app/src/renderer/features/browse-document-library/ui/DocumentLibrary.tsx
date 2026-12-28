@@ -78,7 +78,6 @@ import { TrashPanel } from './TrashPanel';
 
 type DocumentLibraryProps = {
   onOpenDocument: (document: string) => void;
-  onOpenOntology: (document: string) => void;
   onOpenSource: (
     sourceId: string,
     sourceVersion: string,

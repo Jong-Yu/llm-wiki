@@ -189,7 +189,7 @@ export function TemplateWorkspace({
     return (
       <section className={styles.root} aria-label="템플릿 등록 및 관리">
         {canWrite ? (
-          <TemplateEditor session={session} onSaved={saved} onCancel={list} />
+          <TemplateEditor session={session} onSaved={saved} />
         ) : (
           <StatusNotice tone="warning">
             템플릿을 등록할 권한이 없습니다.
@@ -234,7 +234,6 @@ export function TemplateWorkspace({
             session={session}
             initial={detail.data}
             onSaved={saved}
-            onCancel={(): void => open(template.id)}
           />
         ) : (
           <StatusNotice tone="warning">

@@ -257,7 +257,6 @@ function conversionViewScenarios(): {
   const task = taskFixture(1, longTitle);
   const review = textReviewConversion(task);
   const processing: DocumentTaskProcessingView = {
-    busy: false,
     phase: 'conversion_review',
     message: '이전 요청의 문자 확인 메시지',
     error: null,
@@ -266,9 +265,7 @@ function conversionViewScenarios(): {
     canRetryConversion: false,
     canPrepare: true,
     canExecute: true,
-    canRefresh: true,
     scopeInvalid: false,
-    document: null,
   };
   /** 보고 본문과 별개인 실제 저장 요약 형태를 유지합니다. */
   function withAttempt(

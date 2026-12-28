@@ -27,7 +27,6 @@ type ChatDraftActions = Pick<
   KnowledgeChatModel,
   | 'setTemplate'
   | 'setWebEnabled'
-  | 'setWebQuery'
   | 'attachmentRoom'
   | 'addAttachment'
   | 'removeAttachment'
@@ -74,10 +73,6 @@ export function chatDraftActions({
     setWebEnabled: (value: boolean): void => {
       if (!chatAwaitingClarification(conversationRef.current))
         patchThread({ webEnabled: value });
-    },
-    setWebQuery: (value: string): void => {
-      if (!chatAwaitingClarification(conversationRef.current))
-        patchThread({ webQuery: value });
     },
     attachmentRoom: (): number => {
       const items = currentAttachments();

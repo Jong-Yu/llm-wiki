@@ -231,11 +231,6 @@ export function buildExplorationLayout(
   const topic = placed.get(focus.key) ?? nodes[0];
   // focus는 위에서 visible에 항상 포함하므로 빈 지도 fallback을 자료로 만들지 않습니다.
   if (!topic) throw new Error('ontology_focus_missing');
-  const direct = [...uniqueEdges.values()].filter(
-    (edge: MapEdge): boolean =>
-      edge.collection !== 'attributes' &&
-      (edge.subject === focus.key || edge.object === focus.key),
-  );
   return {
     width: Math.max(
       width,
@@ -253,12 +248,5 @@ export function buildExplorationLayout(
     nodes,
     edges: laidEdges,
     relationCounts,
-    directCount: direct.length,
-    unresolvedCount: direct.filter(
-      (edge: MapEdge): boolean =>
-        edge.object === null ||
-        !concepts.has(edge.subject) ||
-        !concepts.has(edge.object),
-    ).length,
   };
 }

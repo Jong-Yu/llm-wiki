@@ -174,7 +174,6 @@ assert.equal(
   buildDocumentTaskView(linkedTask, {
     analysis: detail,
     processing: {
-      busy: false,
       phase: 'running',
       message: '실행 중',
       error: null,
@@ -183,9 +182,7 @@ assert.equal(
       canRetryConversion: false,
       canPrepare: false,
       canExecute: false,
-      canRefresh: true,
       scopeInvalid: false,
-      document: task.targetDocument,
     },
   }).state,
   'running',
@@ -281,7 +278,6 @@ rejected.conversions = [];
 rejected.registration.state = 'rejected';
 const rejectedView = buildDocumentTaskView(rejected, {
   processing: {
-    busy: false,
     phase: 'ready',
     message: '접수 준비',
     error: null,
@@ -290,9 +286,7 @@ const rejectedView = buildDocumentTaskView(rejected, {
     canRetryConversion: false,
     canPrepare: true,
     canExecute: false,
-    canRefresh: true,
     scopeInvalid: false,
-    document: null,
   },
 });
 assert.equal(rejectedView.state, 'failed');

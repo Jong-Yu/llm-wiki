@@ -29,7 +29,6 @@ type ProgressView = Pick<
   | 'completedStepCount'
   | 'completionLabel'
   | 'measurement'
-  | 'operation'
 > & { state: DocumentTaskState; status: string };
 
 /** 모든 대상에 현재 저장 결과가 있어야 완료입니다. 시각은 마지막 대상까지 확인한 경우만 사용합니다. */
@@ -172,11 +171,6 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
         : inputReady
           ? 'complete'
           : current,
-      note: !conversionKnown
-        ? '저장된 입력 사용 · 변환 기록 없음'
-        : inputReady
-          ? '등록할 내용 준비됨'
-          : '원본에서 문자 읽기',
     },
     {
       id: 'wiki',
@@ -190,11 +184,6 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
             : activeStep === 'wiki'
               ? current
               : 'unconfirmed',
-      note: wikiSaved
-        ? '현재 문서 저장 확인'
-        : !wikiRequested
-          ? '기존 문서 사용'
-          : 'Wiki 저장 확인 전',
     },
     {
       id: 'ontology',
@@ -206,11 +195,6 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
           : inputReady && activeStep === 'ontology'
             ? current
             : 'waiting',
-      note: ontologySaved
-        ? '관계 저장 확인'
-        : !ontologyRequested
-          ? '이번 작업에 포함되지 않음'
-          : '관계 저장 확인 전',
     },
   ];
   for (const step of steps) {
@@ -244,38 +228,6 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
     complete: wikiRequested && ontologyRequested ? '등록 완료' : '저장 완료',
     stopped: `${phase} 중단`,
   };
-  const operation =
-    state === 'complete'
-      ? { title: '저장 확인 완료', note: '저장된 문서를 열어 볼 수 있습니다.' }
-      : state === 'unconfirmed'
-        ? {
-            title: '저장 결과 확인 필요',
-            note: '결과를 조회하며 같은 내용을 다시 저장하지 않습니다.',
-          }
-        : activeStep === 'convert'
-          ? {
-              title:
-                state === 'review'
-                  ? '변환 내용 보관됨'
-                  : state !== 'running'
-                    ? '등록할 내용 준비'
-                    : conversion?.progress?.stage === 'submit'
-                      ? '변환 내용 보관 중'
-                      : conversion?.progress?.stage === 'download'
-                        ? '원본 읽는 중'
-                        : '등록할 내용 준비',
-              note: '문자 변환이 끝나면 Wiki 생성을 진행합니다.',
-            }
-          : {
-              title:
-                activeStep === 'wiki'
-                  ? 'Wiki 저장 확인 전'
-                  : '관계 저장 확인 전',
-              note:
-                activeStep === 'wiki'
-                  ? '등록할 내용으로 Wiki 문서를 만듭니다.'
-                  : '문서의 개념과 관계를 구성합니다.',
-            };
   return {
     state,
     status:
@@ -291,6 +243,5 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
       ? `확인된 ${completedStepCount}단계 완료`
       : `${completedStepCount} / 3단계 완료`,
     measurement: inputReady ? null : measurement(conversion, input.format),
-    operation,
   };
 }

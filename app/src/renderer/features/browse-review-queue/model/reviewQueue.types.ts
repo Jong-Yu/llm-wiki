@@ -18,7 +18,6 @@ export type ReviewQueueItem = {
   status: ReviewQueueState;
   statusLabel: string;
   title: string;
-  excerpt?: string;
   detail: string;
   evidence?: { quote: string; location: string | null };
   reference: string;
@@ -49,11 +48,8 @@ export type ReviewQueuePage = {
   skipped: ReviewQueueSkipped[];
   requiresRefresh: boolean;
   messages: string[];
-  hiddenCorrespondenceCount: number;
   /** 할 일 묶음 조회에서 서버가 전체를 센 종류별 개수입니다(문서·글자 거르기 적용 뒤). */
   kindCounts: Record<TodoKind | 'all', number>;
-  /** 서버가 센 문서 칩입니다(글자 거르기만 적용). */
-  documents: { path: string; count: number }[];
   /** 이 작업 공간에서 관계 판단을 할 수 있는지입니다(없으면 할 일 맨 위에 권한 안내를 보입니다). */
   canJudge?: boolean;
 };

@@ -43,9 +43,5 @@ export function mergeReviewQueuePages(
     truncated: next.truncated || (previous?.truncated ?? false),
     skipped: [...skipped.values()],
     messages: [...new Set([...(previous?.messages ?? []), ...next.messages])],
-    hiddenCorrespondenceCount: items.filter(
-      (item: ReviewQueueItem): boolean =>
-        item.kind === 'correspondence_judgment',
-    ).length,
   };
 }

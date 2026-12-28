@@ -22,7 +22,6 @@ import { conversionGapExplanation } from './conversionDiagnostics';
 
 /** 상위 페이지가 같은 작업의 처리 세션을 조합할 때 전달하는 읽기 전용 입력입니다. */
 export type DocumentTaskProcessingView = {
-  busy: boolean;
   phase: string;
   message: string;
   error: string | null;
@@ -31,9 +30,7 @@ export type DocumentTaskProcessingView = {
   canRetryConversion: boolean;
   canPrepare: boolean;
   canExecute: boolean;
-  canRefresh: boolean;
   scopeInvalid: boolean;
-  document: string | null;
   cleanupWarningCount?: number;
 };
 type DocumentTaskViewOptions = {

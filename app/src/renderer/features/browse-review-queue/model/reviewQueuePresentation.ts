@@ -121,7 +121,7 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
       actionLabel: '과거 검토 기록',
     };
   const value = item.claim.reviewed_value;
-  const { title, named } = claimTitle(item.claim, item);
+  const { title } = claimTitle(item.claim, item);
   const evidenceValue = value.evidence ?? item.claim.value.evidence;
   const evidence = displayEvidence(evidenceValue);
   return {
@@ -129,7 +129,6 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
     document,
     claimId: item.claim.claim_id,
     title,
-    excerpt: !named ? evidence?.quote : undefined,
     evidence,
     detail: [
       ...(item.status === 'defer'
@@ -199,19 +198,7 @@ export function presentTodo(
     skipped: value.skipped,
     requiresRefresh: value.requires_refresh,
     messages,
-    hiddenCorrespondenceCount: items.filter(
-      (entry: ReviewQueueItem): boolean =>
-        entry.kind === 'correspondence_judgment',
-    ).length,
     kindCounts: value.kind_counts,
-    documents: value.documents.map(
-      (
-        entry: TodoResponse['documents'][number],
-      ): {
-        path: string;
-        count: number;
-      } => ({ path: entry.document, count: entry.count }),
-    ),
   };
 }
 

@@ -115,7 +115,6 @@ export function useReportInfo(from: ReportFrom | null): {
       summary: '오류 보고를 열기 직전의 앱 화면',
       detail: '함께 보냄',
       preview: from.screenshot.preview,
-      defaultOff: true,
     });
   return { items, loading: loaded === null };
 }

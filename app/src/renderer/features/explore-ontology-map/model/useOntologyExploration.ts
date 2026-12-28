@@ -101,7 +101,6 @@ export function explorationConcept(
     key: conceptKey(concept.document, concept.entity_id),
     document: concept.document,
     entity: { id: concept.entity_id, label: concept.name, type: concept.type },
-    attributeCount: concept.attribute_count,
     ...(relationCount === undefined ? {} : { relationCount }),
   };
 }

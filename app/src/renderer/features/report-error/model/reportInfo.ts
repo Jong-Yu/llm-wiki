@@ -12,8 +12,6 @@ export type ReportInfoItem = {
   values?: string[];
   /** 화면 사진의 작은 미리 보기입니다. */
   preview?: string;
-  /** 처음에 꺼 둡니다(화면 사진). */
-  defaultOff?: boolean;
 };
 
 /** 도움말 메뉴가 찍어 둔 화면 사진입니다. 사진 바이트는 main에만 있습니다. */

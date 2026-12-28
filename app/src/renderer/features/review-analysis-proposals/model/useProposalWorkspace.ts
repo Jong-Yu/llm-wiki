@@ -6,7 +6,6 @@ import {
   useSyncExternalStore,
 } from 'react';
 import { sameSentenceTarget } from '@contracts/analysisProposals.contract';
-import type { AnalysisProposalRequest } from '@contracts/analysisProposals.contract';
 import type {
   DocumentKnowledge,
   KnowledgeValue,
@@ -17,16 +16,11 @@ import {
   canApplyProposal,
   confirmedApplication,
   currentProposalSource,
-  parseContexts,
   parseObject,
-  parseBindings,
-  splitIds,
 } from './analysisProposal.schema';
 import type {
   ProposalRecord,
   ProposalClaim,
-  PrepareFields,
-  SubmitFields,
   DecisionFields,
   CompletionFields,
 } from './analysisProposal.schema';
@@ -50,7 +44,6 @@ type ProposalWorkspaceModel = {
   connectSentence: (decisionId: string, claimId: string) => void;
   relations: ProposalRelations;
   automaticPassed: boolean;
-  isConfirmed: boolean;
   setConfirmed: (confirmed: boolean) => void;
   receipt: KnowledgeValue | null;
   saved: boolean;
@@ -65,20 +58,16 @@ type ProposalWorkspaceModel = {
     completionDisabled: boolean;
     executionDisabled: boolean;
   };
-  editLocked: boolean;
   draftKey: string;
   currentSource: KnowledgeValue | null;
   review: DocumentKnowledge | null;
   proposalCurrentForCompletion: boolean;
   reviewCurrent: boolean;
   completions: KnowledgeValue[];
-  prepare: (values: PrepareFields) => Promise<void>;
-  submit: (values: SubmitFields) => void;
   decide: (values: DecisionFields) => void;
   readReview: () => Promise<void>;
   complete: (values: CompletionFields) => void;
   read: (id: string) => void;
-  validateOrApply: (operation: 'validate' | 'apply') => void;
   /** 머리줄 ‘반영’ — 지금 기준으로 검사하고, 통과하면 이어서 반영합니다(시안 RC-01). */
   applyWithCheck: () => Promise<void>;
   /** 사라진 관계를 다 판단하고 쓰기 권한이 있어야 ‘반영’을 누를 수 있습니다. */
@@ -321,53 +310,6 @@ export function useProposalWorkspace(
     session,
   ]);
 
-  /** 원문 고정 전에 현재 원문·검토 버전을 읽어 서버 CAS에 전달합니다. */
-  async function prepare(values: PrepareFields): Promise<void> {
-    try {
-      const contexts = parseContexts(values.contexts);
-      if (!contexts) return;
-      const knowledge = await loadProposalKnowledge(
-        session.scope,
-        values.document,
-      );
-      await session.run({
-        ...session.requestFields(),
-        operation: 'prepare',
-        input: {
-          request_id: requestId(),
-          document: values.document,
-          expected_source_revision: knowledge.sourceRevision,
-          expected_state_revision: knowledge.stateRevision,
-          context_documents: contexts,
-        },
-      });
-    } catch (error: unknown) {
-      session.fail(
-        error instanceof Error
-          ? error.message
-          : '입력 기준 조회에 실패했습니다.',
-      );
-    }
-  }
-  /** 새 전체 결과와 명시 대응은 현재 폼의 고정 proposal 상태로 제출합니다. */
-  function submit(values: SubmitFields): void {
-    if (!record) return;
-    const submission = parseObject(values.whole);
-    const bindings = parseBindings(values.bindings);
-    if (!submission || !bindings) return;
-    void session.run({
-      ...session.requestFields(),
-      operation: 'submit',
-      input: {
-        proposal_id: record.proposal_id,
-        request_id: requestId(),
-        expected_state_revision: record.state_revision,
-        submission,
-        resolves_decision_ids: splitIds(values.resolves),
-        resolution_bindings: bindings,
-      },
-    });
-  }
   /** 복구·제외·재추출은 현재 선택한 실제 미발견 claim에만 적용합니다. */
   function decide(values: DecisionFields): void {
     if (!record?.candidate_ref || !selected) return;
@@ -520,30 +462,6 @@ export function useProposalWorkspace(
       input: { proposal_id: id },
     });
   }
-  /** 상태 변경 없는 검증과 후보 적용을 구분합니다. */
-  function validateOrApply(operation: 'validate' | 'apply'): void {
-    if (!record?.candidate_ref) return;
-    const request: AnalysisProposalRequest =
-      operation === 'validate'
-        ? {
-            ...session.requestFields(),
-            operation,
-            input: { proposal_id: record.proposal_id },
-          }
-        : {
-            ...session.requestFields(),
-            operation,
-            input: {
-              proposal_id: record.proposal_id,
-              request_id: requestId(),
-              expected_state_revision: record.state_revision,
-              candidate_revision: record.candidate_ref.candidate_revision,
-            },
-          };
-    setConfirmed(false);
-    void session.run(request);
-  }
-
   async function applyWithCheck(): Promise<void> {
     const current = session.snapshot().record;
     if (!current?.candidate_ref) return;
@@ -590,7 +508,6 @@ export function useProposalWorkspace(
     connectSentence,
     relations,
     automaticPassed,
-    isConfirmed,
     setConfirmed,
     receipt,
     saved,
@@ -617,20 +534,16 @@ export function useProposalWorkspace(
       executionDisabled:
         editLocked || !session.scope.permissions.includes('source_write'),
     },
-    editLocked,
     draftKey,
     currentSource,
     review,
     proposalCurrentForCompletion,
     reviewCurrent,
     completions,
-    prepare,
-    submit,
     decide,
     readReview,
     complete,
     read,
-    validateOrApply,
     applyWithCheck,
     applyReady:
       !!record?.candidate_ref &&

@@ -112,7 +112,6 @@ type OntologyRelationPanelProps = {
   onPickerChange: (picker: ((entityId: string) => void) | null) => void;
   onSaved: DecisionSaved;
   onInvalidate: () => void;
-  onDiscard: () => void;
   onChooseDocument?: () => void;
 };
 

@@ -11,7 +11,6 @@ export type RecoverySession = WorkspaceScope & { connectionId: string };
 export type RecoverySlot<T> = {
   load: () => Promise<T | null>;
   save: (value: T) => Promise<void>;
-  remove: () => Promise<void>;
 };
 /** 오래된 preload·웹 fixture에서는 복구 완료로 가장하지 않고 오류를 노출합니다. */
 function bridge(): RecoveryBridge {
@@ -121,20 +120,5 @@ export function createRecoverySlot<T>(
         }
       });
     },
-    remove: (): Promise<void> =>
-      serial(async (): Promise<void> => {
-        if (blocked || revision === undefined)
-          throw new Error('삭제할 복구 자료를 먼저 확인해 주세요.');
-        if (revision === null) return;
-        accepted(
-          await bridge().execute({
-            ...scope,
-            operation: 'remove',
-            key,
-            expectedRevision: revision,
-          }),
-        );
-        revision = null;
-      }),
   };
 }
