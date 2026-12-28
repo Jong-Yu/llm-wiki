@@ -12,7 +12,6 @@ import { z } from 'zod';
 import {
   analysisJobSchema,
   analysisReceiptSchema,
-  analysisInputLimitCodeSchema,
   analysisInputLimitMessage,
 } from '@contracts/analysis.contract';
 import type {
@@ -40,7 +39,7 @@ import {
 } from './processRecovery';
 import type { ProcessRecovery } from './processRecovery';
 import type { RecoveryEntry } from '@contracts/recovery.contract';
-import { isAiRuntimePreparationFailure } from '@contracts/runtime.contract';
+import { analysisOutcome } from './analysisOutcome';
 import {
   assertPersonalRuntime,
   createPrivateExecution,
@@ -171,6 +170,48 @@ type Connection = Pick<
   | 'analysisAccessFailure'
   | 'onScopeChanged'
 >;
+
+/** 분석 실행기에 넘길 인자입니다. 토큰 값은 넣지 않고 보호된 파일 위치만 넘깁니다. */
+function analysisArguments(
+  context: AnalysisContext,
+  job: AnalysisJob,
+  execution: Awaited<ReturnType<typeof createPrivateExecution>>,
+  privateRoot: string,
+  ai: Awaited<ReturnType<typeof personalAi>>,
+  {
+    reclaim,
+    executionClaimId,
+  }: { reclaim: boolean; executionClaimId?: string },
+): string[] {
+  return [
+    '-B',
+    '-m',
+    'tools.analysis_cli',
+    '--server',
+    serverBase(context),
+    '--tenant',
+    context.selection.tenant,
+    '--job-id',
+    job.job_id,
+    '--expected-job-revision',
+    job.job_revision,
+    ...(executionClaimId ? ['--execution-claim-id', executionClaimId] : []),
+    ...(reclaim ? ['--reclaim'] : []),
+    '--token-file',
+    execution.tokenFile,
+    '--work-dir',
+    execution.workDirectory,
+    '--session-registry',
+    join(dirname(privateRoot), 'ai-session-refs'),
+    // 끝난 추출 묶음을 실행 폴더 밖에 두어 다시 시작할 때 재사용합니다(D-190).
+    '--part-cache',
+    join(dirname(privateRoot), 'analysis-part-cache'),
+    '--profile',
+    context.selection.profile,
+    '--run-ai',
+    ...aiArguments(ai),
+  ];
+}
 
 /** Electron은 기존 분석 CLI를 시작하고, 저장 사실은 서버에서 따로 읽습니다. */
 export class AnalysisService {
@@ -759,6 +800,56 @@ export class AnalysisService {
       this.#localCreations.delete(key);
   }
 
+  /** 앞서 보낸 접수의 결과를 확인합니다. 서버에 없는 것이 확실하고 다시 보내도 될 때만 null입니다. */
+  async #confirmCreation(
+    context: AnalysisContext,
+    previous: Creation,
+    request: AnalysisStartRequest,
+    retryConfirmedMissingRegistration: boolean,
+  ): Promise<AnalysisDetailResult | null> {
+    const recovered = await this.#api(
+      context,
+      `requests/${previous.requestId}`,
+    );
+    if (!recovered.ok) {
+      const saved = previous.journal
+        ? z
+            .object({
+              registrationPayload: z.record(z.string(), z.unknown()).optional(),
+            })
+            .parse(JSON.parse(previous.journal.payload))
+        : null;
+      // 승인 흐름에서 명시적으로 계속할 때만 최초 본문·ID로 재전송합니다.
+      if (
+        !retryConfirmedMissingRegistration ||
+        recovered.error.status !== 404 ||
+        previous.requestId !== request.registration?.requestId ||
+        !saved?.registrationPayload ||
+        JSON.stringify(saved.registrationPayload) !==
+          JSON.stringify(registrationPayload(request))
+      )
+        return apiFailure(
+          'creation_unconfirmed',
+          '분석 접수 결과를 확인하지 못했습니다. 기존 요청의 저장 여부를 다시 확인해 주세요.',
+        );
+    } else {
+      const created = createdSchema.parse(recovered.value);
+      // 이전 클릭의 접수 확인은 조회에서 끝냅니다. 새로운 분석이나 자동 재실행을 만들지 않습니다.
+      if (
+        created.request_id !== previous.requestId ||
+        created.state !== 'complete'
+      )
+        return apiFailure(
+          'creation_unconfirmed',
+          '같은 분석 접수의 영수증을 아직 확인하지 못했습니다.',
+        );
+      const detail = await this.#detail(context, created.job_id);
+      if (detail.ok) await this.#removeCreation(context, previous);
+      return detail;
+    }
+    return null;
+  }
+
   /** 명시된 원본·단일 문서로 한 번 접수한 뒤 기존 개인 AI 어댑터를 실행합니다. */
   async start(
     request: AnalysisStartRequest,
@@ -808,50 +899,14 @@ export class AnalysisService {
         context,
         request.registration?.requestId,
       );
-      let created: z.infer<typeof createdSchema>;
       if (previous) {
-        const recovered = await this.#api(
+        const confirmed = await this.#confirmCreation(
           context,
-          `requests/${previous.requestId}`,
+          previous,
+          request,
+          retryConfirmedMissingRegistration,
         );
-        if (!recovered.ok) {
-          const saved = previous.journal
-            ? z
-                .object({
-                  registrationPayload: z
-                    .record(z.string(), z.unknown())
-                    .optional(),
-                })
-                .parse(JSON.parse(previous.journal.payload))
-            : null;
-          // 승인 흐름에서 명시적으로 계속할 때만 최초 본문·ID로 재전송합니다.
-          if (
-            !retryConfirmedMissingRegistration ||
-            recovered.error.status !== 404 ||
-            previous.requestId !== request.registration?.requestId ||
-            !saved?.registrationPayload ||
-            JSON.stringify(saved.registrationPayload) !==
-              JSON.stringify(registrationPayload(request))
-          )
-            return apiFailure(
-              'creation_unconfirmed',
-              '분석 접수 결과를 확인하지 못했습니다. 기존 요청의 저장 여부를 다시 확인해 주세요.',
-            );
-        } else {
-          created = createdSchema.parse(recovered.value);
-          // 이전 클릭의 접수 확인은 조회에서 끝냅니다. 새로운 분석이나 자동 재실행을 만들지 않습니다.
-          if (
-            created.request_id !== previous.requestId ||
-            created.state !== 'complete'
-          )
-            return apiFailure(
-              'creation_unconfirmed',
-              '같은 분석 접수의 영수증을 아직 확인하지 못했습니다.',
-            );
-          const detail = await this.#detail(context, created.job_id);
-          if (detail.ok) await this.#removeCreation(context, previous);
-          return detail;
-        }
+        if (confirmed) return confirmed;
       }
       const runtime = request.registration ? null : await this.#runtime();
       if (runtime && 'ok' in runtime) return runtime;
@@ -921,7 +976,7 @@ export class AnalysisService {
         }
         return response;
       }
-      created = createdSchema.parse(response.value);
+      const created = createdSchema.parse(response.value);
       if (created.request_id !== requestId) throw new Error('invalid_response');
       const detail = await this.#detail(context, created.job_id);
       if (created.state === 'complete' && detail.ok) {
@@ -979,35 +1034,13 @@ export class AnalysisService {
       const ai = await personalAi('analysis');
       if (epoch !== this.#epoch || !this.#connection.isAnalysisCurrent(context))
         throw new Error('connection_changed');
-      const args = [
-        '-B',
-        '-m',
-        'tools.analysis_cli',
-        '--server',
-        serverBase(context),
-        '--tenant',
-        context.selection.tenant,
-        '--job-id',
-        job.job_id,
-        '--expected-job-revision',
-        job.job_revision,
-        ...(executionClaimId ? ['--execution-claim-id', executionClaimId] : []),
-        ...(reclaim ? ['--reclaim'] : []),
-        '--token-file',
-        execution.tokenFile,
-        '--work-dir',
-        execution.workDirectory,
-        '--session-registry',
-        join(dirname(privateRoot), 'ai-session-refs'),
-        // 끝난 추출 묶음을 실행 폴더 밖에 두어 다시 시작할 때 재사용합니다(D-190).
-        '--part-cache',
-        join(dirname(privateRoot), 'analysis-part-cache'),
-        '--profile',
-        context.selection.profile,
-        '--run-ai',
-        ...aiArguments(ai),
-      ];
-      child = spawnPersonalProcess(runtime, args);
+      child = spawnPersonalProcess(
+        runtime,
+        analysisArguments(context, job, execution, privateRoot, ai, {
+          reclaim,
+          executionClaimId,
+        }),
+      );
     } catch {
       await execution.cleanupAuth();
       throw new Error('spawn_failed');
@@ -1047,98 +1080,9 @@ export class AnalysisService {
         succeeded = code === 0;
         const local = this.#local.get(stateKey);
         if (local?.status === 'running') {
-          let failureCode: AnalysisLocal['failureCode'];
-          let message =
-            code === 0
-              ? '로컬 실행이 끝났습니다. 서버 저장 결과를 확인해 주세요.'
-              : '로컬 분석이 중단되었습니다. 이미 저장된 결과와 실패 단계를 확인해 주세요.';
-          try {
-            const failure = z
-              .object({
-                ok: z.literal(false),
-                error: z.object({ code: z.string() }),
-              })
-              .parse(JSON.parse(stderr));
-            const inputLimit = analysisInputLimitCodeSchema.safeParse(
-              failure.error.code,
-            );
-            if (inputLimit.success) {
-              failureCode = inputLimit.data;
-              message = analysisInputLimitMessage;
-            } else if (failure.error.code === 'segmented_review_incomplete') {
-              message =
-                '일부 내용의 관계를 확인하지 못해 분석을 마치지 못했습니다. 저장한 Wiki 본문은 보존했습니다. 분석을 다시 시작하면 확인되지 않은 결과를 새로 검토합니다.';
-            } else if (
-              [
-                'segmented_source_limit',
-                'segmented_context_limit',
-                'segmented_diagnostic_limit',
-                'segmented_artifact_limit',
-              ].includes(failure.error.code)
-            ) {
-              message =
-                '문서를 나누어 처리했지만 전체 입력이나 결과가 현재 분석 한도를 넘었습니다. 저장한 본문과 처리 기록은 보존했습니다. 원본과 함께 선택한 참고 문서의 범위를 확인해 주세요.';
-            } else if (
-              failure.error.code === 'segmented_semantic_check_unavailable'
-            ) {
-              message =
-                '큰 문서의 구간 분석에서는 별도 의미 검사 옵션을 아직 지원하지 않습니다. 본문은 보존했으며 분석 설정을 확인해야 합니다.';
-            } else if (failure.error.code === 'segmented_retry_limit') {
-              message =
-                '같은 문서의 분석 재시도 한도에 도달했습니다. 본문과 이전 처리 기록은 보존했습니다. 원본과 분석 결과를 확인해 주세요.';
-            } else if (
-              [
-                'ai_cli_not_found',
-                'ai_cli_unavailable',
-                'ai_preflight_failed',
-              ].includes(failure.error.code)
-            )
-              message =
-                '선택한 개인 AI CLI를 찾거나 실행할 수 없습니다. 설치 경로와 로그인 상태를 확인해 주세요.';
-            else if (isAiRuntimePreparationFailure(failure.error.code))
-              message =
-                '개인 AI CLI 설치·로그인 문제가 아니라 이 PC에서 실행을 준비하는 단계(프로세스·작업 폴더 보호)에서 멈췄습니다. 이미 저장된 결과와 실패 단계를 확인해 주세요.';
-            else if (
-              [
-                'analysis_job_changed',
-                'job_conflict',
-                'analysis_basis_changed',
-                'input_basis_changed',
-                'plan_context_changed',
-                'plan_profile_changed',
-                'analysis_saved_output_changed',
-              ].includes(failure.error.code)
-            )
-              message =
-                '작업·입력 기준이 변경되어 실행을 멈췄습니다. 저장 결과를 보존했으며 최신 기준을 다시 확인해야 합니다.';
-            else if (
-              [
-                'analysis_result_unconfirmed',
-                'analysis_resume_unconfirmed',
-              ].includes(failure.error.code)
-            )
-              message =
-                '이전 단계의 저장 영수증을 확정할 수 없어 실행을 멈췄습니다. 결과를 먼저 확인해 주세요.';
-            else if (failure.error.code === 'ai_rate_limited')
-              message =
-                'AI 사용 한도에 도달해 멈췄습니다. 끝난 부분은 보관했습니다. 사용량이 회복된 뒤 다시 시작하면 이어서 진행합니다.';
-            else if (failure.error.code === 'ai_timeout')
-              message =
-                '개인 AI 응답 시간이 초과되었습니다. 서버에 먼저 저장된 결과를 확인해 주세요.';
-            else if (
-              ['ai_login_or_execution_failed', 'ai_cli_incompatible'].includes(
-                failure.error.code,
-              )
-            )
-              message =
-                '선택한 개인 AI의 로그인 또는 실행 준비를 확인해 주세요. 저장된 결과는 서버 조회로 확인할 수 있습니다.';
-          } catch {
-            /* 원격 오류 문구나 로컬 경로는 공개하지 않습니다. */
-          }
           this.#local.set(stateKey, {
             status: code === 0 ? 'completed' : 'failed',
-            message,
-            failureCode,
+            ...analysisOutcome(code, stderr),
           });
         }
       },

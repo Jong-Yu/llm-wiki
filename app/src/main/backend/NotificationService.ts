@@ -1049,6 +1049,160 @@ export class NotificationService {
     };
   }
 
+  /** 지금 이 기기에서 이어서 처리할 수 없는 이유입니다. 없으면 null입니다. */
+  #continueRefusal(workflow: NotificationWorkflow): ApiFailure | null {
+    if (workflow.blocked_reason)
+      return apiFailure(
+        workflow.blocked_reason,
+        '원본 또는 변환 보고가 바뀌었습니다. 최신 보고에서 다시 확인해 주세요.',
+      );
+    if (
+      !workflow.approval ||
+      !workflow.target_document ||
+      !workflow.conversion_ref
+    )
+      return apiFailure(
+        'approval_required',
+        '등록할 내용과 저장할 문서를 확인한 뒤 이어서 처리해 주세요.',
+      );
+    if (
+      !['failed', 'stopped'].includes(workflow.state) &&
+      workflow.execution?.device_id &&
+      workflow.execution.device_id !== this.#device.deviceId
+    )
+      return apiFailure(
+        'execution_owned',
+        '이 문서의 등록이 진행 중입니다. 처리 상태를 확인하고 있습니다.',
+      );
+    return null;
+  }
+
+  /** 서버에 저장된 분석 작업을 지금 실행할 수 있는지와 실행 방식을 확인합니다. */
+  async #runnableJob(
+    connectionId: string,
+    jobId: string,
+  ): Promise<
+    | { ok: true; jobRevision: string; mode: AnalysisExecuteRequest['mode'] }
+    | ApiFailure
+  > {
+    const inspected = await this.#analysis.inspectExecution({
+      connectionId,
+      jobId,
+    });
+    if (!inspected.ok) return inspected;
+    if (!inspected.data.mode)
+      return apiFailure(
+        'analysis_execution_blocked',
+        inspected.data.blockers.join(' '),
+      );
+    return {
+      ok: true,
+      jobRevision: inspected.data.detail.job.job_revision,
+      mode: inspected.data.mode,
+    };
+  }
+
+  /** 다른 기기와 겹치지 않도록 서버에서 등록 담당을 받습니다. 확정 거절이면 기기 기록을 지웁니다. */
+  async #claim(
+    context: AnalysisContext,
+    workflow: NotificationWorkflow,
+    intent: z.infer<typeof executionEntry>,
+    entry: RecoveryEntry | null,
+  ): Promise<NotificationWorkflow | ApiFailure> {
+    const claimed = await this.#api(
+      context,
+      `notification-workflows/${workflow.workflow_id}/claim`,
+      {
+        request_id: intent.requestId,
+        expected_revision: intent.expectedRevision,
+        device_id: this.#device.deviceId,
+        device_name: this.#device.deviceName,
+        reclaim: intent.reclaim,
+      },
+    );
+    if (!claimed.ok) {
+      if (
+        claimed.error.status &&
+        claimed.error.status >= 400 &&
+        claimed.error.status < 500
+      )
+        await removeProcessJournal(this.#recovery, context, entry);
+      return claimed;
+    }
+    return notificationMutationDataSchema.parse(claimed.value).workflow;
+  }
+
+  /** 승인한 원본으로 분석을 한 번 접수하고 등록 작업에 연결합니다. */
+  async #registerAnalysis(
+    connectionId: string,
+    context: AnalysisContext,
+    workflow: NotificationWorkflow,
+    claimId: string,
+    intent: z.infer<typeof executionEntry>,
+    previous: RecoveryEntry | null,
+  ): Promise<
+    | {
+        workflow: NotificationWorkflow;
+        jobId: string;
+        entry: RecoveryEntry | null;
+      }
+    | ApiFailure
+  > {
+    if (!workflow.target_document || !workflow.conversion_ref)
+      return apiFailure(
+        'approval_required',
+        '등록할 원본과 저장 문서를 확인해 주세요.',
+      );
+    const entry = await writeProcessJournal(
+      this.#recovery,
+      context,
+      'notification-executions',
+      workflow.workflow_id,
+      { ...intent, stage: 'registration' },
+      previous?.revision ?? null,
+    );
+    const source = workflow.source_ref;
+    const registered = await this.#analysis.start(
+      {
+        connectionId,
+        sourceId: source.source_id,
+        sourceVersion: source.source_version,
+        sourceSha256: source.source_sha256,
+        registrationRevision: source.registration_revision,
+        targetDocument: workflow.target_document,
+        registration: {
+          requestId: workflow.resume_request_id,
+          title: workflow.title.slice(0, 200),
+          conversionRef: {
+            conversionId: workflow.conversion_ref.conversion_id,
+            conversionRevision: workflow.conversion_ref.conversion_revision,
+          },
+        },
+        outputs: ['wiki', 'ontology'],
+      },
+      true,
+      context,
+    );
+    if (!registered.ok) return registered;
+    const jobId = registered.data.job.job_id;
+    const linked = await this.#api(
+      context,
+      `notification-workflows/${workflow.workflow_id}/execution`,
+      {
+        request_id: stepId(claimId, 'link'),
+        expected_revision: workflow.revision,
+        claim_id: claimId,
+        job_id: jobId,
+      },
+    );
+    if (!linked.ok) return linked;
+    return {
+      workflow: notificationMutationDataSchema.parse(linked.value).workflow,
+      jobId,
+      entry,
+    };
+  }
+
   /** 전역 claim → 안정된 분석 접수 → 서버 연결 후에만 한 번 로컬 프로세스를 시작합니다. */
   async continue(
     request: NotificationContinueRequest,
@@ -1067,29 +1221,8 @@ export class NotificationService {
       const detail = await this.read(request);
       if (!detail.ok) return detail;
       let workflow = detail.data.workflow;
-      if (workflow.blocked_reason)
-        return apiFailure(
-          workflow.blocked_reason,
-          '원본 또는 변환 보고가 바뀌었습니다. 최신 보고에서 다시 확인해 주세요.',
-        );
-      if (
-        !workflow.approval ||
-        !workflow.target_document ||
-        !workflow.conversion_ref
-      )
-        return apiFailure(
-          'approval_required',
-          '등록할 내용과 저장할 문서를 확인한 뒤 이어서 처리해 주세요.',
-        );
-      if (
-        !['failed', 'stopped'].includes(workflow.state) &&
-        workflow.execution?.device_id &&
-        workflow.execution.device_id !== this.#device.deviceId
-      )
-        return apiFailure(
-          'execution_owned',
-          '이 문서의 등록이 진행 중입니다. 처리 상태를 확인하고 있습니다.',
-        );
+      const refused = this.#continueRefusal(workflow);
+      if (refused) return refused;
       const blockers = await this.#analysis.inspectRuntime();
       if (blockers.length)
         return apiFailure('runtime_unavailable', blockers.join(' '));
@@ -1130,16 +1263,11 @@ export class NotificationService {
           ['failed', 'stopped'].includes(workflow.state))
       ) {
         if (workflow.execution.job_id) {
-          const observed = await this.#analysis.inspectExecution({
-            connectionId: request.connectionId,
-            jobId: workflow.execution.job_id,
-          });
+          const observed = await this.#runnableJob(
+            request.connectionId,
+            workflow.execution.job_id,
+          );
           if (!observed.ok) return observed;
-          if (!observed.data.mode)
-            return apiFailure(
-              'analysis_execution_blocked',
-              observed.data.blockers.join(' '),
-            );
         }
         if (workflow.revision !== request.expectedRevision)
           return apiFailure(
@@ -1185,27 +1313,9 @@ export class NotificationService {
             workflow.workflow_id,
             intent,
           );
-        const claimed = await this.#api(
-          context,
-          `notification-workflows/${workflow.workflow_id}/claim`,
-          {
-            request_id: intent.requestId,
-            expected_revision: intent.expectedRevision,
-            device_id: this.#device.deviceId,
-            device_name: this.#device.deviceName,
-            reclaim: intent.reclaim,
-          },
-        );
-        if (!claimed.ok) {
-          if (
-            claimed.error.status &&
-            claimed.error.status >= 400 &&
-            claimed.error.status < 500
-          )
-            await removeProcessJournal(this.#recovery, context, entry);
-          return claimed;
-        }
-        workflow = notificationMutationDataSchema.parse(claimed.value).workflow;
+        const claimed = await this.#claim(context, workflow, intent, entry);
+        if ('ok' in claimed) return claimed;
+        workflow = claimed;
       }
       const execution = workflow.execution;
       if (!execution?.claim_id || execution.device_id !== this.#device.deviceId)
@@ -1216,66 +1326,19 @@ export class NotificationService {
       if (!this.#connection.isAnalysisCurrent(context)) return changed();
       let jobId = execution.job_id;
       if (!jobId) {
-        if (!workflow.target_document || !workflow.conversion_ref)
-          return apiFailure(
-            'approval_required',
-            '등록할 원본과 저장 문서를 확인해 주세요.',
-          );
-        entry = await writeProcessJournal(
-          this.#recovery,
+        const linked = await this.#registerAnalysis(
+          request.connectionId,
           context,
-          'notification-executions',
-          workflow.workflow_id,
-          { ...intent, stage: 'registration' },
-          entry?.revision ?? null,
+          workflow,
+          execution.claim_id,
+          intent,
+          entry,
         );
-        const source = workflow.source_ref;
-        const registered = await this.#analysis.start(
-          {
-            connectionId: request.connectionId,
-            sourceId: source.source_id,
-            sourceVersion: source.source_version,
-            sourceSha256: source.source_sha256,
-            registrationRevision: source.registration_revision,
-            targetDocument: workflow.target_document,
-            registration: {
-              requestId: workflow.resume_request_id,
-              title: workflow.title.slice(0, 200),
-              conversionRef: {
-                conversionId: workflow.conversion_ref.conversion_id,
-                conversionRevision: workflow.conversion_ref.conversion_revision,
-              },
-            },
-            outputs: ['wiki', 'ontology'],
-          },
-          true,
-          context,
-        );
-        if (!registered.ok) return registered;
-        jobId = registered.data.job.job_id;
-        const linked = await this.#api(
-          context,
-          `notification-workflows/${workflow.workflow_id}/execution`,
-          {
-            request_id: stepId(execution.claim_id, 'link'),
-            expected_revision: workflow.revision,
-            claim_id: execution.claim_id,
-            job_id: jobId,
-          },
-        );
-        if (!linked.ok) return linked;
-        workflow = notificationMutationDataSchema.parse(linked.value).workflow;
+        if ('ok' in linked) return linked;
+        ({ workflow, jobId, entry } = linked);
       }
-      const inspected = await this.#analysis.inspectExecution({
-        connectionId: request.connectionId,
-        jobId,
-      });
+      const inspected = await this.#runnableJob(request.connectionId, jobId);
       if (!inspected.ok) return inspected;
-      if (!inspected.data.mode)
-        return apiFailure(
-          'analysis_execution_blocked',
-          inspected.data.blockers.join(' '),
-        );
       await writeProcessJournal(
         this.#recovery,
         context,
@@ -1289,8 +1352,8 @@ export class NotificationService {
         {
           connectionId: request.connectionId,
           jobId,
-          expectedJobRevision: inspected.data.detail.job.job_revision,
-          mode: inspected.data.mode,
+          expectedJobRevision: inspected.jobRevision,
+          mode: inspected.mode,
           executionClaimId: execution.claim_id,
         },
         context,
