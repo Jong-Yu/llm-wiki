@@ -375,6 +375,163 @@ def _sheet_text_runs(node: _Node) -> list[_Node]:
     return runs
 
 
+def _prepare_text(extension: str, original: bytes) -> _Prepared:
+    """UTF-8 텍스트 양식은 파일 전체를 한 영역으로 다룬다."""
+    try:
+        text = original.decode("utf-8-sig")
+    except UnicodeError as error:
+        raise TemplateRenderError("template_unsupported", "텍스트 템플릿은 UTF-8로 저장한 파일을 선택해 주세요.") from error
+    if INVALID_XML_TEXT.search(text):
+        raise _invalid()
+    if len(text) > MAX_SOURCE_CHARS:
+        raise _limit()
+    if not text.strip():
+        raise TemplateRenderError("template_empty", "양식의 내용을 찾지 못했습니다. 작성할 구조나 예시가 포함된 파일을 선택해 주세요.")
+    return _Prepared(extension, original, [_Field("f0001", text)], bom=original.startswith(b"\xef\xbb\xbf"))
+
+
+def _word_tags(parts: dict[str, bytes]) -> list:
+    """`{{이름}}` 표시가 있는 DOCX에서 채울 자리를 찾는다."""
+    for name in parts:
+        if tagged.PARTS.fullmatch(name):
+            _xml(parts[name])
+    try:
+        tags = tagged.inspect(parts)
+    except tagged.TaggedTemplateError as error:
+        raise TemplateRenderError("template_unsupported", str(error)) from error
+    if len(tags) > MAX_FIELDS or sum(len(item.text) for item in tags) > MAX_SOURCE_CHARS:
+        raise _limit()
+    return tags
+
+
+class _FieldCollector:
+    """양식의 작성 영역을 순번대로 모으고 개수·글자 수 한도를 지킨다."""
+
+    def __init__(self) -> None:
+        self.fields: list[_Field] = []
+        self.total = self.ordinal = 0
+
+    def next_id(self) -> str:
+        # 과거 질문에 고정된 ID가 다른 위치를 가리키지 않도록 제외할 영역도 순번을 남긴다.
+        self.ordinal += 1
+        if self.ordinal > MAX_FIELDS:
+            raise _limit()
+        return f"f{self.ordinal:04d}"
+
+    def add(self, identifier: str, text: str, part: str, kind: str, node: _Node, runs: list[_Node] | None = None,
+            rich_part: str | None = None, rich_node: _Node | None = None, location: str = "문서 전체") -> None:
+        self.total += len(text)
+        if len(location) > 200:
+            raise _invalid()
+        if self.total > MAX_SOURCE_CHARS:
+            raise _limit()
+        self.fields.append(_Field(identifier, text, part, kind, node, runs or [], rich_part, rich_node, location))
+
+
+def _collect_paragraphs(collected: _FieldCollector, parts: dict[str, bytes], extension: str) -> None:
+    """Word·PowerPoint의 문단을 읽는 순서대로 모은다."""
+    expression = (r"word/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml"
+                  if extension == "docx" else r"ppt/slides/slide\d+\.xml")
+    namespace = WORD if extension == "docx" else DRAW
+    order, labels = _part_labels(parts, "pptx") if extension == "pptx" else ([], {})
+    names = order + [name for name in sorted(parts, key=_natural) if name not in order]
+    for name in names:
+        if name not in order and not re.fullmatch(expression, name):
+            continue
+        paragraph_index = 0
+        root = _xml(parts[name])
+        protected = _word_field_paragraphs(root) if namespace == WORD else set()
+        for node in _walk(root):
+            if node.tag != namespace + "p":
+                continue
+            runs = _paragraph_runs(node, namespace)
+            if runs or _empty_paragraph(node, namespace):
+                paragraph_index += 1
+                identifier = collected.next_id()
+                if node.start in protected:
+                    continue
+                stem = name.rsplit("/", 1)[-1].removesuffix(".xml")
+                label = labels.get(name)
+                if label is None:
+                    label = ("본문" if stem == "document" else "각주" if stem == "footnotes"
+                             else "미주" if stem == "endnotes" else stem.replace("header", "머리말 ").replace("footer", "꼬리말 ").replace("slide", "슬라이드 "))
+                text = "".join(item.text if item.tag == namespace + "t" else "\n" for item in runs)
+                collected.add(identifier, text, name, extension, node, runs,
+                    location=_paragraph_location(node, label, paragraph_index))
+
+
+def _shared_strings(parts: dict[str, bytes]) -> list[tuple[str, _Node]]:
+    strings: list[tuple[str, _Node]] = []
+    if "xl/sharedStrings.xml" in parts:
+        strings_root = _xml(parts["xl/sharedStrings.xml"])
+        if strings_root.tag != SHEET + "sst":
+            raise _invalid()
+        for item in strings_root.children:
+            if item.tag == SHEET + "si":
+                strings.append(("".join(node.text for node in _sheet_text_runs(item)), item))
+    return strings
+
+
+def _cell_value(node: _Node, name: str, strings: list[tuple[str, _Node]]) -> tuple[str, str | None, _Node | None]:
+    """셀의 글과, 서식 있는 글이 실제로 저장된 파일·위치를 돌려준다."""
+    value = next((child.text for child in node.children if child.tag == SHEET + "v"), "")
+    rich_part, rich_node = None, None
+    if node.attrs.get("t") == "s":
+        try:
+            if not re.fullmatch(r"\d+", value):
+                raise ValueError()
+            value, rich_node = strings[int(value)]
+            rich_part = "xl/sharedStrings.xml"
+        except (ValueError, IndexError) as error:
+            raise _invalid() from error
+    elif node.attrs.get("t") == "inlineStr":
+        rich_node = next((child for child in node.children if child.tag == SHEET + "is"), None)
+        value = "".join(item.text for item in _sheet_text_runs(rich_node)) if rich_node else ""
+        rich_part = name
+    return value, rich_part, rich_node
+
+
+def _collect_cells(collected: _FieldCollector, parts: dict[str, bytes]) -> None:
+    """Excel에서 수식과 가려진 칸을 뺀 입력 셀을 모은다."""
+    strings = _shared_strings(parts)
+    order, labels = _part_labels(parts, "xlsx")
+    names = order + [name for name in sorted(parts, key=_natural) if name not in order]
+    for name in names:
+        if name not in order and not re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name):
+            continue
+        root = _xml(parts[name])
+        if root.tag != SHEET + "worksheet":
+            raise _invalid()
+        nodes = _walk(root)
+        ranges = _sheet_ranges(nodes)
+        column = row = 0
+        for node in nodes:
+            if ranges and node.tag == SHEET + "row":
+                number = node.attrs.get("r", str(row + 1))
+                if not re.fullmatch(r"[1-9][0-9]{0,6}", number):
+                    raise _invalid()
+                column, row = 0, int(number)
+            if node.tag != SHEET + "c":
+                continue
+            # 주소가 생략된 셀도 앞 셀(수식 포함)의 다음 열로 판정한다.
+            if "r" in node.attrs:
+                column, row = _cell_position(node.attrs["r"])
+            else:
+                column += 1
+            if any(child.tag == SHEET + "f" for child in node.children):
+                continue
+            identifier = collected.next_id()
+            if any(left <= column <= right and top <= row <= bottom
+                   and not (merged and column == left and row == top)
+                   for left, top, right, bottom, merged in ranges):
+                continue
+            value, rich_part, rich_node = _cell_value(node, name, strings)
+            sheet_label = labels.get(name, name.rsplit("/", 1)[-1].removesuffix(".xml").replace("sheet", "시트 "))
+            address = node.attrs.get("r", "입력 셀")
+            collected.add(identifier, value, name, "xlsx", node, rich_part=rich_part, rich_node=rich_node,
+                location=f"{sheet_label} · {address}")
+
+
 def _prepare(filename: str, original: bytes) -> _Prepared:
     """지원 여부와 모든 작성 영역을 한 번의 동일한 해석으로 결정한다."""
     if not isinstance(filename, str) or not isinstance(original, bytes) or len(original) > MAX_FILE_BYTES:
@@ -383,17 +540,7 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
     if extension not in TEXT_FORMATS | OFFICE_FORMATS:
         raise TemplateRenderError("template_unsupported", "이 형식은 보관할 수 있지만 양식을 적용한 파일 생성은 아직 지원하지 않습니다. DOCX·PPTX·XLSX 또는 UTF-8 텍스트 양식을 선택해 주세요.")
     if extension in TEXT_FORMATS:
-        try:
-            text = original.decode("utf-8-sig")
-        except UnicodeError as error:
-            raise TemplateRenderError("template_unsupported", "텍스트 템플릿은 UTF-8로 저장한 파일을 선택해 주세요.") from error
-        if INVALID_XML_TEXT.search(text):
-            raise _invalid()
-        if len(text) > MAX_SOURCE_CHARS:
-            raise _limit()
-        if not text.strip():
-            raise TemplateRenderError("template_empty", "양식의 내용을 찾지 못했습니다. 작성할 구조나 예시가 포함된 파일을 선택해 주세요.")
-        return _Prepared(extension, original, [_Field("f0001", text)], bom=original.startswith(b"\xef\xbb\xbf"))
+        return _prepare_text(extension, original)
 
     parts = _package(original)
     required = {"docx": "word/document.xml", "pptx": "ppt/presentation.xml", "xlsx": "xl/workbook.xml"}[extension]
@@ -403,131 +550,18 @@ def _prepare(filename: str, original: bytes) -> _Prepared:
     if required not in parts or _xml(parts[required]).tag != expected_root:
         raise _invalid()
     if extension == "docx" and tagged.is_tagged(parts):
-        for name in parts:
-            if tagged.PARTS.fullmatch(name):
-                _xml(parts[name])
-        try:
-            tags = tagged.inspect(parts)
-        except tagged.TaggedTemplateError as error:
-            raise TemplateRenderError("template_unsupported", str(error)) from error
-        if len(tags) > MAX_FIELDS or sum(len(item.text) for item in tags) > MAX_SOURCE_CHARS:
-            raise _limit()
+        tags = _word_tags(parts)
         if tags:
             return _Prepared(extension, original, [_Field(item.id, item.text, location=item.location) for item in tags],
                              parts, tags=tags)
-    fields: list[_Field] = []
-    total = 0
-    ordinal = 0
-
-    def next_id() -> str:
-        # 과거 질문에 고정된 ID가 다른 위치를 가리키지 않도록 제외할 영역도 순번을 남긴다.
-        nonlocal ordinal
-        ordinal += 1
-        if ordinal > MAX_FIELDS:
-            raise _limit()
-        return f"f{ordinal:04d}"
-
-    def add(identifier: str, text: str, part: str, kind: str, node: _Node, runs: list[_Node] | None = None,
-            rich_part: str | None = None, rich_node: _Node | None = None,
-            location: str = "문서 전체") -> None:
-        nonlocal total
-        total += len(text)
-        if len(location) > 200:
-            raise _invalid()
-        if total > MAX_SOURCE_CHARS:
-            raise _limit()
-        fields.append(_Field(identifier, text, part, kind, node, runs or [], rich_part, rich_node, location))
-
+    collected = _FieldCollector()
     if extension in {"docx", "pptx"}:
-        expression = (r"word/(?:document|header\d+|footer\d+|footnotes|endnotes)\.xml"
-                      if extension == "docx" else r"ppt/slides/slide\d+\.xml")
-        namespace = WORD if extension == "docx" else DRAW
-        order, labels = _part_labels(parts, "pptx") if extension == "pptx" else ([], {})
-        names = order + [name for name in sorted(parts, key=_natural) if name not in order]
-        for name in names:
-            if name not in order and not re.fullmatch(expression, name):
-                continue
-            paragraph_index = 0
-            root = _xml(parts[name])
-            protected = _word_field_paragraphs(root) if namespace == WORD else set()
-            for node in _walk(root):
-                if node.tag != namespace + "p":
-                    continue
-                runs = _paragraph_runs(node, namespace)
-                if runs or _empty_paragraph(node, namespace):
-                    paragraph_index += 1
-                    identifier = next_id()
-                    if node.start in protected:
-                        continue
-                    stem = name.rsplit("/", 1)[-1].removesuffix(".xml")
-                    label = labels.get(name)
-                    if label is None:
-                        label = ("본문" if stem == "document" else "각주" if stem == "footnotes"
-                                 else "미주" if stem == "endnotes" else stem.replace("header", "머리말 ").replace("footer", "꼬리말 ").replace("slide", "슬라이드 "))
-                    text = "".join(item.text if item.tag == namespace + "t" else "\n" for item in runs)
-                    add(identifier, text, name, extension, node, runs,
-                        location=_paragraph_location(node, label, paragraph_index))
+        _collect_paragraphs(collected, parts, extension)
     else:
-        strings: list[tuple[str, _Node]] = []
-        if "xl/sharedStrings.xml" in parts:
-            strings_root = _xml(parts["xl/sharedStrings.xml"])
-            if strings_root.tag != SHEET + "sst":
-                raise _invalid()
-            for item in strings_root.children:
-                if item.tag == SHEET + "si":
-                    strings.append(("".join(node.text for node in _sheet_text_runs(item)), item))
-        order, labels = _part_labels(parts, "xlsx")
-        names = order + [name for name in sorted(parts, key=_natural) if name not in order]
-        for name in names:
-            if name not in order and not re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name):
-                continue
-            root = _xml(parts[name])
-            if root.tag != SHEET + "worksheet":
-                raise _invalid()
-            nodes = _walk(root)
-            ranges = _sheet_ranges(nodes)
-            column = row = 0
-            for node in nodes:
-                if ranges and node.tag == SHEET + "row":
-                    number = node.attrs.get("r", str(row + 1))
-                    if not re.fullmatch(r"[1-9][0-9]{0,6}", number):
-                        raise _invalid()
-                    column, row = 0, int(number)
-                if node.tag != SHEET + "c":
-                    continue
-                # 주소가 생략된 셀도 앞 셀(수식 포함)의 다음 열로 판정한다.
-                if "r" in node.attrs:
-                    column, row = _cell_position(node.attrs["r"])
-                else:
-                    column += 1
-                if any(child.tag == SHEET + "f" for child in node.children):
-                    continue
-                identifier = next_id()
-                if any(left <= column <= right and top <= row <= bottom
-                       and not (merged and column == left and row == top)
-                       for left, top, right, bottom, merged in ranges):
-                    continue
-                value = next((child.text for child in node.children if child.tag == SHEET + "v"), "")
-                rich_part, rich_node = None, None
-                if node.attrs.get("t") == "s":
-                    try:
-                        if not re.fullmatch(r"\d+", value):
-                            raise ValueError()
-                        value, rich_node = strings[int(value)]
-                        rich_part = "xl/sharedStrings.xml"
-                    except (ValueError, IndexError) as error:
-                        raise _invalid() from error
-                elif node.attrs.get("t") == "inlineStr":
-                    rich_node = next((child for child in node.children if child.tag == SHEET + "is"), None)
-                    value = "".join(item.text for item in _sheet_text_runs(rich_node)) if rich_node else ""
-                    rich_part = name
-                sheet_label = labels.get(name, name.rsplit("/", 1)[-1].removesuffix(".xml").replace("sheet", "시트 "))
-                address = node.attrs.get("r", "입력 셀")
-                add(identifier, value, name, "xlsx", node, rich_part=rich_part, rich_node=rich_node,
-                    location=f"{sheet_label} · {address}")
-    if not fields:
+        _collect_cells(collected, parts)
+    if not collected.fields:
         raise TemplateRenderError("template_empty", "수정할 텍스트 영역이 없는 양식입니다. 텍스트나 입력 셀이 포함된 파일을 선택해 주세요.")
-    return _Prepared(extension, original, fields, parts)
+    return _Prepared(extension, original, collected.fields, parts)
 
 
 def inspect_template(filename: str, content: bytes) -> dict[str, Any]:

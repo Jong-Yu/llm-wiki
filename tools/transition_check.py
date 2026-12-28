@@ -576,20 +576,12 @@ def _private_report(path, details, maximum, protected):
 
 
 # 검사 결과를 요약하지만 실제 전환/원장 수정/권한 복구를 실행하지 않는다.
-def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
-                     tenant_root=None, config=None, report=None, write_state="unknown", limits=None):
-    """Return only a safe public summary; detailed manifests require ``report``.
-
-    ``write_state`` is an operator declaration, never independently verified by
-    this file inspection.  Every rollback classification forbids overwriting
-    data, restoring old authorization, and returning to a legacy shared server.
-    """
+def _checked_input(tenant, paths, write_state, limits):
+    """명시한 경로와 한도만 받는다. 어떤 값이 틀렸는지는 공개 오류에 남기지 않는다."""
     effective = dict(DEFAULT_LIMITS)
     try:
         _id(tenant)
-        for name, path in (("source", source), ("target", target), ("baseline", baseline),
-                           ("policy", policy), ("tenant_root", tenant_root),
-                           ("config", config), ("report", report)):
+        for name, path in paths.items():
             if path is None and name != "source":
                 continue
             if not isinstance(path, (str, os.PathLike)) or not os.fspath(path):
@@ -602,36 +594,17 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
             effective.update(limits)
     except (ValueError, TypeError):
         raise TransitionCheckError("Invalid transition-check input") from None
-    summary = {"ok": False, "complete": False, "inspection_passed": False,
-               "ready_for_cutover": False, "data_reuse_verified": "unverified",
-               "source": None, "target": None,
-               "comparison": {"status": "not_requested", "content_equal": None, "independent_inodes": None,
-                              "ownership_equal": None, "permissions_equal": None},
-               "baseline": {"status": "not_requested", "unchanged": None},
-               "policy": {"status": "not_requested", "tenant_present": None},
-               "config": {"status": "not_requested"}, "blockers": [],
-               "manual_gates": {gate: "unverified" for gate in _MANUAL_GATES},
-               "rollback": {"write_state": write_state, "evidence": "operator_declared",
-                   "classification": "maintenance_or_verified_private_configuration" if write_state == "none_confirmed" else "freeze_and_preserve_latest_authoritative_dataset",
-                   "restore_old_copy_allowed": False, "legacy_fallback_allowed": False,
-                   "restore_old_authorization_allowed": False}, "report_written": False,
-               "report_cleanup_warning": False}
-    details = {"kind": _REPORT_KIND, "version": 1, "tenant": tenant,
-               "trees": {}, "inputs": {}, "limits": effective}
-    trees, external_stamps = {}, {}
-    protected_roots = []
-    for path in (source, target):
-        if path is not None:
-            try:
-                lexical = Path(path).absolute()
-                protected_roots.extend((lexical, lexical.resolve(strict=False)))
-            except (OSError, ValueError, TypeError, RuntimeError):
-                pass
+    return effective
+
+
+def _inventory(summary, details, source, target, tenant, limits):
+    """원본과 복사본의 파일 목록을 만들고 서로 같은지 비교한다."""
+    trees = {}
     for label, path in (("source", source), ("target", target)):
         if path is None:
             continue
         try:
-            tree = _Tree(path, effective)
+            tree = _Tree(path, limits)
             trees[label] = tree
             inspected, tenants = _inspect(tree, tenant)
             summary[label] = inspected
@@ -655,29 +628,36 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
             # 어느 파일이 다른지는 비공개 보고서에만 남긴다.
             details["ownership_differences"] = _ownership_differences(
                 trees["source"].ownership(), trees["target"].ownership())
+    return trees
+
+
+def _check_policy(checked, raw, tenant_root, tenant, selected_tree):
+    """Reuse strict AccessPolicy validation without authorizing or constructing a mutating WikiStore."""
+    if tenant_root is None:
+        raise TransitionCheckError("tenant_root_required")
+    access = AccessPolicy(checked, tenant_root)
+    if checked.is_relative_to(access._root):
+        raise TransitionCheckError("policy_inside_tenant_root")
+    value = _json(raw)
+    access._validate_policy(value)
+    if tenant not in value["tenants"]:
+        raise TransitionCheckError("policy_tenant_missing")
+    selected = access._root / tenant
+    if selected_tree is None or selected != selected_tree.root:
+        raise TransitionCheckError("policy_target_mismatch")
+
+
+def _external_inputs(summary, details, stamps, trees, *, policy, config, tenant_root, tenant, limit):
+    """권한 정책은 규약대로 검증하고, 설정 파일은 읽을 수 있는지만 본다."""
     for label, path in (("policy", policy), ("config", config)):
         if path is None:
             continue
         try:
-            checked, raw, stamp = _external(path, effective["external_bytes"])
-            external_stamps[label] = checked, stamp
+            checked, raw, stamp = _external(path, limit)
+            stamps[label] = checked, stamp
             details["inputs"][label] = {"path": str(checked), "sha256": sha256(raw).hexdigest()}
             if label == "policy":
-                if tenant_root is None:
-                    raise TransitionCheckError("tenant_root_required")
-                access = AccessPolicy(checked, tenant_root)
-                # Reuse strict AccessPolicy validation without reading it again or
-                # authorizing/constructing a mutating WikiStore.
-                if checked.is_relative_to(access._root):
-                    raise TransitionCheckError("policy_inside_tenant_root")
-                value = _json(raw)
-                access._validate_policy(value)
-                if tenant not in value["tenants"]:
-                    raise TransitionCheckError("policy_tenant_missing")
-                selected = access._root / tenant
-                selected_tree = trees.get("target", trees.get("source"))
-                if selected_tree is None or selected != selected_tree.root:
-                    raise TransitionCheckError("policy_target_mismatch")
+                _check_policy(checked, raw, tenant_root, tenant, trees.get("target", trees.get("source")))
                 summary[label] = {"status": "validated", "tenant_present": True}
             else:
                 if tomllib is None:
@@ -693,48 +673,94 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
             # checker failures.  A parsed config never certifies running exposure.
             summary[label] = {"status": "blocked", **({"tenant_present": None} if label == "policy" else {})}
             summary["blockers"].append(label + ":validation_failed")
+
+
+def _compare_baseline(summary, details, stamps, baseline, tenant, limit):
+    """앞서 통과한 비공개 보고서와 지금 상태가 같은지 확인한다."""
+    try:
+        checked, raw, stamp = _external(baseline, limit)
+        if stat.S_IMODE(checked.stat().st_mode) & 0o077:
+            raise TransitionCheckError("baseline_not_private")
+        previous = _json(raw)
+        if (previous.get("kind") != _REPORT_KIND or previous.get("version") != 1
+                or previous.get("tenant") != tenant
+                or previous.get("summary", {}).get("inspection_passed") is not True
+                or previous.get("summary", {}).get("complete") is not True):
+            raise TransitionCheckError("baseline_invalid")
+        # Baseline is data, never a source of paths to open or automatic
+        # authorization. Compare only explicitly selected current inputs.
+        unchanged = previous.get("inputs") == details["inputs"] and set(previous.get("trees", {})) <= set(details["trees"])
+        for name, old in previous.get("trees", {}).items():
+            current = details["trees"].get(name, {})
+            unchanged = unchanged and old.get("root") == current.get("root") and old.get("signature") == current.get("signature")
+        unchanged = bool(unchanged and "source" in previous.get("trees", {}))
+        # 예전 보고서에는 소유권·권한이 없다. 내용이 같아도 같다고 단정하지 않는다.
+        recorded = all("ownership" in old for old in previous.get("trees", {}).values())
+        if unchanged and recorded:
+            unchanged = all(old["ownership"] == details["trees"][name]["ownership"]
+                            for name, old in previous["trees"].items())
+        stamps["baseline"] = checked, stamp
+        if unchanged and not recorded:
+            summary["baseline"] = {"status": "ownership_unverified", "unchanged": None}
+            summary["blockers"].append("baseline_ownership_unverified")
+        else:
+            summary["baseline"] = {"status": "matched" if unchanged else "changed", "unchanged": unchanged}
+            if not unchanged:
+                summary["blockers"].append("baseline_changed")
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+        summary["baseline"] = {"status": "blocked", "unchanged": None}
+        summary["blockers"].append("baseline_unavailable")
+
+
+def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
+                     tenant_root=None, config=None, report=None, write_state="unknown", limits=None):
+    """Return only a safe public summary; detailed manifests require ``report``.
+
+    ``write_state`` is an operator declaration, never independently verified by
+    this file inspection.  Every rollback classification forbids overwriting
+    data, restoring old authorization, and returning to a legacy shared server.
+    """
+    effective = _checked_input(tenant, {"source": source, "target": target, "baseline": baseline, "policy": policy,
+                                        "tenant_root": tenant_root, "config": config, "report": report},
+                               write_state, limits)
+    summary = {"ok": False, "complete": False, "inspection_passed": False,
+               "ready_for_cutover": False, "data_reuse_verified": "unverified",
+               "source": None, "target": None,
+               "comparison": {"status": "not_requested", "content_equal": None, "independent_inodes": None,
+                              "ownership_equal": None, "permissions_equal": None},
+               "baseline": {"status": "not_requested", "unchanged": None},
+               "policy": {"status": "not_requested", "tenant_present": None},
+               "config": {"status": "not_requested"}, "blockers": [],
+               "manual_gates": {gate: "unverified" for gate in _MANUAL_GATES},
+               "rollback": {"write_state": write_state, "evidence": "operator_declared",
+                   "classification": "maintenance_or_verified_private_configuration" if write_state == "none_confirmed" else "freeze_and_preserve_latest_authoritative_dataset",
+                   "restore_old_copy_allowed": False, "legacy_fallback_allowed": False,
+                   "restore_old_authorization_allowed": False}, "report_written": False,
+               "report_cleanup_warning": False}
+    details = {"kind": _REPORT_KIND, "version": 1, "tenant": tenant,
+               "trees": {}, "inputs": {}, "limits": effective}
+    stamps = {}
+    protected_roots = []
+    for path in (source, target):
+        if path is not None:
+            try:
+                lexical = Path(path).absolute()
+                protected_roots.extend((lexical, lexical.resolve(strict=False)))
+            except (OSError, ValueError, TypeError, RuntimeError):
+                pass
+    trees = _inventory(summary, details, source, target, tenant, effective)
+    _external_inputs(summary, details, stamps, trees, policy=policy, config=config, tenant_root=tenant_root,
+                     tenant=tenant, limit=effective["external_bytes"])
     if tenant_root is not None and policy is None:
         summary["blockers"].append("policy:explicit_policy_required")
     if baseline is not None:
-        try:
-            checked, raw, stamp = _external(baseline, effective["report_bytes"])
-            if stat.S_IMODE(checked.stat().st_mode) & 0o077:
-                raise TransitionCheckError("baseline_not_private")
-            previous = _json(raw)
-            if (previous.get("kind") != _REPORT_KIND or previous.get("version") != 1
-                    or previous.get("tenant") != tenant
-                    or previous.get("summary", {}).get("inspection_passed") is not True
-                    or previous.get("summary", {}).get("complete") is not True):
-                raise TransitionCheckError("baseline_invalid")
-            # Baseline is data, never a source of paths to open or automatic
-            # authorization. Compare only explicitly selected current inputs.
-            unchanged = previous.get("inputs") == details["inputs"] and set(previous.get("trees", {})) <= set(details["trees"])
-            for name, old in previous.get("trees", {}).items():
-                current = details["trees"].get(name, {})
-                unchanged = unchanged and old.get("root") == current.get("root") and old.get("signature") == current.get("signature")
-            unchanged = bool(unchanged and "source" in previous.get("trees", {}))
-            # 예전 보고서에는 소유권·권한이 없다. 내용이 같아도 같다고 단정하지 않는다.
-            recorded = all("ownership" in old for old in previous.get("trees", {}).values())
-            if unchanged and recorded:
-                unchanged = all(old["ownership"] == details["trees"][name]["ownership"]
-                                for name, old in previous["trees"].items())
-            external_stamps["baseline"] = checked, stamp
-            if unchanged and not recorded:
-                summary["baseline"] = {"status": "ownership_unverified", "unchanged": None}
-                summary["blockers"].append("baseline_ownership_unverified")
-            else:
-                summary["baseline"] = {"status": "matched" if unchanged else "changed", "unchanged": unchanged}
-                if not unchanged:
-                    summary["blockers"].append("baseline_changed")
-        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
-            summary["baseline"] = {"status": "blocked", "unchanged": None}
-            summary["blockers"].append("baseline_unavailable")
+        _compare_baseline(summary, details, stamps, baseline, tenant, effective["report_bytes"])
     for label, tree in trees.items():
         unchanged = tree.unchanged()
         summary[label]["observed_unchanged"] = unchanged
         if not unchanged:
             summary["blockers"].append(label + ":changed_during_check")
-    for label, (path, stamp) in external_stamps.items():
+    for label, (path, stamp) in stamps.items():
         try:
             if _identity(path.lstat()) != stamp:
                 raise TransitionCheckError("changed")
@@ -742,7 +768,10 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
             summary["blockers"].append(label + ":changed_during_check")
     if not summary["blockers"] and summary["source"] is not None:
         summary.update(ok=True, complete=True, inspection_passed=True)
-        summary["data_reuse_verified"] = "not_applicable_empty" if summary["source"]["documents"] == 0 and summary["source"]["history_files"] == 0 and summary["source"]["reviews"] == 0 and summary["source"]["graphs"] == 0 and summary["source"]["correspondences"] == 0 else "verified_copy" if target is not None else "source_only"
+        empty = all(summary["source"][name] == 0
+                    for name in ("documents", "history_files", "reviews", "graphs", "correspondences"))
+        summary["data_reuse_verified"] = ("not_applicable_empty" if empty else
+                                          "verified_copy" if target is not None else "source_only")
     if any(item and item["unknown_files"] for item in (summary["source"], summary["target"])):
         summary["manual_gates"]["unclassified_files_preservation_and_purpose"] = "unverified"
     summary["blockers"] = sorted(set(summary["blockers"]))

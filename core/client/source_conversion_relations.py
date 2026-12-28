@@ -378,6 +378,198 @@ def _pptx_caption(node, labels, used, gap):
     return best[1] if best else None
 
 
+class _SlideGraph:
+    """PPTX 한 장의 도형과 연결선을 모아 선마다 양 끝 상자를 정한다."""
+
+    def __init__(self, nodes, lines, size):
+        self.lines, self.short, self.page_area = lines, min(size), size[0] * size[1]
+        self.labels = [node for node in nodes if node["label_box"]]
+        self.shapes = [node for node in nodes if not node["label_box"]]
+        self.parent, self.used, self.owner = {}, set(), {}   # 합친 도형의 바깥 상자, 이름으로 쓴 글상자와 그 도형
+        self._mark_waypoints()
+        self._nest_blank_shapes()
+        kept = [node for node in self.shapes if not node["waypoint"] and id(node) not in self.parent]
+        self._stack_compartments(kept)
+        self.kept = [node for node in kept if id(node) not in self.parent]
+        self._name_blank_shapes()
+        self.by_id = {}
+        for node in self.shapes + self.labels:
+            self.by_id.setdefault(node["id"], []).append(node)
+        self.promoted = self._promote_labels()
+
+    def root(self, node):
+        """다른 도형에 합친 도형이면 가장 바깥 상자를 돌려준다."""
+        for _ in range(8):
+            if node is None or id(node) not in self.parent:
+                return node
+            node = self.parent[id(node)]
+        return node
+
+    def _mark_waypoints(self):
+        for node in self.shapes:
+            box = node["box"]
+            node["waypoint"] = bool(node.get("invisible")) and max(box[2] - box[0], box[3] - box[1]) <= self.short * WAYPOINT_MAX
+            if not node["text"]:
+                node["name"] = ""   # 글자 없는 도형의 파일 속 이름은 자동 이름·생성 코드라 표시 이름으로 쓰지 않는다.
+
+    def _nest_blank_shapes(self):
+        blank = [node for node in self.shapes if not node["text"] and not node["waypoint"]]
+        for node in blank:
+            # 같은 자리에 겹친 도형이 서로의 부모가 되지 않도록 더 큰 도형만 고른다.
+            outer = [other for other in blank if other is not node and _area(other["box"]) < self.page_area * .1
+                     and _area(other["box"]) > _area(node["box"]) and _within(node["box"], other["box"], PPTX_POINT)]
+            if outer:
+                self.parent[id(node)] = max(outer, key=lambda other: (_area(other["box"]), -self.shapes.index(other)))
+
+    def _stack_compartments(self, kept):
+        # 위아래로 맞붙고 좌우 끝이 같은 칸(클래스 도식의 제목·속성 칸)은 맨 위 칸의 상자다(PDF의 칸 합치기와 같다).
+        for node in sorted(kept, key=lambda node: node["box"][1]):
+            above = next((other for other in kept if other is not node and id(other) not in self.parent
+                          and abs(other["box"][0] - node["box"][0]) <= PPTX_POINT
+                          and abs(other["box"][2] - node["box"][2]) <= PPTX_POINT
+                          and abs(other["box"][3] - node["box"][1]) <= PPTX_POINT), None)
+            if above is not None:
+                top = self.root(above)
+                self.parent[id(node)] = top
+                top["box"] = (min(top["box"][0], node["box"][0]), min(top["box"][1], node["box"][1]),
+                              max(top["box"][2], node["box"][2]), max(top["box"][3], node["box"][3]))
+
+    def _name_blank_shapes(self):
+        for node in sorted((node for node in self.kept if not node["text"]), key=lambda node: -_area(node["box"])):
+            caption = _pptx_caption(node, self.labels, self.used, self.short * CAPTION_GAP)
+            if caption is not None:
+                self.used.add(id(caption))
+                self.owner[id(caption)] = node
+                node["text"], node["captioned"] = " ".join(caption["text"].split()), True
+                # 선이 설명 글 쪽에서 시작해도 그 도형에 닿은 것으로 본다.
+                node["box"] = tuple(min(a, b) if index < 2 else max(a, b)
+                                    for index, (a, b) in enumerate(zip(node["box"], caption["box"])))
+
+    def _promote_labels(self) -> list:
+        # 연결선이 글상자에 붙어 있으면: 설명 글이면 그 아이콘에, 아니면 그 글상자 자체를 상자로 본다.
+        promoted = []
+        for reference in {value for line in self.lines for value in (line["start_ref"], line["end_ref"]) if value is not None}:
+            matches = self.by_id.get(reference, [])
+            if len(matches) == 1 and matches[0]["label_box"] and id(matches[0]) not in self.owner:
+                matches[0]["label_box"] = False
+                promoted.append(matches[0])
+        return promoted
+
+    def _end_of(self, reference, point, decoration):
+        """선 한쪽 끝이 붙은 상자. 파일에 적힌 연결을 먼저 쓰고, 없으면 위치로 추정한다."""
+        if reference is not None:
+            matches = self.by_id.get(reference, [])
+            node, how = (self.root(self.owner.get(id(matches[0]), matches[0])) if len(matches) == 1 else None), "file"
+        elif point is not None:
+            node, how = self.root(_touching(point, self.shapes, self.short * TOLERANCE, self.page_area)), "position"
+        else:
+            node, how = None, "none"
+        waypoint = node if node is not None and node.get("waypoint") else None
+        return {"node": None if waypoint else node, "how": how, "waypoint": waypoint, "point": point,
+                "decoration": decoration if decoration not in (None, "none") else None}
+
+    def connections(self) -> list:
+        """이어진 선은 하나로 합쳐 양 끝 상자가 정해진 선 목록을 돌려준다."""
+        items = []
+        for line in self.lines:
+            points = line["ends"] or (None, None)
+            items.append((line, (self._end_of(line["start_ref"], points[0], line["head"]),
+                                 self._end_of(line["end_ref"], points[1], line["tail"]))))
+        merged = []
+        for group in _joined_groups(items):
+            if len(group) == 1:
+                line, ends = group[0]
+                merged.append({**line, "nodes": tuple(end["node"] for end in ends), "how": [end["how"] for end in ends]})
+            else:
+                merged.extend(_merge_pieces(group))
+        return merged
+
+    def loose_labels(self) -> list:
+        return [label for label in self.labels if id(label) not in self.used and label["label_box"]]
+
+
+def _meets(end, other_line, other_ends) -> bool:
+    """상자에 닿지 않은 선 끝이 다른 선과 이어지는지 본다."""
+    if end["waypoint"] is not None and any(item["waypoint"] is end["waypoint"] for item in other_ends):
+        return True
+    if end["point"] is None or other_line["ends"] is None:
+        return False
+    return (any(item["node"] is None and item["point"] is not None
+                and math.dist(end["point"], item["point"]) <= 3 * PPTX_POINT for item in other_ends)
+            or _segment_distance(end["point"], other_line["ends"]) <= 2 * PPTX_POINT)
+
+
+def _joined_groups(items) -> list:
+    group = list(range(len(items)))
+
+    def find(index):
+        while group[index] != index:
+            group[index] = group[group[index]]
+            index = group[index]
+        return index
+    for index, (_, ends) in enumerate(items):
+        for end in ends:
+            if end["node"] is None:
+                for other, item in enumerate(items):
+                    if other != index and _meets(end, *item):
+                        group[find(index)] = find(other)
+    members = {}
+    for index in range(len(items)):
+        members.setdefault(find(index), []).append(index)
+    return [[items[index] for index in indexes] for indexes in sorted(members.values())]
+
+
+def _terminals(group) -> list:
+    """합친 선들이 닿은 서로 다른 상자와 그 끝의 화살촉·방향."""
+    terminals = []
+    for line, ends in group:
+        upright = line["ends"] is not None and abs(line["ends"][1][0] - line["ends"][0][0]) < abs(
+            line["ends"][1][1] - line["ends"][0][1])
+        for end in ends:
+            if end["node"] is None:
+                continue
+            same = next((item for item in terminals if item["node"] is end["node"]), None)
+            if same is not None:
+                same["decoration"] = same["decoration"] or end["decoration"]
+                continue
+            terminals.append({**end, "upright": upright})
+    return terminals
+
+
+def _merge_pieces(group) -> list:
+    """이어진 여러 선을 상자 사이의 관계 선으로 바꾼다."""
+    pieces, terminals, lines = [line for line, _ in group], _terminals(group), []
+    first_ends = pieces[0]["ends"]
+    base = {"id": pieces[0]["id"], "text": " ".join(piece["text"] for piece in pieces if piece["text"]),
+            "start_ref": None, "end_ref": None, "dash": next((piece["dash"] for piece in pieces if piece["dash"]), None),
+            "label_points": [(((piece["ends"][0][0] + piece["ends"][1][0]) / 2, (piece["ends"][0][1] + piece["ends"][1][1]) / 2),
+                              math.dist(*piece["ends"])) for piece in pieces if piece["ends"] is not None]}
+
+    def edge(start, end):
+        return {**base, "ends": (start["point"], end["point"]) if start and end and start["point"] and end["point"] else None,
+                "head": start["decoration"] if start else None, "tail": end["decoration"] if end else None,
+                "nodes": (start["node"] if start else None, end["node"] if end else None),
+                "how": [start["how"] if start else "none", end["how"] if end else "none"]}
+    sources = [item for item in terminals if item["decoration"] is None]
+    if len(terminals) == 2:
+        lines.append(edge(*terminals))
+    elif len(terminals) > 2 and len(sources) == 1:
+        lines.extend(edge(sources[0], item) for item in terminals if item is not sources[0])
+    elif len(terminals) > 2 and len(sources) == len(terminals):
+        upright = [item for item in terminals if item["upright"]]
+        flat = [item for item in terminals if not item["upright"]]
+        trunk = upright[0] if len(upright) == 1 else flat[0] if len(flat) == 1 else None
+        if trunk is not None:
+            lines.extend(edge(trunk, item) for item in terminals if item is not trunk)
+        else:
+            lines.extend(edge(item, None) for item in terminals)
+    elif terminals:
+        lines.extend(edge(item, None) for item in terminals)
+    else:
+        lines.append({**edge(None, None), "ends": first_ends})
+    return lines
+
+
 def pptx_relation_lines(nodes, lines, size):
     """PPTX 슬라이드의 관계 문장과 (위치 추정 수, 확인 필요 수). nodes/lines는 pptx_shapes 결과다.
 
@@ -387,154 +579,8 @@ def pptx_relation_lines(nodes, lines, size):
     - 보이지 않는 작은 도형에서 끊긴 선, 다른 선 위에서 끝나는 선은 이어 붙여 양 끝 상자를 찾는다.
       갈래가 여럿이면 화살촉 없는 쪽 하나를 출발점으로, 모두 화살촉이 없으면 줄기 방향이 하나뿐인 쪽을 뿌리로 본다.
     """
-    width, height = size
-    short = min(width, height)
-    tolerance, page_area = short * TOLERANCE, width * height
-    labels = [node for node in nodes if node["label_box"]]
-    shapes = [node for node in nodes if not node["label_box"]]
-    for node in shapes:
-        box = node["box"]
-        node["waypoint"] = bool(node.get("invisible")) and max(box[2] - box[0], box[3] - box[1]) <= short * WAYPOINT_MAX
-        if not node["text"]:
-            node["name"] = ""   # 글자 없는 도형의 파일 속 이름은 자동 이름·생성 코드라 표시 이름으로 쓰지 않는다.
-    blank = [node for node in shapes if not node["text"] and not node["waypoint"]]
-    parent = {}
-    for node in blank:
-        # 같은 자리에 겹친 도형이 서로의 부모가 되지 않도록 더 큰 도형만 고른다.
-        outer = [other for other in blank if other is not node and _area(other["box"]) < page_area * .1
-                 and _area(other["box"]) > _area(node["box"]) and _within(node["box"], other["box"], PPTX_POINT)]
-        if outer:
-            parent[id(node)] = max(outer, key=lambda other: (_area(other["box"]), -shapes.index(other)))
-
-    def root(node):
-        for _ in range(8):
-            if node is None or id(node) not in parent:
-                return node
-            node = parent[id(node)]
-        return node
-    kept = [node for node in shapes if not node["waypoint"] and id(node) not in parent]
-    # 위아래로 맞붙고 좌우 끝이 같은 칸(클래스 도식의 제목·속성 칸)은 맨 위 칸의 상자다(PDF의 칸 합치기와 같다).
-    for node in sorted(kept, key=lambda node: node["box"][1]):
-        above = next((other for other in kept if other is not node and id(other) not in parent
-                      and abs(other["box"][0] - node["box"][0]) <= PPTX_POINT
-                      and abs(other["box"][2] - node["box"][2]) <= PPTX_POINT
-                      and abs(other["box"][3] - node["box"][1]) <= PPTX_POINT), None)
-        if above is not None:
-            top = root(above)
-            parent[id(node)] = top
-            top["box"] = (min(top["box"][0], node["box"][0]), min(top["box"][1], node["box"][1]),
-                          max(top["box"][2], node["box"][2]), max(top["box"][3], node["box"][3]))
-    kept = [node for node in kept if id(node) not in parent]
-    used, owner = set(), {}
-    for node in sorted((node for node in kept if not node["text"]), key=lambda node: -_area(node["box"])):
-        caption = _pptx_caption(node, labels, used, short * CAPTION_GAP)
-        if caption is not None:
-            used.add(id(caption))
-            owner[id(caption)] = node
-            node["text"], node["captioned"] = " ".join(caption["text"].split()), True
-            # 선이 설명 글 쪽에서 시작해도 그 도형에 닿은 것으로 본다.
-            node["box"] = tuple(min(a, b) if index < 2 else max(a, b)
-                                for index, (a, b) in enumerate(zip(node["box"], caption["box"])))
-    by_id = {}
-    for node in shapes + labels:
-        by_id.setdefault(node["id"], []).append(node)
-    # 연결선이 글상자에 붙어 있으면: 설명 글이면 그 아이콘에, 아니면 그 글상자 자체를 상자로 본다.
-    promoted = []
-    for reference in {value for line in lines for value in (line["start_ref"], line["end_ref"]) if value is not None}:
-        matches = by_id.get(reference, [])
-        if len(matches) == 1 and matches[0]["label_box"] and id(matches[0]) not in owner:
-            matches[0]["label_box"] = False
-            promoted.append(matches[0])
-
-    def end_of(reference, point, decoration):
-        if reference is not None:
-            matches = by_id.get(reference, [])
-            node, how = (root(owner.get(id(matches[0]), matches[0])) if len(matches) == 1 else None), "file"
-        elif point is not None:
-            node, how = root(_touching(point, shapes, tolerance, page_area)), "position"
-        else:
-            node, how = None, "none"
-        waypoint = node if node is not None and node.get("waypoint") else None
-        return {"node": None if waypoint else node, "how": how, "waypoint": waypoint, "point": point,
-                "decoration": decoration if decoration not in (None, "none") else None}
-    items = []
-    for line in lines:
-        points = line["ends"] or (None, None)
-        items.append((line, (end_of(line["start_ref"], points[0], line["head"]),
-                             end_of(line["end_ref"], points[1], line["tail"]))))
-    group = list(range(len(items)))
-
-    def find(index):
-        while group[index] != index:
-            group[index] = group[group[index]]
-            index = group[index]
-        return index
-    for index, (line, ends) in enumerate(items):
-        for end in ends:
-            if end["node"] is not None:
-                continue
-            for other, (other_line, other_ends) in enumerate(items):
-                if other == index:
-                    continue
-                joined = (end["waypoint"] is not None and any(item["waypoint"] is end["waypoint"] for item in other_ends)) or (
-                    end["point"] is not None and other_line["ends"] is not None and (
-                        any(item["node"] is None and item["point"] is not None
-                            and math.dist(end["point"], item["point"]) <= 3 * PPTX_POINT for item in other_ends)
-                        or _segment_distance(end["point"], other_line["ends"]) <= 2 * PPTX_POINT))
-                if joined:
-                    group[find(index)] = find(other)
-    members = {}
-    for index in range(len(items)):
-        members.setdefault(find(index), []).append(index)
-    merged = []
-    for indexes in sorted(members.values()):
-        if len(indexes) == 1:
-            line, ends = items[indexes[0]]
-            merged.append({**line, "nodes": tuple(end["node"] for end in ends), "how": [end["how"] for end in ends]})
-            continue
-        pieces = [items[index][0] for index in indexes]
-        terminals = []
-        for index in indexes:
-            line, ends = items[index]
-            upright = line["ends"] is not None and abs(line["ends"][1][0] - line["ends"][0][0]) < abs(
-                line["ends"][1][1] - line["ends"][0][1])
-            for end in ends:
-                if end["node"] is None:
-                    continue
-                same = next((item for item in terminals if item["node"] is end["node"]), None)
-                if same is not None:
-                    same["decoration"] = same["decoration"] or end["decoration"]
-                    continue
-                terminals.append({**end, "upright": upright})
-        base = {"id": pieces[0]["id"], "text": " ".join(piece["text"] for piece in pieces if piece["text"]),
-                "start_ref": None, "end_ref": None, "dash": next((piece["dash"] for piece in pieces if piece["dash"]), None),
-                "label_points": [(((piece["ends"][0][0] + piece["ends"][1][0]) / 2, (piece["ends"][0][1] + piece["ends"][1][1]) / 2),
-                                  math.dist(*piece["ends"])) for piece in pieces if piece["ends"] is not None]}
-
-        def edge(start, end):
-            return {**base, "ends": (start["point"], end["point"]) if start and end and start["point"] and end["point"] else None,
-                    "head": start["decoration"] if start else None, "tail": end["decoration"] if end else None,
-                    "nodes": (start["node"] if start else None, end["node"] if end else None),
-                    "how": [start["how"] if start else "none", end["how"] if end else "none"]}
-        sources = [item for item in terminals if item["decoration"] is None]
-        if len(terminals) == 2:
-            merged.append(edge(*terminals))
-        elif len(terminals) > 2 and len(sources) == 1:
-            merged.extend(edge(sources[0], item) for item in terminals if item is not sources[0])
-        elif len(terminals) > 2 and len(sources) == len(terminals):
-            upright = [item for item in terminals if item["upright"]]
-            flat = [item for item in terminals if not item["upright"]]
-            trunk = upright[0] if len(upright) == 1 else flat[0] if len(flat) == 1 else None
-            if trunk is not None:
-                merged.extend(edge(trunk, item) for item in terminals if item is not trunk)
-            else:
-                merged.extend(edge(item, None) for item in terminals)
-        elif terminals:
-            merged.extend(edge(item, None) for item in terminals)
-        else:
-            merged.append({**edge(None, None), "ends": pieces[0]["ends"]})
-    return relation_lines(kept + promoted + [label for label in labels if id(label) not in used and label["label_box"]],
-                          merged, size)
+    graph = _SlideGraph(nodes, lines, size)
+    return relation_lines(graph.kept + graph.promoted + graph.loose_labels(), graph.connections(), size)
 
 
 # --- PDF: 저장된 그리기 명령(사각형·선·화살촉)만으로 관계를 추정한다. 모두 "위치로 추정"이다. ---

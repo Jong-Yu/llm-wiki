@@ -163,11 +163,8 @@ async def prepare(*, base_url, tenant, job_id, token, work_dir, reclaim=False,
         raise
 
 
-async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
-                   prepare_input, context_documents, adapter, profile, expected_job_revision,
-                   semantic_check, input_view, rules_view, session_registry, timings, local,
-                   execution_claim_id=None, part_cache=None):
-    base = server_url(base_url)
+def _check_prepare(tenant, job_id, profile, expected_job_revision, input_view, rules_view, execution_claim_id):
+    """서버에 연결하기 전에 형식이 틀린 인자를 거부한다."""
     from .ai.input_view import INPUT_VIEWS
     if input_view not in INPUT_VIEWS:
         raise AnalysisClientError("invalid_input_view")
@@ -182,6 +179,34 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
         raise AnalysisClientError("invalid_tenant")
     if profile is not None and (not isinstance(profile, str) or re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", profile) is None):
         raise AnalysisClientError("invalid_profile")
+
+
+def _check_same_access(api_access, mcp_access, tenant):
+    """API와 MCP가 같은 사용자·권한으로 연결됐는지 확인한다."""
+    if (api_access.get("user_id") != mcp_access.get("user_id")
+            or api_access.get("access_revision", api_access.get("policy_revision")) != mcp_access.get("access_revision", mcp_access.get("policy_revision"))
+            or tenant not in api_access.get("memberships", {})
+            or tenant not in mcp_access.get("memberships", {})):
+        raise AnalysisClientError("api_mcp_access_mismatch")
+
+
+def _reused_result(job, receipts, execution_config, timings):
+    """필요한 결과가 이미 모두 저장돼 있어 AI를 다시 실행하지 않은 응답."""
+    return {"job_id": job["job_id"], "run_id": job["run_id"], "tenant": job["tenant"],
+        "job_revision": job["job_revision"], "lease_revision": job["lease_revision"],
+        "ai_execution": {"status": "stored", "receipts": receipts,
+            "executions": [], "resumed": True, "new_execution": False, "human_approval": False,
+            "execution_configuration": execution_config,
+            "usage_observations": {"adapter_call_count": 0, "calls": [], "reused_result": True,
+                                   "timings": timings.summary()}}}
+
+
+async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
+                   prepare_input, context_documents, adapter, profile, expected_job_revision,
+                   semantic_check, input_view, rules_view, session_registry, timings, local,
+                   execution_claim_id=None, part_cache=None):
+    base = server_url(base_url)
+    _check_prepare(tenant, job_id, profile, expected_job_revision, input_view, rules_view, execution_claim_id)
     prepare_input = prepare_input or adapter is not None or profile is not None
     root = _private_directory(work_dir)
     async with httpx2.AsyncClient(base_url=base + "/", headers={"Authorization": "Bearer " + token},
@@ -202,11 +227,7 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                 raise AnalysisClientError("analysis_source_limit")
         async with Client(streamable_http_client(base + "/mcp", http_client=http), mode="legacy") as mcp, AsyncExitStack() as stack:
             mcp_access = await timings.wait("preparation", tool_call(mcp, "access_context", {}), operation="mcp_access")
-            if (api_access.get("user_id") != mcp_access.get("user_id")
-                    or api_access.get("access_revision", api_access.get("policy_revision")) != mcp_access.get("access_revision", mcp_access.get("policy_revision"))
-                    or tenant not in api_access.get("memberships", {})
-                    or tenant not in mcp_access.get("memberships", {})):
-                raise AnalysisClientError("api_mcp_access_mismatch")
+            _check_same_access(api_access, mcp_access, tenant)
             job = await timings.wait("preparation", tool_call(mcp, "analysis_job_query", {"tenant": tenant, "job_id": job_id}),
                                      operation="mcp_job")
             _same_job(api_job, job, job_id=job_id, tenant=tenant, user=mcp_access["user_id"])
@@ -228,13 +249,7 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                         for target in job["targets"] for kind in job["outputs"]}
             if adapter is not None and required <= completed:
                 timings.finish("reused")
-                return {"job_id": job_id, "run_id": job["run_id"], "tenant": tenant,
-                    "job_revision": job["job_revision"], "lease_revision": job["lease_revision"],
-                    "ai_execution": {"status": "stored", "receipts": prior_receipts,
-                        "executions": [], "resumed": True, "new_execution": False, "human_approval": False,
-                        "execution_configuration": execution_config,
-                        "usage_observations": {"adapter_call_count": 0, "calls": [], "reused_result": True,
-                                               "timings": timings.summary()}}}
+                return _reused_result(job, prior_receipts, execution_config, timings)
             # 승인 workflow의 PC 실행 사용권을 같은 claim에 전달한다. 일반 작업의 기존 요청은 유지한다.
             claim_arguments = {"tenant": tenant, "job_id": job_id,
                 "expected_job_revision": job["job_revision"], "reclaim": reclaim}

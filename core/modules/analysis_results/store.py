@@ -1,6 +1,6 @@
 """분석 결과를 받아 위키 또는 그래프에 저장하는 전체 순서를 관리한다.
 
-읽는 순서: write_wiki / generate_ontology → _submit → _save.
+읽는 순서: write_wiki / generate_ontology → _submit → _ResultSave.run.
 저장한 결과를 다시 확인할 때는 query에서 시작하면 된다.
 
 주요 변수는 모두 이름과 값의 쌍을 담은 딕셔너리(dict)다.
@@ -158,7 +158,7 @@ class ResultStore:
         """위키와 그래프 저장이 공통으로 거치는 접수·중복 확인·오류 처리다.
 
         처리 순서: ID/크기 확인 → 현재 권한/소유자 확인 → 기존 요청 확인 →
-        원시 제출 보관 → 실제 저장(_save) → 응답 또는 실패 보고.
+        원시 제출 보관 → 실제 저장(_ResultSave) → 응답 또는 실패 보고.
         """
         for identifier in (job_id, run_id, bundle_id, request_id):
             job_limits.identifier(identifier)
@@ -215,7 +215,7 @@ class ResultStore:
             # try는 오류가 날 수 있는 처리를 실행하고, except는 오류 종류별로 대응한다.
             # 모든 오류를 '저장 실패' 하나로 묶으면 이미 성공한 저장을 반복할 수 있다.
             try:
-                return self._save(job, actor, payload, record, directory, authorize)
+                return _ResultSave(self, job, actor, payload, record, directory, authorize).run()
             except (AccessDenied, PolicyError) as error:
                 self._reject(record, directory, stage, "access_denied" if isinstance(error, AccessDenied) else "access_unavailable")
                 raise
@@ -269,213 +269,6 @@ class ResultStore:
             return result
         return cleanup_details(self.store.data_dir, failures) if failures else []
 
-    def _save(self, job, actor, payload, record, directory, authorize):
-        """고정 입력을 확인하고 기존 WikiStore/OntologyStore로 실제 자료를 저장한다.
-
-        호출 시 _submit이 이미 원본/작업 조정 잠금을 보유하고 있다.
-        실제 위키 잠금은 각 저장 함수가 잡으며 before_commit에서 최종 확인을 한다.
-        """
-        report = record["validation_report"]
-        rule_checks.start(report, "R-A01")
-        if self.rulesets is None:
-            raise ResultError("ruleset_unavailable")
-        stage, document = payload["stage"], payload["document"]
-        permission = inputs_limits.stage_permission(stage)
-        rule_checks.start(report, "R-A02")
-        job, actor = bundles.opened(self.inputs, job["job_id"], job["tenant"], job["user_id"],
-            payload["run_id"], authorize, permission, payload["expected_job_revision"])
-        # 재추출 작업은 실제 결과 초안만 제출하며 canonical 적용은 추출안의 명시 apply로 남긴다.
-        from core.modules.analysis_proposals.executions import ensure_proposal_job_draft
-        ensure_proposal_job_draft(self.store, job, actor, payload, rulesets=self.rulesets)
-        try:
-            manifest, _, components = bundles.load_locked(self.inputs, job, payload["bundle_id"], payload["bundle_revision"])
-        except FileNotFoundError as error:
-            # 고정 입력을 읽는 단계라 아직 위키나 그래프를 저장하지 않았다.
-            raise ResultError("not_found") from error
-        from core.modules.analysis_jobs.registration import registration
-        content = payload.get("content")
-        if "content_ref" in payload:
-            reference = payload["content_ref"]
-            validation.content_reference(reference)
-            descriptor = manifest["components"].get("data/registration.md", {})
-            if (stage != "prepare_wiki" or registration(job) is None
-                    or reference["sha256"] != descriptor.get("sha256")):
-                raise ResultError("preservation_content_mismatch")
-            content = components.get("data/registration.md")
-        if stage == "prepare_wiki" and registration(job) is not None:
-            if content != components.get("data/registration.md") or type(content) is not str:
-                raise ResultError("preservation_content_mismatch")
-        # 위키 작성용 입력으로 그래프를 저장하거나, 다른 문서를 대상으로 바꾸는 것을 막는다.
-        if manifest["stage"] != stage or manifest["target_document"] != document:
-            raise ResultError("input_scope_mismatch")
-        output = "wiki" if stage == "prepare_wiki" else "ontology"
-        if output not in job["outputs"] or document not in {target["document"] for target in job["targets"]}:
-            raise ResultError("input_scope_mismatch")
-        rule_checks.mark(report, "R-A02", "pass", "authorized_live_job_and_bundle_scope")
-        rule_checks.run(report, "R-A01", lambda: self.rulesets.validate_reference(job["tenant"], manifest["ruleset_ref"]))
-        report["basis"] = {key: payload[key] for key in ("job_id", "run_id", "bundle_id", "bundle_revision", "document")}
-        report["basis"].update(ruleset_ref=manifest["ruleset_ref"], source_revision=payload["expected_revision"],
-                               submission_sha256=canonical_json_hash(payload.get("submission", content)),
-                               schema_version=payload.get("submission", {}).get("schema_version"),
-                               analysis_basis_revision=manifest.get("analysis_basis_revision"))
-        rule_checks.start(report, "R-A04")
-        if not manifest["input_ready"]:
-            raise ResultError("input_incomplete")
-        rule_checks.mark(report, "R-A04", "pass", "fixed_required_components_available_not_model_comprehension")
-        # _submit이 원시 제출을 먼저 보관한 다음 여기로 온다. 잘못된 실행 신고도 확인할 근거를 남긴다.
-        rule_checks.start(report, "R-A05")
-        execution = validation.execution_report(payload.get("execution"))
-        # next(...)는 여러 문서의 입력 기록 중 이번 대상 문서에 해당하는 하나를 고른다.
-        target = next(item for item in manifest["dependency"]["documents"] if item["document"] == document)
-        source_revision = target.get("source_revision")
-        rule_checks.start(report, "R-A03")
-        if payload["expected_revision"] != source_revision:
-            raise ResultError("conflict")
-        if stage == "extract_ontology" and payload["expected_state_revision"] not in (None, target.get("state_revision")):
-            raise ResultError("conflict")
-        rule_checks.start(report, "R-A05")
-        diagnostic_reports.validate(payload.get("diagnostics"), manifest, components, payload)
-        record["diagnostics"] = diagnostic_reports.observation(payload, manifest, validated=True,
-            submission_hash=report["basis"]["submission_sha256"])
-        report["semantic"] = diagnostic_reports.semantic_summary(payload.get("diagnostics"))
-        if payload.get("save") is False:
-            # 초안 보존은 저장/승인이 아니다. 현재 권한·기준을 검사한 뒤 보고 영수증만 기록한다.
-            with self.store._write_lock():
-                rule_checks.start(report, "R-A02")
-                current = records.authorized(lambda: authorize(permission), job["tenant"], job["user_id"])
-                commands.check_basis(self.jobs, job["source_ref"])
-                commands.live(self.jobs, job, payload["run_id"])
-                rule_checks.start(report, "R-A03")
-                bundles.validate_current_locked(self.inputs, job, manifest, current)
-                rule_checks.mark(report, "R-A03", "pass", "current_fixed_basis_checked_draft_only")
-                report.pop("active_rule", None)
-                # 초안에는 그래프 검사를 실행하지 않는다. 신고된 미독도 숨기지 않는다.
-                diagnostic = payload.get("diagnostics")
-                if diagnostic and stage == "prepare_wiki" and (diagnostic["unread_ranges"] or diagnostic["omissions"]):
-                    rule_checks.mark(report, "R-A04", "fail", "diagnostic_input_incomplete")
-                record.update(state="draft", saved=False)
-                self._write_receipt(directory / "receipt.json", record)
-            return self._response(record, job, replayed=False)
-        diagnostics = payload.get("diagnostics")
-        # 위키 본문 준비의 미독·누락은 자동 차단한다. 관계 추출의 미독·누락은 저장하고 진단으로
-        # 검토 화면에 남긴다(D-191). 의미상 의심만으로 전체 그래프를 거부하지 않는다.
-        rule_checks.start(report, "R-A04")
-        if diagnostics is not None and stage == "prepare_wiki" and (diagnostics["unread_ranges"] or
-                diagnostics["omissions"]):
-            raise ResultError("diagnostic_input_incomplete")
-        if stage == "prepare_wiki" and registration(job) is not None:
-            # 기준을 다시 잡아도 최초 등록 후 사람이 편집한 판본은 변환본으로 교체할 수 없다.
-            first = records.read(self.jobs, self.jobs.job_root(job["job_id"]) / "conversion.json")["first_markdown"]
-            if first is not None and (first["document"] != document or first["revision"] != source_revision):
-                raise ResultError("conflict")
-        if stage == "extract_ontology":
-            if payload["expected_state_revision"] not in (None, target.get("state_revision")):
-                raise ResultError("conflict")
-            if "wiki" in job["outputs"]:
-                # 본문→그래프 작업에서는 앞서 같은 실행에서 저장한 위키의 영수증이 필요하다.
-                predecessor = repository.wiki_receipt(self, job, document, source_revision,
-                                                      history_revision=target.get("history_revision"))
-                if manifest.get("previous_result") != predecessor:
-                    raise ResultError("wiki_result_required")
-            source = diagnostic_reports.source_text(manifest, components, payload)
-            rule_checks.graph_checks(report, payload["submission"], source, document, source_revision,
-                                     lambda: validation.graph_submission(self.rulesets, payload["submission"]))
-        # 실제 저장 뒤 이벤트 한도에 걸리지 않도록 같은 크기의 후보로 먼저 검사한다.
-        self._candidate(job, actor, payload, source_revision="0" * 64, graph_revision="0" * 64)
-        authorship_entry_created = False
-
-        def before_commit():
-            """저장 함수가 위키 잠금을 잡은 뒤, 실제 자료 변경 직전에 호출하는 함수다."""
-            # nonlocal은 바깥 _save의 actor를 바꾼다는 뜻이다. 최종 확인한 주체를 기록한다.
-            nonlocal actor, authorship_entry_created
-            rule_checks.start(report, "R-A02")
-            current = records.authorized(lambda: authorize(permission), job["tenant"], job["user_id"])
-            commands.check_basis(self.jobs, job["source_ref"])
-            commands.live(self.jobs, job, payload["run_id"])
-            rule_checks.start(report, "R-A03")
-            bundles.validate_current_locked(self.inputs, job, manifest, current)
-            actor = current
-            if stage == "prepare_wiki":
-                history = self.store._document_path(self.store.history_dir, document)
-                authorship_entry_created = not (history / "changes.json").exists()
-            rule_checks.mark(report, "R-A03", "pass", "current_fixed_basis_and_storage_cas_checked")
-            rule_checks.mark(report, "R-A05", "pass", "schema_and_canonical_storage_validation_completed")
-            report.pop("active_rule", None)
-            report["automatic"] = "passed"
-            for check in report["checks"]:
-                check["status"] = "passed"
-            self._write_receipt(directory / "receipt.json", record)
-
-        if stage == "prepare_wiki":
-            rule_checks.start(report, "R-A05")
-            observed = {}
-
-            def observe_saved(revision):
-                # 다른 쓰기가 끼어들기 전에 저장한 판본의 검토·이력 버전을 함께 읽는다.
-                observed.update(self._observe({"document": document, "source_revision": revision,
-                                               "graph_revision": None}, actor, locked=True))
-
-            # before_commit()처럼 여기서 실행하지 않고 함수 자체를 넘긴다.
-            # WikiStore가 잠금을 보유한 정확한 시점에 이 함수를 실행해야 하기 때문이다.
-            result = self.store.save(document, content, expected_revision=source_revision,
-                                     before_commit=before_commit, _observe_saved=observe_saved, actor=actor,
-                                     origin={"kind": "ai", "tool": "analysis", "job_id": job["job_id"], "run_id": job["run_id"]},
-                                     reason="preserve_source" if registration(job) is not None else "analysis_wiki")
-            result = {"source_revision": result.revision, "graph_revision": None, "changed": result.changed,
-                      "history_entry": result.history_path.name if result.history_path is not None else None,
-                      "cleanup_failures": cleanup_details(self.store.data_dir, result.cleanup_failures),
-                      "audit_status": result.audit_status, "audit_error": result.audit_error}
-        else:
-            # 함수 호출의 **딕셔너리는 각 항목을 이름 있는 인자로 펼친다.
-            # 예: {"entities": [...]} → generate(..., entities=[...]).
-            # 새 분석 계획은 전체 재추출 요청이다. 같은 내용도 새 세대로 저장해
-            # 이전 승인과 새 실행의 검토 상태가 섞이지 않게 한다. 옛 작업의 no-op은 유지한다.
-            generation = {"force_generation": True} if job["events"][0]["details"].get("analysis_plan") else {}
-            rule_checks.start(report, "R-A05")
-            result = OntologyStore(self.store).generate(document, source_revision,
-                **payload["submission"], **generation,
-                expected_state_revision=target["state_revision"], before_commit=before_commit)
-        receipt = {"document": document, "stage": stage, "source_revision": result["source_revision"],
-            "graph_revision": result["graph_revision"], "state_revision": None, "changed": result["changed"],
-            "ruleset_ref": manifest["ruleset_ref"], "bundle_id": payload["bundle_id"],
-            "bundle_revision": payload["bundle_revision"], "payload_hash": record["payload_hash"],
-            "source_ref": job["source_ref"], "extraction_ref": manifest["dependency"]["extraction"],
-            "previous_result": manifest.get("previous_result"), "review_status": "unreviewed",
-            "execution": execution}
-        receipt["analysis_basis_revision"] = manifest.get("analysis_basis_revision")
-        receipt["history_entry"] = result.get("history_entry")
-        if stage == "prepare_wiki":
-            receipt["authorship_entry_created"] = authorship_entry_created and result["changed"]
-            if result["audit_status"] != "recorded":
-                # 본문은 저장됐고 작성 이력만 확정되지 않았다. 정상 영수증의 모양은 바꾸지 않는다.
-                receipt.update(audit_status=result["audit_status"], audit_error=result["audit_error"])
-        else:
-            observed = self._observe(receipt, actor)
-        if observed["status"] == "current":
-            receipt["state_revision"] = observed["state_revision"]
-            receipt["history_revision"] = observed["history_revision"]
-        # 저장 함수의 source/graph revision과, 그 뒤 관측한 검토 상태의 시점을 구분한다.
-        receipt.update(state_revision_basis="post_save_snapshot", base_state_revision=target.get("state_revision"),
-                       actor=actor, recorded_at=self.jobs._now().isoformat())
-        record.update(saved=True, receipt=receipt, cleanup_failures=result["cleanup_failures"])
-        try:
-            # 파일 기록 순서는 중요하다: 실제 성공 증거 → 작업 이력 연결 → 완료 영수증.
-            # 마지막 파일을 쓰다가 끊겨도 앞의 성공 증거로 '자료는 저장됨'을 확인할 수 있다.
-            # Canonical 저장이 반환한 revision을 별도로 남긴다. 영수증 실패가 저장 재실행을 유도하지 않는다.
-            records.write(self.jobs, directory / "saved.json", record)
-            if stage == "prepare_wiki" and registration(job) is not None:
-                from core.modules.analysis_jobs.registration import confirm
-                confirm(self.jobs, job, receipt)
-            candidate = self._candidate(job, actor, payload, source_revision=receipt["source_revision"],
-                                        graph_revision=receipt["graph_revision"])
-            self.jobs._write(records.state_path(self.jobs, job["job_id"]), candidate)
-            record["state"] = "complete"
-            self._write_receipt(directory / "receipt.json", record)
-        except (OSError, ValueError, TypeError):
-            record["state"] = "pending_reconcile"
-            return self._response(record, job, replayed=False)
-        return self._response(record, candidate, replayed=False)
-
     def _candidate(self, job, actor, payload, **revisions):
         """추가할 작업 이벤트를 만든다. **revisions는 이름 있는 버전 인자들을 모은 dict다."""
         return bundles.after(self.inputs, job, actor, "result_saved", request_id=payload["request_id"],
@@ -496,3 +289,254 @@ class ResultStore:
                     **{name: value[name] for name in ("source_revision", "graph_revision", "state_revision", "history_revision")}}
         except (OSError, ValueError, TypeError, StorageBusyError):
             return {"status": "unavailable", "source_revision": None, "graph_revision": None, "state_revision": None}
+
+
+class _ResultSave:
+    """접수한 결과 하나를 고정 입력과 대조하고 기존 WikiStore/OntologyStore로 저장한다.
+
+    만들 때 _submit이 이미 원본/작업 조정 잠금을 보유하고 있다. 실제 위키 잠금은 각 저장
+    함수가 잡으며 _before_commit에서 최종 확인을 한다. rule_checks.start의 순서는 실패했을 때
+    어느 규칙에서 멈췄는지 보고에 남으므로 검사 순서와 함께 유지한다.
+    """
+
+    def __init__(self, results, job, actor, payload, record, directory, authorize):
+        from core.modules.analysis_jobs.registration import registration
+
+        self.results, self.store, self.jobs = results, results.store, results.jobs
+        self.job, self.actor, self.payload, self.record = job, actor, payload, record
+        self.directory, self.authorize = directory, authorize
+        self.report = record["validation_report"]
+        self.stage, self.document = payload["stage"], payload["document"]
+        self.permission = inputs_limits.stage_permission(self.stage)
+        self.wiki = self.stage == "prepare_wiki"
+        self.registered = registration(job) is not None
+        self.authorship_entry_created = False
+
+    def run(self):
+        """입력 대조 → 저장 전 검사 → 실제 저장 → 영수증 연결 순서로 처리한다."""
+        self._open_input()
+        self._check_input()
+        if self.payload.get("save") is False:
+            return self._keep_draft()
+        self._check_saveable()
+        # 실제 저장 뒤 이벤트 한도에 걸리지 않도록 같은 크기의 후보로 먼저 검사한다.
+        self.results._candidate(self.job, self.actor, self.payload, source_revision="0" * 64, graph_revision="0" * 64)
+        result, observed = self._save_wiki() if self.wiki else self._save_graph()
+        return self._finish(result, self._receipt(result, observed))
+
+    def _open_input(self):
+        """작업과 권한을 다시 확인하고 고정 입력 묶음과 저장할 본문을 읽는다."""
+        rule_checks.start(self.report, "R-A01")
+        if self.results.rulesets is None:
+            raise ResultError("ruleset_unavailable")
+        payload = self.payload
+        rule_checks.start(self.report, "R-A02")
+        self.job, self.actor = bundles.opened(self.results.inputs, self.job["job_id"], self.job["tenant"],
+            self.job["user_id"], payload["run_id"], self.authorize, self.permission, payload["expected_job_revision"])
+        # 재추출 작업은 실제 결과 초안만 제출하며 canonical 적용은 추출안의 명시 apply로 남긴다.
+        from core.modules.analysis_proposals.executions import ensure_proposal_job_draft
+        ensure_proposal_job_draft(self.store, self.job, self.actor, payload, rulesets=self.results.rulesets)
+        try:
+            self.manifest, _, self.components = bundles.load_locked(
+                self.results.inputs, self.job, payload["bundle_id"], payload["bundle_revision"])
+        except FileNotFoundError as error:
+            # 고정 입력을 읽는 단계라 아직 위키나 그래프를 저장하지 않았다.
+            raise ResultError("not_found") from error
+        self.content = self._content()
+
+    def _content(self):
+        """등록 작업의 본문은 고정 입력에 보관한 변환 글과 같아야 한다."""
+        preserved = self.components.get("data/registration.md")
+        content = self.payload.get("content")
+        if "content_ref" in self.payload:
+            reference = self.payload["content_ref"]
+            validation.content_reference(reference)
+            descriptor = self.manifest["components"].get("data/registration.md", {})
+            if not self.wiki or not self.registered or reference["sha256"] != descriptor.get("sha256"):
+                raise ResultError("preservation_content_mismatch")
+            content = preserved
+        if self.wiki and self.registered and (content != preserved or type(content) is not str):
+            raise ResultError("preservation_content_mismatch")
+        return content
+
+    def _check_input(self):
+        """제출이 고정 입력의 단계·문서·규약·판본과 같은지 확인하고 보고에 남긴다."""
+        job, payload, manifest, report = self.job, self.payload, self.manifest, self.report
+        # 위키 작성용 입력으로 그래프를 저장하거나, 다른 문서를 대상으로 바꾸는 것을 막는다.
+        if (manifest["stage"] != self.stage or manifest["target_document"] != self.document
+                or ("wiki" if self.wiki else "ontology") not in job["outputs"]
+                or self.document not in {target["document"] for target in job["targets"]}):
+            raise ResultError("input_scope_mismatch")
+        rule_checks.mark(report, "R-A02", "pass", "authorized_live_job_and_bundle_scope")
+        rule_checks.run(report, "R-A01", lambda: self.results.rulesets.validate_reference(job["tenant"], manifest["ruleset_ref"]))
+        report["basis"] = {key: payload[key] for key in ("job_id", "run_id", "bundle_id", "bundle_revision", "document")}
+        report["basis"].update(ruleset_ref=manifest["ruleset_ref"], source_revision=payload["expected_revision"],
+                               submission_sha256=canonical_json_hash(payload.get("submission", self.content)),
+                               schema_version=payload.get("submission", {}).get("schema_version"),
+                               analysis_basis_revision=manifest.get("analysis_basis_revision"))
+        rule_checks.start(report, "R-A04")
+        if not manifest["input_ready"]:
+            raise ResultError("input_incomplete")
+        rule_checks.mark(report, "R-A04", "pass", "fixed_required_components_available_not_model_comprehension")
+        # _submit이 원시 제출을 먼저 보관한 다음 여기로 온다. 잘못된 실행 신고도 확인할 근거를 남긴다.
+        rule_checks.start(report, "R-A05")
+        self.execution = validation.execution_report(payload.get("execution"))
+        # 여러 문서의 입력 기록 중 이번 대상 문서에 해당하는 하나를 고른다.
+        self.target = next(item for item in manifest["dependency"]["documents"] if item["document"] == self.document)
+        self.source_revision = self.target.get("source_revision")
+        rule_checks.start(report, "R-A03")
+        if payload["expected_revision"] != self.source_revision or not self.wiki and (
+                payload["expected_state_revision"] not in (None, self.target.get("state_revision"))):
+            raise ResultError("conflict")
+        rule_checks.start(report, "R-A05")
+        diagnostic_reports.validate(payload.get("diagnostics"), manifest, self.components, payload)
+        self.record["diagnostics"] = diagnostic_reports.observation(payload, manifest, validated=True,
+            submission_hash=report["basis"]["submission_sha256"])
+        report["semantic"] = diagnostic_reports.semantic_summary(payload.get("diagnostics"))
+
+    def _incomplete_reading(self) -> bool:
+        diagnostics = self.payload.get("diagnostics")
+        return bool(self.wiki and diagnostics and (diagnostics["unread_ranges"] or diagnostics["omissions"]))
+
+    def _check_current(self):
+        """위키 잠금 안에서 권한·원본·실행 사용권·입력 판본이 지금도 같은지 확인한다."""
+        rule_checks.start(self.report, "R-A02")
+        current = records.authorized(lambda: self.authorize(self.permission), self.job["tenant"], self.job["user_id"])
+        commands.check_basis(self.jobs, self.job["source_ref"])
+        commands.live(self.jobs, self.job, self.payload["run_id"])
+        rule_checks.start(self.report, "R-A03")
+        bundles.validate_current_locked(self.results.inputs, self.job, self.manifest, current)
+        return current
+
+    def _write_receipt(self):
+        self.results._write_receipt(self.directory / "receipt.json", self.record)
+
+    def _keep_draft(self):
+        """초안 보존은 저장/승인이 아니다. 현재 권한·기준을 검사한 뒤 보고 영수증만 기록한다."""
+        with self.store._write_lock():
+            self._check_current()
+            rule_checks.mark(self.report, "R-A03", "pass", "current_fixed_basis_checked_draft_only")
+            self.report.pop("active_rule", None)
+            # 초안에는 그래프 검사를 실행하지 않는다. 신고된 미독도 숨기지 않는다.
+            if self._incomplete_reading():
+                rule_checks.mark(self.report, "R-A04", "fail", "diagnostic_input_incomplete")
+            self.record.update(state="draft", saved=False)
+            self._write_receipt()
+        return self.results._response(self.record, self.job, replayed=False)
+
+    def _check_saveable(self):
+        # 위키 본문 준비의 미독·누락은 자동 차단한다. 관계 추출의 미독·누락은 저장하고 진단으로
+        # 검토 화면에 남긴다(D-191). 의미상 의심만으로 전체 그래프를 거부하지 않는다.
+        rule_checks.start(self.report, "R-A04")
+        if self._incomplete_reading():
+            raise ResultError("diagnostic_input_incomplete")
+        if self.wiki:
+            if self.registered:
+                # 기준을 다시 잡아도 최초 등록 후 사람이 편집한 판본은 변환본으로 교체할 수 없다.
+                first = records.read(self.jobs, self.jobs.job_root(self.job["job_id"]) / "conversion.json")["first_markdown"]
+                if first is not None and (first["document"] != self.document or first["revision"] != self.source_revision):
+                    raise ResultError("conflict")
+            return
+        if "wiki" in self.job["outputs"]:
+            # 본문→그래프 작업에서는 앞서 같은 실행에서 저장한 위키의 영수증이 필요하다.
+            predecessor = repository.wiki_receipt(self.results, self.job, self.document, self.source_revision,
+                                                  history_revision=self.target.get("history_revision"))
+            if self.manifest.get("previous_result") != predecessor:
+                raise ResultError("wiki_result_required")
+        submission = self.payload["submission"]
+        source = diagnostic_reports.source_text(self.manifest, self.components, self.payload)
+        rule_checks.graph_checks(self.report, submission, source, self.document, self.source_revision,
+                                 lambda: validation.graph_submission(self.results.rulesets, submission))
+
+    def _before_commit(self):
+        """저장 함수가 위키 잠금을 잡은 뒤, 실제 자료 변경 직전에 호출하는 함수다."""
+        self.actor = self._check_current()
+        if self.wiki:
+            history = self.store._document_path(self.store.history_dir, self.document)
+            self.authorship_entry_created = not (history / "changes.json").exists()
+        rule_checks.mark(self.report, "R-A03", "pass", "current_fixed_basis_and_storage_cas_checked")
+        rule_checks.mark(self.report, "R-A05", "pass", "schema_and_canonical_storage_validation_completed")
+        self.report.pop("active_rule", None)
+        self.report["automatic"] = "passed"
+        for check in self.report["checks"]:
+            check["status"] = "passed"
+        self._write_receipt()
+
+    def _save_wiki(self) -> tuple:
+        rule_checks.start(self.report, "R-A05")
+        observed = {}
+
+        def observe_saved(revision):
+            # 다른 쓰기가 끼어들기 전에 저장한 판본의 검토·이력 버전을 함께 읽는다.
+            observed.update(self.results._observe({"document": self.document, "source_revision": revision,
+                                                   "graph_revision": None}, self.actor, locked=True))
+
+        # before_commit은 여기서 실행하지 않고 함수 자체를 넘긴다.
+        # WikiStore가 잠금을 보유한 정확한 시점에 이 함수를 실행해야 하기 때문이다.
+        saved = self.store.save(self.document, self.content, expected_revision=self.source_revision,
+                                before_commit=self._before_commit, _observe_saved=observe_saved, actor=self.actor,
+                                origin={"kind": "ai", "tool": "analysis", "job_id": self.job["job_id"],
+                                        "run_id": self.job["run_id"]},
+                                reason="preserve_source" if self.registered else "analysis_wiki")
+        return {"source_revision": saved.revision, "graph_revision": None, "changed": saved.changed,
+                "history_entry": saved.history_path.name if saved.history_path is not None else None,
+                "cleanup_failures": cleanup_details(self.store.data_dir, saved.cleanup_failures),
+                "audit_status": saved.audit_status, "audit_error": saved.audit_error}, observed
+
+    def _save_graph(self) -> tuple:
+        # 새 분석 계획은 전체 재추출 요청이다. 같은 내용도 새 세대로 저장해
+        # 이전 승인과 새 실행의 검토 상태가 섞이지 않게 한다. 옛 작업의 no-op은 유지한다.
+        generation = {"force_generation": True} if self.job["events"][0]["details"].get("analysis_plan") else {}
+        rule_checks.start(self.report, "R-A05")
+        result = OntologyStore(self.store).generate(self.document, self.source_revision,
+            **self.payload["submission"], **generation,
+            expected_state_revision=self.target["state_revision"], before_commit=self._before_commit)
+        observed = self.results._observe({"document": self.document, "source_revision": result["source_revision"],
+                                          "graph_revision": result["graph_revision"]}, self.actor)
+        return result, observed
+
+    def _receipt(self, result, observed) -> dict:
+        """실제로 저장한 판본과 그때의 입력·규약을 가리키는 영수증을 만든다."""
+        manifest, payload = self.manifest, self.payload
+        receipt = {"document": self.document, "stage": self.stage, "source_revision": result["source_revision"],
+            "graph_revision": result["graph_revision"], "state_revision": None, "changed": result["changed"],
+            "ruleset_ref": manifest["ruleset_ref"], "bundle_id": payload["bundle_id"],
+            "bundle_revision": payload["bundle_revision"], "payload_hash": self.record["payload_hash"],
+            "source_ref": self.job["source_ref"], "extraction_ref": manifest["dependency"]["extraction"],
+            "previous_result": manifest.get("previous_result"), "review_status": "unreviewed",
+            "execution": self.execution, "analysis_basis_revision": manifest.get("analysis_basis_revision"),
+            "history_entry": result.get("history_entry")}
+        if self.wiki:
+            receipt["authorship_entry_created"] = self.authorship_entry_created and result["changed"]
+            if result["audit_status"] != "recorded":
+                # 본문은 저장됐고 작성 이력만 확정되지 않았다. 정상 영수증의 모양은 바꾸지 않는다.
+                receipt.update(audit_status=result["audit_status"], audit_error=result["audit_error"])
+        if observed["status"] == "current":
+            receipt["state_revision"] = observed["state_revision"]
+            receipt["history_revision"] = observed["history_revision"]
+        # 저장 함수의 source/graph revision과, 그 뒤 관측한 검토 상태의 시점을 구분한다.
+        receipt.update(state_revision_basis="post_save_snapshot", base_state_revision=self.target.get("state_revision"),
+                       actor=self.actor, recorded_at=self.jobs._now().isoformat())
+        return receipt
+
+    def _finish(self, result, receipt):
+        """저장 성공을 먼저 남기고 작업 이력과 완료 영수증을 잇는다."""
+        record = self.record
+        record.update(saved=True, receipt=receipt, cleanup_failures=result["cleanup_failures"])
+        try:
+            # 파일 기록 순서는 중요하다: 실제 성공 증거 → 작업 이력 연결 → 완료 영수증.
+            # 마지막 파일을 쓰다가 끊겨도 앞의 성공 증거로 '자료는 저장됨'을 확인할 수 있다.
+            # Canonical 저장이 반환한 revision을 별도로 남긴다. 영수증 실패가 저장 재실행을 유도하지 않는다.
+            records.write(self.jobs, self.directory / "saved.json", record)
+            if self.wiki and self.registered:
+                from core.modules.analysis_jobs.registration import confirm
+                confirm(self.jobs, self.job, receipt)
+            candidate = self.results._candidate(self.job, self.actor, self.payload,
+                source_revision=receipt["source_revision"], graph_revision=receipt["graph_revision"])
+            self.jobs._write(records.state_path(self.jobs, self.job["job_id"]), candidate)
+            record["state"] = "complete"
+            self._write_receipt()
+        except (OSError, ValueError, TypeError):
+            record["state"] = "pending_reconcile"
+            return self.results._response(record, self.job, replayed=False)
+        return self.results._response(record, candidate, replayed=False)

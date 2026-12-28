@@ -671,21 +671,121 @@ class NotificationStore:
                         updated += inserted
                 return dict(updated=updated)
 
-    def mutate(self, workflow_id, operation, body, authorize):
+    @staticmethod
+    def _request_payload(operation, body):
+        """요청의 멱등 지문과 이력에 쓸 값. 새 선택 필드를 생략한 구 요청의 지문을 바꾸지 않는다."""
         payload = body.model_dump(exclude={'profile'})
         payload = {key: item for key, item in payload.items() if key not in ('page', 'unit_id', 'whole_document') or item is not None}
-        # 새 선택 필드를 생략한 구 요청의 멱등 지문을 바꾸지 않는다.
         if operation == 'pages':
             payload['decisions'] = [{key: item for key, item in decision.items()
                                     if key not in ('correction_ref', 'page', 'unit_id', 'whole_document') or item is not None}
                                    for decision in payload['decisions']]
-        if operation == 'approve' and payload.get('correction_refs') is None:
-            payload.pop('correction_refs', None)
         if operation == 'approve':
             if payload.get('corrections_revision') is None:
                 payload.pop('corrections_revision', None)
-            if payload.get('correction_refs') is not None:
+            if payload.get('correction_refs') is None:
+                payload.pop('correction_refs', None)
+            else:
                 payload['correction_refs'] = [dict(**target(item), correction_ref=item['correction_ref']) for item in payload['correction_refs']]
+        return payload
+
+    def _apply_pages(self, value, body):
+        """쪽별 확인 결과를 반영한다. 보고 있던 수정본이 바뀌었거나 읽지 못한 쪽은 승인할 수 없다."""
+        if value['state'] != 'review':
+            raise JobConflictError('approval_already_final')
+        decisions = {target_key(entry): entry.state for entry in body.decisions}
+        if len(decisions) != len(body.decisions) or set(decisions) - {target_key(p) for p in value['pages']}:
+            raise JobValidationError('Only distinct workflow content targets may be selected.')
+        by_page = {target_key(page): page for page in value['pages']}
+        from core.modules.analysis_plans.corrections import needs_input
+        report = self._conversion(value['conversion_ref'])
+        for entry in body.decisions:
+            current_ref = by_page[target_key(entry)].get('correction_ref')
+            observed_ref = entry.correction_ref.model_dump() if entry.correction_ref else None
+            if ((entry.state == 'usable' and current_ref != observed_ref)
+                    or (observed_ref is not None and current_ref != observed_ref)):
+                raise JobConflictError('correction_basis_changed')
+            if entry.state == 'usable' and current_ref is None and needs_input(report, target(entry)):
+                raise JobConflictError('content_input_required')
+        value['pages'] = [dict(p, state=decisions.get(target_key(p), p['state'])) for p in value['pages']]
+
+    def _apply_approve(self, value, body):
+        """모든 쪽을 확인한 변환과 저장할 문서를 고정해 작업을 승인한다."""
+        if value['state'] != 'review' or not value['pages'] or any(p['state'] != 'usable' for p in value['pages']):
+            raise JobConflictError('page_approval_required')
+        expected_corrections = [dict(**target(page), correction_ref=page['correction_ref'])
+                                for page in value['pages'] if page.get('correction_ref')]
+        observed_corrections = [item.model_dump(exclude_none=True) for item in body.correction_refs or []]
+        same_corrections = sorted(expected_corrections, key=target_key) == sorted(observed_corrections, key=target_key)
+        if (body.corrections_revision is not None
+                and body.corrections_revision != selection_revision(value['pages'])
+                or (body.corrections_revision is None or body.correction_refs is not None) and not same_corrections):
+            raise JobConflictError('correction_basis_changed')
+        if body.target_document:
+            if value['target_document'] not in (None, body.target_document):
+                raise JobConflictError('target_changed')
+            value['target_document'] = self._target(body.target_document)
+        if not value['target_document']:
+            raise JobValidationError('An explicit target document is required before approval.')
+        from core.modules.analysis_plans.corrections import effective_parts
+        report = self._conversion(value['conversion_ref'])
+        effective_parts(report, self._corrections(value, report))
+        value['approval'] = dict(request_id=body.request_id, approved_at=self.now(), actor=self.actor,
+            device_id=body.device_id, device_name=body.device_name, source_ref=value['source_ref'],
+            conversion_ref=value['conversion_ref'], target_document=value['target_document'],
+            pages=[dict(page) for page in value['pages']])
+        value['state'] = 'approved'
+
+    def _apply_claim(self, value, body):
+        """승인한 작업의 실행 사용권을 이 기기에 준다. 끝난 실행만 다시 가져올 수 있다."""
+        execution = value.get('execution') or {}
+        if body.reclaim and value['state'] in ('claimed', 'failed', 'stopped', 'running'):
+            if not value.get('approval') or not execution.get('claim_id') or not execution.get('claimed_at'):
+                raise JobConflictError('approval_required')
+            if execution.get('job_id'):
+                self._check_reclaimable(execution['job_id'])
+            if not execution.get('consumed') and claim_expiry(execution) > self.clock():
+                raise JobConflictError('already_claimed')
+        elif body.reclaim or value['state'] != 'approved':
+            raise JobConflictError('already_claimed' if value.get('execution') else 'approval_required')
+        value['execution'] = dict(claim_id=uuid4().hex, device_id=body.device_id, device_name=body.device_name,
+            claimed_at=self.now(), job_id=execution.get('job_id'), consumed=False, run_id=None)
+        value['state'] = 'claimed'
+
+    def _check_reclaimable(self, job_id):
+        from core.modules.analysis_jobs.store import JobStore
+        from core.modules.analysis_jobs import queries
+        jobs = JobStore(self.store, rulesets=self.rulesets, clock=self.clock)
+        job = records.owned_state(jobs, job_id, *self.scope[:2])
+        if job['state'] == 'cancelled':
+            raise JobConflictError('job_cancelled')
+        status = queries.project(jobs, job)
+        if status['result_summary']['status'] == 'complete':
+            raise JobConflictError('already_completed')
+        if status['lease_status'] == 'active' and job['reported_status'] not in ('failed', 'stopped'):
+            raise JobConflictError('already_claimed')
+
+    def _apply_execution(self, value, body):
+        """사용권으로 만든 분석 작업이 승인한 자료·문서와 같은지 확인하고 연결한다."""
+        execution = value.get('execution') or {}
+        if execution.get('claim_id') != body.claim_id:
+            raise JobConflictError('execution_claim_changed')
+        from core.modules.analysis_jobs.store import JobStore
+        from core.modules.analysis_jobs.registration import registration
+        jobs = JobStore(self.store, rulesets=self.rulesets, clock=self.clock)
+        job = records.owned_state(jobs, body.job_id, *self.scope[:2])
+        registered = registration(job)
+        if (not registered or registered['conversion_ref'] != value['conversion_ref']
+                or {k: job['source_ref'][k] for k in SOURCE_KEYS} != value['source_ref']
+                or job['request_id'] != value['resume_request_id']
+                or job['targets'][0]['document'] != value['target_document']):
+            raise JobConflictError('execution_basis_changed')
+        if execution.get('job_id') not in (None, body.job_id):
+            raise JobConflictError('execution_already_linked')
+        execution['job_id'] = body.job_id
+
+    def mutate(self, workflow_id, operation, body, authorize):
+        payload = self._request_payload(operation, body)
         digest = canonical_json_hash(dict(workflow_id=workflow_id, operation=operation, **payload))
         with self.sources._coordination_lock(create=True):
             self.actor = records.authorized(authorize, *self.scope[:2])
@@ -705,97 +805,12 @@ class NotificationStore:
                 self._check(value, db=db)
                 if value['revision'] != body.expected_revision:
                     raise JobConflictError('conflict', current_revision=value['revision'])
-                if operation == 'pages':
-                    if value['state'] != 'review':
-                        raise JobConflictError('approval_already_final')
-                    decisions = {target_key(entry): entry.state for entry in body.decisions}
-                    if len(decisions) != len(body.decisions) or set(decisions) - {target_key(p) for p in value['pages']}:
-                        raise JobValidationError('Only distinct workflow content targets may be selected.')
-                    by_page = {target_key(page): page for page in value['pages']}
-                    from core.modules.analysis_plans.corrections import needs_input
-                    report = self._conversion(value['conversion_ref'])
-                    for entry in body.decisions:
-                        current_ref = by_page[target_key(entry)].get('correction_ref')
-                        observed_ref = entry.correction_ref.model_dump() if entry.correction_ref else None
-                        if ((entry.state == 'usable' and current_ref != observed_ref)
-                                or (observed_ref is not None and current_ref != observed_ref)):
-                            raise JobConflictError('correction_basis_changed')
-                        if entry.state == 'usable' and current_ref is None and needs_input(report, target(entry)):
-                            raise JobConflictError('content_input_required')
-                    value['pages'] = [dict(p, state=decisions.get(target_key(p), p['state'])) for p in value['pages']]
-                elif operation == 'corrections':
+                change = {'pages': self._apply_pages, 'approve': self._apply_approve, 'claim': self._apply_claim,
+                          'execution': self._apply_execution}.get(operation)
+                if operation == 'corrections':
                     correction_ref = self._correct(db, value, body, authorize)
-                elif operation == 'approve':
-                    if value['state'] != 'review' or not value['pages'] or any(p['state'] != 'usable' for p in value['pages']):
-                        raise JobConflictError('page_approval_required')
-                    expected_corrections = [dict(**target(page), correction_ref=page['correction_ref'])
-                                            for page in value['pages'] if page.get('correction_ref')]
-                    observed_corrections = [item.model_dump(exclude_none=True) for item in body.correction_refs or []]
-                    if body.corrections_revision is not None:
-                        if body.corrections_revision != selection_revision(value['pages']):
-                            raise JobConflictError('correction_basis_changed')
-                    elif sorted(expected_corrections, key=target_key) != sorted(observed_corrections, key=target_key):
-                        raise JobConflictError('correction_basis_changed')
-                    if body.correction_refs is not None and sorted(expected_corrections, key=target_key) != sorted(observed_corrections, key=target_key):
-                        raise JobConflictError('correction_basis_changed')
-                    if body.target_document:
-                        if value['target_document'] not in (None, body.target_document):
-                            raise JobConflictError('target_changed')
-                        value['target_document'] = self._target(body.target_document)
-                    if not value['target_document']:
-                        raise JobValidationError('An explicit target document is required before approval.')
-                    from core.modules.analysis_plans.corrections import effective_parts
-                    report = self._conversion(value['conversion_ref'])
-                    effective_parts(report, self._corrections(value, report))
-                    value['approval'] = dict(request_id=body.request_id, approved_at=self.now(), actor=self.actor,
-                        device_id=body.device_id, device_name=body.device_name, source_ref=value['source_ref'],
-                        conversion_ref=value['conversion_ref'], target_document=value['target_document'],
-                        pages=[dict(page) for page in value['pages']])
-                    value['state'] = 'approved'
-                elif operation == 'claim':
-                    if value['state'] == 'approved' and not body.reclaim:
-                        pass
-                    elif body.reclaim and value['state'] in ('claimed', 'failed', 'stopped', 'running'):
-                        execution = value.get('execution') or {}
-                        if not value.get('approval') or not execution.get('claim_id') or not execution.get('claimed_at'):
-                            raise JobConflictError('approval_required')
-                        if execution.get('job_id'):
-                            from core.modules.analysis_jobs.store import JobStore
-                            from core.modules.analysis_jobs import queries
-                            jobs = JobStore(self.store, rulesets=self.rulesets, clock=self.clock)
-                            job = records.owned_state(jobs, execution['job_id'], *self.scope[:2])
-                            if job['state'] == 'cancelled':
-                                raise JobConflictError('job_cancelled')
-                            status = queries.project(jobs, job)
-                            if status['result_summary']['status'] == 'complete':
-                                raise JobConflictError('already_completed')
-                            if status['lease_status'] == 'active' and job['reported_status'] not in ('failed', 'stopped'):
-                                raise JobConflictError('already_claimed')
-                        if not execution.get('consumed') and claim_expiry(execution) > self.clock():
-                            raise JobConflictError('already_claimed')
-                    else:
-                        raise JobConflictError('already_claimed' if value.get('execution') else 'approval_required')
-                    prior = value.get('execution') or {}
-                    value['execution'] = dict(claim_id=uuid4().hex, device_id=body.device_id, device_name=body.device_name,
-                        claimed_at=self.now(), job_id=prior.get('job_id'), consumed=False, run_id=None)
-                    value['state'] = 'claimed'
-                elif operation == 'execution':
-                    execution = value.get('execution') or {}
-                    if execution.get('claim_id') != body.claim_id:
-                        raise JobConflictError('execution_claim_changed')
-                    from core.modules.analysis_jobs.store import JobStore
-                    from core.modules.analysis_jobs.registration import registration
-                    jobs = JobStore(self.store, rulesets=self.rulesets, clock=self.clock)
-                    job = records.owned_state(jobs, body.job_id, *self.scope[:2])
-                    registered = registration(job)
-                    if (not registered or registered['conversion_ref'] != value['conversion_ref']
-                            or {k: job['source_ref'][k] for k in SOURCE_KEYS} != value['source_ref']
-                            or job['request_id'] != value['resume_request_id']
-                            or job['targets'][0]['document'] != value['target_document']):
-                        raise JobConflictError('execution_basis_changed')
-                    if execution.get('job_id') not in (None, body.job_id):
-                        raise JobConflictError('execution_already_linked')
-                    execution['job_id'] = body.job_id
+                elif change is not None:
+                    change(value, body)
                 else:
                     raise JobValidationError('Unknown notification operation.')
                 value['updated_at'] = self.now()
