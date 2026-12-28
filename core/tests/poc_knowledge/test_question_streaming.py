@@ -1,7 +1,6 @@
 """부분 답변은 공개 content만 표시하고 최종 검증·저장 경계를 유지한다."""
 
 import asyncio
-from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -277,13 +276,6 @@ class AnswerStreamLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all("s1:2:2" not in value for value in previews))
         self.assertEqual(len(adapter.calls), 2)
         self.assertTrue(all(call["options"]["stream_answer"] for call in adapter.calls))
-
-    async def test_experimental_draft_path_keeps_previous_no_stream_boundary(self):
-        owner = FakeOwner(self.root / "experimental", [evidence()])
-        answer = step("answer", content="검증 본문 [[s1:2:2]]", evidence_ids=["s1:2:2"])
-        adapter = FakeAdapter([step("read", material_id="d1"), answer, deepcopy(answer)])
-        await run_grounded_model(owner, adapter, handoff_fixture(), check_draft=True)
-        self.assertTrue(all(call["options"]["stream_answer"] is False for call in adapter.calls))
 
     async def test_partial_body_does_not_bypass_final_evidence_validation(self):
         owner = self.owner()

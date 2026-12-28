@@ -188,21 +188,13 @@ class GroundedQuoteCheckTests(unittest.IsolatedAsyncioTestCase):
             prompt = grounding_prompt(current, reads, cache_layout=True)
             self.assertEqual(_cache_prefix_characters(prompt, current), prompt.index(CACHE_BOUNDARY))
 
-    async def test_support_report_is_off_by_default_and_not_with_draft_check(self):
+    async def test_support_report_is_off_by_default(self):
         owner = FakeOwner(self.root / "run", [evidence("s1:2:2")])
         adapter = FakeAdapter([step("read", material_id="d1", start_line=2, line_count=1),
             step("answer", content="키가 필요합니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])])
         result, _ = await run_grounded_model(owner, adapter, self.handoff)
         self.assertNotIn("support", result)
         self.assertNotIn("support", adapter.calls[0]["schema"]["properties"])
-        with self.assertRaises(AIAdapterError):
-            await run_grounded_model(FakeOwner(self.root / "other"), FakeAdapter([]), self.handoff,
-                                     report_support=True, check_draft=True)
-
-    async def test_option_cannot_be_combined_with_draft_check(self):
-        with self.assertRaises(AIAdapterError):
-            await run_grounded_model(FakeOwner(self.root / "run"), FakeAdapter([]), self.handoff,
-                                     check_quotes=True, check_draft=True)
 
 
 if __name__ == "__main__":

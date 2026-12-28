@@ -244,7 +244,7 @@ class CitationTransportClientTests(unittest.IsolatedAsyncioTestCase):
         original = response_fixture(); wire = compact_initial_citations(original); handoff = self.handoff(wire)
         with TemporaryDirectory() as directory:
             owner = FakeOwner(directory, [wire]); adapter = FakeAdapter([step("answer", content="Conditions remain [[c1:1]].", evidence_ids=["c1:1"])])
-            result, _ = await run_grounded_model(owner, adapter, handoff, select_tools=True, compact_versions=False)
+            result, _ = await run_grounded_model(owner, adapter, handoff, select_tools=True)
             self.assertEqual(result["value"]["citations"], [original["citations"][1]["citation"]])
             self.assertEqual(len(adapter.calls), 1)
             self.assertNotIn("quote_ref", adapter.calls[0]["prompt"])
@@ -323,7 +323,7 @@ class CitationTransportHTTPTests(ServerFixture):
                 owner.queries.append(deepcopy(query)); return fixture.evidence(execution, **query)[1]["evidence"]
         with TemporaryDirectory() as directory:
             owner = HttpOwner(directory); adapter = FakeAdapter([step("answer", content=f"A uses B [[{identifier}]].", evidence_ids=[identifier])])
-            result, _ = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"], select_tools=True, compact_versions=False))
+            result, _ = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"], select_tools=True))
             payload = self.answer_payload(execution, {"evidence": wire}, ids=result["evidence_ids"], citations=result["value"]["citations"])
             payload["content"] = result["value"]["content"]
             payload["execution"]["output_sha256"] = sha256(payload["content"].encode()).hexdigest()

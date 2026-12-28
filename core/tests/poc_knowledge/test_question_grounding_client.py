@@ -13,7 +13,7 @@ from jsonschema import Draft202012Validator
 from core.client.ai.contracts import AIAdapterError
 from core.client.question import _QuestionExecution, QuestionClientError
 from core.client.question_ai import assemble_question, answer_payload, question_answer_schema
-from core.client.question_grounding import grounding_prompt, initial_grounding_prompt, run_grounded_model, _draft_max_characters, MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA
+from core.client.question_grounding import grounding_prompt, run_grounded_model, MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.personal.question_grounding import INSTRUCTIONS
@@ -43,15 +43,6 @@ def step(action, **values):
               "line_count": None, "start_character": None, "character_count": None,
               "offset": None, "limit": None, "content": None, "evidence_ids": []}
     return {**result, **values}
-
-
-def covered(action, *, parts=(), covers=(), answers=(), **values):
-    return {**step(action, **values), "parts": list(parts), "covers": list(covers), "answers": list(answers)}
-
-
-def part_answer(number, text, ids=(), status="supported", source_context=()):
-    return {"part": number, "status": status, "text": text, "evidence_ids": list(ids),
-            "source_context": list(source_context)}
 
 
 def evidence(identifier="s1:2:2", quote="Verification is enabled only when a key is configured."):
@@ -155,19 +146,18 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         owner = FakeOwner(self.root / "run", [first, second])
         adapter = FakeAdapter([step("search", query="ArtifactVerifyKey"),
             step("read", material_id="d1", start_line=3, line_count=1),
-            step("answer", content="검증키 설정이 필요합니다. [[s1:2:2]]", evidence_ids=["s1:2:2"]),
             step("answer", content="검증키 설정이 필요합니다. [[s1:2:2]] 미서명 파일은 중단합니다. [[s1:3:3]]",
                  evidence_ids=["s1:3:3", "s1:2:2"])])
-        result, prompt = await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
-        self.assertEqual(len(adapter.calls), 4)
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertEqual(len(adapter.calls), 3)
         self.assertEqual([q["action"] for q in owner.queries], ["search", "read"])
         self.assertEqual(result["value"]["citations"], [first["citations"][0]["citation"], second["citations"][0]["citation"]])
         self.assertEqual(result["execution"]["question_evidence_reads"], 2)
         reports = result["execution"]["token_usage"]["reports"]
-        self.assertEqual(sum(r["tokens"]["input_tokens"] for r in reports), 100)
-        self.assertEqual(sum(r["tokens"]["output_tokens"] for r in reports), 10)
-        self.assertEqual(sum(r["tokens"]["cached_input_tokens"] for r in reports), 6)
-        self.assertEqual(len(result["execution"]["question_invocations"]), 4)
+        self.assertEqual(sum(r["tokens"]["input_tokens"] for r in reports), 60)
+        self.assertEqual(sum(r["tokens"]["output_tokens"] for r in reports), 6)
+        self.assertEqual(sum(r["tokens"]["cached_input_tokens"] for r in reports), 3)
+        self.assertEqual(len(result["execution"]["question_invocations"]), 3)
         self.assertNotIn("a" * 64, adapter.calls[1]["prompt"])
         self.assertIn(first["items"][0]["text"], adapter.calls[1]["prompt"])
         self.assertIn(second["items"][0]["text"], prompt)
@@ -176,8 +166,6 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["execution"]["output_sha256"], sha256(payload["content"].encode()).hexdigest())
         self.assertEqual(payload["evidence_ids"], ["s1:2:2", "s1:3:3"])
         self.assertEqual(payload["content"], "검증키 설정이 필요합니다. [1] 미서명 파일은 중단합니다. [2]")
-        self.assertIn("proposed_draft_not_evidence", prompt)
-        self.assertEqual(result["execution"]["question_answer_check"]["draft_step"], 2)
         self.assertTrue(all(not value["allow_preview"] for kind, value in owner.events if kind == "model_preview_setting"))
         previews = [value["content"] for kind, value in owner.events if kind == "answer_preview"]
         self.assertEqual(previews, [payload["content"]])
@@ -185,9 +173,9 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_each_step_has_its_own_prompt_raw_output_and_metadata_artifact(self):
         owner = FakeOwner(self.root / "run", [evidence()])
         answer = step("answer", content="확인했습니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])
-        values = [step("read", material_id="d1"), answer, deepcopy(answer)]
+        values = [step("read", material_id="d1"), answer]
         adapter = FakeAdapter(values)
-        await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+        await run_grounded_model(owner, adapter, self.handoff)
         for index, call in enumerate(adapter.calls):
             raw = json.loads((owner.directory / f"evidence-model-{index:02d}.json").read_bytes())
             self.assertEqual(raw["value"], values[index])
@@ -196,73 +184,27 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(metadata["prompt_sha256"], sha256((call["directory"] / "prompt.txt").read_bytes()).hexdigest())
             self.assertEqual(metadata["output_sha256"], sha256((call["directory"] / "result.json").read_bytes()).hexdigest())
 
-    async def test_draft_check_can_read_a_missing_condition_before_final_answer(self):
-        first = evidence("s1:2:2", "The gate opens after inspection.")
-        second = evidence("s1:8:8", "The gate stays closed if temperature exceeds its limit.")
-        first["read_window"] = {"returned_ranges": [[2, 2]], "remaining_ranges": [[8, 8]],
-                                "unavailable_ranges": [], "next_start_line": 8}
-        owner = FakeOwner(self.root / "check-read", [first, second])
-        draft = step("answer", content="점검 후 열립니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])
-        final = step("answer", content="점검 후 열리지만 [[s1:2:2]] 온도 한도 초과 시에는 닫힙니다. [[s1:8:8]]",
-                     evidence_ids=["s1:8:8", "s1:2:2"])
-        adapter = FakeAdapter([step("read", material_id="d1", start_line=2), draft,
-                               step("read", material_id="d1", start_line=8), final])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
-        self.assertEqual([q["start_line"] for q in owner.queries], [2, 8])
-        self.assertIn("proposed_draft_not_evidence", adapter.calls[2]["prompt"])
-        self.assertIn("remaining_ranges", adapter.calls[2]["prompt"])
-        self.assertIn(second["items"][0]["text"], adapter.calls[3]["prompt"])
-        self.assertNotIn('"content":"점검 후 열립니다.', adapter.calls[3]["prompt"])
-        self.assertIn("superseded_after_additional_read", adapter.calls[3]["prompt"])
-        self.assertEqual(result["value"]["content"], "점검 후 열리지만 [1] 온도 한도 초과 시에는 닫힙니다. [2]")
-        self.assertEqual(result["evidence_ids"], ["s1:2:2", "s1:8:8"])
-        self.assertEqual(result["execution"]["question_answer_check"],
-                         {"draft_step": 1, "final_step": 3, "independent_expert_validation": False})
-        self.assertEqual(sum(value.get("phase") == "answer_checking" for _, value in owner.events), 1)
-
-    async def test_default_keeps_adopted_renderer_without_experimental_model_contract(self):
+    async def test_answer_is_rendered_in_two_model_calls(self):
         owner = FakeOwner(self.root / "default", [evidence()])
         adapter = FakeAdapter([step("read", material_id="d1"),
             step("answer", content="확인 [[s1:2:2]]", evidence_ids=["s1:2:2"])])
-        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        result, _ = await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(len(adapter.calls), 2)
         self.assertEqual(result["value"]["content"], "확인 [1]")
         self.assertEqual(result["evidence_ids"], ["s1:2:2"])
-        self.assertIsNone(result["execution"]["question_answer_check"]["draft_step"])
-        self.assertFalse(any(value.get("phase") == "answer_checking" for _, value in owner.events))
-        self.assertNotIn("Your first answer is a proposed draft", prompt)
-        self.assertNotIn("question_coverage", result["execution"])
         self.assertEqual(adapter.calls[0]["prompt"], assemble_question(self.handoff, record_for(self.handoff)))
-        self.assertNotIn("parts", adapter.calls[0]["schema"]["properties"])
 
-    async def test_final_check_cannot_add_an_unread_citation_or_manual_number(self):
+    async def test_answer_cannot_add_an_unread_citation_or_manual_number(self):
         for index, final in enumerate((
             step("answer", content="근거 없는 조건 [[s1:8:8]]", evidence_ids=["s1:8:8"]),
             step("answer", content="수동 번호 [1]", evidence_ids=["s1:2:2"]),
         )):
-            owner = FakeOwner(self.root / f"invalid-check-{index}", [evidence()])
-            draft = step("answer", content="확인 [[s1:2:2]]", evidence_ids=["s1:2:2"])
-            adapter = FakeAdapter([step("read", material_id="d1"), draft, final])
+            owner = FakeOwner(self.root / f"invalid-answer-{index}", [evidence()])
+            adapter = FakeAdapter([step("read", material_id="d1"), final])
             with self.subTest(index=index), self.assertRaises(AIAdapterError):
-                await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
-            self.assertEqual(len(adapter.calls), 3)
+                await run_grounded_model(owner, adapter, self.handoff)
+            self.assertEqual(len(adapter.calls), 2)
             self.assertEqual(len(owner.queries), 1)
-
-    async def test_draft_limit_reserves_whole_utf8_and_json_escape_review_context(self):
-        maximum = _draft_max_characters(self.handoff, [], {})
-        self.assertGreater(maximum, 1000)
-        self.assertLess(maximum, 65000)
-        # 가장 비싼 JSON 제어문자와 한글/비BMP도 생성 후 자르지 않고 그대로 검사한다.
-        for character in ("\x00", "한", "\U0001f680"):
-            draft = {"content": character * maximum, "evidence_ids": []}
-            self.assertLessEqual(len(grounding_prompt(self.handoff, [], draft, check_draft=True).encode()), MAX_CONTEXT_BYTES)
-        answer = step("answer", content="한" * maximum)
-        owner = FakeOwner(self.root / "bounded-draft")
-        adapter = FakeAdapter([answer, deepcopy(answer)])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
-        self.assertEqual(result["value"]["content"], answer["content"])
-        self.assertEqual(adapter.calls[0]["schema"]["properties"]["content"]["maxLength"], maximum)
-        self.assertTrue(all(len(call["prompt"].encode()) <= MAX_CONTEXT_BYTES for call in adapter.calls))
 
     async def test_guarded_model_suppresses_step_preview_and_restores_existing_callback(self):
         events, callbacks = [], []
@@ -340,18 +282,18 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
     async def test_missing_usage_is_kept_unknown_in_individual_invocation(self):
         owner = FakeOwner(self.root / "run", [evidence()])
         answer = step("answer", content="범위 내 확인. [[s1:2:2]]", evidence_ids=["s1:2:2"])
-        adapter = FakeAdapter([step("search", query="key"), answer, deepcopy(answer)],
+        adapter = FakeAdapter([step("search", query="key"), answer],
                               usage_missing_at={2})
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+        result, _ = await run_grounded_model(owner, adapter, self.handoff)
         self.assertIsNone(result["execution"]["question_invocations"][1]["token_usage"])
-        self.assertEqual(len(result["execution"]["token_usage"]["reports"]), 2)
+        self.assertEqual(len(result["execution"]["token_usage"]["reports"]), 1)
 
     async def test_unknown_final_id_and_duplicate_ids_are_rejected_without_retry(self):
         for index, ids in enumerate((["s1:9:9"], ["s1:2:2", "s1:2:2"])):
             owner = FakeOwner(self.root / str(index), [evidence()])
             adapter = FakeAdapter([step("read", material_id="d1"), step("answer", content="답변", evidence_ids=ids)])
             with self.subTest(ids=ids), self.assertRaises(AIAdapterError) as caught:
-                await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+                await run_grounded_model(owner, adapter, self.handoff)
             self.assertEqual(caught.exception.code, "ai_invalid_result")
             self.assertEqual(len(adapter.calls), 2)
             self.assertEqual(len(owner.queries), 1)
@@ -369,7 +311,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
             adapter = FakeAdapter([step("read", material_id="d1"), step("answer", content="답변", evidence_ids=["s1:2:2"])])
             with self.subTest(change=change):
                 with self.assertRaises(AIAdapterError) as caught:
-                    await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+                    await run_grounded_model(owner, adapter, self.handoff)
                 self.assertEqual(caught.exception.code, "ai_invalid_result")
                 self.assertEqual(len(adapter.calls), 1)
 
@@ -378,7 +320,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         owner = FakeOwner(self.root / "run", [evidence(), changed])
         adapter = FakeAdapter([step("search", query="key"), step("read", material_id="d1")])
         with self.assertRaises(AIAdapterError) as caught:
-            await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+            await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(caught.exception.code, "ai_invalid_result")
         self.assertEqual(len(adapter.calls), 2)
 
@@ -389,19 +331,19 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
             owner = FakeOwner(self.root / str(index))
             adapter = FakeAdapter([value])
             with self.subTest(index=index), self.assertRaises(AIAdapterError):
-                await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+                await run_grounded_model(owner, adapter, self.handoff)
             self.assertEqual(len(adapter.calls), 1)
             self.assertEqual(owner.queries, [])
             self.assertTrue((owner.directory / "evidence-model-00.json").exists())
 
-    async def test_six_queries_force_draft_and_check_to_answer_with_no_extra_query(self):
+    async def test_six_queries_force_answer_with_no_extra_query(self):
         response = {**evidence(), "evidence_ids": [], "citations": [], "items": []}
         owner = FakeOwner(self.root / "run", [response] * MAX_READS)
         adapter = FakeAdapter([step("search", query="condition")] * MAX_READS +
-                              [step("answer", content="근거를 확인하지 못했습니다.")] * 2)
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+                              [step("answer", content="근거를 확인하지 못했습니다.")])
+        result, _ = await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(len(owner.queries), MAX_READS)
-        self.assertEqual(len(adapter.calls), MAX_READS + 2)
+        self.assertEqual(len(adapter.calls), MAX_READS + 1)
         self.assertEqual(adapter.calls[-1]["schema"]["properties"]["action"]["enum"], ["answer"])
         self.assertIn("next step must be answer", adapter.calls[-1]["prompt"])
         self.assertEqual(result["value"]["citations"], [])
@@ -411,15 +353,15 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         owner = FakeOwner(self.root / "run", [response] * MAX_READS)
         adapter = FakeAdapter([step("search", query="condition")] * (MAX_READS + 1))
         with self.assertRaises(AIAdapterError):
-            await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+            await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(len(owner.queries), MAX_READS)
         self.assertEqual(len(adapter.calls), MAX_READS + 1)
 
     async def test_v5_never_uses_native_session_resume(self):
         owner = FakeOwner(self.root / "run", [evidence()])
         answer = step("answer", content="확인 [[s1:2:2]]", evidence_ids=["s1:2:2"])
-        adapter = FakeAdapter([step("read", material_id="d1"), answer, deepcopy(answer)])
-        await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+        adapter = FakeAdapter([step("read", material_id="d1"), answer])
+        await run_grounded_model(owner, adapter, self.handoff)
         self.assertFalse(adapter.persist_session)
         self.assertTrue(all(call["persist_session"] is False for call in adapter.calls))
         self.assertTrue(all("session_id" not in call["options"] for call in adapter.calls))
@@ -450,8 +392,8 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         owner = FakeOwner(self.root / "dialogue", [dialogue, evidence()])
         answer = step("answer", content="현재 근거로 확인했습니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])
         adapter = FakeAdapter([step("dialogue", offset=0, limit=2), step("read", material_id="d1"),
-            answer, deepcopy(answer)])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+            answer])
+        result, _ = await run_grounded_model(owner, adapter, self.handoff)
         self.assertNotIn("OLD_ASSISTANT_UNVERIFIED_STATEMENT", adapter.calls[0]["prompt"])
         self.assertIn("OLD_ASSISTANT_UNVERIFIED_STATEMENT", adapter.calls[1]["prompt"])
         self.assertEqual(len(result["value"]["citations"]), 1)
@@ -462,13 +404,13 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         first.cancelled = True
         adapter = FakeAdapter([])
         with self.assertRaises(QuestionClientError) as caught:
-            await run_grounded_model(first, adapter, self.handoff, check_draft=True, cover_question=False)
+            await run_grounded_model(first, adapter, self.handoff)
         self.assertEqual(caught.exception.code, "question_cancelled")
         self.assertEqual(adapter.calls, [])
         second = FakeOwner(self.root / "second", [evidence()], cancel_after_query=True)
         adapter = FakeAdapter([step("read", material_id="d1")])
         with self.assertRaises(QuestionClientError):
-            await run_grounded_model(second, adapter, self.handoff, check_draft=True, cover_question=False)
+            await run_grounded_model(second, adapter, self.handoff)
         self.assertEqual(len(adapter.calls), 1)
         self.assertEqual(len(second.queries), 1)
 
@@ -476,7 +418,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         owner = FakeOwner(self.root / "model")
         adapter = FakeAdapter([step("answer", content="unused")], fail_at=1)
         with self.assertRaises(AIAdapterError) as caught:
-            await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+            await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(caught.exception.code, "ai_timeout")
         self.assertEqual(len(adapter.calls), 1)
         self.assertEqual(owner.queries, [])
@@ -484,7 +426,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         owner = FakeOwner(self.root / "query", fail_query=QuestionClientError("conflict"))
         adapter = FakeAdapter([step("read", material_id="d1")])
         with self.assertRaises(QuestionClientError):
-            await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+            await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(len(adapter.calls), 1)
         self.assertTrue((owner.directory / "evidence-model-00.json").exists())
 
@@ -492,7 +434,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         self.handoff["question"] = "한" * MAX_CONTEXT_BYTES
         owner, adapter = FakeOwner(self.root / "too-big"), FakeAdapter([])
         with self.assertRaises(AIAdapterError) as caught:
-            await run_grounded_model(owner, adapter, self.handoff, check_draft=True, cover_question=False)
+            await run_grounded_model(owner, adapter, self.handoff)
         self.assertEqual(caught.exception.code, "ai_input_limit")
         self.assertEqual(adapter.calls, [])
         small = handoff_fixture()
@@ -501,7 +443,7 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         response = evidence(quote="retrieved " * 512)
         owner, adapter = FakeOwner(self.root / "next", [response]), FakeAdapter([step("read", material_id="d1")])
         with self.assertRaises(AIAdapterError) as caught:
-            await run_grounded_model(owner, adapter, small, check_draft=True, cover_question=False)
+            await run_grounded_model(owner, adapter, small)
         self.assertEqual(caught.exception.code, "ai_input_limit")
         self.assertEqual(len(adapter.calls), 1)
         self.assertEqual(len(owner.queries), 1)
@@ -516,185 +458,16 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(Draft202012Validator(schema).is_valid({"content": "문맥", "citations": [web, review]}))
         self.assertFalse(Draft202012Validator(schema).is_valid({"content": "문맥", "citations": [{**review, "ledger": "invented"}]}))
         value = handoff_fixture()
-        self.assertEqual(assemble_question(value, record_for(value)), initial_grounding_prompt(value))
+        self.assertEqual(assemble_question(value, record_for(value)), grounding_prompt(value, []))
         changed = deepcopy(value)
         changed["question"] = "changed"
         with self.assertRaises(AnalysisClientError):
             assemble_question(changed, record_for(value))
-        owner, adapter = FakeOwner(self.root / "hash"), FakeAdapter([step("answer", content="확인 불가")] * 2)
-        result, prompt = await run_grounded_model(owner, adapter, value, check_draft=True, cover_question=False)
+        owner, adapter = FakeOwner(self.root / "hash"), FakeAdapter([step("answer", content="확인 불가")])
+        result, prompt = await run_grounded_model(owner, adapter, value)
         result["execution"]["prompt_sha256"] = "0" * 64
         with self.assertRaises(AnalysisClientError):
             answer_payload(result, handoff=value, prompt=prompt)
-
-
-class CoveredGroundingTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
-        self.temp = TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.root = Path(self.temp.name)
-        self.handoff = handoff_fixture()
-
-    async def test_opt_in_keeps_every_requested_part_without_an_extra_model_call(self):
-        owner = FakeOwner(self.root / "parts", [evidence()])
-        labels = ["적용 조건", "적용하지 않는 경우"]
-        adapter = FakeAdapter([
-            covered("read", parts=labels, covers=[1, 2], material_id="d1"),
-            covered("answer", answers=[
-                part_answer(2, "예외도 확인합니다. [[s1:2:2]]", ["s1:2:2"]),
-                part_answer(1, "설정이 조건입니다. [[s1:2:2]]", ["s1:2:2"]),
-            ]),
-        ])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertEqual(len(adapter.calls), 2)
-        self.assertEqual(len(owner.queries), 1)
-        self.assertNotIn("parts", owner.queries[0])
-        self.assertNotIn("covers", owner.queries[0])
-        self.assertLess(result["value"]["content"].index(labels[0]), result["value"]["content"].index(labels[1]))
-        self.assertIn("설정이 조건입니다. [1]", result["value"]["content"])
-        self.assertIn("예외도 확인합니다. [1]", result["value"]["content"])
-        self.assertEqual(result["evidence_ids"], ["s1:2:2"])
-        self.assertEqual(adapter.calls[0]["prompt"], initial_grounding_prompt(self.handoff, cover_question=True))
-        payload = answer_payload(result, handoff=self.handoff, prompt=adapter.calls[-1]["prompt"])
-        self.assertEqual(payload["execution"]["output_sha256"], sha256(payload["content"].encode()).hexdigest())
-        self.assertIn("question_coverage", result["execution"])
-
-    async def test_source_conditions_and_attribution_survive_final_assembly_without_extra_model(self):
-        first = evidence("s1:2:2", "The service can start after inspection.")
-        second = evidence("s1:3:3", "The manufacturer claims it stays available only under the stated load.")
-        response = {**first, "items": first["items"] + second["items"],
-                    "evidence_ids": first["evidence_ids"] + second["evidence_ids"],
-                    "citations": first["citations"] + second["citations"]}
-        owner = FakeOwner(self.root / "scope-preservation", [response])
-        context = [
-            {"kind": "condition", "text": "점검을 마쳐야 합니다. [[s1:2:2]]", "evidence_ids": ["s1:2:2"]},
-            {"kind": "source_claim", "text": "가용성은 지정 부하에서의 제조사 주장입니다. [[s1:3:3]]", "evidence_ids": ["s1:3:3"]},
-        ]
-        adapter = FakeAdapter([
-            covered("read", parts=["작동 범위"], covers=[1], material_id="d1"),
-            covered("answer", answers=[part_answer(1, "점검 이후 시작할 수 있습니다. [[s1:2:2]]", ["s1:2:2"], source_context=context)]),
-        ])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertEqual(len(adapter.calls), 2)
-        self.assertIn("점검을 마쳐야 합니다. [1]", result["value"]["content"])
-        self.assertIn("가용성은 지정 부하에서의 제조사 주장입니다. [2]", result["value"]["content"])
-        self.assertEqual(result["evidence_ids"], ["s1:2:2", "s1:3:3"])
-        self.assertIn("source_scope_preservation", result["execution"]["question_coverage"])
-
-    async def test_mutating_the_plan_is_rejected_before_another_source_request(self):
-        owner = FakeOwner(self.root / "mutation", [evidence()])
-        adapter = FakeAdapter([
-            covered("read", parts=["요청 하나", "요청 둘"], covers=[1], material_id="d1"),
-            covered("read", parts=["요청 하나"], covers=[1], material_id="d1"),
-        ])
-        with self.assertRaises(AIAdapterError):
-            await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertEqual(len(owner.queries), 1)
-        self.assertEqual(len(adapter.calls), 2)
-        self.assertTrue((owner.directory / "evidence-model-01.json").exists())
-
-    async def test_a_final_answer_cannot_silently_drop_a_frozen_request(self):
-        owner = FakeOwner(self.root / "missing", [evidence()])
-        adapter = FakeAdapter([
-            covered("read", parts=["요청 하나", "요청 둘"], covers=[1, 2], material_id="d1"),
-            covered("answer", answers=[part_answer(1, "하나만 답함 [[s1:2:2]]", ["s1:2:2"])]),
-        ])
-        with self.assertRaises(AIAdapterError):
-            await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertEqual(len(adapter.calls), 2)
-        self.assertFalse(any(kind == "answer_preview" for kind, _ in owner.events))
-
-    async def test_unchecked_request_is_visible_only_when_reads_are_exhausted(self):
-        owner = FakeOwner(self.root / "limit", [evidence()] * MAX_READS)
-        first = covered("read", parts=["해결된 요청", "아직 안 읽은 요청"], covers=[1], material_id="d1")
-        more = covered("read", covers=[1], material_id="d1")
-        final = covered("answer", answers=[
-            part_answer(1, "근거가 있습니다. [[s1:2:2]]", ["s1:2:2"]),
-            part_answer(2, "허용된 조회 안에서 이 항목은 확인하지 못했습니다.", status="not_checked"),
-        ])
-        adapter = FakeAdapter([first] + [more] * (MAX_READS - 1) + [final])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertEqual(len(adapter.calls), MAX_READS + 1)
-        self.assertEqual(len(owner.queries), MAX_READS)
-        self.assertEqual(adapter.calls[-1]["schema"]["properties"]["action"]["enum"], ["answer"])
-        self.assertIn("미확인", result["value"]["content"])
-        self.assertIn("아직 안 읽은 요청", result["value"]["content"])
-
-    async def test_early_unchecked_or_unqueried_not_found_is_rejected(self):
-        for status in ("not_checked", "not_found"):
-            owner = FakeOwner(self.root / status, [evidence()])
-            adapter = FakeAdapter([
-                covered("read", parts=["첫 요청", "둘째 요청"], covers=[1], material_id="d1"),
-                covered("answer", answers=[
-                    part_answer(1, "확인 [[s1:2:2]]", ["s1:2:2"]),
-                    part_answer(2, "확인 불가", status=status),
-                ]),
-            ])
-            with self.subTest(status=status), self.assertRaises(AIAdapterError):
-                await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-            self.assertEqual(len(owner.queries), 1)
-
-    async def test_successful_empty_search_reports_a_limited_unknown_without_fake_citations(self):
-        response = {**evidence(), "items": [], "evidence_ids": [], "citations": [], "total_matches": 0}
-        owner = FakeOwner(self.root / "empty-search", [response])
-        adapter = FakeAdapter([
-            covered("search", parts=["질문 조건"], covers=[1], query="unknown condition"),
-            covered("answer", answers=[part_answer(1, "이 검색 결과에서 필요한 조건을 확인하지 못했습니다.", status="not_found")]),
-        ])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertIn("확인 불가", result["value"]["content"])
-        self.assertEqual(result["value"]["citations"], [])
-
-    async def test_no_materials_can_return_a_scoped_unchecked_answer_without_queries(self):
-        self.handoff["basis"]["documents"] = []
-        self.handoff.pop("input_sha256")
-        self.handoff["input_sha256"] = canonical_json_hash(self.handoff)
-        owner = FakeOwner(self.root / "no-material")
-        adapter = FakeAdapter([covered("answer", parts=["요청 조건"],
-            answers=[part_answer(1, "선택된 자료가 없어 확인하지 못했습니다.", status="not_checked")])])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertEqual(len(adapter.calls), 1)
-        self.assertEqual(owner.queries, [])
-        self.assertIn("미확인", result["value"]["content"])
-
-    async def test_initial_dialogue_answer_is_scoped_without_inventing_source_citations(self):
-        self.handoff["conversation_context"]["turns"] = [{"role": "assistant", "content": "앞서 점검을 먼저 하자고 했습니다."}]
-        self.handoff.pop("input_sha256")
-        self.handoff["input_sha256"] = canonical_json_hash(self.handoff)
-        owner = FakeOwner(self.root / "prior-turn")
-        adapter = FakeAdapter([covered("answer", parts=["앞서 한 제안"],
-            answers=[part_answer(1, "앞서 점검을 먼저 하자고 했습니다.", status="context_only")])])
-        result, _ = await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-        self.assertEqual(len(adapter.calls), 1)
-        self.assertEqual(adapter.calls[0]["prompt"], initial_grounding_prompt(self.handoff, cover_question=True))
-        self.assertIn("이전 대화", result["value"]["content"])
-        self.assertEqual(result["value"]["citations"], [])
-
-    async def test_fetched_dialogue_is_not_a_factual_search_or_an_automatic_absence_proof(self):
-        response = {"items": [{"role": "user", "content": "점검 결과를 비교해 주세요."}],
-                    "citations": [], "evidence_ids": [], "complete": True, "truncated": False, "skipped": []}
-        for status, accepted in (("context_only", True), ("not_found", False)):
-            owner = FakeOwner(self.root / f"dialogue-{status}", [response])
-            adapter = FakeAdapter([
-                covered("dialogue", parts=["앞선 요청"], covers=[1], offset=0),
-                covered("answer", answers=[part_answer(1, "앞서 점검 결과 비교를 요청했습니다.", status=status)]),
-            ])
-            if accepted:
-                result, _ = await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-                self.assertIn("이전 대화", result["value"]["content"])
-            else:
-                with self.assertRaises(AIAdapterError):
-                    await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-
-    async def test_cancel_and_failed_queries_never_produce_an_answer_or_retry(self):
-        for cancelled in (True, False):
-            owner = FakeOwner(self.root / str(cancelled), [evidence()], cancel_after_query=cancelled,
-                              fail_query=None if cancelled else QuestionClientError("conflict"))
-            adapter = FakeAdapter([covered("read", parts=["질문"], covers=[1], material_id="d1")])
-            with self.subTest(cancelled=cancelled), self.assertRaises(QuestionClientError):
-                await run_grounded_model(owner, adapter, self.handoff, cover_question=True)
-            self.assertEqual(len(adapter.calls), 1)
-            self.assertFalse(any(kind == "answer_preview" for kind, _ in owner.events))
 
 
 class FakeResponse:

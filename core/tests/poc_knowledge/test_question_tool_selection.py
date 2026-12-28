@@ -11,8 +11,7 @@ from unittest.mock import patch
 from core.client.ai.contracts import AIAdapterError
 from core.client.question import QuestionClientError
 from core.client.question_grounding import (
-    MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA, grounding_prompt, initial_grounding_prompt,
-    run_grounded_model,
+    MAX_CONTEXT_BYTES, MAX_READS, STEP_SCHEMA, grounding_prompt, run_grounded_model,
 )
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes
@@ -74,7 +73,7 @@ class ToolSelectionPromptTests(unittest.TestCase):
         self.assertIn(self.handoff["instructions"] + DATA_MARKER, prompt)
 
     def test_first_prompt_has_six_actions_and_common_rules_without_tool_details(self):
-        prompt = initial_grounding_prompt(self.handoff, select_tools=True)
+        prompt = grounding_prompt(self.handoff, [], select_tools=True)
         self.assertEqual(prompt, grounding_prompt(self.handoff, [], select_tools=True))
         for call in ("search(query)", "read(material_id,start_line,line_count)",
                      "claims(material_id,query,offset,limit)", "history(material_id,query,offset,limit)",
@@ -87,7 +86,7 @@ class ToolSelectionPromptTests(unittest.TestCase):
             self.assertNotIn(guide, prompt)
         self.assertIn("6 further evidence queries available", prompt)
         self.assert_common_contract(prompt)
-        self.assertLess(len(prompt.encode()), len(initial_grounding_prompt(self.handoff).encode()))
+        self.assertLess(len(prompt.encode()), len(grounding_prompt(self.handoff, []).encode()))
 
     def test_only_actual_query_actions_add_details_and_all_actions_remain_available(self):
         for action, guide in GUIDES.items():
@@ -118,21 +117,6 @@ class ToolSelectionPromptTests(unittest.TestCase):
         self.assertEqual((self.handoff, reads), before)
         self.assert_common_contract(prompt)
 
-    def test_exact_boolean_and_conflicting_prompt_options_are_rejected(self):
-        for value in (None, 0, 1, "true", [], {}):
-            for entry in (grounding_prompt, initial_grounding_prompt):
-                with self.subTest(value=value, entry=entry.__name__), self.assertRaises(AIAdapterError) as caught:
-                    entry(self.handoff, *([] if entry is initial_grounding_prompt else [[]]), select_tools=value)
-                self.assertEqual(caught.exception.code, "ai_invalid_result")
-        for options in ({"check_draft": True}, {"coverage": object()}):
-            with self.assertRaises(AIAdapterError):
-                grounding_prompt(self.handoff, [], select_tools=True, **options)
-        with self.assertRaises(AIAdapterError):
-            grounding_prompt(self.handoff, [], {"content": "Draft", "evidence_ids": []}, select_tools=True)
-        for option in ("cover_question", "batch_queries"):
-            with self.assertRaises(AIAdapterError):
-                initial_grounding_prompt(self.handoff, select_tools=True, **{option: True})
-
     def test_context_boundary_counts_guides_and_does_not_truncate_data(self):
         reads = [read_fixture()]
         prompt = grounding_prompt(self.handoff, reads, select_tools=True)
@@ -148,16 +132,11 @@ class ToolSelectionPromptTests(unittest.TestCase):
     def test_default_false_matches_prechange_prompt_and_schema_bytes(self):
         # 도구 선택 구현 전 합성 입력으로 고정한 지문이다. 평가 자료는 사용하지 않는다.
         cases = [(grounding_prompt(self.handoff, []), "dd58040891ddd1bda3f1cd914afce0306cfad4661237a359a6ebc47171f6efc5"),
-                 (grounding_prompt(self.handoff, [read_fixture()]), "88a07e2f87be5ec68a1c53a50c205bec3ed701677ee78f723371c3115b6cb95f"),
-                 (initial_grounding_prompt(self.handoff, cover_question=True), "9c9c6e6635efd5913f045e50733155c0a3deb13afaf93a645f5a00bf187e23ae"),
-                 (initial_grounding_prompt(self.handoff, batch_queries=True), "0e054832a9e44f2ca17b308abf31233dc3757f120c925dfd0cb9dd32aa6e8206"),
-                 (grounding_prompt(self.handoff, [read_fixture()], {"content": "Draft", "evidence_ids": []}, check_draft=True),
-                  "d51545160fa306bc130f57040ad11ca8a6ed082e038a8aa05fbceb7326099283")]
+                 (grounding_prompt(self.handoff, [read_fixture()]), "88a07e2f87be5ec68a1c53a50c205bec3ed701677ee78f723371c3115b6cb95f")]
         for prompt, digest in cases:
             self.assertEqual(sha256(prompt.encode()).hexdigest(), digest)
         self.assertEqual(sha256(canonical_json_bytes(STEP_SCHEMA)).hexdigest(),
                          "77c322313fd3599193f6a12d79c8560b2865719870083e9c8f9c47f1ed1ac6ca")
-        self.assertEqual(initial_grounding_prompt(self.handoff), initial_grounding_prompt(self.handoff, select_tools=False))
         self.assertEqual(grounding_prompt(self.handoff, [read_fixture()]),
                          grounding_prompt(self.handoff, [read_fixture()], select_tools=False))
 
@@ -189,7 +168,7 @@ class ToolSelectionLoopTests(unittest.IsolatedAsyncioTestCase):
             step("answer", content="Alpha condition [[s1:2:2]]", evidence_ids=["s1:2:2"])])
         result, prompt = await run_grounded_model(owner, adapter, self.handoff, select_tools=True)
         self.assertEqual(trace, ["model", "query:read", "model"])
-        self.assertEqual(adapter.calls[0]["prompt"], initial_grounding_prompt(self.handoff, select_tools=True))
+        self.assertEqual(adapter.calls[0]["prompt"], grounding_prompt(self.handoff, [], select_tools=True))
         self.assertEqual([call["schema"] for call in adapter.calls], [STEP_SCHEMA, STEP_SCHEMA])
         self.assertEqual(result["value"]["content"], "Alpha condition [1]")
         self.assertEqual(result["evidence_ids"], ["s1:2:2"])
@@ -236,17 +215,6 @@ class ToolSelectionLoopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(adapter.calls[-1]["schema"]["properties"]["action"]["enum"], ["answer"])
             self.assertIn("0 further evidence queries available", adapter.calls[-1]["prompt"])
             self.assertIn("The next step must be answer", adapter.calls[-1]["prompt"])
-
-    async def test_invalid_boolean_or_combination_stops_before_any_model_or_query(self):
-        options = [{"select_tools": value} for value in (None, 0, 1, "true", [], {})]
-        options += [{"select_tools": True, other: True} for other in ("check_draft", "cover_question", "batch_queries")]
-        for number, flags in enumerate(options):
-            owner, adapter = FakeOwner(self.root / f"flags-{number}"), FakeAdapter([])
-            with self.subTest(flags=flags), self.assertRaises(AIAdapterError) as caught:
-                await run_grounded_model(owner, adapter, self.handoff, **flags)
-            self.assertEqual(caught.exception.code, "ai_invalid_result")
-            self.assertEqual(adapter.calls, [])
-            self.assertEqual(owner.queries, [])
 
     async def test_invalid_steps_are_recorded_without_execution_or_retry(self):
         for number, value in enumerate((step("route"), step("read", content="not an answer"),
@@ -308,7 +276,7 @@ class ToolSelectionLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(GUIDES["read"], prompt)
 
     async def test_cumulative_context_limit_fails_without_losing_or_repeating_query(self):
-        first = initial_grounding_prompt(self.handoff, select_tools=True)
+        first = grounding_prompt(self.handoff, [], select_tools=True)
         self.handoff["question"] += "x" * (MAX_CONTEXT_BYTES - len(first.encode()) - 512)
         owner = FakeOwner(self.root / "limit", [evidence(quote="Alpha source " * 1000)])
         adapter = FakeAdapter([step("read", material_id="d1", start_line=2)])

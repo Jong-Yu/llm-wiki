@@ -121,8 +121,8 @@ def assemble_question(handoff, record, *, resumed=False, seen_turns=None):
             raise AnalysisClientError("question_input_mismatch")
         question_answer_schema(handoff)
         if handoff["contract_version"] in {"personal-question-v5", "personal-question-v6"}:
-            from .question_grounding import initial_grounding_prompt
-            return initial_grounding_prompt(handoff)
+            from .question_grounding import grounding_prompt
+            return grounding_prompt(handoff, [])
         if resumed and "conversation_context" in value:
             # 이어 가는 AI 세션이 앞선 대화를 이미 갖고 있으므로 전체를 다시 보내지 않는다. 근거는 매번 새로 보낸다.
             turns = handoff["conversation_context"]["turns"]

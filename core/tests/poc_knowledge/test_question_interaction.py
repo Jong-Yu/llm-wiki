@@ -184,15 +184,6 @@ class InteractionExecutionTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(index=index), self.assertRaises(AIAdapterError):
                 await run_grounded_model(FakeOwner(self.root / str(index)), FakeAdapter([invalid]), handoff())
 
-    async def test_incompatible_development_modes_fail_before_any_model_or_read(self):
-        for option in ("cover_question", "batch_queries"):
-            with self.subTest(option=option):
-                owner, adapter = FakeOwner(self.root / option), FakeAdapter([])
-                with self.assertRaisesRegex(AIAdapterError, "ai_invalid_input"):
-                    await run_grounded_model(owner, adapter, handoff(), **{option: True})
-                self.assertEqual(adapter.calls, [])
-                self.assertEqual(owner.queries, [])
-
     async def test_clarify_preserves_validated_citations_and_null_options(self):
         value = handoff()
         owner = FakeOwner(self.root, [evidence()])

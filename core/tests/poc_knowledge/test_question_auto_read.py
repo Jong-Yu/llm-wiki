@@ -12,7 +12,7 @@ from core.client.question import _QuestionExecution, QuestionClientError
 from core.client.question_grounding import MAX_READS, _automatic_completion_query, run_grounded_model
 from core.common.json_codec import canonical_json_hash
 from core.tests.poc_knowledge.test_question_grounding_client import (
-    FakeAdapter, FakeHttp, FakeOwner, FakeResponse, covered, handoff_fixture, part_answer, step,
+    FakeAdapter, FakeHttp, FakeOwner, FakeResponse, handoff_fixture, step,
 )
 
 
@@ -303,23 +303,6 @@ class AutomaticReadLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(owner.queries), 2)
         self.assertEqual(len(adapter.calls), 2)
         self.assert_no_preview(owner)
-
-    async def test_development_options_keep_automatic_read_disabled(self):
-        for option in ("check_draft", "cover_question"):
-            owner = FakeOwner(self.root / option, self.pages())
-            if option == "check_draft":
-                answer = step("answer", content="점검 후 열립니다. [[s1:1:2]]", evidence_ids=["s1:1:2"])
-                values = [full_read(), answer, deepcopy(answer)]
-            else:
-                values = [covered("read", parts=["개방 조건"], covers=[1],
-                    **{key: value for key, value in full_read().items() if key != "action"}),
-                    covered("answer", answers=[part_answer(1, "점검 후 열립니다. [[s1:1:2]]", ["s1:1:2"])])]
-            adapter = FakeAdapter(values)
-            with self.subTest(option=option):
-                result, _ = await run_grounded_model(owner, adapter, self.handoff, **{option: True})
-            self.assertEqual(owner.queries, [self.query])
-            self.assertNotIn("question_automatic_reads", result["execution"])
-            self.assertEqual(len(adapter.calls), 3 if option == "check_draft" else 2)
 
     async def test_automatic_read_consumes_the_existing_six_query_budget(self):
         for excessive in (False, True):
