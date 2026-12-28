@@ -421,7 +421,7 @@ export function observePersonalProcess(
     });
   });
 }
-export type PersonalOutput = {
+type PersonalOutput = {
   output: string;
   exitCode: number | null;
   timedOut: boolean;

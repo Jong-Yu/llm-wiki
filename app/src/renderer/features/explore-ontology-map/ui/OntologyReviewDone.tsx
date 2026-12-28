@@ -18,7 +18,7 @@ export function pendingCount(item: OntologyReviewDocument): number {
 }
 
 /** 할 일 목록의 관계 판단 수(페이지가 넘겨 줍니다 — 기능끼리 서로 가져오지 않음). */
-export type RelationTodoCounts = {
+type RelationTodoCounts = {
   total: number;
   documents: { path: string; count: number }[];
 };

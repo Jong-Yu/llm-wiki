@@ -29,16 +29,13 @@ import { cn } from '@renderer/shared/lib/cn';
 import type { Dispatch } from 'react';
 import type { ReviewQueueModel } from '../model/useReviewQueue';
 
-export const kindToggleIcons: Record<
-  TodoKind,
-  { icon: LucideIcon; tone: string }
-> = {
+const kindToggleIcons: Record<TodoKind, { icon: LucideIcon; tone: string }> = {
   relation: { icon: CircleDashedIcon, tone: 'text-info' },
   content: { icon: FileWarningIcon, tone: 'text-warning' },
   extract: { icon: FileSearchIcon, tone: '' },
 };
 
-export const todoKinds: readonly (TodoKind | 'all')[] = [
+const todoKinds: readonly (TodoKind | 'all')[] = [
   'all',
   'relation',
   'content',

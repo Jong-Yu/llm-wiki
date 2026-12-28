@@ -75,7 +75,7 @@ const referencedBasisSchema = referencedBasisInputSchema.transform(
     originals: basis.originals,
   }),
 );
-export const questionServerSchema = z.object({
+const questionServerSchema = z.object({
   record: z.object({
     id,
     kind: z.literal('question-runs'),

@@ -40,7 +40,7 @@ const scope = {
   connectionId: z.string().min(1).max(4096),
   expectedScope: workspaceScopeSchema,
 };
-export const templateSessionSchema = z.strictObject(scope);
+const templateSessionSchema = z.strictObject(scope);
 export const templateListRequestSchema = templateSessionSchema.extend({
   search: z.string().trim().max(200).optional(),
 });
@@ -115,7 +115,7 @@ export const templateDownloadResultRequestSchema = z.strictObject({
   resultId: id,
 });
 
-export const templateMetadataSchema = z.object({
+const templateMetadataSchema = z.object({
   id,
   revision,
   name: z.string().min(1).max(200),
@@ -153,7 +153,7 @@ export const templateSummarySchema = templateMetadataSchema
     lastTitle: z.string().max(200).nullable().default(null),
     starred: z.boolean().default(false),
   });
-export const templateGenerationSchema = z.object({
+const templateGenerationSchema = z.object({
   supported: z.boolean(),
   format: z.string().nullable(),
   reason: z.string().nullable(),
@@ -177,7 +177,7 @@ export const templateFileSchema = z.object({
   sizeBytes,
   sha256: revision,
 });
-export const templatePreparedResultSchema = z.object({
+const templatePreparedResultSchema = z.object({
   resultId: id,
   filename,
   sizeBytes,

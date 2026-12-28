@@ -31,7 +31,7 @@ type XlsxCell = {
 };
 
 /** 앞자리 0이 없는 일반 숫자만 숫자 셀로 두어 식별번호·전화번호가 바뀌지 않게 합니다. */
-export function cellValue(text: string): string | number {
+function cellValue(text: string): string | number {
   const match = /^-?(0|[1-9]\d{0,14})(?:\.(\d{1,10}))?$/.exec(text);
   if (!match) return text;
   if (!match[2]) return Number(text);
@@ -45,11 +45,7 @@ export function cellValue(text: string): string | number {
 }
 
 /** 시트 이름은 31자 이하이며 `\ / ? * [ ] :`를 쓰지 않고 서로 달라야 합니다. */
-export function sheetName(
-  raw: string,
-  fallback: string,
-  used: Set<string>,
-): string {
+function sheetName(raw: string, fallback: string, used: Set<string>): string {
   const base =
     raw
       .replace(/[\\/?*[\]:]/g, ' ')

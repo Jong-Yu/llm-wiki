@@ -14,7 +14,7 @@ export type KnowledgeValue = z.infer<typeof knowledgeValueSchema>;
 export const knowledgeEntitySchema = z
   .object({ id: text, label: text, type: text })
   .catchall(json);
-export const knowledgeGraphSchema = z
+const knowledgeGraphSchema = z
   .object({
     status: text,
     entities: z.array(knowledgeEntitySchema),
@@ -37,7 +37,7 @@ export const knowledgeClaimSchema = z
   .catchall(json);
 export type KnowledgeClaim = z.infer<typeof knowledgeClaimSchema>;
 export type KnowledgeEntity = z.infer<typeof knowledgeEntitySchema>;
-export const knowledgeRequestSchema = z.strictObject({
+const knowledgeRequestSchema = z.strictObject({
   connectionId: text,
   document: text.refine(isDocumentPath),
   /** 주면 문서 전체 대신 이 주장의 판단에 필요한 부분만 받습니다. */
@@ -71,7 +71,7 @@ const envelope = z.object({
   data: rawKnowledge,
   meta: z.object({ trace_id: z.string().regex(/^[a-f0-9]{32}$/) }),
 });
-export const documentKnowledgeSchema = z.object({
+const documentKnowledgeSchema = z.object({
   connectionId: text,
   document: text.refine(isDocumentPath),
   sourceRevision: revision,

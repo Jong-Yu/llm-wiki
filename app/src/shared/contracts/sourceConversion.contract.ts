@@ -37,12 +37,12 @@ export const sourceConversionStartSchema = sourceConversionReadSchema.extend({
 export const sourceConversionCancelSchema = sourceConversionReadSchema.extend({
   requestId: id,
 });
-export const conversionReferenceSchema = conversionSourceSchema.extend({
+const conversionReferenceSchema = conversionSourceSchema.extend({
   conversionId: id,
   conversionRevision: revision,
   requestId: id,
 });
-export const conversionUnitSchema = z.object({
+const conversionUnitSchema = z.object({
   unit_id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
   location: analysisLocationSchema,
   content: z.string().max(4 * 1024 * 1024),
@@ -192,17 +192,6 @@ export function conversionNeedsContentReview(
   return report?.complete === false && report.unread_ranges.length > 0;
 }
 
-/** 첫 승인 범위는 원본 페이지를 대조할 수 있는 PDF 쪽 보고로 한정합니다. */
-export function conversionNeedsPageApproval(
-  report: ConversionReviewReport | null | undefined,
-): boolean {
-  return (
-    conversionNeedsTextReview(report) &&
-    !!report?.unread_ranges.every((range: string): boolean =>
-      range.startsWith('page '),
-    )
-  );
-}
 export type SourceConversionResult = z.infer<typeof resultSchema>;
 export type SourceConversionBridge = {
   start: (

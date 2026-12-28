@@ -26,7 +26,7 @@ export function isRendererLocation(url: string, expected: string): boolean {
 }
 
 /** 하위 프레임은 앱에 포함한 두 가이드 문서만 탐색할 수 있습니다. */
-export function isUserGuideLocation(url: string, renderer: string): boolean {
+function isUserGuideLocation(url: string, renderer: string): boolean {
   try {
     const location = new URL(url);
     location.hash = '';

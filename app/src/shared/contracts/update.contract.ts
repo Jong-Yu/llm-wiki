@@ -6,7 +6,7 @@ export const UPDATE_CHANNELS = {
 } as const;
 
 /** 앱 업데이트 진행 상태입니다. ready일 때만 설치할 수 있습니다. */
-export const updateStatusSchema = z.strictObject({
+const updateStatusSchema = z.strictObject({
   state: z.enum(['idle', 'downloading', 'ready']),
   version: z.string().min(1).max(64).optional(),
 });

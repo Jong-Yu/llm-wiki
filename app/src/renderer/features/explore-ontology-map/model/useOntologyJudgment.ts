@@ -22,7 +22,7 @@ import type { OntologyMapModel } from './useOntologyMap';
 import type { OntologyGraph } from './ontologyMap.types';
 import type { RefObject } from 'react';
 
-export type QuickTarget = {
+type QuickTarget = {
   generation: number;
   routeKey: string;
   peekKey: string;

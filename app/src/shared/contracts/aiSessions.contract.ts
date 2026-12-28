@@ -13,7 +13,7 @@ export const aiSessionsRequestSchema = z.strictObject({
   connectionId: z.string().min(1),
   refreshUsage: z.boolean().optional(),
 });
-export const aiActivitySchema = z.object({
+const aiActivitySchema = z.object({
   kind: z.enum([
     'analysis',
     'question',
@@ -41,7 +41,7 @@ export const aiActivitySchema = z.object({
   conversationId: z.string().optional(),
   proposalId: z.string().optional(),
 });
-export const accountUsageSchema = z.object({
+const accountUsageSchema = z.object({
   provider: z.enum(['codex', 'claude']),
   status: z.enum(['available', 'unavailable', 'error']),
   accountLabel: z.string().nullable(),

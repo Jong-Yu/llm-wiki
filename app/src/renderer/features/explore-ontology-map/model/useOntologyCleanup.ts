@@ -28,7 +28,7 @@ type CleanupState = {
   error: OntologyFailure | null;
   receipt: CleanupReceipt | null;
 };
-export type OntologyCleanupModel = CleanupState & {
+type OntologyCleanupModel = CleanupState & {
   busy: boolean;
   setDocument: (document: string) => void;
   toggle: (id: string) => void;

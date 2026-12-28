@@ -3,7 +3,7 @@ import { RefreshCwIcon, TriangleAlertIcon } from 'lucide-react';
 import { Alert, AlertActions, AlertDescription, AlertTitle } from './Alert';
 import { Button } from './Button';
 
-export type ActionFailedProps = {
+type ActionFailedProps = {
   title: string;
   description: ReactNode;
   onRetry?: () => void;

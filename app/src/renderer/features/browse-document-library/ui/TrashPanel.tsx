@@ -31,7 +31,7 @@ type TrashPanelProps = {
 const DAY = 24 * 60 * 60 * 1000;
 
 /** 영구 삭제까지 남은 날입니다. */
-export function daysLeft(item: TrashItem, now: number): number {
+function daysLeft(item: TrashItem, now: number): number {
   const purge = Date.parse(item.purge_at);
   if (Number.isNaN(purge)) return 30;
   return Math.max(0, Math.ceil((purge - now) / DAY));

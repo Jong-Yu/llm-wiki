@@ -12,7 +12,7 @@ import type {
 } from '../api/documentContent.api';
 
 /** 선택한 버전의 바로 앞 버전 본문: 없음(첫 버전)과 불러오지 못함을 구분합니다. */
-export type PreviousVersion =
+type PreviousVersion =
   | { status: 'content'; content: string }
   | { status: 'none' }
   | { status: 'unavailable' };

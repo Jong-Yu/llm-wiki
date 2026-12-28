@@ -76,7 +76,7 @@ export const claimJudgmentSchema = z.discriminatedUnion('action', [
 ]);
 
 /** 저장 형식의 인용 위치/status만 입력 형식으로 되돌리고 다른 의미 필드는 보존합니다. */
-export function sourceInput(value: KnowledgeJson): KnowledgeJson {
+function sourceInput(value: KnowledgeJson): KnowledgeJson {
   if (value === null || typeof value !== 'object') return value;
   if (Array.isArray(value))
     return value.map((item: KnowledgeJson): KnowledgeJson => sourceInput(item));

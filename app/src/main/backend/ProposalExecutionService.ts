@@ -121,7 +121,7 @@ function keyFor(request: ProposalExecutionRead): string {
   ]);
 }
 /** 저장 여부는 서버 영수증에서만 확인하며 로컬 기본값에 성공을 넣지 않습니다. */
-export function idleProposalLocal(): ProposalExecutionLocal {
+function idleProposalLocal(): ProposalExecutionLocal {
   return {
     status: 'idle',
     phase: 'not_started',
@@ -144,7 +144,7 @@ function failure(
   };
 }
 /** 허용된 진행 상태만 표시하며 CLI의 saved 보고는 서버 저장 근거로 쓰지 않습니다. */
-export function applyProposalCliEvent(
+function applyProposalCliEvent(
   local: ProposalExecutionLocal,
   value: unknown,
   executionId: string,

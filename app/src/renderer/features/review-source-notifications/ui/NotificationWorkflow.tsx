@@ -60,7 +60,7 @@ import type { ContentValues } from '../model/registrationForm';
 import { RegistrationAlerts } from './RegistrationAlerts';
 import { RegistrationDraftStatus } from './RegistrationDraftStatus';
 
-export type NotificationWorkflowProps = {
+type NotificationWorkflowProps = {
   scope: SourceConversionScope & { canPrepare: boolean };
   workflowId: string;
   backPath?: string;

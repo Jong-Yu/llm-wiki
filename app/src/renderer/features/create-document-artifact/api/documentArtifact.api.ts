@@ -62,7 +62,7 @@ export async function loadArtifactSession(): Promise<
 }
 
 /** 안전한 오류 코드와 안내만 UI로 전달합니다. */
-export function fail<T>(code: string, message: string): ArtifactOutcome<T> {
+function fail<T>(code: string, message: string): ArtifactOutcome<T> {
   return { ok: false, error: { code, message } };
 }
 
@@ -284,7 +284,7 @@ export async function downloadArtifactMarkdown(
   }
 }
 
-export type EvidenceVersions = {
+type EvidenceVersions = {
   document: string;
   versions?: string;
   historyId?: string;

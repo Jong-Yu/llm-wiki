@@ -143,7 +143,7 @@ export type WebServices = {
   downloadSource: (request: unknown) => Promise<WebSourceDownload>;
   close: () => Promise<void>;
 };
-export type WebSourceDownload =
+type WebSourceDownload =
   | {
       ok: true;
       data: {
@@ -156,7 +156,7 @@ export type WebSourceDownload =
   | WebFailure;
 
 /** 주소 별칭만 정규화하고 사용자 정보·검색 인자·다른 프로토콜은 거부합니다. */
-export function canonicalServerUrl(value: string): string {
+function canonicalServerUrl(value: string): string {
   const url = new URL(value);
   const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
   if (

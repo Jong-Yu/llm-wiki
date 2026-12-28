@@ -8,7 +8,7 @@ import type {
 } from '../model/ontologyMap.types';
 import { invalidatesScope, validateOntologyScope } from './ontologyMap.api';
 
-export type CleanupOperation = Extract<
+type CleanupOperation = Extract<
   WorkspaceRequest,
   {
     operation:

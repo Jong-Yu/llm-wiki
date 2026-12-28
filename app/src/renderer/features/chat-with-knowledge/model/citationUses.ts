@@ -14,7 +14,7 @@ export const citationUseSchema = z.object({
   ]),
 });
 export type CitationUse = z.infer<typeof citationUseSchema>;
-export type QuoteRange = { start: number; end: number };
+type QuoteRange = { start: number; end: number };
 
 const USE_LINK = /^#chat-use-(\d+)$/;
 // 서버(core/common/excerpt_match.py)와 같은 글자 차이만 무시합니다.

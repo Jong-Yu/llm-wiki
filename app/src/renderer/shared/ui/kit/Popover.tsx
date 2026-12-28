@@ -13,9 +13,7 @@ export function Popover(
 export const PopoverTrigger = PopoverPrimitive.Trigger;
 export const PopoverClose = PopoverPrimitive.Close;
 
-export type PopoverContentProps = ComponentProps<
-  typeof PopoverPrimitive.Content
-> & {
+type PopoverContentProps = ComponentProps<typeof PopoverPrimitive.Content> & {
   container?: HTMLElement | null;
 };
 

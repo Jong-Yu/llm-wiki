@@ -3,8 +3,8 @@ import { useEffect, useState } from 'react';
 import type { TemplateSession } from '@contracts/templates.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 
-export type TemplateAccess = { session: TemplateSession; canWrite: boolean };
-export type TemplateAccessState = {
+type TemplateAccess = { session: TemplateSession; canWrite: boolean };
+type TemplateAccessState = {
   access: TemplateAccess | null;
   error: string;
 };

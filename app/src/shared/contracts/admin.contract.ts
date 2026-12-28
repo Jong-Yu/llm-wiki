@@ -85,11 +85,11 @@ export const adminCallSchema = z.discriminatedUnion('operation', [
   z.strictObject({ connectionId, operation: z.literal('myRequest') }),
 ]);
 export type AdminCall = z.infer<typeof adminCallSchema>;
-export type AdminOperation = AdminCall['operation'];
+type AdminOperation = AdminCall['operation'];
 
 const time = z.string().min(1).max(64);
 /** 배정 대기 중인 사람이 보낸 요청입니다. */
-export const accessRequestSchema = z.object({
+const accessRequestSchema = z.object({
   requested_at: time,
   notified_at: time,
   count: z.number().int().min(1),
@@ -126,7 +126,7 @@ export const adminOverviewSchema = z.object({
   default_permissions: z.array(z.string().min(1).max(64)).max(16),
 });
 /** 관리 변경 기록 한 줄입니다. 종류마다 붙는 칸이 다릅니다. */
-export const adminEventSchema = z.object({
+const adminEventSchema = z.object({
   kind: z.enum([
     'workspace_created',
     'workspace_renamed',

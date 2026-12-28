@@ -20,7 +20,7 @@ type ConceptPickerProps = {
 const MAX_VISIBLE = 20;
 
 /** 이름 앞부분 일치를 먼저, 부분 일치를 그다음에 두어 입력어로 개념을 거릅니다. */
-export function filterConcepts(
+function filterConcepts(
   options: ConceptOption[],
   query: string,
 ): ConceptOption[] {

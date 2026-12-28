@@ -8,7 +8,7 @@ import { useAnchoredOverlay } from './useAnchoredOverlay';
 import styles from './MetadataPopover.module.scss';
 import properties from './PropertyList.module.scss';
 
-export type MetadataPopoverProps = {
+type MetadataPopoverProps = {
   icon?: IconName;
   label: string;
   popoverLabel: string;

@@ -401,7 +401,7 @@ type PermissionPickerProps = {
 };
 
 /** 권한을 업무별로 고릅니다. 자료 읽기는 늘 켜져 있고 끌 수 없습니다. */
-export function PermissionPicker({
+function PermissionPicker({
   value,
   onChange,
   disabled = false,

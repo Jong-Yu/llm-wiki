@@ -30,7 +30,7 @@ export type ReviewQueueItem = {
   time?: string;
 };
 
-export type ReviewQueueSkipped = {
+type ReviewQueueSkipped = {
   kind: string;
   reference: string;
   code: string;

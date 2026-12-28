@@ -133,7 +133,7 @@ function metadata(value: unknown): Record<string, unknown> {
   };
 }
 /** 첫 장 그림 만들기. PC 앱은 LibreOffice로 만들고, 시험은 가짜를 넣습니다. */
-export type TemplateThumbnailMaker = (
+type TemplateThumbnailMaker = (
   filename: string,
   bytes: Uint8Array,
 ) => Promise<Uint8Array | null>;

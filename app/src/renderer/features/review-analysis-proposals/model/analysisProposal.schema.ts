@@ -14,7 +14,7 @@ export const candidateRefSchema = z.object({
   candidate_id: id,
   candidate_revision: revision,
 });
-export const proposalClaimSchema = z
+const proposalClaimSchema = z
   .object({
     claim_id: revision,
     collection: z.enum(['relations', 'attributes', 'relation_candidates']),
@@ -90,7 +90,7 @@ export function parseObject(text: string): KnowledgeValue | null {
   }
 }
 /** 빈 배열·정확한 공개 스키마를 별도로 검사합니다. */
-export function parseContexts(
+function parseContexts(
   text: string,
 ): z.infer<typeof proposalContextSchema>[] | null {
   try {
@@ -104,7 +104,7 @@ export function parseContexts(
   }
 }
 /** 새 claim의 대응을 ID 유사성으로 추정하지 않고 명시한 관계만 받습니다. */
-export function parseBindings(
+function parseBindings(
   text: string,
 ): z.infer<typeof resolutionBindingSchema>[] | null {
   try {
@@ -118,11 +118,11 @@ export function parseBindings(
   }
 }
 /** 여러 ID 입력을 줄·쉼표·공백 경계로 읽습니다. */
-export function splitIds(value: string): string[] {
+function splitIds(value: string): string[] {
   return value.trim() ? value.trim().split(/[\s,]+/) : [];
 }
 
-export const prepareFieldsSchema = z.object({
+const prepareFieldsSchema = z.object({
   document: z
     .string()
     .refine(isDocumentPath, '실제 Wiki 경로를 입력해 주세요.'),
@@ -134,7 +134,7 @@ export const prepareFieldsSchema = z.object({
     ),
 });
 export type PrepareFields = z.infer<typeof prepareFieldsSchema>;
-export const submitFieldsSchema = z.object({
+const submitFieldsSchema = z.object({
   whole: z
     .string()
     .refine(

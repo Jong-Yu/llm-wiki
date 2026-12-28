@@ -15,7 +15,7 @@ export type ReportInfoItem = {
 };
 
 /** 도움말 메뉴가 찍어 둔 화면 사진입니다. 사진 바이트는 main에만 있습니다. */
-export type ReportScreenshot = { id: string; preview: string };
+type ReportScreenshot = { id: string; preview: string };
 /** 도움말 메뉴가 오류 보고로 넘기는 출발 화면입니다. */
 export type ReportFrom = {
   path: string;

@@ -23,8 +23,7 @@ const alertVariants = cva(
   },
 );
 
-export type AlertProps = ComponentProps<'div'> &
-  VariantProps<typeof alertVariants>;
+type AlertProps = ComponentProps<'div'> & VariantProps<typeof alertVariants>;
 
 export function Alert({
   className,

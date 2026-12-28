@@ -30,7 +30,7 @@ export class AdminError extends Error {
 }
 
 /** 지금 로그인 연결의 ID와 관리자 표시를 읽습니다. 관리자인지는 서버가 매 요청 다시 확인합니다. */
-export async function readAdminConnection(): Promise<{
+async function readAdminConnection(): Promise<{
   connectionId: string;
   isAdmin: boolean;
   userId: string;

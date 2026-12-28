@@ -3,7 +3,7 @@ import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { invalidatesScope, loadClaimBasis } from '../api/ontologyMap.api';
 import type { CorrectionBasis } from './ontologyMap.types';
 
-export type ClaimBasisState =
+type ClaimBasisState =
   | { phase: 'loading' }
   | { phase: 'missing' }
   | { phase: 'error'; message: string; invalidatesScope: boolean }

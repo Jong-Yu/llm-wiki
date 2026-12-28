@@ -172,7 +172,7 @@ export const notificationAccessSchema = z.object({
   policy_revision: revision,
   access_revision: z.string().min(1).nullish(),
 });
-export const notificationWorkflowSchema = z.object({
+const notificationWorkflowSchema = z.object({
   workflow_id: id,
   revision,
   source_ref: notificationSourceSchema,
@@ -224,7 +224,7 @@ export const notificationWorkflowSchema = z.object({
   created_at: timestamp,
   updated_at: timestamp,
 });
-export const notificationItemSchema = z.object({
+const notificationItemSchema = z.object({
   notification_id: id,
   workflow_id: id,
   sequence: z.number().int().nonnegative(),
@@ -317,19 +317,19 @@ export const notificationReadStateDataSchema = z.object({
   updated: z.number().int().nonnegative(),
   access: notificationAccessSchema,
 });
-export const notificationInspectionDataSchema = z.object({
+const notificationInspectionDataSchema = z.object({
   ready: z.boolean(),
   blockers: z.array(z.string()),
   deviceId: id,
   deviceName: z.string().max(80),
   checkedAt: timestamp,
 });
-export const notificationContinueDataSchema = z.object({
+const notificationContinueDataSchema = z.object({
   workflow: notificationWorkflowSchema,
   jobId: id,
   started: z.boolean(),
 });
-export const notificationPageDataSchema = z.object({
+const notificationPageDataSchema = z.object({
   page: z.number().int().min(1),
   dataUrl: z
     .string()

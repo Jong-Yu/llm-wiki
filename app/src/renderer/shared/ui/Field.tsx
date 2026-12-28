@@ -14,7 +14,7 @@ export type FieldControlProps = {
   'aria-invalid'?: AriaAttributes['aria-invalid'];
 };
 
-export type FieldProps = FieldPresentationProps & {
+type FieldProps = FieldPresentationProps & {
   id?: string;
   required?: boolean;
   className?: string;

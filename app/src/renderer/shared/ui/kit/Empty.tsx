@@ -18,7 +18,7 @@ export function Empty({
   );
 }
 
-export type EmptyMediaProps = ComponentProps<'div'> & {
+type EmptyMediaProps = ComponentProps<'div'> & {
   variant?: 'icon' | 'destructive';
 };
 

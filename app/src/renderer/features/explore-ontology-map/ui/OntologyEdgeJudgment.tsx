@@ -8,7 +8,7 @@ import {
 import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { CheckIcon, PencilIcon, BanIcon } from 'lucide-react';
 
-export const EDGE_ORIGIN_LABELS: Record<MapEdge['origin'], string> = {
+const EDGE_ORIGIN_LABELS: Record<MapEdge['origin'], string> = {
   machine: 'AI 추출',
   expert: '전문가 판단',
   candidate: '연결 후보',

@@ -51,7 +51,7 @@ export function registrationReadingReference(
 }
 
 /** 현재 문서·원본 판본·접근 범위가 같은 서버 영수증만 읽기 안내의 근거로 씁니다. */
-export function registrationReadingStatus(
+function registrationReadingStatus(
   detail: AnalysisDetail,
   document: DocumentContent,
   scope: ImportScope,

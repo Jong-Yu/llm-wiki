@@ -93,7 +93,7 @@ const sentenceLinkSchema = z.object({
     added_claim_ids: z.array(z.string()),
   }),
 });
-export type SentenceLink = z.infer<typeof sentenceLinkSchema>;
+type SentenceLink = z.infer<typeof sentenceLinkSchema>;
 
 /** 실제로 연결한 문장 결과만 찾습니다. 새 후보의 관계 대응을 이름 유사성으로 추정하지 않습니다. */
 export function sentenceLink(

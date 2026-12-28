@@ -4,7 +4,7 @@ import { Alert, AlertActions, AlertDescription, AlertTitle } from './Alert';
 import { Button } from './Button';
 import { Spinner } from './Spinner';
 
-export type SaveUnknownProps = {
+type SaveUnknownProps = {
   what?: string;
   actionLabel?: string;
   /** 서버에 결과를 묻는 중 */

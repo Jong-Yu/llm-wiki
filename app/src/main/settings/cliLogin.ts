@@ -6,7 +6,7 @@ import { basename, dirname, extname, isAbsolute, join } from 'node:path';
 import type { AiProvider } from '@contracts/runtime.contract';
 import { AI_NETWORK_ENVIRONMENT } from './aiNetworkEnvironment';
 
-export type CliLoginResult = {
+type CliLoginResult = {
   status: 'logged_in' | 'logged_out' | 'error';
   code?: string;
 };

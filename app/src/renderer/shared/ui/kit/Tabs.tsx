@@ -12,7 +12,7 @@ export function Tabs({
   );
 }
 
-export type TabsListProps = ComponentProps<typeof TabsPrimitive.List> & {
+type TabsListProps = ComponentProps<typeof TabsPrimitive.List> & {
   variant?: 'line' | 'pill';
 };
 

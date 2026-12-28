@@ -4,7 +4,7 @@ import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import styles from './PageNotice.module.scss';
 
-export type ConnectionNoticeKind =
+type ConnectionNoticeKind =
   | 'ai-required'
   | 'chat-ai-required'
   | 'chat-ai-error'

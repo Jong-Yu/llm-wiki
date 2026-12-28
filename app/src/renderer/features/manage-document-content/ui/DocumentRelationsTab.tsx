@@ -16,7 +16,7 @@ import { StatusNotice } from '@renderer/shared/ui/StatusNotice';
 import { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
 
 /** 관계 탭의 판단 표시입니다. 원문 근거가 있는 관계는 승인 없이 쓰므로 ‘AI 추출’로 표시합니다(D-199). */
-export function decisionBadge(row: DocumentRelationRow): {
+function decisionBadge(row: DocumentRelationRow): {
   label: string;
   variant: 'success' | 'neutral' | 'info' | 'destructive' | 'outline';
 } {

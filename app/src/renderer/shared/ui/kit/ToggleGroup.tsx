@@ -12,9 +12,7 @@ const ToggleGroupStyle = createContext<ToggleStyle>({
   variant: 'default',
 });
 
-export type ToggleGroupProps = ComponentProps<
-  typeof ToggleGroupPrimitive.Root
-> &
+type ToggleGroupProps = ComponentProps<typeof ToggleGroupPrimitive.Root> &
   ToggleStyle;
 
 /** 시안 M-16 구간 선택 — aria-pressed 단추 묶음·필터 칩을 이 하나로 */
@@ -42,9 +40,7 @@ export function ToggleGroup({
   );
 }
 
-export type ToggleGroupItemProps = ComponentProps<
-  typeof ToggleGroupPrimitive.Item
-> &
+type ToggleGroupItemProps = ComponentProps<typeof ToggleGroupPrimitive.Item> &
   ToggleStyle;
 
 export function ToggleGroupItem({

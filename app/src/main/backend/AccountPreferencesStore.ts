@@ -29,7 +29,7 @@ const preferencesSchema = z.strictObject({
   /** 최근 로그인한 계정(최근 것부터). 이 항목이 없는 옛 파일도 그대로 읽습니다. */
   recent: z.array(accountSchema).max(RECENT_ACCOUNT_LIMIT).optional(),
 });
-export type AccountPreferences = z.infer<typeof preferencesSchema>;
+type AccountPreferences = z.infer<typeof preferencesSchema>;
 type Account = z.infer<typeof accountSchema>;
 
 /** 지금 계정을 맨 앞에 두고 같은 이름·주소는 한 번만 남겨 최대 5개로 자릅니다. */

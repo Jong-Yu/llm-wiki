@@ -52,7 +52,7 @@ export function parseRelaunchAppResult(value: unknown): RelaunchAppResult {
       };
 }
 
-export type GetAppInfoResponse = {
+type GetAppInfoResponse = {
   name: string;
   version: string;
   electronVersion: string;

@@ -9,7 +9,7 @@ const scope = z.object({
   domain: z.string().nullable(),
   viewpoint: z.string().nullable(),
 });
-export const cleanupItemSchema = z.object({
+const cleanupItemSchema = z.object({
   item_id: revision,
   kind: z.enum(['archive_rejected', 'archive_pending_review']),
   available: z.literal(true),
@@ -47,7 +47,7 @@ export const cleanupPreviewSchema = z.object({
   items: z.array(cleanupItemSchema),
 });
 export type CleanupPreview = z.infer<typeof cleanupPreviewSchema>;
-export const cleanupEventSchema = z.object({
+const cleanupEventSchema = z.object({
   id,
   action: z.enum(['cleanup_apply', 'cleanup_undo']),
   request_id: id,

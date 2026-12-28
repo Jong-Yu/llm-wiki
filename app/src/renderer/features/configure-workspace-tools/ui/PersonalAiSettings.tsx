@@ -30,7 +30,7 @@ type PersonalAiSettingsProps = {
 };
 
 /** 진단 결과를 붙여 넣기 좋은 글로 만듭니다. 경로는 사용자가 이미 보는 값만 담습니다. */
-export function diagnosticsText(state: RuntimeSnapshot): string {
+function diagnosticsText(state: RuntimeSnapshot): string {
   return [
     `AI: ${state.settings.provider} · ${state.activeModel}`,
     `운영체제: ${state.platform}`,

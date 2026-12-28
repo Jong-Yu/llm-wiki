@@ -11,7 +11,7 @@ import type { RememberedAccount } from '@contracts/connection.contract';
 import { Button } from '@renderer/shared/ui/kit';
 
 /** 배정 여부를 스스로 다시 확인하는 간격입니다. */
-export const ASSIGNMENT_CHECK_INTERVAL_MS = 60_000;
+const ASSIGNMENT_CHECK_INTERVAL_MS = 60_000;
 
 type AssignmentWaitingProps = {
   account: RememberedAccount | undefined;

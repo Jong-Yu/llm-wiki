@@ -5,7 +5,7 @@ import { Icon } from './Icon';
 import type { IconName } from './Icon';
 import { Tooltip } from './Tooltip';
 
-export type IconButtonProps = Omit<ButtonProps, 'children' | 'aria-label'> & {
+type IconButtonProps = Omit<ButtonProps, 'children' | 'aria-label'> & {
   icon: IconName;
   label: string;
   description?: string;

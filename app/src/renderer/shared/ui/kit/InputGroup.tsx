@@ -1,7 +1,7 @@
 import type { ComponentProps, ElementType, JSX, ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 
-export type InputGroupProps = ComponentProps<'input'> & {
+type InputGroupProps = ComponentProps<'input'> & {
   /** 입력칸 앞에 놓을 아이콘(lucide 아이콘 등) */
   icon?: ElementType<{ className?: string }>;
   /** 입력칸 뒤에 놓을 단추 등 */

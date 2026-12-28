@@ -20,7 +20,7 @@ type ContentState =
   | { status: 'loading' }
   | { status: 'error'; error: ContentFailure }
   | { status: 'ready'; session: ContentSession };
-export type DocumentContentModel = {
+type DocumentContentModel = {
   state: ContentState;
   refreshing: boolean;
   refreshError: string | null;

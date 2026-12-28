@@ -1,6 +1,6 @@
 import type { App, BrowserWindow, Event } from 'electron';
 
-export type AppLifetimeOptions = {
+type AppLifetimeOptions = {
   activeCount: () => number;
   confirmQuit: (count: number) => Promise<boolean>;
   shutdown: () => Promise<void>;

@@ -56,7 +56,7 @@ import {
   conversionMessage,
 } from './sourceConversionProtocol';
 
-export type SourceConversionServiceOptions = {
+type SourceConversionServiceOptions = {
   workRoot: string;
   projectRoot?: string;
   python?: string;

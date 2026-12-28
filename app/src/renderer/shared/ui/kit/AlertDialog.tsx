@@ -11,7 +11,7 @@ export function AlertDialog(
   return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
 }
 
-export type AlertDialogContentProps = ComponentProps<
+type AlertDialogContentProps = ComponentProps<
   typeof AlertDialogPrimitive.Content
 > & {
   container?: HTMLElement | null;
@@ -95,7 +95,7 @@ export function AlertDialogDescription({
   );
 }
 
-export type AlertDialogActionProps = ComponentProps<
+type AlertDialogActionProps = ComponentProps<
   typeof AlertDialogPrimitive.Action
 > & {
   /** 삭제처럼 되돌리기 어려운 행동은 빨간 단추로 표시합니다. */

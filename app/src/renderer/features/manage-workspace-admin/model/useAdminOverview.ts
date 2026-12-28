@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AdminChange, AdminOverview } from '@contracts/admin.contract';
 import { AdminError, readAdminOverview } from '../api/admin.api';
 
-export type AdminOverviewState = {
+type AdminOverviewState = {
   /** 마지막으로 읽은 관리 정보입니다. 다시 읽는 동안에도 남겨 둡니다. */
   overview: AdminOverview | null;
   loading: boolean;
@@ -72,7 +72,7 @@ export function useAdminOverview(): AdminOverviewState {
   };
 }
 
-export type AdminChangeState = {
+type AdminChangeState = {
   pending: boolean;
   error: AdminError | null;
   run: (change: () => Promise<AdminChange>) => Promise<boolean>;

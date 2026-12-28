@@ -119,7 +119,7 @@ export function parseGuideProgress(raw: string | null): string[] {
   }
 }
 
-export type GuideSceneState = 'done' | 'next' | 'todo';
+type GuideSceneState = 'done' | 'next' | 'todo';
 export type GuideProgress = {
   states: readonly GuideSceneState[];
   doneCount: number;

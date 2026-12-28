@@ -7,7 +7,7 @@ import type {
 } from '@contracts/recovery.contract';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 
-export type RecoverySession = WorkspaceScope & { connectionId: string };
+type RecoverySession = WorkspaceScope & { connectionId: string };
 export type RecoverySlot<T> = {
   load: () => Promise<T | null>;
   save: (value: T) => Promise<void>;

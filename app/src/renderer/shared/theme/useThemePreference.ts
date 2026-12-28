@@ -3,7 +3,7 @@ import { designThemes } from './tokens';
 import type { DesignTheme, Theme } from './tokens';
 
 export type ThemePreference = Theme | 'system';
-export type ResolvedTheme = Theme;
+type ResolvedTheme = Theme;
 type ThemePreferenceState = {
   preference: ThemePreference;
   setPreference: (next: ThemePreference) => void;

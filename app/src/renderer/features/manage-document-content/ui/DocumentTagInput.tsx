@@ -13,7 +13,7 @@ type DocumentTagInputProps = {
 };
 
 /** 쉼표로 구분한 태그 문자열을 칩 목록으로 바꿉니다. */
-export function parseTags(value: string): string[] {
+function parseTags(value: string): string[] {
   return value
     .split(',')
     .map((item: string): string => item.trim())

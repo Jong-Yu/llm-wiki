@@ -17,7 +17,7 @@ function icacls(...options: string[]): boolean {
 }
 
 /** 특정 앱 패키지의 권한만 있고 전체 앱 패키지의 권한이 없으면 Windows가 샌드박스의 읽기를 거부합니다. */
-export function blocksSandbox(descriptor: string): boolean {
+function blocksSandbox(descriptor: string): boolean {
   return (
     /;S-1-15-2-\d+-[\d-]+\)/.test(descriptor) &&
     !/\(A;[^()]*;(?:AC|S-1-15-2-1|S-1-15-2-2)\)/.test(descriptor)

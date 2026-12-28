@@ -28,7 +28,7 @@ export type RememberedAccount = {
   serverUrl: string;
   lastLoginAt?: string;
 };
-export type AccessRevision = {
+type AccessRevision = {
   policyRevision: string;
   accessRevision?: string;
 };

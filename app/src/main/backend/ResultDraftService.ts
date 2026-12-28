@@ -32,7 +32,7 @@ const envelope = z.object({
 });
 const accessSchema = serverScopeSchema;
 /** 한정된 결과 초안 업무를 고정 URL과 서버 권한으로 대응시킵니다. */
-export function resultDraftRoute(request: ResultDraftRequest): Route {
+function resultDraftRoute(request: ResultDraftRequest): Route {
   switch (request.operation) {
     case 'list':
       return { path: 'result-drafts', method: 'GET', permissions: [] };

@@ -18,7 +18,7 @@ export const QUESTION_RUN_CHANNELS = {
 } as const;
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
-export const questionSessionSchema = z.strictObject({
+const questionSessionSchema = z.strictObject({
   connectionId: z.string().min(1).max(4096),
   expectedScope: workspaceScopeSchema,
 });
@@ -114,7 +114,7 @@ export type QuestionError = {
   status?: number;
   traceId?: string;
 };
-export type QuestionOutcome<T> =
+type QuestionOutcome<T> =
   | { ok: true; data: T }
   | { ok: false; error: QuestionError };
 
@@ -166,7 +166,7 @@ export type QuestionLocal = {
   /** 새 세션에 앞선 대화를 전달하기 시작한 실행에서만 참이다. */
   historyReplayed?: boolean;
 };
-export const questionCommentarySchema = z.object({
+const questionCommentarySchema = z.object({
   id: z
     .string()
     .min(1)
@@ -242,7 +242,7 @@ export const questionClarificationSchema = z
       );
     },
   );
-export type QuestionClarification = z.infer<typeof questionClarificationSchema>;
+type QuestionClarification = z.infer<typeof questionClarificationSchema>;
 export type QuestionAnswer = {
   turnId: string;
   content: string;
@@ -271,7 +271,7 @@ export type QuestionLocalResult = QuestionOutcome<{
   runId: string;
   local: QuestionLocal;
 } | null>;
-export type QuestionPage = {
+type QuestionPage = {
   items: { id: string; title: string; created_at: string }[];
   nextCursor: string | null;
   incomplete: boolean;

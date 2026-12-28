@@ -122,7 +122,7 @@ export type TodoResponse = z.infer<typeof todoSchema>;
 export type TodoResponseItem = TodoResponse['items'][number];
 
 // 서버의 자료별 판본과 불완전 상태를 검증하며 임의의 빈 정상 목록으로 바꾸지 않습니다.
-export const reviewQueueSchema = z.object({
+const reviewQueueSchema = z.object({
   kind: z.literal('review_queue'),
   scope: z.object({
     tenant: text,
@@ -144,5 +144,5 @@ export const reviewQueueSchema = z.object({
   requires_refresh: z.boolean(),
 });
 
-export type ReviewQueueResponse = z.infer<typeof reviewQueueSchema>;
+type ReviewQueueResponse = z.infer<typeof reviewQueueSchema>;
 export type ReviewQueueResponseItem = ReviewQueueResponse['items'][number];

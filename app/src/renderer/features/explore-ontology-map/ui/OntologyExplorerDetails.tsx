@@ -43,7 +43,7 @@ export type DetailState = {
 };
 
 /** 선택 문서의 기존 상세·편집·검토 주소로만 이동합니다. */
-export function taskUrl(
+function taskUrl(
   document: string,
   assertion?: MapAssertion,
   mode?: 'edit' | 'review',

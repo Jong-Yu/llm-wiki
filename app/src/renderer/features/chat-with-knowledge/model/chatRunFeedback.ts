@@ -7,7 +7,7 @@ import { isAiRuntimePreparationFailure } from '@contracts/runtime.contract';
 import { chatRunActive, chatRunUncertain, chatTurns } from './chatState';
 import type { ChatEnvelope, ChatRunNotice, ChatTurn } from './chatState';
 
-export type ChatRunFailure = {
+type ChatRunFailure = {
   title: string;
   message: string;
   connection: boolean;

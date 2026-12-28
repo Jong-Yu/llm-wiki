@@ -6,14 +6,14 @@ import {
   TabsTrigger,
 } from './kit/Tabs';
 
-export type TabItem = {
+type TabItem = {
   id: string;
   label: ReactNode;
   content: ReactNode;
   disabled?: boolean;
 };
 
-export type TabsProps = {
+type TabsProps = {
   label: string;
   value: string;
   onValueChange: (value: string) => void;

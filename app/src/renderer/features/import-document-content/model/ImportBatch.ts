@@ -24,7 +24,7 @@ import {
 } from './importTargetName';
 
 /** 같은 이름 확인 결과입니다. 겹치면 새 버전으로 올릴 원본(있을 때)과 번호 붙인 이름을 함께 둡니다. */
-export type BatchCheck =
+type BatchCheck =
   | { state: 'checking' }
   | { state: 'free' }
   | { state: 'unknown' }
@@ -33,8 +33,8 @@ export type BatchCheck =
       numbered: string | null;
       existing: ExistingSource | null;
     };
-export type BatchChoice = 'version' | 'rename';
-export type BatchPhase = 'idle' | 'uploading' | 'unknown' | 'failed' | 'done';
+type BatchChoice = 'version' | 'rename';
+type BatchPhase = 'idle' | 'uploading' | 'unknown' | 'failed' | 'done';
 export type BatchRow = {
   key: string;
   file: SourceFile;
@@ -46,12 +46,12 @@ export type BatchRow = {
   phase: BatchPhase;
   error: string | null;
 };
-export type BatchCompleted = {
+type BatchCompleted = {
   key: string;
   completed: CompletedImport;
   draft: ImportDocumentValues;
 };
-export type ImportBatchSnapshot = {
+type ImportBatchSnapshot = {
   rows: readonly BatchRow[];
   rejected: readonly { filename: string; message: string }[];
   choosing: boolean;

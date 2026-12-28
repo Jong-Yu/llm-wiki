@@ -4,7 +4,7 @@ import { workspaceScopeSchema } from './workspace.contract';
 export const RECOVERY_CHANNELS: { readonly execute: 'recovery:execute' } = {
   execute: 'recovery:execute',
 };
-export const recoveryKindSchema = z.enum([
+const recoveryKindSchema = z.enum([
   'result-drafts',
   'question-runs',
   'source-conversions',
@@ -64,7 +64,7 @@ export const recoveryRequestSchema = z.discriminatedUnion('operation', [
   }),
 ]);
 export type RecoveryRequest = z.infer<typeof recoveryRequestSchema>;
-export const recoveryResultSchema = z.discriminatedUnion('ok', [
+const recoveryResultSchema = z.discriminatedUnion('ok', [
   z.object({
     ok: z.literal(true),
     data: z.object({

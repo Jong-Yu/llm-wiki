@@ -10,7 +10,7 @@ import {
   EmptyTitle,
 } from './Empty';
 
-export type EmptyStateProps = {
+type EmptyStateProps = {
   title: string;
   description?: ReactNode;
   icon?: ElementType;
@@ -43,7 +43,7 @@ export function EmptyState({
   );
 }
 
-export type NoResultsProps = {
+type NoResultsProps = {
   query?: string;
   onClear?: () => void;
   clearLabel?: string;

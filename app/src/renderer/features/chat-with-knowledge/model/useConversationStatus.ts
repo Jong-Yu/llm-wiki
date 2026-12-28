@@ -22,7 +22,7 @@ export type ConversationSummary = z.infer<typeof summarySchema>;
 export type ThreadMark = 'running' | 'unread' | 'failed' | null;
 
 /** 기기의 대화와 서버 대화 상태를 합쳐 목록 점을 정합니다. */
-export function threadMark(
+function threadMark(
   thread: ChatThread,
   summary: ConversationSummary | undefined,
 ): ThreadMark {

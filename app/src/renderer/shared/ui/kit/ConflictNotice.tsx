@@ -2,7 +2,7 @@ import type { JSX, ReactNode } from 'react';
 import { TriangleAlertIcon } from 'lucide-react';
 import { Alert, AlertActions, AlertDescription, AlertTitle } from './Alert';
 
-export type ConflictNoticeProps = {
+type ConflictNoticeProps = {
   who?: string;
   what?: string;
   /** 최신 내용과 비교·내 입력 복사 같은 행동 단추 */

@@ -12,9 +12,7 @@ export function Select(
 }
 export const SelectValue = SelectPrimitive.Value;
 
-export type SelectTriggerProps = ComponentProps<
-  typeof SelectPrimitive.Trigger
-> & {
+type SelectTriggerProps = ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: 'default' | 'sm';
 };
 
@@ -42,9 +40,7 @@ export function SelectTrigger({
   );
 }
 
-export type SelectContentProps = ComponentProps<
-  typeof SelectPrimitive.Content
-> & {
+type SelectContentProps = ComponentProps<typeof SelectPrimitive.Content> & {
   container?: HTMLElement | null;
 };
 

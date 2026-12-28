@@ -4,7 +4,7 @@ import type { WorkspaceScope } from '@contracts/workspace.contract';
 import type { ResultDraftRequest } from '@contracts/resultDrafts.contract';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 
-export type ArtifactGenerationStatus =
+type ArtifactGenerationStatus =
   | 'none'
   | 'unconfirmed'
   | 'failed'

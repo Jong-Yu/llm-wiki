@@ -18,7 +18,7 @@ import buttonStyles from '@renderer/shared/ui/Button.module.scss';
 import { DocumentTaskTabs } from './DocumentTaskTabs';
 import styles from './DocumentTaskHistory.module.scss';
 
-export type DocumentTaskHistoryProps = {
+type DocumentTaskHistoryProps = {
   task: DocumentTaskView;
   progressPath: string;
   textReviewPath?: string;

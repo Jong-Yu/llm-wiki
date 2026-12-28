@@ -11,7 +11,7 @@ import {
   EmptyTitle,
 } from './Empty';
 
-export type ErrorStateProps = {
+type ErrorStateProps = {
   title: string;
   description?: ReactNode;
   /** 있으면 '새로고침' 단추를 보여 줍니다. */

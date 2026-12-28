@@ -3,7 +3,7 @@ import { Button as KitButton } from '@renderer/shared/ui/kit';
 import { Icon } from '@renderer/shared/ui/Icon';
 import styles from './OntologyMapLayout.module.scss';
 
-export type OntologyMapLayoutProps = {
+type OntologyMapLayoutProps = {
   header: ReactNode;
   /** 문서 범위로 열었는지: 아니면 개념 목록 버튼이 필요한 좁은 폭에서만 머리글 띠를 보입니다. */
   scoped: boolean;

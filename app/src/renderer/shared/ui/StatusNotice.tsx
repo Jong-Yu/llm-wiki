@@ -3,7 +3,7 @@ import styles from './StatusNotice.module.scss';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
 
-export type StatusNoticeProps = Omit<ComponentPropsWithRef<'div'>, 'title'> & {
+type StatusNoticeProps = Omit<ComponentPropsWithRef<'div'>, 'title'> & {
   tone?: 'info' | 'success' | 'warning' | 'error';
   title?: ReactNode;
   action?: ReactNode;

@@ -2,7 +2,7 @@ import type { JSX } from 'react';
 import { LockIcon } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from './Alert';
 
-export type PermissionNoticeProps = {
+type PermissionNoticeProps = {
   /** 막힌 행동(예: 편집) */
   what: string;
   who?: string;

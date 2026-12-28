@@ -75,8 +75,8 @@ const reportSchema = z.discriminatedUnion('schema_version', [
     semantic_check: knowledgeValueSchema.nullable(),
   }),
 ]);
-export type DiagnosticFinding = z.infer<typeof findingSchema>;
-export type DiagnosticFindingReport = z.infer<typeof reportSchema>;
+type DiagnosticFinding = z.infer<typeof findingSchema>;
+type DiagnosticFindingReport = z.infer<typeof reportSchema>;
 export type DiagnosticFindingView = {
   finding: DiagnosticFinding;
   sourceText: string | null;

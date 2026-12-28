@@ -153,7 +153,7 @@ type RegisteredMethods = IpcMethods<
   IpcMethods<WorkspaceBridge, typeof WORKSPACE_CHANNELS> &
   IpcMethods<KnowledgeBridge, typeof KNOWLEDGE_CHANNELS>;
 
-export type ConnectionShutdown = (() => Promise<void>) & {
+type ConnectionShutdown = (() => Promise<void>) & {
   activeCount: () => number;
 };
 

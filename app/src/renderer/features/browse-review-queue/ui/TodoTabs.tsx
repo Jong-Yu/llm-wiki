@@ -2,7 +2,7 @@ import type { JSX } from 'react';
 import { Link } from 'react-router';
 import { cn } from '@renderer/shared/lib/cn';
 
-export type TodoTabsProps = {
+type TodoTabsProps = {
   tab: 'todo' | 'news';
   /** 처리할 일 개수(모르면 숨김) */
   count?: number | null;

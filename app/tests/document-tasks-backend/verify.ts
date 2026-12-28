@@ -47,7 +47,6 @@ import type {
 import type { SourceConversionRun } from '@contracts/sourceConversion.contract';
 import {
   conversionNeedsTextReview,
-  conversionNeedsPageApproval,
 } from '@contracts/sourceConversion.contract';
 
 const root = process.env.WIKI_TASK_TEST_ROOT!;
@@ -976,7 +975,6 @@ async function verifyInterruptedConversion(): Promise<void> {
 try {
   const unchangedReview = JSON.stringify(reviewReport);
   assert.equal(conversionNeedsTextReview(reviewReport), true);
-  assert.equal(conversionNeedsPageApproval(reviewReport), true);
   const slidesReview = {
     ...reviewReport,
     unread_ranges: [121, 122, 124, 128, 136].map(
@@ -985,7 +983,6 @@ try {
     ),
   };
   assert.equal(conversionNeedsTextReview(slidesReview), true);
-  assert.equal(conversionNeedsPageApproval(slidesReview), false);
   assert.match(conversionMessage('partial', slidesReview), /OCR 문자 확인/);
   assert.equal(
     conversionNeedsTextReview({

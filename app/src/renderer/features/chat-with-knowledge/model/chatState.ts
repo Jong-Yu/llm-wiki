@@ -15,7 +15,7 @@ export const chatQuestionSchema = z.object({
     .min(1, '질문을 입력해 주세요.')
     .max(16000, '질문은 16,000자 이내로 입력해 주세요.'),
 });
-export const chatTurnSchema = z.object({
+const chatTurnSchema = z.object({
   id,
   role: z.enum(['user', 'assistant']),
   recorded_at: z.string().optional(),
@@ -50,7 +50,7 @@ export const chatEnvelopeSchema = z.object({
 export type ChatEnvelope = z.infer<typeof chatEnvelopeSchema>;
 export type ChatTurn = z.infer<typeof chatTurnSchema>;
 /** AI 답변과 구분하여 질문에 연결해 보관하는 실행 종료 상태입니다. */
-export const chatRunNoticeSchema = z.object({
+const chatRunNoticeSchema = z.object({
   runId: id,
   questionTurnId: id,
   status: z.enum(['failed', 'cancelled']),

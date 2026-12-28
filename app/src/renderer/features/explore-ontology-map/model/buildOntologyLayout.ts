@@ -53,7 +53,7 @@ export const attributeRowHeight = 24;
 /** 속성 줄이 없는 카드 높이입니다. */
 export const cardBaseHeight = nodeHeight;
 /** 카드에 보이는 속성 줄 수의 상한입니다(시안 OD-01 카드: 속성 줄 · 관계 · 문서). */
-export const maxAttributeRows = 3;
+const maxAttributeRows = 3;
 const cardGap = rowGap - nodeHeight;
 
 /** 개념 카드 높이: 기본 카드에 속성 줄(최대 3)을 더합니다. */
@@ -112,18 +112,6 @@ function drawableAssertions(graph: OntologyCanvasGraph): MapEdge[] {
       assertion.object !== null &&
       keys.has(assertion.subject) &&
       keys.has(assertion.object),
-  );
-}
-
-/** 같은 문서의 실제 개념 키만 연결하며 속성은 관계선으로 바꾸지 않습니다. */
-export function connectedAssertions(
-  graph: OntologyCanvasGraph,
-  focus: MapConcept,
-): MapEdge[] {
-  return graph.assertions.filter(
-    (assertion: MapEdge): boolean =>
-      assertion.collection !== 'attributes' &&
-      (assertion.subject === focus.key || assertion.object === focus.key),
   );
 }
 

@@ -88,7 +88,7 @@ const pageSchema = z.object({
   truncated: z.boolean(),
   skipped: z.array(z.unknown()),
 });
-export type QuestionConnection = Pick<
+type QuestionConnection = Pick<
   ConnectionService,
   | 'analysisContext'
   | 'isAnalysisCurrent'

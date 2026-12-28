@@ -33,7 +33,7 @@ type DecisionState =
   | { phase: 'idle' | 'saving' | 'checking' }
   | { phase: 'error'; error: OntologyFailure }
   | { phase: 'saved'; receipt: CorrectionReceipt };
-export type OntologyDecisionModel = {
+type OntologyDecisionModel = {
   state: DecisionState;
   blocked: boolean;
   submit: (command: DecisionCommand) => Promise<void>;

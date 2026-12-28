@@ -69,7 +69,7 @@ export const resultDraftRequestSchema = z.discriminatedUnion('operation', [
   }),
 ]);
 export type ResultDraftRequest = z.infer<typeof resultDraftRequestSchema>;
-export const resultDraftResultSchema = z.discriminatedUnion('ok', [
+const resultDraftResultSchema = z.discriminatedUnion('ok', [
   z.object({
     ok: z.literal(true),
     data: z.object({

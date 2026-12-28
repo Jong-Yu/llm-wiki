@@ -57,7 +57,7 @@ export type OntologyNeighborsInput = z.infer<
   typeof ontologyNeighborsInputSchema
 >;
 
-export const ontologyDocumentRefSchema = z.strictObject({
+const ontologyDocumentRefSchema = z.strictObject({
   document,
   kind: z.literal('document'),
   reference: document,
@@ -71,9 +71,9 @@ export const ontologyDocumentRefSchema = z.strictObject({
 
 const entityRef = z.strictObject({ document, entity_id: text });
 const anchorRef = z.strictObject({ document, anchor_id: revision });
-export const ontologyMapEndpointSchema = z.union([entityRef, anchorRef]);
+const ontologyMapEndpointSchema = z.union([entityRef, anchorRef]);
 export type OntologyMapEndpoint = z.infer<typeof ontologyMapEndpointSchema>;
-export const ontologyMapConceptSchema = entityRef.extend({
+const ontologyMapConceptSchema = entityRef.extend({
   name: text,
   type: text,
   attribute_count: count,
@@ -101,7 +101,7 @@ const sourceAnchorSummary = anchorRef.extend({
   ref: ontologyDocumentRefSchema,
 });
 /** 경량 원문 노드는 위치만 전달하며 원문 인용은 판본을 확인한 문서 상세에서 읽습니다. */
-export const ontologyMapSourceAnchorSchema = sourceAnchorSummary.refine(
+const ontologyMapSourceAnchorSchema = sourceAnchorSummary.refine(
   (anchor: z.infer<typeof sourceAnchorSummary>): boolean =>
     anchor.document === anchor.ref.document &&
     anchor.document === anchor.ref.reference &&
@@ -132,7 +132,7 @@ export const ontologyMapEdgeSchema = z.strictObject({
 });
 export type OntologyMapEdge = z.infer<typeof ontologyMapEdgeSchema>;
 
-export const ontologyMapPreviewSchema = z.strictObject({
+const ontologyMapPreviewSchema = z.strictObject({
   label: text,
   other_name: text,
   direction: z.enum(['incoming', 'outgoing']),
@@ -141,7 +141,7 @@ export const ontologyMapPreviewSchema = z.strictObject({
 });
 export type OntologyMapPreview = z.infer<typeof ontologyMapPreviewSchema>;
 
-export const ontologySearchItemSchema = z.discriminatedUnion('kind', [
+const ontologySearchItemSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('concept'),
     concept: ontologyMapConceptSchema,

@@ -78,7 +78,7 @@ const downloadLabels = {
   },
 };
 
-export type DocumentArtifactWorkspaceProps = {
+type DocumentArtifactWorkspaceProps = {
   artifactId: string | null;
   questionRunId: string | null;
   draftId: string | null;

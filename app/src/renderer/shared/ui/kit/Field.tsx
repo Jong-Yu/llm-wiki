@@ -2,7 +2,7 @@ import type { JSX, ReactNode } from 'react';
 import { cn } from '../../lib/cn';
 import { Label } from './Label';
 
-export type FieldProps = {
+type FieldProps = {
   label?: ReactNode;
   htmlFor?: string;
   description?: ReactNode;

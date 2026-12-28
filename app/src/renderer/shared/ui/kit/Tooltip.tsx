@@ -39,7 +39,7 @@ export function TooltipContent({
   );
 }
 
-export type HintProps = {
+type HintProps = {
   label: ReactNode;
   children: ReactElement;
   side?: 'top' | 'right' | 'bottom' | 'left';

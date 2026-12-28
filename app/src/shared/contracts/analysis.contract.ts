@@ -271,7 +271,7 @@ const ruleStatus = z.enum([
   'not_applicable',
   'error',
 ]);
-export const analysisSemanticRuleSchema = z.strictObject({
+const analysisSemanticRuleSchema = z.strictObject({
   rule_id: z.string().regex(/^R-S(0[1-9]|10)$/),
   status: ruleStatus,
   reason: diagnosticText,
@@ -312,24 +312,21 @@ const semanticCheckSchema = z.strictObject({
   source_audit: z.string().min(1).max(16000).nullable(),
 });
 /** v1의 의견을 규칙별 통과로 올리지 않고 새 보고의 다섯 판정 상태를 보존합니다. */
-export const analysisDiagnosticReportSchema = z.discriminatedUnion(
-  'schema_version',
-  [
-    diagnosticReportV1,
-    diagnosticReportV1.extend({
-      schema_version: z.literal(2),
-      rule_results: z.array(analysisSemanticRuleSchema).length(10),
-      semantic_check: semanticCheckSchema.nullable(),
-    }),
-  ],
-);
+const analysisDiagnosticReportSchema = z.discriminatedUnion('schema_version', [
+  diagnosticReportV1,
+  diagnosticReportV1.extend({
+    schema_version: z.literal(2),
+    rule_results: z.array(analysisSemanticRuleSchema).length(10),
+    semantic_check: semanticCheckSchema.nullable(),
+  }),
+]);
 const semanticSummarySchema = z.strictObject({
   status: z.enum(['client_reported', 'not_run']),
   human_approval: z.literal(false),
   reviewer_kind: diagnosticReportV1.shape.reviewer_kind,
   rule_results: z.array(analysisSemanticRuleSchema).length(10),
 });
-export const analysisAutomaticRuleSchema = z
+const analysisAutomaticRuleSchema = z
   .object({
     rule_id: z.string().regex(/^R-A(0[1-9]|10)$/),
     status: ruleStatus,
@@ -359,7 +356,7 @@ const diagnosticObservation = {
   semantic: semanticSummarySchema.optional(),
 };
 // 검사를 통과하지 못한 제출도 서버에 보존되므로 원형을 읽되 구조화된 사실처럼 취급하지 않습니다.
-export const analysisDiagnosticsSchema = z.discriminatedUnion('validation', [
+const analysisDiagnosticsSchema = z.discriminatedUnion('validation', [
   z.strictObject({
     ...diagnosticObservation,
     validation: z.literal('structure_and_source_checked'),
@@ -425,7 +422,7 @@ export const analysisInputLimitCodeSchema = z.enum([
 ]);
 export const analysisInputLimitMessage =
   '원본과 이미 저장된 변환 내용은 보관되어 있습니다. 현재 분석할 수 있는 입력 크기·구성 한도를 넘어 Wiki·온톨로지 작업을 완료하지 못했습니다. 큰 문서의 AI 분석 분할은 아직 지원하지 않아 같은 입력으로 다시 실행해도 진행되지 않습니다.';
-export const analysisLocalSchema = z.object({
+const analysisLocalSchema = z.object({
   status: z.enum(['idle', 'running', 'completed', 'failed', 'stopped']),
   message: z.string().max(4096),
   failureCode: analysisInputLimitCodeSchema.optional(),
@@ -436,7 +433,7 @@ export const analysisDetailSchema = z.object({
   receipts: z.array(analysisReceiptSchema),
   receiptErrors: z.array(z.object({ requestId: id, message: text })),
 });
-export const analysisPageSchema = z.object({
+const analysisPageSchema = z.object({
   items: z.array(analysisJobSchema),
   nextCursor: z.string().nullable(),
   complete: z.boolean(),

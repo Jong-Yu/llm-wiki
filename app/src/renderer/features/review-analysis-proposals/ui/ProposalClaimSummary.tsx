@@ -17,7 +17,7 @@ function objectValue(value: KnowledgeJson | undefined): KnowledgeValue | null {
 }
 
 /** 관계 이름은 확정한 한국어 명사형으로 바꾸고 모르는 값은 그대로 둡니다. */
-export const relationLabels: Record<string, string> = {
+const relationLabels: Record<string, string> = {
   uses: '사용',
   produces: '생성',
   depends_on: '의존성',

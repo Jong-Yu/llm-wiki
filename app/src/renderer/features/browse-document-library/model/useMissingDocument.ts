@@ -18,7 +18,7 @@ import type { DocumentTrashModel } from './useDocumentTrash';
 export type MissingTrashItem = Extract<TrashItem, { kind: 'wiki' }> & {
   sameAddress: boolean;
 };
-export type MissingDocumentModel = {
+type MissingDocumentModel = {
   loading: boolean;
   error: string;
   hints: MissingDocumentHints | null;

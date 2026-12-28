@@ -34,7 +34,7 @@ export const documentTaskReadSchema = documentTaskSessionSchema.extend({
   taskId: id,
 });
 // 보고의 본문은 기존 서버 보고에서 읽으며 로컬 작업 색인에는 복제하지 않습니다.
-export const documentConversionAttemptSchema = sourceConversionRunSchema
+const documentConversionAttemptSchema = sourceConversionRunSchema
   .omit({ report: true })
   .extend({
     startedAt: timestamp,

@@ -121,7 +121,7 @@ const skippedSchema = z.object({
   code: textSchema,
 });
 
-export const documentListRequestSchema = z.strictObject({
+const documentListRequestSchema = z.strictObject({
   connectionId: textSchema,
   cursor: z.string().min(1).max(16384).nullable(),
   limit: z.number().int().min(1).max(50),
@@ -146,11 +146,11 @@ const documentListResultSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), data: documentListPageSchema }),
   z.object({ ok: z.literal(false), error: errorSchema }),
 ]);
-export const documentContentRequestSchema = z.strictObject({
+const documentContentRequestSchema = z.strictObject({
   connectionId: textSchema,
   document: documentPathSchema,
 });
-export const documentContentSchema = z.object({
+const documentContentSchema = z.object({
   ...documentExtras,
   body: contentBodySchema.optional(),
   bodyStartLine: z.number().int().min(1).optional(),
@@ -203,7 +203,7 @@ const sourcePreviewResultSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(false), error: errorSchema }),
 ]);
 export type SourcePreviewRequest = z.infer<typeof sourcePreviewRequestSchema>;
-export type SourcePreview = z.infer<typeof sourcePreviewSchema>;
+type SourcePreview = z.infer<typeof sourcePreviewSchema>;
 export type SourcePreviewResult = z.infer<typeof sourcePreviewResultSchema>;
 
 export type DocumentListRequest = z.infer<typeof documentListRequestSchema>;

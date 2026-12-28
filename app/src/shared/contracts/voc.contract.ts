@@ -7,7 +7,7 @@ export const VOC_CHANNELS = {
 
 const screenshotId = z.string().regex(/^[a-f0-9]{32}$/);
 /** 사용자가 끄지 않은 함께 보낼 정보입니다. 서버가 칸별로 따로 보관합니다. */
-export const vocAttachmentsSchema = z.strictObject({
+const vocAttachmentsSchema = z.strictObject({
   app: z.string().min(1).max(200).optional(),
   screen: z.string().min(1).max(2400).optional(),
   errors: z.array(z.string().min(1).max(2000)).min(1).max(3).optional(),

@@ -23,7 +23,7 @@ import { DocumentComparison } from './DocumentComparison';
 import { describeChange } from '../model/versionChange';
 import styles from './ManageDocumentContent.module.scss';
 
-export type VersionComparisonTarget = 'previous' | 'current';
+type VersionComparisonTarget = 'previous' | 'current';
 type VersionItem = HistoryPage['items'][number];
 
 /** 목록을 끝까지 읽었을 때만 오래된 순서로 버전 번호를 매기며, 일부만 읽었으면 번호를 추정하지 않습니다. */

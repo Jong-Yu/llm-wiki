@@ -44,7 +44,7 @@ export type ProposalExecutionRead = z.infer<typeof proposalExecutionReadSchema>;
 export type ProposalExecutionCancel = z.infer<
   typeof proposalExecutionCancelSchema
 >;
-export const proposalExecutionLocalSchema = z.object({
+const proposalExecutionLocalSchema = z.object({
   status: z.enum(['idle', 'running', 'stopping', 'exited', 'failed']),
   phase: z.string().max(128),
   errorCode: z.string().max(128).nullable(),

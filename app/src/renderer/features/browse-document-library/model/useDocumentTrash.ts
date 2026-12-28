@@ -20,7 +20,7 @@ import type {
 } from '../api/documentTrash.api';
 
 /** 복원을 확정한 수와 실패·미확정·미시도 수를 함께 표시합니다. */
-export type RestoreOutcome = Pick<
+type RestoreOutcome = Pick<
   RestoreManyResult,
   'restored' | 'failed' | 'unknown' | 'notAttempted' | 'warnings'
 > & { message: string };

@@ -58,7 +58,7 @@ import { OntologyGraphEdges } from './OntologyGraphEdges';
 import { OntologyMapToolbar } from './OntologyMapToolbar';
 import type { Direction, Origin } from '../model/ontologyMapStyle';
 
-export type OntologyGraphCanvasProps = {
+type OntologyGraphCanvasProps = {
   /** 지도 머리글 왼쪽에 놓는 선택 개념 표시입니다. */
   heading: ReactNode;
   /** 현재 지도 범위의 조회 안내는 지도 머리글 아래에 둡니다. */

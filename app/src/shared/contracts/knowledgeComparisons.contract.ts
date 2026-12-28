@@ -36,12 +36,12 @@ export const comparisonItemSchema = z.object({
   status: z.enum(['running', 'complete', 'incomplete']),
   revision,
 });
-export const comparisonCandidateSchema = z.object({
+const comparisonCandidateSchema = z.object({
   reference_id: revision,
   reason: z.string(),
   unconfirmed: z.array(z.string()),
 });
-export const comparisonReferenceSchema = z.object({
+const comparisonReferenceSchema = z.object({
   reference_id: revision,
   target_ref: knowledgeValueSchema,
   document: z.string().nullable().optional(),
@@ -100,7 +100,7 @@ export const comparisonDetailSchema = z.object({
     unavailable: z.array(z.unknown()),
   }),
 });
-export const comparisonLocalSchema = z.object({
+const comparisonLocalSchema = z.object({
   status: z.enum([
     'idle',
     'running',

@@ -6,7 +6,7 @@ import type { AnalysisJob } from '@contracts/analysis.contract';
  * 끝난 뒤 아직 확인하지 않은 작업 한 건입니다.
  * 이 기기에서 관찰한 것과, 서버 작업 기록(분석 job의 마지막 이벤트 시각)으로 복원한 것을 함께 담습니다.
  */
-export const finishedActivitySchema = z.object({
+const finishedActivitySchema = z.object({
   kind: z.enum([
     'analysis',
     'question',
@@ -184,7 +184,7 @@ function lastEventTime(events: readonly unknown[]): string | null {
  * 서버 기록상 끝난 분석 작업의 결과 문구입니다. 돌고 있거나 시작 전이면 null입니다.
  * 저장 완료만 "완료"로 보고 실패·중단·결과 거부·저장 확인 필요는 구분해 알립니다.
  */
-export function finishedAnalysisResult(job: AnalysisJob): string | null {
+function finishedAnalysisResult(job: AnalysisJob): string | null {
   const result = job.result_summary.status;
   if (result === 'complete') return '완료';
   if (result === 'pending_reconcile') return '저장 결과 확인 필요';
@@ -197,7 +197,7 @@ export function finishedAnalysisResult(job: AnalysisJob): string | null {
 }
 
 /** 서버 분석 작업을 복원 후보로 바꿉니다. 끝난 시각을 알 수 없는 작업은 후보가 아닙니다. */
-export function restorableFromJob(job: AnalysisJob): FinishedActivity | null {
+function restorableFromJob(job: AnalysisJob): FinishedActivity | null {
   const result = finishedAnalysisResult(job);
   const endedAt = lastEventTime(job.events);
   if (result === null || endedAt === null) return null;

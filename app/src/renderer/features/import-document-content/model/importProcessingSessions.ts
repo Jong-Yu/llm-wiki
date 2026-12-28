@@ -6,7 +6,7 @@ import type { ImportRegisteredSource } from './importProcessing.types';
 import type { ImportDocumentValues } from './importDocument.schema';
 import type { DocumentTaskDetailResult } from '@contracts/documentTasks.contract';
 
-export type SourceProcessingSession = {
+type SourceProcessingSession = {
   scope: ImportScope;
   registered: ImportRegisteredSource;
   targetDocument: string;

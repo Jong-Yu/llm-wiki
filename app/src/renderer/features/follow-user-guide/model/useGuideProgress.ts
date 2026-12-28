@@ -7,7 +7,7 @@ import {
 } from './guideScenes';
 import type { GuideProgress } from './guideScenes';
 
-export type GuideProgressModel = {
+type GuideProgressModel = {
   progress: GuideProgress;
   toggle: (id: string, done: boolean) => void;
 };

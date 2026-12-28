@@ -20,7 +20,7 @@ const aiModelsShape = {
   codex: aiModelSchema,
   claude: aiModelSchema,
 };
-export const aiModelsSchema = z.object(aiModelsShape).strict();
+const aiModelsSchema = z.object(aiModelsShape).strict();
 /**
  * 질문 답변의 생각 깊이(시안 CH-09: 빠르게·보통·깊게, D-186). null은 고르지 않음으로,
  * 도구 기본값(Claude는 D-179의 low, Codex는 도구 기본)을 그대로 씁니다.
@@ -38,7 +38,7 @@ const runtimeSettingsShape = {
   tesseract: z.string().max(4096),
   tessdata: z.string().max(4096),
 };
-export const runtimeSettingsSchema = z
+const runtimeSettingsSchema = z
   .object({
     ...runtimeSettingsShape,
     models: aiModelsSchema,
@@ -154,7 +154,7 @@ export type RuntimeCheck = z.infer<typeof runtimeCheckSchema>;
 export const aiCliEventSchema = z
   .string()
   .regex(/^(system|type):[a-z][a-z0-9_]{0,63}$/u);
-export const cliConnectionSchema = z
+const cliConnectionSchema = z
   .object({
     provider: aiProviderSchema,
     status: z.enum([

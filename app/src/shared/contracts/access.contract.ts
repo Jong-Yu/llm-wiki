@@ -41,7 +41,7 @@ type ServerAccess = {
 type ScopePerspective = { domain: string | null; viewpoint: string | null };
 
 /** 서버의 밑줄 이름을 앱 이름으로 바꿉니다. */
-export function toAccess(access: ServerAccess): WorkspaceScope {
+function toAccess(access: ServerAccess): WorkspaceScope {
   return {
     userId: access.user_id,
     tenant: access.tenant,

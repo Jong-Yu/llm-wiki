@@ -32,7 +32,7 @@ const executionRejection = z.object({
 const accessSchema = serverScopeSchema;
 
 /** 요청의 작업 이름으로만 고정 HTTP 경로를 만듭니다. */
-export function proposalRoute(request: AnalysisProposalRequest): {
+function proposalRoute(request: AnalysisProposalRequest): {
   path: string;
   method: 'GET' | 'POST';
   permission: string | null;
@@ -107,7 +107,7 @@ export function proposalRoute(request: AnalysisProposalRequest): {
 }
 
 /** 생성 응답이 유실돼도 서버와 같은 고정 ID로 조회할 수 있게 합니다. */
-export function proposalRecovery(
+function proposalRecovery(
   request: AnalysisProposalRequest,
   context: AnalysisContext,
 ): ProposalRecovery | undefined {

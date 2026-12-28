@@ -30,7 +30,7 @@ export type CompletedImport = Extract<
   SourceRegistrationRecord,
   { state: 'complete' }
 >;
-export type ImportRegistrationSnapshot = {
+type ImportRegistrationSnapshot = {
   draft: ImportDocumentValues;
   nameCheck:
     | { status: 'checking' }

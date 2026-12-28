@@ -4,7 +4,7 @@ import type { FieldControlProps, FieldPresentationProps } from './Field';
 import { SelectInput } from './SelectInput';
 import type { SelectInputProps } from './SelectInput';
 
-export type SelectFieldProps = SelectInputProps & FieldPresentationProps;
+type SelectFieldProps = SelectInputProps & FieldPresentationProps;
 
 /** option children과 네이티브 select의 선택·키보드 동작을 유지합니다. */
 export function SelectField({

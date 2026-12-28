@@ -31,7 +31,7 @@ export const sentenceTargetSchema = z
   .refine(
     (value: { start: number; end: number }): boolean => value.end > value.start,
   );
-export type ProposalSentenceTarget = z.infer<typeof sentenceTargetSchema>;
+type ProposalSentenceTarget = z.infer<typeof sentenceTargetSchema>;
 /** 응답과 요청의 관계·문자 위치를 비교합니다. 문서 전체와 문장 범위는 섞지 않습니다. */
 export function sameSentenceTarget(
   selected: ProposalSentenceTarget | undefined,
@@ -172,7 +172,7 @@ export const analysisProposalRequestSchema = z.discriminatedUnion('operation', [
 export type AnalysisProposalRequest = z.infer<
   typeof analysisProposalRequestSchema
 >;
-export type ProposalOperation = AnalysisProposalRequest['operation'];
+type ProposalOperation = AnalysisProposalRequest['operation'];
 export type ProposalRecovery = {
   proposalId: string;
   requestId: string;

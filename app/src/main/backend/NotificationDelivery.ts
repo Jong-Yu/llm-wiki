@@ -16,7 +16,7 @@ type Connection = Pick<
 >;
 type Notifications = Pick<NotificationsBridge, 'list' | 'read'>;
 export type NotificationMessage = { title: string; body: string };
-export type NotificationPresenter = (
+type NotificationPresenter = (
   message: NotificationMessage,
   open: () => void,
 ) => () => void;

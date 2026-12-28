@@ -85,7 +85,7 @@ export function useUnreadNews(scope: SourceConversionScope | null): boolean {
   return scope !== null && unreadScope === scope;
 }
 
-export type NewsModel = {
+type NewsModel = {
   /** 아직 읽지 못했으면 null입니다. */
   page: NewsPage | null;
   error: string | null;

@@ -105,7 +105,7 @@ export function workspaceParentLocation(
 }
 
 /** 화면이 알려 준 제목을 키로 조회합니다. 없으면 undefined입니다. */
-export type RouteTitleLookup = (key: string) => string | undefined;
+type RouteTitleLookup = (key: string) => string | undefined;
 
 export type WorkspaceCrumb = { label: string; to?: string };
 

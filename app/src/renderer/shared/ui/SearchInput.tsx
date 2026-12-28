@@ -4,7 +4,7 @@ import { TextInput } from './TextInput';
 import type { TextInputProps } from './TextInput';
 import styles from './SearchInput.module.scss';
 
-export type SearchInputProps = Omit<TextInputProps, 'type' | 'aria-label'> & {
+type SearchInputProps = Omit<TextInputProps, 'type' | 'aria-label'> & {
   label: string;
 };
 

@@ -7,7 +7,7 @@ import { Skeleton } from './Skeleton';
  * 저장 여부 모름·충돌을 같은 모양과 말투로 묶었습니다. 다시 읽기 단추 이름은 모두 '새로고침'입니다.
  */
 
-export type LoadingRowsProps = {
+type LoadingRowsProps = {
   rows?: number;
   /** 줄 앞 아이콘 자리를 보여 줄지 */
   media?: boolean;

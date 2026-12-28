@@ -263,7 +263,7 @@ export async function checkImport(
 }
 
 /** 저장 경로의 문서 존재 여부입니다. 'unknown'은 확인하지 못한 경우입니다. */
-export type TargetExistence = 'exists' | 'free' | 'unknown';
+type TargetExistence = 'exists' | 'free' | 'unknown';
 
 /** 저장 전에 같은 이름의 문서가 있는지 읽기로만 확인합니다. 최종 덮어쓰기 방지는 서버가 맡습니다. */
 export async function checkTargetExistence(
@@ -300,7 +300,7 @@ export async function findFreeTarget(
 }
 
 /** 여러 파일 고르기의 결과입니다. 받지 못한 파일은 이름과 이유만 남깁니다. */
-export type ChosenImportFiles =
+type ChosenImportFiles =
   | {
       ok: true;
       files: readonly SourceFile[];

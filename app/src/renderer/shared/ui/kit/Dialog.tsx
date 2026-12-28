@@ -11,9 +11,7 @@ export function Dialog(
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }
 
-export type DialogContentProps = ComponentProps<
-  typeof DialogPrimitive.Content
-> & {
+type DialogContentProps = ComponentProps<typeof DialogPrimitive.Content> & {
   container?: HTMLElement | null;
   /** 오른쪽 위 닫기 단추를 숨깁니다. */
   hideClose?: boolean;

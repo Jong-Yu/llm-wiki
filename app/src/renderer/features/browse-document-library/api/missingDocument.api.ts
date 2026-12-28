@@ -53,7 +53,7 @@ export function nameSimilarity(left: string, right: string): number {
 }
 
 /** 이름이 비슷한 순서로 고릅니다. 찾던 주소 자체는 뺍니다. */
-export function similarNames(
+function similarNames(
   path: string,
   candidates: readonly string[],
   limit: number = 3,

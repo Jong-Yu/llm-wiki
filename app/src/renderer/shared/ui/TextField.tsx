@@ -4,7 +4,7 @@ import type { FieldControlProps, FieldPresentationProps } from './Field';
 import { TextInput } from './TextInput';
 import type { TextInputProps } from './TextInput';
 
-export type TextFieldProps = TextInputProps & FieldPresentationProps;
+type TextFieldProps = TextInputProps & FieldPresentationProps;
 
 /** 네이티브 input의 값·이벤트·ref를 유지하는 한 줄 입력입니다. */
 export function TextField({

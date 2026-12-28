@@ -2,9 +2,9 @@ import { z } from 'zod';
 import { templateDetailSchema } from '@contracts/templates.contract';
 import type { TemplateDetail } from '@contracts/templates.contract';
 
-export const TEMPLATE_SNAPSHOT_MARKER = '\n\n[등록 템플릿 v1]\n';
+const TEMPLATE_SNAPSHOT_MARKER = '\n\n[등록 템플릿 v1]\n';
 const CONTRACT_MARKER = '\n[템플릿 생성 계약]\n';
-export const templateSnapshotSchema = templateDetailSchema.extend({
+const templateSnapshotSchema = templateDetailSchema.extend({
   version: z.literal(1),
 });
 export type TemplateSnapshot = z.infer<typeof templateSnapshotSchema>;

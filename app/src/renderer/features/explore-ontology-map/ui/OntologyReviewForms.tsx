@@ -24,7 +24,7 @@ import { valueObject } from '../model/buildOntologyGraph';
 import { OntologyAssertionFields } from './OntologyAssertionFields';
 import styles from './OntologyMapWorkspace.module.scss';
 
-export type ReviewFormProps = {
+type ReviewFormProps = {
   basis: CorrectionBasis;
   blocked: boolean;
   onSubmit: (command: DecisionCommand) => Promise<void>;

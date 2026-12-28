@@ -1,7 +1,7 @@
 import type { JSX, ReactNode } from 'react';
 import styles from './Skeleton.module.scss';
 
-export type SkeletonShape =
+type SkeletonShape =
   | 'icon'
   | 'title'
   | 'sub'

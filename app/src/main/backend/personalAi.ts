@@ -99,7 +99,7 @@ export async function findAiExecutables(
 }
 
 /** 기본값일 때만 설치를 탐지하고 사용자가 직접 지정한 경로는 그대로 보존합니다. */
-export async function claudeExecutable(
+async function claudeExecutable(
   cli: string,
   homeDirectory: string = homedir(),
 ): Promise<string> {

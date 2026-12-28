@@ -1,10 +1,6 @@
 import { useSyncExternalStore } from 'react';
 
-export type AiConnectionStatus =
-  | 'checking'
-  | 'connected'
-  | 'required'
-  | 'unknown';
+type AiConnectionStatus = 'checking' | 'connected' | 'required' | 'unknown';
 export type AiConnectionLevel =
   | 'verified'
   | 'login'
@@ -15,7 +11,7 @@ export type AiConnectionLevel =
   | 'unknown';
 
 /** shared에서 런타임 계약 전체를 참조하지 않고 표시할 필드만 받습니다. */
-export type AiConnectionProbe = {
+type AiConnectionProbe = {
   settings: { provider: string };
   cliConnection?: {
     provider: string;

@@ -42,7 +42,7 @@ export type DocumentExtractionFailure = {
   executionId?: string;
   recovery?: ProposalRecovery;
 };
-export type DocumentExtractionResult<T> =
+type DocumentExtractionResult<T> =
   | { ok: true; data: T }
   | { ok: false; error: DocumentExtractionFailure };
 

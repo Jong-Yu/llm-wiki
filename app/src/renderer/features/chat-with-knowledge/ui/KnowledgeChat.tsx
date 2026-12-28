@@ -79,7 +79,7 @@ import { ChatNotFound } from './ChatNotFound';
 import type { RecentThread } from './ChatNotFound';
 import { downloadTitle, ChatTranscript } from './ChatTranscript';
 
-export type KnowledgeChatProps = {
+type KnowledgeChatProps = {
   onArtifact: (id: string) => void;
   location: ChatLocation;
   onNavigate: (location: ChatLocation, replace?: boolean) => void;
