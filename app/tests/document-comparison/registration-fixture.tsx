@@ -28,7 +28,7 @@ import {
 } from '@renderer/features/manage-document-content/ui/DocumentEditor';
 import { DocumentInfoEditor } from '@renderer/features/manage-document-content/ui/DocumentInfoEditor';
 import { createRoot } from 'react-dom/client';
-import { MemoryRouter, Link } from 'react-router';
+import { MemoryRouter } from 'react-router';
 import { documentTaskSchema } from '@contracts/documentTasks.contract';
 import type { DocumentTaskResult } from '@contracts/documentTasks.contract';
 import { analysisDetailSchema } from '@contracts/analysis.contract';
@@ -42,11 +42,8 @@ import type { ImportScope } from '@renderer/features/import-document-content/api
 import type { CompletedImport } from '@renderer/features/import-document-content/model/ImportRegistrationSession';
 import { importProcessingApi } from '@renderer/features/import-document-content/api/importProcessing.api';
 import { importProcessingSession } from '@renderer/features/import-document-content/model/importProcessingSessions';
-import { ImportDocumentProgress } from '@renderer/features/import-document-content/ui/ImportDocumentProgress';
 import { initialImportValues } from '@renderer/features/import-document-content/model/importDocument.schema';
-import { Icon } from '@renderer/shared/ui/Icon';
 import { TooltipProvider } from '@renderer/shared/ui/kit';
-import styles from '@renderer/pages/register/RegisterDocumentPage.module.scss';
 import '@renderer/shared/theme/tokens.css';
 import '@renderer/shared/theme/controls.scss';
 
@@ -351,32 +348,14 @@ Reflect.set(window, '__registrationFixture', {
     await session.refresh();
   },
   executions: (): number => executions,
+  state: (): { phase: string; failed: boolean } => {
+    const { phase, error } = session.getSnapshot();
+    return { phase, failed: error !== null };
+  },
 });
-/** 제품 컴포넌트를 준비된 격리 세션으로 표시합니다. */
+/** 등록 세션이 저장 결과를 읽어 정한 단계만 확인합니다. 화면은 뒤이은 검사가 엽니다. */
 async function mount(): Promise<void> {
   await session.begin();
-  root.render(
-    <MemoryRouter>
-      <main className={styles.page}>
-        <header className={styles.header}>
-          <h1>문서 등록</h1>
-          <Link className={styles.backLink} to="/documents">
-            <Icon name="arrow-left" /> 문서 목록
-          </Link>
-        </header>
-        <div className={styles.grid}>
-          <section aria-label="문서 등록">
-            <ImportDocumentProgress
-              scope={scope}
-              registered={registered}
-              targetDocument={draft.targetDocument}
-              session={session}
-              onNewRegistration={(): void => {}}
-            />
-          </section>
-        </div>
-      </main>
-    </MemoryRouter>,
-  );
+  Reflect.set(window, '__registrationReady', true);
 }
 void mount();

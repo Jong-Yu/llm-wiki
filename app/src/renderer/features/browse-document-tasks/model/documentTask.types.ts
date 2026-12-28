@@ -93,30 +93,3 @@ export type DocumentTaskView = {
   textReviewUnits: readonly { label: string; content: string }[];
   primaryAction: { id: DocumentTaskAction; label: string } | null;
 };
-
-export type DocumentTaskStatusFilter =
-  | 'all'
-  | 'running'
-  | 'attention'
-  | 'ready'
-  | 'complete';
-
-/** 열람·읽음 여부는 해결이 필요한 상태의 판정에 사용하지 않습니다. */
-export function documentTaskNeedsAttention(task: DocumentTaskView): boolean {
-  return (
-    task.textReviewScopes.length > 0 ||
-    ['failed', 'partial', 'review', 'unconfirmed', 'stopped'].includes(
-      task.state,
-    )
-  );
-}
-
-/** 목록 필터는 상태를 바꾸지 않고 표시 범위만 좁힙니다. */
-export function matchesDocumentTaskStatus(
-  task: DocumentTaskView,
-  filter: DocumentTaskStatusFilter,
-): boolean {
-  if (filter === 'all') return true;
-  if (filter === 'attention') return documentTaskNeedsAttention(task);
-  return task.state === filter;
-}

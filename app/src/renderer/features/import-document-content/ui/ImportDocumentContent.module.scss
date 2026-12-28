@@ -75,10 +75,6 @@
   @include button.base;
   @include button.surface;
 }
-.primary {
-  @include button.base;
-  @include button.primary;
-}
 .actions {
   display: flex;
   flex-wrap: wrap;
@@ -111,14 +107,6 @@
     margin-top: var(--wiki-space-12);
   }
 }
-.errorNotice {
-  border-left: 2px solid var(--wiki-color-status-danger);
-  padding-inline: var(--wiki-space-12);
-  background: var(--wiki-color-status-danger-surface);
-  h2 {
-    color: var(--wiki-color-status-danger);
-  }
-}
 .warning {
   background: var(--wiki-color-status-warning-surface);
   color: var(--wiki-color-status-warning);
@@ -146,33 +134,6 @@
     color: var(--wiki-color-text-secondary);
   }
 }
-.report {
-  margin: 0;
-  font-size: var(--wiki-font-size-12);
-  overflow-wrap: anywhere;
-  summary {
-    cursor: pointer;
-    color: var(--wiki-color-text-primary);
-    padding-block: var(--wiki-space-8);
-  }
-  form {
-    display: grid;
-    gap: var(--wiki-space-16);
-    margin-top: var(--wiki-space-12);
-    > button:where(:not([data-slot])) {
-      justify-self: start;
-    }
-  }
-  pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-    max-height: 20rem;
-    overflow: auto;
-    padding: var(--wiki-space-12);
-    background: var(--wiki-color-surface-subtle);
-    font: var(--wiki-font-size-12) / 1.5 var(--wiki-font-family-mono);
-  }
-}
 .srOnly {
   position: absolute;
   width: 1px;
@@ -193,10 +154,6 @@
 .result [data-workspace-section] .notice {
   margin: 0;
 }
-.report + .report {
-  border-top: 1px solid var(--wiki-color-border-default);
-  padding-top: var(--wiki-space-12);
-}
 @container workspace (width < 560px) {
   .dropZone {
     grid-template-columns: auto minmax(0, 1fr);
@@ -207,53 +164,5 @@
   }
   .actions {
     justify-content: flex-start;
-  }
-}
-
-.resultLinks {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--wiki-space-8) var(--wiki-space-16);
-}
-.resultLinks a:where(:not([data-slot])) {
-  border-color: transparent;
-  padding-inline: 0;
-  color: var(--wiki-color-action-primary);
-}
-
-.stepList {
-  list-style: none;
-  margin: var(--wiki-space-16) 0;
-  padding: 0;
-  display: grid;
-  gap: var(--wiki-space-8);
-
-  li {
-    display: flex;
-    align-items: center;
-    gap: var(--wiki-space-8);
-    font-size: var(--wiki-font-size-14);
-    color: var(--wiki-color-text-secondary);
-  }
-  li[data-state='done'] {
-    color: var(--wiki-color-text-primary);
-    svg {
-      color: var(--wiki-color-status-success);
-    }
-  }
-  li[data-state='active'] {
-    color: var(--wiki-color-text-primary);
-    font-weight: 600;
-    svg {
-      color: var(--wiki-color-action-primary);
-    }
-  }
-  li[data-state='failed'] svg {
-    color: var(--wiki-color-status-danger);
-  }
-  small {
-    font-size: var(--wiki-font-size-12);
-    color: var(--wiki-color-text-secondary);
   }
 }

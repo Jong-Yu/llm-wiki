@@ -17,7 +17,6 @@ import {
   conversionDiagnosticMessages,
   conversionGapExplanation,
 } from '@renderer/features/browse-document-tasks/model/conversionDiagnostics';
-import { documentTaskNeedsAttention } from '@renderer/features/browse-document-tasks/model/documentTask.types';
 import {
   fixtureAnalysis,
   fixtureCompleteAnalysis,
@@ -33,7 +32,6 @@ assert.equal(failed.primaryAction?.id, 'retry-conversion');
 assert.match(failed.explanation.body, /구체적인 중단 원인/);
 assert.equal(failed.progress, '4 / 170페이지 처리 기록');
 assert.equal(failed.results.length, 0);
-assert.equal(documentTaskNeedsAttention(failed), true);
 assert.equal(JSON.stringify(task), unchanged);
 assert.equal(
   buildDocumentTaskView(task, { canWrite: false }).primaryAction,

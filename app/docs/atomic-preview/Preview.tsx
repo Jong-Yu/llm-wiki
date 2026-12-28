@@ -11,7 +11,6 @@ import {
   EmptyState,
   ExportFormatSelect,
   Field,
-  FilterGroup,
   Heading,
   Icon,
   IconButton,
@@ -79,16 +78,14 @@ function ExamplePage(): JSX.Element {
               setQuery(event.currentTarget.value)
             }
           />
-          <FilterGroup
-            label="예시 문서 상태"
-            options={[
-              { value: 'all', label: '전체' },
-              { value: 'pending', label: '검토 대기' },
-            ]}
+          <SelectInput
+            aria-label="예시 문서 상태"
             value={filter}
-            onValueChange={setFilter}
-            size="small"
-          />
+            onChange={(event): void => setFilter(event.currentTarget.value)}
+          >
+            <option value="all">전체</option>
+            <option value="pending">검토 대기</option>
+          </SelectInput>
         </div>
       </WorkspaceSection>
       <WorkspaceSection
@@ -323,7 +320,7 @@ function Preview(): JSX.Element {
           </Specimen>
         </dl>
         <p className="reference">
-          SearchInput, FilterGroup, EmptyState는{' '}
+          SearchInput, EmptyState는{' '}
           <a href="#example">화면 조립 예시</a>에서 조작할 수 있습니다.
         </p>
       </section>

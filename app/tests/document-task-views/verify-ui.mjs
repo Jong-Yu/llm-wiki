@@ -63,16 +63,9 @@ try {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`${pathToFileURL(file).href}#/documents`);
   await expect(page.locator('[data-task-id]')).toHaveCount(3);
-  await page.getByRole('button', { name: /^조치 필요/ }).click();
-  await expect(
-    page.getByRole('button', { name: /^조치 필요/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await page.getByLabel('문서 이름 검색').fill('아키텍처');
-  await expect(page.locator('[data-task-id]')).toHaveCount(1);
-  const listUrl = page.url();
-  await page
-    .getByRole('link', { name: '아키텍처 검토 자료', exact: true })
-    .click();
+  await page.goto(
+    `${pathToFileURL(file).href}#/documents?taskId=${'a'.repeat(32)}`,
+  );
   await expect(
     page.getByRole('button', { name: '다시 변환', exact: true }),
   ).toBeVisible();
@@ -80,15 +73,7 @@ try {
   await expect(
     page.getByRole('link', { name: '문서 목록', exact: true }),
   ).toHaveCount(0);
-  await page.goBack();
-  assert.equal(page.url(), listUrl);
-  await expect(
-    page.getByRole('button', { name: /^조치 필요/ }),
-  ).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByLabel('문서 이름 검색')).toHaveValue('아키텍처');
-  console.log(
-    'PASS filter/search/detail/return preserve discovery and do not execute',
-  );
+  console.log('PASS opening a task detail does not execute');
 
   await page.goto(
     `${pathToFileURL(file).href}#/documents?taskId=${'2'.repeat(32)}`,
@@ -267,24 +252,14 @@ try {
         ),
         false,
       );
-      await page.goto(`${pathToFileURL(file).href}#/documents`);
-      await expect(page.locator('[data-task-id]')).toHaveCount(3);
-      assert.equal(
-        await page.evaluate(
-          () => document.documentElement.scrollWidth > innerWidth,
-        ),
-        false,
-      );
     }
   }
   await page.evaluate(() => {
     document.documentElement.dataset.wikiTheme = 'dark';
   });
-  await page.getByLabel('문서 이름 검색').focus();
-  await expect(page.getByLabel('문서 이름 검색')).toBeFocused();
   assert.deepEqual(errors, []);
   console.log(
-    'PASS 1280/720/320 layouts, theme, keyboard focus and zero JavaScript errors',
+    'PASS 1280/720/320 layouts, theme and zero JavaScript errors',
   );
 
   await page.setViewportSize({ width: 1280, height: 900 });

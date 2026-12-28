@@ -1,4 +1,3 @@
-export { DocumentTaskList } from './ui/DocumentTaskList';
 export { DocumentTaskHistory } from './ui/DocumentTaskHistory';
 export { documentTaskApi } from './api/documentTasks.api';
 export {
@@ -14,10 +13,6 @@ export {
   buildAnalysisProgressView,
 } from './model/buildDocumentTaskView';
 export type { DocumentTaskProcessingView } from './model/buildDocumentTaskView';
-export {
-  documentTaskNeedsAttention,
-  matchesDocumentTaskStatus,
-} from './model/documentTask.types';
 export type {
   DocumentTaskAction,
   DocumentTaskState,

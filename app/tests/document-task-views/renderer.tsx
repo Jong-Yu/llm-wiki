@@ -13,7 +13,6 @@ import {
   DocumentTaskDetail,
   DocumentTaskDetailLoading,
   DocumentTaskHistory,
-  DocumentTaskList,
   buildDocumentTaskView,
   buildAnalysisProgressView,
   documentTaskApi,
@@ -343,7 +342,11 @@ function Fixture(): JSX.Element {
           />
         </>
       ) : (
-        <DocumentTaskList tasks={tasks} />
+        tasks.map((item) => (
+          <p key={item.id} data-task-id={item.id}>
+            {item.id}
+          </p>
+        ))
       )}
     </main>
   );

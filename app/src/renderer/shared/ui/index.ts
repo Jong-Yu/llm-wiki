@@ -14,8 +14,6 @@ export { TextInput } from './TextInput';
 export { ExportFormatSelect } from './ExportFormatSelect';
 export { Field } from './Field';
 export type { FieldControlProps } from './Field';
-export { FilterGroup } from './FilterGroup';
-export type { FilterOption } from './FilterGroup';
 export { IconButton } from './IconButton';
 export { MetadataPopover } from './MetadataPopover';
 export { PropertyItem } from './PropertyItem';

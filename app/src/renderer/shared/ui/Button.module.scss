@@ -11,8 +11,3 @@
 .primary {
   @include button.primary;
 }
-
-.small {
-  min-height: var(--wiki-component-control-height-small);
-  padding-block: 5px;
-}

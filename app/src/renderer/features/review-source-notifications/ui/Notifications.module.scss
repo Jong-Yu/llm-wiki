@@ -29,24 +29,6 @@
     height: 380px;
   }
 }
-.contentPane {
-  min-width: 0;
-}
-.contentPane + .contentPane {
-  border-left: 1px solid var(--wiki-color-border-default);
-}
-.contentPane .paneHeading {
-  min-height: 48px;
-  padding: 8px 16px;
-}
-.contentPane .paneHeading label,
-.contentPane .paneHeading strong {
-  font-size: 13px;
-  font-weight: 600;
-}
-.contentPane .paperViewport {
-  height: clamp(400px, 52vh, 620px);
-}
 .pagePicker {
   display: flex;
   flex-direction: column;
@@ -91,15 +73,6 @@
 .pagePicker span {
   color: var(--wiki-color-text-secondary);
   font-size: 12px;
-}
-@container (max-width: 700px) {
-  .contentPane + .contentPane {
-    border-left: 0;
-    border-top: 1px solid var(--wiki-color-border-default);
-  }
-  .contentPane .paperViewport {
-    height: 360px;
-  }
 }
 
 .pagePicker input:where(:not([data-slot])) {
