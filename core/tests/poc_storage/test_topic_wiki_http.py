@@ -4,18 +4,22 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import tempfile
+from typing import get_args
 import unittest
 from unittest.mock import patch
 
 import httpx2
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
+from core.api.v1.topics.schemas import Wiki
 from core.client.topic_wiki import Builder
 from core.client.topic_wiki_sync import sync_topic_wiki
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.topic_sections import section_sources, split_documents
 from core.modules.access.policy import AccessPolicy
 from core.modules.analysis_inputs.contracts import InputConflictError
 from core.modules.documents.store import WikiStore
-from core.modules.topics.store import TopicStore
+from core.modules.topics.store import TopicStore, _ADDED_TERM_FIELDS
 from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership
 from tools.initialize_server import initialize_new_server
@@ -130,12 +134,44 @@ class TopicWikiHTTP(unittest.TestCase):
             self.assertEqual(self.publish(wiki).status_code, 422)
         self.assertFalse((self.root / "_topics").exists())
 
+    def test_wiki_saved_before_newer_fields_is_still_read_and_replaced(self):
+        self.publish()
+        path = self.root / "_topics/current.json"
+        record = json.loads(path.read_text("utf-8"))
+        del record["wiki"]["glossary"][0]["maybe_same"]
+        record["wiki"]["glossary"][0]["decided"] = True
+        old = canonical_json_bytes(record)
+        path.write_bytes(old)
+        value = self.read()
+        self.assertEqual(value["wiki"]["glossary"][0]["maybe_same"], [])
+        self.assertEqual(value["revision"], canonical_json_hash(record))
+        self.assertEqual(self.names(), [])
+        self.assertEqual(self.answer("same").status_code, 422)
+        self.assertEqual(path.read_bytes(), old)
+        self.assertEqual(self.publish(value["wiki"], value["revision"]).status_code, 200)
+        self.assertEqual((self.root / "_topics/history" / (value["revision"] + ".json")).read_bytes(), old)
+
+    def test_every_optional_saved_field_is_filled_when_reading(self):
+        """저장 형식에 항목을 더하면 예전 위키를 읽을 때도 채워야 한다. 빠뜨리면 질문이 실패한다."""
+        def optional(model, seen):
+            if model in seen:
+                return set()
+            seen.add(model)
+            found = {(model.__name__, name) for name, field in model.model_fields.items() if not field.is_required()}
+            nested, waiting = set(), [field.annotation for field in model.model_fields.values()]
+            while waiting:
+                kind = waiting.pop()
+                if isinstance(kind, type) and issubclass(kind, BaseModel):
+                    nested |= optional(kind, seen)
+                waiting += get_args(kind)
+            return found | nested
+        self.assertEqual(optional(Wiki, set()), {("Term", name) for name in _ADDED_TERM_FIELDS})
+
     def test_decided_terms_and_document_numbers_stay(self):
         revision = self.publish().json()["data"]["revision"]
         path = self.root / "_topics/current.json"
         record = json.loads(path.read_text("utf-8"))
         record["wiki"]["glossary"][0].update(decided=True, meaning="사람이 정한 뜻")
-        from core.common.json_codec import canonical_json_bytes
         path.write_bytes(canonical_json_bytes(record))
         current = self.read()["revision"]
         self.assertNotEqual(current, revision)

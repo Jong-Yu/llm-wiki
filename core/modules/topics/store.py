@@ -14,6 +14,8 @@ from core.modules.analysis_inputs.contracts import InputConflictError, InputCorr
 from core.modules.documents.store import RevisionConflictError
 
 _NAME = "_topics"
+# 저장 형식에 나중에 더한 용어 항목. 그 전에 저장한 위키에는 없으므로 읽을 때 빈 값으로 채운다.
+_ADDED_TERM_FIELDS = {"maybe_same": list}
 
 
 def matching_wiki(wiki, sections):
@@ -71,9 +73,13 @@ class TopicStore:
             record = json.loads(raw)
             if canonical_json_bytes(record) != raw or record["version"] != 1:
                 raise ValueError
-        except (ValueError, KeyError, TypeError):
+            revision = canonical_json_hash(record)
+            for term in record["wiki"]["glossary"]:
+                for name, empty in _ADDED_TERM_FIELDS.items():
+                    term.setdefault(name, empty())
+        except (ValueError, KeyError, TypeError, AttributeError):
             raise InputCorruptError("The topic wiki record is inconsistent") from None
-        return record, canonical_json_hash(record)
+        return record, revision
 
     def _answers(self):
         """사람이 남긴 답을 지우지 않고 쌓은 목록."""
@@ -195,7 +201,8 @@ class TopicStore:
             if previous is not None:
                 target = history / (revision + ".json")
                 if not target.exists():
-                    with self.store._staged_file(history, canonical_json_bytes(previous), failures) as staged:
+                    # 채운 값이 아니라 저장돼 있던 글자 그대로 남긴다. 파일 이름이 그 글자의 판본이다.
+                    with self.store._staged_file(history, self.path.read_bytes(), failures) as staged:
                         os.link(staged.path, target)
             with self.store._staged_file(self.directory, canonical_json_bytes(record), failures) as staged:
                 os.replace(staged.path, self.path)

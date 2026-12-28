@@ -1,13 +1,14 @@
 """위키 목차 → 페이지 → 답변 순서와, 위키 문장이 고정된 원문 줄을 인용하는지 격리 서버와 합성 실행으로 확인한다."""
 
 import asyncio
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from uuid import uuid4
 
 from core.client.question_grounding import run_grounded_model
-from core.common.json_codec import canonical_json_hash
+from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.topic_sections import section_sources, split_documents
 from core.modules.reviews.store import ReviewStore
 from core.modules.topics.store import TopicStore
@@ -77,6 +78,19 @@ class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
         self.assertIn("## 문서 안에서 어긋나는 것", text)
         self.assertIn("## AI의 해석", text)
         self.assertEqual(result["terms"], ["푸시 재시도 (= 리트라이): 다시 보내는 일"])
+
+    def test_wiki_saved_before_name_questions_still_answers(self):
+        self.publish()
+        path = TopicStore(self.store).path
+        record = json.loads(path.read_bytes())
+        for term in record["wiki"]["glossary"]:
+            del term["maybe_same"]
+        path.write_bytes(canonical_json_bytes(record))
+        run = self.start(text="푸시 재시도는 몇 번?")
+        self.assertEqual(len(self.topics(run, "topics")["index"]), 1)
+        result = self.topics(run, "topic_pages", topics=["retry"])
+        self.assertIn("3회다", result["pages"][0]["text"])
+        self.assertEqual(result["unsure_names"], [])
 
     def test_names_people_settled_come_with_the_pages(self):
         self.publish()
