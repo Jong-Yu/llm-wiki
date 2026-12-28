@@ -9,20 +9,17 @@ import base64
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import sys
 import time
 from uuid import UUID
 
-from jsonschema import Draft202012Validator
-
 from core.common.json_codec import canonical_json_bytes
-from core.runtime.client_platform import private_directory, is_windows, platform_error_code
+from core.runtime.client_platform import is_windows, platform_error_code
 from core.runtime.client_process import cli_command
 from .codex import (CodexAdapter, _ENVIRONMENT as _CODEX_ENVIRONMENT, _execute, _object, _web_search_queries,
-                    _write_new, read_images)
+                    _write_new, check_result, execution_record, new_directory, read_images, valid_session, write_inputs)
 from .contracts import AIAdapterError, MAX_PROMPT_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES, raise_recorded
 
 
@@ -63,6 +60,21 @@ def _json(raw):
 def _event_name(value):
     """CLI가 보낸 메시지 종류 이름을 기록용으로만 정리한다. 형식이 다르면 other로 둔다."""
     return value if isinstance(value, str) and _EVENT_NAME.fullmatch(value) else "other"
+
+
+def _stream_message(prompt, images, cached):
+    """그림과 글을 stream-json 사용자 메시지 한 개에 담는다(D-169). 도구 금지·격리 옵션은 그대로다."""
+    content = [{"type": "image", "source": {"type": "base64", "media_type": item["media_type"],
+                "data": base64.b64encode(item["raw"]).decode("ascii")}} for item in images]
+    if cached is None:
+        content.append({"type": "text", "text": prompt})
+    else:
+        # 고정 앞부분을 첫 덩어리로 떼어 캐시 표시를 붙인다(D-181). 모델이 받는 글은 그대로다.
+        # Claude Code 자체 캐시가 1시간이어서 같은 기간으로 맞춘다. 더 짧으면 API가 거부한다.
+        content.insert(0, {"type": "text", "text": prompt[:cached], "cache_control": {"type": "ephemeral", "ttl": "1h"}})
+        content.append({"type": "text", "text": prompt[cached:]})
+    return json.dumps({"type": "user", "message": {"role": "user", "content": content}},
+                      ensure_ascii=False).encode("utf-8") + b"\n"
 
 
 def _check_argument_size(arguments, env):
@@ -316,6 +328,38 @@ class ClaudeAdapter(CodexAdapter):
     async def _image_help_output(self, arguments):
         return await _execute(arguments, directory=None, environment=environment())
 
+    def _arguments(self, executable, schema, *, streamed, session_id, web_search, stream_answer):
+        arguments = [*executable, "--print", *(("--input-format", "stream-json") if streamed else ()),
+            "--output-format", "stream-json", "--verbose", *_ISOLATION,
+            "--tools", "WebSearch" if web_search else "", "--disable-slash-commands", "--no-chrome",
+            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disallowedTools", "mcp__*",
+            "--permission-mode", "dontAsk", "--permission-prompts", "none", "--json-schema", schema.decode()]
+        if web_search:
+            arguments.extend(["--allowedTools", "WebSearch", "--max-turns", "6"])
+        if session_id is not None:
+            arguments.extend(["--resume", session_id])
+        elif not self.persist_session:
+            arguments.append("--no-session-persistence")
+        if self.model is not None:
+            arguments.extend(["--model", self.model])
+        if stream_answer:
+            arguments.append("--include-partial-messages")
+        return arguments
+
+    def _record_events(self, metadata, events, directory, *, session_id, web_search):
+        """CLI가 보고한 웹 검색과 대화 세션을 실행 기록에 옮긴다."""
+        if web_search:
+            metadata["web_search_completed"] = len(events.web_completed_ids)
+            metadata["web_search_queries"] = events.web_queries
+            metadata["web_search_queries_complete"] = bool(events.web_completed_ids) and events.web_queries_complete
+            if not metadata["web_search_completed"]:
+                raise AIAdapterError("ai_web_search_not_used")
+        if self.persist_session or session_id is not None:
+            if events.session_id is None or session_id is not None and session_id != events.session_id:
+                raise AIAdapterError("ai_session_mismatch")
+            self.session_id = events.session_id
+            metadata.update(session_id=events.session_id, session_persisted=True, session_directory=str(directory))
+
     async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None, web_search=False,
                   question_profile=False, stream_answer=False, images=None, cache_prefix_characters=None):
         if (not isinstance(prompt, str) or not isinstance(schema, dict)
@@ -342,43 +386,15 @@ class ClaudeAdapter(CodexAdapter):
             cache_prefix_characters, cache_prefix_skipped = None, True
         streamed = bool(attached) or cache_prefix_characters is not None
         if streamed:
-            # 그림은 stream-json 사용자 메시지 한 개에 글과 함께 담는다(D-169). 도구 금지·격리 옵션은 그대로다.
-            content = [{"type": "image", "source": {"type": "base64", "media_type": item["media_type"],
-                        "data": base64.b64encode(item["raw"]).decode("ascii")}} for item in attached]
-            if cache_prefix_characters is None:
-                content.append({"type": "text", "text": prompt})
-            else:
-                # 고정 앞부분을 첫 덩어리로 떼어 캐시 표시를 붙인다(D-181). 모델이 받는 글은 그대로다.
-                # Claude Code 자체 캐시가 1시간이어서 같은 기간으로 맞춘다. 더 짧으면 API가 거부한다.
-                content.insert(0, {"type": "text", "text": prompt[:cache_prefix_characters],
-                                   "cache_control": {"type": "ephemeral", "ttl": "1h"}})
-                content.append({"type": "text", "text": prompt[cache_prefix_characters:]})
-            stdin = json.dumps({"type": "user", "message": {"role": "user", "content": content}},
-                               ensure_ascii=False).encode("utf-8") + b"\n"
+            stdin = _stream_message(prompt, attached, cache_prefix_characters)
             if len(stdin) > _MAX_STDIN_BYTES:
                 raise AIAdapterError("ai_input_limit")
         env = environment()
         await self.preflight()
         executable, version = self._capabilities
-        arguments = [*executable, "--print", *(("--input-format", "stream-json") if streamed else ()),
-            "--output-format", "stream-json", "--verbose", *_ISOLATION,
-            "--tools", "WebSearch" if web_search else "", "--disable-slash-commands", "--no-chrome",
-            "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}', "--disallowedTools", "mcp__*",
-            "--permission-mode", "dontAsk", "--permission-prompts", "none", "--json-schema", schema_bytes.decode()]
-        if web_search:
-            arguments.extend(["--allowedTools", "WebSearch", "--max-turns", "6"])
-        if session_id is not None:
-            try:
-                session_id = str(UUID(session_id))
-            except (ValueError, TypeError, AttributeError) as error:
-                raise AIAdapterError("ai_invalid_session") from error
-            arguments.extend(["--resume", session_id])
-        elif not self.persist_session:
-            arguments.append("--no-session-persistence")
-        if self.model is not None:
-            arguments.extend(["--model", self.model])
-        if stream_answer:
-            arguments.append("--include-partial-messages")
+        session_id = valid_session(session_id)
+        arguments = self._arguments(executable, schema_bytes, streamed=streamed, session_id=session_id,
+                                    web_search=web_search, stream_answer=stream_answer)
         instructions = None
         if question_profile:
             from .question_profile import VERSION, FILENAME, INSTRUCTIONS
@@ -386,32 +402,22 @@ class ClaudeAdapter(CodexAdapter):
             arguments.extend(["--append-system-prompt", INSTRUCTIONS])
         # Unlike Codex's schema file, Claude accepts this schema in argv. Reject OS limits explicitly.
         _check_argument_size(arguments, env)
-        directory = Path(directory).absolute()
-        if any(path.is_symlink() for path in (directory, *directory.parents)):
-            raise AIAdapterError("ai_unsafe_directory")
-        private_directory(directory, exist_ok=False)
+        directory = new_directory(directory)
         # 같은 분석의 후속 호출은 Claude가 처음 기록한 작업 위치에서 재개한다.
         if self.persist_session and session_id is None:
             self._session_directory = directory
         execution_directory = getattr(self, "_session_directory", directory) if session_id else directory
-        _write_new(directory / "prompt.txt", prompt_bytes)
-        _write_new(directory / "source-schema.json", original_schema)
-        _write_new(directory / "schema.json", schema_bytes)
+        write_inputs(directory, prompt_bytes, original_schema, schema_bytes)
         if instructions is not None:
             _write_new(directory / FILENAME, instructions)
-        metadata = {"provider": "claude", "cli_version": version, "requested_model": self.model,
-            "model_selection": "explicit" if self.model is not None else "provider_default",
-            "reported_model": None, "evidence_kind": "client_observed", "semantic_validation": "not_run",
-            "prompt_sha256": sha256(prompt_bytes).hexdigest(), "schema_sha256": sha256(schema_bytes).hexdigest(),
-            "input_schema_sha256": sha256(original_schema).hexdigest(), "status": "failed"}
+        metadata = execution_record("claude", version, self.model, prompt=prompt_bytes,
+                                    original_schema=original_schema, schema=schema_bytes, images=attached)
         if instructions is not None:
             metadata["question_profile"] = {"version": VERSION, "instructions_file": FILENAME,
                 "instructions_sha256": sha256(instructions).hexdigest(),
                 "instructions_argument": "--append-system-prompt", "feature_support_checked": False}
         if stream_answer:
             metadata["answer_stream"] = {"transport": "stream-json", "partial_messages": True}
-        if attached:
-            metadata["input_images"] = [{key: item[key] for key in ("media_type", "sha256", "bytes")} for item in attached]
         if streamed:
             metadata["prompt_transport"] = "stream-json"
             metadata["stdin_sha256"] = sha256(stdin).hexdigest()
@@ -447,26 +453,13 @@ class ClaudeAdapter(CodexAdapter):
                 raise AIAdapterError("ai_login_or_execution_failed")
             if events.result is None:
                 raise AIAdapterError("ai_incomplete_turn")
-            if web_search:
-                metadata["web_search_completed"] = len(events.web_completed_ids)
-                metadata["web_search_queries"] = events.web_queries
-                metadata["web_search_queries_complete"] = bool(events.web_completed_ids) and events.web_queries_complete
-                if not metadata["web_search_completed"]:
-                    raise AIAdapterError("ai_web_search_not_used")
-            if self.persist_session or session_id is not None:
-                if events.session_id is None or session_id is not None and session_id != events.session_id:
-                    raise AIAdapterError("ai_session_mismatch")
-                self.session_id = events.session_id
-                metadata.update(session_id=events.session_id, session_persisted=True,
-                    session_directory=str(execution_directory))
+            self._record_events(metadata, events, execution_directory, session_id=session_id, web_search=web_search)
             raw = canonical_json_bytes(events.result)
             if len(raw) > MAX_RESULT_BYTES:
                 raise AIAdapterError("ai_output_limit")
             # Preserve the exact structured payload even when schema validation fails.
             _write_new(directory / "result.json", raw)
-            if any(next(Draft202012Validator(contract).iter_errors(events.result), None) is not None
-                   for contract in (schema, effective_schema)):
-                raise AIAdapterError("ai_invalid_result")
+            check_result(events.result, schema, effective_schema)
             metadata.update(status="completed", output_sha256=sha256(raw).hexdigest())
             return {"value": events.result, "execution": metadata}
         except (Exception, asyncio.CancelledError) as error:

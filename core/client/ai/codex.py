@@ -52,6 +52,47 @@ MAX_IMAGE_FILES = 100
 MAX_INPUT_CHARS = 1_048_576
 
 
+def new_directory(directory):
+    """실행 기록을 담을 빈 비공개 폴더를 만든다. 링크를 따라간 위치에는 쓰지 않는다."""
+    directory = Path(directory).absolute()
+    if any(path.is_symlink() for path in (directory, *directory.parents)):
+        raise AIAdapterError("ai_unsafe_directory")
+    private_directory(directory, exist_ok=False)
+    return directory
+
+
+def valid_session(session_id):
+    try:
+        return None if session_id is None else str(UUID(session_id))
+    except (ValueError, TypeError, AttributeError) as error:
+        raise AIAdapterError("ai_invalid_session") from error
+
+
+def write_inputs(directory, prompt, original_schema, schema):
+    _write_new(directory / "prompt.txt", prompt)
+    _write_new(directory / "source-schema.json", original_schema)
+    _write_new(directory / "schema.json", schema)
+
+
+def execution_record(provider, version, model, *, prompt, original_schema, schema, images):
+    """두 CLI가 똑같이 남기는 실행 기록의 첫 값. 끝까지 성공해야 status가 completed로 바뀐다."""
+    record = {"provider": provider, "cli_version": version, "requested_model": model,
+        "model_selection": "explicit" if model is not None else "provider_default",
+        "reported_model": None, "evidence_kind": "client_observed", "semantic_validation": "not_run",
+        "prompt_sha256": sha256(prompt).hexdigest(), "schema_sha256": sha256(schema).hexdigest(),
+        "input_schema_sha256": sha256(original_schema).hexdigest(), "status": "failed"}
+    if images:
+        record["input_images"] = [{key: item[key] for key in ("media_type", "sha256", "bytes")} for item in images]
+    return record
+
+
+def check_result(value, *schemas):
+    """원본 규약과 CLI용 형식을 모두 만족하는 결과만 받는다."""
+    if not isinstance(value, dict) or any(
+            next(Draft202012Validator(schema).iter_errors(value), None) is not None for schema in schemas):
+        raise AIAdapterError("ai_invalid_result")
+
+
 def read_images(paths):
     """첨부할 그림(PNG·JPEG)을 비공개 파일에서 읽어 형식·hash를 확인한다. 없으면 빈 목록이다."""
     if paths is None:
@@ -454,10 +495,9 @@ class CodexAdapter:
                 self._image_input = False
         return self._image_input
 
-    async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None,
-                  web_search=False, question_profile=False, template_profile=False, stream_answer=False, images=None,
-                  extraction_profile=False):
-        """전체 prompt/schema로 한 번 실행해 {'value': 결과 dict, 'execution': 관측 기록}을 반환한다."""
+    def _check_options(self, prompt, schema, output_schema, session_id, *, web_search, question_profile,
+                       template_profile, stream_answer, images, extraction_profile):
+        """함께 쓸 수 없는 선택이면 실행 전에 거부한다."""
         if (not isinstance(prompt, str) or not isinstance(schema, dict)
                 or output_schema is not None and not isinstance(output_schema, dict)
                 or type(web_search) is not bool or web_search and (session_id is not None or self.persist_session)
@@ -469,37 +509,10 @@ class CodexAdapter:
                 or question_profile and (self.persist_session or session_id is not None or web_search)
                 or images is not None and (session_id is not None or web_search or question_profile)):
             raise AIAdapterError("ai_invalid_input")
-        attached = read_images(images)
-        if any("," in str(item["path"]) for item in attached):
-            # --image 값은 쉼표로 나뉜다. 경로를 잘못 나눠 다른 파일을 붙이지 않도록 거부한다.
-            raise AIAdapterError("ai_unsafe_directory")
-        prompt_bytes = prompt.encode("utf-8")
-        original_schema = canonical_json_bytes(schema)
-        # schema는 원본 규약, output_schema는 CLI가 출력할 수 있게 조립한 별도 형식이다.
-        # 실제 결과는 양쪽을 모두 만족해야 하므로 원본을 CLI 형식으로 덮어쓰지 않는다.
-        effective_schema = _strict_schema(schema if output_schema is None else output_schema)
-        schema_bytes = canonical_json_bytes(effective_schema)
-        if (len(prompt_bytes) > MAX_PROMPT_BYTES or len(prompt) + is_windows() > MAX_INPUT_CHARS
-                or max(len(schema_bytes), len(original_schema)) > MAX_SCHEMA_BYTES):
-            raise AIAdapterError("ai_input_limit")
-        environment = {name: os.environ[name] for name in _ENVIRONMENT if name in os.environ}
-        await self.preflight()
-        executable, version = self._capabilities
-        if session_id is not None:
-            try:
-                session_id = str(UUID(session_id))
-            except (ValueError, TypeError, AttributeError) as error:
-                raise AIAdapterError("ai_invalid_session") from error
-        directory = Path(directory).absolute()
-        if any(path.is_symlink() for path in (directory, *directory.parents)):
-            raise AIAdapterError("ai_unsafe_directory")
-        private_directory(directory, exist_ok=False)
-        _write_new(directory / "prompt.txt", prompt_bytes)
-        _write_new(directory / "source-schema.json", original_schema)
-        _write_new(directory / "schema.json", schema_bytes)
-        result_path = directory / "result.json"
+
+    def _base_arguments(self, executable, directory, result_path, *, images, session_id, web_search):
         arguments = [*executable, "exec"]
-        for item in attached:
+        for item in images:
             # 그림은 CLI가 첫 메시지에 붙인다. 모델의 그림 보기 도구(view_image)는 계속 끈다(D-169).
             arguments.extend(["--image", str(item["path"])])
         arguments.extend(["--sandbox", "read-only", "-C", str(directory)])
@@ -517,74 +530,101 @@ class CodexAdapter:
             arguments.extend(["-c", setting])
         for feature in _DISABLED:
             arguments.extend(["--disable", feature])
-        arguments.extend(["--enable", "skip_host_skill_discovery"])
-        profile_metadata = None
+        return [*arguments, "--enable", "skip_host_skill_discovery"]
+
+    @staticmethod
+    def _profile(directory, *, extraction):
+        """질문·추출 전용 짧은 지침을 켜는 인자와 그 기록. 지침 파일은 실행 폴더에 남긴다."""
+        if extraction:
+            from . import extraction_profile as profile
+        else:
+            from . import question_profile as profile
+        instructions = profile.INSTRUCTIONS.encode("utf-8")
+        path = directory / profile.FILENAME
+        _write_new(path, instructions)
+        settings = {"model_instructions_file": str(path), **dict.fromkeys(profile.SETTINGS, False)}
+        arguments = ["-c", "model_instructions_file=" + json.dumps(str(path)), "--enable", profile.FEATURE]
+        for setting in profile.SETTINGS:
+            arguments.extend(["-c", setting + "=false"])
+        effort = os.environ.get("WIKI_AI_EFFORT")
+        if not extraction and effort in {"low", "medium", "high"}:
+            # 앱에서 고른 생각 깊이를 질문 답변에만 요청한다(D-186). 고르지 않았으면 도구 기본값을 둔다.
+            arguments.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
+            settings["model_reasoning_effort"] = effort
+        return arguments, {"version": profile.VERSION, "instructions_file": profile.FILENAME,
+            "instructions_sha256": sha256(instructions).hexdigest(), "settings": settings,
+            "enabled_features": [profile.FEATURE], "feature_support_checked": False}
+
+    async def run(self, *, prompt, schema, directory, output_schema=None, on_event=None, session_id=None,
+                  web_search=False, question_profile=False, template_profile=False, stream_answer=False, images=None,
+                  extraction_profile=False):
+        """전체 prompt/schema로 한 번 실행해 {'value': 결과 dict, 'execution': 관측 기록}을 반환한다."""
+        self._check_options(prompt, schema, output_schema, session_id, web_search=web_search,
+            question_profile=question_profile, template_profile=template_profile, stream_answer=stream_answer,
+            images=images, extraction_profile=extraction_profile)
+        attached = read_images(images)
+        if any("," in str(item["path"]) for item in attached):
+            # --image 값은 쉼표로 나뉜다. 경로를 잘못 나눠 다른 파일을 붙이지 않도록 거부한다.
+            raise AIAdapterError("ai_unsafe_directory")
+        prompt_bytes = prompt.encode("utf-8")
+        original_schema = canonical_json_bytes(schema)
+        # schema는 원본 규약, output_schema는 CLI가 출력할 수 있게 조립한 별도 형식이다.
+        # 실제 결과는 양쪽을 모두 만족해야 하므로 원본을 CLI 형식으로 덮어쓰지 않는다.
+        effective_schema = _strict_schema(schema if output_schema is None else output_schema)
+        schema_bytes = canonical_json_bytes(effective_schema)
+        if (len(prompt_bytes) > MAX_PROMPT_BYTES or len(prompt) + is_windows() > MAX_INPUT_CHARS
+                or max(len(schema_bytes), len(original_schema)) > MAX_SCHEMA_BYTES):
+            raise AIAdapterError("ai_input_limit")
+        environment = {name: os.environ[name] for name in _ENVIRONMENT if name in os.environ}
+        await self.preflight()
+        executable, version = self._capabilities
+        session_id = valid_session(session_id)
+        directory = new_directory(directory)
+        write_inputs(directory, prompt_bytes, original_schema, schema_bytes)
+        result_path = directory / "result.json"
+        arguments = self._base_arguments(executable, directory, result_path, images=attached, session_id=session_id,
+                                         web_search=web_search)
+        metadata = execution_record("codex", version, self.model, prompt=prompt_bytes,
+                                    original_schema=original_schema, schema=schema_bytes, images=attached)
+        profile_record = None
         if question_profile or extraction_profile:
-            if extraction_profile:
-                from . import extraction_profile as profile
-            else:
-                from . import question_profile as profile
-            instructions = profile.INSTRUCTIONS.encode("utf-8")
-            instructions_path = directory / profile.FILENAME
-            _write_new(instructions_path, instructions)
-            settings = {"model_instructions_file": str(instructions_path), **dict.fromkeys(profile.SETTINGS, False)}
-            arguments.extend(["-c", "model_instructions_file=" + json.dumps(str(instructions_path)),
-                              "--enable", profile.FEATURE])
-            for setting in profile.SETTINGS:
-                arguments.extend(["-c", setting + "=false"])
-            if question_profile and os.environ.get("WIKI_AI_EFFORT") in {"low", "medium", "high"}:
-                # 앱에서 고른 생각 깊이를 질문 답변에만 요청한다(D-186). 고르지 않았으면 도구 기본값을 둔다.
-                effort = os.environ["WIKI_AI_EFFORT"]
-                arguments.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
-                settings["model_reasoning_effort"] = effort
-            profile_metadata = {"version": profile.VERSION, "instructions_file": profile.FILENAME,
-                "instructions_sha256": sha256(instructions).hexdigest(), "settings": settings,
-                "enabled_features": [profile.FEATURE], "feature_support_checked": False}
+            added, profile_record = self._profile(directory, extraction=extraction_profile)
+            arguments.extend(added)
+            metadata["extraction_profile" if extraction_profile else "question_profile"] = profile_record
         if self.model is not None:
             arguments.extend(["--model", self.model])
         if template_profile:
             from .question_profile import TEMPLATE_VERSION, TEMPLATE_SETTINGS
             for key, value in TEMPLATE_SETTINGS.items():
                 arguments.extend(["-c", key + "=" + json.dumps(value)])
-        arguments.append("-")
-        metadata = {"provider": "codex", "cli_version": version, "requested_model": self.model,
-            "model_selection": "explicit" if self.model is not None else "provider_default",
-            "reported_model": None, "evidence_kind": "client_observed", "semantic_validation": "not_run",
-            "prompt_sha256": sha256(prompt_bytes).hexdigest(), "schema_sha256": sha256(schema_bytes).hexdigest(),
-            "input_schema_sha256": sha256(original_schema).hexdigest(), "status": "failed"}
-        if profile_metadata is not None:
-            metadata["extraction_profile" if extraction_profile else "question_profile"] = profile_metadata
-        if template_profile:
             metadata["template_profile"] = {"version": TEMPLATE_VERSION, "settings": dict(TEMPLATE_SETTINGS),
                                              "provider_effective_settings": "not_reported"}
+        arguments.append("-")
         if stream_answer:
             metadata["answer_stream"] = {"transport": "app-server", "config_verified": False}
-        if attached:
-            metadata["input_images"] = [{key: item[key] for key in ("media_type", "sha256", "bytes")} for item in attached]
+        callback = on_event if on_event is not None else self.on_event
         started = time.monotonic()
         output = stderr = None
         try:
-            if profile_metadata is not None:
+            if profile_record is not None:
                 await self._check_profile_feature(executable, environment)
-                profile_metadata["feature_support_checked"] = True
+                profile_record["feature_support_checked"] = True
             if attached and not await self.image_input_available():
                 raise AIAdapterError("ai_cli_incompatible")
             if stream_answer:
                 from .codex_app_server import execute
-                output, stream_metadata = await execute(executable, directory=directory, environment=environment,
+                output, streamed = await execute(executable, directory=directory, environment=environment,
                     prompt=prompt, schema=effective_schema, model=self.model, timeout=self.timeout_seconds,
-                    on_event=on_event if on_event is not None else self.on_event)
-                metadata["answer_stream"] = stream_metadata
+                    on_event=callback)
                 code, stderr = 0, b""
+                metadata.update(answer_stream=streamed, returncode=code,
+                    normalized_events_sha256=sha256(output).hexdigest(),
+                    stdout_sha256=streamed.get("raw_stdout_sha256"), stderr_sha256=streamed.get("raw_stderr_sha256"))
             else:
                 code, output, stderr = await _execute(arguments, directory=directory, environment=environment,
-                    prompt=prompt_bytes, timeout=self.timeout_seconds, result_path=result_path,
-                    on_event=on_event if on_event is not None else self.on_event)
-            metadata.update(returncode=code, stdout_sha256=sha256(output).hexdigest(), stderr_sha256=sha256(stderr).hexdigest())
-            if stream_answer:
-                metadata["normalized_events_sha256"] = metadata["stdout_sha256"]
-                metadata["stdout_sha256"] = stream_metadata.get("raw_stdout_sha256")
-                metadata["stderr_sha256"] = stream_metadata.get("raw_stderr_sha256")
+                    prompt=prompt_bytes, timeout=self.timeout_seconds, result_path=result_path, on_event=callback)
+                metadata.update(returncode=code, stdout_sha256=sha256(output).hexdigest(),
+                                stderr_sha256=sha256(stderr).hexdigest())
             if code != 0:
                 # 로그인은 사용자가 별도로 수행한다. 여기서 자격 증명을 읽거나 자동 로그인하지 않는다.
                 from .codex_diagnostics import exit_failure_code
@@ -592,73 +632,75 @@ class CodexAdapter:
             trace = []
             try:
                 _, metadata["reported_model"] = _events(output, trace, web_search=web_search)
-                if web_search:
-                    searches = [event for event in trace if event.get("web_search_completed")]
-                    metadata["web_search_completed"] = len(searches)
-                    metadata["web_search_queries"] = list(dict.fromkeys(
-                        query for event in searches for query in event["web_search_queries"]))
-                    metadata["web_search_queries_complete"] = bool(searches) and all(
-                        event["web_search_queries_complete"] for event in searches)
-                    if not metadata["web_search_completed"]:
-                        raise AIAdapterError("ai_web_search_not_used")
-                observed_ids = {event["session_id"] for event in trace if "session_id" in event}
-                if self.persist_session or session_id is not None:
-                    if len(observed_ids) != 1 or session_id is not None and session_id not in observed_ids:
-                        raise AIAdapterError("ai_session_mismatch")
-                    self.session_id = next(iter(observed_ids))
-                    metadata["session_id"] = self.session_id
-                    metadata["session_persisted"] = True
-                metadata["token_usage"] = {"origin": "provider_reported", "reports": [
-                    event["token_usage"] for event in trace if "token_usage" in event]} if any(
-                        "token_usage" in event for event in trace) else None
-                if self.persist_session or session_id is not None:
-                    # exec는 대화 누적 사용량을 보고하므로 재개 호출을 합산할 때 앞 턴을 중복 계산하지 않는다.
-                    reports = [event["token_usage"]["tokens"] for event in trace if "token_usage" in event]
-                    current = reports[-1] if reports else None
-                    previous = self._session_usage.get(self.session_id)
-                    metadata["provider_session_usage"] = current
-                    incremental = current if session_id is None else None
-                    if current is not None and previous is not None and all(
-                            key in previous and count >= previous[key] for key, count in current.items()):
-                        incremental = {key: count - previous[key] for key, count in current.items()}
-                    metadata["token_usage"] = ({"origin": "provider_reported", "tokens": incremental,
-                        "calculation": "session_total_difference" if session_id else "initial_session_total"}
-                        if incremental is not None else None)
-                    if current is not None:
-                        self._session_usage[self.session_id] = current
+                self._record_trace(metadata, trace, session_id=session_id, web_search=web_search)
             finally:
                 _write_new(directory / "trace.jsonl", b"".join(canonical_json_bytes(event) for event in trace))
-            if is_windows():
-                raw = read_private(result_path, MAX_RESULT_BYTES)
-            else:
-                descriptor = os.open(result_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-                with os.fdopen(descriptor, "rb") as stream:
-                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
-                        raise AIAdapterError("ai_invalid_result")
-                    raw = stream.read(MAX_RESULT_BYTES + 1)
-            if len(raw) > MAX_RESULT_BYTES:
-                raise AIAdapterError("ai_output_limit")
+            raw = _read_result(result_path)
             value = json.loads(raw.decode("utf-8"), object_pairs_hook=_object,
                                parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-            if not isinstance(value, dict) or any(
-                next(Draft202012Validator(contract).iter_errors(value), None) is not None
-                for contract in (schema, effective_schema)
-            ):
-                raise AIAdapterError("ai_invalid_result")
+            check_result(value, schema, effective_schema)
             metadata.update(status="completed", output_sha256=sha256(raw).hexdigest())
             return {"value": value, "execution": metadata}
         except (Exception, asyncio.CancelledError) as error:
             raise_recorded(metadata, error)
         finally:
             if output is not None and metadata["status"] != "completed":
-                from .codex_diagnostics import failure_observation
-                observation = failure_observation(output, stderr or b"")
-                metadata["failure_observation"] = observation
-                # Resumed CLI usage is cumulative; do not present it as this
-                # failed invocation's incremental consumption.
-                if not self.persist_session and session_id is None and observation["usage_reports"]:
-                    metadata["token_usage"] = {"origin": "provider_reported", "reports": [
-                        {"origin": "provider_reported", "tokens": row["tokens"]}
-                        for row in observation["usage_reports"]]}
+                self._record_failure(metadata, output, stderr or b"", session_id)
             metadata["duration_seconds"] = round(time.monotonic() - started, 3)
             _write_new(directory / "execution.json", canonical_json_bytes(metadata))
+
+    def _record_trace(self, metadata, trace, *, session_id, web_search):
+        """CLI가 보고한 웹 검색·대화 세션·사용량을 실행 기록에 옮긴다."""
+        if web_search:
+            searches = [event for event in trace if event.get("web_search_completed")]
+            metadata["web_search_completed"] = len(searches)
+            metadata["web_search_queries"] = list(dict.fromkeys(
+                query for event in searches for query in event["web_search_queries"]))
+            metadata["web_search_queries_complete"] = bool(searches) and all(
+                event["web_search_queries_complete"] for event in searches)
+            if not searches:
+                raise AIAdapterError("ai_web_search_not_used")
+        reports = [event["token_usage"] for event in trace if "token_usage" in event]
+        if not self.persist_session and session_id is None:
+            metadata["token_usage"] = {"origin": "provider_reported", "reports": reports} if reports else None
+            return
+        observed = {event["session_id"] for event in trace if "session_id" in event}
+        if len(observed) != 1 or session_id is not None and session_id not in observed:
+            raise AIAdapterError("ai_session_mismatch")
+        self.session_id = next(iter(observed))
+        # exec는 대화 누적 사용량을 보고하므로 재개 호출을 합산할 때 앞 턴을 중복 계산하지 않는다.
+        current = reports[-1]["tokens"] if reports else None
+        previous = self._session_usage.get(self.session_id)
+        spent = current if session_id is None else None
+        if current is not None and previous is not None and all(
+                key in previous and count >= previous[key] for key, count in current.items()):
+            spent = {key: count - previous[key] for key, count in current.items()}
+        metadata.update(session_id=self.session_id, session_persisted=True, provider_session_usage=current,
+            token_usage=None if spent is None else {"origin": "provider_reported", "tokens": spent,
+                "calculation": "session_total_difference" if session_id else "initial_session_total"})
+        if current is not None:
+            self._session_usage[self.session_id] = current
+
+    def _record_failure(self, metadata, output, stderr, session_id):
+        from .codex_diagnostics import failure_observation
+        observation = failure_observation(output, stderr)
+        metadata["failure_observation"] = observation
+        # Resumed CLI usage is cumulative; do not present it as this
+        # failed invocation's incremental consumption.
+        if not self.persist_session and session_id is None and observation["usage_reports"]:
+            metadata["token_usage"] = {"origin": "provider_reported", "reports": [
+                {"origin": "provider_reported", "tokens": row["tokens"]} for row in observation["usage_reports"]]}
+
+
+def _read_result(path):
+    if is_windows():
+        raw = read_private(path, MAX_RESULT_BYTES)
+    else:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                raise AIAdapterError("ai_invalid_result")
+            raw = stream.read(MAX_RESULT_BYTES + 1)
+    if len(raw) > MAX_RESULT_BYTES:
+        raise AIAdapterError("ai_output_limit")
+    return raw
