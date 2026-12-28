@@ -152,6 +152,8 @@ export type QuestionLocal = {
   /** 이번 앱 프로세스에서 로컬 변경을 정렬하는 번호입니다. 저장 판본은 아닙니다. */
   sequence?: number;
   status: 'idle' | 'running' | 'stopping' | 'exited' | 'failed';
+  /** 이 PC에서 실행을 시작한 시각입니다. 오래 걸리는 답변의 지난 시간을 셉니다. */
+  startedAt?: string;
   phase: string;
   preview: string;
   /** AI가 공개용으로 작성한 이번 실행의 임시 작업 설명입니다. */
@@ -299,6 +301,7 @@ export type QuestionRunsBridge = {
 const questionLocalSchema = z.object({
   sequence: z.number().int().nonnegative().optional(),
   status: z.enum(['idle', 'running', 'stopping', 'exited', 'failed']),
+  startedAt: z.iso.datetime().optional(),
   phase: z.string(),
   preview: z.string(),
   commentaries: z.array(questionCommentarySchema).max(20).optional(),

@@ -7,7 +7,7 @@ import type { QueryFunctionContext } from '@tanstack/react-query';
 import { useReadQueries } from '@renderer/shared/lib/readQueries';
 import { questionReviews } from '../api/knowledgeChat.api';
 import type { QuestionReview } from '../api/knowledgeChat.api';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { isDocumentPath } from '@contracts/documents.contract';
@@ -53,6 +53,9 @@ import {
   TraceTitle,
 } from '@renderer/shared/ui/kit';
 
+const MINUTE_MS = 60_000;
+/** 시험한 일반 질문 1,530개 중 약 96%가 이 시간 안에 끝났습니다. */
+const SLOW_ANSWER_MS = 3 * MINUTE_MS;
 type Problem =
   | 'pending'
   | 'uncertain'
@@ -660,6 +663,37 @@ function AnswerProgress({
     </div>
   );
 }
+type SlowAnswerProps = { startedAt: string; onStop: () => void };
+/** 답변은 시간으로 끊지 않으므로(D-238) 오래 걸리면 지난 시간과 멈추는 방법만 알립니다. */
+function SlowAnswer({
+  startedAt,
+  onStop,
+}: SlowAnswerProps): JSX.Element | null {
+  const [now, setNow] = useState((): number => Date.now());
+  const elapsed = Math.max(0, now - Date.parse(startedAt));
+  useEffect((): (() => void) => {
+    const timer = setTimeout(
+      (): void => setNow(Date.now()),
+      MINUTE_MS - (elapsed % MINUTE_MS),
+    );
+    return (): void => clearTimeout(timer);
+  }, [elapsed]);
+  if (elapsed < SLOW_ANSWER_MS) return null;
+  return (
+    <div className={styles.slowAnswer} data-chat-slow>
+      <span role="status">보통보다 오래 걸리고 있어요</span>
+      <span>{Math.floor(elapsed / MINUTE_MS).toLocaleString()}분 지남</span>
+      <Button
+        size="sm"
+        variant="outline"
+        className="text-[13px]"
+        onClick={onStop}
+      >
+        응답 중단
+      </Button>
+    </div>
+  );
+}
 /** 생성 중 미리보기와 클라이언트의 오류·저장 상태를 구분해 표시합니다. */
 export function ChatRunFeedback({
   session,
@@ -718,6 +752,18 @@ export function ChatRunFeedback({
               <ChatAnswer content={preview} />
             </>
           )}
+          {showProgress &&
+            !preparing &&
+            run?.local.status === 'running' &&
+            run.local.startedAt && (
+              <SlowAnswer
+                key={run.local.startedAt}
+                startedAt={run.local.startedAt}
+                onStop={(): void => {
+                  void model.cancel();
+                }}
+              />
+            )}
         </AssistantMessage>
       )}
       {!working &&

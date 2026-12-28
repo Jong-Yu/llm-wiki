@@ -328,6 +328,8 @@ def main():
         time.sleep(float(config().get("slow_seconds", 20)))
     if scenario == "지연" and not searching:
         time.sleep(float(config().get("delay_seconds", 4)))
+    if scenario == "무응답" and not searching:
+        time.sleep(3600)
     if scenario == "멈춤":
         time.sleep(3600)
 

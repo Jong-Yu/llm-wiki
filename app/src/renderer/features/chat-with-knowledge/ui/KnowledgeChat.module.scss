@@ -438,6 +438,16 @@
   gap: var(--wiki-space-8);
   margin-left: auto;
 }
+// 답변이 오래 걸릴 때 진행 문구 아래에 두는 한 줄입니다.
+.slowAnswer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--wiki-space-4) var(--wiki-space-12);
+  color: var(--wiki-color-text-secondary);
+  font-size: var(--wiki-font-size-13);
+  line-height: 20px;
+}
 // 답한 뒤 창 대신 남는 한 줄입니다.
 .answered {
   display: flex;

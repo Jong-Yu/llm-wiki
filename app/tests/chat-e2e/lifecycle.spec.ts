@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { test, expect } from './fixtures';
 import {
   answered,
@@ -5,10 +6,14 @@ import {
   composer,
   conversation,
   failure,
+  fakeAiPattern,
   lingeringFakeAi,
   openHistory,
   resize,
 } from './chat';
+
+/** 준비 확인이나 검색어 호출이 아니라 답변을 실제로 만들고 있는 실행입니다. */
+const ANSWERING = 'exec --output-schema .*fake-codex-turn';
 
 test.describe('진행 중 상태·취소·복원', () => {
   for (const withDetails of [false, true]) {
@@ -306,7 +311,9 @@ test.describe('진행 중 상태·취소·복원', () => {
     await ask(page, '오래 걸리는 질문 #설명중단');
     const stop = page.getByRole('button', { name: '응답 중단' });
     await expect(stop).toBeVisible();
-    await expect.poll(lingeringFakeAi).toBeGreaterThan(0);
+    await expect
+      .poll((): number => lingeringFakeAi(ANSWERING), { timeout: 20_000 })
+      .toBeGreaterThan(0);
     await expect(conversation(page)).toContainText(
       '센서 경고가 발생하는 조건과 해제 조건을 확인하겠습니다.',
     );
@@ -328,8 +335,66 @@ test.describe('진행 중 상태·취소·복원', () => {
     await expect(
       conversation(page).getByRole('button', { name: /근거 \d 확인/ }),
     ).toHaveCount(0);
-    await expect.poll(lingeringFakeAi, { timeout: 20_000 }).toBe(0);
+    await expect
+      .poll((): number => lingeringFakeAi(), { timeout: 20_000 })
+      .toBe(0);
     await expect(composer(page)).toBeEnabled();
+  });
+
+  // 답변에 시간 제한이 없으므로(D-238) 앱이 끝나거나 AI가 죽으면 실행이 남지 않아야 합니다.
+  test('AI 실행이 갑자기 꺼지면 기다리지 않고 바로 알린다', async ({
+    launch,
+    openChat,
+  }) => {
+    const page = await launch();
+    await openChat(page);
+    await ask(page, '도중에 꺼질 질문 #무응답');
+    await expect
+      .poll((): number => lingeringFakeAi(ANSWERING), { timeout: 20_000 })
+      .toBeGreaterThan(0);
+    execFileSync('pkill', ['-KILL', '-f', fakeAiPattern('app-server')]);
+    await expect(failure(page)).toBeVisible({ timeout: 10_000 });
+    await expect(conversation(page)).toContainText('도중에 꺼질 질문 #무응답');
+  });
+
+  test('답변을 기다리다 앱을 종료하면 확인을 받고 AI 실행을 끝낸다', async ({
+    launch,
+    openChat,
+    app,
+  }) => {
+    const page = await launch();
+    await openChat(page);
+    await ask(page, '종료할 때 실행 중인 질문 #무응답');
+    await expect
+      .poll((): number => lingeringFakeAi(ANSWERING), { timeout: 20_000 })
+      .toBeGreaterThan(0);
+    await app().evaluate(({ dialog }): void => {
+      dialog.showMessageBox =
+        async (): Promise<Electron.MessageBoxReturnValue> => ({
+          response: 1,
+          checkboxChecked: false,
+        });
+    });
+    await app().close();
+    expect(lingeringFakeAi()).toBe(0);
+  });
+
+  test('앱이 강제로 꺼져도 AI 실행이 계속 남지 않는다', async ({
+    launch,
+    openChat,
+    app,
+  }) => {
+    const page = await launch();
+    await openChat(page);
+    await ask(page, '앱이 죽는 질문 #무응답');
+    await expect
+      .poll((): number => lingeringFakeAi(ANSWERING), { timeout: 20_000 })
+      .toBeGreaterThan(0);
+    app().process().kill('SIGKILL');
+    // 30초마다 보내는 상태 출력이 실패하면 실행기가 스스로 AI를 끝냅니다.
+    await expect
+      .poll((): number => lingeringFakeAi(), { timeout: 60_000 })
+      .toBe(0);
   });
 
   test('응답 중단 뒤 새 질문을 보내면 정상 답변을 받는다', async ({

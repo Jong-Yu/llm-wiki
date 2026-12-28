@@ -184,6 +184,7 @@ const run: {
   requestId: QuestionLocal['requestId'];
   savedAnswer: boolean;
   errorCode: string | null;
+  startedAt?: string;
 } = {
   phase: 'starting',
   preview: '',
@@ -476,6 +477,9 @@ function localFor(runId: string): QuestionLocal {
       checks.activeRun && runId === '7'.repeat(32)
         ? checks.run.localStatus
         : 'idle',
+    ...(runId === '7'.repeat(32) && checks.run.startedAt
+      ? { startedAt: checks.run.startedAt }
+      : {}),
     phase: runId === '7'.repeat(32) ? checks.run.phase : '',
     preview: runId === '7'.repeat(32) ? checks.run.preview : '',
     commentaries: runId === '7'.repeat(32) ? checks.run.commentaries : [],

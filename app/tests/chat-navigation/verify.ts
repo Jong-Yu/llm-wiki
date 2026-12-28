@@ -1039,6 +1039,24 @@ async function verify(): Promise<void> {
     );
     console.log('PASS 답변 준비 중 근거 없이 답한다는 문구 없음');
     await expectProgress('internal_unknown_phase', '답변을 준비하고 있어요');
+    const started = (minutes: number): Promise<unknown> =>
+      js(
+        `window.__chatChecks.run.startedAt=new Date(Date.now()-${minutes}*60000-1000).toISOString()`,
+      );
+    await started(2);
+    await expectProgress('internal_unknown_phase', '답변을 준비하고 있어요');
+    assert.equal(
+      await js("document.querySelector('[data-chat-slow]')===null"),
+      true,
+    );
+    await started(3);
+    await until(
+      "document.querySelector('[data-chat-slow]')?.innerText.replace(/\\s+/g,' ')==='보통보다 오래 걸리고 있어요 3분 지남 응답 중단'",
+    );
+    await captureVisual('slow-answer');
+    await js('delete window.__chatChecks.run.startedAt');
+    await until("document.querySelector('[data-chat-slow]')===null");
+    console.log('PASS 3분이 지난 답변만 지난 시간과 응답 중단 안내');
     assert.equal(
       await js("document.body.innerText.includes('internal_unknown_phase')"),
       false,

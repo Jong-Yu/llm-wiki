@@ -42,7 +42,8 @@ def main(argv=None):
     mode.add_argument("--cancel", action="store_true", help="Cancel the selected server run; never executes AI.")
     mode.add_argument("--receipt-request-id", help="Read an exact answer receipt; never executes AI or repeats submission.")
     parser.add_argument("--reclaim", action="store_true", help="Explicitly claim a running resource only after server lease expiry.")
-    add_ai_arguments(parser)
+    # 채팅 답변은 시간으로 끊지 않는다. 사용자의 응답 중단과 실행 오류만 끝낸다(D-238).
+    add_ai_arguments(parser, default_timeout=None)
     args = parser.parse_args(argv)
     try:
         result = asyncio.run(execute(args, read_token(args.token_file)))

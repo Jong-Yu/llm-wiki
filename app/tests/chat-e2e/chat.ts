@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import type { ElectronApplication, Locator, Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 
@@ -69,10 +69,15 @@ export async function resize(
   );
 }
 
+/** 이 시험이 띄운 가짜 AI만 고릅니다. 다른 시험이나 셸 명령의 글자는 세지 않습니다. */
+export function fakeAiPattern(mode = '(exec|app-server)'): string {
+  const { runDirectory } = test.info() as unknown as { runDirectory: string };
+  return `${runDirectory}/fake-ai/codex ${mode}`;
+}
 /** 가짜 AI가 남아 있는지 확인합니다(취소·종료 뒤 고아 프로세스 검사). */
-export function lingeringFakeAi(): number {
+export function lingeringFakeAi(mode?: string): number {
   try {
-    return execFileSync('pgrep', ['-f', 'fake-ai/codex exec'])
+    return execFileSync('pgrep', ['-f', fakeAiPattern(mode)])
       .toString()
       .trim()
       .split('\n')

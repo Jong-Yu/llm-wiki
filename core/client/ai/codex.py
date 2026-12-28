@@ -356,9 +356,11 @@ class CodexAdapter:
 
     def __init__(self, cli="codex", model=None, timeout_seconds=900, on_event=None, *, compact_extraction=False):
         # self는 이번 어댑터 객체다. 모델 이름은 사용자가 지정할 때만 전달한다.
+        # timeout_seconds가 None이면 끝나거나 취소할 때까지 기다린다(D-238).
         if (type(compact_extraction) is not bool or not isinstance(cli, str) or not cli
                 or model is not None and (not isinstance(model, str) or not model)
-                or type(timeout_seconds) not in (int, float) or not math.isfinite(timeout_seconds) or timeout_seconds <= 0):
+                or timeout_seconds is not None and (type(timeout_seconds) not in (int, float)
+                    or not math.isfinite(timeout_seconds) or timeout_seconds <= 0)):
             raise AIAdapterError("ai_invalid_configuration")
         self.cli, self.model, self.timeout_seconds = cli, model, timeout_seconds
         self._capabilities = None

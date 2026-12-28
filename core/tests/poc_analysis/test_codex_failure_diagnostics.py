@@ -4,13 +4,14 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from core.client.ai.codex import CodexAdapter
 from core.client.ai.codex_diagnostics import failure_observation
 from core.client.ai.contracts import AIAdapterError
 from core.common.json_codec import canonical_json_bytes
+from tools import question_cli
 
 SCHEMA = {"type": "object", "properties": {"answer": {"type": "string"}},
           "required": ["answer"], "additionalProperties": False}
@@ -162,6 +163,29 @@ class FailedAdapterTests(unittest.IsolatedAsyncioTestCase):
         # 한도와 같은 길이는 크기 검사를 통과해 다음 단계(실행 준비 확인)로 간다.
         self.assertNotEqual(at_limit.exception.code, "ai_input_limit")
         self.assertEqual(over.exception.code, "ai_input_limit")
+
+    async def test_question_runs_without_a_time_limit_and_other_limits_stay_checked(self):
+        seen = []
+
+        async def execute(arguments, **kwargs):
+            seen.append(kwargs["timeout"])
+            raise TimeoutError(SECRET)
+        with TemporaryDirectory() as root, patch("core.client.ai.codex._execute", execute):
+            for name, limit in (("none", None), ("minute", 60)):
+                adapter = CodexAdapter(timeout_seconds=limit)
+                adapter._capabilities = (["codex"], "isolated-fixture")
+                with self.assertRaises(AIAdapterError):
+                    await adapter.run(prompt="unaltered", schema=SCHEMA, directory=Path(root).resolve() / name)
+        self.assertEqual(seen, [None, 60])
+        for limit in (0, -1, float("inf"), True, "60"):
+            with self.assertRaises(AIAdapterError):
+                CodexAdapter(timeout_seconds=limit)
+        with patch("tools.question_cli.execute", new_callable=Mock) as run, patch("tools.question_cli.read_token", return_value="fixture"), \
+                patch("tools.question_cli.asyncio.run", return_value={"ok": True, "status": "complete"}), \
+                patch("tools.question_cli.emit"):
+            question_cli.main(["--server", "http://127.0.0.1:1", "--tenant", "test", "--token-file", "token",
+                               "--work-dir", "work", "--question-run-id", "0" * 32, "--run-ai"])
+        self.assertIsNone(run.call_args.args[0].ai_timeout)
 
     async def test_timeout_without_returned_stream_preserves_timeout_and_unknown_usage(self):
         async def execute(arguments, **kwargs):

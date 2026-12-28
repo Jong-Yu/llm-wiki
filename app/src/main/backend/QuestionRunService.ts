@@ -839,9 +839,11 @@ export class QuestionRunService {
       throw new Error('question_spawn_failed');
     }
     const key = keyFor(request, request.questionRunId);
+    const startedAt = new Date().toISOString();
     this.#setLocal(key, {
       ...idleQuestionLocal(),
       status: 'running',
+      startedAt,
       phase: 'starting',
     });
     const running: Running = {
@@ -865,7 +867,7 @@ export class QuestionRunService {
         id: request.questionRunId,
         connectionId: request.connectionId,
         status: 'running',
-        startedAt: new Date().toISOString(),
+        startedAt,
       },
     };
     running.closed = observePersonalProcess(child, {
