@@ -11,6 +11,9 @@ import re
 from uuid import uuid4
 
 _ID = re.compile(r"[0-9a-f]{32}")
+# str.splitlines()가 줄로 보는 모든 문자 바로 뒤의 '---' 줄만 문서 정보의 끝이다.
+_OPENING = re.compile(r"---(?=[\r\n]|\Z)")
+_CLOSING = re.compile(r"(?<=[\n\r\v\f\x1c-\x1e\x85\u2028\u2029])---(?:\r\n|\r|\n|\Z)")
 _FIELDS = {"schema_version", "document_id", "title", "source", "tags", "description"}
 _PARSE_REUSE = ContextVar("document_parse_reuse", default=None)
 _MAX_PARSE_REUSE_ENTRIES = 256
@@ -113,18 +116,21 @@ def _load(text):
 def _parse_document(content, *, stored=True):
     if type(content) is not str:
         raise TypeError("content must be text")
-    lines = content.splitlines(keepends=True)
-    metadata, body, start = {}, content, 1
-    if lines and lines[0].rstrip("\r\n") == "---":
-        end = next((index for index in range(1, len(lines))
-                    if lines[index].rstrip("\r\n") == "---"), None)
-        if end is None:
-            raise DocumentMetadataError("Front Matter is not closed")
-        header = "".join(lines[1:end])
-        if len(header.encode("utf-8")) > 65536:
-            raise DocumentMetadataError("Front Matter is too large")
-        metadata = validate_metadata(_load(header), stored=stored)
-        body, start = "".join(lines[end + 1:]), end + 2
+    # 큰 본문은 줄로 쪼개지 않는다. 맨 앞 문서 정보와 그 끝만 찾는다.
+    if not _OPENING.match(content):
+        return _parsed({}, content, 1)
+    closing = _CLOSING.search(content, 3)
+    if closing is None:
+        raise DocumentMetadataError("Front Matter is not closed")
+    lines = content[:closing.start()].splitlines(keepends=True)
+    header = "".join(lines[1:])
+    if len(header.encode("utf-8")) > 65536:
+        raise DocumentMetadataError("Front Matter is too large")
+    metadata = validate_metadata(_load(header), stored=stored)
+    return _parsed(metadata, content[closing.end():], len(lines) + 2)
+
+
+def _parsed(metadata, body, start):
     return ParsedDocument(metadata, body, start, sha256(body.encode("utf-8")).hexdigest(),
                           metadata.get("document_id"))
 
