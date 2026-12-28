@@ -156,6 +156,28 @@ type Dependencies = {
   createExecution?: typeof createPrivateExecution;
 };
 
+/** 복구 결과가 요청한 원본·변환 기록·슬라이드·AI와 정확히 같은지 확인합니다. */
+function answersRequest(
+  terminal: Extract<z.infer<typeof terminalSchema>, { type: 'result' }>,
+  fixed: ImageRecoveryInput,
+  provider: string,
+): boolean {
+  return !(
+    JSON.stringify(terminal.source_ref) !== JSON.stringify(fixed.source_ref) ||
+    JSON.stringify(terminal.conversion_ref) !==
+      JSON.stringify(fixed.conversion_ref) ||
+    terminal.provider !== provider ||
+    terminal.units.length !== fixed.units.length ||
+    terminal.units.some(
+      (unit: { unit_id: string }): boolean =>
+        !fixed.units.some(
+          (target: ImageRecoveryUnit): boolean =>
+            target.unit_id === unit.unit_id,
+        ),
+    )
+  );
+}
+
 /** 고정 PPTX의 저신뢰 그림을 개인 AI로 읽고 저장 전 후보만 반환합니다. */
 export class SourceImageRecoveryService {
   readonly #connection: Connection;
@@ -308,19 +330,7 @@ export class SourceImageRecoveryService {
         stage = 'mismatch';
         if (
           output.exitCode !== 0 ||
-          JSON.stringify(terminal.source_ref) !==
-            JSON.stringify(fixed.source_ref) ||
-          JSON.stringify(terminal.conversion_ref) !==
-            JSON.stringify(fixed.conversion_ref) ||
-          terminal.provider !== ai.provider ||
-          terminal.units.length !== fixed.units.length ||
-          terminal.units.some(
-            (unit: { unit_id: string }): boolean =>
-              !fixed.units.some(
-                (target: ImageRecoveryUnit): boolean =>
-                  target.unit_id === unit.unit_id,
-              ),
-          )
+          !answersRequest(terminal, fixed, ai.provider)
         )
           throw new Error('invalid_recovery_output');
         result = {

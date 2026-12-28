@@ -298,6 +298,133 @@ export class SourceConversionService {
     return this.#starting || this.#running ? 1 : 0;
   }
 
+  /** 이전 변환의 저장 여부를 먼저 확인합니다. 이미 저장됐거나 확인할 수 없으면 그 결과를, 이어서 진행해도 되면 null을 돌려줍니다. */
+  async #settlePrevious(
+    context: AnalysisContext,
+    previous: StoredRun,
+  ): Promise<SourceConversionResult | null> {
+    const priorReceipt = previous.value.receiptState;
+    if (priorReceipt === 'unconfirmed') {
+      await this.#confirm(previous);
+      if (
+        previous.interruptedAfter &&
+        previous.value.receiptState === 'not_submitted'
+      )
+        await this.#persist(previous);
+      // 저장 계속 도중 기존 보고가 확인되면 같은 시도를 확정하고 변환기를 열지 않습니다.
+      if (previous.value.receiptState === 'saved') {
+        await this.#persist(previous);
+        if (!this.#connection.isAnalysisCurrent(context))
+          return apiFailure('scope_changed', '조회 중 연결이 변경되었습니다.');
+        return this.#result(previous);
+      }
+    }
+    if (
+      previous.value.receiptState === 'unconfirmed' &&
+      !previous.value.canResumeUpload
+    )
+      return apiFailure(
+        'report_unconfirmed',
+        '이전 보고의 저장 상태를 먼저 확인해 주세요. 같은 보고를 자동 재전송하지 않습니다.',
+      );
+    return null;
+  }
+
+  /** 새 변환 시도의 처음 기록입니다. */
+  #newRun(
+    context: AnalysisContext,
+    request: SourceConversionStartRequest,
+    execution: PrivateExecution,
+    journal: RecoveryEntry | null,
+  ): StoredRun {
+    return {
+      context,
+      cancelFile: join(execution.directory, 'cancel'),
+      submitted: false,
+      taskId: request.taskId,
+      journal: journal,
+      persistence: Promise.resolve(),
+      resumeWorkDirectory: relative(
+        this.#options.workRoot,
+        execution.workDirectory,
+      ).replaceAll('\\', '/'),
+      value: {
+        requestId: randomUUID().replaceAll('-', ''),
+        source: {
+          sourceId: request.sourceId,
+          sourceVersion: request.sourceVersion,
+          sourceSha256: request.sourceSha256,
+          registrationRevision: request.registrationRevision,
+        },
+        state: 'running',
+        format: null,
+        progress: null,
+        report: null,
+        receiptState: 'pending',
+        reference: null,
+        message: conversionMessage('running'),
+        diagnosticCodes: [],
+        cleanupWarning: false,
+      },
+    };
+  }
+
+  /** 변환 실행기에 넘길 인자입니다. 토큰 값은 넣지 않고 보호된 파일 위치만 넘깁니다. */
+  async #conversionArguments(
+    request: SourceConversionStartRequest,
+    record: StoredRun,
+    execution: PrivateExecution,
+    resume: boolean,
+  ): Promise<string[]> {
+    const { context } = record;
+    const reading = resume ? undefined : checkedReading(request.sourceSha256);
+    return [
+      '-B',
+      '-m',
+      'tools.source_conversion_cli',
+      '--server',
+      context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
+      '--tenant',
+      context.selection.tenant,
+      '--profile',
+      context.selection.profile,
+      '--source-id',
+      request.sourceId,
+      '--source-version',
+      request.sourceVersion,
+      '--source-sha256',
+      request.sourceSha256,
+      '--registration-revision',
+      request.registrationRevision,
+      '--token-file',
+      execution.tokenFile,
+      '--work-dir',
+      resume && record.resumeWorkDirectory
+        ? join(this.#options.workRoot, ...record.resumeWorkDirectory.split('/'))
+        : execution.workDirectory,
+      '--request-id',
+      record.value.requestId,
+      '--cancel-file',
+      record.cancelFile,
+      '--ocr',
+      request.ocr,
+      '--ocr-language',
+      request.ocrLanguage,
+      '--submit',
+      // 올리기 전에 읽은 결과가 있으면 같은 파일을 다시 읽지 않습니다(D-212).
+      ...(reading ? ['--checked', reading] : []),
+      ...(resume
+        ? [
+            '--resume-report',
+            ...(record.reportSha256
+              ? ['--report-sha256', record.reportSha256]
+              : []),
+          ]
+        : // 자신 없는 그림과 코드 그림은 고른 AI가 다시 읽습니다. AI를 쓰지 못해도 변환은 계속합니다(D-198).
+          aiArguments(await personalAi('analysis'))),
+    ];
+  }
+
   /** 동일 미확정 요청은 새 변환/저장을 시작하지 않고 조회로 복구합니다. */
   async start(
     request: SourceConversionStartRequest,
@@ -330,33 +457,10 @@ export class SourceConversionService {
       }
       await this.#restore(context, request);
       const previous = this.#runs.get(key(context, request));
-      const priorReceipt = previous?.value.receiptState;
-      if (previous && priorReceipt === 'unconfirmed') {
-        await this.#confirm(previous);
-        if (
-          previous.interruptedAfter &&
-          previous.value.receiptState === 'not_submitted'
-        )
-          await this.#persist(previous);
-        // 저장 계속 도중 기존 보고가 확인되면 같은 시도를 확정하고 변환기를 열지 않습니다.
-        if (previous.value.receiptState === 'saved') {
-          await this.#persist(previous);
-          if (!this.#connection.isAnalysisCurrent(context))
-            return apiFailure(
-              'scope_changed',
-              '조회 중 연결이 변경되었습니다.',
-            );
-          return this.#result(previous);
-        }
+      if (previous) {
+        const settled = await this.#settlePrevious(context, previous);
+        if (settled) return settled;
       }
-      if (
-        previous?.value.receiptState === 'unconfirmed' &&
-        !previous.value.canResumeUpload
-      )
-        return apiFailure(
-          'report_unconfirmed',
-          '이전 보고의 저장 상태를 먼저 확인해 주세요. 같은 보고를 자동 재전송하지 않습니다.',
-        );
       if (previous?.interruptedAfter)
         throw new Error('recovery_attempt_mismatch');
       const { projectRoot, python } = personalRuntimePaths(this.#options);
@@ -387,36 +491,12 @@ export class SourceConversionService {
       const record: StoredRun =
         resume && previous
           ? { ...previous }
-          : {
+          : this.#newRun(
               context,
-              cancelFile: join(execution.directory, 'cancel'),
-              submitted: false,
-              taskId: request.taskId,
-              journal: previous?.journal ?? null,
-              persistence: Promise.resolve(),
-              resumeWorkDirectory: relative(
-                this.#options.workRoot,
-                execution.workDirectory,
-              ).replaceAll('\\', '/'),
-              value: {
-                requestId: randomUUID().replaceAll('-', ''),
-                source: {
-                  sourceId: request.sourceId,
-                  sourceVersion: request.sourceVersion,
-                  sourceSha256: request.sourceSha256,
-                  registrationRevision: request.registrationRevision,
-                },
-                state: 'running',
-                format: null,
-                progress: null,
-                report: null,
-                receiptState: 'pending',
-                reference: null,
-                message: conversionMessage('running'),
-                diagnosticCodes: [],
-                cleanupWarning: false,
-              },
-            };
+              request,
+              execution,
+              previous?.journal ?? null,
+            );
       if (resume) {
         record.context = context;
         record.cancelFile = join(execution.directory, 'cancel');
@@ -442,58 +522,10 @@ export class SourceConversionService {
           !this.#connection.isAnalysisCurrent(context)
         )
           throw new Error('scope_changed');
-        const reading = resume
-          ? undefined
-          : checkedReading(request.sourceSha256);
-        const args = [
-          '-B',
-          '-m',
-          'tools.source_conversion_cli',
-          '--server',
-          context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-          '--tenant',
-          context.selection.tenant,
-          '--profile',
-          context.selection.profile,
-          '--source-id',
-          request.sourceId,
-          '--source-version',
-          request.sourceVersion,
-          '--source-sha256',
-          request.sourceSha256,
-          '--registration-revision',
-          request.registrationRevision,
-          '--token-file',
-          execution.tokenFile,
-          '--work-dir',
-          resume && record.resumeWorkDirectory
-            ? join(
-                this.#options.workRoot,
-                ...record.resumeWorkDirectory.split('/'),
-              )
-            : execution.workDirectory,
-          '--request-id',
-          record.value.requestId,
-          '--cancel-file',
-          record.cancelFile,
-          '--ocr',
-          request.ocr,
-          '--ocr-language',
-          request.ocrLanguage,
-          '--submit',
-          // 올리기 전에 읽은 결과가 있으면 같은 파일을 다시 읽지 않습니다(D-212).
-          ...(reading ? ['--checked', reading] : []),
-          ...(resume
-            ? [
-                '--resume-report',
-                ...(record.reportSha256
-                  ? ['--report-sha256', record.reportSha256]
-                  : []),
-              ]
-            : // 자신 없는 그림과 코드 그림은 고른 AI가 다시 읽습니다. AI를 쓰지 못해도 변환은 계속합니다(D-198).
-              aiArguments(await personalAi('analysis'))),
-        ];
-        const child = spawnPersonalProcess(runtime, args);
+        const child = spawnPersonalProcess(
+          runtime,
+          await this.#conversionArguments(request, record, execution, resume),
+        );
         child.stderr?.resume();
         this.#runs.set(key(context, request), record);
         this.#observe(record, child, execution);

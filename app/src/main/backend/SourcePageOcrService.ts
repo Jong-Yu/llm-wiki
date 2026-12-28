@@ -28,6 +28,73 @@ export type SourcePageOcrResult =
   | { ok: true; data: { page: number; content: string; warnings: string[] } }
   | ApiFailure;
 
+/** 변환기 출력에서 요청한 원본의 요청한 한 쪽만 꺼내고, 하나라도 다르면 쓰지 않습니다. */
+function readPageOutput(
+  output: string,
+  sourceRef: SourceReference,
+  page: number,
+  requestId: string,
+): Extract<SourcePageOcrResult, { ok: true }>['data'] {
+  const events = output
+    .split('\n')
+    .filter((line: string): boolean => !!line.trim())
+    .map((line: string): ReturnType<typeof conversionCliEventSchema.parse> =>
+      conversionCliEventSchema.parse(JSON.parse(line)),
+    );
+  const terminals = events.filter(
+    (event: ReturnType<typeof conversionCliEventSchema.parse>): boolean =>
+      event.type === 'result',
+  );
+  const terminal = terminals[0];
+  if (
+    terminals.length !== 1 ||
+    !terminal ||
+    terminal.type !== 'result' ||
+    events[events.length - 1] !== terminal ||
+    events.some(
+      (event: ReturnType<typeof conversionCliEventSchema.parse>): boolean =>
+        event.type === 'error' ||
+        (event.type === 'progress' && event.stage === 'submit'),
+    ) ||
+    terminal.request_id !== requestId ||
+    terminal.format !== 'pdf' ||
+    terminal.receipt.state !== 'not_submitted' ||
+    !['complete', 'partial'].includes(terminal.state) ||
+    terminal.source_ref.source_id !== sourceRef.source_id ||
+    terminal.source_ref.source_version !== sourceRef.source_version ||
+    terminal.source_ref.source_sha256 !== sourceRef.source_sha256 ||
+    terminal.source_ref.registration_revision !==
+      sourceRef.registration_revision ||
+    terminal.conversion?.method !== 'ocr' ||
+    terminal.conversion.units.length !== 1
+  )
+    throw new Error('invalid_converter_output');
+  const unit = terminal.conversion.units[0];
+  if (
+    !unit ||
+    unit.unit_id !== `page-${page}` ||
+    unit.location.kind !== 'pages' ||
+    unit.location.start !== page ||
+    unit.location.end !== page ||
+    !unit.content.trim() ||
+    terminal.conversion.unit_methods[unit.unit_id] !== 'ocr'
+  )
+    throw new Error('invalid_page_output');
+  return {
+    page,
+    content: unit.content,
+    warnings: [
+      ...new Set([
+        ...terminal.conversion.warnings,
+        ...terminal.conversion.unread_ranges.filter(
+          (range: string): boolean =>
+            !range.includes('not_selected_for_page_ocr'),
+        ),
+      ]),
+    ].slice(0, 100),
+  };
+}
+
 /** 기존 개인 실행기로 한 쪽의 검토 후보만 만들고 서버 보고·승인은 변경하지 않습니다. */
 export class SourcePageOcrService {
   readonly #connection: Connection;
@@ -151,67 +218,9 @@ export class SourcePageOcrService {
         throw new Error('scope_changed');
       if (output.timedOut || output.tooLarge || output.exitCode !== 0)
         throw new Error('converter_failed');
-      const events = output.output
-        .split('\n')
-        .filter((line: string): boolean => !!line.trim())
-        .map(
-          (line: string): ReturnType<typeof conversionCliEventSchema.parse> =>
-            conversionCliEventSchema.parse(JSON.parse(line)),
-        );
-      const terminals = events.filter(
-        (event: ReturnType<typeof conversionCliEventSchema.parse>): boolean =>
-          event.type === 'result',
-      );
-      const terminal = terminals[0];
-      if (
-        terminals.length !== 1 ||
-        !terminal ||
-        terminal.type !== 'result' ||
-        events[events.length - 1] !== terminal ||
-        events.some(
-          (event: ReturnType<typeof conversionCliEventSchema.parse>): boolean =>
-            event.type === 'error' ||
-            (event.type === 'progress' && event.stage === 'submit'),
-        ) ||
-        terminal.request_id !== requestId ||
-        terminal.format !== 'pdf' ||
-        terminal.receipt.state !== 'not_submitted' ||
-        !['complete', 'partial'].includes(terminal.state) ||
-        terminal.source_ref.source_id !== sourceRef.source_id ||
-        terminal.source_ref.source_version !== sourceRef.source_version ||
-        terminal.source_ref.source_sha256 !== sourceRef.source_sha256 ||
-        terminal.source_ref.registration_revision !==
-          sourceRef.registration_revision ||
-        terminal.conversion?.method !== 'ocr' ||
-        terminal.conversion.units.length !== 1
-      )
-        throw new Error('invalid_converter_output');
-      const unit = terminal.conversion.units[0];
-      if (
-        !unit ||
-        unit.unit_id !== `page-${page}` ||
-        unit.location.kind !== 'pages' ||
-        unit.location.start !== page ||
-        unit.location.end !== page ||
-        !unit.content.trim() ||
-        terminal.conversion.unit_methods[unit.unit_id] !== 'ocr'
-      )
-        throw new Error('invalid_page_output');
       result = {
         ok: true,
-        data: {
-          page,
-          content: unit.content,
-          warnings: [
-            ...new Set([
-              ...terminal.conversion.warnings,
-              ...terminal.conversion.unread_ranges.filter(
-                (range: string): boolean =>
-                  !range.includes('not_selected_for_page_ocr'),
-              ),
-            ]),
-          ].slice(0, 100),
-        },
+        data: readPageOutput(output.output, sourceRef, page, requestId),
       };
     } catch {
       if (!this.#connection.isAnalysisCurrent(context))
