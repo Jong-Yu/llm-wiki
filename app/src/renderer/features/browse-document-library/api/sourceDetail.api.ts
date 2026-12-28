@@ -1,5 +1,10 @@
+import {
+  pickScope,
+  selectedMembership,
+  sessionScope,
+} from '@contracts/access.contract';
 import type { DocumentListItem } from '@contracts/documents.contract';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess, sameAccessRevision } from '@contracts/connection.contract';
 import type { ExportFormat } from '@contracts/fileExports.contract';
 import type { SourceVersions } from '@contracts/sources.contract';
 import { connectionGateway } from '@renderer/platform/connection';
@@ -53,24 +58,13 @@ export async function readSourceDetail(
   if (!result.ok) throw new Error(result.error.message);
   const data = result.data;
   const selection = connection.data.selection;
-  const membership = connection.data.workspaces.find(
-    (item: (typeof connection.data.workspaces)[number]): boolean =>
-      item.id === selection.tenant,
-  );
-  const profile = membership?.profiles.find(
-    (item: NonNullable<typeof membership>['profiles'][number]): boolean =>
-      item.id === selection.profile,
-  );
+  const membership = selectedMembership(connection.data.workspaces, selection);
   if (
     data.connectionId !== connection.data.connectionId ||
-    data.access.userId !== connection.data.userId ||
-    data.access.tenant !== selection.tenant ||
-    data.access.profileId !== selection.profile ||
-    !sameAccessRevision(data.access, connection.data) ||
-    !membership?.permissions.includes('read') ||
-    !profile ||
-    data.access.domain !== profile.domain ||
-    data.access.viewpoint !== profile.viewpoint
+    !sameAccess(data.access, sessionScope(connection.data, selection)) ||
+    !membership?.workspace.permissions.includes('read') ||
+    data.access.domain !== membership.profile.domain ||
+    data.access.viewpoint !== membership.profile.viewpoint
   )
     throw new Error('원본 응답의 조회 범위를 확인할 수 없습니다.');
   const scope = { ...data.access, connectionId: data.connectionId };
@@ -172,15 +166,7 @@ export async function exportLinkedDocument(
       format,
       content: content.data.content,
       connectionId: detail.scope.connectionId,
-      expectedScope: {
-        userId: detail.scope.userId,
-        tenant: detail.scope.tenant,
-        profileId: detail.scope.profileId,
-        policyRevision: detail.scope.policyRevision,
-        ...(detail.scope.accessRevision
-          ? { accessRevision: detail.scope.accessRevision }
-          : {}),
-      },
+      expectedScope: pickScope(detail.scope),
     });
     if (!result.ok) return { ok: false, message: result.error.message };
     return {

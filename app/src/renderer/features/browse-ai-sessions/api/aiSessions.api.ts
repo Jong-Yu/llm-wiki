@@ -1,3 +1,4 @@
+import { sessionScope } from '@contracts/access.contract';
 import type { AnalysisJob } from '@contracts/analysis.contract';
 import type {
   QuestionSession,
@@ -109,13 +110,7 @@ export async function readSessionScope(): Promise<QuestionSession> {
     );
   return {
     connectionId: state.connectionId,
-    expectedScope: {
-      userId: state.userId,
-      tenant: state.selection.tenant,
-      profileId: state.selection.profile,
-      policyRevision: state.policyRevision,
-      ...(state.accessRevision ? { accessRevision: state.accessRevision } : {}),
-    },
+    expectedScope: sessionScope(state, state.selection),
   };
 }
 

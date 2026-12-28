@@ -1,3 +1,4 @@
+import { pickScope, sessionScope } from '@contracts/access.contract';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
 import { connectionGateway } from '@renderer/platform/connection';
@@ -22,23 +23,13 @@ export async function loadProposalScope(): Promise<ProposalScope> {
   if (!workspace) throw new Error('허용된 작업 공간을 다시 확인해 주세요.');
   return {
     connectionId: value.connectionId,
-    userId: value.userId,
-    tenant: value.selection.tenant,
-    profileId: value.selection.profile,
-    policyRevision: value.policyRevision,
-    ...(value.accessRevision ? { accessRevision: value.accessRevision } : {}),
+    ...sessionScope(value, value.selection),
     permissions: workspace.permissions,
   };
 }
 /** 저장 인가가 아닌 조회 당시 범위 비교값만 전송합니다. */
 export function proposalExpectedScope(scope: ProposalScope): WorkspaceScope {
-  return {
-    userId: scope.userId,
-    tenant: scope.tenant,
-    profileId: scope.profileId,
-    policyRevision: scope.policyRevision,
-    ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
-  };
+  return pickScope(scope);
 }
 /** 본문·검토의 현재 버전을 읽고 원래 범위와 다른 응답은 숨깁니다. */
 export async function loadProposalKnowledge(

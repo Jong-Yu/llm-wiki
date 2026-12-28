@@ -8,7 +8,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from core.api.dependencies import access_value
-from core.client.ai import segmented_input
 from core.client.transport import AnalysisClientError, client_error_code
 from core.common.json_codec import canonical_json_bytes
 from core.modules.analysis_jobs.store import JobStore
@@ -73,37 +72,6 @@ class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
         return store, jobs, text, original_conversion
 
     @isolated_server
-    async def test_disabled_split_keeps_large_wiki_and_does_not_complete_registration(self):
-        store, jobs, text, _ = self.large_registration()
-        adapter = LargeAdapter()
-        # 분할을 끈 경우의 보존 경로. 제품 기본값은 2026-12-20부터 분할을 켠다.
-        disabled = patch.object(segmented_input, "ENABLED", False)
-        disabled.start()
-        self.addCleanup(disabled.stop)
-        with self.assertRaises(Exception) as stopped:
-            await self.execute(adapter)
-        self.assertEqual(client_error_code(stopped.exception), "analysis_prompt_limit")
-        saved = store.read("large.md")
-        self.assertEqual(parse_document(saved.content).body, text)
-        self.assertEqual(adapter.calls, 0)
-        self.assertFalse(OntologyStore(store)._path("large.md").exists())
-        self.assertEqual(self.graph_writes(), [])
-        wiki_writes = [arguments for tool, arguments in self.writes if tool == "analysis_job_wiki_write"]
-        self.assertEqual(len(wiki_writes), 1)
-        self.assertNotIn("content", wiki_writes[0])
-        self.assertEqual(wiki_writes[0]["content_ref"]["component"], "data/registration.md")
-        status = jobs.query(self.job_id, tenant=self.tenant, user_id=self.user["user_id"])["result_summary"]
-        self.assertEqual(status["status"], "partial")
-        self.assertEqual((status["saved_count"], status["required_count"]), (1, 2))
-        with self.assertRaises(Exception) as stopped:
-            await self.execute(adapter, reclaim=True)
-        self.assertEqual(client_error_code(stopped.exception), "analysis_prompt_limit")
-        self.assertEqual(adapter.calls, 0)
-        self.assertEqual(store.read("large.md").revision, saved.revision)
-        self.assertEqual(len([tool for tool, _ in self.writes if tool == "analysis_job_wiki_write"]), 1)
-        self.assertFalse((self.root / "work" / self.job_id / "segmented").exists())
-
-    @isolated_server
     async def test_input_over_ai_character_limit_uses_split_analysis_by_default(self):
         # 8 MiB보다 작아도 선택한 AI가 한 번에 받는 문자 수를 넘으면 구간 분할로 분석한다.
         store, jobs, text, _ = self.large_registration(filler=600 * 1024)
@@ -151,53 +119,52 @@ class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
     @isolated_server
     async def test_large_reference_failure_resume_and_one_final_graph_over_real_mcp(self):
         store, jobs, text, original_conversion = self.large_registration()
-        with patch.object(segmented_input, "ENABLED", True):
-            first = LargeAdapter(stop_at_call=8)
-            cache = self.root / "part-cache"
-            with self.assertRaises(Exception) as stopped:
-                await self.execute(first, part_cache=cache)
-            self.assertEqual(client_error_code(stopped.exception), "synthetic_transport_interruption")
-            saved = store.read("large.md")
-            self.assertEqual(parse_document(saved.content).body, text)
-            self.assertFalse(OntologyStore(store)._path("large.md").exists())
-            wiki_writes = [arguments for tool, arguments in self.writes if tool == "analysis_job_wiki_write"]
-            self.assertEqual(len(wiki_writes), 1)
-            self.assertNotIn("content", wiki_writes[0])
-            self.assertEqual(wiki_writes[0]["content_ref"]["component"], "data/registration.md")
-            self.assertLess(len(canonical_json_bytes(wiki_writes[0])), 4096)
-            self.assertEqual(self.graph_writes(), [])
-            finished_segments = len(list((cache / self.job_id / "segmented").rglob("part-*.json")))
-            self.assertGreaterEqual(finished_segments, 5)
-            total_parts = len(json.loads(next((self.root / "work" / self.job_id).rglob("segmented-plan.json")).read_text())["segments"])
-            # 최종 저장 응답을 잃어도 같은 request_id 조회로 확인한다.
-            from core.client.ai import workflow
-            existing_tool = workflow.tool_call
-            async def lose_graph_reply(client, tool, arguments):
-                value = await existing_tool(client, tool, arguments)
-                if tool == "analysis_job_ontology_generate":
-                    raise OSError("isolated lost final graph response")
-                return value
-            second = LargeAdapter()
-            with patch.object(workflow, "tool_call", side_effect=lose_graph_reply):
-                # 앱처럼 새 작업 폴더로 다시 시작해도 고정 보관 위치의 끝난 묶음을 재사용한다.
-                resumed = await prepare(base_url=self.base, tenant=self.tenant, job_id=self.job_id,
-                    token=self.user["token"], work_dir=self.root / "work-second", adapter=second,
-                    reclaim=True, part_cache=cache)
-            self.assertEqual(resumed["ai_execution"]["status"], "stored")
-            # 끝난 묶음은 다시 부르지 않고 남은 묶음만 부른다.
-            self.assertEqual(second.calls, total_parts - finished_segments)
-            self.assertEqual(store.read("large.md").revision, saved.revision)
-            self.assertEqual(len([tool for tool, _ in self.writes if tool == "analysis_job_wiki_write"]), 1)
-            self.assertEqual(len(self.graph_writes()), 1)
-            self.assertIn("analysis_job_result_query", self.tool_calls)
-            graph = OntologyStore(store).query("large.md")
-            self.assertEqual(graph["status"], "ready")
-            self.assertEqual(len(graph["entities"]), 1)
-            self.assertEqual(graph["attributes"][0]["value"], "toward")
-            submitted = self.graph_writes()[0]["diagnostics"]
-            self.assertEqual(submitted["omissions"], [RetainedLimitAdapter.reason])
-            self.assertEqual(submitted["findings"][0]["verdict"], "schema_limit")
-            self.assertEqual(submitted["findings"][0]["target"], {"collection": "attributes", "index": 0})
-            before, after = json.loads(original_conversion), json.loads((jobs.job_root(self.job_id) / "conversion.json").read_bytes())
-            self.assertEqual({key: value for key, value in after.items() if key != "first_markdown"},
-                             {key: value for key, value in before.items() if key != "first_markdown"})
+        first = LargeAdapter(stop_at_call=8)
+        cache = self.root / "part-cache"
+        with self.assertRaises(Exception) as stopped:
+            await self.execute(first, part_cache=cache)
+        self.assertEqual(client_error_code(stopped.exception), "synthetic_transport_interruption")
+        saved = store.read("large.md")
+        self.assertEqual(parse_document(saved.content).body, text)
+        self.assertFalse(OntologyStore(store)._path("large.md").exists())
+        wiki_writes = [arguments for tool, arguments in self.writes if tool == "analysis_job_wiki_write"]
+        self.assertEqual(len(wiki_writes), 1)
+        self.assertNotIn("content", wiki_writes[0])
+        self.assertEqual(wiki_writes[0]["content_ref"]["component"], "data/registration.md")
+        self.assertLess(len(canonical_json_bytes(wiki_writes[0])), 4096)
+        self.assertEqual(self.graph_writes(), [])
+        finished_segments = len(list((cache / self.job_id / "segmented").rglob("part-*.json")))
+        self.assertGreaterEqual(finished_segments, 5)
+        total_parts = len(json.loads(next((self.root / "work" / self.job_id).rglob("segmented-plan.json")).read_text())["segments"])
+        # 최종 저장 응답을 잃어도 같은 request_id 조회로 확인한다.
+        from core.client.ai import workflow
+        existing_tool = workflow.tool_call
+        async def lose_graph_reply(client, tool, arguments):
+            value = await existing_tool(client, tool, arguments)
+            if tool == "analysis_job_ontology_generate":
+                raise OSError("isolated lost final graph response")
+            return value
+        second = LargeAdapter()
+        with patch.object(workflow, "tool_call", side_effect=lose_graph_reply):
+            # 앱처럼 새 작업 폴더로 다시 시작해도 고정 보관 위치의 끝난 묶음을 재사용한다.
+            resumed = await prepare(base_url=self.base, tenant=self.tenant, job_id=self.job_id,
+                token=self.user["token"], work_dir=self.root / "work-second", adapter=second,
+                reclaim=True, part_cache=cache)
+        self.assertEqual(resumed["ai_execution"]["status"], "stored")
+        # 끝난 묶음은 다시 부르지 않고 남은 묶음만 부른다.
+        self.assertEqual(second.calls, total_parts - finished_segments)
+        self.assertEqual(store.read("large.md").revision, saved.revision)
+        self.assertEqual(len([tool for tool, _ in self.writes if tool == "analysis_job_wiki_write"]), 1)
+        self.assertEqual(len(self.graph_writes()), 1)
+        self.assertIn("analysis_job_result_query", self.tool_calls)
+        graph = OntologyStore(store).query("large.md")
+        self.assertEqual(graph["status"], "ready")
+        self.assertEqual(len(graph["entities"]), 1)
+        self.assertEqual(graph["attributes"][0]["value"], "toward")
+        submitted = self.graph_writes()[0]["diagnostics"]
+        self.assertEqual(submitted["omissions"], [RetainedLimitAdapter.reason])
+        self.assertEqual(submitted["findings"][0]["verdict"], "schema_limit")
+        self.assertEqual(submitted["findings"][0]["target"], {"collection": "attributes", "index": 0})
+        before, after = json.loads(original_conversion), json.loads((jobs.job_root(self.job_id) / "conversion.json").read_bytes())
+        self.assertEqual({key: value for key, value in after.items() if key != "first_markdown"},
+                         {key: value for key, value in before.items() if key != "first_markdown"})

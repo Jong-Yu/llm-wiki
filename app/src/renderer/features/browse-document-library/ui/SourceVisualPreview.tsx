@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import { useEffect, useState } from 'react';
 import type { ChangeEvent, JSX, KeyboardEvent } from 'react';
 import type { SourceVisualPreviewResult } from '@contracts/sourceVisualPreviews.contract';
@@ -50,13 +51,7 @@ export function SourceVisualPreview({
   const loading = !failure && data?.page !== page;
   const request = JSON.stringify({
     connectionId: scope.connectionId,
-    expectedScope: {
-      userId: scope.userId,
-      tenant: scope.tenant,
-      profileId: scope.profileId,
-      policyRevision: scope.policyRevision,
-      ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
-    },
+    expectedScope: pickScope(scope),
     source: {
       connectionId: scope.connectionId,
       sourceId: item.sourceId,

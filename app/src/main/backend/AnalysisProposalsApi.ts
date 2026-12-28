@@ -1,5 +1,9 @@
-import { matchesAccess, serverScopeSchema } from '@contracts/access.contract';
-import { fetchServerApi } from './serverFetch';
+import {
+  matchesAccess,
+  selectedMembership,
+  serverScopeSchema,
+} from '@contracts/access.contract';
+import { requestServer } from './serverFetch';
 import { matchesExpectedScope } from './readApi';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
@@ -12,8 +16,9 @@ import type {
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import {
+  MAX_REQUEST_BYTES,
   readWorkspaceJsonBody,
-  workspaceHttpFailure,
+  workspaceResponseFailure,
 } from './WorkspaceApiService';
 
 const envelope = z.object({
@@ -180,25 +185,21 @@ export class AnalysisProposalsApi {
             '작업 공간 또는 조회 설정이 바뀌었습니다. 이전 초안은 원래 범위에 보존합니다.',
         },
       };
-    const workspace = context.active.workspaces.find(
-      (item: AnalysisContext['active']['workspaces'][number]): boolean =>
-        item.id === context.selection.tenant,
+    const selected = selectedMembership(
+      context.active.workspaces,
+      context.selection,
     );
-    const profile = workspace?.profiles.find(
-      (item: NonNullable<typeof workspace>['profiles'][number]): boolean =>
-        item.id === context.selection.profile,
-    );
+    const permissions = selected?.workspace.permissions ?? [];
     if (
-      !workspace ||
-      !profile ||
-      (route.permission && !workspace.permissions.includes(route.permission)) ||
+      !selected ||
+      (route.permission && !permissions.includes(route.permission)) ||
       (request.operation === 'execution-create' &&
-        (!workspace.permissions.includes('source_write') ||
+        (!permissions.includes('source_write') ||
           (!!request.input.sentence_target &&
-            !workspace.permissions.includes('ontology_review')))) ||
+            !permissions.includes('ontology_review')))) ||
       (request.operation === 'decide' &&
         request.input.action === 'keep' &&
-        !workspace.permissions.includes('ontology_write'))
+        !permissions.includes('ontology_write'))
     )
       return {
         ok: false,
@@ -220,7 +221,7 @@ export class AnalysisProposalsApi {
     if (route.method === 'POST' && request.operation !== 'execution-cancel')
       input.profile = context.selection.profile;
     const body = route.method === 'GET' ? undefined : JSON.stringify(input);
-    if (body && Buffer.byteLength(body, 'utf8') > 8 * 1024 * 1024)
+    if (body && Buffer.byteLength(body, 'utf8') > MAX_REQUEST_BYTES)
       return {
         ok: false,
         error: {
@@ -233,29 +234,23 @@ export class AnalysisProposalsApi {
     const controller = new AbortController();
     this.#requests.add(controller);
     try {
-      const response = await fetchServerApi(url, {
+      const response = await requestServer(url, {
         method: route.method,
-        redirect: 'error',
-        cache: 'no-store',
+        token: context.token,
         signal: AbortSignal.any([
           controller.signal,
           AbortSignal.timeout(15000),
         ]),
-        headers: {
-          Authorization: `Bearer ${context.token}`,
-          Accept: 'application/json',
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
-        },
-        ...(body ? { body } : {}),
+        body,
       });
       if (!response.ok) {
-        let data: unknown = null;
-        try {
-          data = await readWorkspaceJsonBody(response);
-        } catch {
-          /* HTTP 상태는 본문 파싱 실패와 분리합니다. */
-        }
-        if (!this.#connection.isAnalysisCurrent(context))
+        const failed = await workspaceResponseFailure(
+          this.#connection,
+          context,
+          response,
+          mutation,
+        );
+        if (!failed)
           return mutation
             ? unknownOutcome(recovery)
             : {
@@ -269,16 +264,11 @@ export class AnalysisProposalsApi {
         const rejected =
           request.operation === 'execution-create' &&
           response.status === 409 &&
-          executionRejection.safeParse(data).success;
-        const failure = workspaceHttpFailure(response.status, data, mutation);
-        this.#connection.invalidateApiScope(
-          failure.error.code,
-          failure.error.status,
-        );
+          executionRejection.safeParse(failed.value).success;
         return {
           ok: false,
           error: {
-            ...failure.error,
+            ...failed.failure.error,
             ...(rejected ? { code: 'proposal_state_changed' } : {}),
             recovery,
           },
@@ -289,8 +279,8 @@ export class AnalysisProposalsApi {
       if (
         !this.#connection.isAnalysisCurrent(context) ||
         !matchesAccess(access, expected) ||
-        access.domain !== profile.domain ||
-        access.viewpoint !== profile.viewpoint
+        access.domain !== selected.profile.domain ||
+        access.viewpoint !== selected.profile.viewpoint
       ) {
         this.#connection.invalidateApiScope('scope_changed');
         return mutation

@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router';
@@ -39,15 +40,7 @@ function JobDestination({
     void documentTaskApi
       .list({
         connectionId: scope.connectionId,
-        expectedScope: {
-          userId: scope.userId,
-          tenant: scope.tenant,
-          profileId: scope.profileId,
-          policyRevision: scope.policyRevision,
-          ...(scope.accessRevision
-            ? { accessRevision: scope.accessRevision }
-            : {}),
-        },
+        expectedScope: pickScope(scope),
       })
       .then((result: DocumentTaskListResult): void => {
         if (current)

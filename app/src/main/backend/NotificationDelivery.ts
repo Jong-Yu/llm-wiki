@@ -1,3 +1,4 @@
+import { sessionScope } from '@contracts/access.contract';
 import { z } from 'zod';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import type {
@@ -71,15 +72,7 @@ export class NotificationDelivery {
   #session(context: AnalysisContext): NotificationSession {
     return {
       connectionId: context.active.connectionId,
-      expectedScope: {
-        userId: context.active.userId,
-        tenant: context.selection.tenant,
-        profileId: context.selection.profile,
-        policyRevision: context.active.policyRevision,
-        ...(context.active.accessRevision
-          ? { accessRevision: context.active.accessRevision }
-          : {}),
-      },
+      expectedScope: sessionScope(context.active, context.selection),
     };
   }
 

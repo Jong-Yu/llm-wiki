@@ -1,11 +1,12 @@
+import {
+  pickScope,
+  selectedMembership,
+  sessionScope,
+} from '@contracts/access.contract';
 import { sameAccess } from '@contracts/connection.contract';
 import { ReadQueryError } from '@renderer/shared/lib/readQueries';
 import { z } from 'zod';
-import type {
-  ConnectionResult,
-  WorkspaceMembership,
-  WorkspaceProfile,
-} from '@contracts/connection.contract';
+import type { ConnectionResult } from '@contracts/connection.contract';
 import type {
   DocumentListItem,
   SourcePreviewResult,
@@ -75,24 +76,13 @@ export function selectedScope(result: ConnectionResult): LibraryScope | null {
   const session = result.data;
   const selection = session.selection;
   if (!selection) return null;
-  const workspace = session.workspaces.find(
-    (value: WorkspaceMembership): boolean => value.id === selection.tenant,
-  );
-  const profile = workspace?.profiles.find(
-    (value: WorkspaceProfile): boolean => value.id === selection.profile,
-  );
-  if (!workspace?.permissions.includes('read') || !profile) return null;
+  const selected = selectedMembership(session.workspaces, selection);
+  if (!selected?.workspace.permissions.includes('read')) return null;
   return {
     connectionId: session.connectionId,
-    userId: session.userId,
-    tenant: selection.tenant,
-    profileId: selection.profile,
-    policyRevision: session.policyRevision,
-    ...(session.accessRevision
-      ? { accessRevision: session.accessRevision }
-      : {}),
-    domain: profile.domain,
-    viewpoint: profile.viewpoint,
+    ...sessionScope(session, selection),
+    domain: selected.profile.domain,
+    viewpoint: selected.profile.viewpoint,
   };
 }
 
@@ -166,15 +156,7 @@ export async function queryDocumentLibrary(
     if (request.query) {
       const response = await workspaceGateway.execute({
         connectionId: scope.connectionId,
-        expectedScope: {
-          userId: scope.userId,
-          tenant: scope.tenant,
-          profileId: scope.profileId,
-          policyRevision: scope.policyRevision,
-          ...(scope.accessRevision
-            ? { accessRevision: scope.accessRevision }
-            : {}),
-        },
+        expectedScope: pickScope(scope),
         operation: 'search',
         input: {
           query: request.query,

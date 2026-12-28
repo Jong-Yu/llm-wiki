@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import type { ConnectionResult } from '@contracts/connection.contract';
 import type {
@@ -83,13 +84,7 @@ async function scoped<T>(
 function expectedScope(
   scope: SourceConversionScope,
 ): Omit<SourceConversionScope, 'connectionId'> {
-  return {
-    userId: scope.userId,
-    tenant: scope.tenant,
-    profileId: scope.profileId,
-    policyRevision: scope.policyRevision,
-    ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
-  };
+  return pickScope(scope);
 }
 
 /** 구 진행 주소도 보호 기록에서 같은 원본 판본을 조회하며 새 작업을 만들지 않습니다. */

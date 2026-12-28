@@ -1,11 +1,12 @@
 import {
   matchesAccess,
+  selectedMembership,
   serverScopeSchema,
   toScope,
 } from '@contracts/access.contract';
-import { fetchServerApi } from './serverFetch';
+import { requestServer } from './serverFetch';
 import { z } from 'zod';
-import type { ConnectionService, AnalysisContext } from './ConnectionService';
+import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import type {
   WorkspaceRequest,
   WorkspaceResult,
@@ -25,7 +26,7 @@ import {
 } from './readApi';
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
-const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
+export const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
 const accessSchema = serverScopeSchema.extend({
   policy_revision: z.string().regex(/^[a-f0-9]{64}$/),
 });
@@ -243,6 +244,28 @@ function scopeChangedOutcome(mutation: boolean): Failure {
       );
 }
 
+type CurrentConnection = Pick<
+  ConnectionService,
+  'isAnalysisCurrent' | 'invalidateApiScope'
+>;
+
+/** 실패 응답을 안내로 바꾸고 막힌 권한은 연결에 알립니다. 기다리는 사이 범위가 바뀌었으면 null입니다. */
+export async function workspaceResponseFailure(
+  connection: CurrentConnection,
+  context: AnalysisContext,
+  response: Response,
+  mutation: boolean,
+): Promise<{ failure: Failure; value: unknown } | null> {
+  // 오류 본문을 읽지 못해도 HTTP 상태만으로 권한 거부를 알립니다.
+  const value: unknown = await readWorkspaceJsonBody(response).catch(
+    (): null => null,
+  );
+  if (!connection.isAnalysisCurrent(context)) return null;
+  const failure = workspaceHttpFailure(response.status, value, mutation);
+  connection.invalidateApiScope(failure.error.code, failure.error.status);
+  return { failure, value };
+}
+
 /** 외부 실패 본문을 반사하지 않고 상태·안전한 코드·재조회 기준만 전달합니다. */
 export function workspaceHttpFailure(
   status: number,
@@ -359,22 +382,18 @@ export class WorkspaceApiService {
         'scope_changed',
         '조회하거나 편집하던 작업 공간 또는 조회 설정이 변경되었습니다. 이전 초안을 보존하고 현재 자료를 다시 확인해 주세요.',
       );
-    const workspace = context.active.workspaces.find(
-      (item: AnalysisContext['active']['workspaces'][number]): boolean =>
-        item.id === context.selection.tenant,
+    const selected = selectedMembership(
+      context.active.workspaces,
+      context.selection,
     );
-    const profile = workspace?.profiles.find(
-      (item: NonNullable<typeof workspace>['profiles'][number]): boolean =>
-        item.id === context.selection.profile,
-    );
-    if (!workspace || !profile)
+    if (!selected)
       return apiFailure(
         'scope_changed',
         '현재 작업 공간을 다시 확인해 주세요.',
       );
     if (
       selectedRoute.permission &&
-      !workspace.permissions.includes(selectedRoute.permission)
+      !selected.workspace.permissions.includes(selectedRoute.permission)
     )
       return apiFailure('forbidden', '이 작업을 실행할 권한이 없습니다.', 403);
     const url = new URL(
@@ -415,33 +434,21 @@ export class WorkspaceApiService {
     const timeout = AbortSignal.timeout(15_000);
     this.#requests.add(controller);
     try {
-      const response = await fetchServerApi(url.href, {
+      const response = await requestServer(url.href, {
         method: selectedRoute.method,
-        redirect: 'error',
-        cache: 'no-store',
+        token: context.token,
         signal: AbortSignal.any([controller.signal, timeout]),
-        headers: {
-          Authorization: `Bearer ${context.token}`,
-          Accept: 'application/json',
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        },
-        ...(body === undefined ? {} : { body }),
+        body,
       });
       if (response.status < 200 || response.status >= 300) {
-        let value: unknown = null;
-        try {
-          value = await readWorkspaceJsonBody(response);
-        } catch {
-          /* 오류 본문을 읽지 못해도 HTTP 권한 거부는 유지합니다. */
-        }
-        if (!this.#connection.isAnalysisCurrent(context))
-          return scopeChangedOutcome(mutation);
-        const failure = workspaceHttpFailure(response.status, value, mutation);
-        this.#connection.invalidateApiScope(
-          failure.error.code,
-          failure.error.status,
+        const failed = await workspaceResponseFailure(
+          this.#connection,
+          context,
+          response,
+          mutation,
         );
-        return failure;
+        if (!failed) return scopeChangedOutcome(mutation);
+        return failed.failure;
       }
       const value = await readWorkspaceJsonBody(response);
       if (!this.#connection.isAnalysisCurrent(context))
@@ -472,8 +479,8 @@ export class WorkspaceApiService {
           );
       }
       if (
-        access.domain !== profile.domain ||
-        access.viewpoint !== profile.viewpoint ||
+        access.domain !== selected.profile.domain ||
+        access.viewpoint !== selected.profile.viewpoint ||
         !matchesAccess(access, contextAccess(context))
       ) {
         this.#connection.invalidateApiScope('scope_changed');

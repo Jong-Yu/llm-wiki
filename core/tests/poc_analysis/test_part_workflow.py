@@ -1,19 +1,21 @@
 """주제별 나눠 추출: 제목 경계 묶음, 묶음 번호 ID, 진단 대상 번호 이동을 확인한다(D-190)."""
+import asyncio
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from core.client.ai import segmented_input as inputs
 from core.client.ai.observations import ObservedAdapter
 from core.client.ai.part_reuse import PartStore, scope
-from core.client.ai.part_workflow import merge_parts, part_id, accept_reported, run
+from core.client.ai.part_merge import merge_parts, part_id
+from core.client.ai.part_workflow import run
 from core.client.ai import segmented_diagnostics
 from core.client.ai.timings import StageTimings
 from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes
-from core.modules.analysis_results.diagnostics import MAX_DIAGNOSTIC_BYTES
+from core.modules.analysis_results.diagnostics import MAX_DIAGNOSTIC_BYTES, empty_report
 from core.modules.documents.metadata import render_document
 from core.runtime.client_platform import private_directory, write_new
 from core.tests.poc_analysis.test_segmented_analysis_client import Lease, SyntheticAdapter, captured
@@ -142,17 +144,14 @@ class MergePartsTests(unittest.TestCase):
         first, second = self.payload("펌프 A", "밸브 A"), self.payload("펌프 B", "밸브 B")
         second["diagnostics"]["omissions"] = ["모듈 도식의 연결 21개를 도형별 항목으로 옮기지 못했다."]
         second["diagnostics"]["findings"][0]["verdict"] = "ambiguous"
-        graph, reports = merge_parts([first, second])
-        merged = segmented_diagnostics.merge(reports, submission=graph, check=accept_reported)
+        _, reports = merge_parts([first, second])
+        merged = segmented_diagnostics.merge(reports)
         self.assertEqual(merged["omissions"], second["diagnostics"]["omissions"])
         self.assertIn("ambiguous", [item["verdict"] for item in merged["findings"]])
-        # 누적 구간 기준은 같은 누락을 막는다. 나눠 추출만 한 번 추출과 같은 기준을 쓴다.
-        with self.assertRaises(AnalysisClientError):
-            segmented_diagnostics.merge(reports, submission=graph)
         second["diagnostics"]["unread_ranges"] = ["OCR 기호 일부를 판독할 수 없다."]
-        graph, reports = merge_parts([first, second])
+        _, reports = merge_parts([first, second])
         # 미독도 막지 않고 진단으로 남긴다(D-191).
-        merged = segmented_diagnostics.merge(reports, submission=graph, check=accept_reported)
+        merged = segmented_diagnostics.merge(reports)
         self.assertEqual(merged["unread_ranges"], ["OCR 기호 일부를 판독할 수 없다."])
 
     def test_long_ids_stay_within_schema_length(self):
@@ -213,6 +212,83 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
         with patch("core.client.ai.extraction_profile.INSTRUCTIONS", "변경된 지침"):
             self.assertNotEqual(key(adapter), compact)
         self.assertEqual((await self.extract("retry", adapter))["reused_count"], 2)
+
+    def saved_parts(self):
+        return sorted((self.root / "segmented").rglob("part-*.json"))
+
+    async def test_failure_or_cancellation_keeps_finished_parts_and_resumes_only_the_rest(self):
+        class Stop(SyntheticAdapter):
+            async def run(self, **kwargs):
+                if self.calls == 1:
+                    raise asyncio.CancelledError()
+                return await super().run(**kwargs)
+
+        with patch.object(inputs, "MAX_PARALLEL_PARTS", 1):
+            for name, adapter, error in (("failed", SyntheticAdapter(fail_call=2), AnalysisClientError),
+                                         ("cancelled", Stop(), asyncio.CancelledError)):
+                with self.subTest(name=name):
+                    self.bundle["manifest"]["job_id"] = name
+                    with self.assertRaises(error):
+                        await self.extract(name, adapter)
+                    resumed = SyntheticAdapter()
+                    result = await self.extract(name + "-resumed", resumed)
+                    self.assertEqual((resumed.calls, result["reused_count"]), (1, 1))
+
+    async def test_new_access_does_not_reuse_finished_parts_but_a_new_run_does(self):
+        await self.extract("first", SyntheticAdapter())
+        self.bundle["manifest"]["run_id"] = "c" * 32
+        same = SyntheticAdapter()
+        await self.extract("same", same)
+        self.assertEqual(same.calls, 0)
+        self.bundle["manifest"]["actor"]["access_revision"] = "d" * 64
+        changed = SyntheticAdapter()
+        await self.extract("changed", changed)
+        self.assertEqual(changed.calls, 2)
+
+    async def test_evidence_outside_the_part_fails_after_bounded_repair_and_restarts_cleanly(self):
+        with self.assertRaises(AnalysisClientError) as stopped:
+            await self.extract("bad", SyntheticAdapter(bad_evidence=True))
+        self.assertEqual(stopped.exception.code, "analysis_draft_repair_exhausted")
+        self.assertEqual(len(list((self.root / "bad" / "part-000").glob("attempt-*"))), 3)
+        self.assertFalse(list(self.root.rglob("segmented-complete.json")))
+        await self.extract("again", SyntheticAdapter())
+        self.assertEqual(len(list((self.root / "segmented").rglob("generation-*"))), 2)
+
+    async def test_tampered_part_is_rejected_and_never_reused(self):
+        await self.extract("first", SyntheticAdapter())
+        path = self.saved_parts()[0]
+        record = json.loads(path.read_text())
+        record["payload"]["submission"]["entities"] = []
+        path.write_text(json.dumps(record))
+        with self.assertRaises(AnalysisClientError) as stopped:
+            await self.extract("second", SyntheticAdapter())
+        self.assertEqual(stopped.exception.code, "segmented_cache_mismatch")
+        third = SyntheticAdapter()
+        await self.extract("third", third)
+        self.assertEqual(third.calls, 2)
+
+    async def test_graph_over_the_document_limit_is_not_cut(self):
+        limits = Mock(MAX_ENTITIES=0, MAX_RELATIONS=1, MAX_RELATION_CANDIDATES=1, MAX_ATTRIBUTES=1)
+        with patch("core.client.ai.part_workflow.constants", limits), \
+                self.assertRaises(AnalysisClientError) as stopped:
+            await self.extract("large", SyntheticAdapter())
+        self.assertEqual(stopped.exception.code, "segmented_graph_limit")
+        self.assertFalse(list(self.root.rglob("segmented-complete.json")))
+        self.assertEqual(len(self.saved_parts()), 2)
+
+    async def test_part_without_a_self_check_is_not_reused_by_a_later_revision(self):
+        class Unchecked(SyntheticAdapter):
+            async def run(self, **kwargs):
+                result = await super().run(**kwargs)
+                result["value"]["diagnostics"] = empty_report()
+                return result
+
+        reuse = Mock(key={}, plan=inputs.plan_parts, find=Mock(return_value=None))
+        reuse.open.return_value = reuse
+        with self.assertRaises(AnalysisClientError) as stopped:
+            await self.extract("unchecked", Unchecked(), reuse=reuse)
+        self.assertEqual(stopped.exception.code, "segmented_review_incomplete")
+        reuse.save.assert_not_called()
 
     async def test_fully_unread_part_keeps_other_parts_and_marks_every_missing_line(self):
         class Adapter(SyntheticAdapter):
@@ -298,7 +374,7 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
         item.update(schema_version=2, semantic_check=None, unread_ranges=["3~3행 미독"], rule_results=[
             {"rule_id": rule, "status": "pass", "reason": original, "finding_indices": []}
             for rule in segmented_diagnostics.SEMANTIC_RULES])
-        merged = segmented_diagnostics.merge([item], check=accept_reported)
+        merged = segmented_diagnostics.merge([item])
         self.assertEqual(merged["rule_results"][-1]["status"], "error")
         self.assertEqual(merged["rule_results"][-1]["reason"], original)
         self.assertTrue(any("미독" in warning for warning in merged["warnings"]))
@@ -418,7 +494,7 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
                 raise OSError("저장 공간 부족")
             write_new(path, raw)
 
-        with patch("core.client.ai.segmented_workflow.write_new", interrupted), self.assertRaises(OSError):
+        with patch("core.client.ai.part_artifacts.write_new", interrupted), self.assertRaises(OSError):
             await self.extract("interrupted", Adapter())
         cache, = (self.root / "segmented").glob("*/generation-*")
         self.assertFalse(list(cache.glob("links-*")))

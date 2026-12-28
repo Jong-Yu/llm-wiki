@@ -1,3 +1,4 @@
+import { pickScope, sessionScope } from '@contracts/access.contract';
 import { documentsGateway } from '@renderer/platform/documents';
 import { historySchema, historicalSchema } from '@renderer/domains/documents';
 import { isDocumentPath } from '@contracts/documents.contract';
@@ -51,13 +52,7 @@ export async function loadArtifactSession(): Promise<
       ok: true,
       data: {
         connectionId: current.connectionId,
-        userId: current.userId,
-        tenant: selection.tenant,
-        profileId: selection.profile,
-        policyRevision: current.policyRevision,
-        ...(current.accessRevision
-          ? { accessRevision: current.accessRevision }
-          : {}),
+        ...sessionScope(current, selection),
         permissions: workspace.permissions,
       },
     };
@@ -127,15 +122,7 @@ function scopeOf(session: ArtifactSession): {
   policyRevision: string;
   accessRevision?: string;
 } {
-  return {
-    userId: session.userId,
-    tenant: session.tenant,
-    profileId: session.profileId,
-    policyRevision: session.policyRevision,
-    ...(session.accessRevision
-      ? { accessRevision: session.accessRevision }
-      : {}),
-  };
+  return pickScope(session);
 }
 
 /** 불변 결과와 분리된 초안 명령을 전송하고 미확인 쓰기를 자동 재시도하지 않습니다. */

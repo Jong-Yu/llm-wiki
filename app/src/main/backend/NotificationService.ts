@@ -1,3 +1,4 @@
+import { sessionScope } from '@contracts/access.contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { NotificationContentReader } from './NotificationContentReader';
@@ -351,15 +352,7 @@ export class NotificationService {
         return this.#analysis.execute(request, context);
       const session = {
         connectionId: request.connectionId,
-        expectedScope: {
-          userId: context.active.userId,
-          tenant: context.selection.tenant,
-          profileId: context.selection.profile,
-          policyRevision: context.active.policyRevision,
-          ...(context.active.accessRevision
-            ? { accessRevision: context.active.accessRevision }
-            : {}),
-        },
+        expectedScope: sessionScope(context.active, context.selection),
         workflowId: reference.conversion_id,
       };
       const detail = await this.read(session);

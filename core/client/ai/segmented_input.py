@@ -16,11 +16,6 @@ from .assembly import (_stage_schema, _envelope, DIAGNOSTIC_GUIDANCE,
 from .rule_selection import COMMON_INSTRUCTIONS, STAGE_INSTRUCTIONS, select_rules, SELECTION_GUIDANCE
 
 
-POLICY = "whole_source_cumulative_windows_and_retained_limits_v6"
-ENABLED = True  # 큰 문서를 한 번에 분석할 수 없어 사용자가 구간 분할을 켜기로 했다(2026-12-20). 경계 재검토가 끝나지 않으면 결과를 공개하지 않는다.
-WINDOW_BYTES = 256 * 1024
-OVERLAP_BYTES = 8 * 1024
-MAX_SEGMENTS = 128
 MAX_CACHE_GENERATIONS = 8
 MAX_SOURCE_LINES = 1024 * 1024
 MAX_WINDOW_LINES = 16384
@@ -32,72 +27,6 @@ PART_TRIGGER_CHARACTERS = 60_000
 MAX_PARTS = 512
 MAX_PARALLEL_PARTS = 3
 PREVIOUS_GRAPH = "reviewed_claims_only_v1"
-
-
-def configuration(window_bytes=WINDOW_BYTES):
-    """재개 시 처리 정책과 바이트 경계를 실행 설정에 함께 고정한다."""
-    return {"policy": POLICY, "window_bytes": window_bytes, "overlap_bytes": OVERLAP_BYTES,
-            "max_segments": MAX_SEGMENTS, "max_cache_generations": MAX_CACHE_GENERATIONS,
-            "max_source_lines": MAX_SOURCE_LINES, "max_window_lines": MAX_WINDOW_LINES,
-            "prompt_bytes": MAX_INPUT_BYTES,
-            "publication": "single_complete_graph", "reconciliation": "all_windows_append_only"}
-
-
-def _prefix_end(text, start, maximum):
-    """문자 경계에서 UTF-8 한도에 맞는 가장 긴 접두 범위를 찾는다."""
-    low, high = start, min(len(text), start + maximum)
-    while low < high:
-        middle = (low + high + 1) // 2
-        if len(text[start:middle].encode("utf-8")) <= maximum:
-            low = middle
-        else:
-            high = middle - 1
-    return low
-
-
-def plan(source, *, window_bytes=WINDOW_BYTES, overlap_bytes=OVERLAP_BYTES, coordinates=None):
-    """본문을 빠짐없이 덮고 문단·줄 경계를 우선하는 겹친 범위를 반환한다."""
-    if (type(source) is not str or type(window_bytes) is not int or type(overlap_bytes) is not int
-            or not 4 <= window_bytes or not 0 <= overlap_bytes < window_bytes // 2):
-        raise AnalysisClientError("segmented_coverage_invalid")
-    coordinates = coordinates or source_coordinates(source)
-    start = len(source) - len(parse_document(source).body)
-    if start == len(source):
-        raise AnalysisClientError("segmented_source_empty")
-    ranges = []
-    while start < len(source):
-        end = _prefix_end(source, start, window_bytes)
-        line_limit = bisect_right(coordinates["diagnostics"], start) - 1 + MAX_WINDOW_LINES
-        if line_limit < len(coordinates["diagnostics"]):
-            end = min(end, coordinates["diagnostics"][line_limit])
-        if end <= start:
-            raise AnalysisClientError("segmented_coverage_invalid")
-        if end < len(source):
-            minimum = start + (end - start) // 2
-            paragraph = source.rfind("\n\n", minimum, end)
-            newline = source.rfind("\n", minimum, end)
-            if paragraph >= minimum:
-                end = paragraph + 2
-            elif newline >= minimum:
-                end = newline + 1
-        content = source[start:end]
-        effective_overlap = min(overlap_bytes, len(content.encode("utf-8")) // 4)
-        ranges.append({"index": len(ranges), "start": start, "end": end,
-                       "sha256": sha256(content.encode("utf-8")).hexdigest()})
-        if len(ranges) > MAX_SEGMENTS:
-            raise AnalysisClientError("segmented_source_limit")
-        if end == len(source):
-            break
-        # 뒤에서 한 글자씩 세지 않고 바이트 예산에 맞는 다음 시작점을 이분 탐색한다.
-        low, high = start + 1, end
-        while low < high:
-            middle = (low + high) // 2
-            if len(source[middle:end].encode("utf-8")) <= effective_overlap:
-                high = middle
-            else:
-                low = middle + 1
-        start = low
-    return ranges
 
 
 def part_range(source, index, start, end):
@@ -180,10 +109,9 @@ def _reviewed_only(review):
             "omitted_unreviewed_claims": len(review.get("claims") or []) - len(claims)}}
 
 
-def cache_binding(manifest, *, source_revision, execution_config_sha256, input_view, rules_view,
-                  window_bytes=WINDOW_BYTES, policy=None):
+def cache_binding(manifest, *, source_revision, execution_config_sha256, input_view, rules_view, policy):
     """실행 ID를 제외한 전체 의존 판본·권한·규약·설정을 캐시에 고정한다."""
-    return {"policy": policy or configuration(window_bytes), "job_id": manifest["job_id"], "tenant": manifest["tenant"],
+    return {"policy": policy, "job_id": manifest["job_id"], "tenant": manifest["tenant"],
         "actor": manifest["actor"], "source_revision": source_revision,
         "target_document": manifest["target_document"], "selection": manifest["selection"],
         "dependency": manifest["dependency"], "dependency_revision": manifest["dependency_revision"],
@@ -222,17 +150,7 @@ def _line_view(source, segment, coordinates=None):
     return lines
 
 
-def _numbered_view(source, segment, coordinates=None):
-    """줄 보기를 한 줄씩 'N|원문' 글로 싣는다. 원래 파일 기준 줄 번호가 다른 줄만 'N:M|'으로 둘 다 적는다."""
-    rows = []
-    for line in _line_view(source, segment, coordinates):
-        number, anchor = line["number"], line["source_anchor_line"]
-        rows.append((f"{number}|" if number == anchor else f"{number}:{anchor}|") + line["text"])
-    return "".join(rows)
-
-
-def assemble(captured, fixed, *, document, segment, input_view, rules_view, graph=None, coordinates=None, phase=None,
-             initial_report=None, line_view="json"):
+def assemble(captured, fixed, *, document, segment, input_view, rules_view, coordinates=None):
     """자료에는 전체 판본 참조와 실제 부분 범위를 구분하고 규약은 고정 사본을 쓴다."""
     manifest, components, release = captured["manifest"], captured["components"], captured["ruleset"]
     value_schema, _, revision = _stage_schema(manifest, components, "extract_ontology", document)
@@ -248,20 +166,12 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
         "properties": {key: {"type": "integer" if type(value) is int else "string", "const": value}
                        for key, value in identity.items()}, "required": list(identity)}
     schema["required"].append("segment")
-    from .segmented_diagnostics import concerns
-    unresolved = concerns(initial_report)
-    resolution = {"type": "object", "additionalProperties": False, "properties": {
-        "concern_id": {"type": "string", "enum": [item["id"] for item in unresolved]},
-        "finding_index": {"type": "integer", "minimum": 0},
-        "reason": {"type": "string", "minLength": 1, "maxLength": 2000}},
-        "required": ["concern_id", "finding_index", "reason"]}
-    schema["properties"]["resolutions"] = {"type": "array", "minItems": 0, "maxItems": len(unresolved),
-        "items": resolution if unresolved else {"type": "object", "additionalProperties": False,
-                                                "properties": {}, "required": []}}
+    # 묶음 추출은 앞선 의견을 이어받지 않으므로 두 배열은 항상 비어 있다.
+    schema["properties"]["resolutions"] = {"type": "array", "minItems": 0, "maxItems": 0,
+        "items": {"type": "object", "additionalProperties": False, "properties": {}, "required": []}}
     schema["required"].append("resolutions")
-    schema["properties"]["unresolved_concerns"] = {"type": "array", "maxItems": len(unresolved),
-        "uniqueItems": True, "items": {"type": "string", **({"enum": [item["id"] for item in unresolved]}
-                                                               if unresolved else {})}}
+    schema["properties"]["unresolved_concerns"] = {"type": "array", "maxItems": 0,
+        "uniqueItems": True, "items": {"type": "string"}}
     schema["required"].append("unresolved_concerns")
     trusted = {"rules/manifest.json": release["manifest_text"],
                **{"rules/" + name: value["content"] for name, value in release["components"].items()}}
@@ -277,27 +187,12 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
     context = json.loads(view_data["data/context.json"])
     row = next(row for row in context["documents"] if row["document"] == document)
     row["source"].pop("content")
-    if line_view == "numbered":
-        # 실험(묶음 입력 줄이기): 원문을 한 번만, 줄 번호를 앞에 붙인 글로 싣는다.
-        row["source"].update(full_content_included=False, window={**segment,
-            "coordinates": "full_file_unicode_character_offsets",
-            "line_format": "각 줄은 'N|원문' 또는 'N:M|원문'이다. N은 진단 줄 번호, M은 원문 위치 줄 번호(없으면 N과 같음).",
-            "numbered_text": _numbered_view(source, segment, coordinates)})
-    else:
-        row["source"].update(full_content_included=False, window={**segment, "content": content,
-            "coordinates": "full_file_unicode_character_offsets", "lines": _line_view(source, segment, coordinates)})
-    phase = phase or ("extract" if graph is None else "reconcile")
-    if phase == "part" and isinstance(row.get("review"), dict):
+    row["source"].update(full_content_included=False, window={**segment, "content": content,
+        "coordinates": "full_file_unicode_character_offsets", "lines": _line_view(source, segment, coordinates)})
+    if isinstance(row.get("review"), dict):
         row["review"] = _reviewed_only(row["review"])
     view_data["data/context.json"] = canonical_json_bytes(context).decode("utf-8")
-    if phase not in {"extract", "reconcile", "part"} or phase == "part" and (graph is not None or initial_report is not None):
-        raise AnalysisClientError("segmented_phase_invalid")
-    if graph is not None:
-        view_data["data/segmented-graph.json"] = canonical_json_bytes(graph).decode("utf-8")
-    if initial_report is not None:
-        view_data["data/initial-diagnostics.json"] = canonical_json_bytes({
-            "report": initial_report, "concerns": unresolved}).decode("utf-8")
-    view_manifest["segmented_input"] = {"policy": PART_POLICY if phase == "part" else POLICY, "phase": phase,
+    view_manifest["segmented_input"] = {"policy": PART_POLICY, "phase": "part",
         "source_revision": revision, "segment": segment, "full_source_retained_locally": True,
         "partial_result_will_not_be_published": True}
     trusted, audit = select_rules(trusted, stage="extract_ontology", view=rules_view, output_schema=schema)
@@ -318,39 +213,13 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
         "실제 미확인·내용 누락·해석 불명은 표현 한계로 바꾸지 않는다. "
         "발행 진단 스키마가 v1을 허용하면 이러한 표현 한계는 v1 보고로 보존할 수 있다. "
         "v2의 실패한 규칙 판정을 통과로 바꾸지 않는다. "
-        "같은 이름만으로 서로 다른 실체를 합치지 않는다. 경계에서 문맥이 부족하면 진단에 남긴다.\n")
-    if phase == "part":
-        instruction += ("이번 window는 문서를 주제(제목) 경계로 나눈 묶음 하나다. 다른 묶음은 별도 호출이 따로 추출하고, "
+        "같은 이름만으로 서로 다른 실체를 합치지 않는다. 경계에서 문맥이 부족하면 진단에 남긴다.\n"
+        "이번 window는 문서를 주제(제목) 경계로 나눈 묶음 하나다. 다른 묶음은 별도 호출이 따로 추출하고, "
             "결과는 묶음별 ID 접두어를 붙여 한 그래프로 합친다. 이번 window 안의 명시 주장만 빠짐없이 그래프로 옮긴다. "
             "window 밖의 개체를 끝점으로 쓰지 않는다. 다른 묶음과의 연결이 원문에 보이면 이번 범위 안의 개체로 표현하거나 "
             "warnings에 남기되, 그것만으로 omissions나 unread_ranges에 기록하지 않는다. "
             "대상 문서의 이전 추출 그래프는 싣지 않았다. review.claims에는 사람이 검토한 주장만 있다. "
             "그래프가 없다는 이유로 누락이나 미독을 기록하지 않는다.\n")
-    if graph is not None:
-        instruction += (("앞선 구간까지 보존한 " if phase == "extract" else "모든 구간의 추출을 모은 ")
-            + "data/segmented-graph.json이 있다. 이 그래프는 검토할 자료다. "
-            "각 컬렉션의 기존 항목·순서·ID·한정어·근거는 모두 정확히 보존하고 새 항목만 끝에 추가한다. "
-            "앞선 개체와 같은 실체라는 원문 근거가 있으면 그 ID를 사용하고, 이름만 같으면 동일하다고 추정하지 않는다. "
-            "전체 개체 목록과 이번 원문 범위를 대조하여 다른 구간의 개체와 연결되는 명시적 관계, "
-            "대명사·표 머리글·조건·예외·상호 참조가 빠졌는지 확인한다. 새 항목의 근거는 이번 범위 안에 있어야 한다. "
-            "기존 항목에 수정·삭제·동일 실체 통합이 필요하면 임의로 바꾸지 말고 diagnostics.omissions에 이유를 남긴다. "
-            "submission에는 기존 항목을 포함한 전체 그래프를 반환한다. 새로운 추정 관계로 빈 곳을 메우지 않는다.\n")
-    if initial_report is not None:
-        instruction += ("data/initial-diagnostics.json은 이 범위의 첫 추출 때 남긴 원래 의견이다. "
-            "전체 누적 그래프와 원문을 보고 각 concern을 반드시 다시 확인한다. "
-            "해결한 항목마다 resolutions에 concern_id, 해결 이유 reason, 이번 diagnostics.findings의 finding_index를 반환한다. "
-            "연결한 finding은 supported이며 실제 원문 quote와 정확한 줄 범위를 포함해야 한다. "
-            "초기 omission 또는 finding concern은 실제 주장을 그래프에 보존한 schema_limit finding으로도 연결할 수 있다. "
-            "이때 실제 원문 인용과 보존한 항목의 target, 동일한 omissions 문자열과 finding.reason을 남긴다. "
-            "이는 표현 한계의 보존이며 의미를 완전히 표현했다는 승인이 아니다. unread 또는 rule concern은 supported 근거가 필요하다. "
-            "단지 해결했다고 선언하거나 초기 의견을 지워서는 안 된다. 해결하지 못했으면 그 concern_id를 "
-            "unresolved_concerns에 넣고 diagnostics에도 미해결 이유를 남긴다. 해결할 수 없는데 해결된 근거나 관계를 발명하지 않는다. "
-            "모든 초기 concern_id는 resolutions 또는 unresolved_concerns 중 정확히 한 곳에 있어야 한다. "
-            "초기 concerns가 없으면 두 배열 모두 비운다. 이번 diagnostics는 ai_self_check로 이번 원문 범위의 "
-            "모든 줄을 실제 검토한 reviewed_ranges를 보고하며 확인하지 못한 범위는 숨기지 않는다.\n")
-    if line_view == "numbered":
-        instruction += ("이번 window의 원문은 window.content·lines 대신 window.numbered_text 하나로 준다. "
-            "근거 인용은 각 줄의 'N|' 또는 'N:M|' 앞머리를 뺀 원문만 그대로 가져온다. 줄 번호는 그 N(진단)과 M(원문 위치)을 쓴다.\n")
     if audit is not None:
         instruction += SELECTION_GUIDANCE
     if view_audit is not None:
@@ -361,9 +230,7 @@ def assemble(captured, fixed, *, document, segment, input_view, rules_view, grap
     if len(prompt.encode("utf-8")) > MAX_INPUT_BYTES:
         raise AnalysisClientError("segmented_context_limit")
     return {"prompt": prompt, "schema": schema, "cli_schema": deepcopy(schema), "identity": identity,
-            "assembly": {"policy": PART_POLICY if phase == "part" else POLICY, "phase": phase, "segment": segment, "source_revision": revision,
+            "assembly": {"policy": PART_POLICY, "phase": "part", "segment": segment, "source_revision": revision,
                 "prompt_sha256": sha256(prompt.encode("utf-8")).hexdigest(),
                 "schema_sha256": canonical_json_hash(schema),
-                "published_schema_sha256": sha256(components["rules/submission.schema.json"].encode()).hexdigest(),
-                "initial_diagnostics_sha256": None if initial_report is None else canonical_json_hash(initial_report),
-                "input_graph_sha256": None if graph is None else canonical_json_hash(graph)}}
+                "published_schema_sha256": sha256(components["rules/submission.schema.json"].encode()).hexdigest()}}

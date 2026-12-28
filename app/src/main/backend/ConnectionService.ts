@@ -1,3 +1,4 @@
+import { selectedMembership } from '@contracts/access.contract';
 import { isServerUnreachable } from './serverReachability';
 import { vocSubmitSchema, vocReceiptSchema } from '@contracts/voc.contract';
 import {
@@ -595,28 +596,15 @@ export class ConnectionService {
         '사용자 또는 권한이 변경되었습니다. 작업 공간을 다시 확인해 주세요.',
       );
     }
-    const workspace = result.workspaces.find(
-      (item: WorkspaceMembership): boolean =>
-        item.id === context.selection.tenant,
-    );
-    const profile = workspace?.profiles.find(
-      (item: WorkspaceProfile): boolean =>
-        item.id === context.selection.profile,
-    );
-    const before = active.workspaces
-      .find(
-        (item: WorkspaceMembership): boolean =>
-          item.id === context.selection.tenant,
-      )
-      ?.profiles.find(
-        (item: WorkspaceProfile): boolean =>
-          item.id === context.selection.profile,
-      );
+    const current = selectedMembership(result.workspaces, context.selection);
+    const before = selectedMembership(
+      active.workspaces,
+      context.selection,
+    )?.profile;
     if (
-      !workspace?.permissions.includes('read') ||
-      !profile ||
-      profile.domain !== before?.domain ||
-      profile.viewpoint !== before?.viewpoint
+      !current?.workspace.permissions.includes('read') ||
+      current.profile.domain !== before?.domain ||
+      current.profile.viewpoint !== before?.viewpoint
     ) {
       this.#clearSelection();
       return apiFailure(
@@ -624,7 +612,7 @@ export class ConnectionService {
         '현재 작업 공간의 조회 권한을 확인할 수 없습니다.',
       );
     }
-    const neutral = workspaceDefault(workspace);
+    const neutral = workspaceDefault(current.workspace);
     if (!neutral || context.selection.profile !== neutral.id) {
       this.#clearSelection();
       return !neutral
@@ -634,7 +622,7 @@ export class ConnectionService {
             '작업 공간의 기본 설정이 변경되었습니다. 작업 공간을 다시 선택해 주세요.',
           );
     }
-    if (write && !workspace.permissions.includes('source_write'))
+    if (write && !current.workspace.permissions.includes('source_write'))
       return apiFailure(
         'forbidden',
         '분석 요청 권한이 없습니다. 저장 결과는 조회할 수 있습니다.',

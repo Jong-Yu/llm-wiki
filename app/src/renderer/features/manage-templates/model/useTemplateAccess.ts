@@ -1,3 +1,4 @@
+import { selectedMembership, sessionScope } from '@contracts/access.contract';
 import { useEffect, useState } from 'react';
 import type { TemplateSession } from '@contracts/templates.contract';
 import { connectionGateway } from '@renderer/platform/connection';
@@ -27,30 +28,16 @@ export function useTemplateAccess(): TemplateAccessState {
         if (current.status !== 'connected' || !current.selection)
           throw new Error('서버와 작업 공간을 연결해 주세요.');
         const selection = current.selection;
-        const workspace = current.workspaces.find(
-          (item: (typeof current.workspaces)[number]): boolean =>
-            item.id === selection.tenant,
-        );
-        if (
-          !workspace?.permissions.includes('read') ||
-          !workspace.profiles.some(
-            (item: (typeof workspace.profiles)[number]): boolean =>
-              item.id === selection.profile,
-          )
-        )
+        const workspace = selectedMembership(
+          current.workspaces,
+          selection,
+        )?.workspace;
+        if (!workspace?.permissions.includes('read'))
           throw new Error('현재 작업 공간의 템플릿을 읽을 권한이 없습니다.');
         const access: TemplateAccess = {
           session: {
             connectionId: current.connectionId,
-            expectedScope: {
-              userId: current.userId,
-              tenant: selection.tenant,
-              profileId: selection.profile,
-              policyRevision: current.policyRevision,
-              ...(current.accessRevision
-                ? { accessRevision: current.accessRevision }
-                : {}),
-            },
+            expectedScope: sessionScope(current, selection),
           },
           canWrite: workspace.permissions.includes('source_write'),
         };

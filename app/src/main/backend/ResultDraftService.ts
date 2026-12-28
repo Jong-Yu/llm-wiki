@@ -1,13 +1,18 @@
-import { matchesAccess, serverScopeSchema } from '@contracts/access.contract';
-import { fetchServerApi } from './serverFetch';
+import {
+  matchesAccess,
+  selectedMembership,
+  serverScopeSchema,
+} from '@contracts/access.contract';
+import { requestServer } from './serverFetch';
 import { matchesExpectedScope } from './readApi';
 import { createHash } from 'node:crypto';
 import type { RecoveryService } from './RecoveryService';
 import { z } from 'zod';
 import type { ConnectionService } from './ConnectionService';
 import {
+  MAX_REQUEST_BYTES,
   readWorkspaceJsonBody,
-  workspaceHttpFailure,
+  workspaceResponseFailure,
 } from './WorkspaceApiService';
 import { resultDraftRequestSchema } from '@contracts/resultDrafts.contract';
 import type {
@@ -166,20 +171,16 @@ export class ResultDraftService {
         'scope_changed',
         '편집 당시 사용자와 작업 공간을 다시 확인해 주세요.',
       );
-    const workspace = context.active.workspaces.find(
-      (item: (typeof context.active.workspaces)[number]): boolean =>
-        item.id === context.selection.tenant,
+    const selected = selectedMembership(
+      context.active.workspaces,
+      context.selection,
     );
-    const profile = workspace?.profiles.find(
-      (item: NonNullable<typeof workspace>['profiles'][number]): boolean =>
-        item.id === context.selection.profile,
-    );
-    if (!workspace || !profile)
+    if (!selected)
       return failure('scope_changed', '현재 작업 공간을 다시 선택해 주세요.');
     if (
       route.permissions.some(
         (permission: string): boolean =>
-          !workspace.permissions.includes(permission),
+          !selected.workspace.permissions.includes(permission),
       )
     )
       return failure('forbidden', '이 작업에 필요한 현재 권한이 없습니다.');
@@ -198,7 +199,7 @@ export class ResultDraftService {
       url.searchParams.set('profile', context.selection.profile);
     } else {
       body = JSON.stringify({ ...input, profile: context.selection.profile });
-      if (Buffer.byteLength(body, 'utf8') > 8 * 1024 * 1024)
+      if (Buffer.byteLength(body, 'utf8') > MAX_REQUEST_BYTES)
         return failure(
           'request_too_large',
           '초안 요청이 전송 한도를 초과했습니다.',
@@ -224,38 +225,27 @@ export class ResultDraftService {
     const controller = new AbortController();
     this.#requests.add(controller);
     try {
-      const response = await fetchServerApi(url, {
+      const response = await requestServer(url, {
         method: route.method,
-        redirect: 'error',
-        cache: 'no-store',
+        token: context.token,
         signal: AbortSignal.any([
           controller.signal,
           AbortSignal.timeout(15_000),
         ]),
-        headers: {
-          Authorization: `Bearer ${context.token}`,
-          Accept: 'application/json',
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
-        },
-        ...(body === undefined ? {} : { body }),
+        body,
       });
       if (!response.ok) {
-        let error: unknown = null;
-        try {
-          error = await readWorkspaceJsonBody(response);
-        } catch {
-          /* 권한 거부는 오류 본문 손상과 무관합니다. */
-        }
-        if (!this.#connection.isAnalysisCurrent(context))
+        const failed = await workspaceResponseFailure(
+          this.#connection,
+          context,
+          response,
+          mutation,
+        );
+        if (!failed)
           return mutation
             ? unknown()
             : failure('scope_changed', '조회 중 연결 범위가 변경되었습니다.');
-        const result = workspaceHttpFailure(response.status, error, mutation);
-        this.#connection.invalidateApiScope(
-          result.error.code,
-          result.error.status,
-        );
-        return result;
+        return failed.failure;
       }
       const result = envelope.parse(await readWorkspaceJsonBody(response));
       if (!this.#connection.isAnalysisCurrent(context))
@@ -265,8 +255,8 @@ export class ResultDraftService {
       const access = accessSchema.parse(result.data.access);
       if (
         !matchesAccess(access, expected) ||
-        access.domain !== profile.domain ||
-        access.viewpoint !== profile.viewpoint
+        access.domain !== selected.profile.domain ||
+        access.viewpoint !== selected.profile.viewpoint
       ) {
         this.#connection.invalidateApiScope('scope_changed');
         return mutation

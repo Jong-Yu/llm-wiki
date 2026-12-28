@@ -1,3 +1,4 @@
+import { selectedMembership, sessionScope } from '@contracts/access.contract';
 import type { ConnectionResult } from '@contracts/connection.contract';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
@@ -21,24 +22,14 @@ export type RecoveryStore = Pick<
 >;
 /** 인증된 main 문맥의 비밀 없는 값만 저장 기준으로 복사합니다. */
 function recoveryScope(context: AnalysisContext): RecoveryScope {
-  const workspace = context.active.workspaces.find(
-    (item: AnalysisContext['active']['workspaces'][number]): boolean =>
-      item.id === context.selection.tenant,
-  );
-  const profile = workspace?.profiles.find(
-    (item: NonNullable<typeof workspace>['profiles'][number]): boolean =>
-      item.id === context.selection.profile,
-  );
+  const profile = selectedMembership(
+    context.active.workspaces,
+    context.selection,
+  )?.profile;
   if (!profile) throw new Error('scope_changed');
   return {
     serverUrl: context.active.serverUrl,
-    userId: context.active.userId,
-    tenant: context.selection.tenant,
-    profileId: profile.id,
-    policyRevision: context.active.policyRevision,
-    ...(context.active.accessRevision
-      ? { accessRevision: context.active.accessRevision }
-      : {}),
+    ...sessionScope(context.active, context.selection),
     domain: profile.domain,
     viewpoint: profile.viewpoint,
   };
@@ -128,15 +119,7 @@ export class RecoveryService {
       const parsed = recoveryRequestSchema.safeParse({
         operation: 'put',
         connectionId: context.active.connectionId,
-        expectedScope: {
-          userId: context.active.userId,
-          tenant: context.selection.tenant,
-          profileId: context.selection.profile,
-          policyRevision: context.active.policyRevision,
-          ...(context.active.accessRevision
-            ? { accessRevision: context.active.accessRevision }
-            : {}),
-        },
+        expectedScope: sessionScope(context.active, context.selection),
         ...write,
       });
       if (!parsed.success) return failure('invalid_request');

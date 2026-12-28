@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import type { AnalysisJob } from '@contracts/analysis.contract';
 import { analysisGateway } from '@renderer/platform/analysis';
 import {
@@ -122,15 +123,7 @@ export async function readSourceAnalysisIndex(
     try {
       const records = await documentTasksGateway.list({
         connectionId,
-        expectedScope: {
-          userId: scope.userId,
-          tenant: scope.tenant,
-          profileId: scope.profileId,
-          policyRevision: scope.policyRevision,
-          ...(scope.accessRevision
-            ? { accessRevision: scope.accessRevision }
-            : {}),
-        },
+        expectedScope: pickScope(scope),
       });
       if (!records.ok) complete = false;
       else

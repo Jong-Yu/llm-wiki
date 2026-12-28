@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 
 from core.client.transport import AnalysisClientError
 from core.modules.ontology import constants
+from .graph_identity import claim_key, entity_key
 
 POLICY = "entity_list_then_source_check_v1"
 MAX_LINKS = 200
@@ -125,8 +126,7 @@ def check_prompt(links, entities, where):
 
 
 def _key(entity):
-    from .part_workflow import _entity_key
-    return json.dumps(_entity_key(entity), ensure_ascii=False)
+    return json.dumps(entity_key(entity), ensure_ascii=False)
 
 
 def _portable(items, entities):
@@ -233,18 +233,17 @@ def _item(found, entities):
 
 def add(graph, found, check, *, displaced=None):
     """찾은 것을 끝에만 붙인다. 전체 검사에 걸린 항목은 뺀다. (새 그래프, 실제로 넣은 것)을 돌려준다."""
-    from .part_workflow import _claim_key
     entities = {item["id"]: item for item in graph["entities"]}
     used = {item["id"] for item in graph["relation_candidates"]}
     pending, base = list(found), {name: len(graph[name]) for name in ("relations", "relation_candidates")}
     limits = {"relations": constants.MAX_RELATIONS, "relation_candidates": constants.MAX_RELATION_CANDIDATES}
     while pending:
         merged, placed = {**graph, **{name: list(graph[name]) for name in base}}, {}
-        seen = {_claim_key(item) for name in base for item in graph[name]}
+        seen = {claim_key(item) for name in base for item in graph[name]}
         number, missing = 0, {}
         for item in pending:
             name, value, outside = _item(item, entities)
-            key = _claim_key(value)
+            key = claim_key(value)
             if key in seen or len(merged[name]) >= limits[name]:
                 continue
             if name == "relation_candidates":

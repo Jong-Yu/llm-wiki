@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import type { DocumentTaskSession } from '@contracts/documentTasks.contract';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 
@@ -7,12 +8,6 @@ export function documentTaskScope(
 ): DocumentTaskSession {
   return {
     connectionId: scope.connectionId,
-    expectedScope: {
-      userId: scope.userId,
-      tenant: scope.tenant,
-      profileId: scope.profileId,
-      policyRevision: scope.policyRevision,
-      ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
-    },
+    expectedScope: pickScope(scope),
   };
 }

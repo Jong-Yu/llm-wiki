@@ -1,5 +1,5 @@
 import { matchesAccess, serverAccessSchema } from '@contracts/access.contract';
-import { fetchServerApi } from './serverFetch';
+import { requestServer } from './serverFetch';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
@@ -207,21 +207,15 @@ export class TemplateService {
         method === 'GET'
           ? `?${new URLSearchParams({ profile: context.selection.profile, ...(search ? { search } : {}) }).toString()}`
           : '';
-      const response = await fetchServerApi(
+      const response = await requestServer(
         `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/templates${path}${query}`,
         {
           method,
-          redirect: 'error',
+          token: context.token,
           signal: controller.signal,
-          headers: {
-            Authorization: `Bearer ${context.token}`,
-            ...(body && !(body instanceof FormData)
-              ? { 'Content-Type': 'application/json' }
-              : {}),
-          },
-          ...(body
-            ? { body: body instanceof FormData ? body : JSON.stringify(body) }
-            : {}),
+          accept: '*/*',
+          body:
+            body && !(body instanceof FormData) ? JSON.stringify(body) : body,
         },
       );
       const reader = response.body?.getReader();

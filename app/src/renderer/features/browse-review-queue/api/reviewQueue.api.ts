@@ -1,3 +1,4 @@
+import { selectedMembership, sessionScope } from '@contracts/access.contract';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 import { connectionGateway } from '@renderer/platform/connection';
@@ -86,31 +87,18 @@ async function readScope(): Promise<ReviewScope> {
       '작업 공간에 연결한 뒤 검토 목록을 확인해 주세요.',
     );
   const selection = state.selection;
-  const membership = state.workspaces.find(
-    (item: (typeof state.workspaces)[number]): boolean =>
-      item.id === selection.tenant,
-  );
-  const profile = membership?.profiles.find(
-    (item: NonNullable<typeof membership>['profiles'][number]): boolean =>
-      item.id === selection.profile,
-  );
-  if (!membership?.permissions.includes('read') || !profile)
+  const selected = selectedMembership(state.workspaces, selection);
+  if (!selected?.workspace.permissions.includes('read'))
     throw new ReviewQueueError(
       'access_denied',
       '현재 작업 공간의 조회 권한을 확인할 수 없습니다.',
     );
   return {
     connectionId: state.connectionId,
-    expectedScope: {
-      userId: state.userId,
-      tenant: selection.tenant,
-      profileId: selection.profile,
-      policyRevision: state.policyRevision,
-      ...(state.accessRevision ? { accessRevision: state.accessRevision } : {}),
-    },
-    domain: profile.domain,
-    viewpoint: profile.viewpoint,
-    canJudge: membership.permissions.includes('ontology_review'),
+    expectedScope: sessionScope(state, selection),
+    domain: selected.profile.domain,
+    viewpoint: selected.profile.viewpoint,
+    canJudge: selected.workspace.permissions.includes('ontology_review'),
   };
 }
 

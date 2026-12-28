@@ -1,3 +1,4 @@
+import { sessionScope } from '@contracts/access.contract';
 import type {
   RecoveryEntry,
   RecoveryKind,
@@ -62,15 +63,7 @@ export async function removeProcessJournal(
   if (!recovery || !entry) return;
   const result = await recovery.execute({
     connectionId: context.active.connectionId,
-    expectedScope: {
-      userId: context.active.userId,
-      tenant: context.selection.tenant,
-      profileId: context.selection.profile,
-      policyRevision: context.active.policyRevision,
-      ...(context.active.accessRevision
-        ? { accessRevision: context.active.accessRevision }
-        : {}),
-    },
+    expectedScope: sessionScope(context.active, context.selection),
     operation: 'remove',
     kind: entry.kind,
     key: entry.key,

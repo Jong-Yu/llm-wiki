@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import { sameAccess, sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { DocumentContent } from '@contracts/documents.contract';
@@ -47,15 +48,7 @@ export type DocumentExtractionResult<T> =
 
 /** 본문을 읽은 주체·공간·관점을 재추출 요청의 고정 비교값으로 사용합니다. */
 function expectedScope(current: DocumentContent): WorkspaceScope {
-  return {
-    userId: current.access.userId,
-    tenant: current.access.tenant,
-    profileId: current.access.profileId,
-    policyRevision: current.access.policyRevision,
-    ...(current.access.accessRevision
-      ? { accessRevision: current.access.accessRevision }
-      : {}),
-  };
+  return pickScope(current.access);
 }
 
 /** 진행 중 범위 변경을 숨기지 않고 이전 문서의 결과 노출을 막습니다. */

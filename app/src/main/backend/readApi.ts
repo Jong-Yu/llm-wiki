@@ -1,4 +1,5 @@
-import { fetchServerApi } from './serverFetch';
+import { sessionScope } from '@contracts/access.contract';
+import { requestServer } from './serverFetch';
 import type { ConnectionResult } from '@contracts/connection.contract';
 import { sameAccess, sameAccessRevision } from '@contracts/connection.contract';
 import { createHash } from 'node:crypto';
@@ -54,13 +55,7 @@ type ScopedApiOptions = {
 
 /** 현재 연결이 고른 사용자·작업 공간·관점과 접근 기준입니다. */
 export function contextAccess(context: AnalysisContext): WorkspaceScope {
-  return {
-    userId: context.active.userId,
-    tenant: context.selection.tenant,
-    profileId: context.selection.profile,
-    policyRevision: context.active.policyRevision,
-    accessRevision: context.active.accessRevision,
-  };
+  return sessionScope(context.active, context.selection);
 }
 
 /** 예상 범위는 권한 부여가 아니라 화면의 오래된 선택을 거부하는 비교값입니다. */
@@ -302,18 +297,11 @@ async function readApi(
   const signal = AbortSignal.any([controller.signal, timeout]);
   let status: number | undefined;
   try {
-    const response = await fetchServerApi(url, {
+    const response = await requestServer(url, {
       method: options.method ?? 'GET',
-      redirect: 'error',
-      cache: 'no-store',
+      token,
       signal,
-      headers: {
-        ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
-        Accept: accept,
-        ...(options.method === 'POST'
-          ? { 'Content-Type': 'application/json' }
-          : {}),
-      },
+      accept,
       ...(options.method === 'POST'
         ? { body: JSON.stringify(options.body) }
         : {}),

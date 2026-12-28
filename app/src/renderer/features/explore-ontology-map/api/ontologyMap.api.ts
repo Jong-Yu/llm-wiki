@@ -1,3 +1,8 @@
+import {
+  pickScope,
+  selectedMembership,
+  sessionScope,
+} from '@contracts/access.contract';
 import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { ConnectionResult } from '@contracts/connection.contract';
@@ -27,13 +32,7 @@ import { reviewAssertion } from '../model/reviewTargets';
 export function workspaceScopeForOntology(
   scope: OntologyScope,
 ): WorkspaceScope {
-  return {
-    userId: scope.userId,
-    tenant: scope.tenant,
-    profileId: scope.profileId,
-    policyRevision: scope.policyRevision,
-    ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
-  };
+  return pickScope(scope);
 }
 
 /** 연결에서 실제 허용된 공간·관점만 추려 요청 기준으로 고정합니다. */
@@ -47,28 +46,15 @@ function readScope(result: ConnectionResult): OntologyScope | null {
   const current = result.data;
   const selection = current.selection;
   if (!selection) return null;
-  const membership = current.workspaces.find(
-    (item: (typeof current.workspaces)[number]): boolean =>
-      item.id === selection.tenant,
-  );
-  if (
-    !membership?.permissions.includes('read') ||
-    !membership.profiles.some(
-      (profile: (typeof membership.profiles)[number]): boolean =>
-        profile.id === selection.profile,
-    )
-  )
-    return null;
+  const membership = selectedMembership(
+    current.workspaces,
+    selection,
+  )?.workspace;
+  if (!membership?.permissions.includes('read')) return null;
   return {
     connectionId: current.connectionId,
-    userId: current.userId,
     displayName: current.displayName,
-    tenant: selection.tenant,
-    profileId: selection.profile,
-    policyRevision: current.policyRevision,
-    ...(current.accessRevision
-      ? { accessRevision: current.accessRevision }
-      : {}),
+    ...sessionScope(current, selection),
     permissions: membership.permissions,
   };
 }

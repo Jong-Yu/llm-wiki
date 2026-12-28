@@ -1,3 +1,4 @@
+import { selectedMembership, sessionScope } from '@contracts/access.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
@@ -106,17 +107,11 @@ export async function loadChatAccess(): Promise<ChatAccess> {
         '서버와 작업 공간을 연결한 뒤 질문해 주세요.',
       );
     const selection = current.selection;
-    const workspace = current.workspaces.find(
-      (item: (typeof current.workspaces)[number]): boolean =>
-        item.id === selection.tenant,
-    );
-    if (
-      !workspace ||
-      !workspace.profiles.some(
-        (profile: (typeof workspace.profiles)[number]): boolean =>
-          profile.id === selection.profile,
-      )
-    )
+    const workspace = selectedMembership(
+      current.workspaces,
+      selection,
+    )?.workspace;
+    if (!workspace)
       throw new ChatRequestError(
         'scope_changed',
         '현재 연결과 작업 공간을 다시 확인해 주세요.',
@@ -124,15 +119,7 @@ export async function loadChatAccess(): Promise<ChatAccess> {
     return {
       session: {
         connectionId: current.connectionId,
-        expectedScope: {
-          userId: current.userId,
-          tenant: selection.tenant,
-          profileId: selection.profile,
-          policyRevision: current.policyRevision,
-          ...(current.accessRevision
-            ? { accessRevision: current.accessRevision }
-            : {}),
-        },
+        expectedScope: sessionScope(current, selection),
       },
       permissions: [...workspace.permissions],
     };

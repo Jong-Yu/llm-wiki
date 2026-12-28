@@ -18,7 +18,7 @@ from core.client.transport import AnalysisClientError
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.runtime.client_platform import private_directory, write_new
 from . import part_links, segmented_input
-from .segmented_workflow import MAX_ARTIFACT_BYTES, _write
+from .part_artifacts import MAX_ARTIFACT_BYTES, write_artifact
 
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
 _FAILURES = (OSError, KeyError, TypeError, ValueError, AnalysisClientError)
@@ -124,7 +124,7 @@ def save_auxiliary(path, value):
     """다 쓴 파일만 최종 이름으로 공개하고 이미 있는 판정은 덮어쓰지 않는다."""
     temporary = path.with_name(f"{path.name}.{uuid4().hex}.tmp")
     try:
-        _write(temporary, value)
+        write_artifact(temporary, value)
         if os.name == "nt":
             temporary.rename(path)  # Windows에서는 대상이 있으면 실패한다.
         else:

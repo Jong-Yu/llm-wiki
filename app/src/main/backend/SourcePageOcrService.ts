@@ -1,4 +1,4 @@
-import { access, writeFile } from 'node:fs/promises';
+import { access } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import { apiFailure } from './readApi';
@@ -10,6 +10,7 @@ import {
   runPersonalCommand,
 } from './personalProcess';
 import type { PrivateExecution } from './personalProcess';
+import { SingleRun } from './SingleRun';
 import { conversionCliEventSchema } from './sourceConversionProtocol';
 
 type SourceReference = {
@@ -31,9 +32,7 @@ export type SourcePageOcrResult =
 export class SourcePageOcrService {
   readonly #connection: Connection;
   readonly #options: Options;
-  #controller: AbortController | null = null;
-  #cancelFile: string | null = null;
-  #settled: Promise<void> = Promise.resolve();
+  readonly #run = new SingleRun();
 
   constructor(connection: Connection, options: Options) {
     this.#connection = connection;
@@ -43,21 +42,9 @@ export class SourcePageOcrService {
     });
   }
 
-  /** 협력 취소 파일을 먼저 남기고 같은 개인 프로세스 그룹만 종료합니다. */
-  async #cancel(): Promise<void> {
-    const controller = this.#controller;
-    if (this.#cancelFile)
-      await writeFile(this.#cancelFile, '', { mode: 0o600 }).catch(
-        (): void => {},
-      );
-    controller?.abort();
-  }
-
   /** 앱 종료·범위 변경은 실행과 인증 정리까지 기다립니다. */
-  async stop(): Promise<void> {
-    const settled = this.#settled;
-    await this.#cancel();
-    await settled;
+  stop(): Promise<void> {
+    return this.#run.stop();
   }
 
   /** 고정 원본과 정확히 한 쪽의 결과가 일치하는 경우에만 후보 본문을 공개합니다. */
@@ -68,7 +55,7 @@ export class SourcePageOcrService {
     requestId: string,
     signal?: AbortSignal,
   ): Promise<SourcePageOcrResult> {
-    if (this.#controller)
+    if (this.#run.running)
       return apiFailure(
         'page_ocr_busy',
         '이미 한 쪽의 문자를 다시 인식하고 있습니다.',
@@ -94,16 +81,7 @@ export class SourcePageOcrService {
       );
     if (signal?.aborted)
       return apiFailure('page_ocr_cancelled', '문자 다시 인식을 취소했습니다.');
-    const controller = new AbortController();
-    this.#controller = controller;
-    let finish: () => void = (): void => {};
-    this.#settled = new Promise<void>((done: () => void): void => {
-      finish = done;
-    });
-    const cancel = (): void => {
-      void this.#cancel();
-    };
-    signal?.addEventListener('abort', cancel);
+    const runSignal = this.#run.begin(signal);
     let execution: PrivateExecution | undefined;
     let result: SourcePageOcrResult = apiFailure(
       'page_ocr_failed',
@@ -114,17 +92,15 @@ export class SourcePageOcrService {
       await access(runtime.python);
       await access(join(runtime.projectRoot, 'tools/source_conversion_cli.py'));
       await assertPersonalRuntime(runtime);
-      if (controller.signal.aborted) throw new Error('cancelled');
+      if (this.#run.cancelled) throw new Error('cancelled');
       execution = await createPrivateExecution(
         runtime,
         this.#options.workRoot,
         context.token,
       );
-      this.#cancelFile = join(execution.directory, 'cancel');
-      if (
-        controller.signal.aborted ||
-        !this.#connection.isAnalysisCurrent(context)
-      )
+      const cancelFile = join(execution.directory, 'cancel');
+      this.#run.cancelFile = cancelFile;
+      if (this.#run.cancelled || !this.#connection.isAnalysisCurrent(context))
         throw new Error('cancelled');
       const output = await runPersonalCommand(
         runtime,
@@ -153,7 +129,7 @@ export class SourcePageOcrService {
           '--work-dir',
           execution.workDirectory,
           '--cancel-file',
-          this.#cancelFile,
+          cancelFile,
           '--page',
           String(page),
           '--ocr',
@@ -168,7 +144,7 @@ export class SourcePageOcrService {
         {
           maxBytes: 32 * 1024 * 1024,
           timeoutMs: 150_000,
-          signal: controller.signal,
+          signal: runSignal,
         },
       );
       if (!this.#connection.isAnalysisCurrent(context))
@@ -243,13 +219,12 @@ export class SourcePageOcrService {
           'scope_changed',
           '작업 공간이나 연결이 변경되어 재인식 결과를 사용하지 않았습니다.',
         );
-      else if (controller.signal.aborted)
+      else if (this.#run.cancelled)
         result = apiFailure(
           'page_ocr_cancelled',
           '문자 다시 인식을 취소했습니다. 원래 문자는 보존됩니다.',
         );
     } finally {
-      signal?.removeEventListener('abort', cancel);
       try {
         await execution?.cleanupAuth();
       } catch {
@@ -259,9 +234,7 @@ export class SourcePageOcrService {
             'private_auth_cleanup_failed',
           ];
       }
-      this.#controller = null;
-      this.#cancelFile = null;
-      finish();
+      this.#run.end();
     }
     // 인증 정리를 기다리는 동안 바뀐 범위나 늦은 취소도 후보 공개 전에 반영합니다.
     if (!this.#connection.isAnalysisCurrent(context))
@@ -269,7 +242,7 @@ export class SourcePageOcrService {
         'scope_changed',
         '작업 공간이나 연결이 변경되어 재인식 결과를 사용하지 않았습니다.',
       );
-    if (controller.signal.aborted)
+    if (this.#run.cancelled)
       return apiFailure(
         'page_ocr_cancelled',
         '문자 다시 인식을 취소했습니다. 원래 문자는 보존됩니다.',

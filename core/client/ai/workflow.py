@@ -18,12 +18,9 @@ from core.runtime.client_platform import open_new, is_windows, read_private, pri
 from core.client.inputs import receive_input, load_input
 from core.client.transport import AnalysisClientError, tool_call
 from .assembly import assemble_input
+from .part_artifacts import EXECUTION_FIELDS
 from .lease import LeaseKeeper
 from .contracts import MAX_LITERAL_SOURCE_BYTES
-
-
-_EXECUTION_FIELDS = ("provider", "cli_version", "requested_model", "reported_model",
-                     "prompt_sha256", "schema_sha256", "output_sha256")
 
 
 def _record(path, value):
@@ -194,9 +191,6 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                 except AnalysisClientError as error:
                     if stage != "extract_ontology" or error.code != "analysis_prompt_limit":
                         raise
-                    from .segmented_input import ENABLED
-                    if not ENABLED:
-                        raise
                     from .part_workflow import run as run_parts
                     from .segmented_input import part_characters_for
                     captured = load_input(fixed, stage_directory)
@@ -301,7 +295,7 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                             output_schema=assembled["cli_schema"], directory=invocation,
                             **extraction_options)),
                         stage=stage, attempt=repair_number)
-                    execution = {key: result["execution"].get(key) for key in _EXECUTION_FIELDS}
+                    execution = {key: result["execution"].get(key) for key in EXECUTION_FIELDS}
                     if execution_config_sha256 is not None:
                         execution["execution_config_sha256"] = execution_config_sha256
                     if stage == "extract_ontology":
@@ -342,7 +336,7 @@ async def run_analysis(http, client, *, tenant, job_id, run_id, directory, origi
                             lease.check()
                             answer = await timings.wait("ai_initial", lease.guard(adapter.run(prompt=prompt, schema=schema,
                                 output_schema=schema, directory=attempt_directory / name)), stage=stage, segment_phase="conflicts")
-                            executions.append({key: answer["execution"].get(key) for key in _EXECUTION_FIELDS})
+                            executions.append({key: answer["execution"].get(key) for key in EXECUTION_FIELDS})
                             return answer["value"]
 
                         payload = await separate(payload, source=basis["source"], call=ask,

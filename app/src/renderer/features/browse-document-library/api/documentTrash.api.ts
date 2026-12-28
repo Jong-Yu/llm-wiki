@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import { z } from 'zod';
 import type { DocumentListItem } from '@contracts/documents.contract';
 import { RESTORE_TRASH_BATCH_LIMIT } from '@contracts/workspace.contract';
@@ -90,13 +91,7 @@ async function execute(
 function expectedTrashScope(
   scope: TrashScope,
 ): NonNullable<WorkspaceRequest['expectedScope']> {
-  return {
-    userId: scope.userId,
-    tenant: scope.tenant,
-    profileId: scope.profileId,
-    policyRevision: scope.policyRevision,
-    ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
-  };
+  return pickScope(scope);
 }
 
 /** 원본과 Wiki 휴지통을 함께 읽되 부분 조회를 전체 결과로 표시하지 않습니다. */

@@ -25,6 +25,7 @@ import {
   runPersonalCommand,
 } from './personalProcess';
 import type { PrivateExecution } from './personalProcess';
+import { SingleRun } from './SingleRun';
 
 const unitSchema = z.strictObject({
   unit_id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
@@ -160,10 +161,7 @@ export class SourceImageRecoveryService {
   readonly #connection: Connection;
   readonly #options: Options;
   readonly #dependencies: Dependencies;
-  #controller: AbortController | null = null;
-  #cancelRequested = false;
-  #cancelFile: string | null = null;
-  #settled: Promise<void> = Promise.resolve();
+  readonly #run = new SingleRun();
 
   constructor(
     connection: Connection,
@@ -178,22 +176,9 @@ export class SourceImageRecoveryService {
     });
   }
 
-  /** 협력 취소와 소유 프로세스 종료를 같은 실행에만 전달합니다. */
-  async #cancel(): Promise<void> {
-    const controller = this.#controller;
-    if (controller) this.#cancelRequested = true;
-    if (this.#cancelFile)
-      await writeFile(this.#cancelFile, '', { mode: 0o600 }).catch(
-        (): void => {},
-      );
-    controller?.abort();
-  }
-
-  /** 종료·범위 변경은 개인 실행과 토큰 정리가 끝날 때까지 기다립니다. */
-  async stop(): Promise<void> {
-    const settled = this.#settled;
-    await this.#cancel();
-    await settled;
+  /** 앱 종료·범위 변경은 실행과 인증 정리까지 기다립니다. */
+  stop(): Promise<void> {
+    return this.#run.stop();
   }
 
   /** 결과의 고정 원본·변환 판본·전체 단위 집합을 검증한 뒤에만 공개합니다. */
@@ -203,7 +188,7 @@ export class SourceImageRecoveryService {
     requestId: string,
     signal?: AbortSignal,
   ): Promise<NotificationRecoverImagesResult> {
-    if (this.#controller)
+    if (this.#run.running)
       return apiFailure(
         'image_recovery_busy',
         '이미 그림 문자를 복구하고 있습니다.',
@@ -225,17 +210,7 @@ export class SourceImageRecoveryService {
         '그림 문자 복구를 취소했습니다.',
       );
     const fixed = parsed.data;
-    const controller = new AbortController();
-    this.#cancelRequested = false;
-    this.#controller = controller;
-    let finish: () => void = (): void => {};
-    this.#settled = new Promise<void>((done: () => void): void => {
-      finish = done;
-    });
-    const cancel = (): void => {
-      void this.#cancel();
-    };
-    signal?.addEventListener('abort', cancel);
+    const runSignal = this.#run.begin(signal);
     let execution: PrivateExecution | undefined;
     let cleanupMessage = '';
     let stage: Stage = 'runtime';
@@ -256,23 +231,19 @@ export class SourceImageRecoveryService {
       stage = 'ai';
       const ai = await (this.#dependencies.selectAi ?? personalAi)('analysis');
       provider = ai.provider;
-      if (this.#cancelRequested || controller.signal.aborted)
-        throw new Error('cancelled');
+      if (this.#run.cancelled) throw new Error('cancelled');
       stage = 'prepare';
       execution = await (
         this.#dependencies.createExecution ?? createPrivateExecution
       )(runtime, this.#options.workRoot, context.token);
-      this.#cancelFile = join(execution.directory, 'cancel');
+      const cancelFile = join(execution.directory, 'cancel');
+      this.#run.cancelFile = cancelFile;
       const requestFile = join(execution.directory, 'request.json');
       await writeFile(requestFile, JSON.stringify(fixed), {
         mode: 0o600,
         flag: 'wx',
       });
-      if (
-        this.#cancelRequested ||
-        controller.signal.aborted ||
-        !this.#connection.isAnalysisCurrent(context)
-      )
+      if (this.#run.cancelled || !this.#connection.isAnalysisCurrent(context))
         throw new Error('cancelled');
       stage = 'launch';
       const output = await runPersonalCommand(
@@ -292,7 +263,7 @@ export class SourceImageRecoveryService {
           '--work-dir',
           execution.workDirectory,
           '--cancel-file',
-          this.#cancelFile,
+          cancelFile,
           '--request-file',
           requestFile,
           '--timeout',
@@ -304,7 +275,7 @@ export class SourceImageRecoveryService {
           timeoutMs: 270_000,
           // Python이 별도 AI 프로세스 그룹을 2초 뒤 강제 회수하고 임시 원본을 정리할 시간을 보장합니다.
           terminateGraceMs: 5_000,
-          signal: controller.signal,
+          signal: runSignal,
         },
       );
       exitCode = output.exitCode;
@@ -392,10 +363,7 @@ export class SourceImageRecoveryService {
           );
         else result.error.message += cleanupMessage;
       }
-      signal?.removeEventListener('abort', cancel);
-      this.#controller = null;
-      this.#cancelFile = null;
-      finish();
+      this.#run.end();
     }
     // 인증 정리를 기다리던 취소·범위 변경도 늦은 후보가 화면에 들어가지 못하게 합니다.
     if (!this.#connection.isAnalysisCurrent(context))
@@ -404,11 +372,7 @@ export class SourceImageRecoveryService {
         '작업 공간이나 연결이 변경되어 복구 결과를 사용하지 않았습니다.' +
           cleanupMessage,
       );
-    else if (
-      this.#cancelRequested ||
-      controller.signal.aborted ||
-      signal?.aborted
-    )
+    else if (this.#run.cancelled || signal?.aborted)
       result = apiFailure(
         'image_recovery_cancelled',
         '그림 문자 복구를 취소했습니다. 원래 내용은 보존됩니다.' +

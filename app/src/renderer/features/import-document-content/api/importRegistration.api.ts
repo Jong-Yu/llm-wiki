@@ -1,11 +1,12 @@
+import {
+  pickScope,
+  selectedMembership,
+  sessionScope,
+} from '@contracts/access.contract';
 import { z } from 'zod';
 import { sameAccess } from '@contracts/connection.contract';
 import { MAX_CHOSEN_SOURCES } from '@contracts/sources.contract';
-import type {
-  ConnectionResult,
-  WorkspaceMembership,
-  WorkspaceProfile,
-} from '@contracts/connection.contract';
+import type { ConnectionResult } from '@contracts/connection.contract';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import type {
   ChooseSourceFileResult,
@@ -40,25 +41,14 @@ function scopeFromConnection(result: ConnectionResult): ImportScope | null {
   const connection = result.data;
   const selection = connection.selection;
   if (!selection) return null;
-  const workspace = connection.workspaces.find(
-    (item: WorkspaceMembership): boolean => item.id === selection.tenant,
-  );
+  const workspace = selectedMembership(
+    connection.workspaces,
+    selection,
+  )?.workspace;
   if (!workspace?.permissions.includes('read')) return null;
-  if (
-    !workspace.profiles.some(
-      (item: WorkspaceProfile): boolean => item.id === selection.profile,
-    )
-  )
-    return null;
   return {
     connectionId: connection.connectionId,
-    userId: connection.userId,
-    tenant: selection.tenant,
-    profileId: selection.profile,
-    policyRevision: connection.policyRevision,
-    ...(connection.accessRevision
-      ? { accessRevision: connection.accessRevision }
-      : {}),
+    ...sessionScope(connection, selection),
     canRegister: ['write', 'source_write', 'ontology_write'].every(
       (permission: string): boolean =>
         workspace.permissions.includes(permission),
@@ -386,15 +376,7 @@ async function findSourceByTitle(
   try {
     const result = await workspaceGateway.execute({
       connectionId: scope.connectionId,
-      expectedScope: {
-        userId: scope.userId,
-        tenant: scope.tenant,
-        profileId: scope.profileId,
-        policyRevision: scope.policyRevision,
-        ...(scope.accessRevision
-          ? { accessRevision: scope.accessRevision }
-          : {}),
-      },
+      expectedScope: pickScope(scope),
       operation: 'sourcesByTitle',
       input: { title: title.trim().slice(0, 200), limit: 2 },
     });

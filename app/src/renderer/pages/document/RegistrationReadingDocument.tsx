@@ -1,3 +1,4 @@
+import { pickScope } from '@contracts/access.contract';
 import { useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
@@ -127,13 +128,7 @@ async function readRegistrationStatus(
   }
   const result = await documentTaskApi.read({
     connectionId: scope.connectionId,
-    expectedScope: {
-      userId: scope.userId,
-      tenant: scope.tenant,
-      profileId: scope.profileId,
-      policyRevision: scope.policyRevision,
-      ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
-    },
+    expectedScope: pickScope(scope),
     taskId: progress.id,
   });
   if (!result.ok) return null;

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 import { sameAccess } from './connection.contract';
+import type {
+  WorkspaceMembership,
+  WorkspaceProfile,
+} from './connection.contract';
 import type { WorkspaceScope } from './workspace.contract';
 
 /** 서버가 비워 보낸 접근 기준은 값이 없는 것으로 통일합니다. */
@@ -66,4 +70,47 @@ export function matchesAccess(
   expected: WorkspaceScope,
 ): boolean {
   return sameAccess(toAccess(access), expected);
+}
+
+/** 화면 상태 등에 섞인 값에서 요청에 붙일 범위만 꺼냅니다. */
+export function pickScope(scope: WorkspaceScope): WorkspaceScope {
+  return {
+    userId: scope.userId,
+    tenant: scope.tenant,
+    profileId: scope.profileId,
+    policyRevision: scope.policyRevision,
+    ...(scope.accessRevision ? { accessRevision: scope.accessRevision } : {}),
+  };
+}
+
+type Session = Pick<
+  WorkspaceScope,
+  'userId' | 'policyRevision' | 'accessRevision'
+>;
+type Selection = { tenant: string; profile: string };
+
+/** 연결한 사용자와 고른 작업 공간·관점을 요청 범위로 만듭니다. */
+export function sessionScope(
+  session: Session,
+  selection: Selection,
+): WorkspaceScope {
+  return pickScope({
+    ...session,
+    tenant: selection.tenant,
+    profileId: selection.profile,
+  });
+}
+
+/** 고른 작업 공간과 관점이 모두 허용 목록에 있을 때만 돌려줍니다. */
+export function selectedMembership(
+  workspaces: WorkspaceMembership[],
+  selection: Selection,
+): { workspace: WorkspaceMembership; profile: WorkspaceProfile } | null {
+  const workspace = workspaces.find(
+    (item: WorkspaceMembership): boolean => item.id === selection.tenant,
+  );
+  const profile = workspace?.profiles.find(
+    (item: WorkspaceProfile): boolean => item.id === selection.profile,
+  );
+  return workspace && profile ? { workspace, profile } : null;
 }
