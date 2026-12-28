@@ -1,5 +1,6 @@
+import { matchesAccess } from '@contracts/access.contract';
 import { z } from 'zod';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import {
   notificationCorrectSchema,
   notificationDecideSchema,
@@ -222,16 +223,7 @@ export class RegistrationContentSubmission {
         original.conversion_ref?.conversion_id ||
       current.conversion_ref?.conversion_revision !==
         original.conversion_ref?.conversion_revision ||
-      access.user_id !== options.scope.userId ||
-      access.tenant !== options.scope.tenant ||
-      access.profile_id !== options.scope.profileId ||
-      !sameAccessRevision(
-        {
-          policyRevision: access.policy_revision,
-          accessRevision: access.access_revision ?? undefined,
-        },
-        options.scope,
-      ) ||
+      !matchesAccess(access, options.scope) ||
       (current.target_document &&
         current.target_document !== saved.targetDocument)
     )
@@ -251,10 +243,7 @@ export class RegistrationContentSubmission {
     ): T => {
       if (
         request.workflowId !== current.workflow_id ||
-        request.expectedScope.userId !== session.expectedScope.userId ||
-        request.expectedScope.tenant !== session.expectedScope.tenant ||
-        request.expectedScope.profileId !== session.expectedScope.profileId ||
-        !sameAccessRevision(request.expectedScope, session.expectedScope)
+        !sameAccess(request.expectedScope, session.expectedScope)
       )
         throw new Error('저장한 요청의 접근 범위가 현재 문서와 다릅니다.');
       return { ...request, ...session };

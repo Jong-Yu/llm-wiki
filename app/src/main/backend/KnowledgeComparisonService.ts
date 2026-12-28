@@ -1,3 +1,4 @@
+import { serverAccessSchema } from '@contracts/access.contract';
 import { randomUUID } from 'node:crypto';
 import type { ChildProcess } from 'node:child_process';
 import { access } from 'node:fs/promises';
@@ -43,13 +44,7 @@ import { ExecutionStarts } from './ExecutionStarts';
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const envelope = z.object({
   data: z.looseObject({
-    access: z.object({
-      user_id: z.string(),
-      tenant: z.string(),
-      profile_id: z.string(),
-      policy_revision: z.string(),
-      access_revision: z.string().nullish(),
-    }),
+    access: serverAccessSchema,
   }),
 });
 const page = z.object({

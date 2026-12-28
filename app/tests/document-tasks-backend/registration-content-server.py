@@ -15,12 +15,14 @@ from core.modules.access.auth import AuthService
 from core.modules.access.policy import AccessPolicy
 from core.modules.analysis_plans.store import PlanStore
 from core.modules.analysis_plans.conversion_parts import complete as complete_parts
-from core.modules.notifications.store import LOW, NotificationStore
+from core.modules.notifications.store import NotificationStore
 from core.modules.sources.store import SourceStore
 from core.runtime.application import create_application
 from core.tests.poc_access.fixtures import grant_test_membership_for_user
 from core.tests.poc_analysis.test_presentation_conversion import package as presentation_package
 from tools.initialize_server import initialize_new_server
+
+LOW = 'ocr_low_or_missing_confidence_text_retained_manual_review_required'
 
 root = Path(sys.argv[1])
 if root.parent.parent != Path('/private/tmp') or not root.parent.name.startswith('wiki-document-tasks-'):

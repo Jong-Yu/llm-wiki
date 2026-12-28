@@ -1,3 +1,4 @@
+import { serverScopeSchema } from './access.contract';
 import { z } from 'zod';
 import { isDocumentPath } from './documents.contract';
 import { knowledgeValueSchema } from './knowledge.contract';
@@ -31,22 +32,7 @@ const error = z.object({
   status: z.number().optional(),
   traceId: text.optional(),
 });
-const actorSchema = z.object({
-  user_id: text,
-  tenant: text,
-  profile_id: text,
-  domain: z.string().nullable(),
-  viewpoint: z.string().nullable(),
-  policy_revision: revision,
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
-});
+const actorSchema = serverScopeSchema.extend({ policy_revision: revision });
 export const analysisListRequestSchema = z.strictObject({
   connectionId: text,
   sourceId: id.nullable().default(null),

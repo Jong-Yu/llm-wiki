@@ -2,7 +2,6 @@
 
 from contextvars import ContextVar
 
-from core.runtime.http_security import bearer as _bearer
 
 
 # 서버 인스턴스를 공유하는 동시 요청의 사용자·tenant가 섞이지 않도록 호출 문맥에 둔다.

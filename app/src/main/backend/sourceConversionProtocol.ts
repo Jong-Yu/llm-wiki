@@ -1,3 +1,4 @@
+import { serverAccessSchema } from '@contracts/access.contract';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
@@ -104,20 +105,7 @@ export const conversionStoredSchema = z.object({
     }),
     revision: z.string().regex(/^[a-f0-9]{64}$/),
     components: z.record(z.string(), z.string().max(4 * 1024 * 1024)),
-    access: z.object({
-      user_id: z.string(),
-      tenant: z.string(),
-      profile_id: z.string(),
-      policy_revision: z.string(),
-      access_revision: z
-        .string()
-        .min(1)
-        .nullish()
-        .transform(
-          (value: string | null | undefined): string | undefined =>
-            value ?? undefined,
-        ),
-    }),
+    access: serverAccessSchema,
   }),
 });
 export const conversionPartStoredSchema = conversionStoredSchema.extend({

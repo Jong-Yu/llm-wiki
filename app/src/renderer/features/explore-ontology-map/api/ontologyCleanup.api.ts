@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { workspaceGateway } from '@renderer/platform/workspace';
 import type {
@@ -44,10 +44,7 @@ export async function executeCleanup<T>(
     const access = result.data.access;
     if (
       result.data.connectionId !== scope.connectionId ||
-      access.userId !== scope.userId ||
-      access.tenant !== scope.tenant ||
-      access.profileId !== scope.profileId ||
-      !sameAccessRevision(access, scope)
+      !sameAccess(access, scope)
     )
       return {
         ok: false,

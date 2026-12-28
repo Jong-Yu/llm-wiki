@@ -1,4 +1,4 @@
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import { ReadQueryError } from '@renderer/shared/lib/readQueries';
 import { z } from 'zod';
 import type {
@@ -104,10 +104,7 @@ export function sameScope(
   return (
     right !== null &&
     left.connectionId === right.connectionId &&
-    left.userId === right.userId &&
-    left.tenant === right.tenant &&
-    left.profileId === right.profileId &&
-    sameAccessRevision(left, right) &&
+    sameAccess(left, right) &&
     left.domain === right.domain &&
     left.viewpoint === right.viewpoint
   );

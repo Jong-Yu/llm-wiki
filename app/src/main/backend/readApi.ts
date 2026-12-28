@@ -1,6 +1,6 @@
 import { fetchServerApi } from './serverFetch';
 import type { ConnectionResult } from '@contracts/connection.contract';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess, sameAccessRevision } from '@contracts/connection.contract';
 import { createHash } from 'node:crypto';
 import type { z } from 'zod';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
@@ -25,7 +25,6 @@ type ReadApiOptions = {
   maxResponseBytes?: number;
   timeoutMs?: number;
   loginDiagnostics?: boolean;
-  /** 구버전 서버가 무시할 수 있는 선택적 응답 형식입니다. */
   method?: 'GET' | 'POST';
   body?: unknown;
 };
@@ -53,17 +52,23 @@ type ScopedApiOptions = {
   timeoutMs?: number;
 };
 
+/** 현재 연결이 고른 사용자·작업 공간·관점과 접근 기준입니다. */
+export function contextAccess(context: AnalysisContext): WorkspaceScope {
+  return {
+    userId: context.active.userId,
+    tenant: context.selection.tenant,
+    profileId: context.selection.profile,
+    policyRevision: context.active.policyRevision,
+    accessRevision: context.active.accessRevision,
+  };
+}
+
 /** 예상 범위는 권한 부여가 아니라 화면의 오래된 선택을 거부하는 비교값입니다. */
 export function matchesExpectedScope(
   scope: WorkspaceScope,
   context: AnalysisContext,
 ): boolean {
-  return (
-    scope.userId === context.active.userId &&
-    scope.tenant === context.selection.tenant &&
-    scope.profileId === context.selection.profile &&
-    sameAccessRevision(scope, context.active)
-  );
+  return sameAccess(scope, contextAccess(context));
 }
 
 /** 인증된 요청의 수명·접근 기준을 공통으로 검사하고 서비스별 업무 schema는 유지합니다. */

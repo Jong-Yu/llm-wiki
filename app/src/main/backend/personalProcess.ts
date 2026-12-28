@@ -46,14 +46,18 @@ export function runningActivities<Context>(
 }
 
 /** 저장 설정이 적용된 공통 환경에서 개인 실행기 경로를 같은 우선순위로 고릅니다. */
-export function personalRuntimePaths(): PersonalRuntime {
+export function personalRuntimePaths(
+  fixed: Partial<PersonalRuntime> = {},
+): PersonalRuntime {
   const projectRoot =
+    fixed.projectRoot ||
     process.env.WIKI_CLIENT_ROOT ||
     process.env.WIKI_ANALYSIS_PROJECT_ROOT ||
     resolve(import.meta.dirname, '../../..');
   return {
     projectRoot,
     python:
+      fixed.python ||
       process.env.WIKI_CLIENT_PYTHON ||
       process.env.WIKI_PYTHON ||
       process.env.WIKI_ANALYSIS_PYTHON ||

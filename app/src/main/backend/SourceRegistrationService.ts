@@ -1,3 +1,4 @@
+import { serverScopeSchema, toScope } from '@contracts/access.contract';
 import { sameAccessRevision } from '@contracts/connection.contract';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -99,22 +100,7 @@ type Attempt = {
 };
 const identifier = z.string().regex(/^[a-f0-9]{32}$/);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
-const accessSchema = z.object({
-  user_id: z.string(),
-  tenant: z.string(),
-  profile_id: z.string(),
-  domain: z.string().nullable(),
-  viewpoint: z.string().nullable(),
-  policy_revision: hash,
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
-});
+const accessSchema = serverScopeSchema.extend({ policy_revision: hash });
 const receiptSchema = z.object({
   request_id: identifier,
   source_id: identifier,
@@ -684,17 +670,7 @@ export class SourceRegistrationService {
       requestId,
       cleanupWarningCount: data.cleanup_failures.length,
       ...(contentMasked ? { contentMasked } : {}),
-      access: {
-        userId: data.access.user_id,
-        tenant: data.access.tenant,
-        profileId: data.access.profile_id,
-        domain: data.access.domain,
-        viewpoint: data.access.viewpoint,
-        policyRevision: data.access.policy_revision,
-        ...(data.access.access_revision
-          ? { accessRevision: data.access.access_revision }
-          : {}),
-      },
+      access: toScope(data.access),
     };
     if (data.state === 'pending_reconcile') {
       if (data.registration_revision !== null || data.receipt !== null)

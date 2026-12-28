@@ -19,18 +19,19 @@ from core.modules.analysis_plans.store import PlanStore
 from core.modules.analysis_plans.contracts import PlanCommand
 from core.modules.analysis_plans.corrections import LOW
 from core.modules.notifications.store import NotificationStore, identity
-from core.tests.poc_analysis.test_registration import RegistrationTest
+# 클래스를 직접 가져오면 그 시험까지 이 파일에서 한 번 더 돈다.
+from core.tests.poc_analysis import test_registration as registration_cases
 
 
 class NotificationTest(unittest.TestCase):
-    setUp = RegistrationTest.setUp
-    auth = RegistrationTest.auth
-    new = RegistrationTest.new
-    query = RegistrationTest.query
-    claim = RegistrationTest.claim
-    prepare = RegistrationTest.prepare
-    save_markdown = RegistrationTest.save_markdown
-    graph_args = RegistrationTest.graph_args
+    setUp = registration_cases.RegistrationTest.setUp
+    auth = registration_cases.RegistrationTest.auth
+    new = registration_cases.RegistrationTest.new
+    query = registration_cases.RegistrationTest.query
+    claim = registration_cases.RegistrationTest.claim
+    prepare = registration_cases.RegistrationTest.prepare
+    save_markdown = registration_cases.RegistrationTest.save_markdown
+    graph_args = registration_cases.RegistrationTest.graph_args
 
     def service(self, actor=None):
         return NotificationStore(self.store, actor or self.actor, rulesets=self.rules)

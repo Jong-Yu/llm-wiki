@@ -3,7 +3,7 @@ import type {
   QuestionSession,
   QuestionDetail,
 } from '@contracts/questionRuns.contract';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import { sourcesGateway } from '@renderer/platform/sources';
 import { analysisGateway } from '@renderer/platform/analysis';
 import { questionRunsGateway } from '@renderer/platform/questionRuns';
@@ -126,10 +126,7 @@ export async function assertSessionScope(
   const current = await readSessionScope();
   if (
     scope.connectionId !== current.connectionId ||
-    scope.expectedScope.userId !== current.expectedScope.userId ||
-    scope.expectedScope.tenant !== current.expectedScope.tenant ||
-    scope.expectedScope.profileId !== current.expectedScope.profileId ||
-    !sameAccessRevision(scope.expectedScope, current.expectedScope)
+    !sameAccess(scope.expectedScope, current.expectedScope)
   )
     throw new SessionScopeError(
       '연결 또는 작업 공간이 변경되었습니다. 현재 범위에서 다시 조회해 주세요.',
@@ -152,10 +149,7 @@ export async function readAnalysisSource(
   const expected = session.expectedScope;
   if (
     page.connectionId !== session.connectionId ||
-    page.access.userId !== expected.userId ||
-    page.access.tenant !== expected.tenant ||
-    page.access.profileId !== expected.profileId ||
-    !sameAccessRevision(expected, page.access)
+    !sameAccess(page.access, expected)
   )
     throw new SessionScopeError(
       '원본의 접근 범위가 변경되었습니다. 다시 확인해 주세요.',

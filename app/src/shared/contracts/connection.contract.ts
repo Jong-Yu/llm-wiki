@@ -43,6 +43,22 @@ export function sameAccessRevision(
     : left.policyRevision === right.policyRevision;
 }
 
+type AccessScope = AccessRevision & {
+  userId: string;
+  tenant: string;
+  profileId: string;
+};
+
+/** 같은 사용자·작업 공간·관점과 접근 기준인지 비교합니다. */
+export function sameAccess(left: AccessScope, right: AccessScope): boolean {
+  return (
+    left.userId === right.userId &&
+    left.tenant === right.tenant &&
+    left.profileId === right.profileId &&
+    sameAccessRevision(left, right)
+  );
+}
+
 export type ConnectionProtection = {
   availability: 'protected' | 'session_only';
   backend:

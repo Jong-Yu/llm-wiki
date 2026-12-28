@@ -1,6 +1,6 @@
+import { matchesAccess, serverScopeSchema } from '@contracts/access.contract';
 import { fetchServerApi } from './serverFetch';
 import { matchesExpectedScope } from './readApi';
-import { sameAccessRevision } from '@contracts/connection.contract';
 import { createHash } from 'node:crypto';
 import type { RecoveryService } from './RecoveryService';
 import { z } from 'zod';
@@ -25,22 +25,7 @@ const envelope = z.object({
   data: knowledgeValueSchema,
   meta: z.object({ trace_id: z.string().regex(/^[a-f0-9]{32}$/) }),
 });
-const accessSchema = z.object({
-  user_id: z.string(),
-  tenant: z.string(),
-  profile_id: z.string(),
-  domain: z.string().nullable(),
-  viewpoint: z.string().nullable(),
-  policy_revision: z.string(),
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
-});
+const accessSchema = serverScopeSchema;
 /** 한정된 결과 초안 업무를 고정 URL과 서버 권한으로 대응시킵니다. */
 export function resultDraftRoute(request: ResultDraftRequest): Route {
   switch (request.operation) {
@@ -279,16 +264,7 @@ export class ResultDraftService {
           : failure('scope_changed', '조회 중 연결 범위가 변경되었습니다.');
       const access = accessSchema.parse(result.data.access);
       if (
-        access.user_id !== expected.userId ||
-        access.tenant !== expected.tenant ||
-        access.profile_id !== expected.profileId ||
-        !sameAccessRevision(
-          {
-            policyRevision: access.policy_revision,
-            accessRevision: access.access_revision,
-          },
-          expected,
-        ) ||
+        !matchesAccess(access, expected) ||
         access.domain !== profile.domain ||
         access.viewpoint !== profile.viewpoint
       ) {

@@ -1,8 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
 import { lstat, mkdir, open, readdir, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import {
+  hasFileCode,
+  isPrivateDirectory,
+  readPrivateFile,
+} from './privateFile';
+import type { PrivateFileProblem } from './privateFile';
 import type { ConnectionCipher } from './ProtectedConnectionStore';
 import { recoveryEntrySchema } from '@contracts/recovery.contract';
 import type {
@@ -56,10 +61,6 @@ class RecoveryError extends Error {
     super(code);
     this.code = code;
   }
-}
-/** 파일 시스템 오류에서는 코드만 사용합니다. */
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && 'code' in error && error.code === code;
 }
 /** 파일 이름에는 안정된 식별자의 hash만 사용합니다. */
 function hash(value: string | Buffer): string {
@@ -128,13 +129,7 @@ export class ProtectedRecoveryStore {
   /** 보호 경계의 디렉터리·소유권을 확인하고 기존 권한을 바꾸지 않습니다. */
   async #directory(path: string): Promise<void> {
     await mkdir(path, { recursive: true, mode: 0o700 });
-    const info = await lstat(path);
-    if (
-      !info.isDirectory() ||
-      info.isSymbolicLink() ||
-      (process.platform !== 'win32' &&
-        ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()))
-    )
+    if (!isPrivateDirectory(await lstat(path)))
       throw new RecoveryError('recovery_unsafe_path');
   }
   /** 로그아웃 시 작업 공간 선택 없이도 인증 주체의 디렉터리를 찾습니다. */
@@ -160,37 +155,14 @@ export class ProtectedRecoveryStore {
   /** 손상·치환·링크·과도한 크기를 거부하고 원본 암호문은 그대로 둡니다. */
   async #read(path: string, scope: RecoveryScope): Promise<RecoveryEntry[]> {
     try {
-      const before = await lstat(path);
-      if (
-        !before.isFile() ||
-        before.isSymbolicLink() ||
-        before.nlink !== 1 ||
-        before.size > MAX_BYTES ||
-        (process.platform !== 'win32' &&
-          ((before.mode & 0o077) !== 0 || before.uid !== process.getuid?.()))
-      )
-        throw new RecoveryError('recovery_corrupt');
-      const file = await open(
+      const bytes = await readPrivateFile(
         path,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+        MAX_BYTES,
+        (problem: PrivateFileProblem): Error =>
+          new RecoveryError(
+            problem === 'changed' ? 'recovery_conflict' : 'recovery_corrupt',
+          ),
       );
-      let bytes: Buffer;
-      try {
-        const after = await file.stat();
-        if (
-          before.ino !== after.ino ||
-          before.dev !== after.dev ||
-          after.size > MAX_BYTES ||
-          after.nlink !== 1
-        )
-          throw new RecoveryError('recovery_conflict');
-        const buffer = Buffer.alloc(MAX_BYTES + 1);
-        const { bytesRead } = await file.read(buffer, 0, buffer.length, 0);
-        if (bytesRead > MAX_BYTES) throw new RecoveryError('recovery_corrupt');
-        bytes = buffer.subarray(0, bytesRead);
-      } finally {
-        await file.close();
-      }
       const parsed = fileSchema.parse(
         JSON.parse(await this.cipher.decrypt(bytes)),
       );
@@ -219,7 +191,7 @@ export class ProtectedRecoveryStore {
       } else this.#legacySources.delete(path);
       return parsed.entries;
     } catch (error: unknown) {
-      if (hasCode(error, 'ENOENT')) return [];
+      if (hasFileCode(error, 'ENOENT')) return [];
       if (error instanceof RecoveryError) throw error;
       throw new RecoveryError('recovery_corrupt');
     }
@@ -233,7 +205,7 @@ export class ProtectedRecoveryStore {
       await lstat(path);
       return await this.#read(path, scope);
     } catch (error: unknown) {
-      if (!hasCode(error, 'ENOENT')) throw error;
+      if (!hasFileCode(error, 'ENOENT')) throw error;
     }
     this.#legacySources.delete(path);
     if (!scope.accessRevision) return [];
@@ -242,7 +214,7 @@ export class ProtectedRecoveryStore {
     try {
       await lstat(legacy.path);
     } catch (error: unknown) {
-      if (hasCode(error, 'ENOENT')) return [];
+      if (hasFileCode(error, 'ENOENT')) return [];
       throw error;
     }
     const entries = await this.#read(legacy.path, legacyScope);
@@ -277,7 +249,8 @@ export class ProtectedRecoveryStore {
     try {
       lock = await open(lockPath, 'wx', 0o600);
     } catch (error: unknown) {
-      if (hasCode(error, 'EEXIST')) throw new RecoveryError('recovery_busy');
+      if (hasFileCode(error, 'EEXIST'))
+        throw new RecoveryError('recovery_busy');
       throw error;
     }
     let result: RecoveryResult | undefined;
@@ -389,7 +362,7 @@ export class ProtectedRecoveryStore {
             try {
               await unlink(temporary);
             } catch (error: unknown) {
-              if (!hasCode(error, 'ENOENT')) cleanupWarningCount += 1;
+              if (!hasFileCode(error, 'ENOENT')) cleanupWarningCount += 1;
             }
           }
         }

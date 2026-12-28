@@ -1,3 +1,4 @@
+import { serverAccessRevisionSchema, toScope } from './access.contract';
 import { z } from 'zod';
 import type { SourcePreviewRequest } from './documents.contract';
 import {
@@ -180,14 +181,7 @@ const rawActorSchema = z.object({
   domain: z.string().nullable(),
   viewpoint: z.string().nullable(),
   policy_revision: hash,
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
+  access_revision: serverAccessRevisionSchema,
 });
 const rawVersionSchema = z.object({
   source_id: identifier,
@@ -314,15 +308,7 @@ export function parseSourceVersionsResponse(
 function publicVersionActor(
   actor: z.infer<typeof rawActorSchema>,
 ): SourceVersions['access'] {
-  return {
-    userId: actor.user_id,
-    tenant: actor.tenant,
-    profileId: actor.profile_id,
-    domain: actor.domain,
-    viewpoint: actor.viewpoint,
-    policyRevision: actor.policy_revision,
-    ...(actor.access_revision ? { accessRevision: actor.access_revision } : {}),
-  };
+  return toScope(actor);
 }
 
 /** IPC의 원본 판본 결과도 공개 계약만 유지합니다. */

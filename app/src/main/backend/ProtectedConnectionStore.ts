@@ -1,9 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import type { ConnectionProtection } from '@contracts/connection.contract';
+import {
+  hasFileCode,
+  isPrivateDirectory,
+  readPrivateFile,
+} from './privateFile';
+import type { PrivateFileProblem } from './privateFile';
 
 const savedConnectionSchema = z
   .object({
@@ -60,11 +65,6 @@ class ProtectionError extends Error {
   }
 }
 
-/** 운영체제 파일 오류의 코드만 판별합니다. */
-function hasCode(error: unknown, code: string): boolean {
-  return error instanceof Error && 'code' in error && error.code === code;
-}
-
 /** 저장된 암호문 전체의 기준 버전을 계산합니다. */
 function revision(bytes: Buffer | null): string | null {
   return bytes === null
@@ -110,52 +110,23 @@ export class ProtectedConnectionStore {
   /** main이 정한 디렉터리의 symlink·권한 오류를 복구 명목으로 바꾸지 않습니다. */
   async #prepare(): Promise<void> {
     await mkdir(this.#directory, { mode: 0o700, recursive: true });
-    const info = await lstat(this.#directory);
-    if (
-      !info.isDirectory() ||
-      info.isSymbolicLink() ||
-      (process.platform !== 'win32' &&
-        ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()))
-    )
+    if (!isPrivateDirectory(await lstat(this.#directory)))
       throw new ProtectionError('storage_unavailable');
   }
 
   /** 일반 파일 하나만 제한된 크기로 읽고 symlink·hardlink·느슨한 권한은 거부합니다. */
   async #bytes(): Promise<Buffer | null> {
-    const path = join(this.#directory, 'selected.bin');
     try {
-      const before = await lstat(path);
-      if (
-        !before.isFile() ||
-        before.isSymbolicLink() ||
-        before.nlink !== 1 ||
-        before.size > MAX_BYTES ||
-        (process.platform !== 'win32' &&
-          ((before.mode & 0o077) !== 0 || before.uid !== process.getuid?.()))
-      )
-        throw new ProtectionError('storage_corrupt');
-      const file = await open(
-        path,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+      return await readPrivateFile(
+        join(this.#directory, 'selected.bin'),
+        MAX_BYTES,
+        (problem: PrivateFileProblem): Error =>
+          new ProtectionError(
+            problem === 'changed' ? 'storage_changed' : 'storage_corrupt',
+          ),
       );
-      try {
-        const after = await file.stat();
-        if (
-          after.ino !== before.ino ||
-          after.dev !== before.dev ||
-          after.size > MAX_BYTES ||
-          after.nlink !== 1
-        )
-          throw new ProtectionError('storage_changed');
-        const bytes = Buffer.alloc(MAX_BYTES + 1);
-        const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (bytesRead > MAX_BYTES) throw new ProtectionError('storage_corrupt');
-        return bytes.subarray(0, bytesRead);
-      } finally {
-        await file.close();
-      }
     } catch (error: unknown) {
-      if (hasCode(error, 'ENOENT')) return null;
+      if (hasFileCode(error, 'ENOENT')) return null;
       throw error;
     }
   }
@@ -215,7 +186,8 @@ export class ProtectedConnectionStore {
     try {
       lock = await open(lockPath, 'wx', 0o600);
     } catch (error: unknown) {
-      if (hasCode(error, 'EEXIST')) throw new ProtectionError('storage_busy');
+      if (hasFileCode(error, 'EEXIST'))
+        throw new ProtectionError('storage_busy');
       throw error;
     }
     let temporary: string | null = null;

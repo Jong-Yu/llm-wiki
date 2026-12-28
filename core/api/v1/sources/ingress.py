@@ -15,7 +15,7 @@ from starlette.formparsers import MultiPartException, MultiPartParser
 from starlette.requests import ClientDisconnect
 
 from core.api.concurrency import wait_owned
-from core.api.ingress import bounded_stream as bounded_body, content_type
+from core.api.ingress import RequestInputError, bounded_stream as bounded_body, content_type
 from core.modules.sources.contracts import SOURCE_MEDIA_TYPES
 from .schemas import TextRegistration, TextVersion
 
@@ -24,20 +24,14 @@ MAX_UPLOAD_REQUEST_BYTES = 24 * 1024 * 1024
 MAX_MULTIPART_HEADER_BYTES = 16384
 
 
-class SourceHttpError(Exception):
-    def __init__(self, status, code, message):
-        self.status, self.code, self.message = status, code, message
-        super().__init__(message)
-
-
 def invalid(message="The upload fields do not match the source contract."):
-    return SourceHttpError(422, "invalid_argument", message)
+    return RequestInputError(422, "invalid_argument", message)
 
 
 # 원본 전용 바이트 한도를 공통 수신 함수에 넘긴다. Content-Length가 없거나 틀려도 실제 수신량을 제한한다.
 async def bounded_stream(request):
     async for chunk in bounded_body(request, maximum=MAX_UPLOAD_REQUEST_BYTES,
-            error=SourceHttpError(413, "request_too_large", "The source request exceeds the 24 MiB transport limit.")):
+            error=RequestInputError(413, "request_too_large", "The source request exceeds the 24 MiB transport limit.")):
         yield chunk
 
 
@@ -115,7 +109,7 @@ def parse_text(raw, version):
 async def upload_input(request, *, version):
     """수신용 파일을 반드시 닫고 입력 본문을 서버 경로나 셸 인자로 해석하지 않는다."""
     media_type = content_type(request,
-        error=SourceHttpError(415, "unsupported_media_type", "Use one JSON or multipart Content-Type header."))
+        error=RequestInputError(415, "unsupported_media_type", "Use one JSON or multipart Content-Type header."))
     if media_type == "application/json":
         raw = bytearray()
         async for chunk in bounded_stream(request):
@@ -129,7 +123,7 @@ async def upload_input(request, *, version):
             yield value.model_dump(exclude={"content"}), stream, {"kind": "text", "format": value.format}
         return
     if media_type != "multipart/form-data":
-        raise SourceHttpError(415, "unsupported_media_type", "Use application/json or multipart/form-data.")
+        raise RequestInputError(415, "unsupported_media_type", "Use application/json or multipart/form-data.")
     parser = SourceMultipartParser(request.headers, bounded_stream(request),
                                     max_files=1, max_fields=4, max_part_size=4096)
     form = None
@@ -164,16 +158,16 @@ async def upload_input(request, *, version):
             raise invalid("The upload filename must be a display basename without a path.")
         suffix = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
         if suffix not in SOURCE_MEDIA_TYPES:
-            raise SourceHttpError(415, "unsupported_source", "Use .md, .txt, .pdf, .xlsx, .docx, .pptx, .ppt, .png, .jpg, .jpeg, .gif, .webp, .bmp, .tif or .tiff originals.")
+            raise RequestInputError(415, "unsupported_source", "Use .md, .txt, .pdf, .xlsx, .docx, .pptx, .ppt, .png, .jpg, .jpeg, .gif, .webp, .bmp, .tif or .tiff originals.")
         if suffix not in {"md", "txt"} and not checked:
-            raise SourceHttpError(400, "content_check_required",
+            raise RequestInputError(400, "content_check_required",
                 "This client did not check the file for passwords and resident numbers. Update the app and register it again.")
         yield validated.model_dump(exclude={"content", "format"}), upload.file, {
             "kind": "file", "format": suffix, "filename": filename}
     except MultiPartException:
         raise invalid("The multipart request is malformed or exceeds field limits.") from None
     except ClientDisconnect:
-        raise SourceHttpError(400, "upload_disconnected", "The source upload was interrupted.") from None
+        raise RequestInputError(400, "upload_disconnected", "The source upload was interrupted.") from None
     finally:
         if form is not None:
             await wait_owned(form.close())

@@ -27,6 +27,7 @@ from core.runtime.client_platform import (private_directory, write_new, read_pri
 from core.runtime.client_process import cli_command, stop_windows, start_owned_process
 from .contracts import (
     AIAdapterError, MAX_EVENTS, MAX_PROMPT_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES, MAX_TRACE_BYTES,
+    raise_recorded,
 )
 
 
@@ -646,22 +647,8 @@ class CodexAdapter:
                 raise AIAdapterError("ai_invalid_result")
             metadata.update(status="completed", output_sha256=sha256(raw).hexdigest())
             return {"value": value, "execution": metadata}
-        except TimeoutError as error:
-            metadata["error_code"] = "ai_timeout"
-            raise AIAdapterError("ai_timeout") from error
-        except asyncio.CancelledError:
-            metadata.update(status="cancelled", error_code="ai_cancelled")
-            raise
-        except AIAdapterError as error:
-            metadata["error_code"] = error.code
-            if error.event is not None:
-                metadata["rejected_event"] = error.event
-            raise
-        except (OSError, ValueError, TypeError, UnicodeError) as error:
-            # 실행 준비(Job·비공개 파일) 실패를 결과 형식 오류로 바꿔 보고하지 않는다.
-            code = platform_error_code(error) or "ai_invalid_result"
-            metadata["error_code"] = code
-            raise AIAdapterError(code) from error
+        except (Exception, asyncio.CancelledError) as error:
+            raise_recorded(metadata, error)
         finally:
             if output is not None and metadata["status"] != "completed":
                 from .codex_diagnostics import failure_observation

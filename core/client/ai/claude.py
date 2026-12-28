@@ -23,7 +23,7 @@ from core.runtime.client_platform import private_directory, is_windows, platform
 from core.runtime.client_process import cli_command
 from .codex import (CodexAdapter, _ENVIRONMENT as _CODEX_ENVIRONMENT, _execute, _object, _web_search_queries,
                     _write_new, read_images)
-from .contracts import AIAdapterError, MAX_PROMPT_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES
+from .contracts import AIAdapterError, MAX_PROMPT_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES, raise_recorded
 
 
 # 회사 프록시·보안 인증서·Git Bash 위치는 터미널의 claude와 같은 연결 조건이다(D-143). 인증 정보는 넣지 않는다.
@@ -469,22 +469,8 @@ class ClaudeAdapter(CodexAdapter):
                 raise AIAdapterError("ai_invalid_result")
             metadata.update(status="completed", output_sha256=sha256(raw).hexdigest())
             return {"value": events.result, "execution": metadata}
-        except TimeoutError as error:
-            metadata["error_code"] = "ai_timeout"
-            raise AIAdapterError("ai_timeout") from error
-        except asyncio.CancelledError:
-            metadata.update(status="cancelled", error_code="ai_cancelled")
-            raise
-        except AIAdapterError as error:
-            metadata["error_code"] = error.code
-            if error.event is not None:
-                metadata["rejected_event"] = error.event
-            raise
-        except (OSError, ValueError, TypeError, UnicodeError) as error:
-            # 실행 준비(Job·비공개 파일) 실패를 결과 형식 오류로 바꿔 보고하지 않는다.
-            code = platform_error_code(error) or "ai_invalid_result"
-            metadata["error_code"] = code
-            raise AIAdapterError(code) from error
+        except (Exception, asyncio.CancelledError) as error:
+            raise_recorded(metadata, error)
         finally:
             metadata["duration_seconds"] = round(time.monotonic() - started, 3)
             _write_new(directory / "trace.jsonl", b"".join(canonical_json_bytes(event) for event in events.trace))

@@ -1,6 +1,6 @@
+import { matchesAccess, serverScopeSchema } from '@contracts/access.contract';
 import { fetchServerApi } from './serverFetch';
 import { matchesExpectedScope } from './readApi';
-import { sameAccessRevision } from '@contracts/connection.contract';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { analysisProposalRequestSchema } from '@contracts/analysisProposals.contract';
@@ -24,22 +24,7 @@ const executionRejection = z.object({
   error: z.object({ code: z.literal('proposal_state_changed') }),
   meta: envelope.shape.meta,
 });
-const accessSchema = z.object({
-  user_id: z.string(),
-  tenant: z.string(),
-  profile_id: z.string(),
-  policy_revision: z.string(),
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
-  domain: z.string().nullable(),
-  viewpoint: z.string().nullable(),
-});
+const accessSchema = serverScopeSchema;
 
 /** 요청의 작업 이름으로만 고정 HTTP 경로를 만듭니다. */
 export function proposalRoute(request: AnalysisProposalRequest): {
@@ -303,16 +288,7 @@ export class AnalysisProposalsApi {
       const access = accessSchema.parse(result.data.access);
       if (
         !this.#connection.isAnalysisCurrent(context) ||
-        access.user_id !== expected.userId ||
-        access.tenant !== expected.tenant ||
-        access.profile_id !== expected.profileId ||
-        !sameAccessRevision(
-          {
-            policyRevision: access.policy_revision,
-            accessRevision: access.access_revision,
-          },
-          expected,
-        ) ||
+        !matchesAccess(access, expected) ||
         access.domain !== profile.domain ||
         access.viewpoint !== profile.viewpoint
       ) {

@@ -1,4 +1,4 @@
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { ConnectionResult } from '@contracts/connection.contract';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
@@ -102,16 +102,6 @@ export function sameScope(
     !!right &&
     left.connectionId === right.connectionId &&
     sameAccess(left, right)
-  );
-}
-
-/** 응답에 포함된 서버 권한 기준을 요청 당시 기준과 대조합니다. */
-function sameAccess(left: WorkspaceScope, right: WorkspaceScope): boolean {
-  return (
-    left.userId === right.userId &&
-    left.tenant === right.tenant &&
-    left.profileId === right.profileId &&
-    sameAccessRevision(left, right)
   );
 }
 

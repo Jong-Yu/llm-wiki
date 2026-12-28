@@ -1,4 +1,4 @@
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess, sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { DocumentContent } from '@contracts/documents.contract';
 import type { ProposalRecovery } from '@contracts/analysisProposals.contract';
@@ -149,10 +149,7 @@ export async function prepareDocumentExtraction(
     if (
       value.connectionId !== current.connectionId ||
       value.document !== current.document ||
-      value.access.userId !== current.access.userId ||
-      value.access.tenant !== current.access.tenant ||
-      value.access.profileId !== current.access.profileId ||
-      !sameAccessRevision(value.access, current.access)
+      !sameAccess(value.access, current.access)
     )
       return failure(
         'scope_changed',

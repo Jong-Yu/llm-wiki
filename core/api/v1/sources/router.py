@@ -17,12 +17,13 @@ from core.api.dependencies import (
 )
 from core.api.concurrency import run_owned_thread
 from core.api.errors import cleanup_failure_details, error_response
+from core.api.ingress import RequestInputError
 from core.api.schemas import Envelope
 from core.modules.access.policy import AccessScope
 from core.modules.sources.store import SourceStore
 
 from .download import OriginalResponse
-from .ingress import SourceHttpError, invalid, upload_input
+from .ingress import invalid, upload_input
 from .schemas import (
     EmptyQuery, FileRegistration, FileVersion, SourceCatalog, SourceListQuery,
     SourcePage, SourceReadQuery, SourceResult, TextRegistration, TextVersion, SourceTitleMatches,
@@ -120,7 +121,7 @@ async def _register(request, scope, token, version=False, source_id=None):
                 expected_registration_revision=fields.get("expected_registration_revision"),
                 authorize=current_authorization)
         await run_owned_thread(commit_owned)
-    except SourceHttpError as error:
+    except RequestInputError as error:
         warnings = cleanup_failure_details(error)
         return error_response(error.status, error.code, error.message,
                               details={"cleanup_failures": warnings} if warnings else None)

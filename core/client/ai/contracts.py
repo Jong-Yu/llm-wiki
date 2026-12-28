@@ -1,6 +1,9 @@
 """개인 AI 실행에서 함께 사용하는 크기 한도와 안전한 오류 코드."""
 
+import asyncio
+
 from core.client.transport import AnalysisClientError
+from core.runtime.client_platform import platform_error_code
 
 # 글자 수가 아니라 UTF-8 바이트 수다. 큰 입력을 자르지 않고 실행 전에 거부한다.
 MAX_PROMPT_BYTES = 32 * 1024 * 1024
@@ -20,3 +23,22 @@ class AIAdapterError(AnalysisClientError):
         super().__init__(code)
         # 거부한 CLI 메시지의 이름표(예: system:hook_started)만 담는다. 메시지 본문은 담지 않는다.
         self.event = event
+
+
+def raise_recorded(metadata, error):
+    """실행 기록에 실패 코드를 남기고 고정 코드 오류로 바꿔 던진다. except 안에서만 부른다."""
+    if isinstance(error, TimeoutError):
+        metadata["error_code"] = "ai_timeout"
+        raise AIAdapterError("ai_timeout") from error
+    if isinstance(error, asyncio.CancelledError):
+        metadata.update(status="cancelled", error_code="ai_cancelled")
+    elif isinstance(error, AIAdapterError):
+        metadata["error_code"] = error.code
+        if error.event is not None:
+            metadata["rejected_event"] = error.event
+    elif isinstance(error, (OSError, ValueError, TypeError)):
+        # 실행 준비(Job·비공개 파일) 실패를 결과 형식 오류로 바꿔 보고하지 않는다.
+        code = platform_error_code(error) or "ai_invalid_result"
+        metadata["error_code"] = code
+        raise AIAdapterError(code) from error
+    raise error

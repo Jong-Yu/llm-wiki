@@ -2,7 +2,7 @@ import type { WorkspaceScope } from '@contracts/workspace.contract';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { knowledgeGateway } from '@renderer/platform/knowledge';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 
 export type ProposalScope = WorkspaceScope & {
   connectionId: string;
@@ -51,12 +51,7 @@ export async function loadProposalKnowledge(
   });
   if (!result.ok) throw new Error(result.error.message);
   const access = result.data.access;
-  if (
-    access.userId !== scope.userId ||
-    access.tenant !== scope.tenant ||
-    access.profileId !== scope.profileId ||
-    !sameAccessRevision(access, scope)
-  )
+  if (!sameAccess(access, scope))
     throw new Error(
       '현재 권한 범위가 바뀌었습니다. 이전 초안을 보존하고 연결을 다시 확인해 주세요.',
     );

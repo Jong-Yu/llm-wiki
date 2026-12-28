@@ -1,3 +1,4 @@
+import { serverScopeSchema, toScope } from './access.contract';
 import { z } from 'zod';
 import { documentListPageSchema, isDocumentPath } from './documents.contract';
 
@@ -42,22 +43,7 @@ export const knowledgeRequestSchema = z.strictObject({
   /** 주면 문서 전체 대신 이 주장의 판단에 필요한 부분만 받습니다. */
   claimId: revision.optional(),
 });
-const rawAccess = z.object({
-  user_id: text,
-  tenant: text,
-  profile_id: text,
-  domain: z.string().nullable(),
-  viewpoint: z.string().nullable(),
-  policy_revision: revision,
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
-});
+const rawAccess = serverScopeSchema.extend({ policy_revision: revision });
 const rawKnowledge = z.object({
   document: text.refine(isDocumentPath),
   source_revision: revision,
@@ -167,17 +153,7 @@ export function parseDocumentKnowledgeResponse(
     pendingHistory: data.pending_history,
     selection: data.selection,
     needsReview: data.needs_review,
-    access: {
-      userId: data.access.user_id,
-      tenant: data.access.tenant,
-      profileId: data.access.profile_id,
-      domain: data.access.domain,
-      viewpoint: data.access.viewpoint,
-      policyRevision: data.access.policy_revision,
-      ...(data.access.access_revision
-        ? { accessRevision: data.access.access_revision }
-        : {}),
-    },
+    access: toScope(data.access),
     traceId: meta.trace_id,
   };
 }

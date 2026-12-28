@@ -454,6 +454,13 @@ class ProposalStore:
         self._current(basis)
         return path, manifest, basis, state
 
+    @staticmethod
+    def _is_replay(state, request_id, payload_hash):
+        """이미 같은 내용으로 처리한 요청인지 본다. 같은 ID를 다른 내용에 다시 쓰면 충돌로 거부한다."""
+        if request_id in state["applications"] or state["requests"].get(request_id, payload_hash) != payload_hash:
+            raise limits.InputConflictError("proposal_request_conflict")
+        return request_id in state["requests"]
+
     def submit(self, proposal_id, request_id, expected_state_revision, submission, resolves_decision_ids,
                *, resolution_bindings=None, before_commit):
         """새 전체 결과를 불변 초안으로 추가한다. 일부 행만 원본 그래프에 덮지 않는다."""
@@ -465,11 +472,7 @@ class ProposalStore:
         payload_hash = canonical_json_hash(payload)
         with source_files.coordination(self.store, create=True):
             path, _, basis, state = self._load(proposal_id)
-            if request_id in state["applications"]:
-                raise limits.InputConflictError("proposal_request_conflict")
-            if request_id in state["requests"]:
-                if state["requests"][request_id] != payload_hash:
-                    raise limits.InputConflictError("proposal_request_conflict")
+            if self._is_replay(state, request_id, payload_hash):
                 return self._view(proposal_id, replayed=True)
             path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision,
                                                          linking=(request_id, payload_hash))
@@ -643,11 +646,7 @@ class ProposalStore:
         fingerprint = canonical_json_hash(payload)
         with source_files.coordination(self.store, create=True):
             path, _, basis, state = self._load(proposal_id)
-            if request_id in state["applications"]:
-                raise limits.InputConflictError("proposal_request_conflict")
-            if request_id in state["requests"]:
-                if state["requests"][request_id] != fingerprint:
-                    raise limits.InputConflictError("proposal_request_conflict")
+            if self._is_replay(state, request_id, fingerprint):
                 return self._view(proposal_id, replayed=True)
             path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision,
                 new_decision_ids=[request_id], linking=(request_id, fingerprint) if action == "keep" else None)
@@ -714,11 +713,7 @@ class ProposalStore:
         fingerprint = canonical_json_hash(payload)
         with source_files.coordination(self.store, create=True):
             path, _, basis, state = self._load(proposal_id)
-            if request_id in state["applications"]:
-                raise limits.InputConflictError("proposal_request_conflict")
-            if request_id in state["requests"]:
-                if state["requests"][request_id] != fingerprint:
-                    raise limits.InputConflictError("proposal_request_conflict")
+            if self._is_replay(state, request_id, fingerprint):
                 return self._view(proposal_id, replayed=True)
             path, _, basis, state = self._basis_and_state(proposal_id, expected_state_revision, new_decision_ids=ids)
             if state["candidate"] is None or state["candidate"]["candidate_revision"] != candidate_revision:
@@ -759,11 +754,7 @@ class ProposalStore:
             path, _, basis, state = self._load(proposal_id)
             if basis["actor"] != self.actor:
                 raise AccessDenied()
-            if request_id in state["applications"]:
-                raise limits.InputConflictError("proposal_request_conflict")
-            if request_id in state["requests"]:
-                if state["requests"][request_id] != fingerprint:
-                    raise limits.InputConflictError("proposal_request_conflict")
+            if self._is_replay(state, request_id, fingerprint):
                 return self._view(proposal_id, replayed=True)
             if canonical_json_hash(state) != expected_state_revision or state["candidate"] is None:
                 raise limits.InputConflictError("proposal_state_changed")

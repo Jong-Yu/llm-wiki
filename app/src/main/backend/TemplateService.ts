@@ -1,3 +1,4 @@
+import { matchesAccess, serverAccessSchema } from '@contracts/access.contract';
 import { fetchServerApi } from './serverFetch';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -5,7 +6,6 @@ import { open } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 import type { BrowserWindow } from 'electron';
 import { z } from 'zod';
-import { sameAccessRevision } from '@contracts/connection.contract';
 import {
   templateDetailSchema,
   templateFileSchema,
@@ -33,7 +33,7 @@ import type {
   TemplateThumbnailResult,
 } from '@contracts/templates.contract';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
-import { apiFailure, matchesExpectedScope } from './readApi';
+import { contextAccess, apiFailure, matchesExpectedScope } from './readApi';
 import type { ApiFailure } from './readApi';
 import { workspaceHttpFailure } from './WorkspaceApiService';
 import { saveMarkdownExport } from './MarkdownExportService';
@@ -47,13 +47,7 @@ const GENERATION_ERRORS: Readonly<Record<string, string>> = {
   template_result_limit:
     '작성 내용이 파일의 허용 크기를 넘었습니다. 작성 범위를 줄여 주세요.',
 };
-const accessSchema = z.object({
-  user_id: z.string(),
-  tenant: z.string(),
-  profile_id: z.string(),
-  policy_revision: z.string(),
-  access_revision: z.string().nullish(),
-});
+const accessSchema = serverAccessSchema;
 const envelopeSchema = z.object({
   data: z.looseObject({ access: accessSchema }),
 });
@@ -309,19 +303,7 @@ export class TemplateService {
       );
       const { data } = envelopeSchema.parse(value);
       const access = data.access;
-      if (
-        access.user_id !== context.active.userId ||
-        access.tenant !== context.selection.tenant ||
-        access.profile_id !== context.selection.profile ||
-        !sameAccessRevision(
-          {
-            policyRevision: access.policy_revision,
-            accessRevision: access.access_revision ?? undefined,
-          },
-          context.active,
-        )
-      )
-        return changed();
+      if (!matchesAccess(access, contextAccess(context))) return changed();
       return { ok: true, value: data };
     } catch {
       return apiFailure(

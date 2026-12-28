@@ -1,5 +1,9 @@
+import {
+  matchesAccess,
+  serverScopeSchema,
+  toScope,
+} from '@contracts/access.contract';
 import { fetchServerApi } from './serverFetch';
-import { sameAccessRevision } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import type {
@@ -13,25 +17,17 @@ import {
   ontologyNeighborPageSchema,
   ontologyGlossaryCardSchema,
 } from '@contracts/ontologyExploration.contract';
-import { apiFailure, readApiJsonBody, matchesExpectedScope } from './readApi';
+import {
+  contextAccess,
+  apiFailure,
+  readApiJsonBody,
+  matchesExpectedScope,
+} from './readApi';
 
 const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 8 * 1024 * 1024;
-const accessSchema = z.object({
-  user_id: z.string(),
-  tenant: z.string(),
-  profile_id: z.string(),
-  domain: z.string().nullable(),
-  viewpoint: z.string().nullable(),
+const accessSchema = serverScopeSchema.extend({
   policy_revision: z.string().regex(/^[a-f0-9]{64}$/),
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
 });
 const envelopeSchema = z.object({
   data: knowledgeValueSchema,
@@ -476,18 +472,9 @@ export class WorkspaceApiService {
           );
       }
       if (
-        access.user_id !== context.active.userId ||
-        access.tenant !== context.selection.tenant ||
-        access.profile_id !== context.selection.profile ||
         access.domain !== profile.domain ||
         access.viewpoint !== profile.viewpoint ||
-        !sameAccessRevision(
-          {
-            policyRevision: access.policy_revision,
-            accessRevision: access.access_revision,
-          },
-          context.active,
-        )
+        !matchesAccess(access, contextAccess(context))
       ) {
         this.#connection.invalidateApiScope('scope_changed');
         return mutation
@@ -503,17 +490,7 @@ export class WorkspaceApiService {
           connectionId: context.active.connectionId,
           operation: request.operation,
           data: parsed.data,
-          access: {
-            userId: access.user_id,
-            tenant: access.tenant,
-            profileId: access.profile_id,
-            domain: access.domain,
-            viewpoint: access.viewpoint,
-            policyRevision: access.policy_revision,
-            ...(access.access_revision
-              ? { accessRevision: access.access_revision }
-              : {}),
-          },
+          access: toScope(access),
           traceId: parsed.meta.trace_id,
         },
       };

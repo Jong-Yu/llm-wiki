@@ -1,3 +1,4 @@
+import { serverAccessRevisionSchema } from '@contracts/access.contract';
 import { ExecutionStarts } from './ExecutionStarts';
 import type { DocumentTaskService } from './DocumentTaskService';
 import type { AiActivity } from '@contracts/aiSessions.contract';
@@ -43,6 +44,7 @@ import { isAiRuntimePreparationFailure } from '@contracts/runtime.contract';
 import {
   assertPersonalRuntime,
   createPrivateExecution,
+  personalRuntimePaths,
   spawnPersonalProcess,
   observePersonalProcess,
   stopPersonalProcess,
@@ -55,14 +57,7 @@ const accessSchema = z.object({
   user_id: z.string(),
   tenant: z.string(),
   policy_revision: hash,
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
+  access_revision: serverAccessRevisionSchema,
 });
 const envelopeSchema = z.object({
   data: z.looseObject({ access: accessSchema }),
@@ -493,21 +488,9 @@ export class AnalysisService {
 
   /** 실행 위치는 main 설정만 사용하며 읽기 화면은 Python 설치 없이도 열립니다. */
   async #runtime(): Promise<{ root: string; python: string } | ApiFailure> {
-    const root = resolve(
-      process.env.WIKI_CLIENT_ROOT ??
-        process.env.WIKI_ANALYSIS_PROJECT_ROOT ??
-        resolve(import.meta.dirname, '../../..'),
-    );
-    const python =
-      process.env.WIKI_CLIENT_PYTHON ??
-      process.env.WIKI_PYTHON ??
-      process.env.WIKI_ANALYSIS_PYTHON ??
-      join(
-        root,
-        process.platform === 'win32'
-          ? '.venv/Scripts/python.exe'
-          : '.venv/bin/python',
-      );
+    const paths = personalRuntimePaths();
+    const root = resolve(paths.projectRoot);
+    const python = paths.python;
     try {
       await access(python);
       await access(join(root, 'tools/analysis_cli.py'));

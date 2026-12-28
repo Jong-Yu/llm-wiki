@@ -1,5 +1,5 @@
 import { documentDisplayName } from '@renderer/domains/documents';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type {
   KnowledgeValue,
@@ -33,7 +33,6 @@ import type {
 import type {
   WorkspaceOperation,
   WorkspaceRequest,
-  WorkspaceScope,
 } from '@contracts/workspace.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { questionRunsGateway } from '@renderer/platform/questionRuns';
@@ -146,16 +145,6 @@ export async function loadChatAccess(): Promise<ChatAccess> {
   }
 }
 
-/** 같은 사용자와 허용 범위의 응답만 이전 질문에 연결합니다. */
-function matchesScope(left: WorkspaceScope, right: WorkspaceScope): boolean {
-  return (
-    left.userId === right.userId &&
-    left.tenant === right.tenant &&
-    left.profileId === right.profileId &&
-    sameAccessRevision(left, right)
-  );
-}
-
 /** 대화 판본 충돌과 잠금 시간 초과는 질문을 추가하기 전에 거절된 응답입니다. */
 export function appendRefused(error: {
   code: string;
@@ -175,7 +164,7 @@ export async function requestChat(
   const expected = request.expectedScope ?? before.session.expectedScope;
   if (
     request.connectionId !== before.session.connectionId ||
-    !matchesScope(expected, before.session.expectedScope)
+    !sameAccess(expected, before.session.expectedScope)
   )
     throw new ChatRequestError(
       'scope_changed',
@@ -219,9 +208,9 @@ export async function requestChat(
     }
     if (
       after.session.connectionId !== request.connectionId ||
-      !matchesScope(after.session.expectedScope, expected) ||
+      !sameAccess(after.session.expectedScope, expected) ||
       result.data.connectionId !== request.connectionId ||
-      !matchesScope(result.data.access, expected)
+      !sameAccess(result.data.access, expected)
     )
       throw new ChatRequestError(
         'scope_changed',
@@ -319,7 +308,7 @@ export async function readScopeCatalogue(
   const page = result.data;
   if (
     page.connectionId !== session.connectionId ||
-    !matchesScope(session.expectedScope, page.access) ||
+    !sameAccess(session.expectedScope, page.access) ||
     page.scope.tenant !== session.expectedScope.tenant
   )
     throw new ReadQueryError({
@@ -559,7 +548,7 @@ export async function downloadAnswerMarkdown(
     const current = await loadChatAccess();
     if (
       current.session.connectionId !== session.connectionId ||
-      !matchesScope(session.expectedScope, current.session.expectedScope)
+      !sameAccess(session.expectedScope, current.session.expectedScope)
     )
       return {
         ok: false,
@@ -610,7 +599,7 @@ export async function citationPlaces(
   if (!paths.size) return places;
   const connection = await loadChatAccess();
   if (
-    !matchesScope(session.expectedScope, connection.session.expectedScope) ||
+    !sameAccess(session.expectedScope, connection.session.expectedScope) ||
     session.connectionId !== connection.session.connectionId
   )
     return places;
@@ -623,7 +612,7 @@ export async function citationPlaces(
     if (!current.ok) continue;
     const doc = current.data;
     if (
-      !matchesScope(session.expectedScope, doc.access) ||
+      !sameAccess(session.expectedScope, doc.access) ||
       doc.connectionId !== session.connectionId ||
       doc.document !== path
     )
@@ -655,7 +644,7 @@ export async function citationPlaces(
     });
   }
   const after = await loadChatAccess();
-  return matchesScope(session.expectedScope, after.session.expectedScope) &&
+  return sameAccess(session.expectedScope, after.session.expectedScope) &&
     session.connectionId === after.session.connectionId
     ? places
     : {};
@@ -694,7 +683,7 @@ export async function questionReviews(
     const access = await loadChatAccess();
     if (
       session.connectionId !== access.session.connectionId ||
-      !matchesScope(session.expectedScope, access.session.expectedScope)
+      !sameAccess(session.expectedScope, access.session.expectedScope)
     )
       throw new ReadQueryError({
         code: 'scope_changed',
@@ -722,7 +711,7 @@ export async function questionReviews(
     if (
       value.connectionId !== session.connectionId ||
       value.document !== item.label ||
-      !matchesScope(session.expectedScope, value.access)
+      !sameAccess(session.expectedScope, value.access)
     )
       throw new ReadQueryError({
         code: 'scope_changed',

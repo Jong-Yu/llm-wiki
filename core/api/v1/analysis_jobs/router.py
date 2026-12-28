@@ -14,16 +14,17 @@ from starlette.responses import JSONResponse
 
 from core.api.dependencies import access_value, authorize_source, authorized, credential, envelope, scope_key
 from core.api.errors import error_response
+from core.api.ingress import RequestInputError, read_json_model
 from core.api.operations import body_schema
 from core.api.schemas import Envelope
 from core.api.concurrency import run_owned_thread
 from core.modules.access.policy import AccessScope
 from core.modules.analysis_jobs.store import JobStore
-from .ingress import JobInputError, read_json
 from .schemas import Cancel, CreatedJob, CreateJob, CreateRegistration, EmptyQuery, FindQuery, FoundJobs, Heartbeat, Job, JobPage, ListQuery
 
 
 router = APIRouter(tags=["analysis-jobs"])
+MAX_JOB_REQUEST_BYTES = 256 * 1024
 Identifier = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 
 
@@ -31,7 +32,7 @@ Identifier = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 async def mutate(request, scope, token, model, operation, *, job_id=None):
     access = access_value(scope)
     try:
-        value = await read_json(request, model)
+        value = await read_json_model(request, model, maximum=MAX_JOB_REQUEST_BYTES)
         store = JobStore(scope.store, rulesets=request.app.state.rulesets)
 
         def current_authorization():
@@ -45,7 +46,7 @@ async def mutate(request, scope, token, model, operation, *, job_id=None):
         if job_id is not None:
             arguments["job_id"] = job_id
         result = await run_owned_thread(partial(getattr(store, operation), **arguments))
-    except JobInputError as error:
+    except RequestInputError as error:
         return error_response(error.status, error.code, error.message)
     except ClientDisconnect:
         return error_response(400, "request_disconnected", "The job request was interrupted.")

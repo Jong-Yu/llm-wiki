@@ -11,7 +11,8 @@ from mcp.types import Tool, ToolAnnotations
 
 from core.common.access import access_dict
 from core.modules.access.policy import AccessDenied, AccessPolicy, PolicyError
-from core.mcp.request_context import _authorized_scope, _bearer
+from core.runtime.http_security import bearer
+from core.mcp.request_context import _authorized_scope
 from core.mcp.presentation import TOOL_TITLES
 from core.mcp.results import _access_error, _result
 from core.mcp.validation import _invalid_argument, describe_argument_error, field_list
@@ -161,7 +162,7 @@ class TenantMCPServer(WikiMCPServer):
             try:
                 request = context.request_context.request
                 if request is not None:
-                    return _bearer(request.scope)
+                    return bearer(request.scope)
             except (AttributeError, ValueError):
                 pass
         return None

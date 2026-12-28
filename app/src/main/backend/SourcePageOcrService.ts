@@ -1,11 +1,12 @@
 import { access, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import { apiFailure } from './readApi';
 import type { ApiFailure } from './readApi';
 import {
   assertPersonalRuntime,
   createPrivateExecution,
+  personalRuntimePaths,
   runPersonalCommand,
 } from './personalProcess';
 import type { PrivateExecution } from './personalProcess';
@@ -109,25 +110,9 @@ export class SourcePageOcrService {
       '이 쪽의 문자를 다시 인식하지 못했습니다. 원래 문자는 보존되며 직접 수정할 수 있습니다.',
     );
     try {
-      const projectRoot =
-        this.#options.projectRoot ??
-        process.env.WIKI_CLIENT_ROOT ??
-        process.env.WIKI_ANALYSIS_PROJECT_ROOT ??
-        resolve(import.meta.dirname, '../../..');
-      const python =
-        this.#options.python ??
-        process.env.WIKI_CLIENT_PYTHON ??
-        process.env.WIKI_PYTHON ??
-        process.env.WIKI_ANALYSIS_PYTHON ??
-        join(
-          projectRoot,
-          process.platform === 'win32'
-            ? '.venv/Scripts/python.exe'
-            : '.venv/bin/python',
-        );
-      const runtime = { projectRoot, python };
-      await access(python);
-      await access(join(projectRoot, 'tools/source_conversion_cli.py'));
+      const runtime = personalRuntimePaths(this.#options);
+      await access(runtime.python);
+      await access(join(runtime.projectRoot, 'tools/source_conversion_cli.py'));
       await assertPersonalRuntime(runtime);
       if (controller.signal.aborted) throw new Error('cancelled');
       execution = await createPrivateExecution(

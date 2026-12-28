@@ -33,14 +33,8 @@ def _check_basis(sources, source_id, source_version, query):
         raise SourceConflictError("source_changed")
 
 
-@router.get("/sources/{source_id}/versions/{source_version}/pages/{page}", response_class=Response,
-            responses={200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}})
-async def page_preview(request: Request, tenant: str, source_id: Identifier, source_version: Identifier,
-                       page: Annotated[int, Path(ge=1, le=1000000)],
-                       query: Annotated[PreviewQuery, Query()],
-                       token: Annotated[str, Depends(credential)],
-                       scope: Annotated[AccessScope, Depends(authorized)]):
-    """OCR 설치 없이 원본을 확인하며 조회 자체는 읽음·판단·승인을 바꾸지 않는다."""
+async def _inspect_pdf(request, tenant, token, scope, source_id, source_version, query, inspect, unavailable):
+    """현재 허용된 고정 PDF 원본에 inspect를 실행한다. 앞뒤로 판본·권한이 그대로인지 확인한다."""
     def operation():
         sources = SourceStore(scope.store)
         _check_basis(sources, source_id, source_version, query)
@@ -50,16 +44,30 @@ async def page_preview(request: Request, tenant: str, source_id: Identifier, sou
                 raise SourceConflictError("source_changed")
             if manifest["format"] != "pdf":
                 raise PreviewError("source_preview_unsupported", 415)
-            data = render_page(stream, page)
+            value = inspect(stream)
         reauthorize(request, tenant, token, "read", query.profile, expected=scope)
         _check_basis(sources, source_id, source_version, query)
-        return data
+        return value
 
     try:
-        data = await run_owned_thread(operation)
+        return await run_owned_thread(operation), None
     except PreviewError as error:
-        return error_response(error.status, error.code, "The original page preview is unavailable.",
-                              retry="read_again" if error.status == 503 else "none")
+        return None, error_response(error.status, error.code, unavailable,
+                                    retry="read_again" if error.status == 503 else "none")
+
+
+@router.get("/sources/{source_id}/versions/{source_version}/pages/{page}", response_class=Response,
+            responses={200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}}})
+async def page_preview(request: Request, tenant: str, source_id: Identifier, source_version: Identifier,
+                       page: Annotated[int, Path(ge=1, le=1000000)],
+                       query: Annotated[PreviewQuery, Query()],
+                       token: Annotated[str, Depends(credential)],
+                       scope: Annotated[AccessScope, Depends(authorized)]):
+    """OCR 설치 없이 원본을 확인하며 조회 자체는 읽음·판단·승인을 바꾸지 않는다."""
+    data, failure = await _inspect_pdf(request, tenant, token, scope, source_id, source_version, query,
+        lambda stream: render_page(stream, page), "The original page preview is unavailable.")
+    if failure is not None:
+        return failure
     return Response(data, media_type="image/png", headers={
         "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         "X-Source-Sha256": query.source_sha256, "X-Source-Version": source_version,
@@ -72,25 +80,10 @@ async def source_page_count(request: Request, tenant: str, source_id: Identifier
                             query: Annotated[PreviewQuery, Query()], token: Annotated[str, Depends(credential)],
                             scope: Annotated[AccessScope, Depends(authorized)]):
     """변환 결과 수가 아닌 현재 허용된 고정 원본의 전체 페이지 수를 반환한다."""
-    def operation():
-        sources = SourceStore(scope.store)
-        _check_basis(sources, source_id, source_version, query)
-        stream, manifest = sources.open_original(source_id, source_version)
-        with stream:
-            if manifest['source_sha256'] != query.source_sha256:
-                raise SourceConflictError('source_changed')
-            if manifest['format'] != 'pdf':
-                raise PreviewError('source_preview_unsupported', 415)
-            count = count_pages(stream)
-        reauthorize(request, tenant, token, 'read', query.profile, expected=scope)
-        _check_basis(sources, source_id, source_version, query)
-        return count
-
-    try:
-        count = await run_owned_thread(operation)
-    except PreviewError as error:
-        return error_response(error.status, error.code, 'The original page count is unavailable.',
-            retry='read_again' if error.status == 503 else 'none')
+    count, failure = await _inspect_pdf(request, tenant, token, scope, source_id, source_version, query,
+        count_pages, "The original page count is unavailable.")
+    if failure is not None:
+        return failure
     return JSONResponse(envelope(dict(source_id=source_id, source_version=source_version,
         source_sha256=query.source_sha256, registration_revision=query.registration_revision,
         page_count=count, access=access_value(scope))), headers={'Cache-Control': 'no-store'})

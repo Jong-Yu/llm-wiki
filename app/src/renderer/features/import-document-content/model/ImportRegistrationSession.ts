@@ -1,4 +1,4 @@
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import type {
   SourceFile,
   SourceRegistrationRecord,
@@ -284,10 +284,7 @@ export class ImportRegistrationSession {
     if (
       record.connectionId !== scope.connectionId ||
       record.requestId !== this.#snapshot.requestId ||
-      record.access.userId !== scope.userId ||
-      record.access.tenant !== scope.tenant ||
-      record.access.profileId !== scope.profileId ||
-      !sameAccessRevision(record.access, scope)
+      !sameAccess(record.access, scope)
     ) {
       this.#failure(
         {

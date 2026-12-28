@@ -9,10 +9,9 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 from copy import deepcopy
-from hashlib import sha256
 from core.common.cleanup import cleanup_details
-from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from . import contracts
+from .commands import _append_locked
 from .contracts import ReviewConflictError, ReviewValidationError
 from .values import _token, _reason, _actor, _target_entities
 from .state import _scope, _epoch, _is_policy, _inactive_policy, _policy_visible
@@ -75,20 +74,8 @@ def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revisio
                      "base_state_revision": tokens["state_revision"],
                      "undo_of": None if undone is None else undone["id"],
                      "previous_hash": None if not ledger["events"] else ledger["events"][-1]["hash"]}
-            event["hash"] = _hash(event)
             ledger["version"] = 2
-            ledger["events"].append(event)
-            # Reuse the disk reader's complete ledger validation before commit.
-            self._ledger(_encode(ledger), document)
-            result = self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
-            self._validate_all_layers(source, graph_raw, ledger, tokens)
-            # 이미 검증한 전체 원장을 공개하기 직전에 현재 권한·관점이 같은지 확인한다.
-            if before_commit is not None:
-                before_commit()
-            encoded = self._commit_locked(document, ledger, cleanup_failures)
-            tokens["review_revision"] = sha256(encoded).hexdigest()
-            tokens["state_revision"] = _hash({key: value for key, value in tokens.items() if key != "state_revision"})
-            result = self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
+            result = _append_locked(self, document, source, graph_raw, ledger, tokens, event, before_commit, cleanup_failures)
     except Exception as error:
         if cleanup_failures:
             error.cleanup_failures = tuple(cleanup_failures)

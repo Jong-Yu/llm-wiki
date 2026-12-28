@@ -388,7 +388,7 @@ def _listing_result(page, *, tenant, user_id, scope, basis, more, scanned):
             "truncated": False, "skipped": [], "scanned": scanned, "requires_refresh": False}
 
 
-def _uncached_list(self, jobs, *, tenant, user_id, scope, limit, previous):
+def _uncached_list(self, jobs, *, tenant, user_id, scope, limit, previous, item):
     values, states = {}, {}
     for name, _, _ in jobs:
         job_id = _job_id(name)
@@ -399,7 +399,7 @@ def _uncached_list(self, jobs, *, tenant, user_id, scope, limit, previous):
     keys = list(values)
     offset = 0 if previous is None else keys.index(previous["after"]) + 1
     selected = keys[offset:offset + limit]
-    page = [project(self, values[job_id], state=states[job_id]) for job_id in selected]
+    page = [item(self, values[job_id], state=states[job_id]) for job_id in selected]
     return _listing_result(page, tenant=tenant, user_id=user_id, scope=scope, basis=basis,
                            more=offset + len(selected) < len(keys), scanned=len(keys))
 
@@ -429,7 +429,8 @@ def find_jobs(self, *, tenant, user_id, source_id=None, document=None, limit=20)
                 "truncated": len(matches) > limit, "matched": len(matches), "scanned": len(jobs)}
 
 
-def list_jobs(self, *, tenant, user_id, scope_key, limit=20, cursor=None):
+def _list(self, item, *, tenant, user_id, scope_key, limit, cursor):
+    """본인 작업을 한 쪽씩 읽는다. item(self, job, state=)이 작업 하나를 응답 항목으로 바꾼다."""
     # 캐시를 열기 전에 원시 입력과 현재 권한 범위에 묶인 cursor부터 검사한다.
     if type(limit) is not int or not 1 <= limit <= 50 or type(scope_key) is not str or not scope_key:
         raise limits.JobValidationError("A valid job listing scope and page size are required.")
@@ -454,7 +455,7 @@ def list_jobs(self, *, tenant, user_id, scope_key, limit=20, cursor=None):
                     after=None if previous is None else previous["after"], limit=limit + 1)
                 # SQL은 위치만 고른다. 반환 작업·고정 입력·결과는 원래 검증 경로를 사용한다.
                 with span("projection"):
-                    page = [project(self, records.owned_state(self, key, tenant, user_id), state=states[key])
+                    page = [item(self, records.owned_state(self, key, tenant, user_id), state=states[key])
                             for key, _ in selected[:limit]]
                 return _listing_result(page, tenant=tenant, user_id=user_id, scope=scope, basis=basis,
                                        more=len(selected) > limit, scanned=len(states))
@@ -463,7 +464,11 @@ def list_jobs(self, *, tenant, user_id, scope_key, limit=20, cursor=None):
             cache_event("fallback", getattr(error, "reason", "unknown"))
             jobs = _owner_jobs(self, tenant, user_id)
             return _uncached_list(self, jobs, tenant=tenant, user_id=user_id, scope=scope,
-                                  limit=limit, previous=previous)
+                                  limit=limit, previous=previous, item=item)
+
+
+def list_jobs(self, *, tenant, user_id, scope_key, limit=20, cursor=None):
+    return _list(self, project, tenant=tenant, user_id=user_id, scope_key=scope_key, limit=limit, cursor=cursor)
 
 
 def _history_record(self, job, *, state=None):
@@ -481,53 +486,10 @@ def history(self, job_id, *, tenant, user_id):
         return _history_record(self, records.owned_state(self, job_id, tenant, user_id))
 
 
-def _uncached_history_ids(self, jobs, *, tenant, user_id, scope, limit, previous):
-    values, states = {}, {}
-    for name, _, _ in jobs:
-        job_id = _job_id(name)
-        job = records.owned_state(self, job_id, tenant, user_id)
-        values[job_id] = job
-        states[job_id] = listing_state(self, job)
-    basis = _listing_basis(states, previous)
-    keys = list(values)
-    offset = 0 if previous is None else keys.index(previous["after"]) + 1
-    selected = keys[offset:offset + limit]
-    page = [{"job_id": _history_record(self, values[key], state=states[key])["job_id"]}
-            for key in selected]
-    return _listing_result(page, tenant=tenant, user_id=user_id, scope=scope, basis=basis,
-                           more=offset + len(page) < len(keys), scanned=len(keys))
+def _history_id(self, job, *, state):
+    return {"job_id": _history_record(self, job, state=state)["job_id"]}
 
 
 def list_history_ids(self, *, tenant, user_id, scope_key, limit=20, cursor=None):
     """Keep owner, metadata, lease/source and cursor checks while omitting details."""
-    if type(limit) is not int or not 1 <= limit <= 50 or type(scope_key) is not str or not scope_key:
-        raise limits.JobValidationError("A valid job listing scope and page size are required.")
-    scope = canonical_json_hash({"tenant": tenant, "user_id": user_id, "scope_key": scope_key})
-    previous = None
-    if cursor is not None:
-        try:
-            if type(cursor) is not str or len(cursor) > 4096:
-                raise ValueError()
-            previous = json.loads(base64.b64decode(cursor + "=" * (-len(cursor) % 4), altchars=b"-_", validate=True))
-            if type(previous) is not dict or set(previous) != {"scope", "basis", "after"} or previous["scope"] != scope:
-                raise ValueError()
-            limits.identifier(previous["after"]); limits.revision(previous["basis"])
-        except (ValueError, TypeError, RecursionError):
-            raise InvalidCursorError() from None
-    with self.sources._coordination_lock():
-        try:
-            with read_index(self.store) as index:
-                states = _observed_values(self, index, tenant, user_id, scope)
-                basis = _listing_basis(states, previous)
-                selected = index.page("analysis_jobs", scope,
-                    after=None if previous is None else previous["after"], limit=limit + 1)
-                page = [{"job_id": _history_record(self,
-                    records.owned_state(self, key, tenant, user_id), state=states[key])["job_id"]}
-                    for key, _ in selected[:limit]]
-                return _listing_result(page, tenant=tenant, user_id=user_id, scope=scope, basis=basis,
-                                       more=len(selected) > limit, scanned=len(states))
-        except CanonicalIndexUnavailable as error:
-            cache_event("fallback", getattr(error, "reason", "unknown"))
-            jobs = _owner_jobs(self, tenant, user_id)
-            return _uncached_history_ids(self, jobs, tenant=tenant, user_id=user_id, scope=scope,
-                                         limit=limit, previous=previous)
+    return _list(self, _history_id, tenant=tenant, user_id=user_id, scope_key=scope_key, limit=limit, cursor=cursor)

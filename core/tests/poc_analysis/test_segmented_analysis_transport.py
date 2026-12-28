@@ -17,7 +17,9 @@ from core.modules.extraction_rules.store import RulesetRegistry
 from core.modules.ontology.store import OntologyStore
 from core.modules.sources.store import SourceStore
 from core.modules.ontology.submission import build_submission_schema
-from core.tests.poc_analysis.test_draft_workflow import DraftWorkflowTests, isolated_server
+# 클래스를 직접 가져오면 그 시험까지 이 파일에서 한 번 더 돈다.
+from core.tests.poc_analysis import test_draft_workflow as draft_workflow
+from core.tests.poc_analysis.test_draft_workflow import isolated_server
 from core.tests.poc_analysis.test_segmented_analysis_client import RetainedLimitAdapter
 
 
@@ -40,9 +42,9 @@ class LargeAdapter(RetainedLimitAdapter):
 
 
 class LargeSegmentedTransportTests(unittest.IsolatedAsyncioTestCase):
-    setup_server = DraftWorkflowTests.setup_server
-    execute = DraftWorkflowTests.execute
-    graph_writes = DraftWorkflowTests.graph_writes
+    setup_server = draft_workflow.DraftWorkflowTests.setup_server
+    execute = draft_workflow.DraftWorkflowTests.execute
+    graph_writes = draft_workflow.DraftWorkflowTests.graph_writes
 
     def large_registration(self, filler=9 * 1024 * 1024):
         # 원본 업로드의 큰 파일 수신은 별도 검증되어 있다. 여기서는 격리 저장소에

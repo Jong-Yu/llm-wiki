@@ -15,7 +15,7 @@ import type {
   OntologyGlossaryInput,
   OntologyGlossaryCard,
 } from '@contracts/ontologyExploration.contract';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import type { WorkspaceRequest } from '@contracts/workspace.contract';
 import { workspaceGateway } from '@renderer/platform/workspace';
 import {
@@ -58,10 +58,7 @@ async function executePage<T>(
     const access = result.data.access;
     if (
       result.data.operation !== request.operation ||
-      access.userId !== scope.userId ||
-      access.tenant !== scope.tenant ||
-      access.profileId !== scope.profileId ||
-      !sameAccessRevision(scope, access)
+      !sameAccess(access, scope)
     )
       return {
         ok: false,

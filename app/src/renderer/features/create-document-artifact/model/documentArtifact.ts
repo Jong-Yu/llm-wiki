@@ -1,4 +1,4 @@
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 import type { ResultDraftRequest } from '@contracts/resultDrafts.contract';
@@ -160,13 +160,7 @@ export function sameArtifactScope(
   left: ArtifactSession,
   right: ArtifactSession,
 ): boolean {
-  return (
-    left.connectionId === right.connectionId &&
-    left.userId === right.userId &&
-    left.tenant === right.tenant &&
-    left.profileId === right.profileId &&
-    sameAccessRevision(left, right)
-  );
+  return left.connectionId === right.connectionId && sameAccess(left, right);
 }
 
 /** 접근 오류만 본문을 숨기며 일반 저장 실패에는 입력을 유지합니다. */

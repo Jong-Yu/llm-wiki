@@ -1,3 +1,4 @@
+import { serverAccessRevisionSchema, toScope } from './access.contract';
 import { z } from 'zod';
 
 export const DOCUMENT_CHANNELS: {
@@ -252,14 +253,7 @@ const rawAccessSchema = z.strictObject({
   domain: z.string().max(4096).nullable(),
   viewpoint: z.string().max(4096).nullable(),
   policy_revision: textSchema,
-  access_revision: z
-    .string()
-    .min(1)
-    .nullish()
-    .transform(
-      (value: string | null | undefined): string | undefined =>
-        value ?? undefined,
-    ),
+  access_revision: serverAccessRevisionSchema,
 });
 const sourceCatalogEnvelopeSchema = z.object({
   data: z.object({
@@ -396,17 +390,7 @@ export function parseDocumentListResponse(
           },
     ),
     scope: data.scope,
-    access: {
-      userId: data.access.user_id,
-      tenant: data.access.tenant,
-      profileId: data.access.profile_id,
-      domain: data.access.domain,
-      viewpoint: data.access.viewpoint,
-      policyRevision: data.access.policy_revision,
-      ...(data.access.access_revision
-        ? { accessRevision: data.access.access_revision }
-        : {}),
-    },
+    access: toScope(data.access),
     catalogRevision: data.catalog_revision,
     nextCursor: data.next_cursor,
     complete: data.complete,
@@ -454,17 +438,7 @@ export function parseDocumentContentResponse(
     documentId: data.document_id,
     authorship: data.authorship,
     revision: data.revision,
-    access: {
-      userId: data.access.user_id,
-      tenant: data.access.tenant,
-      profileId: data.access.profile_id,
-      domain: data.access.domain,
-      viewpoint: data.access.viewpoint,
-      policyRevision: data.access.policy_revision,
-      ...(data.access.access_revision
-        ? { accessRevision: data.access.access_revision }
-        : {}),
-    },
+    access: toScope(data.access),
     traceId: meta.trace_id,
   };
 }
@@ -509,17 +483,7 @@ export function parseSourceCatalog(
   )
     throw new Error('source_mismatch');
   return {
-    access: {
-      userId: data.access.user_id,
-      tenant: data.access.tenant,
-      profileId: data.access.profile_id,
-      domain: data.access.domain,
-      viewpoint: data.access.viewpoint,
-      policyRevision: data.access.policy_revision,
-      ...(data.access.access_revision
-        ? { accessRevision: data.access.access_revision }
-        : {}),
-    },
+    access: toScope(data.access),
     traceId: meta.trace_id,
   };
 }

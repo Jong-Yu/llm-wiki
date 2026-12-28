@@ -153,11 +153,11 @@ class JobOperationsTests(ServerFixture):
     def test_job_input_failures_preserve_http_status_envelope_and_original_data(self):
         cases = (
             ("text/plain", b"{}", 415, "unsupported_media_type", "Use one application/json Content-Type header."),
-            ("application/json", b"{}", 422, "invalid_argument", "Job JSON fields do not match the contract."),
+            ("application/json", b"{}", 422, "invalid_argument", "JSON fields do not match the API contract."),
             ("application/json", b'{"request_id":"a","request_id":"b"}', 422,
-             "invalid_argument", "Job JSON fields do not match the contract."),
+             "invalid_argument", "JSON fields do not match the API contract."),
             ("application/json", b" " * (256 * 1024 + 1), 413,
-             "request_too_large", "The job request exceeds the 256 KiB limit."),
+             "request_too_large", "The JSON request exceeds its byte limit."),
         )
         before = self.snapshot()
         for media, content, status, code, message in cases:

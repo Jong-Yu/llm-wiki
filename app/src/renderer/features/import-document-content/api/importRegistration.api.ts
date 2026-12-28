@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import { MAX_CHOSEN_SOURCES } from '@contracts/sources.contract';
 import type {
   ConnectionResult,
@@ -102,10 +102,7 @@ export async function readImportReplacement(
       !(await confirmImportScope(scope)) ||
       data.connectionId !== scope.connectionId ||
       data.sourceId !== sourceId ||
-      data.access.userId !== scope.userId ||
-      data.access.tenant !== scope.tenant ||
-      data.access.profileId !== scope.profileId ||
-      !sameAccessRevision(data.access, scope)
+      !sameAccess(data.access, scope)
     )
       return {
         ok: false,
@@ -404,10 +401,7 @@ async function findSourceByTitle(
     if (
       !result.ok ||
       result.data.connectionId !== scope.connectionId ||
-      result.data.access.userId !== scope.userId ||
-      result.data.access.tenant !== scope.tenant ||
-      result.data.access.profileId !== scope.profileId ||
-      !sameAccessRevision(result.data.access, scope)
+      !sameAccess(result.data.access, scope)
     )
       return null;
     const { matches, truncated } = titleMatchSchema.parse(result.data.data);
@@ -467,10 +461,7 @@ export async function inspectTarget(
       !result.ok ||
       !(await confirmImportScope(scope)) ||
       result.data.connectionId !== scope.connectionId ||
-      result.data.access.userId !== scope.userId ||
-      result.data.access.tenant !== scope.tenant ||
-      result.data.access.profileId !== scope.profileId ||
-      !sameAccessRevision(result.data.access, scope)
+      !sameAccess(result.data.access, scope)
     )
       return { state: 'exists', source: null };
     const data: SourceVersions = result.data;

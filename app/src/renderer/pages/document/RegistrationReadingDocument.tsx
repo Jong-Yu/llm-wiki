@@ -3,7 +3,7 @@ import type { JSX } from 'react';
 import { Link } from 'react-router';
 import type { AnalysisDetail } from '@contracts/analysis.contract';
 import type { DocumentContent } from '@contracts/documents.contract';
-import { sameAccessRevision } from '@contracts/connection.contract';
+import { sameAccess } from '@contracts/connection.contract';
 import {
   buildAnalysisProgressView,
   documentTaskApi,
@@ -59,10 +59,7 @@ export function registrationReadingStatus(
   const source = document.metadata?.source;
   if (
     document.connectionId !== scope.connectionId ||
-    document.access.userId !== scope.userId ||
-    document.access.tenant !== scope.tenant ||
-    document.access.profileId !== scope.profileId ||
-    !sameAccessRevision(document.access, scope) ||
+    !sameAccess(document.access, scope) ||
     job.user_id !== scope.userId ||
     job.tenant !== scope.tenant ||
     job.actor.profile_id !== scope.profileId ||

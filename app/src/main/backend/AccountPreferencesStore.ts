@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { constants } from 'node:fs';
 import { lstat, mkdir, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { RECENT_ACCOUNT_LIMIT } from '@contracts/connection.contract';
+import {
+  hasFileCode,
+  isPrivateDirectory,
+  readPrivateFile,
+} from './privateFile';
 
 const MAX_NAME = 160;
 const MAX_SERVER_URL = 2048;
@@ -59,51 +63,16 @@ export class AccountPreferencesStore {
   /** 손상·링크 파일은 덮어쓰지 않고 복원을 차단합니다. */
   async load(): Promise<AccountPreferences | null> {
     try {
-      const directory = await lstat(this.directory);
-      if (
-        !directory.isDirectory() ||
-        directory.isSymbolicLink() ||
-        (process.platform !== 'win32' &&
-          ((directory.mode & 0o077) !== 0 ||
-            directory.uid !== process.getuid?.()))
-      )
+      if (!isPrivateDirectory(await lstat(this.directory)))
         throw new Error('account_storage_unavailable');
-      const path = join(this.directory, 'account.json');
-      const info = await lstat(path);
-      if (
-        !info.isFile() ||
-        info.isSymbolicLink() ||
-        info.nlink !== 1 ||
-        info.size > MAX_PREFERENCES_BYTES ||
-        (process.platform !== 'win32' &&
-          ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()))
-      )
-        throw new Error('account_storage_unavailable');
-      const file = await open(
-        path,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0),
+      const bytes = await readPrivateFile(
+        join(this.directory, 'account.json'),
+        MAX_PREFERENCES_BYTES,
+        (): Error => new Error('account_storage_unavailable'),
       );
-      try {
-        const after = await file.stat();
-        if (
-          after.ino !== info.ino ||
-          after.dev !== info.dev ||
-          after.size > MAX_PREFERENCES_BYTES
-        )
-          throw new Error('account_storage_changed');
-        const bytes = Buffer.alloc(MAX_PREFERENCES_BYTES + 1);
-        const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
-        if (bytesRead > MAX_PREFERENCES_BYTES)
-          throw new Error('account_storage_unavailable');
-        return preferencesSchema.parse(
-          JSON.parse(bytes.subarray(0, bytesRead).toString('utf8')),
-        );
-      } finally {
-        await file.close();
-      }
+      return preferencesSchema.parse(JSON.parse(bytes.toString('utf8')));
     } catch (error: unknown) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-        return null;
+      if (hasFileCode(error, 'ENOENT')) return null;
       throw new Error('account_storage_unavailable');
     }
   }
@@ -117,14 +86,7 @@ export class AccountPreferencesStore {
       let temporary: string | null = null;
       try {
         await mkdir(this.directory, { recursive: true, mode: 0o700 });
-        const info = await lstat(this.directory);
-        if (
-          !info.isDirectory() ||
-          info.isSymbolicLink() ||
-          (process.platform !== 'win32' &&
-            ((info.mode & 0o077) !== 0 || info.uid !== process.getuid?.()))
-        )
-          return false;
+        if (!isPrivateDirectory(await lstat(this.directory))) return false;
         const existing = await this.load();
         if (!current()) return false;
         const recent = (entry.recent ?? existing?.recent ?? []).slice(

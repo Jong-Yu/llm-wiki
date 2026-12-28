@@ -1,3 +1,4 @@
+import { serverAccessSchema } from '@contracts/access.contract';
 import { ExecutionStarts } from './ExecutionStarts';
 import { researchPublicWeb } from './webResearch';
 import type { AiActivity } from '@contracts/aiSessions.contract';
@@ -70,20 +71,7 @@ const pointerSchema = z.looseObject({
 });
 const envelopeSchema = z.object({
   data: z.looseObject({
-    access: z.object({
-      user_id: z.string(),
-      tenant: z.string(),
-      profile_id: z.string(),
-      policy_revision: z.string(),
-      access_revision: z
-        .string()
-        .min(1)
-        .nullish()
-        .transform(
-          (value: string | null | undefined): string | undefined =>
-            value ?? undefined,
-        ),
-    }),
+    access: serverAccessSchema,
   }),
 });
 const pageSchema = z.object({
