@@ -10,7 +10,7 @@ import {
 } from '../api/notifications.api';
 import { RegistrationDraftController } from './RegistrationDraftController';
 
-type DraftModel = {
+export type DraftModel = {
   restored: RegistrationDraft | null;
   restoredAt: string | null;
   ready: boolean;

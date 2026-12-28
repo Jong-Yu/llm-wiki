@@ -14,26 +14,17 @@ import { isDocumentPath } from '@contracts/documents.contract';
 import { notificationLocation } from '@contracts/notifications.contract';
 import type { RegistrationContentOrigins } from '@contracts/registrationDrafts.contract';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
-import { formatTimestamp } from '@renderer/shared/lib/formatTimestamp';
-import { LineComparison } from '@renderer/shared/ui/LineComparison';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { useRouteTitle } from '@renderer/shared/lib/routeTitle';
-import { conversionFailureExplanation } from '@renderer/shared/lib/sourceConversionFailure';
 import {
-  CircleCheckIcon,
   CircleHelpIcon,
   InfoIcon,
-  RefreshCwIcon,
   SparklesIcon,
   TriangleAlertIcon,
 } from 'lucide-react';
 import { cn } from '@renderer/shared/lib/cn';
 import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import {
-  Alert,
-  AlertTitle,
-  AlertDescription,
-  AlertActions,
   ErrorState,
   Button,
   Hint,
@@ -53,6 +44,11 @@ import {
 } from '../model/registrationUnits';
 import type { RegistrationUnit } from '../model/registrationUnits';
 import { imageRecoveryUnits } from '../model/imageRecovery';
+import {
+  registrationBlocker,
+  registrationContentIssue,
+  registrationStatus,
+} from '../model/registrationMessages';
 import { useNotificationWorkflow } from '../model/useNotificationWorkflow';
 import { canUseRegistrationContent } from '../model/RegistrationContentSubmission';
 import type { ContentDraft } from '../model/RegistrationContentSubmission';
@@ -61,6 +57,8 @@ import { RegistrationContentPane } from './RegistrationContentPane';
 import { RegistrationPageNav } from './RegistrationPageNav';
 import { contentSchema } from '../model/registrationForm';
 import type { ContentValues } from '../model/registrationForm';
+import { RegistrationAlerts } from './RegistrationAlerts';
+import { RegistrationDraftStatus } from './RegistrationDraftStatus';
 
 export type NotificationWorkflowProps = {
   scope: SourceConversionScope & { canPrepare: boolean };
@@ -351,34 +349,12 @@ function NotificationWorkflowContent({
     !recoveryBlockedByDraft &&
     recoveryUnits.length > 0 &&
     !!inspection?.ready;
-  const lastFailure =
-    workflow && ['failed', 'stopped'].includes(workflow.state)
-      ? detail?.events.findLast(
-          (event: NotificationDetail['events'][number]): boolean =>
-            event.kind === 'failed' || event.kind === 'stopped',
-        )
-      : undefined;
-  const conversionIssue = conversionFailureExplanation([
-    ...(reviewing ? (detail?.conversion?.manifest.warnings ?? []) : []),
-    ...(lastFailure?.details?.diagnostic_codes ?? []),
-  ]);
   const missingContent = !!detail && units.length === 0;
-  const contentIssue = conversionIssue
-    ? `${conversionIssue.body} ${conversionIssue.next}`
-    : missingContent
-      ? '보관된 변환 내용이 없습니다. 이 기록에는 구체적인 원인이 남아 있지 않습니다. 원본과 실행 기록을 확인해 주세요.'
-      : workflow?.state === 'failed'
-        ? '문서 등록이 중단됐지만 이 기록에는 구체적인 실패 원인이 없습니다. 보관된 내용은 유지했습니다. 실행 기록을 확인해 주세요.'
-        : workflow?.state === 'stopped'
-          ? '문서 등록이 중단된 상태입니다. 보관된 내용을 확인하고 등록을 이어갈 수 있습니다.'
-          : reviewing &&
-              detail?.conversion?.manifest.warnings.includes(
-                'picture_content_not_read',
-              )
-            ? '그림의 내용을 문자로 읽지 못했습니다. 변환된 문자는 아래에 표시했습니다. 원본과 대조해 누락된 내용을 보완해 주세요.'
-            : reviewing && detail?.conversion?.manifest.complete === false
-              ? '원본의 일부만 문자로 변환됐습니다. 보관된 내용을 원본과 대조해 누락된 부분을 보완해 주세요.'
-              : null;
+  const contentIssue = registrationContentIssue(
+    detail,
+    reviewing,
+    missingContent,
+  );
   const lastPosition = units.reduce(
     (last: number, unit: RegistrationUnit): number =>
       Math.max(last, unit.page ?? unit.position),
@@ -410,50 +386,34 @@ function NotificationWorkflowContent({
     mixedDrafts ||
     !((reviewing && supported) || (resumable && !missingContent))
       ? null
-      : !scope.canPrepare
-        ? '문서 쓰기 권한이 없어 등록을 이어갈 수 없습니다.'
-        : readinessBlocker
-          ? readinessBlocker
-          : !inspection
-            ? 'AI 실행 준비를 확인하고 있습니다. 잠시 뒤에도 그대로면 오른쪽 위 새로고침을 눌러 주세요.'
-            : !draft.ready
-              ? '이 기기의 초안을 확인하고 있습니다. 잠시 뒤에도 그대로면 오른쪽 위 새로고침을 눌러 주세요.'
-              : (reviewing || resumable) && !isDocumentPath(targetDocument)
-                ? '아래에 문서 저장 이름(.md)을 입력해 주세요.'
-                : null;
+      : registrationBlocker({
+          canPrepare: scope.canPrepare,
+          readinessBlocker,
+          inspected: !!inspection,
+          draftReady: draft.ready,
+          namedTarget: isDocumentPath(targetDocument),
+        });
   const status =
     inputError ??
     error ??
-    (fixedMixedDrafts
-      ? workflow?.state === 'complete'
-        ? '문서 등록이 완료되었습니다. 이전에 제출하지 않은 개별 구간 초안은 이 기기에 보존되어 있습니다.'
-        : '이전에 제출한 문서 전체 내용으로 등록을 이어갑니다. 개별 구간 초안은 제출 내용을 바꾸지 않으며 완료 뒤에도 이 기기에 보존합니다.'
-      : mixedDrafts
-        ? latestDraftKey &&
-          (latestDraftKey === wholeUnit?.key ||
-            pendingUnitKeys.includes(latestDraftKey))
-          ? `가장 최근에 고친 ${latestDraftKey === wholeUnit?.key ? '전체' : '구간'} 초안${draft.restoredAt ? ' (' + formatTimestamp(draft.restoredAt) + ')' : ''}을 열었습니다. 두 초안을 확인해 주세요.`
-          : '문서 전체와 개별 구간의 초안이 함께 저장됐습니다. 구간 수정을 전체에 반영한 뒤 구간 초안을 취소해 주세요.'
-        : workflow?.blocked_reason
-          ? '원본 또는 변환 내용이 바뀌었습니다. 입력은 보존되어 있습니다.'
-          : changed
-            ? '편집 중 다른 변경이 저장되었습니다. 초안을 보존했으니 최신 내용과 비교해 주세요.'
-            : phase === 'saving'
-              ? '수정한 내용을 저장하고 있습니다…'
-              : phase === 'confirming'
-                ? '등록할 내용을 확인하고 있습니다…'
-                : phase === 'continuing'
-                  ? '문서 등록을 이어가고 있습니다…'
-                  : phase === 'recovering'
-                    ? '개인 AI가 그림 속 문자를 복구하고 있습니다…'
-                    : reviewing
-                      ? (model.recoveryMessage ??
-                        contentIssue ??
-                        '원본과 등록할 내용을 대조하고 필요한 부분을 수정해 주세요.')
-                      : workflow?.state === 'complete'
-                        ? '문서 등록이 완료되었습니다.'
-                        : (contentIssue ??
-                          '완료되지 않은 작업부터 문서 등록을 이어갑니다.'));
+    registrationStatus({
+      workflow,
+      phase,
+      changed,
+      reviewing,
+      contentIssue,
+      recoveryMessage: model.recoveryMessage,
+      mixed: !mixedDrafts
+        ? null
+        : fixedMixedDrafts
+          ? 'submitted'
+          : latestDraftKey === wholeUnit?.key
+            ? 'whole'
+            : latestDraftKey && pendingUnitKeys.includes(latestDraftKey)
+              ? 'unit'
+              : 'unknown',
+      restoredAt: draft.restoredAt,
+    });
 
   /** 위치 선택은 화면만 바꾸고 실행이나 저장을 시작하지 않습니다. */
   function select(unit: RegistrationUnit | undefined): void {
@@ -765,97 +725,20 @@ function NotificationWorkflowContent({
       >
         {detail &&
           (showConflict || confirming || uncertain || !scope.canPrepare) && (
-            <div className="max-h-[40%] shrink-0 overflow-auto px-4 py-3">
-              {showConflict ? (
-                <Alert variant="destructive">
-                  <TriangleAlertIcon />
-                  <AlertTitle>
-                    다른 변경이 먼저 등록할 내용을 수정했습니다
-                  </AlertTitle>
-                  <AlertDescription>
-                    {error ?? '편집 중 다른 변경이 저장되었습니다.'} 내 입력은
-                    그대로 남아 있습니다.
-                    {canRewrite && (
-                      <p>
-                        다시 작성하면 이 문서의 모든 구간 초안을 이 기기에서
-                        지우고 최신 내용을 엽니다. 필요한 입력은 먼저 복사해
-                        주세요.
-                      </p>
-                    )}
-                  </AlertDescription>
-                  <AlertActions>
-                    <Button
-                      size="sm"
-                      aria-expanded={compareConflict}
-                      onClick={(): void => setCompareConflict(!compareConflict)}
-                    >
-                      {compareConflict ? '비교 닫기' : '최신 내용과 비교'}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={(): void => {
-                        void navigator.clipboard
-                          .writeText(displayedContent(selected))
-                          .catch((): void =>
-                            setInputError(
-                              '입력을 복사하지 못했습니다. 등록할 내용을 직접 복사해 주세요.',
-                            ),
-                          );
-                      }}
-                    >
-                      내 입력 복사
-                    </Button>
-                  </AlertActions>
-                </Alert>
-              ) : !scope.canPrepare ? (
-                <Alert>
-                  <InfoIcon />
-                  <AlertTitle>등록할 내용 수정 권한이 없습니다</AlertTitle>
-                  <AlertDescription>
-                    읽기만 할 수 있습니다. 설정에서 권한을 확인해 주세요.
-                  </AlertDescription>
-                  <AlertActions>
-                    <Button variant="outline" size="sm" asChild>
-                      <Link to="/settings">설정 열기</Link>
-                    </Button>
-                  </AlertActions>
-                </Alert>
-              ) : (
-                <Alert variant="warning">
-                  <InfoIcon />
-                  <AlertTitle>
-                    {confirming
-                      ? '등록할 내용 저장 결과를 서버에서 확인하고 있습니다'
-                      : '등록할 내용의 저장 결과를 확인해야 합니다'}
-                  </AlertTitle>
-                  <AlertActions>
-                    <Button
-                      size="sm"
-                      disabled={!!phase}
-                      variant="outline"
-                      onClick={(): void => {
-                        void model.load();
-                      }}
-                    >
-                      <RefreshCwIcon
-                        className={confirming ? 'animate-spin' : undefined}
-                      />
-                      {confirming ? '확인하는 중' : '결과 다시 확인'}
-                    </Button>
-                  </AlertActions>
-                </Alert>
-              )}
-              {compareConflict && showConflict && (
-                <LineComparison
-                  key={selected.key}
-                  left={contentText(detail, selected) ?? ''}
-                  right={displayedContent(selected)}
-                  leftTitle="최신 내용"
-                  rightTitle="내 입력"
-                />
-              )}
-            </div>
+            <RegistrationAlerts
+              conflictUnit={showConflict ? selected : undefined}
+              error={error}
+              canRewrite={canRewrite}
+              compareConflict={compareConflict}
+              setCompareConflict={setCompareConflict}
+              displayedContent={displayedContent}
+              setInputError={setInputError}
+              scope={scope}
+              confirming={confirming}
+              phase={phase}
+              model={model}
+              detail={detail}
+            />
           )}
         <div className="flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-4 py-1">
           <RegistrationPageNav
@@ -877,69 +760,23 @@ function NotificationWorkflowContent({
             setRange={setRange}
             setSelection={setSelection}
           />
-          <span className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
-            {phase === 'discarding' ? (
-              <span>수정 취소 중…</span>
-            ) : !writable && detail && !phase && savedDraft ? (
-              <span>읽기 전용</span>
-            ) : savedDraft ? (
-              <>
-                <CircleCheckIcon className="size-4 text-success" />
-                <span>
-                  {draft.status === '이 기기에 초안 저장됨'
-                    ? draft.status
-                    : '자동 저장됨'}
-                </span>
-              </>
-            ) : (
-              <span>{draft.status}</span>
-            )}
-            {dirty && ((!submitted && !resuming) || canRewrite) && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={!!phase}
-                onClick={(): void => {
-                  void model
-                    .clearDraft('discarded')
-                    .then((): void => {
-                      setCompareConflict(false);
-                      setInputError(null);
-                      form.reset({
-                        contents: {},
-                        blanks: [],
-                        target,
-                        contentOrigins: {},
-                      });
-                    })
-                    .catch((cause: unknown): void =>
-                      setInputError(
-                        cause instanceof Error
-                          ? cause.message
-                          : '초안 취소를 확인하지 못했습니다.',
-                      ),
-                    );
-                }}
-              >
-                {canRewrite ? '초안 버리고 다시 작성' : '수정 취소'}
-              </Button>
-            )}
-            <Hint label={uncertain ? '저장 결과 확인' : '상태 다시 확인'}>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={uncertain ? '저장 결과 확인' : '상태 다시 확인'}
-                disabled={!!phase}
-                onClick={(): void => {
-                  void model.load();
-                  void model.inspect();
-                  if (!draft.ready) draft.reload();
-                }}
-              >
-                <RefreshCwIcon />
-              </Button>
-            </Hint>
-          </span>
+          <RegistrationDraftStatus
+            phase={phase}
+            writable={writable}
+            detail={detail}
+            savedDraft={savedDraft}
+            draft={draft}
+            dirty={dirty}
+            submitted={submitted}
+            resuming={resuming}
+            canRewrite={canRewrite}
+            model={model}
+            setCompareConflict={setCompareConflict}
+            setInputError={setInputError}
+            form={form}
+            target={target}
+            uncertain={uncertain}
+          />
         </div>
         {(!blankChecked ||
           inputError ||
