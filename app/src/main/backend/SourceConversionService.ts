@@ -223,6 +223,49 @@ function key(
     request.taskId ?? null,
   ]);
 }
+/** 이 기기에 보호 저장한 변환 시도의 기록입니다. */
+const savedAttemptSchema = z.object({
+  requestId: z.string().regex(/^[a-f0-9]{32}$/),
+  source: z.object({
+    sourceId: z.string(),
+    sourceVersion: z.string(),
+    sourceSha256: z.string(),
+    registrationRevision: z.string(),
+  }),
+  snapshot: sourceConversionRunSchema.nullish(),
+  resumeWorkDirectory: z
+    .string()
+    .regex(/^exec-[a-zA-Z0-9-]+\/work$/)
+    .optional(),
+  reportSha256: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
+
+/** 새 시도의 기록만 남기고 변환기를 열기 전에 멈춘 경우인지 확인합니다. 제출 흔적이 하나라도 있으면 아닙니다. */
+function stoppedBeforeSubmit(
+  entry: RecoveryEntry,
+  attempt: Omit<SourceConversionRun, 'report'> & { updatedAt: string },
+  value: z.infer<typeof savedAttemptSchema>,
+): boolean {
+  return (
+    entry.savedAt >= attempt.updatedAt &&
+    attempt.state === 'failed' &&
+    attempt.receiptState === 'not_submitted' &&
+    !attempt.reference &&
+    !!value.resumeWorkDirectory &&
+    !value.reportSha256 &&
+    value.snapshot?.state === 'running' &&
+    value.snapshot.receiptState === 'pending' &&
+    !value.snapshot.progress &&
+    !value.snapshot.reference &&
+    !value.snapshot.report &&
+    !value.snapshot.format &&
+    !value.snapshot.canResumeUpload
+  );
+}
+
 /** 명시 실행만 개인 Python 변환기를 시작하고 저장 사실은 별도 GET으로 확인합니다. */
 export class SourceConversionService {
   #connection: Pick<
@@ -985,30 +1028,11 @@ export class SourceConversionService {
       }
     }
     if (!entry && !attempt) return;
-    const value = z
-      .object({
-        requestId: z.string().regex(/^[a-f0-9]{32}$/),
-        source: z.object({
-          sourceId: z.string(),
-          sourceVersion: z.string(),
-          sourceSha256: z.string(),
-          registrationRevision: z.string(),
-        }),
-        snapshot: sourceConversionRunSchema.nullish(),
-        resumeWorkDirectory: z
-          .string()
-          .regex(/^exec-[a-zA-Z0-9-]+\/work$/)
-          .optional(),
-        reportSha256: z
-          .string()
-          .regex(/^[a-f0-9]{64}$/)
-          .optional(),
-      })
-      .parse(
-        entry
-          ? JSON.parse(entry.payload)
-          : { requestId: attempt?.requestId, source: attempt?.source },
-      );
+    const value = savedAttemptSchema.parse(
+      entry
+        ? JSON.parse(entry.payload)
+        : { requestId: attempt?.requestId, source: attempt?.source },
+    );
     if (
       value.source.sourceId !== request.sourceId ||
       value.source.sourceVersion !== request.sourceVersion ||
@@ -1024,23 +1048,7 @@ export class SourceConversionService {
         : undefined;
     if (
       interruptedAfter &&
-      !(
-        entry &&
-        attempt &&
-        entry.savedAt >= attempt.updatedAt &&
-        attempt.state === 'failed' &&
-        attempt.receiptState === 'not_submitted' &&
-        !attempt.reference &&
-        value.resumeWorkDirectory &&
-        !value.reportSha256 &&
-        value.snapshot?.state === 'running' &&
-        value.snapshot.receiptState === 'pending' &&
-        !value.snapshot.progress &&
-        !value.snapshot.reference &&
-        !value.snapshot.report &&
-        !value.snapshot.format &&
-        !value.snapshot.canResumeUpload
-      )
+      !(entry && attempt && stoppedBeforeSubmit(entry, attempt, value))
     )
       throw new Error('recovery_attempt_mismatch');
     const snapshot =
