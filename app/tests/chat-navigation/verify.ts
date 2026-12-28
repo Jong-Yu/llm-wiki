@@ -1051,12 +1051,12 @@ async function verify(): Promise<void> {
     );
     await started(3);
     await until(
-      "document.querySelector('[data-chat-slow]')?.innerText.replace(/\\s+/g,' ')==='보통보다 오래 걸리고 있어요 3분 지남 응답 중단'",
+      "document.querySelector('[data-chat-slow]')?.innerText.replace(/\\s+/g,' ')==='보통보다 오래 걸리고 있어요 중단하기'",
     );
     await captureVisual('slow-answer');
     await js('delete window.__chatChecks.run.startedAt');
     await until("document.querySelector('[data-chat-slow]')===null");
-    console.log('PASS 3분이 지난 답변만 지난 시간과 응답 중단 안내');
+    console.log('PASS 3분이 지난 답변만 오래 걸린다는 안내와 중단하기');
     assert.equal(
       await js("document.body.innerText.includes('internal_unknown_phase')"),
       false,

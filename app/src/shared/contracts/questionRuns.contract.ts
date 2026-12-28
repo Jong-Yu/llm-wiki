@@ -152,7 +152,7 @@ export type QuestionLocal = {
   /** 이번 앱 프로세스에서 로컬 변경을 정렬하는 번호입니다. 저장 판본은 아닙니다. */
   sequence?: number;
   status: 'idle' | 'running' | 'stopping' | 'exited' | 'failed';
-  /** 이 PC에서 실행을 시작한 시각입니다. 오래 걸리는 답변의 지난 시간을 셉니다. */
+  /** 이 PC에서 실행을 시작한 시각입니다. 답변이 오래 걸리는지 알리는 데 씁니다. */
   startedAt?: string;
   phase: string;
   preview: string;
