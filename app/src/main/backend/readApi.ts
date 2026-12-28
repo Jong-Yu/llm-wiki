@@ -26,7 +26,6 @@ type ReadApiOptions = {
   timeoutMs?: number;
   loginDiagnostics?: boolean;
   /** 구버전 서버가 무시할 수 있는 선택적 응답 형식입니다. */
-  prefer?: 'include-document-size' | 'conversion-parts';
   method?: 'GET' | 'POST';
   body?: unknown;
 };
@@ -51,7 +50,6 @@ type ScopedApiOptions = {
   profile?: 'get-query' | 'query';
   body?: Record<string, unknown>;
   maxResponseBytes?: number;
-  prefer?: ReadApiOptions['prefer'];
   timeoutMs?: number;
 };
 
@@ -92,7 +90,6 @@ export async function readScopedApiJson(
   try {
     result = await readApiJson(url, context.token, controller, {
       maxResponseBytes: options.maxResponseBytes,
-      prefer: options.prefer,
       timeoutMs: options.timeoutMs,
       ...(options.body === undefined
         ? {}
@@ -308,7 +305,6 @@ async function readApi(
       headers: {
         ...(token === null ? {} : { Authorization: `Bearer ${token}` }),
         Accept: accept,
-        ...(options.prefer ? { Prefer: options.prefer } : {}),
         ...(options.method === 'POST'
           ? { 'Content-Type': 'application/json' }
           : {}),

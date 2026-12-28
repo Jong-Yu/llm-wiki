@@ -18,7 +18,7 @@ class ContentQuery(Model):
 class CatalogueQuery(ListQuery):
     """원본 최신 판본의 실제 Wiki 결과 묶기는 새 문서 목록에서만 선택한다."""
     group_sources: bool = Field(False, strict=False)
-    # 행별 관계 추출 상태를 함께 받는다. 옛 앱의 엄격한 응답 검사를 깨지 않도록 요청할 때만 넣는다.
+    # 행별 관계 추출 상태·버전 수·크기를 함께 받는다. 문서마다 더 읽으므로 요청할 때만 넣는다.
     include_status: bool = Field(False, strict=False)
 
 

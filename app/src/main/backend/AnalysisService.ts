@@ -331,10 +331,8 @@ export class AnalysisService {
     if (
       (request.sourceId !== null || request.targetDocument !== undefined) &&
       request.cursor === null
-    ) {
-      const found = await this.#findForTarget(context, request);
-      if (found) return found;
-    }
+    )
+      return this.#findForTarget(context, request);
     const query = new URLSearchParams({ limit: '20' });
     if (request.cursor !== null) query.set('cursor', request.cursor);
     const result = await this.#api(
@@ -368,11 +366,11 @@ export class AnalysisService {
     }
   }
 
-  /** 지정한 원본과 대상 문서가 모두 맞는 본인 작업을 찾습니다. 옛 서버는 커서 목록을 사용합니다. */
+  /** 지정한 원본과 대상 문서가 모두 맞는 본인 작업을 찾습니다. */
   async #findForTarget(
     context: AnalysisContext,
     request: AnalysisListRequest,
-  ): Promise<AnalysisPageResult | null> {
+  ): Promise<AnalysisPageResult> {
     const query = new URLSearchParams({ limit: '50' });
     if (request.sourceId !== null) query.set('source_id', request.sourceId);
     if (request.targetDocument !== undefined)
@@ -381,10 +379,7 @@ export class AnalysisService {
       context,
       `analysis-jobs/for-target?${query.toString()}`,
     );
-    if (!result.ok)
-      return result.error.status === 404 || result.error.status === 405
-        ? null
-        : result;
+    if (!result.ok) return result;
     try {
       const found = foundSchema.parse(result.value);
       const jobs = found.items.map((value: AnalysisJob): AnalysisJob =>

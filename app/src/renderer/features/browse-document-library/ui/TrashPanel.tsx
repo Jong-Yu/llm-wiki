@@ -30,11 +30,9 @@ type TrashPanelProps = {
 
 const DAY = 24 * 60 * 60 * 1000;
 
-/** 영구 삭제까지 남은 날입니다. 옛 서버가 예정 시각을 주지 않으면 지운 시각에 30일을 더합니다. */
+/** 영구 삭제까지 남은 날입니다. */
 export function daysLeft(item: TrashItem, now: number): number {
-  const purge = item.purge_at
-    ? Date.parse(item.purge_at)
-    : Date.parse(item.deleted_at) + 30 * DAY;
+  const purge = Date.parse(item.purge_at);
   if (Number.isNaN(purge)) return 30;
   return Math.max(0, Math.ceil((purge - now) / DAY));
 }

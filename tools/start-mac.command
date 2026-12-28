@@ -198,6 +198,8 @@ done
 # 사용자 Cloudflare 설정을 바꾸지 않고 이번 Quick Tunnel만 설정한다.
 printf '{}\n' >"$run_dir/cloudflared.yml"
 printf 'Cloudflare Quick Tunnel 연결 중…\n'
+# 터널이 로그 파일을 열기 전에 아래 확인이 먼저 읽어도 멈추지 않게 미리 만든다.
+: >"$run_dir/tunnel.log"
 /usr/bin/env -u TUNNEL_NAME "$cloudflared" tunnel --config "$run_dir/cloudflared.yml" --no-autoupdate \
     --url "http://127.0.0.1:$port" --http-host-header "127.0.0.1:$port" \
     --loglevel info >"$run_dir/tunnel.log" 2>&1 &

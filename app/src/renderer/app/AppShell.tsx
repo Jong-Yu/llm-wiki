@@ -91,7 +91,6 @@ const navigation: readonly NavigationItem[] = [
     icon: FilesIcon,
     routes: [
       '/documents',
-      '/documents/trash',
       '/register',
       '/document',
       '/source',
@@ -126,7 +125,6 @@ const pageTitles: Readonly<Record<string, string>> = {
   '/report': '오류 보고',
   '/notifications': '소식',
   '/documents': '문서',
-  '/documents/trash': '휴지통',
   '/templates': '템플릿',
   '/register': '문서 등록',
   '/document': '문서 상세',

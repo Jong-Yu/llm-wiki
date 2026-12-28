@@ -2272,7 +2272,7 @@ async function verify(): Promise<void> {
     ).join(''),
     expected_revision: null,
   });
-  await js("location.hash='#/connections?path=connection-index.md'");
+  await js("location.hash='#/document?path=connection-index.md'");
   await until(
     "location.hash==='#/document?path=connection-index.md' && document.querySelector('[aria-label=\"문서 본문\"]')?.innerText.includes('target-11')",
   );
@@ -2288,7 +2288,7 @@ async function verify(): Promise<void> {
   await capture('connections-selected-narrow');
   window.setContentSize(1440, 960);
   console.log(
-    'PASS legacy connection address opens its actual document with reference text preserved and hidden map absent',
+    'PASS document address opens its actual document with reference text preserved and hidden map absent',
   );
   await js("location.hash='#/settings?section=ai'");
   await until(

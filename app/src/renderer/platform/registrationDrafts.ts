@@ -15,7 +15,7 @@ function getBridge(): RegistrationDraftsBridge {
   return window.wiki.registrationDrafts;
 }
 
-/** 구버전에서는 메모리 편집과 디스크 보관 지원 여부를 구분합니다. */
+/** 웹 시험 화면처럼 디스크 보관이 없는 환경을 구분합니다. */
 export function hasRegistrationDraftBridge(): boolean {
   return !!window.wiki?.registrationDrafts;
 }

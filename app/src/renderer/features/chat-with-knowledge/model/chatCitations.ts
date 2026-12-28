@@ -123,7 +123,7 @@ export function citationWebUrl(value: KnowledgeValue): string | null {
   }
 }
 
-/** 실제 누락만 알리고, left_out이 없는 이전 서버는 complete로 판단합니다(D-196). */
+/** 실제 누락만 알리고, left_out 없이 저장된 이전 답변은 complete로 판단합니다(D-196). */
 export function partialSearch(basis: KnowledgeValue | undefined): boolean {
   const retrieval = basis?.retrieval;
   return (

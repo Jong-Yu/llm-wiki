@@ -64,7 +64,7 @@ const wikiItemSchema = z.object({
   document: textSchema,
   revision: textSchema,
   sourceStatus: z.enum(['unlinked', 'linked', 'unknown']),
-  /** 서버가 목록과 함께 준 관계 추출 상태입니다. 옛 서버는 주지 않습니다. */
+  /** 서버가 목록과 함께 준 관계 추출 상태입니다. 상태를 요청한 목록에만 있습니다. */
   graphStatus: graphStatusSchema.optional(),
   /** 목록 표시용 판본 수(현재 판 포함)입니다. 서버가 주지 않으면 없습니다. */
   versionCount: z.number().int().min(1).optional(),

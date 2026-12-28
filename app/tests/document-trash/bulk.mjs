@@ -153,6 +153,7 @@ export async function verifyBulkRestore(browser, url, fixture) {
       document: `interrupt-${index}.md`,
       revision: '1'.repeat(64),
       deleted_at: new Date().toISOString(),
+      purge_at: new Date(Date.now() + 30 * 86_400_000).toISOString(),
     }));
     const sizes = [];
     let release;

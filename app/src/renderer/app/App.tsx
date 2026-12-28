@@ -59,33 +59,6 @@ function WorkspaceTitles(): null {
   return null;
 }
 
-/** 이전 화면 주소의 문서·대화 선택값을 유지하며 현재 주소로 연결합니다. */
-function LegacyRouteRedirect(): JSX.Element {
-  const { pathname, search, hash } = useLocation();
-  return (
-    <Navigate
-      to={{
-        pathname: pathname.slice('/renewal'.length) || '/documents',
-        search,
-        hash,
-      }}
-      replace
-    />
-  );
-}
-
-/** 문서 간 관계의 이전 주소는 선택 문서 또는 문서 목록으로 돌려보냅니다. */
-function DocumentConnectionsRedirect(): JSX.Element {
-  const { search, hash } = useLocation();
-  const path = new URLSearchParams(search).get('path');
-  return (
-    <Navigate
-      to={{ pathname: path ? '/document' : '/documents', search, hash }}
-      replace
-    />
-  );
-}
-
 /** 없는 주소를 임의 문서로 대체하지 않고 현재 위치에서 복구 경로를 제공합니다(시안 NF-03). */
 function MissingPage(): JSX.Element {
   const navigate = useNavigate();
@@ -111,20 +84,13 @@ function renderWorkspaceRoutes(location: Location): JSX.Element {
   return (
     <Routes location={location}>
       <Route path="/" element={<Navigate to="/documents" replace />} />
-      <Route path="/renewal/*" element={<LegacyRouteRedirect />} />
       <Route path="/documents" element={<DocumentLibraryPage />} />
-      {/* 휴지통은 문서 목록의 탭이 되었습니다. 예전 주소는 그 탭으로 넘깁니다. */}
-      <Route
-        path="/documents/trash"
-        element={<Navigate to="/documents?tab=trash" replace />}
-      />
       <Route path="/register" element={<RegisterDocumentPage />} />
       <Route path="/templates" element={<TemplatesPage />} />
       <Route path="/document" element={<DocumentDetailPage />} />
       <Route path="/source" element={<SourceDetailPage />} />
       <Route path="/ontology" element={<OntologyMapPage />} />
       <Route path="/review" element={<ReviewQueuePage />} />
-      <Route path="/connections" element={<DocumentConnectionsRedirect />} />
       <Route path="/chat" element={<KnowledgeChatPage />} />
       <Route path="/artifact" element={<ArtifactPreviewPage />} />
       <Route path="/analysis-proposals" element={<AnalysisProposalPage />} />

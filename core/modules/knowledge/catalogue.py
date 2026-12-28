@@ -70,12 +70,12 @@ def _source_documents(store, catalogs, records, scope_hash, skipped):
     return linked, grouped
 
 
-def _with_documents(store, item, documents, skipped, matches=None, include_status=False, include_size=False):
+def _with_documents(store, item, documents, skipped, matches=None, include_status=False):
     """여러 Wiki 결과를 모두 열 수 있도록 문서 경로·현재 판본과 출처를 보존한다."""
     results = []
     for document in documents:
         try:
-            wiki = document_list_item(store, document, include_status=include_status, include_size=include_size)
+            wiki = document_list_item(store, document, include_status=include_status)
             if matches and document in matches:
                 match = matches[document]
                 if match["revision"] != wiki["revision"]:
@@ -115,7 +115,7 @@ def _position(cursor, *, tenant, scope_hash, basis):
 
 
 def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sources=False,
-                   include_status=False, include_size=False):
+                   include_status=False):
     """원본만 있는 등록 항목과 계보 없는 기존 문서를 모두 보존한다."""
     # tenant/scope와 페이지 기준에서 등록 원본 및 위키를 모은다. 원본 계보가 확인되지 않은 위키는 unlinked로 남긴다.
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
@@ -131,7 +131,7 @@ def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sou
                 raise CatalogChangedError()
             # 기존 저장소는 응답·cursor·조회 부작용도 기존 목록 계약을 유지한다.
             return list_documents(store, tenant=tenant, scope_key=scope_key, limit=limit, cursor=cursor,
-                                  include_status=include_status, include_size=include_size)
+                                  include_status=include_status)
         with store._write_lock():
             records, skipped, scanned, truncated = _scan(store)
             skipped = list(skipped)
@@ -171,12 +171,12 @@ def list_catalogue(store, *, tenant, scope_key, limit=20, cursor=None, group_sou
             for key, source in page:
                 if source is not None:
                     items.append(_with_documents(store, source, linked[source["source_id"]], skipped,
-                                                 include_status=include_status, include_size=include_size)
+                                                 include_status=include_status)
                                  if group_sources else source)
                     continue
                 document = key[len("wiki:"):]
                 try:
-                    items.append(document_list_item(store, document, include_status=include_status, include_size=include_size))
+                    items.append(document_list_item(store, document, include_status=include_status))
                 except (OSError, ValueError) as error:
                     failure = {"document": document, "code": _error_code(error)}
                     if failure not in skipped:

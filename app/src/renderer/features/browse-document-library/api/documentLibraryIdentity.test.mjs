@@ -77,7 +77,7 @@ const connected = {
 };
 
 await test('묶인 목록과 검색은 서버 계보를 유지하고 현재 Wiki의 지식 상태를 읽는다', async () => {
-  const linked = { ...item, metadata };
+  const linked = { ...item, metadata, graphStatus: 'ready' };
   const source = {
     kind: 'source',
     sourceId: 'c'.repeat(32),
@@ -113,19 +113,6 @@ await test('묶인 목록과 검색은 서버 계보를 유지하고 현재 Wiki
           };
         },
       },
-      knowledge: {
-        read: async (request) => ({
-          ok: true,
-          data: {
-            connectionId: scope.connectionId,
-            access,
-            document: request.document,
-            sourceRevision: item.revision,
-            machineGraph: { status: 'ready' },
-            effectiveGraph: { relations: [] },
-          },
-        }),
-      },
       workspace: {
         execute: async (request) => {
           calls.push(request);
@@ -156,6 +143,7 @@ await test('묶인 목록과 검색은 서버 계보를 유지하고 현재 Wiki
                           revision: item.revision,
                           metadata,
                           source_status: 'linked',
+                          graph_status: 'ready',
                           snippet: '찾은 내용',
                         },
                       ],
@@ -200,18 +188,12 @@ await test('묶인 목록과 검색은 서버 계보를 유지하고 현재 Wiki
   delete globalThis.window;
 });
 
-await test('목록은 Wiki 판본이 바뀌면 지식 상태를 미확인으로 표시하고 접근 범위가 바뀌면 결과를 숨긴다', async (t) => {
-  const knowledge = {
-    connectionId: scope.connectionId,
-    access,
-    document: item.document,
-    sourceRevision: item.revision,
-    machineGraph: { status: 'ready' },
-    effectiveGraph: { relations: [] },
-  };
+await test('목록은 서버가 준 추출 상태를 쓰고 접근 범위가 바뀌면 결과를 숨긴다', async (t) => {
   t.after(() => {
     delete globalThis.window;
   });
+  let listed = access;
+  let graphStatus = 'ready';
   globalThis.window = {
     wiki: {
       connection: { getState: async () => connected },
@@ -220,9 +202,9 @@ await test('목록은 Wiki 판본이 바뀌면 지식 상태를 미확인으로 
           ok: true,
           data: {
             connectionId: scope.connectionId,
-            access,
+            access: listed,
             scope: { tenant: access.tenant, kind: 'wiki_documents' },
-            items: [item],
+            items: [{ ...item, graphStatus }],
             nextCursor: null,
             truncated: false,
             skipped: [],
@@ -230,24 +212,19 @@ await test('목록은 Wiki 판본이 바뀌면 지식 상태를 미확인으로 
           },
         }),
       },
-      knowledge: { read: async () => ({ ok: true, data: knowledge }) },
     },
   };
   const request = { query: '', cursor: null, previousCursors: [] };
   const current = await queryDocumentLibrary(request);
   assert.equal(current.status, 'ready');
   assert.equal(current.result.rows[0].extraction, 'ready');
-  assert.equal(current.result.rows[0].relationCount, 0);
 
-  knowledge.sourceRevision = 'f'.repeat(64);
-  const stale = await queryDocumentLibrary(request);
-  assert.equal(stale.status, 'ready');
-  assert.equal(stale.result.rows[0].extraction, 'unknown');
-  assert.match(stale.result.rows[0].extractionMessage, /버전이 바뀌었습니다/);
-  assert.equal(stale.result.rows[0].relationCount, null);
+  graphStatus = 'unknown';
+  const unknown = await queryDocumentLibrary(request);
+  assert.equal(unknown.result.rows[0].extraction, 'unknown');
+  assert.match(unknown.result.rows[0].extractionMessage, /확인할 수 없습니다/);
 
-  knowledge.sourceRevision = item.revision;
-  knowledge.access = { ...access, accessRevision: 'a2' };
+  listed = { ...access, accessRevision: 'a2' };
   const denied = await queryDocumentLibrary(request);
   assert.equal(denied.status, 'error');
   assert.equal(denied.failure.code, 'scope_changed');

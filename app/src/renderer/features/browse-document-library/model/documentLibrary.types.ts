@@ -12,7 +12,6 @@ export type LibraryRow = {
   snippet: string | null;
   extraction: ExtractionState;
   extractionMessage: string | null;
-  relationCount: number | null;
 };
 export type LibraryResult = {
   scope: LibraryScope;

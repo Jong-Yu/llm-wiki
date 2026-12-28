@@ -777,7 +777,7 @@ export class ConnectionService {
       controller,
       {
         method: 'POST',
-        // 옛 서버는 모르는 항목을 거절하므로 입력했을 때만 보냅니다.
+        // 접속 코드는 입력했을 때만 보냅니다.
         body: {
           name: request.name,
           ...(request.accessCode ? { access_code: request.accessCode } : {}),
@@ -952,7 +952,6 @@ export class ConnectionService {
 
   /**
    * 공간 배정과 관계없이 현재 로그인한 사용자의 보고를 서버에 보냅니다.
-   * 함께 보낼 정보·화면 사진을 모르는 옛 서버(422)에는 글만 한 번 더 보냅니다(저장 전 거절이라 중복 없음).
    */
   async submitVoc(
     request: VocSubmitRequest,
@@ -998,8 +997,7 @@ export class ConnectionService {
         ? { screenshot_png: Buffer.from(screenshot).toString('base64') }
         : {}),
     };
-    let textOnly = false;
-    let result = await readApiJson(
+    const result = await readApiJson(
       `${active.serverUrl}voc`,
       token,
       controller,
@@ -1008,18 +1006,6 @@ export class ConnectionService {
         body: { content: request.content, ...extra },
       },
     );
-    if (
-      !result.ok &&
-      result.error.status === 422 &&
-      Object.keys(extra).length > 0 &&
-      current()
-    ) {
-      textOnly = true;
-      result = await readApiJson(`${active.serverUrl}voc`, token, controller, {
-        method: 'POST',
-        body: { content: request.content },
-      });
-    }
     // 전송 이후 연결이 바뀐 경우 이전 사용자의 완료를 새 화면에 적용하지 않습니다.
     if (!current()) return changed();
     if (!result.ok)
@@ -1032,9 +1018,7 @@ export class ConnectionService {
               ? '로그인 상태를 확인한 뒤 다시 보고해 주세요.'
               : result.error.status === 413
                 ? '보고 내용이 전송 가능한 크기를 초과했습니다.'
-                : result.error.status === 404
-                  ? '현재 서버는 오류 보고를 지원하지 않습니다.'
-                  : '보고 결과를 확인하지 못했습니다. 입력한 내용은 유지됩니다.',
+                : '보고 결과를 확인하지 못했습니다. 입력한 내용은 유지됩니다.',
         },
       };
     const parsed = z.object({ data: vocReceiptSchema }).safeParse(result.value);
@@ -1045,7 +1029,7 @@ export class ConnectionService {
       );
     return {
       ok: true,
-      data: { ...parsed.data.data, ...(textOnly ? { text_only: true } : {}) },
+      data: parsed.data.data,
     };
   }
 

@@ -18,7 +18,7 @@ type AccessRequestPanelProps = {
 
 /**
  * 배정 대기 화면의 ‘관리자에게 배정 요청’(D-176). 요청은 10분에 한 번만 다시 알릴 수 있고,
- * 배정 요청을 모르는 옛 서버에서는 이 칸을 숨깁니다.
+ * 읽지 못하면 이 칸을 숨깁니다.
  */
 export function AccessRequestPanel({
   children,
@@ -35,7 +35,7 @@ export function AccessRequestPanel({
         if (active) setState({ status: 'ready', value });
       },
       (): void => {
-        // 지원하지 않거나 읽지 못하면 대기 화면의 기존 안내만 남깁니다.
+        // 읽지 못하면 대기 화면의 기존 안내만 남깁니다.
         if (active) setState({ status: 'hidden' });
       },
     );

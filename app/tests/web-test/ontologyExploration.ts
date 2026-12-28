@@ -66,6 +66,7 @@ const glossary = {
   source_passage_status: 'available',
   attributes: [],
   relations: [],
+  comments: [],
   totals: { attributes: 0, relations: 0 },
   coverage: { complete: true, truncated: false, skipped: [] },
   access,
@@ -347,7 +348,7 @@ export async function verifyOntologyTransportBoundaries(): Promise<number> {
     assert(glossaryResult.ok);
     assert.deepEqual(
       ontologyGlossaryCardSchema.parse(glossaryResult.data.data),
-      { ...glossary, comments: [] },
+      glossary,
     );
     assert.deepEqual(received.at(-1), {
       path: '/api/v1/tenants/map-fixture/ontology/glossary',

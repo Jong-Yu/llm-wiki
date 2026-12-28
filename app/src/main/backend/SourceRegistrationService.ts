@@ -136,7 +136,7 @@ const responseSchema = z.object({
     size_bytes: z.number().int().min(0).max(MAX_SOURCE_BYTES),
     registration_revision: hash.nullable(),
     receipt: receiptSchema.nullable(),
-    /** 서버가 글 원본의 비밀번호·주민등록번호 등을 가리고 저장했는지 (이전 서버에는 없음) */
+    /** 서버가 글 원본의 비밀번호·주민등록번호 등을 가리고 저장했는지 */
     content_masked: z.boolean().optional(),
     cleanup_failures: z.array(z.record(z.string(), z.unknown())).max(10),
     replayed: z.boolean(),

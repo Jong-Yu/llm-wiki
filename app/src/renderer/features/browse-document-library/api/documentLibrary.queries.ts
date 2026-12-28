@@ -1,15 +1,11 @@
 import { sameAccessRevision } from '@contracts/connection.contract';
-import {
-  ReadQueryError,
-  invalidatesReadScope,
-} from '@renderer/shared/lib/readQueries';
+import { ReadQueryError } from '@renderer/shared/lib/readQueries';
 import { z } from 'zod';
 import type {
   ConnectionResult,
   WorkspaceMembership,
   WorkspaceProfile,
 } from '@contracts/connection.contract';
-import type { DocumentKnowledge } from '@contracts/knowledge.contract';
 import type {
   DocumentListItem,
   SourcePreviewResult,
@@ -23,7 +19,6 @@ import { connectionGateway } from '@renderer/platform/connection';
 import { documentsGateway } from '@renderer/platform/documents';
 import { sourcesGateway } from '@renderer/platform/sources';
 import type { SourceDownloadResult } from '@contracts/sources.contract';
-import { knowledgeGateway } from '@renderer/platform/knowledge';
 import { workspaceGateway } from '@renderer/platform/workspace';
 import type {
   LibraryOutcome,
@@ -39,8 +34,7 @@ const searchSchema = z.object({
       document: z.string().min(1).max(4096).refine(isDocumentPath),
       revision: z.string().regex(/^[a-f0-9]{64}$/),
       snippet: z.string(),
-      // include_status로 요청하면 목록처럼 추출 상태가 함께 옵니다(옛 서버는 주지 않음).
-      graph_status: z.enum(['ready', 'stale', 'missing', 'unknown']).optional(),
+      graph_status: z.enum(['ready', 'stale', 'missing', 'unknown']),
     }),
   ),
   truncated: z.boolean(),
@@ -119,180 +113,32 @@ export function sameScope(
   );
 }
 
-/** 지식 조회 실패는 미추출이나 관계 0개로 바꾸지 않습니다. */
-function unknownRow(
-  item: DocumentListItem,
-  snippet: string | null,
-  message: string,
-): LibraryRow {
-  return {
-    item,
-    snippet,
-    extraction: 'unknown',
-    extractionMessage: message,
-    relationCount: null,
-  };
-}
-
-/** 현재 본문과 기계 그래프의 판본 상태를 서버 응답 그대로 표시합니다. */
-function knowledgeRow(
-  item: DocumentListItem,
-  snippet: string | null,
-  data: DocumentKnowledge,
-): LibraryRow {
-  if (item.kind !== 'wiki' || data.sourceRevision !== item.revision)
-    return unknownRow(
-      item,
-      snippet,
-      '목록 조회 이후 버전이 바뀌었습니다. 새로고침해 주세요.',
-    );
-  const graph = data.machineGraph;
-  if (graph.status === 'stale' || graph.needs_reextraction === true)
-    return {
-      item,
-      snippet,
-      extraction: 'stale',
-      extractionMessage: null,
-      relationCount: null,
-    };
-  if (graph.status === 'missing')
-    return {
-      item,
-      snippet,
-      extraction: 'missing',
-      extractionMessage: null,
-      relationCount: null,
-    };
-  if (graph.status !== 'ready')
-    return unknownRow(
-      item,
-      snippet,
-      '이 문서의 추출 상태를 확인할 수 없습니다.',
-    );
-  return {
-    item,
-    snippet,
-    extraction: 'ready',
-    extractionMessage: null,
-    relationCount: data.effectiveGraph.relations.length,
-  };
-}
-
-/** 개별 지식 조회의 응답 범위를 확인하며 원본과 Wiki의 추출을 섞지 않습니다. */
-async function enrichRow(
-  item: DocumentListItem,
-  snippet: string | null,
-  scope: LibraryScope,
-): Promise<LibraryRow> {
+/** 서버가 목록과 함께 준 상태만 쓰며 원본은 연결된 문서들의 상태를 모아 표시합니다. */
+function toRow(item: DocumentListItem, snippet: string | null): LibraryRow {
   if (item.kind === 'source') {
-    const linked = item.linkedDocuments ?? [];
-    if (linked.length === 0)
-      return {
-        item,
-        snippet,
-        extraction: 'missing',
-        extractionMessage: null,
-        relationCount: null,
-      };
-    const results = await Promise.all(
-      linked.map((wiki: (typeof linked)[number]): Promise<LibraryRow> =>
-        enrichRow(wiki, null, scope),
-      ),
+    const states = (item.linkedDocuments ?? []).map(
+      (wiki: DocumentListItem): LibraryRow['extraction'] =>
+        toRow(wiki, null).extraction,
     );
-    const extraction = results.some(
-      (row: LibraryRow): boolean => row.extraction === 'unknown',
-    )
-      ? 'unknown'
-      : results.some((row: LibraryRow): boolean => row.extraction === 'stale')
-        ? 'stale'
-        : results.some(
-              (row: LibraryRow): boolean => row.extraction === 'missing',
-            )
-          ? 'missing'
-          : 'ready';
-    return {
-      item,
-      snippet,
-      extraction,
-      extractionMessage: null,
-      relationCount:
-        extraction === 'ready'
-          ? results.reduce(
-              (sum: number, row: LibraryRow): number =>
-                sum + (row.relationCount ?? 0),
-              0,
-            )
-          : null,
-    };
+    const extraction =
+      states.length === 0
+        ? 'missing'
+        : ((['unknown', 'stale', 'missing'] as const).find(
+            (state: LibraryRow['extraction']): boolean =>
+              states.includes(state),
+          ) ?? 'ready');
+    return { item, snippet, extraction, extractionMessage: null };
   }
-  // 서버가 목록과 함께 준 상태가 있으면 문서마다 따로 묻지 않습니다.
-  if (item.graphStatus)
-    return item.graphStatus === 'unknown'
-      ? unknownRow(item, snippet, '이 문서의 추출 상태를 확인할 수 없습니다.')
-      : {
-          item,
-          snippet,
-          extraction: item.graphStatus,
-          extractionMessage: null,
-          relationCount: null,
-        };
-  try {
-    const result = await knowledgeGateway.read({
-      connectionId: scope.connectionId,
-      document: item.document,
-    });
-    if (!result.ok) {
-      if (invalidatesReadScope(result.error))
-        throw new ReadQueryError(result.error);
-      return unknownRow(item, snippet, result.error.message);
-    }
-    if (
-      result.data.document !== item.document ||
-      !sameScope(scope, {
-        ...result.data.access,
-        connectionId: result.data.connectionId,
-      })
-    )
-      throw new ReadQueryError({
-        code: 'scope_changed',
-        message: '조회 범위가 변경되었습니다.',
-      });
-    return knowledgeRow(item, snippet, result.data);
-  } catch (error) {
-    if (error instanceof ReadQueryError) throw error;
-    return unknownRow(
-      item,
-      snippet,
-      '추출 상태 조회에 실패했습니다. 다시 불러와 주세요.',
-    );
-  }
-}
-
-/** 한 페이지의 추가 조회를 네 개씩 제한해 많은 문서가 서버를 점유하지 않게 합니다. */
-async function enrichRows(
-  items: DocumentListItem[],
-  snippets: Map<string, string>,
-  scope: LibraryScope,
-): Promise<LibraryRow[]> {
-  const rows: LibraryRow[] = [];
-  for (let offset = 0; offset < items.length; offset += 4) {
-    rows.push(
-      ...(await Promise.all(
-        items
-          .slice(offset, offset + 4)
-          .map((item: DocumentListItem): Promise<LibraryRow> =>
-            enrichRow(
-              item,
-              item.kind === 'wiki'
-                ? (snippets.get(item.document) ?? null)
-                : null,
-              scope,
-            ),
-          ),
-      )),
-    );
-  }
-  return rows;
+  const extraction = item.graphStatus ?? 'unknown';
+  return {
+    item,
+    snippet,
+    extraction,
+    extractionMessage:
+      extraction === 'unknown'
+        ? '이 문서의 추출 상태를 확인할 수 없습니다.'
+        : null,
+  };
 }
 
 /** 목록과 본문 검색은 기존 bridge만 사용하고 마지막에 현재 인증 범위를 다시 대조합니다. */
@@ -369,7 +215,7 @@ export async function queryDocumentLibrary(
           document: match.document,
           revision: match.revision,
           sourceStatus: 'unknown',
-          ...(match.graph_status ? { graphStatus: match.graph_status } : {}),
+          graphStatus: match.graph_status,
         }),
       );
       const sourceMatches = data.sources?.matches ?? [];
@@ -390,16 +236,14 @@ export async function queryDocumentLibrary(
       );
       loaded = {
         scope,
-        rows: await enrichRows(
-          [...items, ...sourceItems],
-          new Map(
-            data.matches.map((match: SearchMatch): [string, string] => [
-              match.document,
-              match.snippet,
-            ]),
+        rows: [
+          ...items.map((item: DocumentListItem, index: number): LibraryRow =>
+            toRow(item, data.matches[index]?.snippet ?? null),
           ),
-          scope,
-        ),
+          ...sourceItems.map((item: DocumentListItem): LibraryRow =>
+            toRow(item, null),
+          ),
+        ],
         nextCursor: null,
         incomplete:
           data.truncated ||
@@ -442,7 +286,9 @@ export async function queryDocumentLibrary(
         };
       loaded = {
         scope,
-        rows: await enrichRows(data.items, new Map(), scope),
+        rows: data.items.map((item: DocumentListItem): LibraryRow =>
+          toRow(item, null),
+        ),
         nextCursor: data.nextCursor,
         incomplete: data.truncated || data.skipped.length > 0,
         skipped: data.skipped,

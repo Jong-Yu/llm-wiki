@@ -559,21 +559,19 @@ class RegistrationContentAPITests(unittest.IsolatedAsyncioTestCase):
         stored = response.json()['data']
         endpoint = base + '/notification-workflows/' + stored['manifest']['id']
         summary = endpoint + '?include_content=false'
-        legacy = (await self.http.get(summary)).json()['data']
-        self.assertEqual(len(legacy['conversion']['manifest']['units']), 200)
-        headers = {'Prefer': 'conversion-parts'}
-        compact = (await self.http.get(summary, headers=headers)).json()['data']
+        full = (await self.http.get(endpoint)).json()['data']
+        self.assertEqual(len(full['conversion']['manifest']['units']), 200)
+        compact = (await self.http.get(summary)).json()['data']
         self.assertEqual(compact['conversion']['manifest'], stored['manifest'])
         self.assertEqual(compact['conversion']['revision'], stored['revision'])
-        self.assertEqual(compact['workflow'], legacy['workflow'])
+        self.assertEqual(compact['workflow'], full['workflow'])
         # 작은 실제 보고로도 단위 목록만으로 응답 한도를 넘는 경우를 재현한다.
         with patch('core.modules.notifications.store.MAX_DETAIL_BYTES', 16384):
-            for path in (endpoint, summary):
-                self.assertEqual((await self.http.get(path)).status_code, 413)
+            self.assertEqual((await self.http.get(endpoint)).status_code, 413)
             response = await self.http.post(endpoint + '/corrections', json=dict(request_id=uuid4().hex,
                 expected_revision=compact['workflow']['revision'], whole_document=True, method='manual', content='전체 수정'))
             self.assertEqual(response.status_code, 200, response.text)
-            updated = (await self.http.get(summary, headers=headers)).json()['data']
+            updated = (await self.http.get(summary)).json()['data']
             self.assertEqual(updated['conversion'], compact['conversion'])
             self.assertEqual(updated['corrections'][0]['content_sha256'], sha256('전체 수정'.encode()).hexdigest())
             self.assertNotIn('content', updated['corrections'][0])

@@ -86,7 +86,7 @@ export function useUnreadNews(scope: SourceConversionScope | null): boolean {
 }
 
 export type NewsModel = {
-  /** 소식 조회가 없는 옛 서버면 null로 두고 줄을 섞지 않습니다. */
+  /** 아직 읽지 못했으면 null입니다. */
   page: NewsPage | null;
   error: string | null;
   busy: boolean;
@@ -103,7 +103,6 @@ export function useNews(scope: SourceConversionScope): NewsModel {
   const [busy, setBusy] = useState(false);
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [unsupported, setUnsupported] = useState(false);
   const live = useRef(true);
   const generation = useRef(0);
   const changing = useRef(false);
@@ -118,10 +117,6 @@ export function useNews(scope: SourceConversionScope): NewsModel {
       setError(null);
     } catch (cause: unknown) {
       if (!live.current || request !== generation.current) return;
-      if (cause instanceof NewsError && cause.unsupported) {
-        setUnsupported(true);
-        return;
-      }
       setError(
         cause instanceof Error ? cause.message : '소식을 읽지 못했습니다.',
       );
@@ -173,14 +168,13 @@ export function useNews(scope: SourceConversionScope): NewsModel {
   }
 
   return {
-    page: unsupported ? null : page,
-    error: unsupported
-      ? null
-      : needsRefresh && error
+    page,
+    error:
+      needsRefresh && error
         ? '소식 변경 결과를 확인하려면 새로고침해 주세요.'
         : error,
     busy,
-    needsRefresh: !unsupported && needsRefresh,
+    needsRefresh,
     reload: load,
     markSeen: (): Promise<void> =>
       act((): Promise<void> => markNewsSeen(scope)),

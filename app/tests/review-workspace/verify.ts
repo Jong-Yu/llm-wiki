@@ -1542,7 +1542,7 @@ async function checkExploration(): Promise<void> {
           : input.text==='Orchid' ? [concept('Orchid','New.md')] : [];
         const counts = {concept_count:1,relation_count:1,previews:[]};
         const items = input.text==='Old' ? [{...counts,kind:'document',title:'Old',ref:ref('Old.md'),concepts:[]}]
-          : concepts.map(concept=>({...counts,kind:'concept',concept}));
+          : concepts.map(concept=>({...counts,kind:'concept',pending_count:0,concept}));
         return reply({items,total:items.length});
       }
       if (operation!=='ontologyNeighbors') return execute(request);

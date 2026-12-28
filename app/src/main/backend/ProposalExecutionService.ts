@@ -507,7 +507,7 @@ export class ProposalExecutionService {
           '실행 접수 상태를 확인해 주세요. AI를 시작하지 않았습니다.',
           request.requestId,
         );
-      // 범위를 확인할 수 없는 구버전 서버나 다른 문장의 응답으로 전체 추출을 시작하지 않는다.
+      // 범위를 확인할 수 없거나 다른 문장의 응답으로 전체 추출을 시작하지 않는다.
       const selected = request.sentence?.target;
       const accepted = receipt.data.sentence_target;
       if (

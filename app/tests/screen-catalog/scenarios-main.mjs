@@ -318,7 +318,7 @@ export const scenarios = [
   { id: 'G-40', group: '공통', screen: '오류 보고', state: '빈 입력(도움말 메뉴로 엶)', route: '/documents', settle: 1500,
     // 시안 RP-01: 도움말 메뉴로 열어야 ‘지금 화면’·‘화면 사진’ 같은 함께 보낼 정보가 붙습니다.
     act: async (page) => { await wait(page, 1500); await page.getByRole('button', { name: '도움말', exact: true }).click(); await page.getByText('오류 보고…').click(); } },
-  { id: 'G-30', group: '공통', screen: '휴지통', state: '항목 있음', route: '/documents/trash', settle: 1500 },
+  { id: 'G-30', group: '공통', screen: '휴지통', state: '항목 있음', route: '/documents?tab=trash', settle: 1500 },
   { id: 'G-50', group: '공통', screen: '없는 주소', state: '찾을 수 없음', route: '/nowhere' },
 
   // ── 앱 틀(사이드바·상단·상태줄) ──────────────────────────────────────
@@ -479,10 +479,10 @@ export const scenarios = [
   { id: 'D-70', group: '문서', screen: '관계 추출 결과 비교', state: '비교할 결과 없음', route: '/analysis-proposals?document=' + encodeURIComponent(SENSOR), settle: 2000 },
 
   // ── 휴지통 ─────────────────────────────────────────────────────────
-  { id: 'G-31', group: '공통', screen: '휴지통', state: '항목 고름(한 번에 복원 준비)', route: '/documents/trash', kind: 'overlay', settle: 600,
+  { id: 'G-31', group: '공통', screen: '휴지통', state: '항목 고름(한 번에 복원 준비)', route: '/documents?tab=trash', kind: 'overlay', settle: 600,
     act: async (page) => { await wait(page, 1500); await page.getByRole('checkbox', { name: / 고르기$/ }).first().click(); } },
-  { id: 'G-32', group: '공통', screen: '휴지통', state: '불러오는 중', data: 'altered', route: '/documents/trash', rules: { 'workspace:execute': opHang('documentTrash') }, settle: 600 },
-  { id: 'G-33', group: '공통', screen: '휴지통', state: '불러오기 실패', data: 'altered', route: '/documents/trash', rules: { 'workspace:execute': opFail('documentTrash', '서버에 연결할 수 없습니다.') }, settle: 1200 },
+  { id: 'G-32', group: '공통', screen: '휴지통', state: '불러오는 중', data: 'altered', route: '/documents?tab=trash', rules: { 'workspace:execute': opHang('documentTrash') }, settle: 600 },
+  { id: 'G-33', group: '공통', screen: '휴지통', state: '불러오기 실패', data: 'altered', route: '/documents?tab=trash', rules: { 'workspace:execute': opFail('documentTrash', '서버에 연결할 수 없습니다.') }, settle: 1200 },
 
   // ── 템플릿 ─────────────────────────────────────────────────────────
   { id: 'T-02', group: '템플릿', screen: '템플릿 등록', state: '빈 입력', route: '/templates?mode=register', settle: 1200 },
@@ -885,7 +885,7 @@ export const scenarios = [
     act: async (page) => { await wait(page, 1500); await button(page, '본문 편집').click(); const area = page.getByLabel('Markdown 본문'); await area.press('ControlOrMeta+End'); await area.pressSequentially('\n추가 용어: 무선 업데이트'); await button(page, '변경 확인').click(); await button(page, '저장').click(); } },
   { id: 'D-56', group: '문서', screen: '문서 상세', state: '관계 원문 위치로 연 문서(근거 위치 강조)', route: map(SENSOR, '&view=reviews'), settle: 2000,
     act: async (page) => { await wait(page, 2000); await page.getByText('차량 제어기 → 사용 → 경고 관리자').first().click(); await wait(page, 1500); await page.getByRole('link', { name: /원문 위치/ }).first().click(); } },
-  { id: 'G-34', group: '공통', screen: '휴지통', state: '일부 항목만 확인', data: 'altered', route: '/documents/trash', settle: 1500,
+  { id: 'G-34', group: '공통', screen: '휴지통', state: '일부 항목만 확인', data: 'altered', route: '/documents?tab=trash', settle: 1500,
     rules: { 'workspace:execute': { mode: 'transform', fn: "if (value && value.ok && args[0].operation === 'documentTrash') { value.data.data.truncated = true; } return value;" } } },
   { id: 'T-15', group: '템플릿', screen: '템플릿 편집', state: '다른 변경과 충돌', data: 'altered', settle: 1500,
     rules: { 'templates:save': fail('다른 변경이 먼저 저장되었습니다.', 'conflict') },
@@ -1151,7 +1151,7 @@ export const scenarios = [
   { id: 'E-01', group: '빈 상태', screen: '문서 목록', state: '첫 문서 등록 안내', route: '/documents', settle: 2500 },
   { id: 'E-02', group: '빈 상태', screen: '온톨로지', state: '문서 없음', route: '/ontology', settle: 2500 },
   { id: 'E-03', group: '빈 상태', screen: '검토함', state: '검토할 항목 없음', route: '/review', settle: 2500 },
-  { id: 'E-04', group: '빈 상태', screen: '휴지통', state: '비어 있음', route: '/documents/trash', settle: 2000 },
+  { id: 'E-04', group: '빈 상태', screen: '휴지통', state: '비어 있음', route: '/documents?tab=trash', settle: 2000 },
   { id: 'E-05', group: '빈 상태', screen: '템플릿 목록', state: '비어 있음', route: '/templates', settle: 2000 },
   { id: 'E-06', group: '빈 상태', screen: 'AI 채팅', state: '대화 목록 비어 있음', route: '/chat?panel=history', size: { width:1060, height:760 }, settle: 1200,
     act: async(page)=>{ await page.locator('[data-slot="history-backdrop"]').waitFor(); await page.getByText('아직 대화가 없습니다').waitFor(); },

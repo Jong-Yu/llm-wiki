@@ -39,7 +39,7 @@ class ReviewHttpTests(ServerFixture):
         undo = self.post("review-undos", dict(event_id=review["event_id"], expected_state_revision=review["state_revision"]))
         self.assertEqual(undo.status_code, 200, undo.text)
         undo = undo.json()["data"]
-        policy = self.post("policies", dict(claim_id=undo["claims"][0]["claim_id"], expected_state_revision=undo["state_revision"],
+        policy = self.post("policies", dict(claim_id=self.state()["claims"][0]["claim_id"], expected_state_revision=undo["state_revision"],
             replacement=dict(subject="a", predicate="uses", object="b", qualifiers=self.qualifiers,
                              context=dict(domain=None, viewpoints=[]))))
         self.assertEqual(policy.status_code, 200, policy.text)

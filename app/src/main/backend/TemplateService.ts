@@ -116,7 +116,7 @@ function changed(): ApiFailure {
     '작업 공간 또는 접근 권한이 바뀌었습니다. 현재 공간에서 다시 확인해 주세요.',
   );
 }
-/** 서버 필드 이름은 이 경계에서만 제품 표시 모델로 바꿉니다. 옛 서버가 주지 않는 값은 뺍니다. */
+/** 서버 필드 이름은 이 경계에서만 제품 표시 모델로 바꿉니다. */
 function metadata(value: unknown): Record<string, unknown> {
   const item = metadataSchema.parse(value);
   return {
@@ -124,30 +124,18 @@ function metadata(value: unknown): Record<string, unknown> {
     sizeBytes: item.size_bytes,
     createdAt: item.created_at,
     updatedAt: item.updated_at,
-    ...(item.example_questions !== undefined
-      ? { exampleQuestions: item.example_questions }
-      : {}),
-    ...(item.thumbnail !== undefined
-      ? {
-          thumbnail: item.thumbnail && {
-            sha256: item.thumbnail.sha256,
-            sizeBytes: item.thumbnail.size_bytes,
-          },
-        }
-      : {}),
-    ...(item.usage_count !== undefined ? { usageCount: item.usage_count } : {}),
-    ...(item.last_used_at !== undefined
-      ? { lastUsedAt: item.last_used_at }
-      : {}),
-    ...(item.last_title !== undefined ? { lastTitle: item.last_title } : {}),
-    ...(item.author !== undefined
-      ? {
-          author: item.author && {
-            userId: item.author.user_id,
-            displayName: item.author.display_name,
-          },
-        }
-      : {}),
+    exampleQuestions: item.example_questions,
+    thumbnail: item.thumbnail && {
+      sha256: item.thumbnail.sha256,
+      sizeBytes: item.thumbnail.size_bytes,
+    },
+    usageCount: item.usage_count,
+    lastUsedAt: item.last_used_at,
+    lastTitle: item.last_title,
+    author: item.author && {
+      userId: item.author.user_id,
+      displayName: item.author.display_name,
+    },
   };
 }
 /** 첫 장 그림 만들기. PC 앱은 LibreOffice로 만들고, 시험은 가짜를 넣습니다. */
@@ -596,7 +584,7 @@ export class TemplateService {
       true,
     );
     if (result.ok && request.fileId) this.#selected.delete(request.fileId);
-    // 이전 서버는 저장 후 작성 영역을 다시 읽다가 잠금 오류를 반환할 수 있습니다.
+    // 결과를 모르거나 잠금에 걸린 저장은 같은 요청으로 다시 보내므로 그림을 남깁니다.
     if (
       result.ok ||
       (result.error.code !== 'outcome_unknown' &&

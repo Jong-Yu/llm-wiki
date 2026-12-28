@@ -217,7 +217,7 @@ def count_documents(store: WikiStore) -> dict:
     return {"documents": len(records), "complete": not skipped and not truncated}
 
 
-def document_list_item(store: WikiStore, document: str, *, include_status=False, include_size=False) -> dict:
+def document_list_item(store: WikiStore, document: str, *, include_status=False) -> dict:
     """개별 목록과 원본별 묶음 모두 한 번 읽은 같은 판본에서 표시 정보를 얻는다."""
     from .changes import document_fields
     snapshot = store.read(document)
@@ -229,14 +229,13 @@ def document_list_item(store: WikiStore, document: str, *, include_status=False,
         from .history import version_count
         item["graph_status"] = graph_status(store, document, snapshot.revision)
         item["version_count"] = version_count(store, document)
-    if include_size:
         item["size_bytes"] = len(snapshot.content.encode("utf-8"))
     return item
 
 
 def list_documents(store: WikiStore, *, tenant: str, scope_key: str,
                    limit: int = DEFAULT_PAGE_SIZE, cursor: str | None = None,
-                   include_status: bool = False, include_size: bool = False) -> dict:
+                   include_status: bool = False) -> dict:
     """원문을 변경하지 않고 현재 페이지·불완전성과 새로고침 필요를 반환한다.
 
     호출자가 자료 접근 전에 tenant/read 인가를 완료해야 한다. scope_key에는
@@ -274,8 +273,7 @@ def list_documents(store: WikiStore, *, tenant: str, scope_key: str,
         items = []
         for document in page:
             try:
-                items.append(document_list_item(store, document, include_status=include_status,
-                                                include_size=include_size))
+                items.append(document_list_item(store, document, include_status=include_status))
             except (OSError, ValueError) as error:
                 skipped.append({"document": document, "code": _error_code(error)})
         more = offset + len(page) < len(paths)

@@ -126,7 +126,7 @@ export const templateMetadataSchema = z.object({
   createdAt: z.string(),
   updatedAt: z.string(),
   archived: z.boolean(),
-  // 옛 서버는 아래 값을 주지 않으므로 빈 값으로 봅니다.
+  // 값이 없으면 빈 값으로 봅니다.
   category: z.string().max(40).default(''),
   exampleQuestions: z.array(z.string().max(200)).max(8).default([]),
   thumbnail: z

@@ -100,7 +100,6 @@ export function OntologyStructure({
       : origin === 'machine'
         ? row.pending_count !== 0
         : row.pending_count !== null &&
-          row.pending_count !== undefined &&
           row.relation_count - row.pending_count > 0,
   );
   const rowKey = (row: ConceptRow): string =>
@@ -331,9 +330,7 @@ export function OntologyStructure({
                       {row.relation_count}
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      {row.pending_count === undefined ? (
-                        <span className="text-muted-foreground">—</span>
-                      ) : (row.pending_count ?? 1) > 0 ? (
+                      {(row.pending_count ?? 1) > 0 ? (
                         // 원문 근거가 있으면 승인 없이 쓰므로 경고 색을 쓰지 않습니다(D-199).
                         <Badge variant="neutral">
                           {row.pending_count === null

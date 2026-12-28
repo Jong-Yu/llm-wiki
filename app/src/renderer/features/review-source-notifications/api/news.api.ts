@@ -37,8 +37,6 @@ export type NewsPage = z.infer<typeof newsSchema>;
 
 /** 소식 요청 실패입니다. 화면은 알림 목록과 따로 오류를 보여 줍니다. */
 export class NewsError extends Error {
-  /** 소식 조회가 없는 옛 서버입니다. 화면은 소식 칸을 숨깁니다. */
-  readonly unsupported: boolean;
   readonly code?: string;
   readonly retry?: string;
 
@@ -48,7 +46,6 @@ export class NewsError extends Error {
   ) {
     super(message);
     this.name = 'NewsError';
-    this.unsupported = error?.status === 404 || error?.status === 405;
     this.code = error?.code;
     this.retry = error?.retry;
   }

@@ -68,11 +68,6 @@ export function ErrorReportForm({
             알려 드립니다.
           </p>
         ) : null}
-        {model.textOnly ? (
-          <p className="m-0 text-sm text-muted-foreground">
-            이 서버는 화면 사진을 받지 않아 글과 함께 보낼 정보만 보냈습니다.
-          </p>
-        ) : null}
         <div className="flex flex-wrap justify-center gap-2">
           <Button
             variant="outline"

@@ -314,7 +314,7 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   );
   // 휴지통은 문서 목록 안의 탭입니다(개선 시안 DL-10). 예전 주소는 그 탭으로 넘어갑니다.
   // 예전 주소는 곧바로 탭 주소로 바뀌므로 go()처럼 그 주소에 머무르기를 기다리지 않습니다.
-  await js("location.hash='#/documents/trash'");
+  await js("location.hash='#/documents?tab=trash'");
   await until("location.hash === '#/documents?tab=trash'");
   await until(visibleIncludes('휴지통이 비어 있습니다'));
   assert.equal(
@@ -476,12 +476,6 @@ grant_test_membership_for_user(policy, sys.argv[2])`,
   assert.equal(await js("!!document.querySelector('dialog[open]')"), false);
   pass(
     'session, job, and proposal comparison addresses render actual pages without dialogs',
-  );
-  await go('/connections?path=navigation-a.md');
-  await until("location.hash.startsWith('#/document?path=navigation-a.md')");
-  assert.equal(
-    await js('!!document.querySelector(\'nav a[href="#/connections"]\')'),
-    false,
   );
   await go('/settings');
   await until(visibleIncludes('AI 프로그램'));

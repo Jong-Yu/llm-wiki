@@ -171,7 +171,7 @@ try {
     await prepare(retained, [], async ({ operation, connectionId, expectedScope }) => {
       const restore = operation === 'restoreTrashMany';
       if (restore) await release.promise;
-      const item = { kind: 'wiki', document, title: document, revision: 'a'.repeat(64), deleted_at: '2026-12-06T09:00:00Z' };
+      const item = { kind: 'wiki', document, title: document, revision: 'a'.repeat(64), deleted_at: '2026-12-06T09:00:00Z', purge_at: '2027-01-05T09:00:00Z' };
       const data = restore
         ? { items: [{ kind: 'wiki', document, ok: true }], restored: 1, failed: 0 }
         : { items: operation === 'documentTrash' ? [item] : [], complete: true, truncated: false, skipped: [] };

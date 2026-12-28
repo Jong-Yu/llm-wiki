@@ -12,11 +12,11 @@ export type TrashScope = WorkspaceRequest['expectedScope'] & {
 };
 
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
-// purge_at: 영구 삭제 예정 시각(D-175). 옛 서버는 주지 않습니다.
+// purge_at: 영구 삭제 예정 시각(D-175).
 const common = {
   title: z.string(),
   deleted_at: z.string(),
-  purge_at: z.string().optional(),
+  purge_at: z.string(),
 };
 const wikiItem = z.object({
   ...common,
@@ -76,7 +76,7 @@ async function execute(
     access.userId !== scope.userId ||
     access.tenant !== scope.tenant ||
     access.profileId !== scope.profileId ||
-    // D-071. 다른 계정이 바뀌어도 본인 접근 판본은 유효합니다. 옛 서버는 전체 정책을 대조합니다.
+    // D-071. 다른 계정이 바뀌어도 본인 접근 판본은 유효합니다.
     !sameAccessRevision(access, scope)
   )
     throw new ReadQueryError({

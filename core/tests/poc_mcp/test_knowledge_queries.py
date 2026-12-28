@@ -224,7 +224,7 @@ class KnowledgeQueryTransportTests(ServerFixture):
         body = {"document": "example.md", "claim_id": claim["claim_id"], "action": "defer", "reason": "확인 필요",
                 "expected_state_revision": current["state_revision"]}
         url = self.prefix + "/documents/reviews"
-        small = self.client.post(url, headers={**self.headers(), "Prefer": "return=minimal"}, json=body)
+        small = self.client.post(url, headers=self.headers(), json=body)
         self.assertEqual(small.status_code, 200, small.text)
         receipt = small.json()["data"]
         saved = self.reviews.query("example.md")
@@ -234,10 +234,6 @@ class KnowledgeQueryTransportTests(ServerFixture):
         focused = self.client.get(self.prefix + "/documents/knowledge", headers=self.headers(),
                                   params={"document": "example.md", "claim_id": claim["claim_id"]}).json()["data"]
         self.assertEqual([event["id"] for event in focused["history"]], [receipt["event_id"]])
-        full = self.client.post(url, headers=self.headers(), json={
-            **body, "action": "reject", "expected_state_revision": receipt["state_revision"]})
-        self.assertEqual(full.status_code, 200, full.text)
-        self.assertEqual(len(full.json()["data"]["claims"]), len(current["claims"]))
 
 
 if __name__ == "__main__":

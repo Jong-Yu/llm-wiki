@@ -396,7 +396,7 @@ class NotificationStore:
                 db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?)', (*self.scope, body.request_id, digest, '{}'))
             return dict(workflow=value, replayed=False)
 
-    def detail(self, workflow_id, *, include_content=True, compact=False):
+    def detail(self, workflow_id, *, include_content=True):
         with self.sources._coordination_lock(create=True):
             self.reconcile_locked()
             with self.database() as db:
@@ -421,17 +421,17 @@ class NotificationStore:
                           corrections_revision=selection_revision(value['pages']), content_included=include_content,
                           source_format=source_format)
             if not include_content:
-                result = self._summary(result, compact=compact)
+                result = self._summary(result)
             self._check_detail_size(result)
             return result
 
-    def _summary(self, result, *, compact):
+    def _summary(self, result):
         from hashlib import sha256
         result = dict(result, content_included=False)
         if result.get('conversion'):
             result['conversion'] = dict(result['conversion'], components={})
             manifest = result['conversion']['manifest']
-            if compact and 'parts' in manifest:
+            if 'parts' in manifest:
                 # 부분 조회 때 합성한 단위만 빼면 판본 해시의 대상인 원래 manifest가 된다.
                 result['conversion']['manifest'] = {key: value for key, value in manifest.items() if key != 'units'}
         result['corrections'] = [dict(**{key: value for key, value in item.items() if key != 'content'},
@@ -532,7 +532,7 @@ class NotificationStore:
                  details=dict(**selected_target, method=body.method, warnings=body.warnings,
                               correction_ref=candidate['correction_ref'], source_ref=value['source_ref'],
                               conversion_ref=value['conversion_ref'], resulting_revision='0' * 64,
-                              request_id=body.request_id, expected_revision=body.expected_revision))]), compact=True))
+                              request_id=body.request_id, expected_revision=body.expected_revision))])))
 
         def reauthorize():
             current = records.authorized(authorize, *self.scope[:2])

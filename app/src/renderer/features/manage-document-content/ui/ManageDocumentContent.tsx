@@ -381,20 +381,6 @@ function LoadedDocument({
         next.set('sourceVersion', sourceRef.version);
     });
   }
-  // 이전 주소(tab=history/original/analysis)는 새 구성으로 옮겨 기존 링크가 깨지지 않게 합니다.
-  const legacyTab = parameters.get('tab');
-  const migrateLegacy = useEffectEvent((): void => {
-    const next = new URLSearchParams(parameters);
-    next.delete('tab');
-    const historyId = next.get('historyId');
-    next.delete('historyId');
-    if (legacyTab === 'history' && historyId) next.set('version', historyId);
-    if (legacyTab === 'original' && sourceRef) next.set('view', 'source');
-    setParameters(next, { replace: true });
-  });
-  useEffect((): void => {
-    if (legacyTab !== null) migrateLegacy();
-  }, [legacyTab]);
   const description =
     typeof current.metadata?.description === 'string'
       ? current.metadata.description

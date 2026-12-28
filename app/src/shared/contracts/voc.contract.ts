@@ -34,8 +34,6 @@ export const vocSubmitSchema = z.strictObject({
 export const vocReceiptSchema = z.object({
   report_id: z.string().regex(/^[a-f0-9]{32}$/),
   created_at: z.iso.datetime({ offset: true }),
-  /** 옛 서버라 함께 보낼 정보·사진을 빼고 글만 보냈을 때 true입니다. */
-  text_only: z.boolean().optional(),
 });
 const failure = z.object({
   ok: z.literal(false),

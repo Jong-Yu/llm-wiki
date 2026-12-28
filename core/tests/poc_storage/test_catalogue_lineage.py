@@ -208,7 +208,7 @@ class CatalogueLineageHttpTests(ServerFixture):
     def test_wiki_size_is_opt_in_and_uses_the_same_revision_as_the_row(self):
         scope = self.policy.authorize(self.token, self.tenant, "write")
         path = f"/api/v1/tenants/{self.tenant}/documents"
-        headers = {**self.headers(), "Prefer": "include-document-size"}
+        headers = self.headers()
         original = "한글\r\n본문"
         scope.store.save("empty.md", "", expected_revision=None)
         self.assertEqual(self.client.get(path, headers=headers, params={"include_status": "true"})
@@ -223,7 +223,6 @@ class CatalogueLineageHttpTests(ServerFixture):
         for grouped in (True, False):
             params = {"group_sources": grouped, "include_status": True}
             page = self.client.get(path, headers=headers, params=params).json()["data"]
-            legacy = self.client.get(path, headers=self.headers(), params=params).json()["data"]
             for row in page["items"]:
                 if row.get("kind") == "source":
                     self.assertEqual(row["size_bytes"], len(b"original"))
@@ -233,11 +232,10 @@ class CatalogueLineageHttpTests(ServerFixture):
                 for item in wiki:
                     snapshot = scope.store.read(item["document"])
                     self.assertEqual(item["revision"], snapshot.revision)
-                    self.assertEqual(item.pop("size_bytes"), len(snapshot.content.encode("utf-8")))
-            self.assertEqual(page, legacy)
-        self.assertEqual(self.client.get(path, headers=headers).json()["data"],
-                         self.client.get(path, headers=self.headers()).json()["data"])
-        self.assertEqual(self.client.get(path, params=params, headers={"Prefer": "include-document-size"}).status_code, 401)
+                    self.assertEqual(item["size_bytes"], len(snapshot.content.encode("utf-8")))
+        self.assertTrue(all("size_bytes" not in row or row.get("kind") == "source" for row in
+                            self.client.get(path, headers=headers).json()["data"]["items"]))
+        self.assertEqual(self.client.get(path, params=params).status_code, 401)
 
     def test_opt_in_http_and_existing_default_share_access_and_documents(self):
         scope = self.policy.authorize(self.token, self.tenant, "write")

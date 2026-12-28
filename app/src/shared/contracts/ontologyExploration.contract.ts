@@ -147,8 +147,8 @@ export const ontologySearchItemSchema = z.discriminatedUnion('kind', [
     concept: ontologyMapConceptSchema,
     concept_count: count,
     relation_count: count,
-    // 아무 판단도 없는 관계 수. 너무 많아 다 세지 못하면 null, 옛 서버는 주지 않습니다.
-    pending_count: count.nullable().optional(),
+    // 아무 판단도 없는 관계 수. 너무 많아 다 세지 못하면 null입니다.
+    pending_count: count.nullable(),
     previews: z.array(ontologyMapPreviewSchema).max(2),
   }),
   z.strictObject({
@@ -197,7 +197,7 @@ export const ontologyTypesPageSchema = z.strictObject({
   other: count,
   total: count,
   documents: count,
-  /** 관계 종류 목록(시안 OE-05, D-186). 옛 서버는 주지 않습니다. */
+  /** 관계 종류 목록(시안 OE-05, D-186)입니다. */
   relations: z
     .array(
       z.strictObject({
@@ -206,9 +206,8 @@ export const ontologyTypesPageSchema = z.strictObject({
         machine: count,
       }),
     )
-    .max(30)
-    .default([]),
-  relations_complete: z.boolean().default(true),
+    .max(30),
+  relations_complete: z.boolean(),
   index_revision: revision,
   coverage,
   access,
@@ -303,7 +302,7 @@ export const ontologyGlossaryCardSchema = z.strictObject({
   attributes: z.array(glossaryClaim).max(20),
   relations: z.array(glossaryClaim).max(20),
   totals: z.strictObject({ attributes: count, relations: count }),
-  /** 개념이 걸린 판단의 사유(구조 상세의 ‘의견’, D-186). 옛 서버는 주지 않습니다. */
+  /** 개념이 걸린 판단의 사유(구조 상세의 ‘의견’, D-186)입니다. */
   comments: z
     .array(
       z.strictObject({
@@ -313,8 +312,7 @@ export const ontologyGlossaryCardSchema = z.strictObject({
         timestamp: z.string().nullable().optional(),
       }),
     )
-    .max(5)
-    .default([]),
+    .max(5),
   coverage,
   access,
 });
