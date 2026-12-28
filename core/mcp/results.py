@@ -61,120 +61,89 @@ def _result(payload: dict) -> CallToolResult:
     )
 
 
-def _error_details(error: Exception, operation: str) -> dict:
-    # isinstance로 예외의 종류를 구분해 고정 오류 코드로 바꾼다.
-    # 구체적인 업무 오류를 먼저 검사해야, 부모 클래스인 ValueError 등에 먼저 묶이지 않는다.
-    details = {"retryable": False}
-    if isinstance(error, CatalogChangedError):
-        details.update(code="catalog_changed", requires_refresh=True, message="Listing basis changed; restart from the first page.")
-    elif isinstance(error, InvalidCursorError):
-        details.update(code="invalid_cursor", message="Cursor does not match the selected scope.")
-    elif isinstance(error, ResultError):
-        details.update(error.details)
-        details.update(code=error.code, retryable=error.code == "storage_busy",
-            message="The analysis result could not be accepted or confirmed; inspect its retained report and receipt before retrying.")
-    elif isinstance(error, RulesetError):
-        details.update(code=error.code, message="The published ruleset is not usable; inspect its configuration, permission and revision.")
-    elif isinstance(error, InputConflictError):
-        details.update(code=error.code, message="The fixed input basis changed; reconcile it before preparing or submitting again.", **error.details)
-    elif isinstance(error, InputCorruptError):
-        details.update(code="input_corrupt", message="The fixed input record is inconsistent; existing records are preserved.")
-    elif isinstance(error, InputLimitError):
-        details.update(code="input_limit", message="A fixed input or extraction limit was reached; existing records are preserved.")
-    elif isinstance(error, InputValidationError):
-        details.update(code="invalid_input", message="Check the stage, fixed input references and selected scope.")
-    elif isinstance(error, FileNotFoundError) and operation in {"analysis_job_input_prepare", "analysis_job_input_read", "source_extraction_submit",
-            "analysis_job_wiki_write", "analysis_job_ontology_generate", "analysis_job_result_query"}:
-        details.update(code="not_found", message="The selected job or input is not available.")
-    elif isinstance(error, JobConflictError):
-        details.update(code=error.code, message="Read the current job and reconcile its source, run and lease basis.", **error.details)
-    elif isinstance(error, JobCorruptError):
-        details.update(code="job_corrupt", message="The job record is inconsistent; existing records are preserved.")
-    elif isinstance(error, JobLimitError):
-        details.update(code="job_limit", message="A job or metadata limit was reached; existing records are preserved.")
-    elif isinstance(error, JobValidationError):
-        details.update(code="invalid_job", message="Check the analysis-job arguments and reported status.")
-    elif isinstance(error, FileNotFoundError) and operation in {"source_read", "analysis_job_query", "analysis_job_claim", "analysis_job_update",
-            "analysis_job_list", "analysis_job_cancel", "analysis_job_heartbeat"}:
-        details.update(code="not_found", message="The requested job is not available to this user.")
-    elif isinstance(error, ConceptLimitError):
-        details.update(code="concept_limit", message="A concept-query budget was exceeded; narrow the requested scope. Existing records are preserved.")
-    elif isinstance(error, ConceptValidationError):
-        details.update(code="invalid_argument", message=str(error))
-    elif isinstance(error, CorrespondenceConflictError):
-        details.update(code="conflict", message="Read correspondence query/prepare and reconcile all changed evidence and decisions; do not just replace the state revision.",
-                       correspondence_id=error.document, expected_state_revision=error.expected_revision,
-                       current_state_revision=error.current_revision)
-        if getattr(error, "components", None):
-            details["components"] = error.components
-    elif isinstance(error, CorrespondenceCorruptError):
-        details.update(code="correspondence_corrupt", message="Correspondence history is invalid; preserve it and inspect before retrying.")
-    elif isinstance(error, CorrespondenceLimitError):
-        details.update(code="correspondence_limit", message="A correspondence, dependency or response limit was reached; existing records are preserved.")
-    elif isinstance(error, CorrespondenceValidationError):
-        details.update(code="invalid_correspondence", message=str(error))
-    elif isinstance(error, ReviewConflictError):
-        details.update(code="conflict", message="Read ontology_review_query and reconcile the source, graph and review changes; do not just replace the state revision.",
-                       document=error.document, expected_state_revision=error.expected_revision,
-                       current_state_revision=error.current_revision)
-    elif isinstance(error, ReviewCorruptError):
-        details.update(code="review_corrupt", message="Review history is invalid; preserve it and inspect before retrying.")
-    elif isinstance(error, ReviewLimitError):
-        details.update(code="review_limit", message="A review or source-history limit was reached; existing records are preserved.")
-    elif isinstance(error, ReviewValidationError):
-        details.update(code="invalid_argument" if operation.startswith(("ontology_cleanup_", "ontology_relation_")) else "invalid_review", message=str(error))
-    elif isinstance(error, OntologyCorruptError):
-        details.update(code="ontology_corrupt", message="The derived ontology is invalid. Inspect it before regenerating.")
-    elif isinstance(error, OntologyValidationError):
-        details.update(code="invalid_ontology", message=str(error))
-    elif isinstance(error, RevisionConflictError):
-        details.update(
-            code="conflict",
-            message="Read the latest document and reconcile changes; do not just replace the revision.",
-            document=error.document,
-            expected_revision=error.expected_revision,
-            current_revision=error.current_revision,
-        )
-    elif isinstance(error, StorageBusyError):
-        details.update(
-            code="storage_busy",
-            message="The writer lock is busy. Retry later with the same submitted revision tokens.",
-            retryable=True,
-            timeout_seconds=error.timeout_seconds,
-        )
-    elif isinstance(error, DocumentTooLargeError):
-        details.update(
-            code="document_too_large",
-            message="The document exceeds the UTF-8 byte limit; it has not been truncated.",
-            limit_bytes=error.limit_bytes,
-            observed_bytes=error.observed_bytes,
-        )
-    elif isinstance(error, UnicodeError):
-        details.update(code="invalid_encoding", message="Document content must be valid UTF-8 text.")
-    elif isinstance(error, AuthorshipCorruptError):
-        details.update(code="authorship_corrupt", message="The preserved authorship journal is inconsistent; inspect it before writing.")
-    elif isinstance(error, (ValueError, TypeError)):
-        details.update(
-            code="invalid_argument",
-            message="Check the arguments: use a relative .md document path without symlinks and a nonblank search query.",
-        )
-    elif isinstance(error, FileNotFoundError) and operation in {
+# (예외, 오류 코드, 안내, 함께 줄 값). 위에서부터 처음 맞는 줄을 쓰므로 자식 예외를 부모인 ValueError 등보다 먼저 둔다.
+# 오류 코드·안내가 None이면 예외가 가진 code·메시지를 쓴다. 함께 줄 값은 {응답 이름: 예외 속성 이름}이다.
+_STATE = {"expected_state_revision": "expected_revision", "current_state_revision": "current_revision"}
+_SIZE = {"limit_bytes": "limit_bytes", "observed_bytes": "observed_bytes"}
+_ERRORS = (
+    (InvalidCursorError, "invalid_cursor", "Cursor does not match the selected scope.", {}),
+    (RulesetError, None, "The published ruleset is not usable; inspect its configuration, permission and revision.", {}),
+    (InputConflictError, None, "The fixed input basis changed; reconcile it before preparing or submitting again.", "details"),
+    (InputCorruptError, "input_corrupt", "The fixed input record is inconsistent; existing records are preserved.", {}),
+    (InputLimitError, "input_limit", "A fixed input or extraction limit was reached; existing records are preserved.", {}),
+    (InputValidationError, "invalid_input", "Check the stage, fixed input references and selected scope.", {}),
+    (JobConflictError, None, "Read the current job and reconcile its source, run and lease basis.", "details"),
+    (JobCorruptError, "job_corrupt", "The job record is inconsistent; existing records are preserved.", {}),
+    (JobLimitError, "job_limit", "A job or metadata limit was reached; existing records are preserved.", {}),
+    (JobValidationError, "invalid_job", "Check the analysis-job arguments and reported status.", {}),
+    (ConceptLimitError, "concept_limit", "A concept-query budget was exceeded; narrow the requested scope. Existing records are preserved.", {}),
+    (ConceptValidationError, "invalid_argument", None, {}),
+    (CorrespondenceConflictError, "conflict", "Read correspondence query/prepare and reconcile all changed evidence and decisions; do not just replace the state revision.",
+     {"correspondence_id": "document", **_STATE}),
+    (CorrespondenceCorruptError, "correspondence_corrupt", "Correspondence history is invalid; preserve it and inspect before retrying.", {}),
+    (CorrespondenceLimitError, "correspondence_limit", "A correspondence, dependency or response limit was reached; existing records are preserved.", {}),
+    (CorrespondenceValidationError, "invalid_correspondence", None, {}),
+    (ReviewConflictError, "conflict", "Read ontology_review_query and reconcile the source, graph and review changes; do not just replace the state revision.",
+     {"document": "document", **_STATE}),
+    (ReviewCorruptError, "review_corrupt", "Review history is invalid; preserve it and inspect before retrying.", {}),
+    (ReviewLimitError, "review_limit", "A review or source-history limit was reached; existing records are preserved.", {}),
+    (ReviewValidationError, "invalid_review", None, {}),
+    (OntologyCorruptError, "ontology_corrupt", "The derived ontology is invalid. Inspect it before regenerating.", {}),
+    (OntologyValidationError, "invalid_ontology", None, {}),
+    (RevisionConflictError, "conflict", "Read the latest document and reconcile changes; do not just replace the revision.",
+     {"document": "document", "expected_revision": "expected_revision", "current_revision": "current_revision"}),
+    (DocumentTooLargeError, "document_too_large", "The document exceeds the UTF-8 byte limit; it has not been truncated.", _SIZE),
+    (UnicodeError, "invalid_encoding", "Document content must be valid UTF-8 text.", {}),
+    (AuthorshipCorruptError, "authorship_corrupt", "The preserved authorship journal is inconsistent; inspect it before writing.", {}),
+    ((ValueError, TypeError), "invalid_argument",
+     "Check the arguments: use a relative .md document path without symlinks and a nonblank search query.", {}),
+)
+# 도구마다 찾지 못한 대상이 다르다. 여기 없는 도구에서 파일이 없으면 저장 오류로 본다.
+_NOT_FOUND = {name: message for message, names in (
+    ("The selected job or input is not available.", (
+        "analysis_job_input_prepare", "analysis_job_input_read", "source_extraction_submit",
+        "analysis_job_wiki_write", "analysis_job_ontology_generate", "analysis_job_result_query")),
+    ("The requested job is not available to this user.", (
+        "source_read", "analysis_job_query", "analysis_job_claim", "analysis_job_update",
+        "analysis_job_list", "analysis_job_cancel", "analysis_job_heartbeat")),
+    ("The requested document does not exist.", (
+        *CONCEPT_TOOLS, "read", "ontology_generate", "ontology_query", "ontology_connections", "ontology_context",
+        "ontology_review_query", "ontology_review", "ontology_review_undo", "ontology_policy", "ontology_policy_undo",
+        "ontology_impact")),
+    ("The requested correspondence or document does not exist.", CORRESPONDENCE_TOOLS),
+    ("The selected document, preserved version or request is not available in this scope.", (
         "wiki_list", "wiki_versions", "wiki_version_read", "wiki_restore", "knowledge_context_prepare",
-        "ontology_review_queue", "wiki_history_query", "ontology_glossary_query", "ontology_relation_create", "ontology_relation_undo", "ontology_relation_request",
-    }:
-        details.update(code="not_found", message="The selected document, preserved version or request is not available in this scope.")
-    elif isinstance(error, FileNotFoundError) and (operation.startswith("ontology_cleanup_") or operation in CONCEPT_TOOLS or operation in CORRESPONDENCE_TOOLS or operation in (
-        "read", "ontology_generate", "ontology_query", "ontology_connections", "ontology_context",
-        "ontology_review_query", "ontology_review", "ontology_review_undo", "ontology_policy", "ontology_policy_undo", "ontology_impact",
-    )):
-        details.update(code="not_found", message="The requested correspondence or document does not exist." if operation in CORRESPONDENCE_TOOLS else "The requested document does not exist.")
-    else:
-        details.update(
-            code="storage_error",
-            message="Storage operation failed. Inspect the cause before retrying.",
-            error_type=type(error).__name__,
-            errno=getattr(error, "errno", None),
-        )
+        "ontology_review_queue", "wiki_history_query", "ontology_glossary_query", "ontology_relation_create",
+        "ontology_relation_undo", "ontology_relation_request")),
+) for name in names}
+
+
+def _error_details(error: Exception, operation: str) -> dict:
+    """예외의 종류를 고정 오류 코드와 안내로 바꾼다."""
+    if isinstance(error, CatalogChangedError):
+        return {"retryable": False, "code": "catalog_changed", "requires_refresh": True,
+                "message": "Listing basis changed; restart from the first page."}
+    if isinstance(error, ResultError):
+        return {"retryable": error.code == "storage_busy", **error.details, "code": error.code,
+                "message": "The analysis result could not be accepted or confirmed; inspect its retained report and receipt before retrying."}
+    if isinstance(error, StorageBusyError):
+        return {"retryable": True, "code": "storage_busy", "timeout_seconds": error.timeout_seconds,
+                "message": "The writer lock is busy. Retry later with the same submitted revision tokens."}
+    if isinstance(error, FileNotFoundError):
+        message = _NOT_FOUND.get(operation, _NOT_FOUND["read"] if operation.startswith("ontology_cleanup_") else None)
+        if message is not None:
+            return {"retryable": False, "code": "not_found", "message": message}
+    row = next((row for row in _ERRORS if isinstance(error, row[0])), None)
+    if row is None:
+        return {"retryable": False, "code": "storage_error", "message": "Storage operation failed. Inspect the cause before retrying.",
+                "error_type": type(error).__name__, "errno": getattr(error, "errno", None)}
+    kind, code, message, fields = row
+    if kind is ReviewValidationError and operation.startswith(("ontology_cleanup_", "ontology_relation_")):
+        code = "invalid_argument"
+    details = {"retryable": False, "code": code or error.code, "message": message or str(error),
+               **(error.details if fields == "details" else {name: getattr(error, source) for name, source in fields.items()})}
+    if kind is CorrespondenceConflictError and getattr(error, "components", None):
+        details["components"] = error.components
     return details
 
 
