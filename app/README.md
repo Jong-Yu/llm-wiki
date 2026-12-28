@@ -186,7 +186,7 @@ npm run package               # 현재 OS: macOS DMG/ZIP, Windows NSIS, Linux ta
 
 0.3.0은 [0.1.3-rc.2](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.1.3-rc.2-portable)의 실시간 AI 답변·추가 질문 카드·상황별 설명/추천·AI 호출 확인 복원과 변환/분석 재시도 보완을 이어받았습니다. 이번 작업 화면은 기존 서버 API를 사용하므로 rc.2에서 새 서버 계약을 추가하지 않습니다. 구버전·다른 기기의 분석은 **AI 실행 기록**에서 찾습니다.
 
-Windows x64 포터블 0.10.1은 0.10.0에서 그림 다시 읽기, 관계 다시 추출, 변환 승인, 저장 기록 표시의 버그를 고쳤습니다. 0.10.0과 마찬가지로 비밀번호·주민등록번호 같은 값을 등록할 때 가리고, 등록한 Word 양식 그대로 산출물을 만들며, 답변 속 도식을 그림으로 보여 줍니다. PPT·PDF·Word·Excel·그림을 등록하려면 앱과 서버가 모두 0.10.0 이상이어야 합니다. 기존 앱을 완전히 종료하고 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 따로 설치하고 로그인합니다. [Windows 포터블과 SHA-256](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.10.1-portable)
+Windows x64 포터블 0.11.0은 문서를 등록하면 내 AI가 주제별 위키로 정리하고, AI 채팅이 그 위키를 먼저 읽고 답합니다. 채팅 답변은 시간 제한으로 끊기지 않고, 용어가 헷갈리면 답 아래에서 물어봅니다. 주제별 위키는 앱과 서버가 모두 0.11.0이어야 만들어집니다. 기존 앱을 완전히 종료하고 ZIP 전체를 새 폴더에 풀어 `LLM Wiki.exe`를 실행하세요. Python·OCR·Office 렌더러를 포함하며 개인 AI CLI는 따로 설치하고 로그인합니다. [Windows 포터블과 SHA-256](https://github.com/Jong-Yu/llm-wiki-releases/releases/tag/app-0.11.0-portable)
 
 Mac0.6.1 패키지는 로컬에서 검증했으나 공개하지 않았으며 현재 설치본 교체는 기존 앱 정상 종료 대기입니다. [공개·검증 기록](../docs/domains/platform/HISTORY.md#2026-11-26--등록-재설계와-060064-배포)을 따릅니다.
 
