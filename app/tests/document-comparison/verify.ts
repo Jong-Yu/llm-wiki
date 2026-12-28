@@ -1742,9 +1742,20 @@ async function verifyRegistrationFixtures(): Promise<void> {
     pathToFileURL(join(root, 'registration/index.html')).href,
   );
   await until('window.__registrationReady === true');
-  for (const phase of ['ready', 'running', 'error', 'partial', 'complete', 'error']) {
-    await js(`window.__registrationFixture.change(${JSON.stringify(phase)})`);
-    console.log(phase, await js('window.__registrationFixture.state()'));
+  // 응답을 받지 못하면 실패로 남기고, 다음 조회가 성공하면 저장된 단계로 돌아옵니다.
+  for (const [answer, phase, failed] of [
+    ['ready', 'ready', false],
+    ['running', 'running', false],
+    ['error', 'error', true],
+    ['partial', 'stopped', true],
+    ['complete', 'complete', false],
+    ['error', 'error', true],
+  ]) {
+    await js(`window.__registrationFixture.change(${JSON.stringify(answer)})`);
+    assert.deepEqual(await js('window.__registrationFixture.state()'), {
+      phase,
+      failed,
+    });
   }
   // 등록 직후 관계 추출은 자동으로 한 번만 시작되며, 이후 상태 변화나 새로고침이 다시 실행하지 않습니다.
   assert.equal(await js('window.__registrationFixture.executions()'), 1);
