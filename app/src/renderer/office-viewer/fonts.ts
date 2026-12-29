@@ -5,7 +5,7 @@ import regularUrl from 'pretendard/dist/web/static/woff2/Pretendard-Regular.woff
 type FontFace = { family: string; data: ArrayBuffer; weight: string };
 
 const KOREAN =
-  /\p{Script=Hangul}|malgun|nanum|pretendard|paperlogy|spoqa|noto sans (?:cjk )?kr/iu;
+  /\p{Script=Hangul}|malgun|gulim|dotum|apple ?(?:sd ?)?gothic|nanum|pretendard|paperlogy|spoqa|noto sans (?:cjk )?kr/iu;
 const SERIF = /바탕|명조|궁서|batang|myeongjo|gungsuh|serif/iu;
 const BOLD = /bold|black|heavy|볼드/iu;
 const SAMPLE = '가나다 한글 ABC 123';

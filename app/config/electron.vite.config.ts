@@ -4,6 +4,8 @@ import type { UserConfig } from 'electron-vite';
 import type { ConfigEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
+import { bundledNotices } from './bundledNotices';
+import { officeViewerFixes } from './officeViewerFixes';
 import { userGuideAssets } from './userGuideAssets';
 
 const appRoot = resolve(import.meta.dirname, '..');
@@ -57,7 +59,11 @@ export default defineConfig(({ command }: ConfigEnv): UserConfig => {
         },
       },
       server: { host: '127.0.0.1', port: 5173, strictPort: true },
+      // 미리 묶으면 officeViewerFixes가 개발 화면에 적용되지 않습니다.
+      optimizeDeps: { exclude: ['@silurus/ooxml'] },
       build: {
+        // 묶어 넣은 라이브러리의 라이선스를 앱과 함께 배포합니다.
+        license: { fileName: 'licenses.md' },
         rolldownOptions: {
           input: {
             index: resolve(appRoot, 'src/renderer/index.html'),
@@ -70,6 +76,8 @@ export default defineConfig(({ command }: ConfigEnv): UserConfig => {
         react(),
         tailwindcss(),
         userGuideAssets(),
+        bundledNotices(),
+        officeViewerFixes(),
         {
           name: 'wiki-content-security-policy',
           transformIndexHtml: (html: string): string =>

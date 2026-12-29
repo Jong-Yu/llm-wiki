@@ -279,8 +279,8 @@ export class SourceVisualPreviewService {
         kind: 'office',
         limited: true,
       },
-      render: (page: number): Promise<OfficePage> =>
-        document.render(page, OFFICE_PAGE_WIDTH),
+      render: (page: number, current: AbortController): Promise<OfficePage> =>
+        document.render(page, OFFICE_PAGE_WIDTH, current.signal),
       close: (): Promise<void> => {
         document.close();
         return Promise.resolve();

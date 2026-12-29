@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from core.common.sensitive import masked_places
 from core.runtime.client_platform import private_directory, write_new
@@ -97,8 +98,8 @@ def _save(image, kind, number, directory, images):
 def _render_slides(command, original, slides, numbers, directory, omitted):
     """원본 미리보기와 같은 앱 화면으로 슬라이드를 그린다. 앱은 새 창이나 저장된 설정을 열지 않는다."""
     from PIL import Image
-    work = directory / "viewer"
-    private_directory(work, exist_ok=False)
+    # 중간에 강제로 꺼져도 부모가 지우는 임시 폴더(TMPDIR) 안에 둔다.
+    work = Path(tempfile.mkdtemp(prefix="viewer-"))
     try:
         request = work / "request.json"
         write_new(request, json.dumps({"original": str(original), "directory": str(work), "numbers": numbers,

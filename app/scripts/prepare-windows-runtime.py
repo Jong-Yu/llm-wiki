@@ -207,14 +207,13 @@ OCR_MODELS = Path('python/share/llm-wiki-ocr')
 VC_RUNTIME = ('msvcp140.dll', 'msvcp140_1.dll')
 
 
-# 쓰지 않는데 큰 wheel 파일. 글자 읽기는 우리가 지정한 모델 두 개와 그림 처리만 필요하고, AVIF 그림과
+# 쓰지 않는데 큰 wheel 파일. 글자 읽기는 우리가 지정한 모델 두 개와 그림 처리만 필요하고,
 # pywin32의 편집기·도움말은 앱에서 쓰지 않는다.
 UNUSED_FILES = (
     'rapidocr/models/PP-OCRv6_det_small.onnx',
     'rapidocr/models/PP-OCRv6_rec_small.onnx',
     'rapidocr/models/ch_ppocr_mobile_v2.0_cls_mobile.onnx',
     'cv2/opencv_videoio_ffmpeg510_64.dll',
-    'PIL/_avif.cp313-win_amd64.pyd',
     'PyWin32.chm',
 )
 UNUSED_FOLDERS = ('pythonwin',)

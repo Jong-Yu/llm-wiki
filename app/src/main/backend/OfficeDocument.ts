@@ -9,7 +9,11 @@ export type OfficePage = { png: Buffer; label?: string };
 /** 열어 둔 문서 하나입니다. 다 쓰면 close로 숨은 창과 메모리를 돌려줍니다. */
 export type OfficeDocument = {
   pageCount: number;
-  render: (page: number, width: number) => Promise<OfficePage>;
+  render: (
+    page: number,
+    width: number,
+    signal?: AbortSignal,
+  ) => Promise<OfficePage>;
   close: () => void;
 };
 export type OpenOfficeDocument = (
@@ -168,6 +172,8 @@ export const openOfficeDocument: OpenOfficeDocument = async (
     // 메모리 세션은 앱이 끝날 때까지 남으므로 붙잡은 문서를 놓아 줍니다.
     if (isolated.protocol.isProtocolHandled(SCHEME))
       isolated.protocol.unhandle(SCHEME);
+    isolated.webRequest.onBeforeRequest(null);
+    isolated.setPermissionRequestHandler(null);
   };
   const run = async (script: string, stop?: AbortSignal): Promise<unknown> =>
     settle(window, window.webContents.executeJavaScript(script), stop);
@@ -189,10 +195,15 @@ export const openOfficeDocument: OpenOfficeDocument = async (
       );
     return {
       pageCount,
-      render: async (page: number, width: number): Promise<OfficePage> => {
+      render: async (
+        page: number,
+        width: number,
+        stop?: AbortSignal,
+      ): Promise<OfficePage> => {
         const image = officePageImageSchema.parse(
           await run(
             `window.officeViewer.render(${Number(page)},${Number(width)})`,
+            stop,
           ),
         );
         return { png: Buffer.from(image.png, 'base64'), label: image.label };

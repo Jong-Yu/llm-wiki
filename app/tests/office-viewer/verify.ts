@@ -97,6 +97,49 @@ async function sheets(): Promise<Buffer> {
   ]).toBuffer();
 }
 
+/**
+ * 화면을 나눌 때 빠지기 쉬운 시트들입니다. 첫 시트는 '아주 숨김'이고 둘째는 비어 있습니다.
+ * 내용은 XML로 직접 적습니다.
+ */
+async function trickySheets(only: number): Promise<Buffer> {
+  const Zip = load('jszip');
+  const zip = await Zip.loadAsync(
+    await load('write-excel-file/node')([
+      { data: [[{ value: '숨김' }]], sheet: '숨김' },
+      { data: [[{ value: '값' }]], sheet: '대상' },
+    ]).toBuffer(),
+  );
+  const book: string = await zip.file('xl/workbook.xml').async('string');
+  zip.file(
+    'xl/workbook.xml',
+    book.replace(/<sheet (?=[^>]*name="숨김")/, '<sheet state="veryHidden" '),
+  );
+  const text = (at: string, value: string): string =>
+    `<c r="${at}" t="inlineStr"><is><t>${value}</t></is></c>`;
+  const bodies = [
+    '<sheetData/>',
+    // 마지막 칸 하나 때문에 빈 화면 수천만 장을 만들지 않아야 합니다.
+    `<sheetData><row r="1">${text('A1', '처음')}</row><row r="1048576">${text('XFD1048576', '끝')}</row></sheetData>`,
+    // 화면보다 긴 합친 칸은 끝까지 볼 수 있어야 합니다.
+    `<sheetData><row r="1">${text('A1', '합친 칸')}</row></sheetData><mergeCells count="1"><mergeCell ref="A1:A60"/></mergeCells>`,
+  ];
+  zip.file(
+    'xl/worksheets/sheet2.xml',
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${bodies[only]}</worksheet>`,
+  );
+  return zip.generateAsync({ type: 'nodebuffer' });
+}
+
+/** 줄바꿈으로 자동으로 높아지는 줄 30개입니다. 줄마다 마지막 글자가 달라 빠진 줄이 드러납니다. */
+async function wrappedRows(): Promise<Buffer> {
+  return load('write-excel-file/node')(
+    Array.from({ length: 30 }, (_row: unknown, index: number) => [
+      { value: `첫 줄\n둘째 줄\n${index + 1}번째 항목`, wrap: true },
+    ]),
+    { sheet: '줄바꿈' },
+  ).toBuffer();
+}
+
 /** 문서를 열어 모든 쪽을 그리고 빈 그림이 아닌지 봅니다. */
 async function draw(
   name: string,
@@ -134,7 +177,12 @@ async function draw(
 
 async function verify(): Promise<void> {
   assert.deepEqual(
-    blocks(5, 100, (index: number): number => (index === 3 ? 250 : 40)),
+    // 40px 줄 사이에 화면보다 큰 셋째 줄이 있습니다.
+    blocks(
+      5,
+      100,
+      (index: number): number => [0, 40, 80, 330, 370, 410][index - 1],
+    ),
     [
       { start: 1, count: 2 },
       { start: 3, count: 1 },
@@ -162,6 +210,23 @@ async function verify(): Promise<void> {
   const book = await draw('fixture.xlsx', 'xlsx', await sheets());
   assert.ok(book.pictures.length >= 3);
   assert.deepEqual([...new Set(book.labels)], ['긴 표', '짧은 표']);
+  const counts: number[] = [];
+  for (const only of [0, 1, 2]) {
+    const tricky = await openOfficeDocument('xlsx', await trickySheets(only));
+    try {
+      counts.push(tricky.pageCount);
+      assert.equal((await tricky.render(1, 640)).label, '대상');
+      await assert.rejects(
+        tricky.render(1, 640, AbortSignal.abort()),
+        /preview_cancelled/,
+      );
+    } finally {
+      tricky.close();
+    }
+  }
+  assert.deepEqual(counts, [1, 2, 2]);
+  const wrapped = await draw('wrapped.xlsx', 'xlsx', await wrappedRows());
+  assert.ok(wrapped.pictures.length >= 2);
   assert.equal(hits, 0);
   server.close();
 
@@ -173,7 +238,9 @@ async function verify(): Promise<void> {
     openOfficeDocument('docx', await pages(outside), AbortSignal.abort()),
     /preview_cancelled/,
   );
-  console.log('PASS Office pages, hidden slide, sheets, isolation and failures');
+  console.log(
+    'PASS Office pages, hidden slide, sheets, isolation and failures',
+  );
 }
 
 registerOfficeScheme(protocol);

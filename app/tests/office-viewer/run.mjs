@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import electron from 'electron';
+import { officeViewerFixes } from '../../config/officeViewerFixes.ts';
 
 // 앱과 같은 코드·창 화면으로 합성 문서를 그립니다. 다른 파일을 눈으로 볼 때:
 // WIKI_OFFICE_OUTPUT=<폴더> node tests/office-viewer/run.mjs <파일>...
@@ -26,6 +27,7 @@ try {
       base: './',
       logLevel: 'error',
       resolve: { alias },
+      plugins: [officeViewerFixes()],
       build: {
         outDir: join(temporary, 'renderer'),
         rolldownOptions: {

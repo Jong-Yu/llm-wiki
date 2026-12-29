@@ -1,6 +1,6 @@
 import { app } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { z } from 'zod';
 import { openOfficeDocument } from './backend/OfficeDocument';
 
@@ -33,10 +33,13 @@ export function officePagesRequest(): string | null {
  * 결과는 같은 폴더의 result.json에 적고, 켜져 있는 앱과 설정 폴더를 나누지 않습니다.
  */
 export async function renderOfficePages(requestFile: string): Promise<void> {
+  // 기다리기 전에 정해야 켜져 있는 앱의 설정을 열지 않습니다.
+  const profile = join(dirname(requestFile), 'viewer-profile');
+  app.setPath('userData', profile);
+  app.setPath('sessionData', profile);
   const request = requestSchema.parse(
     JSON.parse(await readFile(requestFile, 'utf8')),
   );
-  app.setPath('userData', join(request.directory, 'viewer-profile'));
   if (process.platform === 'darwin') app.setActivationPolicy('prohibited');
   await app.whenReady();
   const document = await openOfficeDocument(

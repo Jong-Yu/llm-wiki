@@ -106,7 +106,7 @@ def check_color(image, number):
         raise ValueError(f"page_color_mismatch_{number}")
 
 
-def slide_reading(application, scratch, output):
+def slide_reading(application, scratch, output, legacy):
     """실제 앱 실행 파일이 AI에 붙일 PPT 쪽 그림을 숨긴 슬라이드까지 그리는지 확인한다."""
     import asyncio
     from PIL import Image
@@ -118,7 +118,9 @@ def slide_reading(application, scratch, output):
     os.environ["WIKI_OFFICE_PAGES_COMMAND"] = json.dumps([str(application)])
     started = time.monotonic()
     images, omitted, method = asyncio.run(page_images.render_owned(source, "slides", [1, 2, 3], directory))
-    if method != "app_viewer" or omitted or len(images) != 3:
+    # 0.11.0까지의 공개 ZIP은 함께 든 LibreOffice로 그린다.
+    expected = "libreoffice_pdf+pdfium" if legacy else "app_viewer"
+    if method != expected or omitted or len(images) != 3:
         raise ValueError("slide_images_missing")
     for number, item in enumerate(images, 1):
         with Image.open(item["path"]) as image:
@@ -330,7 +332,8 @@ def native(runtime, output, application=None):
                 if not evidence["picture_reading"]["ok"]:
                     raise ValueError("picture_reading_failed")
             if application:
-                evidence["slides"] = slide_reading(application, Path(scratch), output)
+                legacy = "office_version" in json.loads((runtime / "runtime-manifest.json").read_text(encoding="utf-8"))
+                evidence["slides"] = slide_reading(application, Path(scratch), output, legacy)
                 write_json(output / "native-result.json", evidence)
             images = []
             for number in range(1, 4):
