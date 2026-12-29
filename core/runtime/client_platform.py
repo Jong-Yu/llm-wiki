@@ -195,7 +195,7 @@ def write_new(path, raw):
         stream.write(raw)
 
 
-def read_private(value, maximum, *, single_link=True):
+def read_private(value, maximum):
     path = _path(value)
     if is_windows():
         _, _, files, _, _ = _win()
@@ -214,7 +214,7 @@ def read_private(value, maximum, *, single_link=True):
     with os.fdopen(fd, "rb") as stream:
         info = os.fstat(stream.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid()
-                or single_link and info.st_nlink != 1):
+                or info.st_nlink != 1):
             raise ClientPlatformError("private_file_required")
         raw = stream.read(maximum + 1)
         after = os.fstat(stream.fileno())

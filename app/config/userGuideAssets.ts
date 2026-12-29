@@ -109,14 +109,7 @@ export function userGuideAssets(): Plugin {
             return;
           }
           response.setHeader('Cache-Control', 'no-store');
-          response.setHeader(
-            'Content-Type',
-            name.endsWith('.html')
-              ? 'text/html; charset=utf-8'
-              : name.endsWith('.js')
-                ? 'text/javascript; charset=utf-8'
-                : 'image/png',
-          );
+          response.setHeader('Content-Type', 'text/html; charset=utf-8');
           response.end(await guideAsset(name));
         })().catch(next);
       });

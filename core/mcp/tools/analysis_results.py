@@ -8,11 +8,11 @@ from mcp.types import CallToolResult, ToolAnnotations
 from pydantic import Field, JsonValue, StrictBool, StrictStr, model_validator
 from typing import Annotated, Literal
 
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import reauthorize, require_scope
 from core.mcp.results import _access_error, _invoke
 from core.mcp.schemas import NullableTextInput, SourceRevisionInput
 from core.mcp.validation import validate_model_arguments
-from core.mcp.tools.extraction import Identifier, InputModel, MAX_TOOL_BYTES, _authorize
+from core.mcp.tools.extraction import Identifier, InputModel, MAX_TOOL_BYTES
 from core.modules.access.policy import AccessDenied, PolicyError
 
 
@@ -77,19 +77,16 @@ def validate_arguments(name, arguments):
     return validate_model_arguments(name, arguments, _MODELS, maximum=MAX_TOOL_BYTES)
 
 
-def _register_result_tools(server, get_store):
+def _register_result_tools(server):
     # ToolAnnotations는 클라이언트에 읽기/변경 동작을 안내한다. 실제 허가는 서버의 정책이 판단한다.
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
     mutation = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
     def invoke(operation, action, response_mode="full"):
-        # 현재 요청에 연결된 scope에는 서버가 확인한 사용자/tenant/저장소가 들어 있다.
-        scope = _authorized_scope.get()
-        if scope is None:
-            return _access_error("access_denied")
         from core.modules.analysis_results.store import ResultStore
         try:
-            store = get_store()
+            scope = require_scope()
+            store = scope.store
             # lambda는 서비스를 실행할 짧은 함수다. _invoke가 공통 성공/오류 응답 형식으로 감싼다.
             return _invoke(store, operation, lambda: action(ResultStore(store, server.rulesets), scope),
                            response_mode=response_mode)
@@ -133,7 +130,7 @@ def _register_result_tools(server, get_store):
             expected_job_revision=expected_job_revision, bundle_id=bundle_id,
             bundle_revision=bundle_revision, request_id=request_id, document=document,
             content=content, content_ref=content_ref, expected_revision=expected_revision, execution=execution,
-            diagnostics=diagnostics, save=save, authorize=_authorize), response_mode)
+            diagnostics=diagnostics, save=save, authorize=reauthorize), response_mode)
 
     # 실제 위키에 묶인 원시 그래프를 제출한다. 기본값 적용 전 검사와 전체 저장은 ResultStore가 처리한다.
     @server.tool(annotations=mutation, structured_output=False)
@@ -174,7 +171,7 @@ def _register_result_tools(server, get_store):
             bundle_revision=bundle_revision, request_id=request_id, document=document,
             expected_revision=expected_revision, expected_state_revision=expected_state_revision,
             submission=submission, execution=execution, diagnostics=diagnostics, save=save,
-            authorize=_authorize), response_mode)
+            authorize=reauthorize), response_mode)
 
     # 제출 hash·검사 보고·영수증·현재 출력 상태를 조회한다. 확인 대기 요청을 다시 저장하지 않는다.
     @server.tool(annotations=read_only, structured_output=False)
@@ -192,4 +189,4 @@ def _register_result_tools(server, get_store):
         Legacy reports without per-rule results must not be treated as per-rule passes.
         """
         return invoke("analysis_job_result_query", lambda results, scope: results.query(
-            job_id, tenant=scope.tenant, user_id=scope.user_id, request_id=request_id, authorize=_authorize), response_mode)
+            job_id, tenant=scope.tenant, user_id=scope.user_id, request_id=request_id, authorize=reauthorize), response_mode)

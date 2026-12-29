@@ -1,5 +1,8 @@
 """검증된 접근 범위의 공개 필드와 현재성 비교. 인증 판단은 AccessPolicy가 맡는다."""
 
+from hashlib import sha256
+import json
+
 
 def access_dict(scope):
     value = {name: getattr(scope, name) for name in (
@@ -25,3 +28,8 @@ def access_basis(scope):
         # 전체 정책 감사 값은 보존하지만 다른 사용자의 변경은 본인의 접근 변경이 아니다.
         value.pop("policy_revision")
     return value
+
+
+def scope_key(scope):
+    """목록 페이지를 같은 사용자/관점/정책 범위에 묶을 지문. 접근 권한 자체는 아니다."""
+    return sha256(json.dumps(access_basis(scope), sort_keys=True).encode()).hexdigest()

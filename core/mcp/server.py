@@ -1,7 +1,7 @@
 """SDK 호출 방어와 역할 묶음 적용. 도구와 저장소 연결은 tenant.py가 맡는다."""
 
 # MCP는 AI 클라이언트가 함수를 도구처럼 호출하는 통신 방식이다.
-# 이 파일은 입력 방어만 맡고, 사용자/tenant별 입구는 tenant.py가 확장한다.
+# 이 파일은 입력 방어와 역할 제한만 맡고, 인증된 사용자/tenant별 입구와 도구 등록은 tenant.py가 맡는다.
 # 실제 문서·그래프 저장은 tools/ 어댑터를 거쳐 modules/의 Store가 수행한다.
 
 from mcp.server import MCPServer
@@ -71,10 +71,11 @@ class WikiMCPServer(MCPServer):
 
     async def call_tool(self, name: str, arguments: dict, context=None):
         # async/await는 다른 요청을 처리할 수 있도록 제어를 양보하는 호출 방식이다.
-        # SDK가 입력을 자동 변환하기 전에 검사해야 문자열과 원래 JSON 값을 구분할 수 있다.
         arguments, blocked = self.toolset_check(name, arguments, context)
-        if blocked is not None:
-            return blocked
+        return blocked if blocked is not None else await self._call_checked(name, arguments, context)
+
+    async def _call_checked(self, name: str, arguments: dict, context):
+        """toolset_check를 통과한 호출만 받는다. SDK 변환 전에 원래 JSON 값을 검사하고 실행한다."""
         if name == GUIDANCE_TOOL and not valid_tool_arguments(arguments):
             return _invalid_argument("task must be 'catalog' or a workflow name listed by task=catalog.")
         if name == GUIDANCE_TOOL and arguments.get("task", "catalog") == "catalog":

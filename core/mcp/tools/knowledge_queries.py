@@ -10,12 +10,11 @@ from core.api.v1.knowledge.schemas import (
 )
 from core.api.v1.knowledge.glossary_schemas import GlossaryRequest
 from core.common.access import access_dict
-from core.modules.access.policy import AccessDenied
 from core.modules.knowledge.aggregation import (
     MAX_LOOKUP_DOCUMENTS, history_query, lookup_question, prepare_question, review_queue,
 )
 from core.modules.knowledge.concepts import ConceptStore
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import require_scope
 from core.mcp.results import _invoke
 
 KNOWLEDGE_QUERY_TOOLS = {
@@ -69,14 +68,12 @@ def validate_arguments(name, arguments):
     return True
 
 
-def _register_knowledge_query_tools(server, get_store):
+def _register_knowledge_query_tools(server):
     read = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
 
     def invoke(name, action, **fields):
-        scope = _authorized_scope.get()
-        if scope is None:
-            raise AccessDenied()
-        store = get_store()
+        scope = require_scope()
+        store = scope.store
         body = _MODELS[name].model_validate(fields)
         return _invoke(store, name, lambda: action(
             store, access_dict(scope), **body.model_dump(exclude={"profile"})))

@@ -12,7 +12,7 @@ from mcp.types import Tool, ToolAnnotations
 from core.common.access import access_dict
 from core.modules.access.policy import AccessDenied, AccessPolicy, PolicyError
 from core.runtime.http_security import bearer
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import request_access
 from core.mcp.presentation import TOOL_TITLES
 from core.mcp.results import _access_error, _result
 from core.mcp.validation import _invalid_argument, describe_argument_error, field_list
@@ -28,7 +28,7 @@ from core.mcp.tools.documents import _register_document_tools
 from core.mcp.tools.ontology import _register_impact_tool, _register_ontology_tools
 from core.mcp.tools.reviews import _register_review_tools
 from core.mcp.tools.cleanup import CLEANUP_TOOLS, _register_cleanup_tools
-from core.mcp.tools.analysis_jobs import _job_authorizer, _register_analysis_job_tools, validate_arguments as validate_job_arguments
+from core.mcp.tools.analysis_jobs import _register_analysis_job_tools, validate_arguments as validate_job_arguments
 from core.mcp.tools.analysis_results import RESULT_TOOLS, _register_result_tools, validate_arguments as validate_result_arguments
 from core.mcp.tools.document_management import (
     DOCUMENT_MANAGEMENT_TOOLS, _register_document_management_tools,
@@ -46,7 +46,6 @@ from core.mcp.tools.extraction import (
     EXTRACTION_PROFILE_TOOLS, _register_extraction_tools, initial_permission,
     validate_arguments as validate_extraction_arguments,
 )
-from core.modules.documents.store import WikiStore
 
 
 _TOOL_PERMISSIONS = {
@@ -129,29 +128,21 @@ class TenantMCPServer(WikiMCPServer):
         self.policy = policy
         self.rulesets = rulesets
         self._stdio_token = token
-        _register_document_tools(self, self._store)
-        _register_ontology_tools(self, self._store)
-        _register_document_management_tools(self, self._store)
-        _register_knowledge_query_tools(self, self._store)
-        _register_authored_relation_tools(self, self._store)
-        _register_impact_tool(self, self._store)
-        _register_review_tools(self, self._store)
-        _register_cleanup_tools(self, self._store)
-        _register_correspondence_tools(self, self._store)
-        _register_concept_tools(self, self._store)
-        _register_analysis_job_tools(self, self._store)
-        _register_extraction_tools(self, self._store)
-        _register_result_tools(self, self._store)
+        _register_document_tools(self)
+        _register_ontology_tools(self)
+        _register_document_management_tools(self)
+        _register_knowledge_query_tools(self)
+        _register_authored_relation_tools(self)
+        _register_impact_tool(self)
+        _register_review_tools(self)
+        _register_cleanup_tools(self)
+        _register_correspondence_tools(self)
+        _register_concept_tools(self)
+        _register_analysis_job_tools(self)
+        _register_extraction_tools(self)
+        _register_result_tools(self)
         register_guidance(self)
         self.use_toolset(toolset)
-
-    @staticmethod
-    def _store() -> WikiStore:
-        # staticmethod는 self 없이 호출한다. 저장소는 서버 전역 변수가 아닌 현재 요청 문맥에서 얻는다.
-        scope = _authorized_scope.get()
-        if scope is None:
-            raise AccessDenied()
-        return scope.store
 
     def _credential(self, context) -> str | None:
         # 로컬 stdio는 서버에 설정한 개인 토큰, HTTP는 현재 요청의 Bearer 값을 사용한다.
@@ -257,7 +248,7 @@ class TenantMCPServer(WikiMCPServer):
                 return blocked
             if name == GUIDANCE_TOOL:
                 await anyio.to_thread.run_sync(self.policy.authenticate, credential)
-                return await super().call_tool(name, arguments, context)
+                return await self._call_checked(name, arguments, context)
             if name == "access_context":
                 info = await anyio.to_thread.run_sync(self.policy.describe, credential)
                 return _invalid_argument("access_context takes no arguments.") if arguments else _result({"ok": True, **info})
@@ -315,8 +306,6 @@ class TenantMCPServer(WikiMCPServer):
                     name, arguments, definition.input_schema, self.argument_validator(name, supplied)))
             if name in ("ontology_query", "ontology_context", "ontology_review_query", "ontology_impact"):
                 supplied.update(domain=scope.domain or "", viewpoint=scope.viewpoint or "")
-            binding = _authorized_scope.set(scope)
-            # set의 반환 토큰을 보관해 finally에서 reset한다. 동시 요청의 신원이 섞이지 않게 한다.
             current_job_access = {}
             def current_job_actor(required_permission=None):
                 # 실제 변경 직전에 현재 정책을 다시 읽는 콜백이다. 접수 때 허가를 계속 쓰지 않는다.
@@ -327,13 +316,8 @@ class TenantMCPServer(WikiMCPServer):
                 actor = access_dict(current)
                 current_job_access.update(actor)
                 return actor
-            job_binding = _job_authorizer.set(current_job_actor)
-            try:
-                result = await super().call_tool(name, supplied, context)
-            finally:
-                # 실패·취소 경로에서도 이 호출의 권한 문맥을 남기지 않는다.
-                _authorized_scope.reset(binding)
-                _job_authorizer.reset(job_binding)
+            with request_access(scope, current_job_actor):
+                result = await self._call_checked(name, supplied, context)
             if result.structured_content is not None:
                 # 적용한 사용자/tenant/관점/정책 버전만 응답에 덧붙인다. 인증 토큰은 포함하지 않는다.
                 return _result({**result.structured_content, "access": current_job_access or access_dict(scope)})

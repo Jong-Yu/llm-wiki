@@ -7,7 +7,7 @@ from pathlib import Path
 
 from core.client.source_check import check_source
 from core.client.transport import AnalysisClientError
-from tools.cli_io import cancellation_file
+from tools.cli_io import AI_PROVIDERS, cancellation_file
 
 
 def main():
@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--cancel-file", type=Path)
     parser.add_argument("--ocr", choices=["auto", "never", "always"], default="auto")
     parser.add_argument("--ocr-language", default="eng")
-    parser.add_argument("--ai-provider", choices=("codex", "claude"))
+    parser.add_argument("--ai-provider", choices=AI_PROVIDERS)
     parser.add_argument("--ai-cli")
     parser.add_argument("--ai-model")
     args = parser.parse_args()

@@ -10,34 +10,25 @@ from pydantic import Field, StrictStr
 from core.common.access import access_dict
 
 from core.modules.access.policy import AccessDenied, PolicyError
-from core.mcp.request_context import _authorized_scope
+from core.mcp.request_context import reconfirm, require_scope
 from core.mcp.results import _access_error, _invoke
 from core.mcp.schemas import SourceRevisionInput
 from core.modules.reviews.store import ReviewStore
-from core.modules.reviews.values import actor_basis
-from .analysis_jobs import _job_authorizer
 
 
 # 검토 조회·변경·되돌림 도구를 같은 ReviewStore에 연결한다.
-def _register_review_tools(server, get_store):
+def _register_review_tools(server):
     """Review mutations exist only on the individually authenticated tenant server."""
     read_only = ToolAnnotations(read_only_hint=True, destructive_hint=False, open_world_hint=False)
     mutation = ToolAnnotations(read_only_hint=False, destructive_hint=True, open_world_hint=False)
 
     # 현재 요청의 인증된 사용자/tenant/관점을 꺼낸다. 사용자 입력의 이름을 작성자로 믿지 않는다.
     def actor():
-        scope = _authorized_scope.get()
-        if scope is None:
-            raise AccessDenied()
-        return access_dict(scope)
+        return access_dict(require_scope())
 
     def guard(permission):
-        expected = actor()
-        def recheck():
-            callback = _job_authorizer.get()
-            if callback is None or actor_basis(callback(permission)) != actor_basis(expected):
-                raise AccessDenied()
-        return recheck
+        scope = require_scope()
+        return lambda: reconfirm(scope, permission)
 
     def invoke(store, operation, action, response_mode):
         try:
@@ -76,7 +67,7 @@ def _register_review_tools(server, get_store):
         Changed source/graph leaves old decisions in history needing renewed review.
         Do not use array positions or transient extraction IDs as editing targets.
         """
-        store = get_store()
+        store = require_scope().store
         return _invoke(store, "ontology_review_query", lambda: ReviewStore(store).query(
             document, domain=domain or None, viewpoint=viewpoint or None,
         ))
@@ -108,7 +99,7 @@ def _register_review_tools(server, get_store):
         not that a person manually performed this action. Conflict requires reread
         and reconciliation. Success with cleanup warnings must not be retried.
         """
-        store = get_store()
+        store = require_scope().store
         return invoke(store, "ontology_review", lambda: ReviewStore(store).review(
             document, action=action, claim_id=claim_id, expected_state_revision=expected_state_revision,
             reason=reason, replacement=replacement, actor=actor(), before_commit=guard("ontology_review"),
@@ -130,7 +121,7 @@ def _register_review_tools(server, get_store):
         or a later decision on the same claim prevents unsafe undo. Reconcile
         conflicts; do not merely exchange revision values or retry a saved undo.
         """
-        store = get_store()
+        store = require_scope().store
         return invoke(store, "ontology_review_undo", lambda: ReviewStore(store).undo(
             document, event_id=event_id, expected_state_revision=expected_state_revision,
             reason=reason, actor=actor(), before_commit=guard("ontology_review"),
@@ -171,7 +162,7 @@ def _register_review_tools(server, get_store):
         Conflict requires rereading and reconciling; a successful save with cleanup
         warnings must not be retried. Inspect event_id/state_revision in the result.
         """
-        store = get_store()
+        store = require_scope().store
         return invoke(store, "ontology_policy", lambda: ReviewStore(store).policy(
             document, claim_id=claim_id, expected_state_revision=expected_state_revision,
             reason=reason, replacement=replacement, entities=entities, actor=actor(), before_commit=guard("ontology_policy"),
@@ -194,7 +185,7 @@ def _register_review_tools(server, get_store):
         or changed source/generation require reconciliation; never swap revisions
         or retry an already successful undo. This is not source-document editing.
         """
-        store = get_store()
+        store = require_scope().store
         return invoke(store, "ontology_policy_undo", lambda: ReviewStore(store).policy_undo(
             document, event_id=event_id, expected_state_revision=expected_state_revision,
             reason=reason, actor=actor(), before_commit=guard("ontology_policy"),

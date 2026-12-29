@@ -41,15 +41,13 @@ async function run(command, commandArgs, options = {}) {
     stdio: options.capture ? ['ignore', 'pipe', 'pipe'] : 'inherit',
   });
   let stdout = '';
-  let stderr = '';
   let spawnError;
   let cancelledTree = Promise.resolve();
   child.stdout?.setEncoding('utf8').on('data', (data) => {
     stdout += data;
   });
-  child.stderr?.setEncoding('utf8').on('data', (data) => {
-    stderr += data;
-  });
+  // 내용은 쓰지 않지만 파이프가 차서 자식이 멈추지 않도록 비웁니다.
+  child.stderr?.resume();
   child.once('error', (error) => {
     spawnError = error;
   });
@@ -78,7 +76,7 @@ async function run(command, commandArgs, options = {}) {
   cancelChild = null;
   assertContinuing();
   if (spawnError) throw spawnError;
-  const result = { status, stdout, stderr };
+  const result = { status, stdout };
   if (result.status !== 0 && !options.allowFailure) {
     throw new Error(`${command} ${commandArgs.join(' ')} 실패`);
   }

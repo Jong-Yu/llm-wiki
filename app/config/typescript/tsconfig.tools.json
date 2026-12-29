@@ -16,6 +16,5 @@
     "../../src/main/env.d.ts",
     "../../tests/**/*.ts",
     "../../tests/**/*.tsx"
-  ],
-  "exclude": ["../../tests/*-proposal/**"]
+  ]
 }

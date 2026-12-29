@@ -10,6 +10,7 @@
 import argparse
 from collections import Counter
 from copy import deepcopy
+from functools import cached_property
 from hashlib import sha256
 import json
 import os
@@ -262,12 +263,13 @@ class _Tree:
         except (OSError, ValueError, RuntimeError):
             return False
 
-    @property
+    @cached_property
     def manifest(self):
-        return [deepcopy(self.rows[name]) for name in sorted(self.rows)]
+        return [self.rows[name] for name in sorted(self.rows)]
 
+    @cached_property
     def signature(self):
-        # 소유권·권한은 ownership()에서 따로 대조한다. 내용 지문은 이전 보고서와 같은 모양으로 둔다.
+        # 소유권·권한은 ownership에서 따로 대조한다. 내용 지문은 이전 보고서와 같은 모양으로 둔다.
         rows = [{key: value for key, value in row.items() if key not in {"device", "inode", "uid", "gid", "mode"}}
                 for row in self.manifest if row.get("kind") != "operational_lock"]
         nonempty = {"" if Path(row["path"]).parent == Path(".") else Path(row["path"]).parent.as_posix()
@@ -277,6 +279,7 @@ class _Tree:
                 row["empty"] = row["path"] not in nonempty
         return rows
 
+    @cached_property
     def ownership(self):
         return [{key: row[key] for key in ("path", "uid", "gid", "mode")} for row in self.manifest
                 if row["type"] in {"directory", "file"} and row.get("kind") != "operational_lock"]
@@ -504,8 +507,8 @@ def _comparison(source, target):
     identities = {(row["device"], row["inode"]) for row in source.rows.values() if row["type"] == "file"}
     independent = not any((row["device"], row["inode"]) in identities
                           for row in target.rows.values() if row["type"] == "file")
-    equal = source.signature() == target.signature()
-    different = _ownership_differences(source.ownership(), target.ownership())
+    equal = source.signature == target.signature
+    different = _ownership_differences(source.ownership, target.ownership)
     return {"status": "matched" if equal and independent and not any(different.values()) else "blocked",
             "content_equal": equal, "independent_inodes": independent,
             "ownership_equal": not different["owner"], "permissions_equal": not different["permissions"]}
@@ -609,7 +612,7 @@ def _inventory(summary, details, source, target, tenant, limits):
             inspected, tenants = _inspect(tree, tenant)
             summary[label] = inspected
             details["trees"][label] = {"root": str(tree.root), "manifest": tree.manifest,
-                "signature": tree.signature(), "ownership": tree.ownership(), **tenants, "errors": tree.errors}
+                "signature": tree.signature, "ownership": tree.ownership, **tenants, "errors": tree.errors}
             if tree.errors:
                 summary["blockers"].extend(label + ":" + code for code in sorted({row["code"] for row in tree.errors}))
         except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
@@ -627,7 +630,7 @@ def _inventory(summary, details, source, target, tenant, limits):
                     summary["blockers"].append("copy_" + name + "_changed")
             # 어느 파일이 다른지는 비공개 보고서에만 남긴다.
             details["ownership_differences"] = _ownership_differences(
-                trees["source"].ownership(), trees["target"].ownership())
+                trees["source"].ownership, trees["target"].ownership)
     return trees
 
 
@@ -775,8 +778,8 @@ def check_transition(source, *, tenant, target=None, baseline=None, policy=None,
     if any(item and item["unknown_files"] for item in (summary["source"], summary["target"])):
         summary["manual_gates"]["unclassified_files_preservation_and_purpose"] = "unverified"
     summary["blockers"] = sorted(set(summary["blockers"]))
-    details["summary"] = deepcopy(summary)
     if report is not None:
+        details["summary"] = deepcopy(summary)
         try:
             summary["report_written"], summary["report_cleanup_warning"] = _private_report(report, details, effective["report_bytes"], protected_roots)
         except (OSError, ValueError, TypeError, RuntimeError):

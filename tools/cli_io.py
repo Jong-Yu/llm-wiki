@@ -10,6 +10,9 @@ import tempfile
 import threading
 
 
+AI_PROVIDERS = ("codex", "claude")
+
+
 def emit_json(value):
     """JSONL 공개 결과만 출력하며 비표준 NaN과 버퍼 지연을 허용하지 않는다."""
     print(json.dumps(value, ensure_ascii=False, allow_nan=False), flush=True)
@@ -17,7 +20,7 @@ def emit_json(value):
 
 def add_ai_arguments(parser, *, default_timeout=900):
     """각 개인 CLI가 같은 제공자·실행 경로·모델 옵션을 받게 한다."""
-    parser.add_argument("--ai-provider", choices=("codex", "claude"), default="codex")
+    parser.add_argument("--ai-provider", choices=AI_PROVIDERS, default="codex")
     parser.add_argument("--ai-cli", help="Selected provider's executable; defaults to its name.")
     parser.add_argument("--ai-model")
     parser.add_argument("--ai-timeout", type=float, default=default_timeout)

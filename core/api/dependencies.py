@@ -3,14 +3,12 @@
 
 """현재 정책 인가를 동기 업무 실행과 같은 작업 스레드에서 수행한다."""
 
-from hashlib import sha256
-import json
 from typing import Annotated
 from uuid import uuid4
 from fastapi import Depends, Request, Security
 from fastapi.security import HTTPBearer
 
-from core.common.access import access_basis, access_dict
+from core.common.access import access_dict, scope_key  # noqa: F401  라우터들이 함께 가져간다.
 from core.common.read_metrics import span
 from core.common.sensitive import mask_value
 from core.runtime.http_security import bearer
@@ -37,11 +35,6 @@ def authorize_source(request: Request, tenant: str, token: Annotated[str, Depend
 
 # scope 객체에서 응답에 넣을 접근 정보만 dict로 옮긴다.
 access_value = access_dict
-
-
-# 목록 페이지를 같은 사용자/관점/정책 범위에 묶을 지문을 만든다. 접근 권한 자체는 아니다.
-def scope_key(scope):
-    return sha256(json.dumps(access_basis(scope), sort_keys=True).encode()).hexdigest()
 
 
 # 업무 결과를 data 아래에, 이번 응답 추적 ID를 meta 아래에 넣는다.

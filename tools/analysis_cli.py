@@ -1,4 +1,4 @@
-# 사람이 입력한 명령줄 옵션을 core.client.analysis.prepare에 연결하는 개발용 명령이다.
+# 명령줄과 PC 앱이 개인 분석을 실행하는 입구다. 옵션을 core.client.analysis.prepare에 연결한다.
 # asyncio.run은 비동기 인계 흐름을 실행하고, 성공은 stdout JSON, 실패 안내는 stderr JSON으로 출력한다.
 
 """작업 PC에서 원본을 받거나 명시적으로 개인 AI 분석·저장까지 실행한다."""
