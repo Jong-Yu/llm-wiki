@@ -53,17 +53,19 @@ class MissingDecisionBatchTests(ServerFixture):
         original = store.read("example.md")
         saved = store.save("example.md", original.content + "1", expected_revision=original.revision)
         kept = saved.history_path
-        # 이력은 이름이 뒤인 것부터 한 쪽에 50개씩 읽는다. 찾는 판본이 20쪽의 끝과 21쪽의 처음에 오게 앞을 채운다.
-        for edit in range(1000):
+        # 이력은 이름이 뒤인 것부터 한 쪽에 50개씩 읽는다. 찾는 판본이 20쪽의 끝에 오게 앞을 채운다.
+        for edit in range(999):
             (kept.parent / f"99999999T000000000000Z-{edit:032x}.md").write_text(f"later {edit}\n")
-            if edit >= 998:
-                with self.subTest(later=edit + 1), patch.object(
-                        proposals, "list_versions", side_effect=proposals.list_versions) as listed:
-                    prior = self.proposals._capture("example.md", [])["previous"]
-                    self.assertEqual(prior["source_restoration"], "restored_history")
-                    self.assertEqual(prior["source"]["revision"], original.revision)
-                    self.assertEqual(prior["source"]["content"], original.content)
-                    self.assertEqual(listed.call_count, 20 if edit == 998 else 21)
+        for pages in (20, 21):
+            with self.subTest(pages=pages), patch.object(
+                    proposals, "list_versions", side_effect=proposals.list_versions) as listed:
+                prior = self.proposals._capture("example.md", [])["previous"]
+                self.assertEqual(prior["source_restoration"], "restored_history")
+                self.assertEqual(prior["source"]["revision"], original.revision)
+                self.assertEqual(prior["source"]["content"], original.content)
+                self.assertEqual(listed.call_count, pages)
+            # 실제로 한 번 더 고치면 찾는 판본이 21쪽의 처음으로 밀린다.
+            saved = store.save("example.md", original.content + "2", expected_revision=saved.revision)
 
     def test_optional_context_absence_is_part_of_the_basis(self):
         target = self.proposal["basis"]["documents"][0]

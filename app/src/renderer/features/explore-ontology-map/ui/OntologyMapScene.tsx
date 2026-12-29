@@ -24,6 +24,8 @@ import { OntologyGraphEdges } from './OntologyGraphEdges';
 type OntologyMapSceneProps = {
   graph: OntologyCanvasGraph;
   layout: OntologyLayout;
+  /** 보이는 범위나 방향이 바뀌면 달라집니다. 사라진 카드의 강조를 남기지 않습니다. */
+  rangeKey: string;
   nodeElements: RefObject<Map<string, HTMLButtonElement>>;
   selectedKey: string | null;
   selectedConceptKey: string | null;
@@ -48,6 +50,7 @@ const leaveDelay = 250;
 export const OntologyMapScene = memo(function OntologyMapScene({
   graph,
   layout,
+  rangeKey,
   nodeElements,
   selectedKey,
   selectedConceptKey,
@@ -60,6 +63,12 @@ export const OntologyMapScene = memo(function OntologyMapScene({
 }: OntologyMapSceneProps): JSX.Element {
   const [hoverNode, setHoverNode] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
+  const [shownRange, setShownRange] = useState(rangeKey);
+  if (shownRange !== rangeKey) {
+    setShownRange(rangeKey);
+    setHoverNode(null);
+    setHoverEdge(null);
+  }
   const clickTimer = useRef<number | undefined>(undefined);
   const nodeLeaveTimer = useRef<number | undefined>(undefined);
   const edgeLeaveTimer = useRef<number | undefined>(undefined);

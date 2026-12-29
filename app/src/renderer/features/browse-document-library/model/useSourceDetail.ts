@@ -49,16 +49,18 @@ export function useSourceDetail(
       }
     }
   });
-  /** 보이던 내용을 비우고 처음부터 다시 읽습니다. */
+  /** 원본을 다시 읽습니다. 연결 문서 목록은 새 목록이 올 때까지 그대로 둡니다. */
   function reload(): void {
     setDetail(null);
-    setLinked(null);
     setError('');
     setLoadingLinks(false);
     preview.close();
     setRefresh((value: number): number => value + 1);
   }
-  const connectionChanged = useEffectEvent((): void => reload());
+  const connectionChanged = useEffectEvent((): void => {
+    setLinked(null);
+    reload();
+  });
   useEffect((): (() => void) => {
     const request = ++generation.current;
     void loadSource(request);

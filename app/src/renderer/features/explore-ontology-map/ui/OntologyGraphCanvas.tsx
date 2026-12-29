@@ -236,6 +236,7 @@ function OntologyGraphViewport({
             <OntologyMapScene
               graph={graph}
               layout={layout}
+              rangeKey={`${depth}:${direction}`}
               nodeElements={nodeElements}
               selectedKey={selectedKey}
               selectedConceptKey={selectedConceptKey}

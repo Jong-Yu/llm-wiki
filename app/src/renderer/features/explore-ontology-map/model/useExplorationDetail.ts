@@ -35,6 +35,8 @@ export function useExplorationDetail({
   onScopeLost,
 }: UseExplorationDetailOptions): ExplorationDetail | null {
   const [detail, setDetail] = useState<LoadedDetail | null>(null);
+  // 권한 범위가 바뀌면 이전 범위에서 읽은 문서 내용을 들고 있지 않습니다.
+  if (detail && detail.scope !== scope) setDetail(null);
   const scopeLost = useEffectEvent(onScopeLost);
   useEffect((): (() => void) | undefined => {
     if (!scope || !document || !revision) return undefined;

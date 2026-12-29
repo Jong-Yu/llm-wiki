@@ -84,8 +84,8 @@ const noTarget = {
   view: null,
   mode: null,
   claim: null,
-  concept: null,
   document: null,
+  concept: null,
   saved: null,
 };
 
