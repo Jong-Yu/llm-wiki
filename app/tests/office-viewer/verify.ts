@@ -122,6 +122,10 @@ async function trickySheets(only: number): Promise<Buffer> {
     `<sheetData><row r="1">${text('A1', '처음')}</row><row r="1048576">${text('XFD1048576', '끝')}</row></sheetData>`,
     // 화면보다 긴 합친 칸은 끝까지 볼 수 있어야 합니다.
     `<sheetData><row r="1">${text('A1', '합친 칸')}</row></sheetData><mergeCells count="1"><mergeCell ref="A1:A60"/></mergeCells>`,
+    // 숨긴 줄에만 있는 값은 빈 화면을 만들지 않아야 합니다.
+    `<sheetData><row r="1">${text('A1', '처음')}</row><row r="1000" hidden="1">${text('A1000', '숨김')}</row></sheetData>`,
+    // 오른쪽에서 왼쪽으로 쓰는 시트에서 둘째 열을 숨겨도 먼 열이 다음 화면에 나와야 합니다.
+    `<sheetViews><sheetView rightToLeft="1" workbookViewId="0"/></sheetViews><cols><col min="2" max="2" width="0" hidden="1" customWidth="1"/></cols><sheetData><row r="1">${text('A1', '처음')}${text('AZ1', '끝')}</row></sheetData>`,
   ];
   zip.file(
     'xl/worksheets/sheet2.xml',
@@ -211,7 +215,7 @@ async function verify(): Promise<void> {
   assert.ok(book.pictures.length >= 3);
   assert.deepEqual([...new Set(book.labels)], ['긴 표', '짧은 표']);
   const counts: number[] = [];
-  for (const only of [0, 1, 2]) {
+  for (const only of [0, 1, 2, 3, 4]) {
     const tricky = await openOfficeDocument('xlsx', await trickySheets(only));
     try {
       counts.push(tricky.pageCount);
@@ -224,7 +228,7 @@ async function verify(): Promise<void> {
       tricky.close();
     }
   }
-  assert.deepEqual(counts, [1, 2, 2]);
+  assert.deepEqual(counts, [1, 2, 2, 1, 2]);
   const wrapped = await draw('wrapped.xlsx', 'xlsx', await wrappedRows());
   assert.ok(wrapped.pictures.length >= 2);
   assert.equal(hits, 0);

@@ -200,6 +200,7 @@ export const openOfficeDocument: OpenOfficeDocument = async (
         width: number,
         stop?: AbortSignal,
       ): Promise<OfficePage> => {
+        if (stop?.aborted) throw new Error('preview_cancelled');
         const image = officePageImageSchema.parse(
           await run(
             `window.officeViewer.render(${Number(page)},${Number(width)})`,

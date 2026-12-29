@@ -33,11 +33,11 @@ const fixes: Fix[] = [
     from: 'j+=n[M++];M<n.length&&M++,P=!1}else if(t==="[")',
     to: 'j+=n[M++];M<n.length&&M++}else if(t==="[")',
   },
-  // mm"분" ss"초"처럼 뒤에 초가 오면 분입니다.
+  // mm"분" ss"초"처럼 뒤에 초가 오면 분입니다. mmmm 같은 달 이름은 분이 아닙니다.
   {
     module: 'chart-number-format-',
     from: 'if(P||/^:s/i.test(t))',
-    to: 'if(P||/^:s/i.test(t)||/^"[^"]*"\\s*s/i.test(t))',
+    to: 'if(e<=2&&(P||/^:s/i.test(t)||/^"[^"]*"\\s*s/i.test(t)))',
   },
   {
     module: 'number-format-',

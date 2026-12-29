@@ -7,6 +7,7 @@ const modules = resolve(import.meta.dirname, '../node_modules');
 const notices = [
   '@silurus/ooxml/LICENSE',
   '@silurus/ooxml/THIRD_PARTY_NOTICES.md',
+  'pretendard/dist/LICENSE.txt',
 ];
 /** 앱에 함께 넣은 문서 보기 도구와 글꼴의 저작권 고지를 화면 묶음 옆에 둡니다. */
 export function bundledNotices(): Plugin {

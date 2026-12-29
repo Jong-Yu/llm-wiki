@@ -24,8 +24,9 @@ type Anchor = {
   fromRow: number;
   fromRowOff: number;
   toCol: number;
+  toColOff: number;
   toRow: number;
-  anchorTag?: string;
+  toRowOff: number;
   anchorExtCx?: number;
   anchorExtCy?: number;
 };
@@ -74,38 +75,43 @@ export function blocks(
   return result;
 }
 
-/** 그림·도형·차트가 덮는 칸입니다. 크기로 적힌 것은 끝 칸을 위치로 찾습니다. */
+/** 그림·도형·차트가 덮는 칸입니다. 끝은 끝 위치와 적힌 크기 가운데 먼 쪽입니다. */
 function anchorArea(anchor: Anchor, grid: Grid): Area {
   const end = (
     offset: Offset,
     limit: number,
     from: number,
-    shift: number,
     size: number,
+    to: number,
+    toShift: number,
   ): number => {
-    const edge = offset(from) + (shift + size) / EMU_PER_PIXEL;
+    const edge = Math.max(
+      offset(from) + size / EMU_PER_PIXEL,
+      offset(to) + toShift / EMU_PER_PIXEL,
+    );
     return last(from, limit, (index: number): boolean => offset(index) < edge);
   };
   const top = anchor.fromRow + 1;
   const left = anchor.fromCol + 1;
-  const sized =
-    anchor.anchorTag === 'oneCellAnchor' ||
-    anchor.anchorTag === 'absoluteAnchor';
   return {
     top,
     left,
-    bottom: sized
-      ? end(grid.row, LAST_ROW, top, anchor.fromRowOff, anchor.anchorExtCy ?? 0)
-      : Math.max(top, anchor.toRow + 1),
-    right: sized
-      ? end(
-          grid.col,
-          LAST_COL,
-          left,
-          anchor.fromColOff,
-          anchor.anchorExtCx ?? 0,
-        )
-      : Math.max(left, anchor.toCol + 1),
+    bottom: end(
+      grid.row,
+      LAST_ROW,
+      top,
+      anchor.fromRowOff + (anchor.anchorExtCy ?? 0),
+      anchor.toRow + 1,
+      anchor.toRowOff,
+    ),
+    right: end(
+      grid.col,
+      LAST_COL,
+      left,
+      anchor.fromColOff + (anchor.anchorExtCx ?? 0),
+      anchor.toCol + 1,
+      anchor.toColOff,
+    ),
   };
 }
 
@@ -143,9 +149,14 @@ function contents(sheet: Worksheet, grid: Grid): Area[] {
     ...sheet.charts,
     ...(sheet.shapeGroups ?? []),
   ];
-  return areas.concat(
-    anchors.map((anchor: Anchor): Area => anchorArea(anchor, grid)),
-  );
+  // 숨긴 줄이나 열에만 있는 내용은 그려지지 않으므로 화면도 만들지 않습니다.
+  return areas
+    .concat(anchors.map((anchor: Anchor): Area => anchorArea(anchor, grid)))
+    .filter(
+      (area: Area): boolean =>
+        grid.row(area.bottom + 1) > grid.row(area.top) &&
+        grid.col(area.right + 1) > grid.col(area.left),
+    );
 }
 
 /** 칸이 들어 있는 묶음의 순서입니다. */

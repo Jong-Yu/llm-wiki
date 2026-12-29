@@ -34,7 +34,10 @@ function encode(bitmap: ImageBitmap): string {
 }
 
 /** 지금 연 시트의 줄·열 시작 위치를 그리기 도구에서 읽습니다. */
-function gridOf(viewer: Pick<XlsxSheetViewer, 'getCellViewportRect'>): Grid {
+function gridOf(
+  viewer: Pick<XlsxSheetViewer, 'getCellViewportRect'>,
+  rightToLeft: boolean,
+): Grid {
   const rect = (
     row: number,
     col: number,
@@ -43,8 +46,6 @@ function gridOf(viewer: Pick<XlsxSheetViewer, 'getCellViewportRect'>): Grid {
     if (!found) throw new Error('office_sheet_layout_unavailable');
     return found;
   };
-  const first = rect(1, 1);
-  const rightToLeft = rect(1, 2).x < first.x;
   return {
     row: (index: number): number => {
       if (index <= 1_048_576) return rect(index, 1).y;
@@ -80,7 +81,10 @@ async function listSheetPages(book: XlsxWorkbook): Promise<SheetPage[]> {
         continue;
       }
       await viewer.goToSheet(sheet);
-      for (const view of sheetPages(content, gridOf(viewer)))
+      for (const view of sheetPages(
+        content,
+        gridOf(viewer, content.rightToLeft === true),
+      ))
         pages.push({ sheet, view });
     }
   } finally {
