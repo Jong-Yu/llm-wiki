@@ -34,6 +34,11 @@ def part_range(source, index, start, end):
             "sha256": sha256(source[start:end].encode("utf-8")).hexdigest()}
 
 
+def line_count(coordinates, start, end):
+    lines = coordinates["diagnostics"]
+    return bisect_right(lines, max(end - 1, start)) - bisect_right(lines, start) + 1
+
+
 def plan_range(source, start, stop, *, part_characters, coordinates):
     """[start, stop)를 겹침 없이 덮는다. '## ' 제목 경계를 우선하고, 한 절이 너무 길면 문단·줄에서 자른다."""
     headings = [match.start() + 1 for match in re.compile(r"\n## ").finditer(source, max(start - 1, 0), stop)]

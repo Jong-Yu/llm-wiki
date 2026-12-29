@@ -180,7 +180,8 @@ export class ImportBatch {
   }
   #resolvedTarget(row: BatchRow): string | null {
     if (row.check.state === 'free') return row.target;
-    if (row.check.state !== 'conflict') return null;
+    // 이름을 아직 확인하지 못해 고를 단추도 보이지 않는 줄은 올리지 않습니다.
+    if (row.check.state !== 'conflict' || !row.check.numbered) return null;
     // 같은 원본으로 만든 문서만 이어 씁니다. 저장하기 전에 바뀐 곳을 보이고 확인을 받습니다.
     const linked =
       row.choice === 'version' ? row.check.existing?.document : null;

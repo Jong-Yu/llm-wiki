@@ -536,6 +536,31 @@ export function useNotificationWorkflow(
     workflow: NotificationDetail['workflow'],
     targetDocument: string,
   ): Promise<UpdateConfirmation> {
+    const shown = await readUpdate(workflow, targetDocument);
+    if (!shown) return live.current ? null : false;
+    const answer = await new Promise<UpdateConfirmation>(
+      (resolve: (value: UpdateConfirmation) => void): void => {
+        answerUpdate.current = resolve;
+        setUpdate(shown);
+      },
+    );
+    if (answer === false || !live.current) return false;
+    // 비교를 오래 열어 둔 사이의 본문 수정과 관계 판단을 모르고 바꾸지 않게 한 번 더 읽습니다.
+    const latest = await readUpdate(workflow, targetDocument);
+    if (!live.current) return false;
+    if (
+      latest?.base_revision !== shown.base_revision ||
+      latest?.reviewed_count !== shown.reviewed_count
+    )
+      return confirmUpdate(workflow, targetDocument);
+    return answer;
+  }
+
+  /** 이어 쓸 문서가 있으면 지금 문서와의 비교를, 새 문서면 null을 읽습니다. */
+  async function readUpdate(
+    workflow: NotificationDetail['workflow'],
+    targetDocument: string,
+  ): Promise<RegistrationPreview | null> {
     const source = workflow.source_ref;
     const result = await registrationPreviewApi.previewRegistration({
       connectionId: requestScope.connectionId,
@@ -554,7 +579,7 @@ export function useNotificationWorkflow(
           }
         : {}),
     });
-    if (!live.current) return false;
+    if (!live.current) return null;
     if (!result.ok) {
       if (notificationAccessLost(result.error)) invalidate();
       throw new Error(result.error.message);
@@ -563,13 +588,7 @@ export function useNotificationWorkflow(
       throw new Error(
         `‘${targetDocument}’은 다른 자료로 만든 문서가 쓰는 이름이라 저장하지 않았습니다. 그 문서의 이름을 바꾼 뒤 다시 시도해 주세요.`,
       );
-    if (result.data.status !== 'update') return null;
-    return new Promise<UpdateConfirmation>(
-      (resolve: (answer: UpdateConfirmation) => void): void => {
-        answerUpdate.current = resolve;
-        setUpdate(result.data);
-      },
-    );
+    return result.data.status === 'update' ? result.data : null;
   }
 
   /** 최초 내용·판본을 고정한 조정기를 재사용해 중간 실패 후 성공한 저장을 반복하지 않습니다. */

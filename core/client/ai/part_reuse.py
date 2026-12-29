@@ -111,7 +111,9 @@ def rebase(entry, *, identity, lines, shift=None):
         elif isinstance(value, list):
             pending.extend(value)
     report = payload["diagnostics"]
-    for item in report["reviewed_ranges"] + [row["source"] for row in report["findings"] if row["source"] is not None]:
+    for item in report["reviewed_ranges"]:
+        item["start_line"], item["end_line"] = ((shift.bound if shift else line)(item[key]) for key in ("start_line", "end_line"))
+    for item in [row["source"] for row in report["findings"] if row["source"] is not None]:
         item["start_line"], item["end_line"] = line(item["start_line"]), line(item["end_line"])
     for key in ("warnings", "omissions", "unread_ranges"):
         report[key] = [text(value) for value in report[key]]
@@ -295,7 +297,11 @@ class PartStore:
             first = section_at.get(start)
             for length in lengths if first is not None else ():
                 if first + length <= len(sections) and tuple(shapes[first:first + length]) in self.shapes:
-                    return sections[first + length - 1][1]
+                    end = sections[first + length - 1][1]
+                    # 목차가 길어져 한 번에 읽을 크기를 넘으면 처음처럼 나눈다.
+                    if end - start <= part_characters * 5 // 4 and segmented_input.line_count(
+                            coordinates, start, end) <= segmented_input.MAX_WINDOW_LINES:
+                        return end
             return None
 
         pending = iter(starts)

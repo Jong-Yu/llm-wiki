@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import perf_counter
 import unittest
 from uuid import uuid4
 
@@ -165,6 +166,19 @@ class CompareTests(unittest.TestCase):
         body = deck(TITLES, {TITLES[3]: lines}).split("\n")
         self.assertEqual(body[change["before_line"]], "849번째 규칙")
 
+    def test_only_a_copied_toc_is_left_out(self):
+        for before, after in (("## 목차\n- 납기 5일\n\n## 가\n본문\n", "## 목차\n- 납기 10일\n\n## 가\n본문\n"),
+                              (deck(TITLES), deck(TITLES).replace("- 슬라이드 3 · ", "- 슬라이드 3 · 납기 10일 "))):
+            with self.subTest(before=before[:20]):
+                self.assertEqual(sum(self.counts(before, after)[0][:3]), 1)
+
+    def test_many_changed_sections_are_compared_quickly(self):
+        def text(word):
+            return "".join(f"## 절 {n}\n{word}\n" for n in range(2700))
+        started = perf_counter()
+        self.assertEqual(self.counts(text("가"), text("나"))[0], (0, 0, 2700, 0))
+        self.assertLess(perf_counter() - started, 5)
+
 
 class ShiftedPartTests(unittest.TestCase):
     SIZE = 1200
@@ -227,7 +241,7 @@ class ShiftedPartTests(unittest.TestCase):
     def test_slide_numbers_written_by_the_ai_follow_and_unclear_ones_are_extracted_again(self):
         shift = self.shift("## 슬라이드 3 · 가\n\n본문\n", "## 슬라이드 4 · 가\n\n본문\n")
         self.assertEqual(shift.renumber({"a": ["슬라이드 3의 표", "3쪽", "3개 항목"]}), {"a": ["슬라이드 4의 표", "4쪽", "3개 항목"]})
-        for text in ("슬라이드 3~5의 표", "슬라이드 9를 본다", "슬라이드 3개"):
+        for text in ("슬라이드 3~5의 표", "슬라이드 9를 본다", "슬라이드 3개", "슬라이드 3 및 4 참조", "총 3페이지", "2, 3쪽"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 shift.renumber(text)
 
@@ -235,6 +249,24 @@ class ShiftedPartTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 4 · 가\n\n슬라이드 7 참조\n")
         self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 3 · 가\n\n슬라이드 7 참조\n")
+
+    def test_toc_evidence_follows_its_own_row_and_range_ends_follow_the_toc(self):
+        before, after = "## 목차\n\n- 슬라이드 2 · 가동 조건\n", "## 목차\n\n- 슬라이드 2 · 가동 조건\n- 슬라이드 3 · 정지 조건\n"
+        shift = self.shift(before, after)
+        self.assertEqual((shift.anchor(3), shift.line(3), shift.bound(3)), (3, 3, 4))
+        shift = self.shift(before, "## 목차\n\n- 슬라이드 1 · 끼움\n- 슬라이드 3 · 가동 조건\n")
+        with self.assertRaises(ValueError):
+            shift.renumber("슬라이드 2의 조건")
+
+    def test_last_line_without_a_break_can_move(self):
+        shift = self.shift("## 슬라이드 3 · 가\n\n본문", "## 슬라이드 4 · 가\n\n본문")
+        self.assertEqual(shift.anchor(3), 3)
+
+    def test_grown_toc_is_split_again(self):
+        self.fill(deck(TITLES))
+        source = deck([*(f"새 장 {n}" for n in range(300)), *TITLES])
+        for part in self.found(source)[0]:
+            self.assertLessEqual(part["end"] - part["start"], self.SIZE * 5 // 4)
 
     def test_code_fence_headings_do_not_split_sections(self):
         text = "## 하나\n```\n## 아님\n```\n## 둘\n"

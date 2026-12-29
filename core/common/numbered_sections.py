@@ -10,6 +10,7 @@ _HEADING = re.compile(r"^## ", re.M)
 _NUMBER = re.compile(r"\A(## (?:슬라이드|쪽|이미지)) (\d+)(?= · |\r?\n|\Z)")
 _FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})[^\n]*", re.M)
 TOC = "## 목차\n"
+_TOC_ROW = re.compile(r"- (?:슬라이드|쪽|이미지) \d+(?: · .*)?")
 
 
 def heading_starts(text):
@@ -42,7 +43,9 @@ def split(text):
 
 
 def is_toc(section):
-    return section.startswith(TOC)
+    """자동으로 만든 목차인지 본다. 사람이 쓴 `## 목차` 절에는 다른 내용이 있을 수 있어 보통 절로 다룬다."""
+    rows = [row.rstrip() for row in section.splitlines()[1:] if row.strip()]
+    return section.startswith(TOC) and bool(rows) and all(_TOC_ROW.fullmatch(row) for row in rows)
 
 
 def number(section):

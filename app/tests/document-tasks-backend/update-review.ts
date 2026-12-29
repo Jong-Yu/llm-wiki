@@ -158,7 +158,7 @@ export async function verifyUpdateReview(
 
   // 확인하는 사이에 문서가 바뀌면 저장하지 않고 지금 문서와 다시 비교합니다.
   const stale = fixture(
-    [update(first), update(second)],
+    [update(first), update(first), update(second)],
     [{ code: 'document_changed', message: '바뀜', status: 409 }],
   );
   await stale.session.begin();
@@ -170,6 +170,18 @@ export async function verifyUpdateReview(
   await stale.session.confirmUpdate();
   assert.deepEqual(stale.calls.bases, [first, second]);
 
+  // 비교를 열어 둔 사이에 관계를 판단했으면 접수하지 않고 새 개수를 다시 보입니다.
+  const judged = fixture([
+    update(first),
+    { ...update(first), reviewed_count: 2 },
+  ]);
+  await judged.session.begin();
+  await judged.session.confirmUpdate();
+  assert.deepEqual(judged.calls.bases, []);
+  assert.equal(judged.session.getSnapshot().update?.reviewed_count, 2);
+  await judged.session.confirmUpdate();
+  assert.deepEqual(judged.calls.bases, [first]);
+
   // 접수 응답을 잃으면 다시 비교하지 않고 같은 요청과 같은 판본으로만 확인합니다.
   const lost = fixture(
     [update(first)],
@@ -179,7 +191,7 @@ export async function verifyUpdateReview(
   await lost.session.confirmUpdate();
   assert.equal(lost.calls.execute, 0);
   await lost.session.begin();
-  assert.equal(lost.calls.preview, 1);
+  assert.equal(lost.calls.preview, 2);
   assert.deepEqual(lost.calls.bases, [first, first]);
   assert.equal(new Set(lost.calls.requests).size, 1);
 

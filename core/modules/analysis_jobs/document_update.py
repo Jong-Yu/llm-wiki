@@ -61,15 +61,22 @@ def compare(before, after):
     """두 본문을 절마다 견준다. 번호만 밀린 절과 목차는 바뀐 것으로 세지 않는다."""
     def sections(text):
         found, line = [], 0
-        for start, end in numbered_sections.split(text):
+        spans = numbered_sections.split(text)
+        titles = {"- " + text[start:end].split("\n", 1)[0][3:].strip() for start, end in spans}
+        for start, end in spans:
             value = text[start:end]
-            if value.strip() and not numbered_sections.is_toc(value):
+            # 다른 절의 제목을 그대로 옮긴 목차만 뺀다. 한 줄이라도 다르면 바뀐 곳으로 보인다.
+            copied = numbered_sections.is_toc(value) and all(
+                row.strip() in titles for row in value.splitlines()[1:] if row.strip())
+            if value.strip() and not copied:
                 # 앞의 빈 줄은 비교에서 빼므로 화면의 줄 번호도 그만큼 뒤에서 시작한다.
                 found.append((value, line + len(value) - len(value.lstrip("\n"))))
             line += value.count("\n")
         return found
     (old, old_lines), (new, new_lines) = (tuple(zip(*sections(text))) or ((), ()) for text in (before, after))
-    shapes = [[numbered_sections.shape(value).rstrip() for value in side] for side in (old, new)]
+    shapes = [[value if numbered_sections.is_toc(value) else numbered_sections.shape(value).rstrip() for value in side]
+              for side in (old, new)]
+    heads = [[value.split("\n", 1)[0] for value in side] for side in shapes]
     counts, changes = {"added": 0, "removed": 0, "changed": 0, "unchanged": 0}, []
 
     def add(kind, i, j):
@@ -86,13 +93,14 @@ def compare(before, after):
             continue
         # 제목이 같은 절끼리 먼저 짝짓고, 나머지는 자리가 아니라 넣은 것과 뺀 것으로 보인다.
         left, right = list(range(a, b)), list(range(c, d))
-        heads = [[value.split("\n", 1)[0] for value in side] for side in shapes]
-        pairs = {}
+        pairs, free = {}, {}
+        for j in reversed(right):
+            free.setdefault(heads[1][j], []).append(j)
         for i in left:
-            match = next((j for j in right if j not in pairs.values() and heads[0][i] == heads[1][j]), None)
-            if match is not None:
-                pairs[i] = match
-        rest = [i for i in left if i not in pairs], [j for j in right if j not in pairs.values()]
+            if free.get(heads[0][i]):
+                pairs[i] = free[heads[0][i]].pop()
+        taken = set(pairs.values())
+        rest = [i for i in left if i not in pairs], [j for j in right if j not in taken]
         if len(rest[0]) == len(rest[1]) == 1:
             pairs[rest[0][0]] = rest[1][0]
         for i in left:
@@ -145,7 +153,9 @@ def preview(jobs, *, tenant, user_id, source_ref, document, title, authorize, co
         draft = {"job_id": sha256(document.encode("utf-8")).hexdigest()[:32], "user_id": user_id, "actor": actor,
                  "source_ref": source, "events": [{"details": {"registration": value}}]}
         content, _ = materialize(jobs, draft, actor)
-        reviewed = sum(claim["decision"] != "unreviewed" for claim in snapshot["claims"])
+        # 사람이 직접 더한 관계는 추출한 주장과 다른 목록에 있다.
+        reviewed = (sum(claim["decision"] != "unreviewed" for claim in snapshot["claims"])
+                    + sum("authored_event_id" in claim for claim in snapshot["current_claims"]))
         others = [name for name in documents_of_source(jobs.store, source["source_id"]) if name != document]
         return {"status": "update", "document": document, "base_revision": current.revision,
                 "edited": _edited(jobs.store, document, current.revision), "reviewed_count": reviewed,

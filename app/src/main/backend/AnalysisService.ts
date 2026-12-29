@@ -327,8 +327,14 @@ export class AnalysisService {
       schema: envelopeSchema,
       // 승인한 변환의 등록은 부분 전체와 선택한 보정을 다시 검증한다.
       timeoutMs:
-        path.startsWith('analysis-jobs/registration') && body?.conversion_ref
+        path === 'analysis-jobs/registration-preview' ||
+        (path === 'analysis-jobs/registrations' && body?.conversion_ref)
           ? 60_000
+          : undefined,
+      // 바뀐 절의 앞뒤 글을 함께 받는 비교는 일반 조회보다 큽니다.
+      maxResponseBytes:
+        path === 'analysis-jobs/registration-preview'
+          ? 8 * 1024 * 1024
           : undefined,
       changed,
       invalidMessage: '서버의 분석 응답 형식을 확인할 수 없습니다.',

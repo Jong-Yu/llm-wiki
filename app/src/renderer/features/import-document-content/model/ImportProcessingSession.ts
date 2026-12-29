@@ -81,6 +81,9 @@ function savedProgress({
   };
 }
 
+const CHANGED_WHILE_REVIEWING =
+  '확인하는 사이에 문서나 관계 판단이 바뀌어 저장하지 않았습니다. 지금 문서와 다시 비교했습니다.';
+
 /** 화면을 떠나도 동일 세션의 원본·요청·영수증을 유지하는 등록 후 처리 흐름입니다. */
 export class ImportProcessingSession {
   readonly #scope: SourceConversionScope;
@@ -584,10 +587,22 @@ export class ImportProcessingSession {
   }
   /** 화면에 보인 비교의 판본만 확인한 것으로 봅니다. 그 뒤 문서가 바뀌면 다시 비교합니다. */
   confirmUpdate = async (): Promise<void> => {
-    const base = this.#snapshot.update?.base_revision;
+    const shown = this.#snapshot.update;
+    const base = shown?.base_revision;
     if (this.#snapshot.phase !== 'update_review' || !base) return;
     await this.#run(async (): Promise<void> => {
       if (!(await this.#ensureTask())) return;
+      // 비교를 오래 열어 둔 사이의 본문 수정과 관계 판단을 모르고 바꾸지 않게 한 번 더 읽습니다.
+      await this.#reviewUpdate();
+      const latest = this.#snapshot.update;
+      if (this.#snapshot.phase !== 'update_review' || !latest) return;
+      if (
+        latest.base_revision !== base ||
+        latest.reviewed_count !== shown.reviewed_count
+      ) {
+        this.#update({ message: CHANGED_WHILE_REVIEWING });
+        return;
+      }
       this.#restored = false;
       this.#autoExecuted = false;
       this.#preparationRequested = true;
@@ -642,10 +657,7 @@ export class ImportProcessingSession {
           this.#update({ canPrepare: true, canRefresh: true });
           this.#fail(result.error);
         } else if (this.#snapshot.phase === 'update_review')
-          this.#update({
-            message:
-              '확인하는 사이에 문서가 바뀌어 저장하지 않았습니다. 지금 문서와 다시 비교했습니다.',
-          });
+          this.#update({ message: CHANGED_WHILE_REVIEWING });
         return;
       }
       this.#update({
