@@ -202,7 +202,11 @@ if (officePages !== null) {
   // 같은 사용자 설정 경로를 두 프로세스가 동시에 갱신하지 않습니다.
 } else if (app.requestSingleInstanceLock()) {
   app.on('second-instance', (): void => {
-    const existing = BrowserWindow.getAllWindows()[0];
+    // 원본을 그리는 숨은 창은 별도 세션을 쓰므로 앱 화면만 고릅니다.
+    const existing = BrowserWindow.getAllWindows().find(
+      (window: BrowserWindow): boolean =>
+        window.webContents.session === session.defaultSession,
+    );
     if (existing) showAppWindow(existing);
   });
   void recordRunningInstance(instancePath, app.getVersion());

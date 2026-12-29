@@ -4,12 +4,7 @@
   "directories": {
     "output": "release"
   },
-  "files": [
-    "out/**/*",
-    "package.json",
-    "!**/*.map",
-    "!**/*.d.{ts,cts,mts}"
-  ],
+  "files": ["out/**/*", "package.json", "!**/*.map", "!**/*.d.{ts,cts,mts}"],
   "asar": true,
   "npmRebuild": false,
   "publish": {
