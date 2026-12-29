@@ -148,7 +148,8 @@ async def history(request: Request, tenant: str, token: Annotated[str, Depends(c
 async def question_context(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
     """질문 근거의 현재 판본을 고정해 반환한다. AI 실행·영구 snapshot 저장은 하지 않는다."""
     def operation(scope, body):
-        basis = prepare_question(scope.store, access_value(scope), **body.model_dump(exclude={"profile", "mode"}))
+        basis = prepare_question(scope.store, access_value(scope), stored=body.mode == "on_demand",
+                                 **body.model_dump(exclude={"profile", "mode"}))
         if body.mode == "on_demand":
             from core.modules.personal.question_basis import describe_basis
             return {**describe_basis(basis), "kind": "question_context", "mode": "on_demand",

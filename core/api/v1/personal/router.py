@@ -39,7 +39,7 @@ def _basis(scope, value, *, question=None):
         # 형식 안내/첨부와 분리한 질문은 실제 발언의 정확한 prefix인 경우에만 사용한다.
         hint = value.lookup_question
         arguments["lookup_question"] = hint if hint and question.startswith(hint) else question
-    basis = prepare_question(scope.store, access_value(scope), **arguments)
+    basis = prepare_question(scope.store, access_value(scope), stored=value.mode == "on_demand", **arguments)
     if value.retrieval_scope is not None and question is not None:
         basis["retrieval"]["question_sha256"] = sha256(question.encode()).hexdigest()
         basis["snapshot_revision"] = canonical_json_hash({k: v for k, v in basis.items() if k != "snapshot_revision"})

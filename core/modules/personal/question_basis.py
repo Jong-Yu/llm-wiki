@@ -8,6 +8,7 @@ import re
 from uuid import uuid4
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.knowledge_pack import pack_knowledge, unpack_knowledge
 from core.modules.analysis_inputs import files as immutable_files
 from core.modules.analysis_inputs.contracts import InputCorruptError, InputLimitError
 from core.modules.documents.metadata import parse_document, DocumentMetadataError
@@ -18,10 +19,12 @@ from .store import PersonalStore, PersonalCorruptError, PersonalLimitError
 
 
 REFERENCE_KIND = "question_basis_ref_v1"
-MAX_BASIS_BYTES = 16 * 1024 * 1024
+# 반복 항목을 한 번만 담은 저장 크기의 한도다. 질문 준비 한도(64 MiB)에 목록과 웹 자료의 여유를 더했다.
+MAX_BASIS_BYTES = 72 * 1024 * 1024
 MAX_REFERENCE_BYTES = 128 * 1024
 _PART_CHARACTERS = 128 * 1024
 _MAX_PART_BYTES = 512 * 1024
+_MAX_LINES = 17  # 문서를 뺀 근거 한 줄과 문서 16개
 _PENDING = ".pending-"
 _MAX_MANIFEST_BYTES = 1024 * 1024
 _MAX_STORED_BYTES = MAX_BASIS_BYTES + _MAX_MANIFEST_BYTES
@@ -48,6 +51,25 @@ def _basis(value):
     if canonical_json_hash({key: item for key, item in value.items() if key != "snapshot_revision"}) != value["snapshot_revision"]:
         raise PersonalCorruptError("The question basis snapshot fingerprint is invalid")
     return value
+
+
+def _stored_lines(basis):
+    """첫 줄은 문서를 뺀 근거, 다음 줄부터 문서 하나씩이다. 문서마다 줄을 나눠 다른 질문과 같은 조각을 함께 쓴다."""
+    rows = [{**row, "knowledge": pack_knowledge(row["knowledge"])} for row in basis["documents"]]
+    return [canonical_json_bytes(value).decode("utf-8")
+            for value in ({key: value for key, value in basis.items() if key != "documents"}, *rows)]
+
+
+def _json(text):
+    return json.loads(text, object_pairs_hook=files._object, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+
+
+def _restored(text):
+    """판본 3의 줄을 원래 근거로 되돌린다. 값이 같은지는 호출자가 지문으로 확인한다."""
+    if not text.endswith("\n"):
+        raise PersonalCorruptError("The packed question basis is incomplete")
+    head, *rows = text[:-1].split("\n")
+    return {**_json(head), "documents": [{**row, "knowledge": unpack_knowledge(row["knowledge"])} for row in map(_json, rows)]}
 
 
 def _title(document):
@@ -146,13 +168,13 @@ class QuestionBasisStore:
         return reference
 
     def _manifest(self, path):
-        """판본 1은 묶음 안의 구성 파일, 판본 2는 함께 쓰는 조각의 지문 목록을 가진다."""
+        """판본 1은 묶음 안의 구성 파일, 판본 2·3은 함께 쓰는 조각의 지문 목록을 가진다. 판본 3은 반복 항목을 한 번만 담는다."""
         value = files.read_json(self.store, path / "manifest.json")
         version = value.get("schema_version")
         fields = {"schema_version", "kind", "basis_id", "snapshot_revision", "binding",
                   "raw_size_bytes", "reference_revision", "components"}
-        if (type(version) is not int or version not in (1, 2)
-                or set(value) != (fields | {"parts"} if version == 2 else fields)
+        if (type(version) is not int or version not in (1, 2, 3)
+                or set(value) != (fields | {"parts"} if version >= 2 else fields)
                 or value["kind"] != REFERENCE_KIND
                 or type(value["binding"]) is not dict or set(value["binding"]) != set(_BINDING_FIELDS)
                 or any(value["binding"].get(key) != self.identity[key] for key in _IDENTITY_FIELDS)
@@ -163,7 +185,7 @@ class QuestionBasisStore:
                 or not 0 < value["raw_size_bytes"] <= MAX_BASIS_BYTES
                 or type(value["components"]) is not dict):
             raise PersonalCorruptError("The immutable question basis manifest is invalid")
-        if version == 2:
+        if version >= 2:
             if value["components"] or type(value["parts"]) is not list:
                 raise PersonalCorruptError("The immutable question basis manifest is invalid")
             rows = value["parts"]
@@ -175,7 +197,7 @@ class QuestionBasisStore:
                         or descriptor["file"] != f"component-{index}.txt"):
                     raise PersonalCorruptError("A question basis component descriptor is invalid")
                 rows.append({key: descriptor[key] for key in ("sha256", "size_bytes")})
-        if not 1 <= len(rows) <= MAX_BASIS_BYTES // _PART_CHARACTERS + 1:
+        if not 1 <= len(rows) <= MAX_BASIS_BYTES // _PART_CHARACTERS + _MAX_LINES:
             raise PersonalCorruptError("The immutable question basis manifest is invalid")
         for row in rows:
             if (type(row) is not dict or set(row) != {"sha256", "size_bytes"}
@@ -238,17 +260,17 @@ class QuestionBasisStore:
         basis = _basis(deepcopy(full_basis))
         if basis.get("can_prepare") is not True or basis.get("complete") is not True or basis.get("truncated") or basis.get("skipped"):
             raise ValueError("Only a complete ready question basis can be frozen")
-        raw = canonical_json_bytes(basis)
-        if len(raw) > MAX_BASIS_BYTES:
-            raise PersonalLimitError("The complete question basis exceeds its byte limit")
         reference = self._reference(basis)
-        text = raw.decode("utf-8")
-        texts = [text[start:start + _PART_CHARACTERS] for start in range(0, len(text), _PART_CHARACTERS)]
+        lines = _stored_lines(basis)
+        texts = [line[start:start + _PART_CHARACTERS] for line in lines for start in range(0, len(line), _PART_CHARACTERS)]
         parts = [{"sha256": sha256(part).hexdigest(), "size_bytes": len(part)}
                  for part in (value.encode("utf-8") for value in texts)]
-        manifest = {"schema_version": 2, "kind": REFERENCE_KIND, "basis_id": reference["basis_id"],
+        size = sum(part["size_bytes"] for part in parts)
+        if size > MAX_BASIS_BYTES:
+            raise PersonalLimitError("The complete question basis exceeds its byte limit")
+        manifest = {"schema_version": 3, "kind": REFERENCE_KIND, "basis_id": reference["basis_id"],
             "snapshot_revision": basis["snapshot_revision"], "binding": self.binding,
-            "raw_size_bytes": len(raw), "reference_revision": canonical_json_hash(reference),
+            "raw_size_bytes": size, "reference_revision": canonical_json_hash(reference),
             "components": {}, "parts": parts}
         manifest_size = len(canonical_json_bytes(manifest))
         if manifest_size > _MAX_MANIFEST_BYTES:
@@ -311,12 +333,12 @@ class QuestionBasisStore:
             if actual != manifest:
                 raise PersonalCorruptError("The question basis manifest changed while reading")
             texts = [self._read_part(row) for row in manifest["parts"]] if "parts" in manifest else parts.values()
-            raw = "".join(texts).encode("utf-8")
-            if len(raw) != manifest["raw_size_bytes"] or sha256(raw).hexdigest() != reference["basis_id"]:
+            text = "".join(texts)
+            if len(text.encode("utf-8")) != manifest["raw_size_bytes"]:
                 raise PersonalCorruptError("The complete question basis fingerprint changed")
-            basis = json.loads(raw, object_pairs_hook=files._object,
-                parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-            if (canonical_json_bytes(basis) != raw or self._reference(_basis(basis), historical=True) != reference
+            basis = _restored(text) if manifest["schema_version"] == 3 else _json(text)
+            # 판본 3의 basis_id도 풀어 낸 원래 근거의 지문이다. _reference가 그 지문까지 다시 맞춘다.
+            if (manifest["schema_version"] != 3 and canonical_json_bytes(basis) != text.encode("utf-8") or self._reference(_basis(basis), historical=True) != reference
                     or manifest["binding"] != {key: basis["scope"]["profile"].get(key) for key in _BINDING_FIELDS}):
                 raise PersonalCorruptError("The original question basis metadata changed")
             return basis
