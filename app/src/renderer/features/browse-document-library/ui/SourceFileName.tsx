@@ -22,12 +22,7 @@ export function SourceFileName({
     let live = true;
     readSourceDetail(sourceId, version).then(
       (value: SourceDetail): void => {
-        if (!live) return;
-        const selected = value.versions.versions.find(
-          (item: SourceDetail['versions']['versions'][number]): boolean =>
-            item.sourceVersion === value.item.sourceVersion,
-        );
-        setName(selected?.filename ?? value.item.title);
+        if (live) setName(value.selected.filename ?? value.item.title);
       },
       (): void => {
         if (live) setName(null);

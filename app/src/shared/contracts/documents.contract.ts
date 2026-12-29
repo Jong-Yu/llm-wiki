@@ -58,7 +58,13 @@ const rawDocumentExtras = {
   document_id: z.string().nullable().optional(),
   authorship: authorshipSchema.optional(),
 };
-const graphStatusSchema = z.enum(['ready', 'stale', 'missing', 'unknown']);
+export const graphStatusSchema = z.enum([
+  'ready',
+  'stale',
+  'missing',
+  'unknown',
+]);
+export type GraphStatus = z.infer<typeof graphStatusSchema>;
 const wikiItemSchema = z.object({
   kind: z.literal('wiki'),
   ...documentExtras,
@@ -340,6 +346,25 @@ export function parseLinkedDocuments(
   );
 }
 
+/** 목록과 검색이 함께 쓰는 원본 항목 변환입니다. 응답 검증은 각 조회가 먼저 합니다. */
+export function toSourceItem(
+  item: Omit<z.infer<typeof rawSourceSchema>, 'kind' | 'analysis_status'>,
+): Extract<DocumentListItem, { kind: 'source' }> {
+  return {
+    kind: 'source',
+    sourceId: item.source_id,
+    title: item.title,
+    sourceVersion: item.source_version,
+    sourceSha256: item.source_sha256,
+    sizeBytes: item.size_bytes,
+    format: item.format,
+    registrationRevision: item.registration_revision,
+    linkedDocumentCount: item.documents.length,
+    linkedDocuments: parseLinkedDocuments(item.documents),
+    analysisStatus: 'not_started',
+  };
+}
+
 /** caller가 서버 주소/tenant/profile을 지정하지 못하도록 목록 입력을 제한합니다. */
 export function parseDocumentListRequest(value: unknown): DocumentListRequest {
   const parsed = documentListRequestSchema.safeParse(value);
@@ -360,19 +385,7 @@ export function parseDocumentListResponse(
     connectionId,
     items: data.items.map((item: RawItem): DocumentListItem =>
       'kind' in item
-        ? {
-            kind: 'source',
-            sourceId: item.source_id,
-            title: item.title,
-            sourceVersion: item.source_version,
-            sourceSha256: item.source_sha256,
-            sizeBytes: item.size_bytes,
-            format: item.format,
-            registrationRevision: item.registration_revision,
-            linkedDocumentCount: item.documents.length,
-            linkedDocuments: parseLinkedDocuments(item.documents),
-            analysisStatus: item.analysis_status,
-          }
+        ? toSourceItem(item)
         : {
             kind: 'wiki',
             metadata: item.metadata,

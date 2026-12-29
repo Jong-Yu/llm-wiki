@@ -75,7 +75,6 @@ export type DocumentTaskView = {
   steps: readonly DocumentTaskStep[];
   activeStep: DocumentTaskStage;
   completedStepCount: number;
-  completionLabel: string;
   measurement: DocumentTaskMeasurement | null;
   explanation: { title: string; body: string; next: string };
   results: readonly DocumentTaskResult[];

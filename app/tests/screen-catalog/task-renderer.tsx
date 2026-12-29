@@ -87,7 +87,7 @@ function Fixture(): JSX.Element {
     <DocumentTaskDetail
       task={task}
       error={params.has('error') ? '서버 응답을 확인하지 못했습니다.' : null}
-      currentViewPath="/documents"
+      showSavedResult
       onAction={(): void => undefined}
     />
   );

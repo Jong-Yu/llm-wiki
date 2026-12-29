@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { DocumentContent } from '@contracts/documents.contract';
 import type { ProposalExecutionDetail } from '@contracts/proposalExecution.contract';
 import type {
@@ -59,22 +59,20 @@ export function useDocumentExtraction({
   onInvalidated,
 }: ExtractionInput): DocumentExtractionModel {
   const key = contentDraftKey(current);
-  /** 인증 범위별 요청 상태를 만들며 외부 I/O는 실행하지 않습니다. */
+  // 추출을 시작하기 전 상태는 이 화면만 갖고, 요청을 보낼 때부터 화면들이 함께 봅니다.
+  const [initial] = useState<ExtractionState>({
+    basis: current,
+    prepared: null,
+    execution: null,
+    executionId: null,
+    recoveryId: null,
+    error: null,
+    pending: false,
+    previous: [],
+  });
+  /** 인증 범위별로 보관한 요청 상태를 읽으며 외부 I/O는 실행하지 않습니다. */
   function snapshot(): ExtractionState {
-    const cached = requests.get(key);
-    if (cached) return cached;
-    const initial: ExtractionState = {
-      basis: current,
-      prepared: null,
-      execution: null,
-      executionId: null,
-      recoveryId: null,
-      error: null,
-      pending: false,
-      previous: [],
-    };
-    requests.set(key, initial);
-    return initial;
+    return requests.get(key) ?? initial;
   }
   /** 같은 범위의 재방문 화면에만 완료 결과를 통지합니다. */
   function subscribe(listener: () => void): () => void {

@@ -32,11 +32,17 @@ const stageLabel: Record<DocumentTaskState, string> = {
   running: '진행 중',
 };
 
+type RegistrationDocumentProps = DocumentTaskDetailProps & {
+  /** 문서 상세의 ‘등록 진행’ 탭 안: 제목·탭 없이 진행 내용만 보입니다(시안 DH-13). */
+  embedded?: boolean;
+};
+
 /** Wiki 저장 전에도 원본과 등록 진행을 같은 문서 탭으로 열고, 저장된 결과가 있어야 본문으로 이동합니다. */
 export function RegistrationDocument(
-  props: DocumentTaskDetailProps,
+  props: RegistrationDocumentProps,
 ): JSX.Element {
-  const { task, embedded } = props;
+  const { embedded, ...detail } = props;
+  const { task } = detail;
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const saved = task.results.find(
@@ -49,8 +55,7 @@ export function RegistrationDocument(
     : null;
   const progress = (
     <DocumentTaskDetail
-      {...props}
-      embedded
+      {...detail}
       showSavedResult={!embedded}
       sourceName={
         <SourceFileName

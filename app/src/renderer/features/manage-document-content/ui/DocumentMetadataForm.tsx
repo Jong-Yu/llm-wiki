@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { JSX } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import type { ControllerRenderProps } from 'react-hook-form';
@@ -6,7 +5,6 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import type { DocumentContent } from '@contracts/documents.contract';
 import { Field } from '@renderer/shared/ui/Field';
 import type { FieldControlProps } from '@renderer/shared/ui/Field';
-import { Icon } from '@renderer/shared/ui/Icon';
 import { TextField } from '@renderer/shared/ui/TextField';
 import {
   editableMetadataSchema,
@@ -14,7 +12,6 @@ import {
 } from '../model/documentMetadata';
 import type { EditableMetadata } from '../model/documentMetadata';
 import { DocumentTagInput } from './DocumentTagInput';
-import chips from './DocumentChips.module.scss';
 import styles from './ManageDocumentContent.module.scss';
 
 type DocumentMetadataFormProps = {
@@ -23,8 +20,6 @@ type DocumentMetadataFormProps = {
   disabled: boolean;
   values?: EditableMetadata;
   onChange: (fields: EditableMetadata) => void;
-  /** 편집 화면은 접힌 한 줄로 시작하고, 충돌 재반영 화면은 펼쳐 둡니다. */
-  collapsible?: boolean;
   /** 문서 정보 칸 안에서 쓸 때는 이미 제목이 있으므로 ‘문서 정보’ 머리를 뺍니다. */
   hideLegend?: boolean;
 };
@@ -36,10 +31,8 @@ export function DocumentMetadataForm({
   disabled,
   onChange,
   values,
-  collapsible = false,
   hideLegend = false,
 }: DocumentMetadataFormProps): JSX.Element {
-  const [open, setOpen] = useState(false);
   const {
     register,
     getValues,
@@ -56,29 +49,10 @@ export function DocumentMetadataForm({
         이 문서는 제목·태그·설명 편집을 지원하지 않습니다.
       </p>
     );
-  const hasErrors = !!(errors.title || errors.tags || errors.description);
-  // 접힌 상태에서도 검증 오류는 숨기지 않습니다.
-  const expanded = !collapsible || open || hasErrors;
   return (
     <div onChange={(): void => onChange(getValues())}>
-      {collapsible && (
-        <button
-          type="button"
-          className={chips.chip}
-          data-active={expanded}
-          aria-expanded={expanded}
-          onClick={(): void => setOpen(!open)}
-        >
-          <Icon name={expanded ? 'chevron-down' : 'chevron-right'} size={14} />
-          문서 정보 (제목 · 태그 · 설명)
-        </button>
-      )}
-      <fieldset
-        hidden={!expanded}
-        disabled={disabled}
-        className={styles.metadataFields}
-      >
-        {!collapsible && !hideLegend && <legend>문서 정보</legend>}
+      <fieldset disabled={disabled} className={styles.metadataFields}>
+        {!hideLegend && <legend>문서 정보</legend>}
         <TextField
           label="제목"
           {...register('title')}

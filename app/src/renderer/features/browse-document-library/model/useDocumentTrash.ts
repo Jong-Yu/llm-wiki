@@ -130,7 +130,8 @@ export function useDocumentTrash(
       // 기존 읽기 무효화 경로를 사용하며 다른 화면의 편집 초안은 유지합니다.
       cache.invalidate();
       onChanged?.();
-      if (showItems) void query.refetch();
+      // 위 무효화가 이미 시작한 휴지통 조회가 있으면 그 결과를 함께 씁니다.
+      if (showItems) void query.refetch({ cancelRefetch: false });
     } catch (error) {
       if (!mounted.current || current.current !== startedScope) return;
       if (

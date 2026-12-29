@@ -28,7 +28,6 @@ import type {
   SaveReceipt,
 } from '../api/documentContent.api';
 import {
-  documentDraftSchema,
   contentDraftKey,
   restoreContentDraft,
   rememberContentDraft,
@@ -388,7 +387,7 @@ export function useDocumentEditing({
     });
     return false;
   }
-  /** 빈 본문을 포함한 전체 UTF-8 크기를 확인하고 저장 전 비교로 전환합니다. */
+  /** 문서 정보 입력을 확인하고 저장 전 비교로 전환합니다. */
   function compare(): void {
     if (
       pending.current ||
@@ -397,15 +396,6 @@ export function useDocumentEditing({
       !validMetadata(draft.metadata)
     )
       return;
-    const parsed = documentDraftSchema.safeParse({ content: draft.content });
-    if (!parsed.success) {
-      setError({
-        code: 'document_too_large',
-        message:
-          parsed.error.issues[0]?.message ?? '본문 크기를 확인해 주세요.',
-      });
-      return;
-    }
     setError(null);
     update({ ...draft, phase: 'compare' });
   }
@@ -424,8 +414,7 @@ export function useDocumentEditing({
       pending.current ||
       readDocumentRestoration(initial) !== null ||
       (draft.phase !== 'compare' && draft.phase !== 'edit') ||
-      (draft.phase === 'edit' && !validMetadata(draft.metadata)) ||
-      !documentDraftSchema.safeParse({ content: draft.content }).success
+      (draft.phase === 'edit' && !validMetadata(draft.metadata))
     )
       return;
     pending.current = true;

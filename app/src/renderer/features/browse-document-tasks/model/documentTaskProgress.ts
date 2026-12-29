@@ -24,11 +24,7 @@ type ProgressInput = {
 };
 type ProgressView = Pick<
   DocumentTaskView,
-  | 'steps'
-  | 'activeStep'
-  | 'completedStepCount'
-  | 'completionLabel'
-  | 'measurement'
+  'steps' | 'activeStep' | 'completedStepCount' | 'measurement'
 > & { state: DocumentTaskState; status: string };
 
 /** 모든 대상에 현재 저장 결과가 있어야 완료입니다. 시각은 마지막 대상까지 확인한 경우만 사용합니다. */
@@ -162,6 +158,13 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
       : input.format === 'docx'
         ? '구조 읽기'
         : '문자 변환';
+  /** 저장 확인, 요청 여부, 입력 준비, 현재 단계의 순서로 정합니다. */
+  function wikiState(): DocumentTaskStepState {
+    if (wikiSaved) return 'complete';
+    if (!wikiRequested) return 'unavailable';
+    if (!inputReady) return 'waiting';
+    return activeStep === 'wiki' ? current : 'unconfirmed';
+  }
   const steps: DocumentTaskStep[] = [
     {
       id: 'convert',
@@ -175,15 +178,7 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
     {
       id: 'wiki',
       title: 'Wiki 생성',
-      state: wikiSaved
-        ? 'complete'
-        : !wikiRequested
-          ? 'unavailable'
-          : !inputReady
-            ? 'waiting'
-            : activeStep === 'wiki'
-              ? current
-              : 'unconfirmed',
+      state: wikiState(),
     },
     {
       id: 'ontology',
@@ -237,11 +232,6 @@ export function buildDocumentProgress(input: ProgressInput): ProgressView {
     steps,
     activeStep,
     completedStepCount,
-    completionLabel: steps.some(
-      (step: DocumentTaskStep): boolean => step.state === 'unavailable',
-    )
-      ? `확인된 ${completedStepCount}단계 완료`
-      : `${completedStepCount} / 3단계 완료`,
     measurement: inputReady ? null : measurement(conversion, input.format),
   };
 }

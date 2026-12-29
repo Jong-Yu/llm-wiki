@@ -335,8 +335,8 @@ export function DocumentVersionList({
             </KitButton>
           )}
         </li>
-        {page.items.map((item: VersionItem): JSX.Element => {
-          const number = versionNumber(page, item.history_id);
+        {page.items.map((item: VersionItem, index: number): JSX.Element => {
+          const number = page.complete ? page.items.length - index : null;
           // 시안 DH-04: ‘시각 · 바뀐 내용’. 가장 처음 버전은 ‘처음 등록’, 작성자는 마우스를 올리면 보입니다.
           const change =
             number === 1 && !item.reason?.trim()

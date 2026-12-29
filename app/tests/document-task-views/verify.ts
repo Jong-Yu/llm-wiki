@@ -480,7 +480,6 @@ assert.equal(serverOnly.detailPath, `/documents?jobId=${detail.job.job_id}`);
 const serverComplete = buildAnalysisProgressView(completeDetail);
 assert.equal(serverComplete.state, 'complete');
 assert.equal(serverComplete.completedStepCount, 2);
-assert.equal(serverComplete.completionLabel, '확인된 2단계 완료');
 console.log(
   'PASS server-only records preserve real stage and return address without fabricated local conversion',
 );

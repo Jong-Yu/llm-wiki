@@ -241,7 +241,7 @@ export function DocumentTaskHistory({
           ) : null}
         </div>
       </section>
-      <section className={styles.records} aria-label="문자 변환 이력">
+      <section aria-label="문자 변환 이력">
         <div className={styles.sectionHeading}>
           <h2>문자 변환 이력</h2>
           <span>{task.attempts.length}회</span>

@@ -45,17 +45,20 @@ function WorkspaceTitles(): null {
   const titles = useRouteTitles();
   const params = new URLSearchParams(location.search);
   const document = params.get('path') ?? params.get('document');
-  useDocumentRouteTitles(
-    ['/chat', '/review'].includes(location.pathname) ||
-      (['/document', '/analysis-proposals', '/ontology'].includes(
-        location.pathname,
-      ) &&
-        !!document &&
-        (!titles.has(documentTitleKey(document)) ||
-          (location.pathname === '/document' &&
-            seenDocumentHeading(document)?.sizeBytes === undefined))),
-    location.pathname === '/document',
-  );
+  const detail = location.pathname === '/document';
+  const missing =
+    !!document &&
+    (!titles.has(documentTitleKey(document)) ||
+      (detail && seenDocumentHeading(document)?.sizeBytes === undefined));
+  useDocumentRouteTitles({
+    enabled:
+      ['/chat', '/review'].includes(location.pathname) ||
+      (missing &&
+        ['/document', '/analysis-proposals', '/ontology'].includes(
+          location.pathname,
+        )),
+    includeStatus: detail,
+  });
   return null;
 }
 

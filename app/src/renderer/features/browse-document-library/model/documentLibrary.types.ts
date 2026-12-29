@@ -1,15 +1,15 @@
 import type {
   DocumentListItem,
   DocumentListPage,
+  GraphStatus,
 } from '@contracts/documents.contract';
 
 export type LibraryScope = DocumentListPage['access'] & {
   connectionId: string;
 };
-export type ExtractionState = 'ready' | 'stale' | 'missing' | 'unknown';
 export type LibraryRow = {
   item: DocumentListItem;
-  extraction: ExtractionState;
+  extraction: GraphStatus;
 };
 export type LibraryResult = {
   scope: LibraryScope;

@@ -330,7 +330,7 @@ function Fixture(): JSX.Element {
                 ? '서버 응답을 확인하지 못했습니다.'
                 : null
             }
-            currentViewPath={`${location.pathname}${location.search}`}
+            showSavedResult
             onAction={(action: DocumentTaskAction): void =>
               setActions(
                 (previous: DocumentTaskAction[]): DocumentTaskAction[] => [
