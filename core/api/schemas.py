@@ -19,7 +19,7 @@ def _decimal_text(value):
     return value
 
 
-PageLimit = Annotated[int, BeforeValidator(_decimal_text), Field(ge=1, le=50, strict=False)]
+PageLimit = Annotated[int, Field(ge=1, le=50, strict=False), BeforeValidator(_decimal_text)]
 
 
 class PaginationQuery(Model):

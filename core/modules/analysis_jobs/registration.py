@@ -195,9 +195,11 @@ def materialize(jobs, job, actor, *, historical=False):
         if value.get('approved_corrections'):
             from core.modules.analysis_plans import corrections
             raw_report = dict(manifest=manifest, components=parts)
+            index = corrections.UnitIndex(raw_report)
             corrected = [corrections.load(plans, item['correction_ref'],
                 workflow_id=value['approval_ref']['workflow_id'], source_ref=reference, conversion_ref=ref,
-                selected_target=corrections.target(item), report=raw_report) for item in value['approved_corrections']]
+                selected_target=corrections.target(item), report=raw_report, index=index)
+                for item in value['approved_corrections']]
             units, parts = corrections.effective_units(raw_report, corrected)
         report = {key: manifest[key] for key in ("method", "complete", "unread_ranges", "warnings",
                     "coverage", "original_coverage", "units")}

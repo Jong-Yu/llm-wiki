@@ -344,7 +344,9 @@ function httpFailure(
   traceId: string | undefined,
 ): ApiFailure {
   const known = HTTP_FAILURES[status];
-  const failure = (code && known?.[code]) || known?.['*'];
+  // 서버가 보낸 코드가 객체의 기본 속성 이름이어도 항목으로 잘못 읽지 않게 합니다.
+  const failure =
+    known && code && Object.hasOwn(known, code) ? known[code] : known?.['*'];
   return apiFailure(
     failure?.code ?? code ?? (status === 409 ? 'conflict' : 'http_error'),
     failure?.message ?? '서버에서 조회 요청을 처리하지 못했습니다.',
@@ -354,12 +356,14 @@ function httpFailure(
 }
 
 /** 응답을 받은 뒤의 실패입니다. 서버 연결 문제로 세지 않습니다. */
-const RESPONSE_FAILURES: Record<string, string> = {
-  response_too_large: '서버 응답이 허용 크기를 초과했습니다.',
-  invalid_response: '서버가 올바른 JSON 응답을 보내지 않았습니다.',
-  source_mismatch:
-    '원본의 판본·크기·무결성을 확인할 수 없습니다. 목록을 새로 불러와 주세요.',
-};
+const RESPONSE_FAILURES = new Map<string, string>(
+  Object.entries({
+    response_too_large: '서버 응답이 허용 크기를 초과했습니다.',
+    invalid_response: '서버가 올바른 JSON 응답을 보내지 않았습니다.',
+    source_mismatch:
+      '원본의 판본·크기·무결성을 확인할 수 없습니다. 목록을 새로 불러와 주세요.',
+  }),
+);
 
 /** main이 정한 API 주소로만 요청을 보내며 크기·시간·redirect 제한을 공유합니다. */
 async function readApi(
@@ -411,7 +415,7 @@ async function readApi(
     };
   } catch (error: unknown) {
     const reason = error instanceof Error ? error.message : '';
-    const message = RESPONSE_FAILURES[reason];
+    const message = RESPONSE_FAILURES.get(reason);
     // 호출자가 직접 취소한 요청은 서버 문제가 아니므로 세지 않습니다.
     if (!controller.signal.aborted && (timeout.aborted || !message))
       recordServerFailure();
