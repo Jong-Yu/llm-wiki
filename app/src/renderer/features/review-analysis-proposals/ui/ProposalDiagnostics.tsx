@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { JSX } from 'react';
 import { z } from 'zod';
 import { knowledgeValueSchema } from '@contracts/knowledge.contract';
@@ -26,9 +26,7 @@ const labels = {
 };
 type ProposalDiagnosticsProps = {
   report: KnowledgeValue | null;
-  record?: ProposalRecord | null;
-  onEditCandidate?: () => void;
-  editingDisabled?: boolean;
+  record: ProposalRecord | null;
 };
 type RuleReportProps = { title: string; report: KnowledgeValue };
 const statuses: Record<string, string> = {
@@ -72,8 +70,6 @@ function checkLabel(value: unknown): string {
 type LinkedReportProps = {
   report: KnowledgeValue;
   record: ProposalRecord;
-  onEditCandidate?: () => void;
-  editingDisabled: boolean;
 };
 
 /** 실제 JSON 객체인 진단 묶음만 반환하고 필드 부재를 통과로 추정하지 않습니다. */
@@ -126,15 +122,13 @@ function RuleReport({ title, report }: RuleReportProps): JSX.Element {
   );
 }
 /** 명시적으로 전달된 보고만 표시하며 문서 이름으로 다른 분석 작업의 진단을 연결하지 않습니다. */
-function LinkedReport({
+const LinkedReport = memo(function LinkedReport({
   report,
   record,
-  onEditCandidate,
-  editingDisabled,
 }: LinkedReportProps): JSX.Element {
   const fragment = reportObject(report.sentence_submission);
-  const automatic = reportObject(report?.validation_report) ?? report;
-  const diagnostics = reportObject(report?.diagnostics);
+  const automatic = reportObject(report.validation_report) ?? report;
+  const diagnostics = reportObject(report.diagnostics);
   const original = reportObject(diagnostics?.report);
   const normalizedSemantic = reportObject(diagnostics?.semantic);
   const semantic = original ?? normalizedSemantic;
@@ -155,41 +149,29 @@ function LinkedReport({
           문장에만 해당합니다.
         </p>
       )}
-      {automatic ? (
-        <>
-          <p>
-            초안 제출 당시 · 전체 자동 검사 {checkLabel(automatic.automatic)} ·
-            규칙별 의미 검사 {checkLabel(automatic.semantic)}
-          </p>
-        </>
-      ) : (
-        <p>서버 검증 전입니다. 별도 의미 검사는 미실행입니다.</p>
-      )}
+      <p>
+        초안 제출 당시 · 전체 자동 검사 {checkLabel(automatic.automatic)} ·
+        규칙별 의미 검사 {checkLabel(automatic.semantic)}
+      </p>
       {original ? (
         <DiagnosticFindings
           report={original}
           record={fragment ? { ...record, submission: fragment } : record}
           sentenceOnly={!!fragment}
-          onEditCandidate={fragment ? undefined : onEditCandidate}
-          editingDisabled={editingDisabled}
         />
       ) : (
         <p>원본 진단 보고가 없어 근거·후보 대상을 연결하지 않습니다.</p>
       )}
-      {automatic && (
-        <RuleReport title="초안 제출 당시의 자동 검사" report={automatic} />
-      )}
+      <RuleReport title="초안 제출 당시의 자동 검사" report={automatic} />
       {semantic && <RuleReport title={kindLabel} report={semantic} />}
     </section>
   );
-}
+});
 
 /** 후보를 바꾼 첫 렌더부터 이전 보고를 숨기며 정확한 서버 참조만 현재 결과로 공개합니다. */
 export function ProposalDiagnostics({
   report,
-  record = null,
-  onEditCandidate,
-  editingDisabled = true,
+  record,
 }: ProposalDiagnosticsProps): JSX.Element {
   const [checked, setChecked] = useState<{
     record: ProposalRecord;
@@ -251,13 +233,7 @@ export function ProposalDiagnostics({
       {record &&
         result?.reports.map(
           (value: KnowledgeValue, index: number): JSX.Element => (
-            <LinkedReport
-              key={index}
-              report={value}
-              record={record}
-              onEditCandidate={onEditCandidate}
-              editingDisabled={editingDisabled}
-            />
+            <LinkedReport key={index} report={value} record={record} />
           ),
         )}
       <p>검사 통과와 제출된 의미 보고는 사람 승인이 아닙니다.</p>

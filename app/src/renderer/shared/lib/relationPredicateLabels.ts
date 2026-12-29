@@ -1,5 +1,5 @@
-/** 화면에 보이는 관계 이름표(확정 용어)이며 저장 값은 영문 술어 그대로입니다. */
-export const relationPredicateLabels: Record<string, string> = {
+/** AI가 추출하는 관계의 이름표(확정 용어)이며 저장 값은 영문 술어 그대로입니다. */
+export const extractedPredicateLabels: Record<string, string> = {
   uses: '사용',
   depends_on: '의존성',
   part_of: '소속',
@@ -26,6 +26,11 @@ export const relationPredicateLabels: Record<string, string> = {
   different_from: '상이 대상',
   responsible_for: '담당',
   approves: '승인',
+};
+
+/** 문서 링크·등록 정보에서 만든 관계까지 더한 이름표입니다. */
+export const relationPredicateLabels: Record<string, string> = {
+  ...extractedPredicateLabels,
   follows_reference: '참조 연결',
   follow_reference: '참조 연결',
   has_source_metadata: '원문 메타데이터',

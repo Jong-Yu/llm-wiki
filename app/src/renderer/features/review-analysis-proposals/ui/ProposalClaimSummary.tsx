@@ -3,6 +3,7 @@ import type {
   KnowledgeJson,
   KnowledgeValue,
 } from '@contracts/knowledge.contract';
+import { extractedPredicateLabels } from '@renderer/shared/lib/relationPredicateLabels';
 
 type ProposalClaimSummaryProps = {
   value: KnowledgeValue;
@@ -16,37 +17,33 @@ function objectValue(value: KnowledgeJson | undefined): KnowledgeValue | null {
     : null;
 }
 
-/** 관계 이름은 확정한 한국어 명사형으로 바꾸고 모르는 값은 그대로 둡니다. */
 const relationLabels: Record<string, string> = {
-  uses: '사용',
+  ...extractedPredicateLabels,
   produces: '생성',
-  depends_on: '의존성',
-  part_of: '소속',
-  implements: '구현',
-  related_to: '연관',
-  authored_by: '작성',
-  subclass_of: '하위 분류',
-  instance_of: '인스턴스',
-  composed_of: '포함 구성요소',
-  located_in: '위치',
-  has_input: '입력값',
-  has_output: '출력값',
-  participates_in: '참여',
-  precedes: '선행',
-  causes: '원인 유발',
-  enables: '활성화',
-  prevents: '차단',
-  predicts: '예측',
-  supports_prediction: '예측 근거',
-  measures: '측정',
-  observes: '모니터링',
-  view_of: '관점',
-  same_as: '동일 대상',
-  different_from: '상이 대상',
-  responsible_for: '담당',
-  approves: '승인',
 };
 export type ClaimParts = { subject: string; relation: string; target: string };
+
+// 관계마다 개체 전체를 다시 읽지 않도록 개체 목록별 이름을 한 번만 모읍니다.
+const entityLabels = new WeakMap<
+  KnowledgeJson[],
+  Map<KnowledgeJson, KnowledgeJson>
+>();
+
+/** 같은 ID가 여러 번 나오면 첫 항목의 이름을 씁니다. */
+function labelsOf(
+  entities: KnowledgeJson[],
+): Map<KnowledgeJson, KnowledgeJson> {
+  const known = entityLabels.get(entities);
+  if (known) return known;
+  const labels = new Map<KnowledgeJson, KnowledgeJson>();
+  for (const item of entities) {
+    const entity = objectValue(item);
+    if (entity?.id !== undefined && !labels.has(entity.id))
+      labels.set(entity.id, entity.label ?? null);
+  }
+  entityLabels.set(entities, labels);
+  return labels;
+}
 
 /** 원문 앵커는 인용·위치를, 개체 참조는 실제 이름을 표시합니다. */
 export function describeEndpoint(
@@ -62,11 +59,11 @@ export function describeEndpoint(
         : '';
     return `${anchor.quote}${location}`;
   }
-  const entities = Array.isArray(graph?.entities) ? graph.entities : [];
-  const entity = entities
-    .map(objectValue)
-    .find((item: KnowledgeValue | null): boolean => item?.id === reference);
-  return typeof entity?.label === 'string' ? entity.label : '이름 확인 필요';
+  const label =
+    reference !== undefined && Array.isArray(graph?.entities)
+      ? labelsOf(graph.entities).get(reference)
+      : undefined;
+  return typeof label === 'string' ? label : '이름 확인 필요';
 }
 
 /** 후보의 개체 참조는 이름으로 풀고 불명확한 값은 원문 인용으로 안내합니다. */

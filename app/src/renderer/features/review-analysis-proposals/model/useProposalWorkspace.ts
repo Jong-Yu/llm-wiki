@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
-import { sameSentenceTarget } from '@contracts/analysisProposals.contract';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import type {
   DocumentKnowledge,
   KnowledgeValue,
@@ -13,6 +6,7 @@ import type {
 import { loadProposalKnowledge } from '../api/analysisProposal.api';
 import type { ProposalSession, ProposalSessionState } from './ProposalSession';
 import {
+  automaticCheckPassed,
   canApplyProposal,
   confirmedApplication,
   currentProposalSource,
@@ -24,7 +18,7 @@ import type {
   DecisionFields,
   CompletionFields,
 } from './analysisProposal.schema';
-import { automaticCheckPassed, proposalRelations } from './proposalRelations';
+import { proposalRelations } from './proposalRelations';
 import type { ProposalRelations } from './proposalRelations';
 import {
   sentenceSelection,
@@ -32,6 +26,11 @@ import {
   needsSentenceBinding,
 } from './proposalSentences';
 import type { ProposalSentence, SentenceSelection } from './proposalSentences';
+import {
+  requestToRefresh,
+  useAutomaticCheck,
+  useRefreshAfterExecution,
+} from './useProposalRefresh';
 
 type ProposalWorkspaceModel = {
   state: ProposalSessionState;
@@ -43,17 +42,16 @@ type ProposalWorkspaceModel = {
   sentenceBlocked: string | null;
   connectSentence: (decisionId: string, claimId: string) => void;
   relations: ProposalRelations;
+  /** 지금 고른 관계를 뺀 미판단 관계 수입니다. */
+  restCount: number;
   automaticPassed: boolean;
-  setConfirmed: (confirmed: boolean) => void;
-  receipt: KnowledgeValue | null;
+  /** 저장은 됐지만 임시 파일을 정리하지 못했습니다. */
+  cleanupFailed: boolean;
   saved: boolean;
   canWrite: boolean;
   diagnosticRecord: ProposalRecord | null;
   controls: {
-    prepareDisabled: boolean;
     lookupDisabled: boolean;
-    validateDisabled: boolean;
-    applyDisabled: boolean;
     decisionDisabled: boolean;
     completionDisabled: boolean;
     executionDisabled: boolean;
@@ -79,6 +77,33 @@ function requestId(): string {
   return crypto.randomUUID().replaceAll('-', '');
 }
 
+/** 한 문장 재추출을 막는 이유입니다. 화면 안내와 실행 직전 확인에 같이 씁니다. */
+function sentenceBlockReason(
+  session: ProposalSession,
+  record: ProposalRecord | null,
+  sentences: SentenceSelection | undefined,
+): string | null {
+  const { permissions } = session.scope;
+  if (
+    !['ontology_write', 'ontology_review', 'source_write'].every(
+      (permission: string): boolean => permissions.includes(permission),
+    )
+  )
+    return '이 문장을 추출하려면 원본 쓰기와 관계 쓰기·검토 권한이 필요합니다.';
+  if (!record?.sentence_ranges)
+    return '서버에서 문장 범위를 받지 못했습니다. 현재 추출 결과를 다시 열어 주세요.';
+  if (!sentences?.options.length)
+    return '현재 본문에서 추출할 수 있는 문장을 찾지 못했습니다.';
+  const { request, executionId } = session.execution.snapshot();
+  if (
+    request &&
+    (!session.execution.canPrepareNext() ||
+      record.active_execution_id !== executionId)
+  )
+    return '현재 실행 기록을 먼저 확인해 주세요.';
+  return null;
+}
+
 /** 현재 후보의 잠금·실제 저장·검토 버전을 한 번 판단하고 원래 기준으로만 요청합니다. */
 export function useProposalWorkspace(
   session: ProposalSession,
@@ -88,9 +113,12 @@ export function useProposalWorkspace(
     proposal: string;
     id: string | null;
   } | null>(null);
-  const [isConfirmed, setConfirmed] = useState(false);
   const record = state.record;
-  const relations = proposalRelations(record);
+  const relations = useMemo(
+    (): ProposalRelations => proposalRelations(record),
+    [record],
+  );
+  // 실행·취소로 상태가 새로 와도 같은 후보의 집계와 비교 화면은 다시 만들지 않습니다.
   const automaticPassed =
     !!record && automaticCheckPassed(record, state.validation);
   // 처음 비교할 때만 가장 먼저 판단할 항목을 엽니다. 사용자가 접은 항목은 그대로 둡니다.
@@ -108,39 +136,28 @@ export function useProposalWorkspace(
     ) ?? null;
   const sentences = useMemo(
     (): SentenceSelection | undefined =>
-      record && selected && session.execution
-        ? sentenceSelection(record, selected)
-        : undefined,
-    [record, selected, session.execution],
+      record && selected ? sentenceSelection(record, selected) : undefined,
+    [record, selected],
   );
-  const savedApplications = record
-    ? Object.values(record.applications).filter(
-        (entry: KnowledgeValue): boolean => confirmedApplication(entry),
-      )
-    : [];
+  const applications = Object.values(record?.applications ?? {});
   const receipt = confirmedApplication(state.receipt)
     ? state.receipt
-    : (savedApplications.at(-1) ?? null);
-  const saved = confirmedApplication(receipt);
-  const hasUncertainApplication = record
-    ? Object.values(record.applications).some(
-        (entry: KnowledgeValue): boolean =>
-          entry.state !== 'complete' && entry.saved !== false,
-      )
-    : false;
-  const executionState = session.execution?.snapshot();
+    : (applications.findLast((entry: KnowledgeValue): boolean =>
+        confirmedApplication(entry),
+      ) ?? null);
+  const saved = receipt !== null;
+  const hasUncertainApplication = applications.some(
+    (entry: KnowledgeValue): boolean =>
+      entry.state !== 'complete' && entry.saved !== false,
+  );
+  const executionState = session.execution.snapshot();
   const executing =
-    executionState?.busy ||
-    executionState?.detail?.local.status === 'running' ||
-    executionState?.detail?.local.status === 'stopping';
+    executionState.busy ||
+    executionState.detail?.local.status === 'running' ||
+    executionState.detail?.local.status === 'stopping';
   const executionUnresolved =
-    !!executionState?.request && !executionState.detail;
-  const refreshRequest =
-    executionState?.request?.sentence ||
-    (executionState?.detail?.server?.state === 'ready' &&
-      session.execution?.canPrepareNext())
-      ? executionState.request
-      : null;
+    !!executionState.request && !executionState.detail;
+  const refreshRequest = requestToRefresh(session);
   const awaitingRevision =
     !!refreshRequest &&
     refreshRequest.proposalId === record?.proposal_id &&
@@ -150,27 +167,18 @@ export function useProposalWorkspace(
     !!state.pending ||
     state.blocked ||
     hasUncertainApplication ||
-    !!executing ||
+    executing ||
     executionUnresolved ||
     awaitingRevision;
   const canWrite = session.scope.permissions.includes('ontology_write');
   const canReview = session.scope.permissions.includes('ontology_review');
   const editLocked =
     locked || !canWrite || record?.basis_status !== 'current' || saved;
-  const sentenceBlocked =
-    !canWrite ||
-    !canReview ||
-    !session.scope.permissions.includes('source_write')
-      ? '이 문장을 추출하려면 원본 쓰기와 관계 쓰기·검토 권한이 필요합니다.'
-      : !record?.sentence_ranges
-        ? '서버에서 문장 범위를 받지 못했습니다. 현재 추출 결과를 다시 열어 주세요.'
-        : !sentences?.options.length
-          ? '현재 본문에서 추출할 수 있는 문장을 찾지 못했습니다.'
-          : executionState?.request &&
-              (!session.execution?.canPrepareNext() ||
-                record.active_execution_id !== executionState.executionId)
-            ? '현재 실행 기록을 먼저 확인해 주세요.'
-            : null;
+  const sentenceBlocked = sentenceBlockReason(session, record, sentences);
+  // 일괄 판단의 표시 건수와 실제 전송 대상은 같은 목록에서 정합니다.
+  const restIds = relations.undecidedIds.filter(
+    (id: string): boolean => id !== selectedId,
+  );
   const draftKey = `${record?.proposal_id ?? 'prepare'}:${record?.state_revision ?? ''}`;
   const currentSource = record ? currentProposalSource(record) : null;
   const review = state.review;
@@ -188,127 +196,17 @@ export function useProposalWorkspace(
     !!applied &&
     review.sourceRevision === applied.source_revision &&
     review.graphRevision === applied.graph_revision;
-  const completions =
-    record?.events.filter(
-      (event: KnowledgeValue): boolean => event.kind === 'comparison_completed',
-    ) ?? [];
+  const completions = useMemo(
+    (): KnowledgeValue[] =>
+      record?.events.filter(
+        (event: KnowledgeValue): boolean =>
+          event.kind === 'comparison_completed',
+      ) ?? [],
+    [record],
+  );
 
-  /** 후보가 열리면 상태를 바꾸지 않는 서버 검사를 한 번 읽어 "자동 검사 통과" 표시의 근거로 씁니다. */
-  const checkedKey = useRef<string>('');
-  const refreshed = useRef<string>('');
-  // 실행이 끝난 뒤 이 요청이 만든 정확한 상태만 편집 기준으로 연다. 다른 편집은 비교 화면에 남긴다.
-  useEffect((): void => {
-    const server = executionState?.detail?.server;
-    if (
-      !refreshRequest ||
-      !awaitingRevision ||
-      !session.execution?.canPrepareNext() ||
-      !server ||
-      executing ||
-      state.busy ||
-      state.pending ||
-      state.blocked ||
-      refreshed.current === refreshRequest.requestId
-    )
-      return;
-    refreshed.current = refreshRequest.requestId;
-    void session
-      .run({
-        ...session.requestFields(),
-        operation: 'read',
-        input: { proposal_id: refreshRequest.proposalId },
-      })
-      .then((): void => {
-        const { observed: next, error } = session.snapshot();
-        if (!refreshRequest.sentence) {
-          if (!error && next && session.execution?.canRetryDocument(next))
-            session.adoptObserved();
-          return;
-        }
-        const latest = next?.events.at(-1);
-        const chosen = refreshRequest.sentence.target;
-        if (
-          next &&
-          next.proposal_id === refreshRequest.proposalId &&
-          next.state_revision === server.state_revision &&
-          next.active_execution_id === refreshRequest.requestId &&
-          next.basis_status === 'current' &&
-          latest?.execution_id === refreshRequest.requestId &&
-          (server.state === 'candidate_ready'
-            ? latest.kind === 'result_linked' &&
-              sameSentenceTarget(
-                chosen,
-                sentenceLink(next, refreshRequest.requestId)?.result_ref
-                  .sentence_target,
-              )
-            : latest.kind === 'execution_requested' &&
-              next.candidate_ref?.candidate_revision ===
-                refreshRequest.candidateRevision)
-        ) {
-          // 실패·빈 결과에서는 같은 원문의 같은 후보만 사용하므로 사용자가 고른 위치와 이유를 남깁니다.
-          if (
-            next.candidate_ref?.candidate_revision ===
-            refreshRequest.candidateRevision
-          ) {
-            const key = `${next.proposal_id}:${next.state_revision}:${chosen.old_claim_id}`;
-            const previous = session.forms.decision.get(
-              `${next.proposal_id}:${refreshRequest.expectedStateRevision}:${chosen.old_claim_id}`,
-            );
-            if (
-              previous?.action === 'sentence' &&
-              previous.sentenceStart === String(chosen.start)
-            )
-              session.forms.decision.set(key, {
-                ...previous,
-                checkedWhole: false,
-                applyToRest: false,
-              });
-          }
-          session.adoptObserved();
-        }
-      });
-  }, [
-    awaitingRevision,
-    executing,
-    executionState,
-    refreshRequest,
-    session,
-    state.blocked,
-    state.busy,
-    state.pending,
-  ]);
-  useEffect((): void => {
-    if (
-      !record?.candidate_ref ||
-      record.basis_status !== 'current' ||
-      saved ||
-      state.busy ||
-      state.pending ||
-      state.blocked ||
-      awaitingRevision ||
-      automaticPassed
-    )
-      return;
-    const key = `${record.proposal_id}:${record.state_revision}`;
-    // 검사 실패 뒤에도 같은 상태에서 반복 요청하지 않습니다.
-    if (checkedKey.current === key) return;
-    checkedKey.current = key;
-    void session.run({
-      ...session.requestFields(),
-      operation: 'validate',
-      input: { proposal_id: record.proposal_id },
-    });
-  }, [
-    record,
-    saved,
-    state.busy,
-    state.pending,
-    state.blocked,
-    state.validation,
-    automaticPassed,
-    awaitingRevision,
-    session,
-  ]);
+  useRefreshAfterExecution(session, state, awaitingRevision, !!executing);
+  useAutomaticCheck(session, state, saved || awaitingRevision);
 
   /** 복구·제외·재추출은 현재 선택한 실제 미발견 claim에만 적용합니다. */
   function decide(values: DecisionFields): void {
@@ -318,8 +216,7 @@ export function useProposalWorkspace(
         (item: ProposalSentence): boolean =>
           String(item.start) === values.sentenceStart,
       );
-      if (!chosen || !session.execution || sentenceBlocked || editLocked)
-        return;
+      if (!chosen || sentenceBlocked || editLocked) return;
       void session.execution.start(record, false, {
         target: {
           old_claim_id: selected.claim_id,
@@ -330,10 +227,7 @@ export function useProposalWorkspace(
       });
       return;
     }
-    const rest = relations.undecidedIds.filter(
-      (id: string): boolean => id !== selected.claim_id,
-    );
-    if (values.applyToRest && values.action !== 'keep' && rest.length > 0) {
+    if (values.applyToRest && values.action !== 'keep' && restIds.length > 0) {
       void session.recordDecisions({
         ...session.requestFields(),
         operation: 'decide-many',
@@ -345,7 +239,7 @@ export function useProposalWorkspace(
           action: values.action,
           reason: values.reason,
           checked_whole: values.checkedWhole,
-          items: [selected.claim_id, ...rest].map(
+          items: [selected.claim_id, ...restIds].map(
             (
               id: string,
             ): {
@@ -384,10 +278,7 @@ export function useProposalWorkspace(
   /** 사용자가 고른 새 관계만 이전 요청과 연결하며 다른 대응과 전체 제출값은 유지합니다. */
   function connectSentence(decisionId: string, claimId: string): void {
     if (!record?.submission || !selected || editLocked || !canReview) return;
-    const decision = record.decisions.findLast(
-      (item: KnowledgeValue): boolean =>
-        item.old_claim_id === selected.claim_id,
-    );
+    const decision = relations.latestDecisions.get(selected.claim_id);
     const link = sentenceLink(record, decisionId);
     if (
       !decision ||
@@ -465,7 +356,6 @@ export function useProposalWorkspace(
   async function applyWithCheck(): Promise<void> {
     const current = session.snapshot().record;
     if (!current?.candidate_ref) return;
-    setConfirmed(false);
     const validation = await session.run({
       ...session.requestFields(),
       operation: 'validate',
@@ -496,7 +386,7 @@ export function useProposalWorkspace(
   }
 
   const lookupDisabled =
-    state.busy || !!state.pending || !!executing || executionUnresolved;
+    state.busy || !!state.pending || executing || executionUnresolved;
   return {
     state,
     record,
@@ -507,26 +397,21 @@ export function useProposalWorkspace(
     sentenceBlocked,
     connectSentence,
     relations,
+    restCount: restIds.length,
     automaticPassed,
-    setConfirmed,
-    receipt,
+    cleanupFailed:
+      Array.isArray(applied?.cleanup_failures) &&
+      applied.cleanup_failures.length > 0,
     saved,
     canWrite,
     diagnosticRecord:
       !executing &&
-      (!executionState?.request ||
+      (!executionState.request ||
         record?.active_execution_id === executionState.executionId)
         ? record
         : null,
     controls: {
-      prepareDisabled: lookupDisabled || !canWrite,
       lookupDisabled,
-      validateDisabled: locked || saved,
-      applyDisabled:
-        editLocked ||
-        !isConfirmed ||
-        relations.undecidedIds.length > 0 ||
-        !canApplyProposal(record, state.validation),
       decisionDisabled:
         locked || !canReview || saved || record?.basis_status !== 'current',
       completionDisabled:
@@ -548,8 +433,6 @@ export function useProposalWorkspace(
     applyReady:
       !!record?.candidate_ref &&
       !editLocked &&
-      !saved &&
-      record.basis_status === 'current' &&
       relations.undecidedIds.length === 0,
   };
 }

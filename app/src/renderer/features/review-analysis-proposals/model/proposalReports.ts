@@ -117,13 +117,20 @@ export async function verifiedProposalReports(
       ...result,
       unavailable: ['정확한 실행·결과·후보 참조가 있는 검사 보고가 없습니다.'],
     };
-  const submissionHash = await proposalJsonHash(record.submission);
   const source = currentProposalSource(record);
   const expectedRules = rules.safeParse(record.basis.ruleset_ref);
   result.stale = links.data.filter(
     (link: z.infer<typeof linkSchema>): boolean =>
       link.currentness !== 'current',
   ).length;
+  if (!reports.data.length && !sentences.data.length)
+    return {
+      ...result,
+      unavailable: [
+        '현재 후보에 연결된 검사 보고가 없습니다. 이전 보고는 현재 통과 근거로 사용하지 않습니다.',
+      ],
+    };
+  const submissionHash = await proposalJsonHash(record.submission);
   for (const [index, report] of [
     ...reports.data,
     ...sentences.data,
@@ -231,17 +238,7 @@ export async function verifiedProposalReports(
     result.reports.push({
       ...report.report,
       sentence_submission: fragment ?? null,
-      reference: {
-        ...ref,
-        candidate_ref: report.candidate_ref,
-        report_revision: report.report_revision,
-        link_request_id: report.request_id,
-      },
     });
   }
-  if (!result.reports.length && !result.unavailable.length)
-    result.unavailable.push(
-      '현재 후보에 연결된 검사 보고가 없습니다. 이전 보고는 현재 통과 근거로 사용하지 않습니다.',
-    );
   return result;
 }

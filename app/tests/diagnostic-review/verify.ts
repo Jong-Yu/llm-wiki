@@ -74,20 +74,13 @@ async function checkSentenceContrast(): Promise<void> {
   assert.ok(typeof contrast === 'number' && contrast >= 4.5);
   console.log('PASS sentence picker text contrast', contrast.toFixed(2));
 }
-/** 알려진 fixture로 바꾼 즉시 이전 판본의 진단과 편집 행동이 사라져야 합니다. */
+/** 알려진 fixture로 바꾼 즉시 이전 판본의 진단이 사라져야 합니다. */
 async function change(mode: string): Promise<void> {
   const instant = await js(
     `window.__diagnosticChecks.switch(${JSON.stringify(mode)})`,
   );
   assert.equal(typeof instant, 'string');
   assert(!String(instant).includes('후보에서 조건 A가 빠졌습니다.'));
-  assert(!String(instant).includes('진단을 보며 전체 추출 결과 편집'));
-}
-/** 버튼 상태와 호출 횟수는 실제 DOM에서 확인합니다. */
-async function editEnabled(): Promise<unknown> {
-  return js(
-    "[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='진단을 보며 전체 추출 결과 편집' && !button.disabled)",
-  );
 }
 /** 제출 전 한도 초과만 같은 실행과 갱신된 제안 판본을 확인한 뒤 다시 시작합니다. */
 async function checkDocumentQuotaRetry(): Promise<void> {
@@ -405,7 +398,6 @@ async function run(directory: string): Promise<void> {
     ),
     true,
   );
-  assert.equal(await editEnabled(), true);
   checks++;
   console.log(
     'PASS v2 diagnostics expose exact fixed source, candidate target, warnings, omissions, unread ranges and uncertainty',
@@ -431,33 +423,14 @@ async function run(directory: string): Promise<void> {
     'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
   );
   await capture('diagnostic-after-dark-narrow');
-  await js(
-    "[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='진단을 보며 전체 추출 결과 편집').scrollIntoView({block:'center'})",
-  );
-  await js(
-    'new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))',
-  );
-  await capture('diagnostic-after-actions-narrow');
   window.setContentSize(1280, 960);
   await js("document.body.dataset.wikiTheme='light'");
   checks++;
 
-  await js(
-    "[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='진단을 보며 전체 추출 결과 편집').click()",
-  );
-  assert.equal(await js('window.__diagnosticChecks.edits'), 1);
+  // 진단은 읽기 전용이며 직접 서버 쓰기나 AI 실행을 부르지 않습니다.
   assert.deepEqual(await js('window.__diagnosticChecks.calls'), []);
-  await js('window.__diagnosticChecks.lock(true)');
-  assert.equal(await editEnabled(), false);
-  await js(
-    "[...document.querySelectorAll('button')].find(button=>button.textContent.trim()==='진단을 보며 전체 추출 결과 편집').click()",
-  );
-  assert.equal(await js('window.__diagnosticChecks.edits'), 1);
-  await js('window.__diagnosticChecks.lock(false)');
   checks++;
-  console.log(
-    'PASS explicit edit navigation invokes one callback, respects lock and makes no bridge or AI calls',
-  );
+  console.log('PASS diagnostics stay read-only and make no bridge or AI calls');
 
   await change('v1');
   await until(
@@ -467,7 +440,6 @@ async function run(directory: string): Promise<void> {
     await js("window.__diagnosticChecks.model('v1').report.schema_version"),
     1,
   );
-  assert.equal(await editEnabled(), true);
   assert.equal(
     await js(
       "document.body.innerText.includes('이 응답에는 규칙별 판정이 없습니다.')",
@@ -478,7 +450,6 @@ async function run(directory: string): Promise<void> {
 
   await change('sentence');
   await until("document.body.innerText.includes('선택한 한 문장 검사')");
-  assert.equal(await editEnabled(), false);
   const isolated = String(await js('document.body.innerText'));
   for (const text of [
     '문장 안의 한정 조건을 옮기지 못했습니다.',
@@ -501,7 +472,6 @@ async function run(directory: string): Promise<void> {
   ]) {
     await change(mode);
     await until(`document.body.innerText.includes(${JSON.stringify(message)})`);
-    assert.equal(await editEnabled(), false);
     assert.equal(
       await js(
         '!!document.querySelector(\'[aria-label="진단 항목과 검토 연결"]\')',
@@ -523,7 +493,6 @@ async function run(directory: string): Promise<void> {
       await js(`window.__diagnosticChecks.model(${JSON.stringify(mode)}).ok`),
       false,
     );
-    assert.equal(await editEnabled(), false);
     assert.equal(
       await js(
         '!!document.querySelector(\'[aria-label="진단 항목과 검토 연결"]\')',
@@ -543,7 +512,6 @@ async function run(directory: string): Promise<void> {
   );
   await change('normalized_only');
   await until("document.body.innerText.includes('AI 자기보고')");
-  assert.equal(await editEnabled(), false);
   assert.equal(
     await js(
       '!!document.querySelector(\'[aria-label="진단 항목과 검토 연결"]\')',
