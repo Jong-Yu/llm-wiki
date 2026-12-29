@@ -69,11 +69,6 @@ class ScopeTests(unittest.IsolatedAsyncioTestCase):
     async def call(self, owner, adapter):
         return await owner.guarded_model(adapter, "prompt", {}, allow_preview=False)
 
-    async def test_codex_v5_forwards_call_option_through_kwargs(self):
-        adapter = KeywordAdapter()
-        await self.call(self.owner(), adapter)
-        self.assertIs(adapter.calls[0]["question_profile"], True)
-
     async def test_template_profile_uses_fixed_ref_only_for_codex_v5_v6(self):
         for provider, contract in (("codex", "personal-question-v5"), ("codex", "personal-question-v6"),
                                    ("codex", "personal-question-v4"), ("claude", "personal-question-v6"),

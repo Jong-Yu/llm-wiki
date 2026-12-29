@@ -1,7 +1,6 @@
 """요청한 원문 줄 창을 단락 수가 아니라 응답 한도로만 나눠, 이어읽기용 모델 왕복을 줄인다."""
 
 from copy import deepcopy
-from hashlib import sha256
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,17 +10,11 @@ from core.modules.knowledge.question_evidence import (MAX_RESPONSE_BYTES, QUESTI
 from core.modules.personal.question_runs import QuestionRunStore
 from core.modules.personal.store import PersonalStore
 from core.tests.poc_knowledge.question_http import QuestionHTTP
-from core.tests.poc_knowledge.test_question_evidence import basis_fixture
+from core.tests.poc_knowledge.test_question_evidence import basis_fixture, source_basis
 
 import unittest
 
 SHORT = "".join(f"Rule {index} applies.\n\n" for index in range(1, 41))
-
-
-def source_basis(content):
-    basis = basis_fixture()
-    basis["documents"][0].update(content=content, source_revision=sha256(content.encode()).hexdigest())
-    return basis
 
 
 def basis_id(basis):

@@ -19,7 +19,7 @@ from core.modules.knowledge import ontology_exploration_index as observations
 from core.modules.reviews.relations import RelationStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.reviews.values import _input
-from core.tests.poc_knowledge.test_storage import ACTOR, KnowledgeFixture
+from core.tests.poc_knowledge.test_storage import ACTOR, BODY, KnowledgeFixture
 from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
@@ -409,7 +409,7 @@ class OntologyExplorationTests(KnowledgeFixture, unittest.TestCase):
 
     def test_global_search_has_no_document_limit_and_finds_late_document(self):
         for number in range(1001):
-            self.document(f"many/{number:04d}.md", plain=True)
+            self.wiki.save(f"many/{number:04d}.md", BODY, expected_revision=None)
         found = self.search(text="many/1000.md", kind="document")
         self.assertEqual(found["total"], 1)
         self.assertEqual(found["items"][0]["ref"]["document"], "many/1000.md")

@@ -5,10 +5,12 @@ from contextlib import suppress
 import json
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import time
 import unittest
 from unittest.mock import AsyncMock, call, patch
@@ -208,8 +210,14 @@ class WindowsConsoleWindowTests(unittest.TestCase):
             self.assertEqual(client_process.no_window_options(), {})
 
     def test_bootstrap_child_is_started_without_console_window(self):
-        source = (Path(client_process.__file__).with_name("windows_cli_bootstrap.py")).read_text(encoding="utf-8")
-        self.assertIn('creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)', source)
+        with self.windows_flags(), patch.object(subprocess, "Popen") as started, \
+                patch.object(threading, "Thread"), patch.object(sys, "argv", ["bootstrap", "--", "cli", "exec"]), \
+                patch.object(sys, "stdin"), patch.object(os, "read", return_value=b"\0"), \
+                self.assertRaises(SystemExit) as finished:
+            started.return_value.wait.return_value = 7
+            runpy.run_module("core.runtime.windows_cli_bootstrap", run_name="__main__")
+        started.assert_called_once_with(["cli", "exec"], stdin=subprocess.PIPE, creationflags=0x08000000)
+        self.assertEqual(finished.exception.code, 7)
 
 
 if __name__ == "__main__":
