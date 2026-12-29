@@ -23,10 +23,7 @@ type OntologySelectionDetailsProps = {
   loadingBasis: boolean;
   model: OntologyMapModel;
   beginCorrection: (assertion: MapAssertion) => void;
-  beginReview: (
-    assertion: MapAssertion,
-    action?: 'accept' | 'edit' | 'reject' | null,
-  ) => void;
+  beginReview: (assertion: MapAssertion) => void;
   detailTab: 'history' | 'information';
   setDetailTab: (tab: string) => void;
   basisError: OntologyFailure | null;

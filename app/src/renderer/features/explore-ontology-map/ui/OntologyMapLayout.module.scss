@@ -34,14 +34,6 @@
   display: flex;
   flex-direction: column;
 }
-.header {
-  display: none;
-  flex-shrink: 0;
-}
-// 화면 제목은 앱 Header가 보이므로 이 띠는 문서 범위 표시나 개념 목록 버튼이 필요할 때만 나옵니다.
-.header[data-scoped='true'] {
-  display: block;
-}
 .graph {
   flex: 1;
 }
@@ -84,36 +76,23 @@
   }
 }
 
-// 1200px 미만에서는 목록을 접어 두고 헤더의 버튼으로 엽니다.
+// 1200px 미만에서는 목록을 접습니다.
 @container ontology (width < 1200px) {
-  .header {
-    display: block;
-  }
   .layout {
     grid-template-columns: minmax(0, 1fr);
   }
   .layout[data-details-open='true'] {
     grid-template-columns: minmax(0, 1fr) minmax(320px, 400px);
   }
-  .layout[data-index-open='true'] {
-    grid-template-columns: 280px minmax(0, 1fr);
-  }
   .index {
     display: none;
-  }
-  .layout[data-index-open='true'] .index {
-    display: flex;
   }
 }
 @container ontology (width < 900px) {
   .layout[data-details-open='true'] {
     grid-template-columns: minmax(0, 1fr);
   }
-  .layout[data-details-open='true'] .center,
-  .layout[data-index-open='true'] .center {
+  .layout[data-details-open='true'] .center {
     display: none;
-  }
-  .layout[data-index-open='true'] {
-    grid-template-columns: minmax(0, 1fr);
   }
 }

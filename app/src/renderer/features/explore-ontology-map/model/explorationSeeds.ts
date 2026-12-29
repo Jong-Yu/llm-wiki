@@ -1,6 +1,11 @@
 import type { ExplorationSeed } from './useOntologyExploration';
 import { conceptKey } from './buildOntologyGraph';
 
+/** 문서와 개체 ID로 만든 지도 키입니다. */
+export function rowKey(concept: ExplorationSeed['concept']): string {
+  return conceptKey(concept.document, concept.entity_id);
+}
+
 /** 이미 읽은 개체가 속한 주제를 찾아 무관한 현재 초점을 이동 출발점으로 쓰지 않습니다. */
 export function explorationTopicKey(
   items: ExplorationSeed[],
@@ -8,25 +13,20 @@ export function explorationTopicKey(
   preferredKey: string | null,
 ): string | null {
   const direct = items.find(
-    (seed: ExplorationSeed): boolean =>
-      conceptKey(seed.concept.document, seed.concept.entity_id) === targetKey,
+    (seed: ExplorationSeed): boolean => rowKey(seed.concept) === targetKey,
   );
   if (direct) return targetKey;
   const containsTarget = (seed: ExplorationSeed): boolean =>
     seed.concepts.some(
       (concept: ExplorationSeed['concept']): boolean =>
-        conceptKey(concept.document, concept.entity_id) === targetKey,
+        rowKey(concept) === targetKey,
     );
   const preferred = items.find(
-    (seed: ExplorationSeed): boolean =>
-      conceptKey(seed.concept.document, seed.concept.entity_id) ===
-      preferredKey,
+    (seed: ExplorationSeed): boolean => rowKey(seed.concept) === preferredKey,
   );
   if (preferred && containsTarget(preferred)) return preferredKey;
   const containing = items.find(containsTarget);
-  return containing
-    ? conceptKey(containing.concept.document, containing.concept.entity_id)
-    : null;
+  return containing ? rowKey(containing.concept) : null;
 }
 
 /** 관계 이동은 현재 주제의 중심만 교체하고, 검색 추가는 별도 주제를 유지합니다. */
@@ -35,20 +35,18 @@ export function applyExplorationSeed(
   next: ExplorationSeed,
   replaceKey: string | null = null,
 ): ExplorationSeed[] {
-  const nextKey = conceptKey(next.concept.document, next.concept.entity_id);
+  const nextKey = rowKey(next.concept);
   if (
     replaceKey &&
     !items.some(
-      (seed: ExplorationSeed): boolean =>
-        conceptKey(seed.concept.document, seed.concept.entity_id) ===
-        replaceKey,
+      (seed: ExplorationSeed): boolean => rowKey(seed.concept) === replaceKey,
     )
   )
     return items;
   const result: ExplorationSeed[] = [];
   let inserted = false;
   for (const seed of items) {
-    const key = conceptKey(seed.concept.document, seed.concept.entity_id);
+    const key = rowKey(seed.concept);
     if (key === replaceKey || key === nextKey) {
       if (!inserted) {
         result.push(next);

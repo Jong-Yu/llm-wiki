@@ -8,34 +8,38 @@ import type { Direction } from '../model/ontologyMapStyle';
 import { Button, ToggleGroup, ToggleGroupItem } from '@renderer/shared/ui/kit';
 import { Minus, Plus, X } from 'lucide-react';
 
+/** 검색 중심 탐색: 여러 시작점을 같은 지도에 두고 필요할 때 범위를 넓힙니다. */
+export type ExplorationView = {
+  seeds: string[];
+  onExpand: () => void;
+  loading: boolean;
+  canExpand: boolean;
+  incomplete: boolean;
+  /** 끝 ×: 중심을 풀고 처음 찾기 화면으로 돌아갑니다(시안 OE-02 ‘중심 풀기’). */
+  onClear: () => void;
+};
+/**
+ * 문서 지도(시안 OD-01 · 02): overview면 중심 없이 문서 개념을 모두 펼치고 중심 막대를 숨기며,
+ * 중심이 있으면 막대의 ×(onLeaveFocus)로 전체 보기로 돌아갑니다.
+ */
+export type DocumentMapView = { overview: boolean; onLeaveFocus: () => void };
+
 type OntologyMapToolbarProps = {
   coveredRight: number;
-  overview: boolean;
   heading: ReactNode;
   depth: OntologyDepth;
   changeDepth: (next: OntologyDepth) => void;
-  exploration:
-    | {
-        seeds: string[];
-        onExpand: () => void;
-        loading: boolean;
-        canExpand: boolean;
-        incomplete: boolean;
-        onClear: () => void;
-        toolbar?: ReactNode;
-      }
-    | undefined;
+  exploration: ExplorationView | undefined;
   direction: Direction;
   changeDirection: (next: Direction) => void;
   layout: OntologyLayout;
   hiddenCount: number;
-  documentMap: { overview: boolean; onLeaveFocus: () => void } | undefined;
+  documentMap: DocumentMapView | undefined;
 };
 
 /** 지도 왼쪽 위에서 중심 개념과 펼친 단계·방향을 바꿉니다. */
 export function OntologyMapToolbar({
   coveredRight,
-  overview,
   heading,
   depth,
   changeDepth,
@@ -51,7 +55,7 @@ export function OntologyMapToolbar({
       className="absolute left-4 top-4 flex flex-wrap items-start gap-2"
       style={{
         right: 16 + coveredRight,
-        display: overview ? 'none' : undefined,
+        display: documentMap?.overview ? 'none' : undefined,
       }}
     >
       <div
@@ -124,7 +128,6 @@ export function OntologyMapToolbar({
             </span>
           )
         )}
-        {exploration?.toolbar}
         {exploration && (
           <Button
             variant="ghost"

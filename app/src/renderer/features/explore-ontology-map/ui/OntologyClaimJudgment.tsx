@@ -49,14 +49,14 @@ type OntologyClaimJudgmentProps = {
   onRestart: () => void;
   onDecided: (receipt: CorrectionReceipt) => void;
   onInvalidate: () => void;
-  onSavingChange?: (saving: boolean) => void;
-  /** 판단하지 않고 다음으로 넘깁니다(없으면 ‘건너뛰기’를 숨김). */
-  onSkip?: () => void;
+  onSavingChange: (saving: boolean) => void;
+  /** 판단하지 않고 다음으로 넘깁니다. */
+  onSkip: () => void;
   /** 같은 목록에 남은 관계 판단 수 */
-  remaining?: number;
+  remaining: number;
   displayNumber?: string;
   /** 관계 제목 아래에 놓을 근거(원문 줄) */
-  source?: ReactNode;
+  source: ReactNode;
 };
 const judgments: readonly {
   action: Judgment;
@@ -117,7 +117,7 @@ export function OntologyClaimJudgment({
   const saving =
     model.state.phase === 'checking' || model.state.phase === 'saving';
   useEffect((): (() => void) | undefined => {
-    if (!saving || !onSavingChange) return;
+    if (!saving) return;
     onSavingChange(true);
     return (): void => onSavingChange(false);
   }, [saving, onSavingChange]);
@@ -227,9 +227,7 @@ export function OntologyClaimJudgment({
           </span>
         )}
         <Badge variant="info">{origin}</Badge>
-        {remaining !== undefined && (
-          <span className="ml-auto">남은 판단 {remaining}</span>
-        )}
+        <span className="ml-auto">남은 판단 {remaining}</span>
       </div>
       <h2 className="flex flex-wrap items-center gap-2 text-lg font-semibold">
         {subject}
@@ -361,31 +359,21 @@ export function OntologyClaimJudgment({
           )}
           <div className="flex items-center justify-end gap-2">
             {/* 시안 TD-01: 새 관계 추가는 온톨로지 화면의 ‘새 관계’에서만 엽니다. */}
-            {onSkip && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={!canReview}
-                onClick={onSkip}
-              >
-                건너뛰기
-              </Button>
-            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={!canReview}
+              onClick={onSkip}
+            >
+              건너뛰기
+            </Button>
             <Button type="submit" size="sm" disabled={!canReview || !chosen}>
               판단 저장 · 다음
             </Button>
           </div>
         </fieldset>
       </form>
-      {saving && !onSavingChange && (
-        <p
-          role="status"
-          className="rounded-md bg-warning-soft p-3 text-sm text-foreground"
-        >
-          판단이 저장됐는지 확인하는 중입니다.
-        </p>
-      )}
       {model.state.phase === 'error' && (
         <p role="alert" className="text-sm text-destructive">
           {model.state.error.message}

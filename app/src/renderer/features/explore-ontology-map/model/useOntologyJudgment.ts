@@ -14,13 +14,12 @@ import {
   sameScope,
 } from '../api/ontologyMap.api';
 import { toast } from '@renderer/shared/ui/kit';
-import { useRef, useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { isSourceClaim, needsCandidateQuote } from './sourceClaim';
 import type { KnowledgeClaim } from '@contracts/knowledge.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
 import type { OntologyMapModel } from './useOntologyMap';
 import type { OntologyGraph } from './ontologyMap.types';
-import type { RefObject } from 'react';
 
 type QuickTarget = {
   generation: number;
@@ -30,7 +29,6 @@ type QuickTarget = {
 };
 
 type UseOntologyJudgmentOptions = {
-  mounted: RefObject<boolean>;
   invalidate: () => void;
   model: OntologyMapModel;
   workspaceActive: boolean;
@@ -62,7 +60,6 @@ type OntologyJudgment = {
 
 /** 저장 직후 되돌리기와 관계선 창의 바로 승인을 맡습니다. 선택·권한 범위가 바뀌면 진행 중이던 알림을 거둡니다. */
 export function useOntologyJudgment({
-  mounted,
   invalidate,
   model,
   workspaceActive,
@@ -71,6 +68,13 @@ export function useOntologyJudgment({
   graph,
   setPeekKey,
 }: UseOntologyJudgmentOptions): OntologyJudgment {
+  const mounted = useRef(true);
+  useEffect((): (() => void) => {
+    mounted.current = true;
+    return (): void => {
+      mounted.current = false;
+    };
+  }, []);
   /** 시안 OD-05: 저장 알림의 ‘되돌리기’. 이유는 ‘저장 직후 되돌림’으로 채워 바로 보냅니다. */
   async function undoSaved(
     basis: CorrectionBasis,

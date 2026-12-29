@@ -21,6 +21,7 @@ import {
   OntologyExpertPolicyForm,
 } from './OntologyReviewForms';
 import { OntologyReviewHistory } from './OntologyReviewHistory';
+import type { ReviewStart } from '../model/ontologyDraft';
 import styles from './OntologyMapWorkspace.module.scss';
 import { useOntologyTaskFocus } from '../model/useOntologyTaskFocus';
 import { documentDisplayName } from '@renderer/domains/documents';
@@ -32,7 +33,7 @@ type OntologyReviewPageProps = {
   onSaved: DecisionSaved;
   onInvalidate: () => void;
   onDiscard: () => void;
-  initialAction?: 'accept' | 'edit' | 'reject';
+  initialAction?: ReviewStart;
 };
 
 /** 읽은 근거·초안은 닫기와 탭 전환에도 유지하고 저장 후 새 검토는 다시 읽게 합니다. */

@@ -45,7 +45,7 @@ async function checkMapRequests() {
           import { OntologyMapWorkspace } from '@renderer/features/explore-ontology-map/ui/OntologyMapWorkspace';
           import { OntologyExplorer } from '@renderer/features/explore-ontology-map/ui/OntologyExplorer';
           window.router = createMemoryRouter([{
-            path: '/ontology', element: window.explore ? <OntologyExplorer active /> : <OntologyMapWorkspace />
+            path: '/ontology', element: window.explore ? <OntologyExplorer /> : <OntologyMapWorkspace useRelationTodo={() => null} />
           }], { initialEntries: [window.explore ? '/ontology?q=Alpha' : '/ontology?path=A.md&view=detail&claim=ab&mode=edit'] });
           createRoot(document.body).render(<ReadQueriesProvider identity="test"><RouterProvider router={window.router}/></ReadQueriesProvider>);
         `;

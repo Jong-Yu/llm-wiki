@@ -4,7 +4,7 @@ import { X } from 'lucide-react';
 import type { OntologyMapConcept } from '@contracts/ontologyExploration.contract';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { cn } from '@renderer/shared/lib/cn';
-import { conceptKey } from '../model/buildOntologyGraph';
+import { rowKey } from '../model/explorationSeeds';
 
 type OntologySelectionBarProps = {
   concepts: OntologyMapConcept[];
@@ -20,7 +20,6 @@ export function OntologySelectionBar({
   onFocus,
   onRemove,
 }: OntologySelectionBarProps): JSX.Element {
-  const viewport = useRef<HTMLUListElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const labelId = useId();
 
@@ -37,7 +36,7 @@ export function OntologySelectionBar({
     const adjacent = concepts[index + 1] ?? concepts[index - 1];
     onRemove(key);
     if (!adjacent) return;
-    const adjacentKey = conceptKey(adjacent.document, adjacent.entity_id);
+    const adjacentKey = rowKey(adjacent);
     requestAnimationFrame((): void =>
       buttons.current.get(adjacentKey)?.focus(),
     );
@@ -48,13 +47,10 @@ export function OntologySelectionBar({
       className="min-w-0 max-w-[min(520px,60vw)]"
       aria-label={`함께 보는 개념 ${concepts.length}개`}
     >
-      <ul
-        ref={viewport}
-        className="m-0 flex list-none items-center gap-1 overflow-x-auto p-0 [scrollbar-width:none]"
-      >
+      <ul className="m-0 flex list-none items-center gap-1 overflow-x-auto p-0 [scrollbar-width:none]">
         {concepts.map(
           (concept: OntologyMapConcept, index: number): JSX.Element => {
-            const key = conceptKey(concept.document, concept.entity_id);
+            const key = rowKey(concept);
             const current = key === focusKey;
             const documentName = documentDisplayName(concept.document);
             const sameDocumentName = concepts.some(

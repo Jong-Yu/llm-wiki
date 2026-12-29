@@ -30,6 +30,16 @@ export function sourceSlice(body: string, start: number, end: number): string {
     .replace(/\r$/, '');
 }
 
+/** 저장된 근거의 시작·끝 줄(1부터)을 읽습니다. 없으면 강조하지 않습니다. */
+export function evidenceRange(basis: CorrectionBasis): [number, number] | null {
+  const evidence = valueObject(basis.assertion.value.evidence);
+  const start = evidence?.start_line;
+  const end = evidence?.end_line ?? start;
+  return typeof start === 'number' && typeof end === 'number'
+    ? [start, end]
+    : null;
+}
+
 /** 처음 읽은 유효값에서만 초안을 만들고 새 판본으로 자동 교체하지 않습니다. */
 export function correctionDefaults(
   basis: CorrectionBasis,

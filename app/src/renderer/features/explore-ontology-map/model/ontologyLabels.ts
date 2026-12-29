@@ -120,9 +120,11 @@ export function ontologyEndpointLabel(
   reference: KnowledgeJson | undefined,
   entities: readonly KnowledgeJson[],
 ): string {
-  const named = entities
-    .map(valueObject)
-    .find((entity: KnowledgeValue | null): boolean => entity?.id === reference);
+  const named = valueObject(
+    entities.find(
+      (entity: KnowledgeJson): boolean => valueObject(entity)?.id === reference,
+    ),
+  );
   if (typeof named?.label === 'string' && named.label.trim())
     return named.label;
   const anchor = valueObject(reference);

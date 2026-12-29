@@ -343,10 +343,14 @@ export function useOntologyExploration(
   });
   const pages = search.data?.pages;
   // 최신 서버 관측을 별도로 유지해 과거 검색 캐시가 시작점의 stale 표시를 되돌리지 않습니다.
-  const visibleSeeds = seeds.map((seed: ExplorationSeed): ExplorationSeed =>
-    explorationSeedIsStale(seed, currentIndex)
-      ? { ...seed, stale: true }
-      : seed,
+  const visibleSeeds = useMemo(
+    (): ExplorationSeed[] =>
+      seeds.map((seed: ExplorationSeed): ExplorationSeed =>
+        explorationSeedIsStale(seed, currentIndex)
+          ? { ...seed, stale: true }
+          : seed,
+      ),
+    [seeds, currentIndex],
   );
   const page = useMemo((): OntologySearchPage | null => {
     const last = pages?.at(-1);

@@ -1,50 +1,16 @@
-import {
-  Box,
-  Building2,
-  Cpu,
-  FileText,
-  FlaskConical,
-  Lightbulb,
-  MapPin,
-  Minus,
-  Plus,
-  Shapes,
-  User,
-  Workflow,
-} from 'lucide-react';
-import type { LucideIcon } from 'lucide-react';
-import type { KnowledgeValue } from '@contracts/knowledge.contract';
-import {
-  useEffect,
-  useEffectEvent,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
-import type {
-  FocusEvent,
-  JSX,
-  KeyboardEvent,
-  MouseEvent,
-  PointerEvent,
-  ReactNode,
-} from 'react';
+import { Minus, Plus } from 'lucide-react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import type { JSX, ReactNode } from 'react';
 import type {
   MapEdge,
   MapConcept,
   OntologyCanvasGraph,
 } from '../model/ontologyMap.types';
 import { buildExplorationLayout } from '../model/buildExplorationLayout';
-import { valueObject } from '../model/buildOntologyGraph';
-import { ontologyTypes } from '../model/ontologyLabels';
 import {
-  attributeRowHeight,
   buildOntologyLayout,
   buildOverviewLayout,
-  cardBaseHeight,
 } from '../model/buildOntologyLayout';
-import { ontologyValueLabel } from '../model/ontologyLabels';
 import type {
   LayoutEdge,
   LayoutNode,
@@ -53,27 +19,19 @@ import type {
 } from '../model/buildOntologyLayout';
 import { Button, ScreenNotices } from '@renderer/shared/ui/kit';
 import { cn } from '@renderer/shared/lib/cn';
-import { OntologyConceptCard } from './OntologyConceptCard';
-import { OntologyGraphEdges } from './OntologyGraphEdges';
+import { OntologyMapScene } from './OntologyMapScene';
 import { OntologyMapToolbar } from './OntologyMapToolbar';
-import type { Direction, Origin } from '../model/ontologyMapStyle';
+import type { DocumentMapView, ExplorationView } from './OntologyMapToolbar';
+import type { Direction } from '../model/ontologyMapStyle';
+import { useMapCamera } from '../model/useMapCamera';
+import type { MapView } from '../model/useMapCamera';
 
 type OntologyGraphCanvasProps = {
   /** 지도 머리글 왼쪽에 놓는 선택 개념 표시입니다. */
   heading: ReactNode;
   /** 현재 지도 범위의 조회 안내는 지도 머리글 아래에 둡니다. */
   notices?: ReactNode;
-  /** 검색 중심 탐색은 도구를 한 줄에 모으고 여러 시작점을 같은 지도에 유지합니다. */
-  exploration?: {
-    seeds: string[];
-    onExpand: () => void;
-    loading: boolean;
-    canExpand: boolean;
-    incomplete: boolean;
-    /** 끝 ×: 중심을 풀고 처음 찾기 화면으로 돌아갑니다(시안 OE-02 ‘중심 풀기’). */
-    onClear: () => void;
-    toolbar?: ReactNode;
-  };
+  exploration?: ExplorationView;
   graph: OntologyCanvasGraph;
   focus: MapConcept;
   /** 상세에 열려 있는 관계의 키입니다. */
@@ -92,90 +50,30 @@ type OntologyGraphCanvasProps = {
   memory: Map<string, OntologyGraphView>;
   /** 고른 관계 이름 아래에 띄우는 판단 칸입니다(시안 OD-01 선 위에서 판단). */
   edgePopover?: (edge: MapEdge) => ReactNode;
-  /**
-   * 문서 지도(시안 OD-01 · 02): 보기 상자 없이 ‘− 110% +’만 둡니다. overview면 중심 없이 문서 개념을
-   * 모두 펼치고 중심 막대를 숨기며, 중심이 있으면 막대의 ×(onLeaveFocus)로 전체 보기로 돌아갑니다.
-   */
-  documentMap?: { overview: boolean; onLeaveFocus: () => void };
+  documentMap?: DocumentMapView;
   /** 개념 이름별로 나오는 문서 수(시안 카드 ‘문서 N’). 없으면 속성 수를 보입니다. */
   documentCounts?: ReadonlyMap<string, number>;
 };
-function isKnownType(type: string): boolean {
-  return ontologyTypes.some(
-    (item: { value: string }): boolean => item.value === type,
-  );
-}
-/** 고정 9가지 유형은 정해진 색을, 그 밖의 이름은 이름에서 만든 색을 씁니다. 같은 종류끼리 같은 색 타일을 갖게 합니다. */
-export function typeColor(type: string): string {
-  const known = ontologyTypes.find(
-    (item: { value: string }): boolean => item.value === type,
-  );
-  // 카드 제목의 작은 글자도 세 테마에서 읽히도록 유형 색에 현재 테마의 본문색을 섞습니다.
-  const tint = known?.color ?? fallbackTypeHue(type);
-  return `color-mix(in srgb, ${tint} 52%, var(--wiki-color-ui-foreground))`;
-}
-/** 종류가 추가되어도 이름에 따라 일정한 색을 냅니다. */
-function fallbackTypeHue(type: string): string {
-  let hash = 0;
-  for (const char of type) hash = (hash * 31 + char.charCodeAt(0)) % 360;
-  return `hsl(${hash} 55% 42%)`;
-}
-const typeIcons: Record<string, LucideIcon> = {
-  person: User,
-  organization: Building2,
-  system: Cpu,
-  physical_object: Box,
-  substance: FlaskConical,
-  place: MapPin,
-  process: Workflow,
-  concept: Lightbulb,
-  document: FileText,
-};
-/** 유형은 색만으로 구분하지 않도록 아이콘과 글자를 함께 씁니다(시안 OE). */
-export function typeIcon(type: string): LucideIcon {
-  return typeIcons[type] ?? Shapes;
-}
-type ViewPosition = {
-  x: number;
-  y: number;
-  zoom: number;
-  fit: boolean;
-  fitAll?: boolean;
-};
 export type OntologyGraphView = {
-  view: ViewPosition;
+  view: MapView;
   depth: OntologyDepth;
-  relations: string[];
-  direction?: Direction;
-  hiddenOrigins?: MapEdge['origin'][];
-  hiddenTypes?: string[];
+  direction: Direction;
 };
-type DragPosition = { x: number; y: number; view: ViewPosition };
-const maxFitZoom = 1.1;
-const maxZoom = 2;
-/** 단일 클릭은 더블클릭과 구분하려고 짧게 기다린 뒤 상세를 엽니다. */
-const clickDelay = 180;
-/** 포인터가 잠깐 벗어나도 강조가 깜빡이지 않게 해제를 늦춥니다. */
-const leaveDelay = 250;
-
+/** 카드의 한가운데 좌표입니다. */
+function cardCenter(node: LayoutNode): { x: number; y: number } {
+  return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
+}
 /** 선택 개념 변경은 표시 수명만 새로 시작하며 원본 그래프의 범위를 바꾸지 않습니다. */
-const noFilters: string[] = [];
-const noOrigins: Origin[] = [];
-
 export function OntologyGraphCanvas(
   props: OntologyGraphCanvasProps,
 ): JSX.Element {
+  const memoryKey = props.exploration
+    ? 'exploration'
+    : props.documentMap?.overview
+      ? 'overview'
+      : props.focus.key;
   return (
-    <OntologyGraphViewport
-      key={
-        props.exploration
-          ? 'exploration'
-          : props.documentMap?.overview
-            ? 'overview'
-            : props.focus.key
-      }
-      {...props}
-    />
+    <OntologyGraphViewport key={memoryKey} {...props} memoryKey={memoryKey} />
   );
 }
 
@@ -194,226 +92,71 @@ function OntologyGraphViewport({
   onMoveConcept,
   onClearSelection,
   memory,
+  memoryKey,
   edgePopover,
   documentMap,
   documentCounts,
-}: OntologyGraphCanvasProps): JSX.Element {
+}: OntologyGraphCanvasProps & { memoryKey: string }): JSX.Element {
   const overview = documentMap?.overview ?? false;
-  const memoryKey = exploration
-    ? 'exploration'
-    : overview
-      ? 'overview'
-      : focus.key;
   const remembered = memory.get(memoryKey);
   const [depth, setDepth] = useState<OntologyDepth>(remembered?.depth ?? 1);
   // 직접 이웃만 읽은 새 주제는 한 단계부터 보이고, 이미 넓힌 주제끼리 초점을 옮기면 범위를 유지합니다.
   if (depth === 2 && exploration?.canExpand && !exploration.loading)
     setDepth(1);
-  // 보기 상자(관계 · 유형 · 출처 숨김)는 시안대로 없앴습니다(12-17). 예전에 숨긴 값이 남아 보이지 않게 늘 모두 보입니다.
-  const relations = noFilters;
-  const [view, setView] = useState<ViewPosition>(
-    remembered?.view ?? {
-      x: 0,
-      y: 0,
-      zoom: 1,
-      fit: true,
-      fitAll: Boolean(exploration),
-    },
-  );
   const [direction, setDirection] = useState<Direction>(
     remembered?.direction ?? 'all',
   );
-  const hiddenOrigins = noOrigins;
-  const hiddenTypes = noFilters;
-  useEffect((): void => {
-    memory.set(memoryKey, {
-      view,
-      depth,
-      relations,
-      direction,
-      hiddenOrigins,
-      hiddenTypes,
-    });
-  }, [
-    memory,
-    memoryKey,
-    view,
-    depth,
-    relations,
-    direction,
-    hiddenOrigins,
-    hiddenTypes,
-  ]);
-  const [size, setSize] = useState({ width: 1, height: 1 });
-  const [isPanning, setIsPanning] = useState(false);
-  const [hoverNode, setHoverNode] = useState<string | null>(null);
-  const [hoverEdge, setHoverEdge] = useState<string | null>(null);
-  const viewport = useRef<HTMLDivElement>(null);
-  const drag = useRef<DragPosition | null>(null);
   const nodeElements = useRef(new Map<string, HTMLButtonElement>());
-  const clickTimer = useRef<number | undefined>(undefined);
-  const nodeLeaveTimer = useRef<number | undefined>(undefined);
-  const edgeLeaveTimer = useRef<number | undefined>(undefined);
-  const marker = useId();
   const previousFocus = useRef(focus.key);
   const previousTopicCount = useRef(exploration?.seeds.length ?? 0);
-  const previousCoveredRight = useRef(coveredRight);
-  const selectedRelations = useMemo(
-    (): Set<string> => new Set(relations),
-    [relations],
-  );
   const seedKeys = exploration?.seeds;
-  /** 방향·선 종류·유형 숨김은 그리기 전에 걸러 배치가 빈자리 없이 다시 잡히게 합니다. 원본 그래프는 바꾸지 않습니다. */
+  /** 방향은 그리기 전에 걸러 배치가 빈자리 없이 다시 잡히게 합니다. 원본 그래프는 바꾸지 않습니다. */
   const shownGraph = useMemo((): OntologyCanvasGraph => {
-    if (
-      direction === 'all' &&
-      hiddenOrigins.length === 0 &&
-      hiddenTypes.length === 0
-    )
-      return graph;
+    if (direction === 'all') return graph;
     const centers = new Set([focus.key, ...(seedKeys ?? [])]);
-    const concepts = graph.concepts.filter(
-      (concept: MapConcept): boolean =>
-        centers.has(concept.key) || !hiddenTypes.includes(concept.entity.type),
-    );
-    const kept = new Set(
-      concepts.map((concept: MapConcept): string => concept.key),
-    );
     return {
       ...graph,
-      concepts,
       assertions: graph.assertions.filter((edge: MapEdge): boolean => {
         if (edge.collection === 'attributes') return true;
-        if (hiddenOrigins.includes(edge.origin)) return false;
-        if (!kept.has(edge.subject)) return false;
-        if (edge.object !== null && !kept.has(edge.object)) return false;
-        if (direction === 'in' && centers.has(edge.subject)) return false;
-        if (
-          direction === 'out' &&
-          edge.object !== null &&
-          centers.has(edge.object)
-        )
-          return false;
-        return true;
+        const center = direction === 'in' ? edge.subject : edge.object;
+        return center === null || !centers.has(center);
       }),
     };
-  }, [graph, focus.key, seedKeys, direction, hiddenOrigins, hiddenTypes]);
+  }, [graph, focus.key, seedKeys, direction]);
   const layout = useMemo(
     (): OntologyLayout =>
-      exploration
-        ? buildExplorationLayout(
-            shownGraph,
-            focus,
-            exploration.seeds,
-            depth,
-            selectedRelations,
-          )
+      seedKeys
+        ? buildExplorationLayout(shownGraph, focus, seedKeys, depth)
         : overview
-          ? buildOverviewLayout(shownGraph, selectedRelations)
-          : buildOntologyLayout(shownGraph, focus, depth, selectedRelations),
-    [shownGraph, focus, depth, selectedRelations, exploration, overview],
-  );
-  /** 카드 아래 줄의 관계 수입니다. 부분 조회가 알려 준 전체 수가 있으면 그것을 씁니다. */
-  const degree = useMemo((): Map<string, number> => {
-    const degree = new Map<string, number>();
-    const seen = new Set<string>();
-    for (const edge of graph.assertions) {
-      if (seen.has(edge.key)) continue;
-      seen.add(edge.key);
-      if (edge.collection === 'attributes') continue;
-      degree.set(edge.subject, (degree.get(edge.subject) ?? 0) + 1);
-      if (edge.object !== null && edge.object !== edge.subject)
-        degree.set(edge.object, (degree.get(edge.object) ?? 0) + 1);
-    }
-    return degree;
-  }, [graph]);
-  /** 카드 아래 ‘문서 N’(시안 OE · OD): 같은 이름의 개념이 나오는 문서 수입니다. 문서 지도는 문서 전체에서 센 값을 받고,
-   *  탐색 지도는 지금 지도에 읽어 온 개념에서 셉니다. */
-  const conceptDocuments = useMemo((): ReadonlyMap<string, number> => {
-    if (documentCounts) return documentCounts;
-    const documents = new Map<string, Set<string>>();
-    for (const concept of graph.concepts) {
-      const set = documents.get(concept.entity.label) ?? new Set<string>();
-      set.add(concept.document);
-      documents.set(concept.entity.label, set);
-    }
-    return new Map(
-      [...documents].map(
-        ([label, set]: [string, Set<string>]): [string, number] => [
-          label,
-          set.size,
-        ],
-      ),
-    );
-  }, [graph, documentCounts]);
-  const zoom = view.fit
-    ? Math.min(
-        maxFitZoom,
-        Math.max(
-          // 문서 지도는 시안(OD-01 · 02)처럼 카드를 읽을 수 있는 크기를 지키고 넘치는 쪽은 끌어서 봅니다.
-          (exploration && !view.fitAll) || documentMap ? 0.9 : 0.1,
-          Math.min(
-            (size.width - coveredRight - 24) / Math.max(1, layout.width),
-            (size.height - 24) / Math.max(1, layout.height),
-          ),
-        ),
-      )
-    : view.zoom;
-  // 개념 종류가 한 가지뿐이면 색이 아무것도 구분하지 못하므로 같은 중립 색으로 둡니다.
-  const mixedTypes = useMemo(
-    (): boolean =>
-      new Set(
-        graph.concepts.map(
-          (concept: MapConcept): string => concept.entity.type,
-        ),
-      ).size > 1,
-    [graph],
+          ? buildOverviewLayout(shownGraph)
+          : buildOntologyLayout(shownGraph, focus, depth),
+    [shownGraph, focus, depth, seedKeys, overview],
   );
   const anchor = exploration
     ? (layout.nodes.find(
         (node: LayoutNode): boolean => node.key === exploration.seeds[0],
       ) ?? layout.topic)
     : layout.topic;
-  const position = view.fit
-    ? exploration && view.fitAll
-      ? {
-          x:
-            (anchor.x + anchor.width / 2 - layout.width / 2) * zoom -
-            coveredRight / 2,
-          y: (anchor.y + anchor.height / 2 - layout.height / 2) * zoom,
-        }
-      : {
-          // 문서 지도가 보이는 폭보다 넓으면 왼쪽 첫 열부터 보이게 둡니다(넘친 오른쪽은 끌어서 봅니다).
-          x:
-            -coveredRight / 2 +
-            (documentMap
-              ? Math.max(
-                  0,
-                  (layout.width * zoom - (size.width - coveredRight - 32)) / 2,
-                )
-              : 0),
-          y: 0,
-        }
-    : view;
+  const camera = useMapCamera({
+    initial: remembered?.view,
+    width: layout.width,
+    height: layout.height,
+    // 여러 시작점 지도는 첫 시작점을, 문서 지도는 그린 면의 가운데를 기준으로 움직입니다.
+    anchor: exploration ? cardCenter(anchor) : null,
+    coveredRight,
+    // 문서 지도는 시안(OD-01 · 02)처럼 카드를 읽을 수 있는 크기를 지키고 넘치는 쪽은 끌어서 봅니다.
+    readable: documentMap !== undefined,
+  });
+  const { view, zoom, position, viewport, place } = camera;
+  useEffect((): void => {
+    memory.set(memoryKey, { view, depth, direction });
+  }, [memory, memoryKey, view, depth, direction]);
   /** 새 시작점으로 이동할 때만 그 카드를 드러내며 관계 페이지 추가는 카메라를 건드리지 않습니다. */
   const revealFocus = useEffectEvent((): void => {
     if (!exploration) return;
-    setView({
-      x:
-        (anchor.x +
-          anchor.width / 2 -
-          layout.topic.x -
-          layout.topic.width / 2) *
-        zoom,
-      y:
-        (anchor.y +
-          anchor.height / 2 -
-          layout.topic.y -
-          layout.topic.height / 2) *
-        zoom,
-      zoom,
-      fit: false,
-    });
+    const from = cardCenter(layout.topic);
+    const to = cardCenter(anchor);
+    place((to.x - from.x) * zoom, (to.y - from.y) * zoom);
   });
   useEffect((): void => {
     if (previousFocus.current !== focus.key) revealFocus();
@@ -421,57 +164,13 @@ function OntologyGraphViewport({
   }, [focus.key]);
   // 새로 함께 보는 개념을 추가했을 때 전체 비교 범위를 먼저 보여 줍니다.
   const topicCount = exploration?.seeds.length ?? 0;
+  const { fit } = camera;
   useEffect((): void => {
-    if (topicCount > previousTopicCount.current)
-      setView({ x: 0, y: 0, zoom: 1, fit: true, fitAll: true });
+    if (topicCount > previousTopicCount.current) fit();
     previousTopicCount.current = topicCount;
-  }, [topicCount]);
+  }, [topicCount, fit]);
   // 지도에 이미 가져온 개념 중 지금 범위·조건 때문에 보이지 않는 개수입니다.
   const hiddenCount = Math.max(0, graph.concepts.length - layout.nodes.length);
-  // 강조 기준은 마우스를 올린 개념, 없으면 상세에 열어 둔 개념입니다.
-  const emphasis = hoverNode ?? selectedConceptKey;
-  const picked = layout.edges.find(
-    (edge: LayoutEdge): boolean => edge.key === selectedKey,
-  );
-  // 시안 OD-01: 문서 지도에서 관계선을 골라 판단하는 동안에는 다른 카드·선을 흐리게 하지 않습니다.
-  const filtering =
-    !!emphasis || (!documentMap && (!!picked || hoverEdge !== null));
-  const active = new Set<string>();
-  const states = new Map<string, { on: boolean; show: boolean }>();
-  for (const edge of layout.edges) {
-    const touch =
-      !!emphasis && (edge.from === emphasis || edge.to === emphasis);
-    const on =
-      !filtering || touch || hoverEdge === edge.key || picked?.key === edge.key;
-    if (on) {
-      active.add(edge.from);
-      active.add(edge.to);
-    }
-    // 개념을 가리키는 동안에는 그 개념의 관계 이름만 남깁니다.
-    states.set(edge.key, { on, show: !(emphasis && !touch) });
-  }
-
-  useEffect((): (() => void) => {
-    const element = viewport.current;
-    if (!element) return (): void => {};
-    const observer = new ResizeObserver(
-      (entries: ResizeObserverEntry[]): void => {
-        const rect = entries[0]?.contentRect;
-        if (rect) setSize({ width: rect.width, height: rect.height });
-      },
-    );
-    observer.observe(element);
-    return (): void => observer.disconnect();
-  }, []);
-  useEffect(
-    (): (() => void) => (): void => {
-      window.clearTimeout(clickTimer.current);
-      window.clearTimeout(nodeLeaveTimer.current);
-      window.clearTimeout(edgeLeaveTimer.current);
-    },
-    [],
-  );
-
   /** 상세가 지도 위에 겹쳐 열리면 가려지는 카드만 그만큼 옆으로 밀어 보이게 합니다. */
   const revealCovered = useEffectEvent((key: string): void => {
     const element = nodeElements.current.get(key);
@@ -479,25 +178,19 @@ function OntologyGraphViewport({
     if (!element || !frame || coveredRight <= 0) return;
     const limit = frame.right - coveredRight - 12;
     const overflow = element.getBoundingClientRect().right - limit;
-    if (overflow > 0)
-      setView({ x: position.x - overflow, y: position.y, zoom, fit: false });
+    if (overflow > 0) place(position.x - overflow, position.y);
   });
-  const revealKey = selectedConceptKey ?? picked?.to ?? null;
+  const revealKey =
+    selectedConceptKey ??
+    layout.edges.find((edge: LayoutEdge): boolean => edge.key === selectedKey)
+      ?.to ??
+    null;
   useEffect((): void => {
     if (revealKey && coveredRight > 0) revealCovered(revealKey);
   }, [revealKey, coveredRight, layout]);
-  // 설명을 열어도 관계의 반대편 카드까지 보이도록 남은 작업 면에 맞춥니다.
-  useEffect((): void => {
-    if (exploration && coveredRight > previousCoveredRight.current)
-      setView({ x: 0, y: 0, zoom: 1, fit: true, fitAll: true });
-    previousCoveredRight.current = coveredRight;
-  }, [coveredRight, exploration]);
-
-  /** 범위·관계 이름이 바뀌면 배치가 달라지므로 화면에 다시 맞춥니다. */
+  /** 범위·방향이 바뀌면 배치가 달라지므로 화면에 다시 맞춥니다. */
   function resetView(): void {
-    setView({ x: 0, y: 0, zoom: 1, fit: true, fitAll: Boolean(exploration) });
-    setHoverNode(null);
-    setHoverEdge(null);
+    fit();
   }
   function changeDepth(next: OntologyDepth): void {
     if (next === 2) exploration?.onExpand();
@@ -511,250 +204,6 @@ function OntologyGraphViewport({
     resetView();
   }
 
-  /** 배율 변경을 명시하면 자동 맞춤을 해제하여 후속 resize에 끌려가지 않게 합니다. */
-  function changeZoom(next: number): void {
-    const nextZoom = Math.min(maxZoom, Math.max(0.1, next));
-    setView((current: ViewPosition): ViewPosition => ({
-      ...current,
-      x: current.fit ? position.x : current.x,
-      y: current.fit ? position.y : current.y,
-      zoom: nextZoom,
-      fit: false,
-    }));
-  }
-
-  /** 트랙패드 두 손가락 스크롤은 이동, 핀치(ctrlKey)와 ⌘/Ctrl 스크롤은 마우스 위치 중심의 확대·축소입니다. */
-  const handleWheel = useEffectEvent((event: WheelEvent): void => {
-    // 비수동 리스너에서 막아 핀치가 앱 화면 확대로 번지지 않게 합니다.
-    event.preventDefault();
-    if (event.ctrlKey || event.metaKey) {
-      const frame = viewport.current?.getBoundingClientRect();
-      if (!frame) return;
-      const cursorX = event.clientX - frame.left - frame.width / 2;
-      const cursorY = event.clientY - frame.top - frame.height / 2;
-      const nextZoom = Math.min(
-        maxZoom,
-        Math.max(0.1, zoom * Math.exp(-event.deltaY * 0.01)),
-      );
-      setView((current: ViewPosition): ViewPosition => {
-        const baseZoom = current.fit ? zoom : current.zoom;
-        const baseX = current.fit ? position.x : current.x;
-        const baseY = current.fit ? position.y : current.y;
-        const ratio = nextZoom / baseZoom;
-        return {
-          x: cursorX - (cursorX - baseX) * ratio,
-          y: cursorY - (cursorY - baseY) * ratio,
-          zoom: nextZoom,
-          fit: false,
-        };
-      });
-      return;
-    }
-    setView((current: ViewPosition): ViewPosition => ({
-      x: (current.fit ? position.x : current.x) - event.deltaX,
-      y: (current.fit ? position.y : current.y) - event.deltaY,
-      zoom: current.fit ? zoom : current.zoom,
-      fit: false,
-    }));
-  });
-  useEffect((): (() => void) => {
-    const element = viewport.current;
-    if (!element) return (): void => {};
-    const listener = (event: WheelEvent): void => handleWheel(event);
-    element.addEventListener('wheel', listener, { passive: false });
-    return (): void => element.removeEventListener('wheel', listener);
-  }, []);
-
-  /** 카드·관계 이름·관계선을 누르는 동작은 이동으로 보지 않습니다. */
-  function isControl(target: EventTarget): boolean {
-    return target instanceof Element && !!target.closest('button, [data-hit]');
-  }
-
-  /** 빈 곳을 끌 때만 글자 선택을 막고 이미 잡힌 선택도 지웁니다. */
-  function preventSelection(event: MouseEvent<HTMLDivElement>): void {
-    if (event.button !== 0 || isControl(event.target)) return;
-    event.preventDefault();
-    window.getSelection()?.removeAllRanges();
-    event.currentTarget.focus({ preventScroll: true });
-  }
-
-  /** 버튼을 제외한 빈 그래프에서만 포인터 이동을 시작합니다. */
-  function startPan(event: PointerEvent<HTMLDivElement>): void {
-    if (event.button !== 0 || isControl(event.target)) return;
-    const current = { ...position, zoom, fit: false };
-    drag.current = { x: event.clientX, y: event.clientY, view: current };
-    setView(current);
-    setIsPanning(true);
-    event.currentTarget.setPointerCapture(event.pointerId);
-  }
-
-  /** 포인터 캡처로 캔버스 밖 드래그도 같은 이동 수명에서 마칩니다. */
-  function movePan(event: PointerEvent<HTMLDivElement>): void {
-    const start = drag.current;
-    if (start)
-      setView({
-        ...start.view,
-        x: start.view.x + event.clientX - start.x,
-        y: start.view.y + event.clientY - start.y,
-      });
-  }
-
-  /** 취소와 포인터 해제 모두 이동 상태를 정리합니다. */
-  function stopPan(): void {
-    drag.current = null;
-    setIsPanning(false);
-  }
-
-  /** 키보드 사용자는 캔버스를 포커스하고 방향키로 같은 표시 이동을 수행합니다. */
-  function moveByKeyboard(event: KeyboardEvent<HTMLDivElement>): void {
-    if (event.target !== event.currentTarget) return;
-    const offsets: Record<string, [number, number]> = {
-      ArrowLeft: [40, 0],
-      ArrowRight: [-40, 0],
-      ArrowUp: [0, 40],
-      ArrowDown: [0, -40],
-    };
-    const offset = offsets[event.key];
-    if (!offset) return;
-    event.preventDefault();
-    setView((current: ViewPosition): ViewPosition => ({
-      x: (current.fit ? position.x : current.x) + offset[0],
-      y: (current.fit ? position.y : current.y) + offset[1],
-      zoom,
-      fit: false,
-    }));
-  }
-
-  /** 지도 밖 노드에 키보드 초점이 가면 배율을 유지한 채 해당 노드를 보이는 곳으로 이동합니다. */
-  function revealFocusedControl(event: FocusEvent<HTMLDivElement>): void {
-    if (!(event.target instanceof HTMLButtonElement)) return;
-    const frame = event.currentTarget.getBoundingClientRect();
-    const target = event.target.getBoundingClientRect();
-    const margin = 8;
-    const dx =
-      target.left < frame.left + margin
-        ? frame.left + margin - target.left
-        : target.right > frame.right - margin
-          ? frame.right - margin - target.right
-          : 0;
-    const dy =
-      target.top < frame.top + margin
-        ? frame.top + margin - target.top
-        : target.bottom > frame.bottom - margin
-          ? frame.bottom - margin - target.bottom
-          : 0;
-    if (dx || dy)
-      setView({ x: position.x + dx, y: position.y + dy, zoom, fit: false });
-  }
-
-  /** 개념 위로 포인터가 올라가면 그 개념의 관계만 강조하고, 벗어나면 잠시 뒤 해제합니다. */
-  function enterNode(key: string): void {
-    window.clearTimeout(nodeLeaveTimer.current);
-    setHoverNode(key);
-  }
-  function leaveNode(): void {
-    window.clearTimeout(nodeLeaveTimer.current);
-    nodeLeaveTimer.current = window.setTimeout(
-      (): void => setHoverNode(null),
-      leaveDelay,
-    );
-  }
-  /** 관계선과 관계 이름 위의 강조 수명은 개념과 따로 관리해 서로 해제하지 않게 합니다. */
-  function enterEdge(key: string): void {
-    window.clearTimeout(edgeLeaveTimer.current);
-    setHoverEdge(key);
-  }
-  function leaveEdge(): void {
-    window.clearTimeout(edgeLeaveTimer.current);
-    edgeLeaveTimer.current = window.setTimeout(
-      (): void => setHoverEdge(null),
-      leaveDelay,
-    );
-  }
-
-  /** 한 번 누름은 더블클릭이 아님을 확인한 뒤 상세로, 두 번 누름은 중심 이동으로 보냅니다. */
-  function clickConcept(concept: MapConcept): void {
-    window.clearTimeout(clickTimer.current);
-    clickTimer.current = window.setTimeout(
-      (): void => onSelectConcept(concept),
-      clickDelay,
-    );
-  }
-  function doubleClickConcept(concept: MapConcept): void {
-    window.clearTimeout(clickTimer.current);
-    if (
-      concept.sourceAnchor ||
-      valueObject(concept.entity.anchor)?.kind === 'source_anchor'
-    )
-      onSelectConcept(concept);
-    else onMoveConcept(concept);
-  }
-  /** Shift+Enter는 더블클릭의 키보드 대안이며 Enter·Space는 상세를 엽니다. */
-  function keyConcept(
-    event: KeyboardEvent<HTMLButtonElement>,
-    concept: MapConcept,
-  ): void {
-    if (event.key === 'Enter' && event.shiftKey) {
-      event.preventDefault();
-      doubleClickConcept(concept);
-    }
-  }
-
-  /** 노드는 같은 문서·개체 참조를 상세 선택으로 전달합니다. 시안 OE: 유형 머리 · 이름 · 관계/속성 수. */
-  /** 카드 높이에 들어가는 속성 줄(이름 · 값)입니다. */
-  function attributeRows(node: LayoutNode): [string, string][] {
-    const room = Math.max(
-      0,
-      Math.floor((node.height - cardBaseHeight) / attributeRowHeight),
-    );
-    if (room === 0) return [];
-    const rows: [string, string][] = [];
-    for (const edge of graph.assertions) {
-      if (rows.length >= room) break;
-      if (edge.collection !== 'attributes' || edge.subject !== node.key)
-        continue;
-      const value =
-        'value' in edge
-          ? (edge as MapEdge & { value: KnowledgeValue }).value.value
-          : undefined;
-      rows.push([edge.label, ontologyValueLabel(value)]);
-    }
-    return rows;
-  }
-  function renderConcept(node: LayoutNode): JSX.Element {
-    const dim = filtering && !active.has(node.key) && !node.topic;
-    const known = isKnownType(node.concept.entity.type);
-    const color =
-      mixedTypes || known
-        ? typeColor(node.concept.entity.type)
-        : 'var(--wiki-color-text-secondary)';
-    const TypeIcon = typeIcon(node.concept.entity.type);
-    const picked = selectedConceptKey === node.key;
-    const relationTotal =
-      node.concept.relationCount ?? degree.get(node.key) ?? 0;
-    return (
-      <OntologyConceptCard
-        key={node.key}
-        node={node}
-        nodeElements={nodeElements}
-        picked={picked}
-        dim={dim}
-        hoverNode={hoverNode}
-        clickConcept={clickConcept}
-        doubleClickConcept={doubleClickConcept}
-        keyConcept={keyConcept}
-        enterNode={enterNode}
-        leaveNode={leaveNode}
-        color={color}
-        TypeIcon={TypeIcon}
-        attributeRows={attributeRows}
-        relationTotal={relationTotal}
-        conceptDocuments={conceptDocuments}
-      />
-    );
-  }
-
-  const appliedHidden = hiddenOrigins.length + hiddenTypes.length;
   return (
     <section
       className="flex h-full min-h-0 min-w-0 flex-1 flex-col"
@@ -766,19 +215,12 @@ function OntologyGraphViewport({
           ref={viewport}
           className={cn(
             'absolute inset-0 overflow-hidden outline-none [background-image:radial-gradient(var(--wiki-color-border-default)_1px,transparent_1px)] [background-size:16px_16px] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
-            isPanning ? 'cursor-grabbing' : 'cursor-grab',
+            camera.isPanning ? 'cursor-grabbing' : 'cursor-grab',
           )}
           tabIndex={0}
           role="group"
           aria-label="그래프 이동 영역. 방향키, 빈 곳 드래그, 두 손가락 스크롤로 이동하고 핀치로 확대·축소"
-          onMouseDown={preventSelection}
-          onPointerDown={startPan}
-          onPointerMove={movePan}
-          onPointerUp={stopPan}
-          onPointerCancel={stopPan}
-          onLostPointerCapture={stopPan}
-          onKeyDown={moveByKeyboard}
-          onFocusCapture={revealFocusedControl}
+          {...camera.surface}
         >
           <div
             className="absolute left-1/2 top-1/2 origin-center"
@@ -786,22 +228,24 @@ function OntologyGraphViewport({
               width: layout.width,
               height: layout.height,
               transform: exploration
-                ? `translate(${position.x}px, ${position.y}px) scale(${zoom}) translate(${-anchor.x - anchor.width / 2}px, ${-anchor.y - anchor.height / 2}px)`
+                ? `translate(${position.x}px, ${position.y}px) scale(${zoom}) translate(${-cardCenter(anchor).x}px, ${-cardCenter(anchor).y}px)`
                 : `translate(calc(-50% + ${position.x}px), calc(-50% + ${position.y}px)) scale(${zoom})`,
               transformOrigin: exploration ? '0 0' : undefined,
             }}
           >
-            <OntologyGraphEdges
+            <OntologyMapScene
+              graph={graph}
               layout={layout}
-              marker={marker}
-              states={states}
-              hoverEdge={hoverEdge}
+              nodeElements={nodeElements}
               selectedKey={selectedKey}
-              enterEdge={enterEdge}
-              leaveEdge={leaveEdge}
+              selectedConceptKey={selectedConceptKey}
+              // 시안 OD-01: 문서 지도에서 관계선을 골라 판단하는 동안에는 다른 카드·선을 흐리게 하지 않습니다.
+              dimAroundEdge={!documentMap}
               onSelectAssertion={onSelectAssertion}
-              renderConcept={renderConcept}
+              onSelectConcept={onSelectConcept}
+              onMoveConcept={onMoveConcept}
               edgePopover={edgePopover}
+              documentCounts={documentCounts}
             />
           </div>
         </div>
@@ -809,7 +253,6 @@ function OntologyGraphViewport({
         {/* 왼쪽 위: 중심과 보이는 범위 (시안 OE-02 · 03). 문서 지도 전체 보기에는 없습니다(시안 OD-01). */}
         <OntologyMapToolbar
           coveredRight={coveredRight}
-          overview={overview}
           heading={heading}
           depth={depth}
           changeDepth={changeDepth}
@@ -831,7 +274,7 @@ function OntologyGraphViewport({
             variant="ghost"
             size="icon-sm"
             aria-label="그래프 축소"
-            onClick={(): void => changeZoom(zoom - 0.1)}
+            onClick={(): void => camera.changeZoom(zoom - 0.1)}
           >
             <Minus />
           </Button>
@@ -843,7 +286,7 @@ function OntologyGraphViewport({
             variant="ghost"
             size="icon-sm"
             aria-label="그래프 확대"
-            onClick={(): void => changeZoom(zoom + 0.1)}
+            onClick={(): void => camera.changeZoom(zoom + 0.1)}
           >
             <Plus />
           </Button>
@@ -855,7 +298,7 @@ function OntologyGraphViewport({
             role="status"
           >
             <strong className="font-medium">
-              {relations.length > 0 || appliedHidden > 0 || direction !== 'all'
+              {direction !== 'all'
                 ? '고른 조건에 맞는 연결이 없습니다'
                 : '이 개념에 연결된 관계가 없습니다'}
             </strong>

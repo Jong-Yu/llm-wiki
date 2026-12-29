@@ -7,7 +7,6 @@ import {
   Button as KitButton,
 } from '@renderer/shared/ui/kit';
 import { Icon } from '@renderer/shared/ui/Icon';
-import type { MapConcept } from '../model/ontologyMap.types';
 import { documentDisplayName } from '@renderer/domains/documents';
 import styles from './OntologyMapWorkspace.module.scss';
 import type { OntologyMapModel } from '../model/useOntologyMap';
@@ -71,18 +70,12 @@ export function OntologyMapActions({
 }
 
 type OntologyMapHeaderProps = {
-  indexOpen: boolean;
-  focus: MapConcept | undefined;
-  setIndexOpen: (value: boolean) => void;
   scopeDocument: string | null;
   fromMap: boolean;
 };
 
-/** 지도 위에서 문서 범위를 밝히고 접힌 개념 목록을 여닫습니다. */
+/** 개념이 없는 지도 위에서 문서 범위를 밝힙니다. 열 목록이 없으므로 목록 버튼은 눌리지 않습니다. */
 export function OntologyMapHeader({
-  indexOpen,
-  focus,
-  setIndexOpen,
   scopeDocument,
   fromMap,
 }: OntologyMapHeaderProps): JSX.Element {
@@ -95,11 +88,10 @@ export function OntologyMapHeader({
           type="button"
           // 개념 목록 열기 버튼은 목록이 접히는 1200px 미만에서만 보입니다.
           className="hidden @max-[1200px]/ontology:inline-flex"
-          aria-expanded={indexOpen}
-          disabled={!focus}
-          aria-label={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
-          title={indexOpen ? '개념 목록 닫기' : '개념 목록 열기'}
-          onClick={(): void => setIndexOpen(!indexOpen)}
+          aria-expanded={false}
+          disabled
+          aria-label="개념 목록 열기"
+          title="개념 목록 열기"
         >
           <Icon name="panel-left" />
         </KitButton>

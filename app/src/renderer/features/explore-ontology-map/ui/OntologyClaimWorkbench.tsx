@@ -4,20 +4,21 @@ import { Link } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
 import { sameScope } from '../api/ontologyMap.api';
 import { valueObject } from '../model/buildOntologyGraph';
+import { frontMatterEnd } from '../model/frontMatter';
 import type { CorrectionBasis } from '../model/ontologyMap.types';
 import { useClaimBasis } from '../model/useClaimBasis';
 import { OntologyClaimJudgment } from './OntologyClaimJudgment';
 
-export type OntologyClaimWorkbenchProps = {
+type OntologyClaimWorkbenchProps = {
   document: string;
   claimId: string;
   onDecided: () => void;
   onMissing?: () => void;
-  onSavingChange?: (saving: boolean) => void;
+  onSavingChange: (saving: boolean) => void;
   /** 판단하지 않고 다음 항목으로 넘깁니다. */
-  onSkip?: () => void;
+  onSkip: () => void;
   /** 같은 목록에 남은 관계 판단 수 */
-  remaining?: number;
+  remaining: number;
   displayNumber?: string;
 };
 type LineRange = { start: number; end: number };
@@ -54,16 +55,6 @@ function evidenceRange(basis: CorrectionBasis, lines: string[]): LineRange {
     : { start: index + 1, end: index + 1 + quote.split('\n').length - 1 };
 }
 
-/** 맨 앞의 `---`로 둘러싼 문서 정보(앞머리)가 끝나는 줄 번호를 찾고, 없으면 0입니다. */
-function frontMatterEnd(lines: string[]): number {
-  if (lines[0]?.trim() !== '---') return 0;
-  const closing = lines.findIndex(
-    (line: string, index: number): boolean =>
-      index > 0 && line.trim() === '---',
-  );
-  return closing < 0 ? 0 : closing + 1;
-}
-
 /** 상태 한 줄(불러오는 중 · 없음 · 실패)을 판단 칸 자리에 보입니다. */
 function WorkbenchState({
   alert,
@@ -81,6 +72,69 @@ function WorkbenchState({
     >
       {children}
     </p>
+  );
+}
+
+type EvidenceLinesProps = { document: string; basis: CorrectionBasis };
+
+/** 원문에서 근거 줄과 앞뒤 한 줄을 보입니다. 닫힌 판단 칸에서는 원문을 나누지 않도록 따로 둡니다. */
+function EvidenceLines({ document, basis }: EvidenceLinesProps): JSX.Element {
+  const lines = basis.body.split('\n');
+  const range = evidenceRange(basis, lines);
+  const hasQuote = !!valueObject(
+    basis.assertion.claim?.reviewed_value.evidence ??
+      basis.assertion.claim?.value.evidence,
+  );
+  // 문서 정보(앞머리)는 근거 앞뒤 줄로 보이지 않게 건너뜁니다.
+  const infoEnd = frontMatterEnd(lines);
+  const before =
+    range.start > infoEnd + 1 ? (lines[range.start - 2] ?? null) : null;
+  const after = range.end > 0 ? (lines[range.end] ?? null) : null;
+  const evidence =
+    range.start > 0 ? lines.slice(range.start - 1, range.end) : [];
+  const location =
+    range.start === 0
+      ? null
+      : range.end > range.start
+        ? `${range.start}–${range.end}행`
+        : `${range.start}행`;
+  return (
+    <div
+      role="region"
+      aria-label="원문"
+      className="grid gap-1 rounded-lg bg-muted/50 p-3 text-sm leading-6"
+    >
+      <span className="text-xs text-muted-foreground">
+        {documentDisplayName(document)}
+        {location ? ` · ${location}` : ''}{' '}
+        <Link
+          to={`/document?path=${encodeURIComponent(document)}`}
+          className="text-primary hover:underline"
+        >
+          문서 열기
+        </Link>
+      </span>
+      {before !== null && before.trim() !== '' && (
+        <p className="text-muted-foreground">{before}</p>
+      )}
+      {evidence.length > 0 ? (
+        <p
+          data-evidence=""
+          className="-mx-1 whitespace-pre-wrap rounded-sm bg-warning-soft px-1"
+        >
+          {evidence.join('\n')}
+        </p>
+      ) : (
+        <p className="text-muted-foreground">
+          {hasQuote
+            ? '근거 줄을 원문에서 찾지 못했습니다. 문서를 열어 확인해 주세요.'
+            : '이 관계를 뒷받침하는 원문 구절이 없습니다.'}
+        </p>
+      )}
+      {after !== null && after.trim() !== '' && (
+        <p className="text-muted-foreground">{after}</p>
+      )}
+    </div>
   );
 }
 
@@ -131,25 +185,6 @@ export function OntologyClaimWorkbench({
       latest.assertion.knowledge.stateRevision ||
       basis.assertion.knowledge.sourceRevision !==
         latest.assertion.knowledge.sourceRevision);
-  const lines = basis.body.split('\n');
-  const range = evidenceRange(basis, lines);
-  const hasQuote = !!valueObject(
-    basis.assertion.claim?.reviewed_value.evidence ??
-      basis.assertion.claim?.value.evidence,
-  );
-  // 문서 정보(앞머리)는 근거 앞뒤 줄로 보이지 않게 건너뜁니다.
-  const infoEnd = frontMatterEnd(lines);
-  const before =
-    range.start > infoEnd + 1 ? (lines[range.start - 2] ?? null) : null;
-  const after = range.end > 0 ? (lines[range.end] ?? null) : null;
-  const evidence =
-    range.start > 0 ? lines.slice(range.start - 1, range.end) : [];
-  const location =
-    range.start === 0
-      ? null
-      : range.end > range.start
-        ? `${range.start}–${range.end}행`
-        : `${range.start}행`;
   return (
     <OntologyClaimJudgment
       key={JSON.stringify([
@@ -168,44 +203,7 @@ export function OntologyClaimWorkbench({
       onSavingChange={onSavingChange}
       onSkip={onSkip}
       onInvalidate={(): void => setScopeLost(true)}
-      source={
-        <div
-          role="region"
-          aria-label="원문"
-          className="grid gap-1 rounded-lg bg-muted/50 p-3 text-sm leading-6"
-        >
-          <span className="text-xs text-muted-foreground">
-            {documentDisplayName(document)}
-            {location ? ` · ${location}` : ''}{' '}
-            <Link
-              to={`/document?path=${encodeURIComponent(document)}`}
-              className="text-primary hover:underline"
-            >
-              문서 열기
-            </Link>
-          </span>
-          {before !== null && before.trim() !== '' && (
-            <p className="text-muted-foreground">{before}</p>
-          )}
-          {evidence.length > 0 ? (
-            <p
-              data-evidence=""
-              className="-mx-1 whitespace-pre-wrap rounded-sm bg-warning-soft px-1"
-            >
-              {evidence.join('\n')}
-            </p>
-          ) : (
-            <p className="text-muted-foreground">
-              {hasQuote
-                ? '근거 줄을 원문에서 찾지 못했습니다. 문서를 열어 확인해 주세요.'
-                : '이 관계를 뒷받침하는 원문 구절이 없습니다.'}
-            </p>
-          )}
-          {after !== null && after.trim() !== '' && (
-            <p className="text-muted-foreground">{after}</p>
-          )}
-        </div>
-      }
+      source={<EvidenceLines document={document} basis={basis} />}
     />
   );
 }

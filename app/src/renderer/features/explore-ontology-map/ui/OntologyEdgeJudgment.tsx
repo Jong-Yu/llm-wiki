@@ -1,3 +1,4 @@
+import type { ReviewStart } from '../model/ontologyDraft';
 import type { MapEdge, MapAssertion } from '../model/ontologyMap.types';
 import type { JSX } from 'react';
 import {
@@ -25,10 +26,7 @@ type OntologyEdgeJudgmentProps = {
   loadingBasis: boolean;
   quickSaving: boolean;
   quickAccept: () => Promise<void>;
-  beginReview: (
-    assertion: MapAssertion,
-    action?: 'accept' | 'edit' | 'reject' | null,
-  ) => void;
+  beginReview: (assertion: MapAssertion, action?: ReviewStart) => void;
   beginCorrection: (assertion: MapAssertion) => void;
   canReview: boolean;
 };

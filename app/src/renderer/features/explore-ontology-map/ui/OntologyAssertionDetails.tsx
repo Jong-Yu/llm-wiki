@@ -3,15 +3,17 @@ import { awaitsJudgment } from '@renderer/domains/ontology';
 import { Icon } from '@renderer/shared/ui/Icon';
 import { Badge } from '@renderer/shared/ui/kit';
 import { documentEvidenceLink } from '@renderer/shared/lib/documentEvidence';
-import type { JSX } from 'react';
+import type { JSX, ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import { OntologyValue } from './OntologyValue';
 import type {
+  KnowledgeClaim,
   KnowledgeJson,
   KnowledgeValue,
 } from '@contracts/knowledge.contract';
 import { valueObject } from '../model/buildOntologyGraph';
+import { edgeEvidence } from '../model/sourceClaim';
 import type { MapAssertion } from '../model/ontologyMap.types';
 import styles from './OntologyMapWorkspace.module.scss';
 import {
@@ -59,10 +61,63 @@ const decisions: Record<string, string> = {
   past: '과거 기록 · 현재 미적용',
 };
 
-/** 구조화된 한정어를 숨기지 않고 원문 필드 그대로 표시합니다. */
+const decisionBadges: Record<
+  string,
+  'success' | 'destructive' | 'warning' | undefined
+> = {
+  accept: 'success',
+  edit: 'success',
+  reject: 'destructive',
+  defer: 'warning',
+};
+
+/** 관계가 어디서 나왔는지 알리는 이름입니다. */
+function sourceLabel(assertion: MapAssertion): string {
+  if (assertion.claim?.authored_kind === 'source') return '추가 관계';
+  if (assertion.origin === 'candidate') return '연결 후보';
+  return assertion.origin === 'expert' ? '전문가 판단' : 'AI 추출';
+}
+
+/** 주장에 남은 판단을 읽기 쉬운 말로 바꿉니다. */
+function decisionLabel(claim: KnowledgeClaim | null): string {
+  if (!claim) return '판단 대상 없음';
+  if (claim.decision === 'unreviewed')
+    return awaitsJudgment(claim) ? '판단 대기' : '원문 근거 있음';
+  return decisions[claim.decision] || claim.decision;
+}
+
+type ChainProps = {
+  /** 주체 · 관계 · 대상 이름입니다. */
+  names: [string, string, string];
+  iconSize: number;
+  className: string;
+  children?: ReactNode;
+};
+
+/** ‘주체 → 관계 → 대상’ 한 줄입니다. */
+function Chain({
+  names: [subject, relation, object],
+  iconSize,
+  className,
+  children,
+}: ChainProps): JSX.Element {
+  return (
+    <p
+      className={`m-0 flex flex-wrap items-center gap-x-2 gap-y-1 ${className}`}
+    >
+      <span>{subject}</span>
+      <Icon name="arrow-right" size={iconSize} className="text-primary" />
+      <span className="text-primary">{relation}</span>
+      <Icon name="arrow-right" size={iconSize} className="text-primary" />
+      <span>{object}</span>
+      {children}
+    </p>
+  );
+}
+
 type FieldsProps = { value: KnowledgeValue };
 
-/** 상세 한정어 필드를 같은 순서로 표현합니다. */
+/** 구조화된 한정어를 숨기지 않고 원문 필드 그대로, 같은 순서로 표시합니다. */
 function Fields({ value }: FieldsProps): JSX.Element {
   return (
     <dl className={styles.fields}>
@@ -103,12 +158,7 @@ export function OntologyAssertionDetails({
   const qualifiers = valueObject(value.qualifiers);
   const context = valueObject(value.context);
   const evidence = valueObject(value.evidence);
-  const quote =
-    typeof value.evidence === 'string'
-      ? value.evidence
-      : typeof evidence?.quote === 'string'
-        ? evidence.quote
-        : null;
+  const { quote } = edgeEvidence(value);
   const evidenceLocation = evidence
     ? Object.fromEntries(
         Object.entries(evidence).filter(
@@ -157,66 +207,31 @@ export function OntologyAssertionDetails({
     <>
       {/* 시안 OD-03: ‘주체 → 관계 → 대상’ 한 줄과 출처 배지입니다. */}
       {section === 'chain' && (
-        <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
-          <span>{subject}</span>
-          <Icon name="arrow-right" size={14} className="text-primary" />
-          <span className="text-primary">{assertion.label}</span>
-          <Icon name="arrow-right" size={14} className="text-primary" />
-          <span>{object}</span>
-          <Badge variant="info">
-            {claim?.authored_kind === 'source'
-              ? '추가 관계'
-              : assertion.origin === 'candidate'
-                ? '연결 후보'
-                : assertion.origin === 'expert'
-                  ? '전문가 판단'
-                  : 'AI 추출'}
-          </Badge>
-        </p>
+        <Chain
+          names={[subject, assertion.label, object]}
+          iconSize={14}
+          className="font-medium"
+        >
+          <Badge variant="info">{sourceLabel(assertion)}</Badge>
+        </Chain>
       )}
       {/* 시안 OD-04 판단 화면 머리: 출처 · 판단 상태 배지 줄과 큰 ‘주체 → 관계 → 대상’ */}
       {section === 'heading' && (
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="info">
-              {claim?.authored_kind === 'source'
-                ? '추가 관계'
-                : assertion.origin === 'candidate'
-                  ? '연결 후보'
-                  : assertion.origin === 'expert'
-                    ? '전문가 판단'
-                    : 'AI 추출'}
-            </Badge>
-            <Badge
-              variant={
-                claim?.decision === 'accept' || claim?.decision === 'edit'
-                  ? 'success'
-                  : claim?.decision === 'reject'
-                    ? 'destructive'
-                    : claim?.decision === 'defer'
-                      ? 'warning'
-                      : 'neutral'
-              }
-            >
-              {!claim
-                ? '판단 대상 없음'
-                : claim.decision === 'unreviewed'
-                  ? awaitsJudgment(claim)
-                    ? '판단 대기'
-                    : '원문 근거 있음'
-                  : decisions[claim.decision] || claim.decision}
+            <Badge variant="info">{sourceLabel(assertion)}</Badge>
+            <Badge variant={decisionBadges[claim?.decision ?? ''] ?? 'neutral'}>
+              {decisionLabel(claim)}
             </Badge>
             <span className="text-sm text-muted-foreground">
               {documentDisplayName(assertion.document)}
             </span>
           </div>
-          <p className="m-0 flex flex-wrap items-center gap-x-2 gap-y-1 text-xl font-semibold">
-            <span>{subject}</span>
-            <Icon name="arrow-right" size={16} className="text-primary" />
-            <span className="text-primary">{assertion.label}</span>
-            <Icon name="arrow-right" size={16} className="text-primary" />
-            <span>{object}</span>
-          </p>
+          <Chain
+            names={[subject, assertion.label, object]}
+            iconSize={16}
+            className="text-xl font-semibold"
+          />
         </div>
       )}
       {(section === 'all' || section === 'summary') && (
@@ -238,14 +253,7 @@ export function OntologyAssertionDetails({
             <strong>{object}</strong>
           </div>
           <p className={styles.muted}>
-            {documentDisplayName(assertion.document)} ·{' '}
-            {claim
-              ? claim.decision === 'unreviewed'
-                ? awaitsJudgment(claim)
-                  ? '판단 대기'
-                  : '원문 근거 있음'
-                : decisions[claim.decision] || claim.decision
-              : '판단 대상 없음'}
+            {documentDisplayName(assertion.document)} · {decisionLabel(claim)}
           </p>
         </div>
       )}
@@ -264,12 +272,10 @@ export function OntologyAssertionDetails({
           className={styles.evidence}
         >
           {isPolicy ? (
-            <>
-              <p>
-                원문 사실과 구분해 기록한 업무 판단입니다. 작성 주체와 이유는
-                검토 기록에서 확인할 수 있습니다.
-              </p>
-            </>
+            <p>
+              원문 사실과 구분해 기록한 업무 판단입니다. 작성 주체와 이유는 검토
+              기록에서 확인할 수 있습니다.
+            </p>
           ) : quote ? (
             <blockquote tabIndex={section === 'evidence' ? 0 : undefined}>
               {quote}

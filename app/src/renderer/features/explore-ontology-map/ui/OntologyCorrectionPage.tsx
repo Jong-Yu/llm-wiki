@@ -5,7 +5,7 @@ import {
   AlertTitle,
   Button,
 } from '@renderer/shared/ui/kit';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { SubmitEvent, JSX } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
@@ -14,6 +14,7 @@ import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
 import {
   buildCorrection,
   correctionDefaults,
+  evidenceRange,
   ontologyCorrectionSchema,
   sourceSlice,
 } from '../model/ontologyCorrection.schema';
@@ -32,7 +33,7 @@ import {
 } from '../api/ontologyMap.api';
 import { valueObject } from '../model/buildOntologyGraph';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
-import { OntologyReferencePane, evidenceRange } from './OntologyReferencePane';
+import { OntologyCorrectionSource } from './OntologyCorrectionSource';
 import styles from './OntologyMapWorkspace.module.scss';
 import { useOntologyTaskFocus } from '../model/useOntologyTaskFocus';
 
@@ -66,9 +67,10 @@ export function OntologyCorrectionPage({
   const [state, setState] = useState<SaveState>({ phase: 'idle' });
   const mounted = useRef(true);
   const saving = useRef(false);
+  const defaults = correctionDefaults(basis);
   const form = useForm<OntologyCorrectionValues>({
     resolver: zodResolver(ontologyCorrectionSchema),
-    defaultValues: correctionDefaults(basis),
+    defaultValues: defaults,
   });
   useEffect((): (() => void) => {
     mounted.current = true;
@@ -104,17 +106,19 @@ export function OntologyCorrectionPage({
 
   const extending =
     original && range && range[0] === original[0] && range[1] > original[1];
-  const condition = correctionDefaults(basis).condition.trim();
+  const lines = useMemo(
+    (): string[] => basis.body.split(/\r?\n/),
+    [basis.body],
+  );
+  const condition = defaults.condition.trim();
   const conditionLine =
     condition && range
-      ? basis.body
-          .split(/\r?\n/)
-          .findIndex(
-            (line: string, index: number): boolean =>
-              index + 1 >= range[0] &&
-              index + 1 <= range[1] &&
-              line.includes(condition),
-          ) + 1
+      ? lines.findIndex(
+          (line: string, index: number): boolean =>
+            index + 1 >= range[0] &&
+            index + 1 <= range[1] &&
+            line.includes(condition),
+        ) + 1
       : 0;
 
   /** 명시 적용만 전송하며 중복 클릭과 응답 미확인 뒤 재전송을 막습니다. */
@@ -191,12 +195,11 @@ export function OntologyCorrectionPage({
         className={`${styles.taskComparison} ${styles.correctionComparison}`}
         data-ontology-comparison
       >
-        <OntologyReferencePane
-          basis={basis}
-          fullSource
+        <OntologyCorrectionSource
+          lines={lines}
           range={range}
           onPickLine={blocked ? undefined : pickLine}
-          sourceTitle={`${documentDisplayName(basis.assertion.document)} · 본문`}
+          title={`${documentDisplayName(basis.assertion.document)} · 본문`}
         />
         <section
           className={`${styles.editorPane} grid content-start gap-4`}

@@ -12,6 +12,7 @@ import {
 } from '@renderer/shared/lib/routeTitle';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import type { KnowledgeEntity } from '@contracts/knowledge.contract';
+import { frontMatterEnd } from '../model/frontMatter';
 import type { CorrectionBasis } from '../model/ontologyMap.types';
 import type { DecisionSaved } from '../model/useOntologyDecision';
 import {
@@ -40,14 +41,7 @@ function relationSentences(
   const wanted = names.filter((name: string): boolean => name.trim() !== '');
   if (wanted.length === 0) return { both: false, items: [] };
   const lines = body.split('\n');
-  let start = 0;
-  if (lines[0]?.trim() === '---') {
-    const closing = lines.findIndex(
-      (line: string, index: number): boolean =>
-        index > 0 && line.trim() === '---',
-    );
-    if (closing > 0) start = closing + 1;
-  }
+  const start = frontMatterEnd(lines);
   const rows: Sentence[] = [];
   lines.forEach((text: string, index: number): void => {
     const trimmed = text.trim();
@@ -105,7 +99,7 @@ function Marked({
 }
 
 type OntologyRelationPanelProps = {
-  container?: HTMLDivElement | null;
+  container: HTMLDivElement | null;
   basis: CorrectionBasis;
   open: boolean;
   /** 열려 있는 동안 지도·목록에서 누른 개념을 빈 주체·대상 칸에 채우는 함수를 알립니다. */
@@ -246,7 +240,7 @@ export function OntologyRelationPanel({
     [knowledge.machineGraph.entities],
   );
   if (container === null) return null;
-  const panel = (
+  return createPortal(
     <div
       ref={panelRef}
       tabIndex={-1}
@@ -509,7 +503,7 @@ export function OntologyRelationPanel({
           </div>
         </fieldset>
       </form>
-    </div>
+    </div>,
+    container,
   );
-  return container ? createPortal(panel, container) : panel;
 }

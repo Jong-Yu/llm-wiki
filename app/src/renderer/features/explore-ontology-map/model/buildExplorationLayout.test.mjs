@@ -45,7 +45,7 @@ await test('여러 문서의 동명 시작점을 합치지 않고 연결된 공�
     concepts: [a, b, c, c],
     assertions: [edge('ac', a, c), edge('bc', b, c)],
   };
-  const layout = buildExplorationLayout(graph, a, [a.key, b.key], 1, new Set());
+  const layout = buildExplorationLayout(graph, a, [a.key, b.key], 1);
   assert.equal(layout.nodes.length, 3);
   assert.equal(new Set(layout.nodes.map((node) => node.key)).size, 3);
   assert.equal(layout.nodes.filter((node) => node.topic).length, 2);
@@ -69,7 +69,6 @@ await test('순환·역방향·같은 열·자기 연결·평행 관계를 누�
     a,
     [a.key],
     1,
-    new Set(),
   );
   assert.equal(layout.edges.length, assertions.length);
   assert.equal(
@@ -93,12 +92,12 @@ await test('표시 범위는 읽은 그래프에만 적용하고 속성·미확�
       { ...edge('attribute', a, c), collection: 'attributes' },
     ],
   };
-  const direct = buildExplorationLayout(graph, a, [a.key], 1, new Set());
+  const direct = buildExplorationLayout(graph, a, [a.key], 1);
   assert.deepEqual(
     direct.edges.map((item) => item.key),
     ['ab'],
   );
-  const extended = buildExplorationLayout(graph, a, [a.key], 2, new Set());
+  const extended = buildExplorationLayout(graph, a, [a.key], 2);
   assert.deepEqual(
     extended.nodes.filter((node) => node.far).map((node) => node.key),
     [c.key],
@@ -111,18 +110,6 @@ await test('표시 범위는 읽은 그래프에만 적용하고 속성·미확�
     extended.edges.map((item) => item.key),
     ['ab', 'bc'],
   );
-  const filtered = buildExplorationLayout(
-    graph,
-    a,
-    [a.key],
-    2,
-    new Set(['첫 연결']),
-  );
-  assert.deepEqual(
-    filtered.edges.map((item) => item.key),
-    ['ab'],
-  );
-  assert.deepEqual(filtered.relationCounts, extended.relationCounts);
 });
 
 await test('관련 시작점은 현재 초점의 좌우 방향으로 놓고 무관한 시작점은 별도 행에 유지한다', () => {
@@ -138,7 +125,6 @@ await test('관련 시작점은 현재 초점의 좌우 방향으로 놓고 무�
     b,
     [a.key, b.key, c.key, separate.key],
     1,
-    new Set(),
   );
   const byKey = new Map(layout.nodes.map((node) => [node.key, node]));
   assert.equal(byKey.get(b.key).column, 0);
