@@ -159,7 +159,7 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         self.assertTrue(result["truncated"])
         self.assertFalse(result["complete"])
 
-    def test_search_terms_rank_documents_and_workspace_question_takes_sixteen(self):
+    def test_search_terms_rank_documents_and_workspace_question_takes_every_match(self):
         # D-182: 일상어 질문은 문서와 겹치는 말이 없어도 AI 검색어로 정답 문서를 고른다.
         self.document("trash.md", body="Trash retention purges items after thirty days.\n")
         plain = self.basis("how long do deleted things stay?")
@@ -172,8 +172,8 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         for n in range(20):
             self.document(f"extra-{n}.md", body="A uses B.\n")
         wide = prepare_question(self.wiki, ACTOR, documents=[], required_documents=[], claims=[], source_refs=[],
-            retrieval_scope="workspace", lookup_question="A B")
-        self.assertEqual(len(wide["scope"]["documents"]), 16)
+            retrieval_scope="workspace", lookup_question="A B", stored=True)
+        self.assertEqual(len(wide["scope"]["documents"]), 21)
         self.assertTrue(wide["complete"])
         self.assertEqual(len(discover(self.wiki, ACTOR, "A B", [], [])["documents"]), 8)
         for bad in ("", " ", "x" * 2001):
@@ -225,6 +225,70 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         self.assertEqual(basis["retrieval"]["left_out"], ["size_budget"])
         with patch("core.modules.knowledge.aggregation.MAX_AGGREGATE_BYTES", limit - 1):
             self.assertFalse(prepare_question(self.wiki, ACTOR, **args)["can_prepare"])
+
+    def stored(self, documents=(), **values):
+        return prepare_question(self.wiki, ACTOR, **{"documents": list(documents), "required_documents": [], "claims": [],
+            "source_refs": [], "allow_empty": True, "retrieval_scope": "workspace", "lookup_question": "A B",
+            "stored": True, **values})
+
+    def test_stored_question_leaves_out_only_the_documents_that_do_not_fit(self):
+        # 앞 순위의 큰 문서가 한도를 넘어도 질문을 거절하지 않고, 뒤의 작은 문서는 그대로 쓴다.
+        from core.modules.knowledge import aggregation
+        for n in range(10):
+            self.document(f"small-{n}.md", body="A uses B.\n")
+        self.document("big.md", body="A uses B. " * 20000 + "\n")
+        with patch.object(aggregation, "MAX_QUESTION_BYTES", 100000):
+            basis = self.stored()
+            chosen = self.stored(["big.md"])
+        self.assertTrue(basis["can_prepare"], basis["skipped"])
+        self.assertEqual(basis["retrieval"]["not_prepared_over_budget"], ["big.md"])
+        self.assertEqual(len(basis["scope"]["documents"]), 11)
+        self.assertEqual(basis["retrieval"]["left_out"], ["size_budget"])
+        # 사용자가 직접 고른 문서는 말없이 빼지 않는다.
+        self.assertFalse(chosen["can_prepare"])
+        self.assertEqual([(item["reference"], item["code"]) for item in chosen["skipped"]], [("big.md", "capture_limit")])
+
+    def test_stored_question_counts_repeated_knowledge_once(self):
+        from core.common.knowledge_pack import pack_knowledge
+        from core.modules.knowledge import aggregation
+        full = self.basis()["documents"][0]
+        packed = len(canonical_json_bytes(pack_knowledge(full["knowledge"])))
+        size = packed + len(canonical_json_bytes({key: value for key, value in full.items() if key != "knowledge"}))
+        self.assertLess(size, len(canonical_json_bytes(full)))
+        with patch.object(aggregation, "MAX_QUESTION_BYTES", size):
+            self.assertEqual(self.stored(["a.md"])["documents"], [full])
+        with patch.object(aggregation, "MAX_QUESTION_BYTES", size - 1):
+            self.assertFalse(self.stored(["a.md"])["can_prepare"])
+
+    def test_registered_template_takes_only_documents_it_can_read_through(self):
+        from core.modules.knowledge import aggregation
+        for n in range(4):
+            self.document(f"long-{n}.md", body=("A uses B. " * 10 + "\n") * 200)
+        basis = self.stored(source_pages=9)
+        self.assertTrue(basis["can_prepare"])
+        self.assertEqual(len(basis["retrieval"]["not_prepared_over_budget"]), 2)
+        self.assertIn("a.md", basis["scope"]["documents"])
+        # 짧은 단락이 많으면 크기가 작아도 여러 번 읽어야 하고, 한 자료뿐이면 어림값으로 빼지 않는다.
+        for body, pages in (("A uses B.\n\n" * 100, 5), (("A " + ",".join(['"AB"'] * 57) + "\n\n") * 20, 2)):
+            item = {"document": "a.md", "source_revision": "0" * 64, "content": body, "knowledge": {"status": "ready"}}
+            self.assertEqual(aggregation._source_pages(60, documents=[item]), pages)
+        self.assertEqual(len(self.stored(source_pages=0)["scope"]["documents"]), 1)
+
+    def test_whole_response_question_keeps_the_smaller_document_count(self):
+        for n in range(20):
+            self.document(f"extra-{n}.md", body="A uses B.\n")
+        self.assertEqual(len(self.stored(stored=False)["scope"]["documents"]), 16)
+        self.assertEqual(len(self.stored()["scope"]["documents"]), 21)
+        # 등록 양식은 고른 원문을 모두 AI 입력에 싣는다.
+        self.assertEqual(len(self.stored(source_pages=60)["scope"]["documents"]), 16)
+
+    def test_first_evidence_fits_when_many_documents_share_matching_groups(self):
+        for n in range(40):
+            self.document(f"{'long-name-' * 15}{n}.md", body="A uses B.\n")
+            self.generate(f"{'long-name-' * 15}{n}.md")
+        result = initial_evidence(self.stored(), "A B")
+        self.assertLessEqual(len(canonical_json_bytes(result)), 24 * 1024)
+        self.assertTrue(result["truncated"])
 
     def test_extra_candidates_over_size_budget_are_left_out_not_failed(self):
         from core.modules.knowledge import aggregation
@@ -474,6 +538,33 @@ class QuestionPrefetchHTTPTests(ServerFixture):
             self.evidence(execution)
         self.post(f"/question-runs/{execution['run_id']}/evidence", self.evidence_payload(execution), 413)
 
+    def test_pinned_scan_has_its_own_limit_and_does_not_push_passages_back(self):
+        self.store.save("long.md", "A uses B.\n\n" * 100, expected_revision=None)
+        self.store.save("short.md", "A uses B.\nUNRELATED LINE\n", expected_revision=None)
+        scan = {"action": "pinned_scan", "query": "", "offset": 0}
+        execution = self.start(context=self.context_for())
+        names = [item["document"] for item in execution["handoff"]["basis"]["documents"]]
+        with patch("core.modules.knowledge.pinned_scan.MAX_SCAN_BYTES", 1):
+            _, first = self.evidence(execution, **scan)
+            self.assertEqual(first["evidence"]["next_offset"], 1)
+        _, whole = self.evidence(execution, **scan)
+        result = whole["evidence"]
+        self.assertIsNone(result["next_offset"])
+        self.assertEqual(result["documents_partly_read"], [f"d{names.index('long.md') + 1}"])
+        self.assertIn("UNRELATED LINE", " ".join(item["text"] for item in result["items"]))
+        self.assertEqual(set(result["evidence_ids"]), {row["evidence_id"] for row in result["citations"]})
+        for _ in range(2):
+            self.evidence(execution, **scan)
+        self.post(f"/question-runs/{execution['run_id']}/evidence", self.evidence_payload(execution, **scan), 413)
+        # 훑은 구절은 AI가 하는 검색의 순서와 횟수에 영향을 주지 않는다.
+        search = {"action": "search", "query": "A", "material_id": None, "limit": 20}
+        _, plain = self.evidence(self.start(context=self.context_for()), **search)
+        _, after = self.evidence(execution, **search)
+        self.assertEqual(after["evidence"]["evidence_ids"], plain["evidence"]["evidence_ids"])
+        for _ in range(5):
+            self.evidence(execution)
+        self.post(f"/question-runs/{execution['run_id']}/evidence", self.evidence_payload(execution), 413)
+
     def test_reclaim_requires_new_delivery_and_revoked_write_permission_blocks_prefetch(self):
         execution = self.start(context=self.context_for())
         _, first = self.evidence(execution, action="initial")
@@ -505,12 +596,13 @@ class QuestionPrefetchHTTPTests(ServerFixture):
                 return served["evidence"]
         with TemporaryDirectory() as directory:
             owner = HttpOwner(directory)
-            adapter = FakeAdapter([step("answer", content=f"During drydock A does not use B [[{citation_id}]].",
+            adapter = FakeAdapter([{"evidence_ids": []}, step("answer", content=f"During drydock A does not use B [[{citation_id}]].",
                                         evidence_ids=[citation_id])])
             result, _ = asyncio.run(run_grounded_model(owner, adapter, execution["handoff"], select_tools=True))
-            self.assertEqual(len(adapter.calls), 1)
-            self.assertIn('"polarity":"negative"', adapter.calls[0]["prompt"])
-            self.assertIn('"condition":"during drydock"', adapter.calls[0]["prompt"])
+            self.assertEqual(len(adapter.calls), 2)
+            self.assertIn(quote, adapter.calls[0]["prompt"])
+            self.assertIn('"polarity":"negative"', adapter.calls[1]["prompt"])
+            self.assertIn('"condition":"during drydock"', adapter.calls[1]["prompt"])
             payload = self.answer_payload(execution, {"evidence": initial},
                 ids=result["evidence_ids"], citations=result["value"]["citations"])
             payload["content"] = result["value"]["content"]

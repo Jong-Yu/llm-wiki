@@ -12,6 +12,7 @@ from core.common.knowledge_pack import pack_knowledge, unpack_knowledge
 from core.modules.analysis_inputs import files as immutable_files
 from core.modules.analysis_inputs.contracts import InputCorruptError, InputLimitError
 from core.modules.documents.metadata import parse_document, DocumentMetadataError
+from core.modules.knowledge.contracts import MAX_QUESTION_DOCUMENTS
 from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError, SourceLimitError
 from .freshness import file_state
@@ -21,10 +22,10 @@ from .store import PersonalStore, PersonalCorruptError, PersonalLimitError
 REFERENCE_KIND = "question_basis_ref_v1"
 # 반복 항목을 한 번만 담은 저장 크기의 한도다. 질문 준비 한도(64 MiB)에 목록과 웹 자료의 여유를 더했다.
 MAX_BASIS_BYTES = 72 * 1024 * 1024
-MAX_REFERENCE_BYTES = 128 * 1024
+MAX_REFERENCE_BYTES = 256 * 1024
 _PART_CHARACTERS = 128 * 1024
 _MAX_PART_BYTES = 512 * 1024
-_MAX_LINES = 17  # 문서를 뺀 근거 한 줄과 문서 16개
+_MAX_LINES = MAX_QUESTION_DOCUMENTS + 1  # 문서를 뺀 근거 한 줄과 문서마다 한 줄
 _PENDING = ".pending-"
 _MAX_MANIFEST_BYTES = 1024 * 1024
 _MAX_STORED_BYTES = MAX_BASIS_BYTES + _MAX_MANIFEST_BYTES
@@ -43,7 +44,7 @@ def _basis(value):
     if (type(value) is not dict or value.get("kind") != "question_context"
             or type(value.get("scope")) is not dict
             or type(value["scope"].get("profile")) is not dict
-            or type(value.get("documents")) is not list or len(value["documents"]) > 16
+            or type(value.get("documents")) is not list or len(value["documents"]) > MAX_QUESTION_DOCUMENTS
             or type(value.get("originals")) is not list or len(value["originals"]) > 4
             or type(value.get("snapshot_revision")) is not str
             or not _HEX.fullmatch(value["snapshot_revision"])):

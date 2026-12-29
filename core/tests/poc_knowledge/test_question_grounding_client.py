@@ -170,6 +170,91 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         previews = [value["content"] for kind, value in owner.events if kind == "answer_preview"]
         self.assertEqual(previews, [payload["content"]])
 
+    def pinned(self, *parts):
+        """훑은 결과 묶음을 만든다. 문서마다 구절이 하나씩 있다."""
+        self.handoff["output"] = {**self.handoff.get("output", {}), "max_pinned_scans": len(parts)}
+        first = self.handoff["basis"]["documents"][0]
+        self.handoff["basis"]["documents"] = [{**first, "id": f"d{n}"} for n in range(1, 5)]
+        responses, number = [], 0
+        for size in parts:
+            rows = [evidence(f"s{n}:2:2", f"PASSAGE {n}") for n in range(number + 1, number + size + 1)]
+            for n, row in enumerate(rows, number + 1):
+                row["items"][0].update(material_id=f"d{n}", start_line=2, end_line=2)
+            number += size
+            responses.append({"kind": "question_evidence", "action": "pinned_scan", "items": [row["items"][0] for row in rows],
+                "evidence_ids": [f"s{n}:2:2" for n in range(number - size + 1, number + 1)],
+                "citations": [row["citations"][0] for row in rows], "documents_partly_read": [],
+                "next_offset": number if number < 4 else None})
+        return responses
+
+    async def test_only_chosen_passages_of_pinned_documents_reach_the_answer(self):
+        owner = FakeOwner(self.root / "run", self.pinned(4))
+        adapter = FakeAdapter([{"evidence_ids": ["s2:2:2", "s9:9:9"]},
+                               step("answer", content="확인했습니다. [[s2:2:2]]", evidence_ids=["s2:2:2"])])
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertEqual([query["action"] for query in owner.queries], ["pinned_scan"])
+        self.assertIn("PASSAGE 3", adapter.calls[0]["prompt"])
+        self.assertIn("PASSAGE 2", prompt)
+        self.assertNotIn("PASSAGE 3", prompt)
+        self.assertEqual(result["execution"]["question_automatic_reads"][0]["kept"], 1)
+        self.assertEqual(len(result["execution"]["question_invocations"]), 2)
+
+    async def test_an_unchosen_passage_cannot_be_cited(self):
+        owner = FakeOwner(self.root / "run", self.pinned(4))
+        adapter = FakeAdapter([{"evidence_ids": ["s2:2:2"]},
+                               step("answer", content="확인했습니다. [[s3:2:2]]", evidence_ids=["s3:2:2"])])
+        with self.assertRaises(AIAdapterError):
+            await run_grounded_model(owner, adapter, self.handoff)
+
+    async def test_pinned_documents_over_the_limit_are_named_and_leave_the_read_budget(self):
+        owner = FakeOwner(self.root / "run", self.pinned(1, 2) + [evidence()] * 6)
+        adapter = FakeAdapter([{"evidence_ids": []}, {"evidence_ids": ["s2:2:2"]}, *[step("search", query="key")] * 6,
+                               step("answer", content="확인했습니다. [[s2:2:2]]", evidence_ids=["s2:2:2"])])
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        report = result["execution"]["question_automatic_reads"][0]
+        self.assertEqual((report["parts"], report["documents_not_read"]), (2, ["d4"]))
+        self.assertIn('"documents_not_read":["d4"]', prompt)
+
+    async def test_chosen_passages_never_push_the_answer_over_the_input_limit(self):
+        responses = self.pinned(4)
+        for item in responses[0]["items"]:
+            item["text"] = "가" * 7000
+        self.handoff["question"] = "가" * 35000
+        owner = FakeOwner(self.root / "run", responses)
+        adapter = FakeAdapter([{"evidence_ids": [f"s{n}:2:2" for n in range(1, 5)]},
+                               step("answer", content="확인했습니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])])
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        report = result["execution"]["question_automatic_reads"][0]
+        self.assertEqual((report["kept"], report["omitted"]), (1, 3))
+        self.assertIn('"needed_but_not_included":[{"end_line":2,"material_id":"d2","start_line":2}', prompt)
+
+    async def test_a_failed_scan_falls_back_to_the_usual_reads(self):
+        self.pinned(4)
+        owner = FakeOwner(self.root / "run", fail_query=QuestionClientError("invalid_request", 422))
+        adapter = FakeAdapter([step("answer", content="자료에서 찾지 못했습니다.")])
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertEqual(result["execution"]["question_automatic_reads"][0]["parts"], 0)
+        self.assertIn('"documents_not_read":["d1","d2","d3","d4"]', prompt)
+
+    async def test_a_denied_scan_stops_before_any_model_call(self):
+        self.pinned(4)
+        adapter = FakeAdapter([])
+        with self.assertRaises(QuestionClientError):
+            await run_grounded_model(FakeOwner(self.root / "run", fail_query=QuestionClientError("access_denied", 403)),
+                                     adapter, self.handoff)
+        self.assertEqual(adapter.calls, [])
+
+    async def test_reads_after_a_scan_stop_before_the_input_limit(self):
+        scan = self.pinned(4)
+        pages = [evidence(f"s1:{n}:{n}", "가" * 7000) for n in range(3, 9)]
+        self.handoff["question"] = "가" * 38000
+        owner = FakeOwner(self.root / "run", scan + pages)
+        adapter = FakeAdapter([{"evidence_ids": ["s1:2:2"]}, *[step("search", query=f"key{n}") for n in range(3)],
+                               step("answer", content="확인했습니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])])
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertEqual(adapter.calls[-1]["schema"]["properties"]["action"]["enum"], ["answer"])
+        self.assertLessEqual(len(prompt.encode()), MAX_CONTEXT_BYTES)
+
     async def test_each_step_has_its_own_prompt_raw_output_and_metadata_artifact(self):
         owner = FakeOwner(self.root / "run", [evidence()])
         answer = step("answer", content="확인했습니다. [[s1:2:2]]", evidence_ids=["s1:2:2"])

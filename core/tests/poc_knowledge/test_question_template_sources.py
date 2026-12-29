@@ -142,9 +142,11 @@ class TemplateQuestionSourcesTests(ServerFixture):
             with TemporaryDirectory() as directory:
                 owner = self.owner(directory, execution)
                 identifier = initial["evidence_ids"][0]
-                adapter = FakeAdapter([step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier])])
+                adapter = FakeAdapter([{"evidence_ids": []},
+                                       step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier])])
                 asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
-                self.assertEqual([q["action"] for q in owner.queries], ["initial"])
+                adapter.calls.pop(0)  # 고정한 문서를 훑는 호출
+                self.assertEqual([q["action"] for q in owner.queries], ["initial", "pinned_scan"])
                 self.assertNotIn("source_prefetch_result", adapter.calls[0]["prompt"])
                 self.assertNotIn("The source prefetch completed", adapter.calls[0]["prompt"])
                 self.assertNotIn("template_output_budget", adapter.calls[0]["prompt"])
@@ -548,10 +550,10 @@ class TemplateQuestionSourcesTests(ServerFixture):
         identifier = execution["active"]["record"]["data"]["initial_evidence"]["evidence_ids"][0]
         with TemporaryDirectory() as directory:
             owner = self.owner(directory, execution)
-            adapter = FakeAdapter([step("read", material_id=None, start_line=1, line_count=2),
+            adapter = FakeAdapter([{"evidence_ids": []}, step("read", material_id=None, start_line=1, line_count=2),
                 step("answer", content=f"확인 [[{identifier}]].", evidence_ids=[identifier])])
             asyncio.run(run_grounded_model(owner, adapter, execution["handoff"]))
-        self.assertEqual(owner.queries[1]["material_id"], "d1")
+        self.assertEqual(owner.queries[2]["material_id"], "d1")
 
     def test_cancel_and_changed_basis_stop_before_model(self):
         for mode in ("cancel", "changed"):

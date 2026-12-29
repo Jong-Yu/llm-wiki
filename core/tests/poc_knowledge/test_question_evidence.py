@@ -488,6 +488,21 @@ class QuestionEvidenceTests(unittest.TestCase):
         self.assertFalse(result["scope"]["basis_complete"])
         self.assertEqual(result["scope"]["knowledge_status"]["d1"], "missing")
 
+    def test_many_unquotable_lines_do_not_block_a_search(self):
+        basis = basis_fixture()
+        basis["documents"][0]["content"] += ("a" * 10001 + "\n") * 1000
+        result = read_evidence(basis, {"action": "search", "query": "Mender"}, question="Mender")
+        self.assertTrue(result["items"])
+        self.assertEqual(len(result["skipped"]), 20)
+        self.assertTrue(result["truncated"])
+
+    def test_many_passages_over_the_response_limit_do_not_block_a_search(self):
+        basis = basis_fixture()
+        basis["documents"][0]["content"] = ("Mender " + "가" * 8000 + "\n") * 300
+        result = read_evidence(basis, {"action": "search", "query": "Mender"}, question="Mender")
+        self.assertEqual(len(result["skipped"]), 20)
+        self.assertTrue(result["truncated"])
+
     def test_no_function_mutates_frozen_basis_and_results_are_detached(self):
         original = deepcopy(self.basis)
         for action in ["search", "read", "claims", "history"]:

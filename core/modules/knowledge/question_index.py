@@ -10,6 +10,7 @@ from core.common.json_codec import canonical_json_hash
 from core.common.read_index import read_index
 from core.modules.reviews.values import actor_basis, _actor
 from .concepts import ConceptStore
+from .contracts import MAX_QUESTION_DOCUMENTS
 from .index_refresh import refresh
 from .ontology_exploration_index import observations
 from .values import _authored_entities, _relation_creations
@@ -208,8 +209,8 @@ def discover(store, actor, question, documents, required_documents, *, search_te
     anchors = list(dict.fromkeys(required_documents))
     if len(anchors) > 8:
         raise ValueError("Select at most eight unique question documents")
-    if type(limit) is not int or not 8 <= limit <= 16:
-        raise ValueError("Select from 8 to 16 question documents")
+    if type(limit) is not int or not 8 <= limit <= MAX_QUESTION_DOCUMENTS:
+        raise ValueError(f"Select from 8 to {MAX_QUESTION_DOCUMENTS} question documents")
     if search_text is not None:
         question = search_text
     query_terms = sorted(terms(question))

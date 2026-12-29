@@ -17,6 +17,7 @@ from core.modules.access.policy import AccessDenied
 from core.modules.personal.store import PersonalStore, PersonalConflictError
 from core.modules.personal.question_basis import QuestionBasisStore, is_basis_reference
 from core.modules.personal.question_interaction import pending_clarification
+from core.modules.personal.template_grounding import TEMPLATE_SOURCE_PAGES
 from core.modules.personal.workflow_io import observe_basis
 from core.modules.knowledge.aggregation import prepare_question
 from .schemas import (
@@ -30,7 +31,7 @@ RecordId = Annotated[str, Path(pattern=r"^[0-9a-f]{32}$")]
 Response = Envelope[dict[str, JsonValue]]
 
 
-def _basis(scope, value, *, question=None):
+def _basis(scope, value, *, question=None, whole_sources=False):
     """현재 허용 관점으로 전체 근거를 읽으며 누락/부분 준비를 저장하지 않는다."""
     if value.profile is not None and value.profile != scope.profile_id:
         raise AccessDenied()
@@ -39,7 +40,8 @@ def _basis(scope, value, *, question=None):
         # 형식 안내/첨부와 분리한 질문은 실제 발언의 정확한 prefix인 경우에만 사용한다.
         hint = value.lookup_question
         arguments["lookup_question"] = hint if hint and question.startswith(hint) else question
-    basis = prepare_question(scope.store, access_value(scope), stored=value.mode == "on_demand", **arguments)
+    basis = prepare_question(scope.store, access_value(scope), stored=value.mode == "on_demand",
+                             source_pages=TEMPLATE_SOURCE_PAGES if whole_sources else None, **arguments)
     if value.retrieval_scope is not None and question is not None:
         basis["retrieval"]["question_sha256"] = sha256(question.encode()).hexdigest()
         basis["snapshot_revision"] = canonical_json_hash({k: v for k, v in basis.items() if k != "snapshot_revision"})
@@ -129,7 +131,8 @@ async def append_turn(request: Request, tenant: str, record_id: RecordId, token:
         if template_ref is not None:
             from core.modules.templates.store import TemplateStore
             TemplateStore(template_scope).read(template_ref["id"], template_ref["revision"])
-        basis = (root["basis"] if root is not None else _basis(scope, body.context_request, question=content)
+        basis = (root["basis"] if root is not None else _basis(
+                     scope, body.context_request, question=content, whole_sources=template_ref is not None)
                  if body.role == "user" else None)
         publish_basis = None
         if body.role == "assistant":

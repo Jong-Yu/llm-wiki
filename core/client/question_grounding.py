@@ -9,14 +9,15 @@ from core.client.ai.contracts import AIAdapterError
 from core.client.question_citations import MAX_CITATIONS, render_evidence_citations
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
-from core.client import question_topics
+from core.client import question_parts, question_topics
 from core.client.question_source_prefetch import (
-    JUDGMENT_CONTEXT_BYTES, LARGE_SOURCE_CONTEXT_BYTES, compact_source_reads, evidence_read_limit, check_prefetch_eligibility, judgment_guide,
-    prefetch_selected_sources, source_answer_budget)
+    EVIDENCE_PAGE_BYTES, JUDGMENT_CONTEXT_BYTES, LARGE_SOURCE_CONTEXT_BYTES, compact_source_reads, evidence_read_limit, check_prefetch_eligibility, judgment_guide,
+    next_page_budget, prefetch_selected_sources, source_answer_budget)
 
 MAX_READS = 6
 _INVOCATION_KEYS = ("provider", "cli_version", "requested_model", "reported_model", "prompt_sha256", "output_sha256", "token_usage")
 MAX_CONTEXT_BYTES = 192 * 1024
+PINNED_ENVELOPE_BYTES = 8 * 1024  # 훑은 범위 안내와 다음 조회의 겉 정보가 들어갈 자리
 TEMPLATE_MAX_CONTENT_CHARACTERS = 32000
 TEMPLATE_TARGET_CONTENT_CHARACTERS = 20000
 _REPEATED_ITEM_GUIDE = (
@@ -286,6 +287,14 @@ def _cache_layout_prompt(handoff, instruction, value, reads, compact, available,
             + (_REPEATED_ITEM_GUIDE if compact != reads else "") + tail)
 
 
+def _brief_materials(materials):
+    """문서가 많고 첨부가 길어 입력이 넘칠 때만, 목록에서 AI가 쓰지 않는 판본 지문을 뺀다."""
+    unused = ("source_revision", "state_revision", "graph_revision", "history_revision")
+    return {**{key: value for key, value in materials.items() if key != "scope"},
+            "documents": [{key: value for key, value in item.items() if key not in unused}
+                          for item in materials.get("documents", [])]}
+
+
 def grounding_prompt(handoff, reads, *, select_tools=False, source_budget=None, check_quotes=False,
                      report_support=False, cache_layout=False, max_bytes=None):
     """원문 전체 대신 실제 읽은 항목만 누적하고 부족한 근거의 추가 읽기를 허용한다.
@@ -387,6 +396,11 @@ def grounding_prompt(handoff, reads, *, select_tools=False, source_budget=None, 
         if len(candidate.encode()) < len(prompt.encode()):
             prompt = candidate
     if len(prompt.encode()) > (max_bytes or MAX_CONTEXT_BYTES):
+        brief = _brief_materials(handoff["basis"])
+        if brief != handoff["basis"]:
+            return grounding_prompt({**handoff, "basis": brief}, reads, select_tools=select_tools, source_budget=source_budget,
+                                    check_quotes=check_quotes, report_support=report_support, cache_layout=cache_layout,
+                                    max_bytes=max_bytes)
         raise AIAdapterError("ai_input_limit")
     return prompt
 
@@ -435,6 +449,8 @@ class _GroundedRun:
         needs_initial = await self.read_topic_pages() if question_topics.usable(self.handoff) else True
         if needs_initial and self.handoff.get("contract_version") == "personal-question-v6":
             await self.read_initial_evidence()
+        if question_parts.scan_limit(self.handoff):
+            await self.read_pinned_parts()
         if self.template_prefetch:
             written = await self.read_template_sources()
             if written is not None:
@@ -495,6 +511,17 @@ class _GroundedRun:
         _append_evidence(query, response, self.registry, self.reads)
         self.automatic_reads.append({"action": "initial", "reason": "local_question_index", "evidence_sha256": digest})
 
+    async def read_pinned_parts(self):
+        """고정한 문서를 훑어 필요한 구절을 더한다. AI가 뒤에 두 번 더 찾아 읽을 자리는 남긴다."""
+        before = len(self.reads)
+        room = MAX_CONTEXT_BYTES - 2 * EVIDENCE_PAGE_BYTES - PINNED_ENVELOPE_BYTES - len(self.model_input(0)[0].encode())
+        report = await question_parts.read_parts(self.owner, self.adapter, self.handoff, self.registry, self.reads,
+                                                 _append_evidence, self.count, room)
+        self.automatic_reads.append(report)
+        if len(self.reads) > before:
+            self.handoff = {**self.handoff, "pinned_scan_read": True}
+            self.max_reads = evidence_read_limit(self.handoff)
+
     async def read_template_sources(self):
         """등록 양식은 고른 자료를 모두 먼저 읽는다. 칸이 많아 나눠 쓴 경우에만 완성된 결과를 돌려준다."""
         fetched = await prefetch_selected_sources(self.owner, self.handoff, self.registry, self.reads, _append_evidence)
@@ -530,7 +557,9 @@ class _GroundedRun:
                    "report_support": self.report_support, "cache_layout": self.cache_layout, "max_bytes": self.max_context}
         prompt = grounding_prompt(handoff, self.reads, **options)
         budget = (source_answer_budget(self.handoff, len(prompt.encode()), self.max_context, len(self.reads))
-                  if self.template_prefetch else None)
+                  if self.template_prefetch
+                  else next_page_budget(len(prompt.encode()), self.max_context, len(self.reads))
+                  if self.handoff.get("pinned_scan_read") else None)
         if budget is not None:
             prompt = grounding_prompt(handoff, self.reads, source_budget=budget, **options)
         schema = deepcopy(STEP_SCHEMA)
@@ -646,7 +675,9 @@ class _GroundedRun:
             # 자료가 하나뿐이면 모델이 비워 둔 자료 번호가 분명하다. 비운 채 보내면 질문 전체가 실패한다.
             query["material_id"] = self.registered[0]
         response = await self.query(query)
-        following = _automatic_completion_query(self.materials, query, response, len(self.reads), step)
+        # 고정한 문서를 훑은 결과는 AI가 쓴 조회 수에 넣지 않는다.
+        reads_used = len(self.reads) - (1 if self.handoff.get("pinned_scan_read") else 0)
+        following = _automatic_completion_query(self.materials, query, response, reads_used, step)
         if following is not None:
             await self.query(following)
             self.automatic_reads.append({"after_model_step": index, "evidence_read": len(self.reads),

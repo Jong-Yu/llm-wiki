@@ -77,7 +77,7 @@ class InputRead(PersonalProfile):
 class EvidenceQuery(Model):
     """고정한 근거 안의 제한된 조회만 허용한다. 파일 경로나 도구 이름은 받지 않는다."""
     action: Literal["search", "read", "claims", "history", "judgments", "dialogue", "initial",
-                    "topics", "topic_pages"]
+                    "topics", "topic_pages", "pinned_scan"]
     query: str = Field("", max_length=200)
     material_id: str | None = Field(None, pattern=r"^[dow][1-9][0-9]{0,2}$")
     start_line: int = Field(1, ge=1)
