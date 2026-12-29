@@ -81,16 +81,17 @@ def select_rules(published, *, stage, view, output_schema):
     records = [{"name": name, "sha256": sha256(content.encode("utf-8")).hexdigest(),
                 "utf8_bytes": len(content.encode("utf-8"))}
                for name, content in sorted(published.items())]
+    full, supplied, structured = map(canonical_json_bytes, (published, selected, output_schema))
     audit = {**configuration, "stage": stage,
         "included": [row for row in records if row["name"] in selected],
         "omitted": [{**row, "reason": "supplied_output_schema" if row["name"] in supplied_as_schema else "other_stage"}
                     for row in records if row["name"] not in selected],
         "unknown_included": sorted(name for name in selected
             if name != "rules/manifest.json" and name.removeprefix("rules/") not in KNOWN_COMPONENTS),
-        "full_rules_sha256": canonical_json_hash(published), "supplied_rules_sha256": canonical_json_hash(selected),
-        "full_rules_utf8_bytes": len(canonical_json_bytes(published)),
-        "supplied_rules_utf8_bytes": len(canonical_json_bytes(selected)),
-        "structured_output_schema_sha256": canonical_json_hash(output_schema),
-        "structured_output_schema_utf8_bytes": len(canonical_json_bytes(output_schema)),
+        "full_rules_sha256": sha256(full).hexdigest(), "supplied_rules_sha256": sha256(supplied).hexdigest(),
+        "full_rules_utf8_bytes": len(full),
+        "supplied_rules_utf8_bytes": len(supplied),
+        "structured_output_schema_sha256": sha256(structured).hexdigest(),
+        "structured_output_schema_utf8_bytes": len(structured),
         "full_bundle_preserved": True, "full_data_preserved_by_rule_selection": True}
     return selected, audit

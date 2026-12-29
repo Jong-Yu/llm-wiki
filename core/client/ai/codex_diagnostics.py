@@ -3,11 +3,9 @@ from hashlib import sha256
 import json
 import re
 
-from .contracts import MAX_EVENTS
+from .contracts import CODEX_EVENTS, MAX_EVENTS
 from .observations import reported_usage
 
-_KINDS = frozenset(("thread.started", "turn.started", "turn.completed", "turn.failed", "error",
-                    "item.started", "item.updated", "item.completed"))
 _CODES = frozenset(("context_length_exceeded", "max_output_tokens", "rate_limit_exceeded",
                     "insufficient_quota", "usage_limit_reached", "invalid_api_key", "invalid_json_schema",
                     "invalid_request_error", "authentication_error", "permission_denied", "server_error",
@@ -109,7 +107,7 @@ def failure_observation(stdout, stderr):
             result["invalid_lines"] += 1
             continue
         kind = event.get("type")
-        if not isinstance(kind, str) or kind not in _KINDS:
+        if not isinstance(kind, str) or kind not in CODEX_EVENTS:
             result["invalid_lines"] += 1
             continue
         result["event_counts"][kind] = result["event_counts"].get(kind, 0) + 1

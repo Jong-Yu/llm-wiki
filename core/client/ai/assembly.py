@@ -255,6 +255,9 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
     # JSON 문자열 안에 자료를 넣어 원문에 구분자/명령처럼 보이는 글이 있어도
     # 자료와 조립 메타데이터를 구분해 전달한다. 실제 의미 이해를 증명하는 장치는 아니다.
     supplied_data = canonical_json_bytes({"manifest": view_manifest, "components": view_data})
+    # 아래에서 원문을 줄 참조로 바꿔 줄이기 전의 크기를 남긴다.
+    full_bytes = len(supplied_data) if view_audit is None else len(
+        canonical_json_bytes({"manifest": manifest, "components": data}))
     fixed_header = "\nFIXED_INPUT_DATA\n"
     instructions = common + instructions
     base_bytes = len(instructions.encode("utf-8")) + len(fixed_header) + len(supplied_data)
@@ -286,11 +289,12 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
             "base_prompt_utf8_bytes": base_bytes, "expanded_prompt_utf8_bytes": expanded_bytes,
             "referenced_content_savings_bytes": saved_bytes, "full_source_preserved": True}
     prompt = instructions + fixed_header + supplied_data.decode("utf-8")
+    prompt_bytes, schema_bytes = prompt.encode("utf-8"), canonical_json_bytes(schema)
     assembly = {"version": 1, "stage": stage, "target_document": target_document,
         "bundle_id": fixed_input["bundle_id"], "bundle_revision": fixed_input["bundle_revision"],
         "ruleset_ref": fixed_input["ruleset_ref"], "source_revision": source_revision,
-        "prompt_sha256": sha256(prompt.encode("utf-8")).hexdigest(),
-        "schema_sha256": sha256(canonical_json_bytes(schema)).hexdigest(), "schema_origin": origin,
+        "prompt_sha256": sha256(prompt_bytes).hexdigest(),
+        "schema_sha256": sha256(schema_bytes).hexdigest(), "schema_origin": origin,
         "published_schema_sha256": (sha256(components["rules/submission.schema.json"].encode()).hexdigest()
                                      if stage == "extract_ontology" else None),
         "observation": "client_assembled_input", "model_execution_certified": False,
@@ -298,7 +302,6 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
     if stage == "extract_ontology":
         assembly["diagnostic_guidance"] = diagnostic_guidance_configuration()
         assembly["source_line_reference"] = line_reference
-    full_data = canonical_json_bytes({"manifest": manifest, "components": data})
     assembly["input_view"] = "full" if view_audit is None else input_view
     assembly["view_audit"] = view_audit
     if reporting is not None:
@@ -307,9 +310,9 @@ def assemble_input(fixed_input, directory, *, stage, target_document, input_view
     if rules_audit is not None:
         assembly["rules_view"] = rules_view
         assembly["rule_selection"] = rules_audit
-    assembly["sizes"] = {"prompt_utf8_bytes": len(prompt.encode("utf-8")), "prompt_characters": len(prompt),
-                         "schema_utf8_bytes": len(canonical_json_bytes(schema)),
-                         "full_data_utf8_bytes": len(full_data), "supplied_data_utf8_bytes": len(supplied_data),
+    assembly["sizes"] = {"prompt_utf8_bytes": len(prompt_bytes), "prompt_characters": len(prompt),
+                         "schema_utf8_bytes": len(schema_bytes),
+                         "full_data_utf8_bytes": full_bytes, "supplied_data_utf8_bytes": len(supplied_data),
                          "token_estimate": None, "actual_token_usage": None}
     return {"prompt": prompt, "schema": schema, "cli_schema": cli_schema,
             "manifest": manifest, "assembly": assembly, "cache_prefix_characters": len(common)}

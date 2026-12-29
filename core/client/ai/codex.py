@@ -1,6 +1,7 @@
-"""새 Codex 세션 하나를 실행하고 구조화 결과와 로컬 실행 근거를 보존한다.
+"""Codex를 한 번 실행하고 구조화 결과와 로컬 실행 근거를 보존한다.
 
-읽는 순서: CodexAdapter.run → _execute → _events.
+읽는 순서: CodexAdapter.run → _execute → _events. 답을 쓰는 동안 보여 주는 질문은 _execute 대신
+codex_app_server.execute를 거친다.
 이 파일은 서버 토큰을 받지 않고 위키/그래프를 저장하지도 않는다. 부모 흐름이
 검증한 입력을 prompt로 주고, 반환한 value를 기존 서버 저장 도구에 제출한다.
 """
@@ -26,7 +27,7 @@ from core.runtime.client_platform import (private_directory, write_new, read_pri
     ClientPlatformError, platform_error_code)
 from core.runtime.client_process import cli_command, stop_windows, start_owned_process
 from .contracts import (
-    AIAdapterError, MAX_EVENTS, MAX_PROMPT_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES, MAX_TRACE_BYTES,
+    AIAdapterError, CODEX_EVENTS, MAX_EVENTS, MAX_PROMPT_BYTES, MAX_RESULT_BYTES, MAX_SCHEMA_BYTES, MAX_TRACE_BYTES,
     raise_recorded,
 )
 
@@ -38,10 +39,6 @@ _DISABLED = ("apps", "plugins", "shell_tool", "multi_agent", "memories", "hooks"
              "browser_use", "image_generation", "goals", "sleep_tool", "skill_search", "view_image")
 _REQUIRED_FLAGS = ("--ephemeral", "--ignore-user-config", "--output-schema", "--output-last-message", "--json",
                    "--sandbox", "--skip-git-repo-check", "--disable", "--enable")
-
-
-def _write_new(path, raw):
-    write_new(path, raw)
 
 
 # 제공자 한 그림 한도(5 MB)보다 작게 둔다. 그림 수 한도는 호출하는 쪽(page_images)이 정한다.
@@ -69,9 +66,9 @@ def valid_session(session_id):
 
 
 def write_inputs(directory, prompt, original_schema, schema):
-    _write_new(directory / "prompt.txt", prompt)
-    _write_new(directory / "source-schema.json", original_schema)
-    _write_new(directory / "schema.json", schema)
+    write_new(directory / "prompt.txt", prompt)
+    write_new(directory / "source-schema.json", original_schema)
+    write_new(directory / "schema.json", schema)
 
 
 def execution_record(provider, version, model, *, prompt, original_schema, schema, images):
@@ -86,8 +83,9 @@ def execution_record(provider, version, model, *, prompt, original_schema, schem
     return record
 
 
-def check_result(value, *schemas):
-    """원본 규약과 CLI용 형식을 모두 만족하는 결과만 받는다."""
+def check_result(value, schema, effective_schema, *, same):
+    """원본 규약과 CLI용 형식을 모두 만족하는 결과만 받는다. 두 형식의 저장 바이트가 같으면 한 번만 검사한다."""
+    schemas = (schema,) if same else (schema, effective_schema)
     if not isinstance(value, dict) or any(
             next(Draft202012Validator(schema).iter_errors(value), None) is not None for schema in schemas):
         raise AIAdapterError("ai_invalid_result")
@@ -263,12 +261,7 @@ async def _execute(arguments, *, directory, environment, prompt=b"", timeout=15,
     except BaseException:
         # asyncio 취소도 예외다. 종료/회수를 마치기 전에 호출자에게 제어를 돌려주지 않는다.
         cleanup = asyncio.create_task(_cleanup(process, tasks))
-        cancelled = None
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError as error:
-                cancelled = error
+        cancelled = await finish_cleanup(cleanup)
         cleanup.result()
         if cancelled is not None:
             # 다른 오류를 정리하던 중 받은 취소를 삼키면 호출자가 다음 AI 호출을 이어서 시작한다.
@@ -277,6 +270,20 @@ async def _execute(arguments, *, directory, environment, prompt=b"", timeout=15,
     finally:
         if job is not None:
             job.close()
+
+
+async def finish_cleanup(cleanup):
+    """정리를 끝까지 기다리고 그동안 받은 마지막 취소를 돌려준다.
+
+    취소·시간 초과를 삼키면 다음 세션이 새 AI 턴을 시작하므로 호출한 쪽이 정리 뒤에 다시 던진다.
+    """
+    cancelled = None
+    while not cleanup.done():
+        try:
+            await asyncio.shield(cleanup)
+        except asyncio.CancelledError as error:
+            cancelled = error
+    return cancelled
 
 
 def _preview_event(line, callback):
@@ -334,8 +341,7 @@ def _events(raw, trace, *, web_search=False):
                 continue
             event = json.loads(line)
             kind = event["type"]
-            if kind not in {"thread.started", "turn.started", "turn.completed", "turn.failed", "error",
-                            "item.started", "item.updated", "item.completed"}:
+            if kind not in CODEX_EVENTS:
                 raise AIAdapterError("ai_invalid_events")
             item = event.get("item")
             item_type = item.get("type") if isinstance(item, dict) else None
@@ -392,7 +398,7 @@ def _object(pairs):
 
 
 class CodexAdapter:
-    """로그인된 개인 Codex CLI를 단계마다 새 세션으로 호출한다."""
+    """로그인된 개인 Codex CLI를 호출한다. session_id를 받은 호출만 그 세션을 이어 쓰고 나머지는 새 세션이다."""
     # 한 번에 넘길 수 있는 입력 문자 수. 넘는 추출은 분석 흐름이 구간 분할로 보낸다.
     max_input_chars = MAX_INPUT_CHARS
 
@@ -541,13 +547,13 @@ class CodexAdapter:
             from . import question_profile as profile
         instructions = profile.INSTRUCTIONS.encode("utf-8")
         path = directory / profile.FILENAME
-        _write_new(path, instructions)
+        write_new(path, instructions)
         settings = {"model_instructions_file": str(path), **dict.fromkeys(profile.SETTINGS, False)}
         arguments = ["-c", "model_instructions_file=" + json.dumps(str(path)), "--enable", profile.FEATURE]
         for setting in profile.SETTINGS:
             arguments.extend(["-c", setting + "=false"])
-        effort = os.environ.get("WIKI_AI_EFFORT")
-        if not extraction and effort in {"low", "medium", "high"}:
+        effort = None if extraction else profile.question_effort()
+        if effort is not None:
             # 앱에서 고른 생각 깊이를 질문 답변에만 요청한다(D-186). 고르지 않았으면 도구 기본값을 둔다.
             arguments.extend(["-c", "model_reasoning_effort=" + json.dumps(effort)])
             settings["model_reasoning_effort"] = effort
@@ -582,24 +588,22 @@ class CodexAdapter:
         directory = new_directory(directory)
         write_inputs(directory, prompt_bytes, original_schema, schema_bytes)
         result_path = directory / "result.json"
-        arguments = self._base_arguments(executable, directory, result_path, images=attached, session_id=session_id,
-                                         web_search=web_search)
+        options = []
         metadata = execution_record("codex", version, self.model, prompt=prompt_bytes,
                                     original_schema=original_schema, schema=schema_bytes, images=attached)
         profile_record = None
         if question_profile or extraction_profile:
             added, profile_record = self._profile(directory, extraction=extraction_profile)
-            arguments.extend(added)
+            options.extend(added)
             metadata["extraction_profile" if extraction_profile else "question_profile"] = profile_record
         if self.model is not None:
-            arguments.extend(["--model", self.model])
+            options.extend(["--model", self.model])
         if template_profile:
             from .question_profile import TEMPLATE_VERSION, TEMPLATE_SETTINGS
             for key, value in TEMPLATE_SETTINGS.items():
-                arguments.extend(["-c", key + "=" + json.dumps(value)])
+                options.extend(["-c", key + "=" + json.dumps(value)])
             metadata["template_profile"] = {"version": TEMPLATE_VERSION, "settings": dict(TEMPLATE_SETTINGS),
                                              "provider_effective_settings": "not_reported"}
-        arguments.append("-")
         if stream_answer:
             metadata["answer_stream"] = {"transport": "app-server", "config_verified": False}
         callback = on_event if on_event is not None else self.on_event
@@ -621,6 +625,8 @@ class CodexAdapter:
                     normalized_events_sha256=sha256(output).hexdigest(),
                     stdout_sha256=streamed.get("raw_stdout_sha256"), stderr_sha256=streamed.get("raw_stderr_sha256"))
             else:
+                arguments = [*self._base_arguments(executable, directory, result_path, images=attached,
+                    session_id=session_id, web_search=web_search), *options, "-"]
                 code, output, stderr = await _execute(arguments, directory=directory, environment=environment,
                     prompt=prompt_bytes, timeout=self.timeout_seconds, result_path=result_path, on_event=callback)
                 metadata.update(returncode=code, stdout_sha256=sha256(output).hexdigest(),
@@ -634,11 +640,11 @@ class CodexAdapter:
                 _, metadata["reported_model"] = _events(output, trace, web_search=web_search)
                 self._record_trace(metadata, trace, session_id=session_id, web_search=web_search)
             finally:
-                _write_new(directory / "trace.jsonl", b"".join(canonical_json_bytes(event) for event in trace))
+                write_new(directory / "trace.jsonl", b"".join(canonical_json_bytes(event) for event in trace))
             raw = _read_result(result_path)
             value = json.loads(raw.decode("utf-8"), object_pairs_hook=_object,
                                parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-            check_result(value, schema, effective_schema)
+            check_result(value, schema, effective_schema, same=schema_bytes == original_schema)
             metadata.update(status="completed", output_sha256=sha256(raw).hexdigest())
             return {"value": value, "execution": metadata}
         except (Exception, asyncio.CancelledError) as error:
@@ -647,7 +653,7 @@ class CodexAdapter:
             if output is not None and metadata["status"] != "completed":
                 self._record_failure(metadata, output, stderr or b"", session_id)
             metadata["duration_seconds"] = round(time.monotonic() - started, 3)
-            _write_new(directory / "execution.json", canonical_json_bytes(metadata))
+            write_new(directory / "execution.json", canonical_json_bytes(metadata))
 
     def _record_trace(self, metadata, trace, *, session_id, web_search):
         """CLI가 보고한 웹 검색·대화 세션·사용량을 실행 기록에 옮긴다."""

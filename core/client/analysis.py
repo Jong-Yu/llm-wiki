@@ -128,7 +128,6 @@ async def _download(http, endpoint, directory, source, *, text=True):
         temporary.unlink(missing_ok=True)
 
 
-# 이 비동기 함수는 작업 인계만 수행한다. await는 다음 단계가 쓰는 결과가 도착할 때까지 기다린다는 뜻이다.
 async def prepare(*, base_url, tenant, job_id, token, work_dir, reclaim=False,
                   prepare_input=False, context_documents=None, adapter=None, profile=None,
                   expected_job_revision=None, semantic_check=False, input_view="full", rules_view="full",
@@ -318,7 +317,7 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
                 from .session_refs import registry_path
                 output["ai_execution"] = await run_analysis(http, mcp, tenant=tenant, job_id=job_id,
                     run_id=run, directory=directory, original=original, source_ref=source,
-                    job_revision=reported["job_revision"], lease_revision=lease.revision, lease=lease,
+                    job_revision=reported["job_revision"], lease=lease,
                     fixed_input=fixed_input, adapter=adapter, context_documents=context_documents,
                     completed_stages=completed, prior_receipts=prior_receipts, semantic_check=semantic_check,
                     input_view=input_view, rules_view=rules_view, execution_configuration=execution_config,

@@ -34,7 +34,11 @@ def configuration():
 
 def fixed_basis(fixed_input, directory, document):
     """모델 봉투/투영 사본 대신 hash를 재확인한 발행 스키마와 전체 원문을 쓴다."""
-    captured = load_input(fixed_input, directory)
+    return extraction_basis(load_input(fixed_input, directory), document)
+
+
+def extraction_basis(captured, document):
+    """방금 다시 확인한 입력 사본에서 검사 기준을 만든다."""
     manifest, components = captured["manifest"], captured["components"]
     if manifest["stage"] != "extract_ontology" or manifest["target_document"] != document:
         raise AnalysisClientError("bundle_scope_mismatch")

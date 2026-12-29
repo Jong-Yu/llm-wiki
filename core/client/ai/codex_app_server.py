@@ -9,7 +9,6 @@ Both effective configurations are checked rather than trusting table merges.
 import asyncio
 from hashlib import sha256
 import json
-import os
 from pathlib import Path
 import re
 from uuid import UUID
@@ -19,7 +18,7 @@ from core.runtime.client_platform import is_windows, write_new
 from core.runtime.client_process import start_owned_process
 from .codex_diagnostics import failure_code
 from .contracts import AIAdapterError, MAX_EVENTS, MAX_RESULT_BYTES, MAX_TRACE_BYTES
-from .question_profile import FILENAME, INSTRUCTIONS, SETTINGS, _EFFORTS
+from .question_profile import FILENAME, INSTRUCTIONS, SETTINGS, question_effort
 
 _STATUS_NOTICES = {"account/updated", "account/rateLimits/updated", "deprecationNotice", "configWarning",
                    "remoteControl/status/changed"}
@@ -291,7 +290,7 @@ class _Turn:
 
 
 async def _session(executable, settings, directory, environment, *, prompt=None, schema=None, model=None, callback=None):
-    from .codex import _cleanup
+    from .codex import _cleanup, finish_cleanup
     process = await start_owned_process(_arguments(executable, settings), cwd=directory, env=environment,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     job = getattr(process, "_wiki_job", None)
@@ -340,8 +339,8 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
             raise AIAdapterError("ai_cli_incompatible")
         turn_params = {"threadId": thread_id, "input": [{"type": "text", "text": prompt}], "outputSchema": schema}
         # 생각 깊이를 고르지 않았으면 Codex 기본값을 유지한다(D-186).
-        effort = os.environ.get("WIKI_AI_EFFORT")
-        if effort in _EFFORTS:
+        effort = question_effort()
+        if effort is not None:
             turn_params["effort"] = effort
         turn_requested = True
         turn = await wire.request(4, "turn/start", turn_params)
@@ -367,13 +366,7 @@ async def _session(executable, settings, directory, environment, *, prompt=None,
         raise
     finally:
         cleanup = asyncio.create_task(_cleanup(process, wire.tasks))
-        cancelled = None
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError as error:
-                # 정리는 끝까지 하되 취소·시간 초과를 삼키지 않는다. 삼키면 다음 세션이 새 AI 턴을 시작한다.
-                cancelled = error
+        cancelled = await finish_cleanup(cleanup)
         try:
             cleanup.result()
         finally:

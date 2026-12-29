@@ -18,7 +18,7 @@ from core.modules.documents.metadata import parse_document
 from core.modules.ontology import constants
 from core.runtime.client_platform import private_directory
 from . import candidate_recheck, conflicts, part_links, segmented_input, segmented_diagnostics
-from .draft_validation import fixed_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
+from .draft_validation import extraction_basis, inspect, repair_prompt, MAX_DRAFT_REPAIRS
 from .part_artifacts import (COLLECTIONS, EXECUTION_FIELDS, REJECT_CACHE, write_artifact, open_generation, read_cached,
                              inspect_part, MAX_ARTIFACT_BYTES)
 from .part_merge import merge_parts
@@ -108,7 +108,7 @@ class _PartRun:
     async def prepare(self):
         """입력을 고정하고 묶음 경계를 정한다. 시작한 작업은 처음 정한 경계를 끝까지 쓴다."""
         self.captured = load_input(self.fixed, self.directory)
-        self.basis = fixed_basis(self.fixed, self.directory, self.document)
+        self.basis = extraction_basis(self.captured, self.document)
         self.source, self.revision = self.basis["source"], self.basis["expected_revision"]
         self.coordinates = self.basis["segmented_coordinates"] = segmented_input.source_coordinates(self.source)
         profile = extraction_binding(self.adapter)
@@ -149,15 +149,8 @@ class _PartRun:
         return parts
 
     async def extract(self):
-        tasks = [asyncio.ensure_future(self.one(part)) for part in self.parts]
-        try:
-            return await asyncio.gather(*tasks)
-        except BaseException:
-            # 한 묶음이 실패하면 나머지를 멈춘다. 이미 끝난 묶음은 캐시에 남아 다시 시작할 때 재사용된다.
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
+        # 한 묶음이 실패하면 나머지를 멈춘다. 이미 끝난 묶음은 캐시에 남아 다시 시작할 때 재사용된다.
+        return await part_links.gather(*(self.one(part) for part in self.parts))
 
     async def one(self, part):
         """묶음 하나의 결과. 끝낸 것이 있으면 다시 검사해 쓰고, 없으면 AI를 부른다."""

@@ -174,7 +174,6 @@ class PartRunTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.bundle = captured("소개\nPump. Valve.\n## 부록\nMotor.\n")
         self.enterContext(patch("core.client.ai.part_workflow.load_input", return_value=self.bundle))
-        self.enterContext(patch("core.client.ai.draft_validation.load_input", return_value=self.bundle))
         self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
 
     async def extract(self, name, adapter, *, reuse=None):
@@ -548,7 +547,6 @@ class PartRecheckTests(unittest.IsolatedAsyncioTestCase):
                 return result
 
         self.enterContext(patch("core.client.ai.part_workflow.load_input", return_value=bundle))
-        self.enterContext(patch("core.client.ai.draft_validation.load_input", return_value=bundle))
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
 
         async def extract(name):
