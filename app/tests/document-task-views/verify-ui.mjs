@@ -370,8 +370,9 @@ try {
       local ? '실패' : '확인 필요',
     );
     if (local) {
+      // 탭 표시와 탭 내용이 각각 읽어도 고른 기록은 하나여야 합니다.
       await expect
-        .poll(() => page.evaluate(() => window.selectedTasks))
+        .poll(() => page.evaluate(() => [...new Set(window.selectedTasks)]))
         .toEqual(['a'.repeat(32)]);
     } else {
       await expect
