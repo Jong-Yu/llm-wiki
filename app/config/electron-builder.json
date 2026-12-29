@@ -4,7 +4,12 @@
   "directories": {
     "output": "release"
   },
-  "files": ["out/**/*", "package.json"],
+  "files": [
+    "out/**/*",
+    "package.json",
+    "!**/*.map",
+    "!**/*.d.{ts,cts,mts}"
+  ],
   "asar": true,
   "npmRebuild": false,
   "publish": {
@@ -25,7 +30,8 @@
     "target": ["nsis"],
     "artifactName": "LLM-Wiki-Setup-${version}.${ext}",
     "icon": "design/brand/llm-wiki-icon.ico",
-    "signExecutable": false
+    "signExecutable": false,
+    "electronLanguages": ["ko", "en-US"]
   },
   "linux": {
     "target": "tar.gz",

@@ -61,7 +61,7 @@ test('반복 표시가 있는 Word 양식을 등록해 40행 산출물로 내려
   await page.getByRole('button', { name: '저장', exact: true }).click();
   await expect(
     page.getByRole('button', { name: '편집', exact: true }),
-    // Word 양식의 첫 장 미리보기를 LibreOffice로 만드는 시간입니다.
+    // Word 양식의 첫 장 미리보기를 만드는 시간입니다.
   ).toBeVisible({ timeout: 60_000 });
   const preview = page.getByRole('region', { name: '양식에서 읽은 내용' });
   await expect(

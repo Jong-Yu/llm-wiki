@@ -24,7 +24,7 @@ type Preview = Extract<SourceVisualPreviewResult, { ok: true }>['data'];
 /** 형식마다 사용자가 아는 위치 단위로 부릅니다. */
 function unitOf(format: LibrarySourceItem['format']): string {
   if (format === 'pptx' || format === 'ppt') return '슬라이드';
-  if (format === 'xlsx') return '인쇄 페이지';
+  if (format === 'xlsx') return '화면';
   return format === 'docx' || format === 'pdf' ? '페이지' : '이미지';
 }
 
@@ -144,9 +144,6 @@ export function SourceVisualPreview({
       >
         <Spinner size={24} />
         <p>원본 미리보기를 준비하고 있습니다…</p>
-        {office && (
-          <p>쪽이 많은 문서는 처음 열 때 30초 이상 걸릴 수 있습니다.</p>
-        )}
       </div>
     );
   return (
@@ -187,6 +184,7 @@ export function SourceVisualPreview({
             move(page + 1);
           }}
         />
+        {data.label && <span className="truncate">시트 {data.label}</span>}
         <IconButton
           icon="maximize-2"
           label={zoom ? '너비 맞춤' : '원본 확대'}
@@ -226,7 +224,7 @@ export function SourceVisualPreview({
       {office && (
         <p className="text-sm text-muted-foreground">
           {item.format === 'xlsx'
-            ? '인쇄 영역 기준이며 수식은 저장된 값으로 표시합니다. '
+            ? '시트를 화면 크기로 나눠 보여 주며 수식은 저장된 값으로 표시합니다. '
             : ''}
           글꼴·배치는 원본 앱과 다를 수 있습니다.
           {data.limited ? ' 외부 연결과 실행 개체는 표시하지 않습니다.' : ''}

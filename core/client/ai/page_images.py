@@ -12,10 +12,12 @@ import os
 from pathlib import Path
 import re
 import shutil
+import subprocess
 import sys
 
 from core.common.sensitive import masked_places
 from core.runtime.client_platform import private_directory, write_new
+from core.runtime.client_process import no_window_options
 from core.client.transport import AnalysisClientError
 
 VERSION = "review_page_images_v1"
@@ -83,6 +85,49 @@ def _slide_count(path):
     return len(root.findall(presentation.P + "sldIdLst/" + presentation.P + "sldId"))
 
 
+def _save(image, kind, number, directory, images):
+    raw, media = _encode(image)
+    path = directory / f"{len(images) + 1:02d}-{number:04d}.{'png' if media == 'image/png' else 'jpg'}"
+    write_new(path, raw)
+    images.append({"location": _label(kind, number), "path": path, "media_type": media,
+                   "sha256": sha256(raw).hexdigest(), "bytes": len(raw),
+                   "width": image.width, "height": image.height})
+
+
+def _render_slides(command, original, slides, numbers, directory, omitted):
+    """원본 미리보기와 같은 앱 화면으로 슬라이드를 그린다. 앱은 새 창이나 저장된 설정을 열지 않는다."""
+    from PIL import Image
+    work = directory / "viewer"
+    private_directory(work, exist_ok=False)
+    try:
+        request = work / "request.json"
+        write_new(request, json.dumps({"original": str(original), "directory": str(work), "numbers": numbers,
+                                       "width": LONG_EDGE}).encode("utf-8"))
+        try:
+            process = subprocess.run([*json.loads(command), "--render-office-pages=" + str(request)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                timeout=300, check=False, **no_window_options())
+            count = json.loads((work / "result.json").read_bytes())["pageCount"] if process.returncode == 0 else None
+        except subprocess.TimeoutExpired:
+            raise AnalysisClientError("page_images_viewer_timeout") from None
+        except (OSError, ValueError, KeyError):
+            count = None
+        if count is None:
+            raise AnalysisClientError("page_images_viewer_failed")
+        if count != slides:
+            raise AnalysisClientError("page_images_slide_count_mismatch")
+        images = []
+        for number in numbers:
+            if number > count:
+                omitted.append({"location": _label("slides", number), "reason": "page_out_of_range"})
+                continue
+            with Image.open(work / f"{number}.png") as image:
+                _save(image.convert("RGB"), "slides", number, directory, images)
+        return images
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
 def _render_pdf(pdf, kind, numbers, directory, omitted):
     import pypdfium2
     images = []
@@ -103,20 +148,15 @@ def _render_pdf(pdf, kind, numbers, directory, omitted):
                     bitmap.close()
             finally:
                 page.close()
-            raw, media = _encode(image)
-            path = directory / f"{len(images) + 1:02d}-{number:04d}.{'png' if media == 'image/png' else 'jpg'}"
-            write_new(path, raw)
-            images.append({"location": _label(kind, number), "path": path, "media_type": media,
-                           "sha256": sha256(raw).hexdigest(), "bytes": len(raw),
-                           "width": image.width, "height": image.height})
+            _save(image, kind, number, directory, images)
     return images
 
 
 def render(original, kind, numbers, directory):
     """후보 쪽을 그림으로 만든다. ([그림...], [빠진 쪽...], 사용한 방법)을 돌려준다.
 
-    PDF는 pypdfium2로 바로 그린다. PPTX는 설치된 LibreOffice로 숨긴 슬라이드까지 PDF로 바꾼 뒤 그리며,
-    PDF 쪽 수가 슬라이드 수와 다르면 번호가 어긋날 수 있으므로 그리지 않는다.
+    PDF는 pypdfium2로 바로 그린다. PPTX는 앱이 알려 준 그리기 명령으로 숨긴 슬라이드까지 그린다. 앱 없이
+    명령줄로 실행할 때만 설치된 LibreOffice로 PDF를 만들어 그린다. 쪽 수가 슬라이드 수와 다르면 번호가 어긋날 수 있으므로 그리지 않는다.
     """
     with open(original, "rb") as stream:
         head = stream.read(8)
@@ -130,6 +170,9 @@ def render(original, kind, numbers, directory):
         raise AnalysisClientError("page_images_legacy_ppt_not_supported")
     from core.client.source_conversion_presentation import libreoffice_converted
     slides = _slide_count(original)
+    command = os.environ.get("WIKI_OFFICE_PAGES_COMMAND")
+    if command:
+        return _render_slides(command, original, slides, numbers, directory, omitted), omitted, "app_viewer"
     export = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
     with libreoffice_converted(original, ".pptx", export, ".pdf", timeout=300) as (pdf, problem):
         if problem is not None:
@@ -151,7 +194,7 @@ async def render_owned(original, kind, numbers, directory):
     scratch = directory / "render-temp"
     private_directory(scratch, exist_ok=False)
     # Office는 Windows 표준 설치 위치와 사용자가 명시한 fontconfig도 사용한다.
-    names = (*_ENVIRONMENT, "PROGRAMFILES", "PROGRAMFILES(X86)", "FONTCONFIG_FILE")
+    names = (*_ENVIRONMENT, "WIKI_OFFICE_PAGES_COMMAND", "PROGRAMFILES", "PROGRAMFILES(X86)", "FONTCONFIG_FILE")
     environment = {name: os.environ[name] for name in names if name in os.environ}
     environment.update(TMPDIR=str(scratch), TEMP=str(scratch), TMP=str(scratch))
     request = {"original": str(original), "kind": kind, "numbers": numbers, "directory": str(directory)}

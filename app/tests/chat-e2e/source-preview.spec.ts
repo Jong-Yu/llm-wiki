@@ -49,7 +49,7 @@ test('원본 화면에서 형식마다 쪽을 넘겨 본다', async ({
   const expected: [string, string, number][] = [
     ['fixture.pptx', '슬라이드', 3],
     ['fixture.docx', '페이지', 2],
-    ['fixture.xlsx', '인쇄 페이지', 1],
+    ['fixture.xlsx', '화면', 1],
     ['fixture.pdf', '페이지', 2],
     ['fixture.png', '이미지', 1],
   ];

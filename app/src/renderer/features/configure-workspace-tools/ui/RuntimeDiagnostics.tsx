@@ -62,9 +62,9 @@ const converters: Converter[] = [
   },
   {
     name: '오피스 변환',
-    tools: 'Word · Excel · LibreOffice',
+    tools: 'Word · Excel',
     description:
-      'Word와 Excel은 Python으로 읽습니다. 오피스 파일의 미리보기는 앱에 포함되거나 이 PC에 설치된 LibreOffice를 자동으로 찾습니다.',
+      'Word·Excel·PPT의 글은 Python으로 읽고 미리보기는 앱이 직접 그립니다. 옛날 형식(.ppt)은 이 PC에 LibreOffice가 있을 때만 읽습니다.',
   },
 ];
 type ConverterRowProps = Converter & { check?: RuntimeCheck };

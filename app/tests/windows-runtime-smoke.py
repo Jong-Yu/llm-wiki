@@ -1,4 +1,4 @@
-"""공개 포터블의 번들 Python/Windows 보호 경계/Office를 합성 문서로 직접 검증한다."""
+"""공개 포터블의 번들 Python/Windows 보호 경계/원본 그리기를 합성 문서로 직접 검증한다."""
 
 from __future__ import annotations
 
@@ -91,6 +91,45 @@ def synthetic_presentation(path):
             package.writestr(f"ppt/slides/slide{number}.xml", content)
 
 
+def synthetic_pdf(path):
+    """바탕색이 다른 세 쪽 PDF를 만든다."""
+    from PIL import Image
+    pages = [Image.new("RGB", (800, 450), "#" + color) for color in COLORS]
+    pages[0].save(path, format="PDF", save_all=True, append_images=pages[1:])
+
+
+def check_color(image, number):
+    """그린 쪽의 모서리 색으로 빈 그림과 바뀐 쪽 순서를 찾는다."""
+    expected = bytes.fromhex(COLORS[number - 1])
+    actual = image.convert("RGB").getpixel((5, 5))
+    if any(abs(one - two) > 6 for one, two in zip(actual, expected)):
+        raise ValueError(f"page_color_mismatch_{number}")
+
+
+def slide_reading(application, scratch, output):
+    """실제 앱 실행 파일이 AI에 붙일 PPT 쪽 그림을 숨긴 슬라이드까지 그리는지 확인한다."""
+    import asyncio
+    from PIL import Image
+    from core.client.ai import page_images
+    from core.runtime.client_platform import private_directory
+    source, directory = scratch / "deck.pptx", scratch / "slides"
+    synthetic_presentation(source)
+    private_directory(directory, exist_ok=False)
+    os.environ["WIKI_OFFICE_PAGES_COMMAND"] = json.dumps([str(application)])
+    started = time.monotonic()
+    images, omitted, method = asyncio.run(page_images.render_owned(source, "slides", [1, 2, 3], directory))
+    if method != "app_viewer" or omitted or len(images) != 3:
+        raise ValueError("slide_images_missing")
+    for number, item in enumerate(images, 1):
+        with Image.open(item["path"]) as image:
+            check_color(image, number)
+            # 글자가 없는 그림은 바탕색 하나뿐이다.
+            if min(image.convert("L").getextrema()) > 100:
+                raise ValueError("slide_text_missing")
+        shutil.copyfile(item["path"], output / f"synthetic-slide-{number}.png")
+    return {"count": len(images), "hidden_slide_included": True, "seconds": round(time.monotonic() - started, 2)}
+
+
 def picture_reading(runtime, work):
     """합성 코드 그림을 실제 변환 작업자(Windows Job)로 읽고, 대역 AI의 답이 들어간 둘째 변환까지 확인한다(D-198)."""
     import asyncio
@@ -139,7 +178,7 @@ def picture_reading(runtime, work):
 
 
 def child_environment(runtime):
-    """앱과 같은 OS 필수 변수만 보존하고 시스템 Office/Python의 PATH 도움을 제거한다."""
+    """앱과 같은 OS 필수 변수만 보존하고 시스템 Python의 PATH 도움을 제거한다."""
     allowed = {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP", "USERPROFILE",
                "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432"}
     environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
@@ -151,28 +190,18 @@ def child_environment(runtime):
     return environment
 
 
-def native(runtime, output):
-    """다운로드한 번들의 Python으로만 probe와 실제 bridge→Office 렌더를 실행한다."""
+def native(runtime, output, application=None):
+    """다운로드한 번들의 Python으로만 probe와 실제 bridge→원본 미리보기를 실행한다."""
     if sys.platform != "win32" or Path(sys.executable).resolve() != (runtime / "python/python.exe").resolve():
         raise ValueError("bundled_windows_python_required")
-    from core.client.office_runtime import find_libreoffice
     from core.runtime.client_platform import private_directory, platform_error_code, _sid
     from core.runtime.desktop_bridge import _probe_job, prepare as prepare_private_execution
     from PIL import Image
-    import pypdfium2
     import win32api, win32file, win32security, win32job  # noqa: F401
 
     evidence = {"ok": False, "platform": sys.platform, "python": sys.version.split()[0], "steps": []}
     started = time.monotonic()
     environment = child_environment(runtime)
-    empty_runtime = output / "no-runtime"
-    if find_libreoffice(environment=os.environ, runtime_root=empty_runtime) is not None:
-        raise ValueError("system_office_is_present")
-    office = Path(find_libreoffice(environment=environment) or "").resolve()
-    if office != (runtime / "office/program/soffice.exe").resolve():
-        raise ValueError("bundled_office_not_selected")
-    evidence.update(host_office_absent=True, bundled_office_selected=True)
-
     def diagnose(name, operation):
         """합성 경로의 실제 실패 단계만 기록하고 SID·토큰·원시 예외 문구는 공개하지 않는다."""
         item = {"name": name}
@@ -289,52 +318,43 @@ def native(runtime, output):
                 raise ValueError("private_root_reuse_mismatch")
             evidence["private_root_first_and_reused_prepare"] = True
             work = Path(prepared["work_directory"])
-            synthetic_presentation(work / "source.pptx")
-            original_hash = digest(work / "source.pptx")
+            synthetic_pdf(work / "source.pdf")
+            original_hash = digest(work / "source.pdf")
             base = ["launch", "--parent-pid", str(os.getpid()), "--", "-B", "-m", "tools.source_preview_cli"]
-            prepared_preview = command("preview-prepare", [*base, "prepare", "--work-dir", str(work), "--format", "pptx"], bridge=True)
+            prepared_preview = command("preview-prepare", [*base, "prepare", "--work-dir", str(work), "--format", "pdf"], bridge=True)
             if prepared_preview["data"]["pageCount"] != 3:
-                raise ValueError("hidden_slide_count_mismatch")
-            with pypdfium2.PdfDocument(work / "preview.pdf") as pdf:
-                if len(pdf) != 3:
-                    raise ValueError("pdf_slide_count_mismatch")
-                for index, marker in enumerate(MARKERS):
-                    page = pdf[index]
-                    textpage = page.get_textpage()
-                    try:
-                        if marker not in textpage.get_text_range():
-                            raise ValueError("slide_order_or_text_mismatch")
-                    finally:
-                        textpage.close()
-                        page.close()
+                raise ValueError("pdf_page_count_mismatch")
             if json.loads((runtime / "runtime-manifest.json").read_text(encoding="utf-8"))["ocr_version"] == "PP-OCRv5":
                 evidence["picture_reading"] = picture_reading(runtime, work)
                 write_json(output / "native-result.json", evidence)
                 if not evidence["picture_reading"]["ok"]:
                     raise ValueError("picture_reading_failed")
+            if application:
+                evidence["slides"] = slide_reading(application, Path(scratch), output)
+                write_json(output / "native-result.json", evidence)
             images = []
             for number in range(1, 4):
-                command(f"preview-render-{number}", [*base, "render", "--work-dir", str(work), "--format", "pptx", "--page", str(number)], bridge=True)
+                command(f"preview-render-{number}", [*base, "render", "--work-dir", str(work), "--format", "pdf", "--page", str(number)], bridge=True)
                 png = work / "page.png"
                 with Image.open(png) as image:
                     if image.width < 200 or image.height < 100 or max(image.size) > 1600:
                         raise ValueError("preview_dimensions_invalid")
-                    if all(low == high for low, high in image.convert("RGB").getextrema()):
-                        raise ValueError("blank_preview")
+                    check_color(image, number)
                     images.append({"page": number, "width": image.width, "height": image.height, "sha256": digest(png)})
-                shutil.copyfile(png, output / f"synthetic-slide-{number}.png")
-            if len({item["sha256"] for item in images}) != 3 or digest(work / "source.pptx") != original_hash:
-                raise ValueError("preview_changed_source_or_repeated_slide")
-        evidence.update(ok=True, images=images, hidden_slide_included=True, source_preserved=True)
+                shutil.copyfile(png, output / f"synthetic-page-{number}.png")
+            if len({item["sha256"] for item in images}) != 3 or digest(work / "source.pdf") != original_hash:
+                raise ValueError("preview_changed_source_or_repeated_page")
+        evidence.update(ok=True, images=images, source_preserved=True)
     finally:
         evidence["seconds"] = round(time.monotonic() - started, 2)
         write_json(output / "native-result.json", evidence)
 
 
-def run_bundled(runtime, output):
+def run_bundled(runtime, output, application=None):
     """묶음의 Python으로 이 파일을 다시 실행한다."""
     result = subprocess.run([str(runtime / "python/python.exe"), "-B", str(Path(__file__).resolve()),
-                             "--native-runtime", str(runtime), "--output", str(output)],
+                             "--native-runtime", str(runtime), "--output", str(output),
+                             *(["--application", str(application)] if application else [])],
                             cwd=runtime, env=child_environment(runtime), timeout=600, check=False)
     if result.returncode != 0:
         raise RuntimeError("native_runtime_smoke_failed")
@@ -347,20 +367,22 @@ def main():
     source.add_argument("--archive", type=Path)
     source.add_argument("--native-runtime", type=Path)
     source.add_argument("--prepared-runtime", type=Path, help="Run a runtime folder made by prepare-windows-runtime.py")
+    parser.add_argument("--application", type=Path, help="LLM Wiki.exe that draws the slides for a prepared runtime")
     parser.add_argument("--sha256-file", type=Path)
     parser.add_argument("--work-dir", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    application = args.application.resolve(strict=True) if args.application else None
     report = {"ok": False, "synthetic_documents_only": True, "release_tag": args.release_tag}
     try:
         if args.native_runtime:
-            native(args.native_runtime.resolve(strict=True), output)
+            native(args.native_runtime.resolve(strict=True), output, application)
             report["ok"] = True
             return 0
         if args.prepared_runtime:
-            run_bundled(args.prepared_runtime.resolve(strict=True), output)
+            run_bundled(args.prepared_runtime.resolve(strict=True), output, application)
             report["ok"] = True
             return 0
         if not args.work_dir or (args.archive and not args.sha256_file):
@@ -400,10 +422,10 @@ def main():
                 continue
             if digest(runtime / relative) != expected_hash:
                 raise ValueError("runtime_manifest_hash_mismatch")
-        report.update(runtime_files_verified=len(manifest["files"]), python_version=manifest["python_version"],
-                      office_version=manifest["office_version"])
+        report.update(runtime_files_verified=len(manifest["files"]), python_version=manifest["python_version"])
         write_json(output / "release-result.json", report)
-        run_bundled(runtime, output)
+        # 실행 파일은 resources/personal-runtime의 두 단계 위에 있다.
+        run_bundled(runtime, output, runtime.parents[1] / "LLM Wiki.exe")
         report["ok"] = True
         return 0
     except Exception as error:

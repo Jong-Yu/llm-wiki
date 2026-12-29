@@ -164,6 +164,33 @@ class RenderTests(unittest.TestCase):
         self.assertEqual(([image["location"] for image in images], omitted, method),
                          (["슬라이드 3"], [], "libreoffice_pdf+pdfium"))
 
+    def test_app_viewer_draws_slides_and_leaves_no_working_files(self):
+        source = self.root / "deck.pptx"
+        source.write_bytes(slides_package(3, hidden={2}))
+
+        def viewer(pages, *, code=0):
+            script = self.root / f"viewer-{pages}-{code}.py"
+            script.write_text(
+                "import json, sys\nfrom pathlib import Path\nfrom PIL import Image\n"
+                "request = json.loads(Path(sys.argv[1].removeprefix('--render-office-pages=')).read_text())\n"
+                "folder = Path(request['directory'])\n"
+                "for number in request['numbers']:\n"
+                f"    if number <= {pages}: Image.new('RGB', (request['width'], 720), 'white').save(folder / f'{{number}}.png')\n"
+                f"(folder / 'result.json').write_text(json.dumps({{'pageCount': {pages}}}))\nsys.exit({code})\n", encoding="utf-8")
+            return patch.dict(os.environ, {"WIKI_OFFICE_PAGES_COMMAND": json.dumps([sys.executable, str(script)])})
+
+        with viewer(3):
+            images, omitted, method = page_images.render(source, "slides", [2, 9], self.out)
+        self.assertEqual(([image["location"] for image in images], method), (["슬라이드 2"], "app_viewer"))
+        self.assertEqual(images[0]["width"], page_images.LONG_EDGE)
+        self.assertEqual(omitted, [{"location": "슬라이드 9", "reason": "page_out_of_range"}])
+        self.assertEqual([item.name for item in self.out.iterdir()], [images[0]["path"].name])
+        for command, code in ((viewer(2), "page_images_slide_count_mismatch"), (viewer(3, code=1), "page_images_viewer_failed")):
+            with self.subTest(code=code), command, self.assertRaises(AnalysisClientError) as caught:
+                page_images.render(source, "slides", [1], self.out)
+            self.assertEqual(caught.exception.code, code)
+            self.assertFalse((self.out / "viewer").exists())
+
     @unittest.skipUnless(__import__("core.client.source_conversion_presentation", fromlist=["_libreoffice"])._libreoffice(),
                          "LibreOffice is not installed")
     def test_real_libreoffice_keeps_hidden_slides_in_numbering(self):

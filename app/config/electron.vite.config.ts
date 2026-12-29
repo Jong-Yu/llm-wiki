@@ -57,6 +57,15 @@ export default defineConfig(({ command }: ConfigEnv): UserConfig => {
         },
       },
       server: { host: '127.0.0.1', port: 5173, strictPort: true },
+      build: {
+        rolldownOptions: {
+          input: {
+            index: resolve(appRoot, 'src/renderer/index.html'),
+            // Word·Excel·PPT를 그림으로 바꾸는 숨은 창입니다.
+            office: resolve(appRoot, 'src/renderer/office-viewer/index.html'),
+          },
+        },
+      },
       plugins: [
         react(),
         tailwindcss(),

@@ -179,6 +179,8 @@ export function personalEnvironment(): NodeJS.ProcessEnv {
     'WINDIR',
     'COMSPEC',
     'PATHEXT',
+    // AI에 붙일 PPT 쪽 그림을 그리는 앱 명령입니다. 비밀 값은 없습니다.
+    'WIKI_OFFICE_PAGES_COMMAND',
     ...AI_NETWORK_ENVIRONMENT.map((name: string): string => name.toUpperCase()),
   ]);
   for (const [name, value] of Object.entries(process.env))

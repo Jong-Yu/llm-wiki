@@ -22,13 +22,11 @@
       }
     ]
   },
-  "office": {
-    "version": "26.2.4",
-    "format": "libreoffice-portable-nsis",
-    "filename": "LibreOfficePortable_26.2.4_MultilingualStandard.paf.exe",
-    "url": "https://download.documentfoundation.org/libreoffice/portable/26.2.4/LibreOfficePortable_26.2.4_MultilingualStandard.paf.exe",
-    "sha256": "4bde93374aef4409243505b20d16561a4628ac7591457dd01fc6e1ccf571ba65",
-    "source_url": "https://downloadarchive.documentfoundation.org/libreoffice/old/26.2.4.2/src/"
+  "cpp_runtime": {
+    "version": "14.51.36231",
+    "filename": "msvc_runtime-14.51.36231-cp313-cp313-win_amd64.whl",
+    "url": "https://files.pythonhosted.org/packages/c2/6e/7ba5696e9d8c1bcb01352f06e441497c308e84f75aba598400646ab31ca7/msvc_runtime-14.51.36231-cp313-cp313-win_amd64.whl",
+    "sha256": "f3c3ac4f733a774f6ae209567e533bfde6f72dc1c10977733bfe09ce01e5b624"
   },
   "wheels": [
     {

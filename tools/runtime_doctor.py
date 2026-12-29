@@ -100,7 +100,7 @@ async def diagnose(args):
         result["conversion"] = diagnostics()
     except Exception:
         result["conversion"] = {"status": "unavailable", "code": "conversion_diagnostic_unavailable"}
-    # Office 미리보기는 설치 파일의 위치만 확인한다. 문서 변환이나 프로그램 실행은 하지 않는다.
+    # 구형 PPT를 읽을 LibreOffice는 설치 파일의 위치만 확인한다. 문서 변환이나 프로그램 실행은 하지 않는다.
     try:
         from core.client.office_runtime import find_libreoffice
         result["conversion"]["libreoffice_available"] = find_libreoffice() is not None

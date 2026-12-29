@@ -102,7 +102,7 @@ export function OriginalContent({
   const office = ['docx', 'xlsx', 'pptx', 'ppt'].includes(sourceFormat);
   const unit =
     sourceFormat === 'xlsx'
-      ? '인쇄 페이지'
+      ? '화면'
       : ['pptx', 'ppt'].includes(sourceFormat)
         ? '슬라이드'
         : office
@@ -220,6 +220,7 @@ export function OriginalContent({
         }}
       />
       <span className={previewStyles.count}>/ {count || '—'}</span>
+      {image && data?.label && <span>시트 {data.label}</span>}
       <IconButton
         icon="chevron-right"
         size="small"
@@ -306,7 +307,7 @@ export function OriginalContent({
       <p className={previewStyles.notice}>
         {office
           ? sourceFormat === 'xlsx'
-            ? '인쇄 영역 기준 미리보기입니다. 수식은 저장된 값으로 표시하며 글꼴·배치는 원본 앱과 다를 수 있습니다.'
+            ? '시트를 화면 크기로 나눠 보여 줍니다. 수식은 저장된 값으로 표시하며 글꼴·배치는 원본 앱과 다를 수 있습니다.'
             : '글꼴·배치는 원본 앱과 다를 수 있습니다. 외부 연결과 실행 개체는 표시하지 않습니다.'
           : '등록한 이미지의 방향 정보를 적용해 표시합니다.'}
       </p>

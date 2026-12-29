@@ -8,6 +8,7 @@
 
 | 결정 | 소유 도메인 | 본문 |
 | --- | --- | --- |
+| D-240 | `platform` | [앱의 Office 그리기를 보기 전용 도구로 바꾸기](domains/platform/DECISIONS.md#d-240--앱의-office-그리기를-보기-전용-도구로-바꾸기-2026-12-29) |
 | D-238 | `knowledge` | [채팅 답변은 시간으로 끊지 않기](domains/knowledge/DECISIONS.md#d-238--채팅-답변은-시간으로-끊지-않기-2026-12-28) |
 | D-237 | `documents` | [용어는 채팅에서 필요할 때만 묻고, 모든 질문 창을 같은 모양으로](domains/documents/DECISIONS.md#d-237--용어는-채팅에서-필요할-때만-묻고-모든-질문-창을-같은-모양으로-2026-12-28) |
 | D-236 | `knowledge` | [채팅은 위키 목차에서 고른 쪽을 통째로 먼저 읽기](domains/knowledge/DECISIONS.md#d-236--채팅은-위키-목차에서-고른-쪽을-통째로-먼저-읽기-2026-12-27) |
