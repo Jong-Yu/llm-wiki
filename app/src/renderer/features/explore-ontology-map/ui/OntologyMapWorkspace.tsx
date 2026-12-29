@@ -10,7 +10,7 @@ import { EmptyState } from '@renderer/shared/ui/PageNotice';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import { WorkspacePage } from '@renderer/shared/ui/WorkspacePage';
-import { invalidatesScope } from '../api/ontologyMap.api';
+import { invalidatesScope } from '../api/ontologyScope.api';
 import {
   isMultiDocumentTask,
   ontologyScopeView,

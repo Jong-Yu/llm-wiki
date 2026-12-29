@@ -18,6 +18,7 @@ import {
   ontologySearchPageSchema,
   ontologyTypesPageSchema,
   ontologyNeighborPageSchema,
+  matchesGlossaryInput,
   ontologyGlossaryCardSchema,
 } from '@contracts/ontologyExploration.contract';
 import {
@@ -480,15 +481,7 @@ export class WorkspaceApiService {
         ontologyNeighborPageSchema.parse(parsed.data);
       if (request.operation === 'ontologyGlossary') {
         const card = ontologyGlossaryCardSchema.parse(parsed.data);
-        if (
-          card.document.document !== request.input.document ||
-          card.entity.id !== request.input.entity_id ||
-          card.document.state_revision !==
-            request.input.expected_state_revision ||
-          (card.source_passage !== null &&
-            card.source_passage.source_revision !==
-              card.document.source_revision)
-        )
+        if (!matchesGlossaryInput(card, request.input))
           return apiFailure(
             'response_invalid',
             '선택한 개념과 용어 설명의 판본이 다릅니다. 다시 불러와 주세요.',

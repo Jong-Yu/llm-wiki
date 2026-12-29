@@ -1,10 +1,8 @@
 import { z } from 'zod';
-import type {
-  KnowledgeJson,
-  KnowledgeValue,
-} from '@contracts/knowledge.contract';
+import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import type { CorrectionBasis } from './ontologyMap.types';
 import { displayValue, valueObject } from './buildOntologyGraph';
+import { assertionInput } from './sourceClaim';
 
 export const ontologyCorrectionSchema = z.object({
   subject: z.string(),
@@ -62,25 +60,6 @@ export function correctionDefaults(
   };
 }
 
-/** 서버 입력 형식으로 인용 위치만 변환하며 모든 의미·맥락 필드를 보존합니다. */
-function toAssertionInput(value: KnowledgeJson): KnowledgeJson {
-  if (Array.isArray(value))
-    return value.map((item: KnowledgeJson): KnowledgeJson =>
-      toAssertionInput(item),
-    );
-  if (value === null || typeof value !== 'object') return value;
-  const result: KnowledgeValue = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (key === 'status') continue;
-    const evidence = key === 'evidence' ? valueObject(item) : null;
-    result[key] =
-      evidence && typeof evidence.quote === 'string'
-        ? evidence.quote
-        : toAssertionInput(item);
-  }
-  return result;
-}
-
 /** 사용자가 편집한 필드만 바꾸며 방향·단위·극성·양태·출처·관점을 유지합니다. */
 export function buildCorrection(
   basis: CorrectionBasis,
@@ -88,7 +67,7 @@ export function buildCorrection(
   /** 원문 줄을 눌러 바꾼 근거 인용입니다. 서버가 원문에서 다시 찾아 줄을 정합니다. */
   evidence?: string,
 ): KnowledgeValue {
-  const result = valueObject(toAssertionInput(basis.assertion.value));
+  const result = valueObject(assertionInput(basis.assertion.value));
   if (!result) throw new Error('수정 기준을 확인할 수 없습니다.');
   if (evidence !== undefined) {
     if (!evidence.trim()) throw new Error('근거가 되는 원문 줄을 골라 주세요.');

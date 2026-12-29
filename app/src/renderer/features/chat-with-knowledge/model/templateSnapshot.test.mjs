@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { load } from './loadModel.mjs';
+import { loadModule } from '../../../../../tests/loadModule.mjs';
 
-const { composeQuestion, splitQuestion } = await load('./externalMaterial.ts');
-const { freezeTemplate, splitTemplateResult } = await load(
+const { composeQuestion, splitQuestion } = await loadModule(
+  import.meta.url,
+  './externalMaterial.ts',
+);
+const { freezeTemplate, splitTemplateResult } = await loadModule(
+  import.meta.url,
   './templateSnapshot.ts',
 );
 const detail = {

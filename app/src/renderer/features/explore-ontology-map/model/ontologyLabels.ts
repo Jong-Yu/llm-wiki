@@ -3,6 +3,7 @@ import type {
   KnowledgeValue,
 } from '@contracts/knowledge.contract';
 import { sourceAnchorLabel, structuredTextValue } from './sourceAnchors';
+import { qualificationLabels } from './ontologyQualifications';
 import { displayValue, predicateText, valueObject } from './buildOntologyGraph';
 
 /** 서버가 허용하는 개념 유형 9가지(고정)와 화면 이름·색입니다. 범례 겸 거르기에 이 순서로 놓습니다. */
@@ -23,16 +24,19 @@ export const ontologyTypes: readonly {
 ];
 
 const termLabels: Record<string, string> = {
-  concept: '개념',
-  document: '문서',
-  person: '사람',
-  organization: '조직',
-  process: '과정',
-  physical_object: '물리 객체',
-  substance: '물질',
-  place: '장소',
+  ...Object.fromEntries(
+    ontologyTypes.map(
+      ({
+        value,
+        label,
+      }: {
+        value: string;
+        label: string;
+      }): [string, string] => [value, label],
+    ),
+  ),
+  ...qualificationLabels,
   source_anchor: '원문 근거',
-  system: '시스템',
   component: '구성 요소',
   term: '용어',
   asserted: '원문에서 서술',
@@ -40,14 +44,6 @@ const termLabels: Record<string, string> = {
   actual: '실제',
   positive: '긍정',
   affirmative: '긍정',
-  negative: '부정',
-  negated: '부정',
-  possible: '가능',
-  probable: '개연',
-  required: '필수',
-  permitted: '허용',
-  forbidden: '금지',
-  recommended: '권고',
   developer: '개발 관점',
   business: '업무 관점',
   architecture: '아키텍처 관점',
@@ -115,16 +111,32 @@ export function ontologyValueLabel(value: KnowledgeJson | undefined): string {
   return displayValue(value);
 }
 
+const entityIndexes = new WeakMap<
+  readonly KnowledgeJson[],
+  Map<KnowledgeJson | undefined, KnowledgeValue>
+>();
+
+/** 읽은 개체 목록은 바뀌지 않으므로 ID별 첫 개체를 목록마다 한 번만 모읍니다. */
+function entitiesById(
+  entities: readonly KnowledgeJson[],
+): Map<KnowledgeJson | undefined, KnowledgeValue> {
+  const known = entityIndexes.get(entities);
+  if (known) return known;
+  const index = new Map<KnowledgeJson | undefined, KnowledgeValue>();
+  for (const item of entities) {
+    const entity = valueObject(item);
+    if (entity && !index.has(entity.id)) index.set(entity.id, entity);
+  }
+  entityIndexes.set(entities, index);
+  return index;
+}
+
 /** 개체 참조를 저장된 이름·원문 앵커로 풀며 미해결 식별자는 기본 화면에 표시하지 않습니다. */
 export function ontologyEndpointLabel(
   reference: KnowledgeJson | undefined,
   entities: readonly KnowledgeJson[],
 ): string {
-  const named = valueObject(
-    entities.find(
-      (entity: KnowledgeJson): boolean => valueObject(entity)?.id === reference,
-    ),
-  );
+  const named = entitiesById(entities).get(reference);
   if (typeof named?.label === 'string' && named.label.trim())
     return named.label;
   const anchor = valueObject(reference);

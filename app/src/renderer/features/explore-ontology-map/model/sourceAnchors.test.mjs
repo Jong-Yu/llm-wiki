@@ -1,50 +1,25 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
-import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { loadModule } from '../../../../../tests/loadModule.mjs';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 
-const root = fileURLToPath(new URL('../../../../..', import.meta.url));
-async function actualModule(file) {
-  const result = await build({
-    configFile: false,
-    logLevel: 'silent',
-    root,
-    plugins: [react()],
-    resolve: {
-      alias: {
-        '@contracts': resolve(root, 'src/shared/contracts'),
-        '@renderer': resolve(root, 'src/renderer'),
-      },
-    },
-    ssr: { noExternal: true },
-    build: {
-      write: false,
-      ssr: fileURLToPath(new URL(file, import.meta.url)),
-      rolldownOptions: { output: { format: 'es' } },
-    },
-  });
-  const output = Array.isArray(result) ? result[0].output : result.output;
-  const chunk = output.find((item) => item.type === 'chunk' && item.isEntry);
-  assert.ok(chunk);
-  return import(
-    `data:text/javascript;base64,${Buffer.from(chunk.code).toString('base64')}`
-  );
-}
-const { sourceAnchorLabel, sourceAnchorValue } =
-  await actualModule('./sourceAnchors.ts');
-const { buildOntologyGraph } = await actualModule('./buildOntologyGraph.ts');
 const {
+  sourceAnchorLabel,
+  sourceAnchorValue,
+  buildOntologyGraph,
   ontologyEndpointLabel,
   ontologyProvenanceValue,
   ontologyQualifierSummary,
   ontologyTermLabel,
-} = await actualModule('./ontologyLabels.ts');
-const { OntologyValue } = await actualModule('../ui/OntologyValue.tsx');
-const { OntologyConceptMeaning } = await actualModule(
+  OntologyValue,
+  OntologyConceptMeaning,
+} = await loadModule(
+  import.meta.url,
+  './sourceAnchors.ts',
+  './buildOntologyGraph.ts',
+  './ontologyLabels.ts',
+  '../ui/OntologyValue.tsx',
   '../ui/OntologyConceptMeaning.tsx',
 );
 const metadata = {

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import { invalidatesScope, loadClaimBasis } from '../api/ontologyMap.api';
+import { invalidatesScope } from '../api/ontologyScope.api';
+import { loadClaimBasis } from '../api/ontologyMap.api';
 import type { CorrectionBasis } from './ontologyMap.types';
 
 type ClaimBasisState =

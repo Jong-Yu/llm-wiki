@@ -2,23 +2,12 @@ import { z } from 'zod';
 import type { KnowledgeValue } from '@contracts/knowledge.contract';
 import type { CorrectionBasis } from './ontologyMap.types';
 
-/** 사람이 추가하는 관계는 항상 전문가 의견이며 원문 인용은 받지 않습니다. 양태는 화면에서 숨기고 기본 "사실"로 둡니다. */
+/** 사람이 추가하는 관계는 항상 전문가 의견이며 원문 인용은 받지 않습니다. */
 export const relationSchema = z.object({
   kind: z.literal('policy'),
   subject: z.string().min(1, '주체를 선택해 주세요.'),
   object: z.string().min(1, '대상을 선택해 주세요.'),
   predicate: z.string().trim().min(1, '관계를 선택해 주세요.'),
-  polarity: z.enum(['positive', 'negative']),
-  modality: z.enum([
-    'asserted',
-    'possible',
-    'capability',
-    'planned',
-    'hypothetical',
-  ]),
-  condition: z.string().max(1000),
-  scope: z.string().max(1000),
-  time: z.string().max(1000),
   reason: z.string().trim().min(1, '이유를 입력해 주세요.').max(1000),
 });
 export type RelationValues = z.infer<typeof relationSchema>;
@@ -53,10 +42,7 @@ export const relationPredicates = [
   'approves',
 ];
 
-export {
-  relationPredicateLabel,
-  relationPredicateLabels,
-} from '@renderer/shared/lib/relationPredicateLabels';
+export { relationPredicateLabel } from '@renderer/shared/lib/relationPredicateLabels';
 
 /** 입력 초안은 아직 확정된 주장을 자동 생성하지 않습니다. */
 export function relationDefaults(): RelationValues {
@@ -65,16 +51,11 @@ export function relationDefaults(): RelationValues {
     subject: '',
     object: '',
     predicate: '',
-    polarity: 'positive',
-    modality: 'asserted',
-    condition: '',
-    scope: '',
-    time: '',
     reason: '',
   };
 }
 
-/** 전문가 의견에는 원문 인용을 붙이지 않고 한정어·현재 관점으로 새 주장 입력을 만듭니다. */
+/** 전문가 의견에는 원문 인용을 붙이지 않습니다. 한정어는 받지 않으므로 조건 없는 긍정 사실로 적고 현재 관점을 붙입니다. */
 export function relationInput(
   basis: CorrectionBasis,
   values: RelationValues,
@@ -85,11 +66,11 @@ export function relationInput(
     predicate: values.predicate,
     object: values.object,
     qualifiers: {
-      polarity: values.polarity,
-      modality: values.modality,
-      condition: values.condition.trim() || null,
-      scope: values.scope.trim() || null,
-      time: values.time.trim() || null,
+      polarity: 'positive',
+      modality: 'asserted',
+      condition: null,
+      scope: null,
+      time: null,
     },
     context: {
       domain: access.domain,

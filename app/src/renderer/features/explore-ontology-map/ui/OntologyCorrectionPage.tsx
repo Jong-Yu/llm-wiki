@@ -27,10 +27,8 @@ import type {
   CorrectionReceipt,
   OntologyFailure,
 } from '../model/ontologyMap.types';
-import {
-  invalidatesScope,
-  saveOntologyCorrection,
-} from '../api/ontologyMap.api';
+import { invalidatesScope } from '../api/ontologyScope.api';
+import { saveOntologyCorrection } from '../api/ontologyMap.api';
 import { valueObject } from '../model/buildOntologyGraph';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
 import { OntologyCorrectionSource } from './OntologyCorrectionSource';

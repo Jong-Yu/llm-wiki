@@ -60,8 +60,12 @@ export function createOntologyQueryClient(): QueryClient {
 
 /** 토큰 대신 공개 연결·사용자·공간·관점·접근 판본으로 조회 키를 구분합니다. */
 function scopeKey(scope: OntologyScope | null): readonly unknown[] {
+  return ['ontology-exploration', ...scopeIdentity(scope)];
+}
+
+/** 연결·사용자·공간·관점·접근 판본 가운데 하나라도 바뀌면 다른 조회 범위입니다. */
+export function scopeIdentity(scope: OntologyScope | null): readonly unknown[] {
   return [
-    'ontology-exploration',
     scope?.connectionId,
     scope?.userId,
     scope?.tenant,

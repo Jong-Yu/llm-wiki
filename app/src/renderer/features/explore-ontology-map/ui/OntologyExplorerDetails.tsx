@@ -14,7 +14,7 @@ import { Button } from '@renderer/shared/ui/kit';
 import { X } from 'lucide-react';
 import { SkeletonText } from '@renderer/shared/ui/Skeleton';
 import { OntologyConceptDetails } from './OntologyConceptDetails';
-import { matchesExplorationProjection as matchesProjection } from '../model/useOntologyExploration';
+import { matchesExplorationProjection as matchesProjection } from '../model/explorationGraph';
 import { OntologyAssertionDetails } from './OntologyAssertionDetails';
 import { Link } from 'react-router';
 

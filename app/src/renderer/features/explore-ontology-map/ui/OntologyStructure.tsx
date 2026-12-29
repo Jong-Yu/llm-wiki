@@ -38,7 +38,7 @@ import type { OntologyScope } from '../model/ontologyMap.types';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
 import { typeColor, typeIcon } from '../model/ontologyMapStyle';
 import { OntologyTypeLabel } from './OntologyTypeLabel';
-import { explorationLabel } from '../model/useOntologyExploration';
+import { explorationLabel } from '../model/explorationGraph';
 import { predicateText } from '../model/buildOntologyGraph';
 import styles from './OntologyStructure.module.scss';
 

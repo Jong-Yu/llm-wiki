@@ -1,5 +1,6 @@
 import type {
   KnowledgeClaim,
+  KnowledgeJson,
   KnowledgeValue,
 } from '@contracts/knowledge.contract';
 import { valueObject } from './buildOntologyGraph';
@@ -12,6 +13,25 @@ export function isSourceClaim(claim: KnowledgeClaim): boolean {
     !claim.policy_event_id &&
     valueObject(claim.reviewed_value.provenance)?.kind !== 'expert_policy'
   );
+}
+
+/** 저장 형식의 인용 위치와 status만 입력 형식으로 되돌리고 다른 의미 필드는 모두 보존합니다. */
+export function assertionInput(value: KnowledgeJson): KnowledgeJson {
+  if (Array.isArray(value))
+    return value.map((item: KnowledgeJson): KnowledgeJson =>
+      assertionInput(item),
+    );
+  if (value === null || typeof value !== 'object') return value;
+  const result: KnowledgeValue = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === 'status') continue;
+    const evidence = key === 'evidence' ? valueObject(item) : null;
+    result[key] =
+      typeof evidence?.quote === 'string'
+        ? evidence.quote
+        : assertionInput(item);
+  }
+  return result;
 }
 
 /** 관계선 판단 칸에 보일 원문 인용과 줄 번호를 꺼냅니다. */

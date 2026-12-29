@@ -1,4 +1,4 @@
-import { workspaceScopeForOntology } from '../api/ontologyMap.api';
+import { pickScope } from '@contracts/access.contract';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { JSX, SubmitEvent } from 'react';
@@ -212,7 +212,7 @@ export function OntologyRelationPanel({
     if (!allowed || model.blocked || (choosing && picked === null)) return;
     const requestId = crypto.randomUUID().replaceAll('-', '');
     const { connectionId } = basis.scope;
-    const expectedScope = workspaceScopeForOntology(basis.scope);
+    const expectedScope = pickScope(basis.scope);
     await model.submit({
       connectionId,
       expectedScope,

@@ -57,42 +57,43 @@ function canonical(value: KnowledgeJson): string {
   return JSON.stringify(value);
 }
 
-/** 현재 유효층에 있는 유일한 주장만 편집 대상에 연결합니다. */
-function matchingClaim(
+/** 문서의 현재 유효 주장을 종류와 값으로 찾습니다. 같은 값이 둘 이상이면 대상을 정할 수 없어 null입니다. */
+function effectiveClaims(
   knowledge: DocumentKnowledge,
+): Map<string, KnowledgeClaim | null> {
+  const claims = new Map<string, KnowledgeClaim | null>();
+  for (const claim of knowledge.currentClaims ?? knowledge.claims) {
+    if (claim.decision === 'reject' || claim.decision === 'defer') continue;
+    const collection =
+      claim.collection === 'relation_candidates' &&
+      ['accept', 'edit'].includes(claim.decision)
+        ? 'relations'
+        : claim.collection;
+    const key = claimKey(collection, claim.reviewed_value);
+    claims.set(key, claims.has(key) ? null : claim);
+  }
+  return claims;
+}
+
+function claimKey(
   collection: KnowledgeClaim['collection'],
   value: KnowledgeValue,
-): KnowledgeClaim | null {
-  const matches = (knowledge.currentClaims ?? knowledge.claims).filter(
-    (claim: KnowledgeClaim): boolean => {
-      if (claim.decision === 'reject' || claim.decision === 'defer')
-        return false;
-      const effectiveCollection =
-        claim.collection === 'relation_candidates' &&
-        ['accept', 'edit'].includes(claim.decision)
-          ? 'relations'
-          : claim.collection;
-      return (
-        effectiveCollection === collection &&
-        canonical(claim.reviewed_value) === canonical(value)
-      );
-    },
-  );
-  return matches.length === 1 ? matches[0] : null;
+): string {
+  return `${collection}:${canonical(value)}`;
 }
 
 /** 실제 원문 앵커를 별도 표시 노드로 유지하여 연결을 조용히 생략하지 않습니다. */
 function endpointKey(
   value: KnowledgeJson | undefined,
   document: string,
-  concepts: MapConcept[],
+  concepts: Map<string, MapConcept>,
 ): string | null {
   if (typeof value === 'string') return conceptKey(document, value);
   const anchor = valueObject(value);
   if (!anchor || anchor.kind !== 'source_anchor') return null;
   const key = JSON.stringify([document, 'source_anchor', canonical(anchor)]);
-  if (!concepts.some((concept: MapConcept): boolean => concept.key === key))
-    concepts.push({
+  if (!concepts.has(key))
+    concepts.set(key, {
       key,
       document,
       entity: {
@@ -112,6 +113,8 @@ export function buildOntologyGraph(
   const concepts: MapConcept[] = [];
   const assertions: MapAssertion[] = [];
   for (const knowledge of documents) {
+    const claims = effectiveClaims(knowledge);
+    const anchors = new Map<string, MapConcept>();
     for (const entity of knowledge.effectiveGraph.entities)
       concepts.push({
         key: conceptKey(knowledge.document, entity.id),
@@ -128,10 +131,10 @@ export function buildOntologyGraph(
           const subject = endpointKey(
             value.subject,
             knowledge.document,
-            concepts,
+            anchors,
           );
           if (!subject) return;
-          const claim = matchingClaim(knowledge, collection, value);
+          const claim = claims.get(claimKey(collection, value)) ?? null;
           assertions.push({
             key: JSON.stringify([
               knowledge.document,
@@ -143,7 +146,7 @@ export function buildOntologyGraph(
             object:
               collection === 'attributes'
                 ? null
-                : endpointKey(value.object, knowledge.document, concepts),
+                : endpointKey(value.object, knowledge.document, anchors),
             label: predicateText(
               value.predicate ?? value.property ?? value.question,
             ),
@@ -164,6 +167,7 @@ export function buildOntologyGraph(
         },
       );
     }
+    concepts.push(...anchors.values());
   }
   return { concepts, assertions };
 }

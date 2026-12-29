@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { load } from './loadModel.mjs';
+import { loadModule } from '../../../../../tests/loadModule.mjs';
 
 const {
   chatRunFailure,
@@ -8,12 +8,19 @@ const {
   chatRunCommentaries,
   rememberChatRunNotice,
   canAdvanceChatDraft,
-} = await load('./chatRunFeedback.ts');
-const { applyQuestionCliEvent, idleQuestionLocal } = await load(
+} = await loadModule(import.meta.url, './chatRunFeedback.ts');
+const { applyQuestionCliEvent, idleQuestionLocal } = await loadModule(
+  import.meta.url,
   '../../../../main/backend/questionRunProjection.ts',
 );
-const { chatRecoverySchema, emptyChat } = await load('./chatState.ts');
-const { visibleSubmittedQuestion } = await load('./chatTranscript.ts');
+const { chatRecoverySchema, emptyChat } = await loadModule(
+  import.meta.url,
+  './chatState.ts',
+);
+const { visibleSubmittedQuestion } = await loadModule(
+  import.meta.url,
+  './chatTranscript.ts',
+);
 const conversationId = 'c'.repeat(32);
 const questionId = 'a'.repeat(32);
 const answerId = 'b'.repeat(32);

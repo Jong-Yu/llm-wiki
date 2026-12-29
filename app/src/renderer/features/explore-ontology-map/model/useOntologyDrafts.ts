@@ -3,7 +3,8 @@ import type {
   DocumentKnowledge,
   KnowledgeClaim,
 } from '@contracts/knowledge.contract';
-import { invalidatesScope, loadCorrectionBasis } from '../api/ontologyMap.api';
+import { invalidatesScope } from '../api/ontologyScope.api';
+import { loadCorrectionBasis } from '../api/ontologyMap.api';
 import type { OntologyDraft, ReviewStart } from './ontologyDraft';
 import type { OntologyDraftKind } from './ontologyWorkspace';
 import type {

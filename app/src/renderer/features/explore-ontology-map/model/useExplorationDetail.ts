@@ -1,9 +1,7 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import type { DocumentKnowledge } from '@contracts/knowledge.contract';
-import {
-  invalidatesScope,
-  reloadOntologyDocument,
-} from '../api/ontologyMap.api';
+import { invalidatesScope } from '../api/ontologyScope.api';
+import { reloadOntologyDocument } from '../api/ontologyMap.api';
 import type { OntologyFailure, OntologyScope } from './ontologyMap.types';
 
 export type ExplorationDetail = {

@@ -5,7 +5,12 @@ import type {
   KnowledgeValue,
 } from '@contracts/knowledge.contract';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
-import type { OntologyMapSourceAnchor } from '@contracts/ontologyExploration.contract';
+import type {
+  OntologyMapConcept,
+  OntologyMapEdge,
+  OntologyMapSourceAnchor,
+  OntologyNeighborPage,
+} from '@contracts/ontologyExploration.contract';
 
 export type OntologyScope = WorkspaceScope & {
   displayName?: string;
@@ -71,4 +76,20 @@ export type CorrectionReceipt = {
   eventId: string;
   stateRevision: string;
   cleanupWarningCount: number;
+};
+
+/** 탐색 지도에 올린 주제 하나와 지금까지 읽은 그 관계입니다. */
+export type ExplorationSeed = {
+  concept: OntologyMapConcept;
+  concepts: OntologyMapConcept[];
+  anchors: OntologyMapSourceAnchor[];
+  edges: OntologyMapEdge[];
+  cursor: string | null;
+  /** 확장 자료와 직접 관계의 이어 읽기 진도를 분리합니다. */
+  expansion?: { incomplete: boolean; directRead: number };
+  total: number;
+  coverage?: OntologyNeighborPage['coverage'];
+  stale: boolean;
+  /** 관계를 읽을 때 관측한 전체 검색 색인 기준이며 이웃 cursor의 문서 해시와 구분합니다. */
+  indexRevision: string | null;
 };

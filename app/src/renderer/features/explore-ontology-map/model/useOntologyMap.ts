@@ -10,9 +10,11 @@ import {
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   invalidatesScope,
+  validateOntologyScope,
+} from '../api/ontologyScope.api';
+import {
   loadOntologyPage,
   reloadOntologyDocument,
-  validateOntologyScope,
 } from '../api/ontologyMap.api';
 import type {
   OntologyFailure,
@@ -97,9 +99,13 @@ export function useOntologyMap(
     refreshQueued.current = false;
     inFlight.current = true;
     const request = ++generation.current;
-    void loadOntologyPage(null, undefined, documentPath).then(
-      (result: OntologyOutcome<OntologySnapshot>): void =>
-        apply(result, request, false),
+    void loadOntologyPage(
+      null,
+      undefined,
+      documentPath,
+      (): boolean => request === generation.current,
+    ).then((result: OntologyOutcome<OntologySnapshot>): void =>
+      apply(result, request, false),
     );
   });
   // 화면 수명 표시는 그리기 전에 바꿔 이전 화면의 늦은 저장 콜백을 막습니다.
@@ -182,9 +188,13 @@ export function useOntologyMap(
     inFlight.current = true;
     setLoading(true);
     const request = ++generation.current;
-    void loadOntologyPage(null, snapshot?.scope, documentPath).then(
-      (result: OntologyOutcome<OntologySnapshot>): void =>
-        apply(result, request, false),
+    void loadOntologyPage(
+      null,
+      snapshot?.scope,
+      documentPath,
+      (): boolean => request === generation.current,
+    ).then((result: OntologyOutcome<OntologySnapshot>): void =>
+      apply(result, request, false),
     );
   }
 

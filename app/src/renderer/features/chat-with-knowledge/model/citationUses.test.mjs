@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { load } from './loadModel.mjs';
+import { loadModule } from '../../../../../tests/loadModule.mjs';
 
 const { validUses, linkCitationUses, citationUseIndex, excerptRanges } =
-  await load('./citationUses.ts');
+  await loadModule(import.meta.url, './citationUses.ts');
 
 const content = '키가 필요합니다 [1]. 삭제합니다 [1].';
 const uses = [

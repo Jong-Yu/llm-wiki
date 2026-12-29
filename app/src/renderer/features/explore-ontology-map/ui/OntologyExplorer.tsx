@@ -21,9 +21,9 @@ import {
   explorationEndpointKey,
   matchesExplorationProjection as matchesProjection,
   resolveExplorationAnchor,
-  useOntologyExploration,
-} from '../model/useOntologyExploration';
-import type { ExplorationSeed } from '../model/useOntologyExploration';
+} from '../model/explorationGraph';
+import { useOntologyExploration } from '../model/useOntologyExploration';
+import type { ExplorationSeed } from '../model/ontologyMap.types';
 import type {
   MapAssertion,
   MapConcept,
@@ -135,8 +135,6 @@ export function OntologyExplorer(): JSX.Element {
   const [documentFilter, setDocumentFilter] = useState<string | null>(null);
   const model = useOntologyExploration(
     documentFilter ? '' : query,
-    // 시안 OE-06: 검색은 개념과 문서를 함께 보여 주며 따로 거르는 단추가 없습니다.
-    'all',
     active,
     documentFilter,
   );

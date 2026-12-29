@@ -8,7 +8,7 @@ import type {
 import { documentDisplayName } from '@renderer/domains/documents';
 import { rowKey } from '../model/explorationSeeds';
 import { OntologyCoverageNotice } from './OntologyCoverageNotice';
-import type { ExplorationSeed } from '../model/useOntologyExploration';
+import type { ExplorationSeed } from '../model/ontologyMap.types';
 import {
   Check,
   ChevronDown,

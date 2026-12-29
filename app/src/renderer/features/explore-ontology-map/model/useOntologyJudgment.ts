@@ -6,12 +6,11 @@ import type {
   MapConcept,
 } from './ontologyMap.types';
 import type { DecisionTarget } from './useOntologyDecision';
+import { pickScope } from '@contracts/access.contract';
+import { invalidatesScope, sameScope } from '../api/ontologyScope.api';
 import {
-  workspaceScopeForOntology,
   saveOntologyDecision,
-  invalidatesScope,
   loadCorrectionBasis,
-  sameScope,
 } from '../api/ontologyMap.api';
 import { toast } from '@renderer/shared/ui/kit';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -88,7 +87,7 @@ export function useOntologyJudgment({
       reason: '저장 직후 되돌림',
     };
     const { connectionId } = basis.scope;
-    const expectedScope = workspaceScopeForOntology(basis.scope);
+    const expectedScope = pickScope(basis.scope);
     const result = await saveOntologyDecision(
       basis,
       target.relation
@@ -190,6 +189,7 @@ export function useOntologyJudgment({
       assertion,
       quickTarget.snapshot.scope,
       'review',
+      assertion.claim.claim_id,
     );
     if (generation !== quickGeneration.current) return;
     const knowledge = loaded.ok ? loaded.data.assertion.knowledge : null;

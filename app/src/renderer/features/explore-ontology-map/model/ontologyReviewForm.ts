@@ -5,6 +5,7 @@ import type {
 } from '@contracts/knowledge.contract';
 import type { CorrectionBasis } from './ontologyMap.types';
 import { valueObject } from './buildOntologyGraph';
+import { assertionInput } from './sourceClaim';
 
 export type ReviewLeaf = {
   id: string;
@@ -75,32 +76,12 @@ export const claimJudgmentSchema = z.discriminatedUnion('action', [
   }),
 ]);
 
-/** 저장 형식의 인용 위치/status만 입력 형식으로 되돌리고 다른 의미 필드는 보존합니다. */
-function sourceInput(value: KnowledgeJson): KnowledgeJson {
-  if (value === null || typeof value !== 'object') return value;
-  if (Array.isArray(value))
-    return value.map((item: KnowledgeJson): KnowledgeJson => sourceInput(item));
-  const result: KnowledgeValue = {};
-  for (const [key, item] of Object.entries(value)) {
-    if (key === 'status') continue;
-    result[key] =
-      key === 'evidence' &&
-      item !== null &&
-      typeof item === 'object' &&
-      !Array.isArray(item) &&
-      typeof item.quote === 'string'
-        ? item.quote
-        : sourceInput(item);
-  }
-  return result;
-}
-
 /** 후보 정정은 후보 설명을 원문 관계의 필드로 재해석하지 않고 실제 주장만 전달합니다. */
 export function reviewInput(basis: CorrectionBasis): KnowledgeValue {
   const claim = basis.assertion.claim;
   const value =
     valueObject(claim?.source_reviewed_value) ?? basis.assertion.value;
-  const input = valueObject(sourceInput(value));
+  const input = valueObject(assertionInput(value));
   if (!input) return {};
   if (claim?.collection !== 'relation_candidates') return input;
   const result: KnowledgeValue = {};

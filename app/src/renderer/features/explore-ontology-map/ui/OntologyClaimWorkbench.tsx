@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 import type { JSX } from 'react';
 import { Link } from 'react-router';
 import { documentDisplayName } from '@renderer/domains/documents';
-import { sameScope } from '../api/ontologyMap.api';
+import { sameScope } from '../api/ontologyScope.api';
 import { valueObject } from '../model/buildOntologyGraph';
 import { frontMatterEnd } from '../model/frontMatter';
 import type { CorrectionBasis } from '../model/ontologyMap.types';
