@@ -9,8 +9,9 @@ from core.common import numbered_sections
 
 _BREAKS = re.compile(r"\r\n|[\n\r]")
 _LABEL = r"(?:슬라이드|쪽|이미지|페이지|slides?|pages?|\bp\.?)"
-_MENTION = re.compile(rf"(?P<lead>{_LABEL}\s*)(?P<after>\d+)|(?<![\d.,])(?P<before>\d+)(?P<tail>\s*(?:번째|번)?\s*{_LABEL})", re.I)
+_MENTION = re.compile(rf"(?P<lead>{_LABEL}\s*)(?P<after>\d+)|(?<![\d.])(?P<before>\d+)(?P<tail>\s*(?:번째|번)?\s*{_LABEL})", re.I)
 # '슬라이드 3~5'나 '슬라이드 3개'처럼 번호 하나로 볼 수 없는 말
+_AUTOMATIC = re.compile(r"^(?:## |- )(?:슬라이드|쪽|이미지) \d+(?= · |\r?$)", re.M)
 _JOIN = r"(?:[~\-–—,/·&]|및|와|과|나|이나|또는|그리고|에서|부터)"
 _UNCLEAR = re.compile(rf"\s*(?:{_JOIN}\s*(?:{_LABEL}\s*)?\d|\.\d|개|장|분량|번째)", re.I)
 _UNCLEAR_BEFORE = re.compile(rf"(?:\d\s*{_JOIN}|총|전체|모두|약|최대|최소)\s*\Z")
@@ -68,8 +69,9 @@ class Shift:
             if first is not None and self.numbers.setdefault(first, second) != second:
                 raise ValueError("같은 번호의 제목이 둘이다.")
         self.moved = any(first != second for first, second in self.numbers.items())
-        mentions = [match for index, section in enumerate(self.old.sections) if index not in self.toc
-                    for match in _MENTION.finditer(section["text"].partition("\n")[2])]
+        # 제목과 목차 줄의 맨 앞 번호만 빼고 본다. 제목의 'P3' 같은 이름도 장 번호로 잘못 바꿀 수 있다.
+        mentions = [match for index, section in enumerate(self.old.sections)
+                    for match in _MENTION.finditer(_AUTOMATIC.sub("", section["text"], count=0 if index in self.toc else 1))]
         # 본문이 다른 장을 번호로 부르면 AI가 적은 번호가 어느 쪽인지 가릴 수 없다.
         if self.moved and mentions:
             raise ValueError("본문에 장 번호가 있다.")

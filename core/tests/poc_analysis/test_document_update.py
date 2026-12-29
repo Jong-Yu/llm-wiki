@@ -117,6 +117,14 @@ class UpdateRegistrationTests(unittest.TestCase):
         with self.assertRaises(JobConflictError):
             self.jobs.create_registration(**{**self.request, "document": "other.md"}, base_revision=other)
 
+    def test_secret_left_in_an_old_document_is_not_shown(self):
+        first = self.first()
+        self.store.save("pump.md", first.content + "비밀번호: hunter2abc\n", expected_revision=first.revision)
+        self.upload("A pump moves oil.\n")
+        plan = self.preview()
+        self.assertNotIn("hunter2abc", str(plan))
+        self.assertIn("비밀번호", str(plan))
+
     def test_edit_after_confirmation_is_not_overwritten(self):
         first = self.first()
         self.upload("A pump moves oil.\n")
@@ -171,6 +179,18 @@ class CompareTests(unittest.TestCase):
                               (deck(TITLES), deck(TITLES).replace("- 슬라이드 3 · ", "- 슬라이드 3 · 납기 10일 "))):
             with self.subTest(before=before[:20]):
                 self.assertEqual(sum(self.counts(before, after)[0][:3]), 1)
+
+    def test_removed_toc_row_and_removed_number_are_changes(self):
+        base = deck(TITLES)
+        row = next(line for line in base.splitlines(keepends=True) if line.startswith("- 슬라이드 3 · "))
+        self.assertEqual(sum(self.counts(base, base.replace(row, "", 1))[0][:3]), 1)
+        self.assertEqual(self.counts("## 슬라이드 3\n본문\n", "## 슬라이드\n본문\n")[0], (0, 0, 1, 0))
+
+    def test_many_identical_pages_are_compared_quickly(self):
+        pages = "".join(f"## 쪽 {n}\n\n" for n in range(1, 32001))
+        started = perf_counter()
+        self.assertEqual(self.counts(pages, pages + "## 새 절\n본문\n")[0], (1, 0, 0, 32000))
+        self.assertLess(perf_counter() - started, 10)
 
     def test_many_changed_sections_are_compared_quickly(self):
         def text(word):
@@ -229,7 +249,7 @@ class ShiftedPartTests(unittest.TestCase):
                 continue
             start = value["payload"]["submission"]["relations"][0]["subject"]["start_line"]
             row = new_lines[start - 1]
-            self.assertIn(numbered_sections.shape(row + "\n"), [numbered_sections.shape(line + "\n") for line in old_lines])
+            self.assertIn(numbered_sections.shape(row + "\n", copied=False), [numbered_sections.shape(line + "\n", copied=False) for line in old_lines])
             self.assertEqual(new[part["start"]:].splitlines()[0], row)
             checked += 1
         self.assertGreater(checked, len(parts) // 2)
@@ -241,7 +261,7 @@ class ShiftedPartTests(unittest.TestCase):
     def test_slide_numbers_written_by_the_ai_follow_and_unclear_ones_are_extracted_again(self):
         shift = self.shift("## 슬라이드 3 · 가\n\n본문\n", "## 슬라이드 4 · 가\n\n본문\n")
         self.assertEqual(shift.renumber({"a": ["슬라이드 3의 표", "3쪽", "3개 항목"]}), {"a": ["슬라이드 4의 표", "4쪽", "3개 항목"]})
-        for text in ("슬라이드 3~5의 표", "슬라이드 9를 본다", "슬라이드 3개", "슬라이드 3 및 4 참조", "총 3페이지", "2, 3쪽"):
+        for text in ("슬라이드 3~5의 표", "슬라이드 9를 본다", "슬라이드 3개", "슬라이드 3 및 4 참조", "총 3페이지", "2, 3쪽", "2,3쪽"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 shift.renumber(text)
 
@@ -249,6 +269,17 @@ class ShiftedPartTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 4 · 가\n\n슬라이드 7 참조\n")
         self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 3 · 가\n\n슬라이드 7 참조\n")
+
+    def test_names_that_look_like_page_numbers_are_extracted_again(self):
+        before, after = "## 슬라이드 3 · P3 단가, P4 제외\n\n단가 10원.\n", "## 슬라이드 4 · P3 단가, P4 제외\n\n단가 10원.\n"
+        with self.assertRaises(ValueError):
+            self.shift(before, after)
+
+    def test_edited_toc_is_read_by_the_ai_again(self):
+        source = deck(TITLES)
+        self.fill(source)
+        edited = source.replace("- 슬라이드 2 · ", "- 슬라이드 2 · 납기는 10일 ", 1)
+        self.assertIsNone(self.found(edited)[1][0])
 
     def test_toc_evidence_follows_its_own_row_and_range_ends_follow_the_toc(self):
         before, after = "## 목차\n\n- 슬라이드 2 · 가동 조건\n", "## 목차\n\n- 슬라이드 2 · 가동 조건\n- 슬라이드 3 · 정지 조건\n"

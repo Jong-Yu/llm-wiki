@@ -346,6 +346,8 @@ export async function chooseImportFiles(
 export type ExistingSource = {
   /** 이 원본으로 만든 것이 확인된 문서입니다. 제목으로만 찾은 원본이면 null입니다. */
   document: string | null;
+  /** 그 문서를 만든 원본의 판본입니다. */
+  documentVersion: string | null;
   replacement: ImportReplacement;
   versionCount: number;
   updatedAt: string;
@@ -393,6 +395,7 @@ async function findSourceByTitle(
     if (!only) return null;
     return {
       document: null,
+      documentVersion: null,
       replacement: {
         sourceId: only.source_id,
         sourceVersion: only.current_version,
@@ -458,6 +461,10 @@ export async function inspectTarget(
       state: 'exists',
       source: {
         document,
+        documentVersion:
+          'version' in source && typeof source.version === 'string'
+            ? source.version
+            : null,
         replacement: {
           sourceId: data.sourceId,
           sourceVersion: data.currentVersion,

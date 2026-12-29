@@ -593,7 +593,16 @@ export class ImportProcessingSession {
     await this.#run(async (): Promise<void> => {
       if (!(await this.#ensureTask())) return;
       // 비교를 오래 열어 둔 사이의 본문 수정과 관계 판단을 모르고 바꾸지 않게 한 번 더 읽습니다.
-      await this.#reviewUpdate();
+      if (await this.#reviewUpdate()) {
+        // 이어 쓸 문서가 지워졌거나 다른 곳에서 같은 판본을 먼저 저장했습니다.
+        this.#update({ canPrepare: true, canRefresh: true });
+        this.#fail({
+          code: 'document_changed',
+          message:
+            '확인하는 사이에 문서가 지워졌거나 다른 곳에서 먼저 저장되었습니다. 문서 목록을 확인한 뒤 다시 시작해 주세요.',
+        });
+        return;
+      }
       const latest = this.#snapshot.update;
       if (this.#snapshot.phase !== 'update_review' || !latest) return;
       if (

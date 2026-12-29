@@ -1,7 +1,7 @@
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import type { DocumentListItem } from '@contracts/documents.contract';
 import {
-  checkTargetExistence,
+  inspectTarget,
   findFreeTarget,
   readImportScope,
   importScopeKey,
@@ -97,14 +97,20 @@ export async function startSourceAnalysis(
   // 저장 이름은 등록 화면과 같은 규칙으로 정하고, 겹치면 번호를 붙입니다.
   const base = baseNameFromTitle(item.title);
   let target = targetWithNumber(base, 1);
-  const existence = await checkTargetExistence(scope, target);
-  if (existence === 'unknown')
+  const inspected = await inspectTarget(scope, target);
+  if (inspected.state === 'unknown')
     return {
       ok: false,
       message:
         '저장할 문서 이름을 확인하지 못했습니다. 잠시 뒤 다시 시도해 주세요.',
     };
-  if (existence === 'exists') {
+  // 이 원본의 앞 판본으로 만든 문서면 이름을 바꾸지 않고 이어 씁니다. 저장 전에 바뀔 곳을 보입니다.
+  const linked =
+    inspected.state === 'exists' &&
+    inspected.source?.document === target &&
+    inspected.source.replacement.sourceId === item.sourceId &&
+    inspected.source.documentVersion !== item.sourceVersion;
+  if (inspected.state === 'exists' && !linked) {
     const numbered = await findFreeTarget(scope, base, targetWithNumber);
     if (!numbered)
       return {

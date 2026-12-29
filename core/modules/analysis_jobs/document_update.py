@@ -3,10 +3,12 @@
 같은 이름이라는 이유로 다른 문서를 덮지 않는다. 문서에 적힌 원본이 지금 올린 원본과 같고 판본만 다를 때만 이어 쓴다.
 """
 
+from collections import Counter
 from difflib import SequenceMatcher
 from hashlib import sha256
 
 from core.common import numbered_sections
+from core.common.sensitive import mask_text
 from core.modules.documents.metadata import parse_document
 from core.modules.reviews.store import ReviewStore
 from . import commands, contracts as limits, records
@@ -14,6 +16,7 @@ from .contracts import JobConflictError
 
 MAX_CHANGES = 200
 MAX_SIDE_CHARACTERS = 4000
+MAX_SAME_SECTIONS = 50
 
 
 def _same_source(metadata, source):
@@ -57,25 +60,36 @@ def _title(section):
     return first.removeprefix("## ").strip()[:300] if first.startswith("## ") else "첫머리"
 
 
+def _keys(sides):
+    """내용이 같은 빈 쪽이 아주 많으면 몇 번째인지로 구별한다. 서로 모두 견주면 큰 문서에서 몇 분이 걸린다."""
+    if all(count <= MAX_SAME_SECTIONS for side in sides for count in Counter(side).values()):
+        return sides
+    numbered = []
+    for side in sides:
+        seen = Counter()
+        numbered.append([])
+        for value in side:
+            numbered[-1].append((value, seen[value]))
+            seen[value] += 1
+    return numbered
+
+
 def compare(before, after):
     """두 본문을 절마다 견준다. 번호만 밀린 절과 목차는 바뀐 것으로 세지 않는다."""
     def sections(text):
         found, line = [], 0
         spans = numbered_sections.split(text)
-        titles = {"- " + text[start:end].split("\n", 1)[0][3:].strip() for start, end in spans}
+        copied = numbered_sections.copied_toc(text)
         for start, end in spans:
             value = text[start:end]
-            # 다른 절의 제목을 그대로 옮긴 목차만 뺀다. 한 줄이라도 다르면 바뀐 곳으로 보인다.
-            copied = numbered_sections.is_toc(value) and all(
-                row.strip() in titles for row in value.splitlines()[1:] if row.strip())
-            if value.strip() and not copied:
+            # 제목을 그대로 옮긴 목차만 뺀다. 한 줄이라도 다르면 바뀐 곳으로 보인다.
+            if value.strip() and not (copied and numbered_sections.is_toc(value)):
                 # 앞의 빈 줄은 비교에서 빼므로 화면의 줄 번호도 그만큼 뒤에서 시작한다.
                 found.append((value, line + len(value) - len(value.lstrip("\n"))))
             line += value.count("\n")
         return found
     (old, old_lines), (new, new_lines) = (tuple(zip(*sections(text))) or ((), ()) for text in (before, after))
-    shapes = [[value if numbered_sections.is_toc(value) else numbered_sections.shape(value).rstrip() for value in side]
-              for side in (old, new)]
+    shapes = [[numbered_sections.shape(value, copied=False).rstrip() for value in side] for side in (old, new)]
     heads = [[value.split("\n", 1)[0] for value in side] for side in shapes]
     counts, changes = {"added": 0, "removed": 0, "changed": 0, "unchanged": 0}, []
 
@@ -87,7 +101,7 @@ def compare(before, after):
                         "before_line": 0 if i is None else old_lines[i] + skipped,
                         "after_line": 0 if j is None else new_lines[j] + skipped})
 
-    for tag, a, b, c, d in SequenceMatcher(None, *shapes, autojunk=False).get_opcodes():
+    for tag, a, b, c, d in SequenceMatcher(None, *_keys(shapes), autojunk=False).get_opcodes():
         if tag == "equal":
             counts["unchanged"] += b - a
             continue
@@ -159,4 +173,5 @@ def preview(jobs, *, tenant, user_id, source_ref, document, title, authorize, co
         others = [name for name in documents_of_source(jobs.store, source["source_id"]) if name != document]
         return {"status": "update", "document": document, "base_revision": current.revision,
                 "edited": _edited(jobs.store, document, current.revision), "reviewed_count": reviewed,
-                "other_documents": others, **compare(parsed.body, parse_document(content).body)}
+                # 가리기 전에 저장한 본문에는 비밀번호 같은 값이 남아 있을 수 있다(D-211).
+                "other_documents": others, **compare(mask_text(parsed.body), mask_text(parse_document(content).body))}

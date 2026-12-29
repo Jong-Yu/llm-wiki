@@ -182,6 +182,21 @@ export async function verifyUpdateReview(
   await judged.session.confirmUpdate();
   assert.deepEqual(judged.calls.bases, [first]);
 
+  // 확인하는 사이에 이어 쓸 문서가 없어졌으면 확인 화면에 갇히지 않고 다시 시작할 수 있습니다.
+  const gone = fixture([
+    update(first),
+    registrationPreviewSchema.parse({
+      status: 'new',
+      document: task.targetDocument,
+    }),
+  ]);
+  await gone.session.begin();
+  await gone.session.confirmUpdate();
+  assert.deepEqual(gone.calls.bases, []);
+  assert.equal(gone.session.getSnapshot().phase, 'error');
+  assert.equal(gone.session.getSnapshot().canPrepare, true);
+  assert.match(gone.session.getSnapshot().error ?? '', /지워졌거나/);
+
   // 접수 응답을 잃으면 다시 비교하지 않고 같은 요청과 같은 판본으로만 확인합니다.
   const lost = fixture(
     [update(first)],

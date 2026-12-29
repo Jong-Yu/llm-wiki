@@ -54,6 +54,15 @@ def number(section):
     return int(match[2]) if match else None
 
 
-def shape(section):
-    """번호를 뺀 절. 목차는 다른 절의 제목에서 만든 것이라 내용을 보지 않는다."""
-    return TOC if is_toc(section) else _NUMBER.sub(r"\1", section, count=1)
+def copied_toc(text):
+    """목차가 이 글의 번호 있는 제목을 빠짐없이 차례대로 옮긴 것인지 본다. 한 줄이라도 다르면 사람이 고친 목차다."""
+    sections = [text[start:end] for start, end in split(text)]
+    titles = ["- " + section.split("\n", 1)[0][3:].strip() for section in sections if number(section) is not None]
+    tocs = [section for section in sections if is_toc(section)]
+    return len(tocs) == 1 and ([row.strip() for row in tocs[0].splitlines()[1:] if row.strip()]
+                               == [title for title in titles if " · " in title])
+
+
+def shape(section, *, copied):
+    """제목의 번호만 자리표로 바꾼 절. 제목을 그대로 옮긴 목차(copied)는 내용을 보지 않는다."""
+    return TOC if copied and is_toc(section) else _NUMBER.sub("\\1 \0", section, count=1)

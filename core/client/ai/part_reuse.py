@@ -60,8 +60,8 @@ def scope(manifest, *, document, adapter, part_characters, input_view, rules_vie
             "input_view": input_view, "rules_view": rules_view}
 
 
-def _shape(text):
-    return tuple(numbered_sections.shape(text[start:end]) for start, end in numbered_sections.split(text))
+def _shape(text, copied):
+    return tuple(numbered_sections.shape(text[start:end], copied=copied) for start, end in numbered_sections.split(text))
 
 
 def _first_lines(source, part, coordinates):
@@ -252,7 +252,7 @@ class PartStore:
             for entry in self.entries.values():
                 text = entry.get("text")
                 if type(text) is str and sha256(text.encode("utf-8")).hexdigest() == entry["sha256"]:
-                    self.shapes.setdefault(_shape(text), entry)
+                    self.shapes.setdefault(_shape(text, entry.get("copied_toc") is True), entry)
         except _FAILURES:
             self.round, self.entries, self.found, self.shapes = None, {}, None, {}
         return self
@@ -281,7 +281,8 @@ class PartStore:
         sizes = sorted({entry["characters"] for entry in self.entries.values()}, reverse=True)
         sections = [(body + first, body + last) for first, last in numbered_sections.split(source[body:])]
         section_at = {first: index for index, (first, _) in enumerate(sections)}
-        shapes = [numbered_sections.shape(source[first:last]) for first, last in sections]
+        copied = numbered_sections.copied_toc(source)
+        shapes = [numbered_sections.shape(source[first:last], copied=copied) for first, last in sections]
         lengths = sorted({len(key) for key in self.shapes}, reverse=True)
         kept, at = [], body
 
@@ -335,7 +336,7 @@ class PartStore:
             lines = _first_lines(source, part, coordinates)
             if entry is None:
                 text = source[part["start"]:part["end"]]
-                entry = self.shapes.get(_shape(text))
+                entry = self.shapes.get(_shape(text, numbered_sections.copied_toc(source)))
                 if entry is None:
                     return None
                 shift = part_shift.Shift(entry["text"], text, before_lines=entry["lines"], after_lines=lines)
@@ -350,7 +351,7 @@ class PartStore:
         try:
             write_new(self.round / f"part-{part['sha256']}.json", canonical_json_bytes({
                 "sha256": part["sha256"], "characters": part["end"] - part["start"],
-                "text": source[part["start"]:part["end"]],
+                "text": source[part["start"]:part["end"]], "copied_toc": numbered_sections.copied_toc(source),
                 "lines": _first_lines(source, part, coordinates), "payload": payload,
                 "payload_sha256": canonical_json_hash(payload), "execution": execution}))
         except _FAILURES:

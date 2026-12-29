@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Path, Query, Request
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 
-from core.api.dependencies import access_value, authorize_source, authorized, credential, envelope, scope_key
+from core.api.dependencies import access_value, authorize_source, authorized, credential, envelope, masked_envelope, scope_key
 from core.api.errors import error_response
 from core.api.ingress import RequestInputError, read_json_model
 from core.api.operations import body_schema
@@ -55,7 +55,7 @@ async def mutate(request, scope, token, model, operation, *, job_id=None):
         payload = Envelope[CreatedJob].model_validate(envelope({**result, "access": access}))
     elif operation == "registration_preview":
         status = 200
-        payload = Envelope[RegistrationPreview].model_validate(envelope({**result, "access": access}))
+        payload = Envelope[RegistrationPreview].model_validate(masked_envelope({**result, "access": access}))
     else:
         status = 200
         payload = Envelope[Job].model_validate(envelope({**result, "access": access}))
