@@ -258,31 +258,19 @@ class ShiftedPartTests(unittest.TestCase):
         lines = {"number": 1, "last": 99, "anchor": 1}
         return part_shift.Shift(before, after, before_lines=lines, after_lines=lines)
 
-    def test_slide_numbers_written_by_the_ai_follow_and_unclear_ones_are_extracted_again(self):
-        shift = self.shift("## 슬라이드 3 · 가\n\n본문\n", "## 슬라이드 4 · 가\n\n본문\n")
-        self.assertEqual(shift.renumber({"a": ["슬라이드 3의 표", "3쪽", "3개 항목"]}), {"a": ["슬라이드 4의 표", "4쪽", "3개 항목"]})
-        for text in ("슬라이드 3~5의 표", "슬라이드 3, 5의 표", "슬라이드 9를 본다", "슬라이드 3개", "슬라이드 3 및 4 참조", "총 3페이지", "2, 3쪽", "2,3쪽"):
+    def test_quotes_follow_the_heading_and_names_never_change(self):
+        shift = self.shift("## 슬라이드 3 · 펌프\n\n펌프P3이 돈다. 펌프P4는 선다. 슬라이드 9 참조\n",
+                           "## 슬라이드 4 · 펌프\n\n펌프P3이 돈다. 펌프P4는 선다. 슬라이드 9 참조\n")
+        moved = shift.renumber({"id": "p3", "subject": "슬라이드 3", "label": "P3", "value": "슬라이드 3 · 펌프",
+                                "evidence": "## 슬라이드 3 · 펌프\n\n펌프P3이 돈다", "scope": "슬라이드 9 참조",
+                                "reason": "슬라이드 3의 표"})
+        self.assertEqual(moved, {"id": "p3", "subject": "슬라이드 3", "label": "P3", "value": "슬라이드 4 · 펌프",
+                                 "evidence": "## 슬라이드 4 · 펌프\n\n펌프P3이 돈다", "scope": "슬라이드 9 참조",
+                                 "reason": "슬라이드 3의 표" + part_shift.NOTE})
+        self.assertEqual(shift.renumber("오른쪽 3열"), "오른쪽 3열")
+        for text in ("슬라이드 3의 표", "3쪽", "슬라이드 3 · 다른 제목"):
             with self.subTest(text=text), self.assertRaises(ValueError):
-                shift.renumber(text)
-
-    def test_body_that_mentions_another_slide_is_extracted_again(self):
-        with self.assertRaises(ValueError):
-            self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 4 · 가\n\n슬라이드 7 참조\n")
-        # 검사 결과를 찍은 화면의 "9/9" 다음 줄 "Press"나 "pages"는 쪽 번호가 아니다.
-        self.shift("## 슬라이드 3 · 가\n\nLines 9/9\nPress n\n9 Press\n", "## 슬라이드 4 · 가\n\nLines 9/9\nPress n\n9 Press\n")
-        self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 3 · 가\n\n슬라이드 7 참조\n")
-
-    def test_slide_range_moves_only_when_both_ends_move_together(self):
-        def text(*numbers):
-            return "".join(f"## 슬라이드 {n} · 제목{k}\n\n본문\n" for k, n in enumerate(numbers))
-        self.assertEqual(self.shift(text(96, 97, 98), text(97, 98, 99)).renumber("슬라이드 96~98의 범위"), "슬라이드 97~99의 범위")
-        with self.assertRaises(ValueError):
-            self.shift(text(96, 97, 98), text(96, 97, 99)).renumber("슬라이드 96~98의 범위")
-
-    def test_names_that_look_like_page_numbers_are_extracted_again(self):
-        before, after = "## 슬라이드 3 · P3 단가, P4 제외\n\n단가 10원.\n", "## 슬라이드 4 · P3 단가, P4 제외\n\n단가 10원.\n"
-        with self.assertRaises(ValueError):
-            self.shift(before, after)
+                shift.renumber({"label": text})
 
     def test_edited_toc_is_read_by_the_ai_again(self):
         source = deck(TITLES)
@@ -290,13 +278,18 @@ class ShiftedPartTests(unittest.TestCase):
         edited = source.replace("- 슬라이드 2 · ", "- 슬라이드 2 · 납기는 10일 ", 1)
         self.assertIsNone(self.found(edited)[1][0])
 
-    def test_toc_evidence_follows_its_own_row_and_range_ends_follow_the_toc(self):
+    def test_toc_evidence_follows_its_own_row(self):
         before, after = "## 목차\n\n- 슬라이드 2 · 가동 조건\n", "## 목차\n\n- 슬라이드 2 · 가동 조건\n- 슬라이드 3 · 정지 조건\n"
         shift = self.shift(before, after)
         self.assertEqual((shift.anchor(3), shift.line(3), shift.bound(3)), (3, 3, 4))
         shift = self.shift(before, "## 목차\n\n- 슬라이드 1 · 끼움\n- 슬라이드 3 · 가동 조건\n")
+        self.assertEqual((shift.anchor(3), shift.quote("- 슬라이드 2 · 가동 조건")), (4, "- 슬라이드 3 · 가동 조건"))
         with self.assertRaises(ValueError):
-            shift.renumber("슬라이드 2의 조건")
+            shift.renumber({"label": "슬라이드 2의 조건"})
+        # 같은 제목이 하나 더 생기면 어느 줄이 예전 줄인지 알 수 없다.
+        shift = self.shift("## 목차\n\n- 슬라이드 2 · 요약\n", "## 목차\n\n- 슬라이드 2 · 요약\n- 슬라이드 3 · 요약\n")
+        with self.assertRaises(ValueError):
+            shift.anchor(3)
 
     def test_last_line_without_a_break_can_move(self):
         shift = self.shift("## 슬라이드 3 · 가\n\n본문", "## 슬라이드 4 · 가\n\n본문")

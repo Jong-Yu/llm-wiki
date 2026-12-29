@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from core.client.ai import segmented_input as inputs
+from core.client.ai import part_shift
 from core.client.ai.part_reuse import PartStore, complete_bound, rebase, scope
 
 SIZE = 600
@@ -146,8 +147,8 @@ class PartReuseTests(unittest.TestCase):
         report = value["diagnostics"]
         self.assertEqual(report["reviewed_ranges"], [{"start_line": 45, "end_line": 47}])
         self.assertEqual(report["findings"][0]["source"]["start_line"], 45)
-        self.assertEqual(report["omissions"], ["45–46행의 표와 9000행 자료"])
-        self.assertEqual(report["findings"][0]["reason"], "45행 확인")
+        self.assertEqual(report["omissions"], ["40–41행의 표와 9000행 자료" + part_shift.NOTE])
+        self.assertEqual(report["findings"][0]["reason"], "40행 확인" + part_shift.NOTE)
         self.assertEqual(value["segment"], identity)
         self.assertEqual(entry, kept)
 
@@ -204,61 +205,22 @@ class PartReuseTests(unittest.TestCase):
         complete_bound(self.root, path, *args)
         self.assertFalse(list(self.root.parent.rglob("complete.json")))
 
-    def test_table_dimensions_within_the_part_are_not_line_numbers(self):
+    def test_notes_keep_their_text_and_say_which_version_they_count(self):
         value = payload(1)
-        value["diagnostics"]["warnings"] = ["1~3행의 표는 2행 3열이다.", "표는 총 2행이다.",
-                                            "원문 2행에 설명이 있다.", "원문 2행 × 3열 표"]
+        # 줄 번호인지 행 수인지 글만으로 확실히 가릴 수 없다. 고치지 않고 이전 버전 기준임을 알린다.
+        notes = ["1~3행의 표는 2행 3열이다.", "35~47줄의 표를 나누지 못했다.", "슬라이드 40번과 41번이 상충한다."]
+        value["diagnostics"]["warnings"] = [*notes, "외부 지식으로 고치지 않았다."]
         entry = {"payload": value, "lines": {"number": 1, "last": 3, "anchor": 1}}
         moved = rebase(entry, identity={"source_revision": "b" * 64}, lines={"number": 5, "last": 7, "anchor": 5})
         self.assertEqual(moved["diagnostics"]["warnings"],
-                         ["5~7행의 표는 2행 3열이다.", "표는 총 2행이다.", "원문 6행에 설명이 있다.", "원문 2행 × 3열 표"])
+                         [*(text + part_shift.NOTE for text in notes), "외부 지식으로 고치지 않았다."])
         self.assertEqual(moved["diagnostics"]["reviewed_ranges"], [{"start_line": 5, "end_line": 7}])
-
-    def test_row_counts_and_ambiguous_references_when_a_part_moves(self):
-        source = "본문\n" * 100
-        moved = "추가\n" * 5 + source
-        part = inputs.part_range(moved, 1, len(moved) - len(source), len(moved))
-        store = self.store(source)
-        value = payload(42)
-        value["diagnostics"]["warnings"] = ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
-                                            "원문 42행에 9000행 자료가 있다."]
-        store.save(self.plan(store, source)[0], source=source, coordinates=inputs.source_coordinates(source),
-                   payload=value, execution={})
-        store.complete()
-        current = self.store(moved)
-
-        def find():
-            return current.find(part, source=moved, coordinates=inputs.source_coordinates(moved),
-                                identity={"source_revision": revision(moved)})
-
-        report = find()["payload"]["diagnostics"]
-        self.assertEqual(report["warnings"], ["표에는 30행이 있습니다.", "표에는 30~40행이 있습니다.",
-                                              "원문 47행에 9000행 자료가 있다."])
-        self.assertEqual(report["findings"][0]["source"]["start_line"], 47)
-        current.entries[part["sha256"]]["payload"]["diagnostics"]["warnings"] = ["42행에 설명이 있다."]
-        self.assertEqual(find()["payload"]["diagnostics"]["warnings"], ["47행에 설명이 있다."])
-        for text in ("데이터 42행에 설명이 있다.", "42행의 표를 읽지 못했다.", "42행 자료를 읽었다.", "900, 42행의 값이다.", "42행을 읽었다."):
-            with self.subTest(text=text):
-                current.entries[part["sha256"]]["payload"]["diagnostics"]["warnings"] = [text]
-                self.assertIsNone(find())
-
-    def test_line_notes_as_the_ai_writes_them_move_with_the_part(self):
-        value = payload(1)
-        # 실제 Codex가 100장 문서에 남긴 안내문의 모양이다.
-        value["diagnostics"]["warnings"] = [
-            "11~19행, 30~36행의 화면 예시를 옮기지 못했다.", "11~19, 30~36, 47~57행의 도형을 옮기지 못했다.",
-            "이번 결과는 1~90행의 중간 추출이다.", "81, 62행의 단독 I에는 뜻을 두지 않았다.",
-            "65행은 서비스가 규칙을 실행한다고 하고 51행은 애그리거트가 한다고 한다.",
-            "50–78행 개발 표와 80–90행 등 도식 일부가 빠졌다.", "16행 ship.jar와 73행 vessel.jar는 다르다.",
-            "59~70행의 서비스와 40행 이후의 서비스를 구별했다.", "값은 1,200행이다."]
-        entry = {"payload": value, "lines": {"number": 1, "last": 90, "anchor": 1}}
-        moved = rebase(entry, identity={"source_revision": "b" * 64}, lines={"number": 101, "last": 190, "anchor": 101})
-        self.assertEqual(moved["diagnostics"]["warnings"], [
-            "111~119행, 130~136행의 화면 예시를 옮기지 못했다.", "111~119, 130~136, 147~157행의 도형을 옮기지 못했다.",
-            "이번 결과는 101~190행의 중간 추출이다.", "181, 162행의 단독 I에는 뜻을 두지 않았다.",
-            "165행은 서비스가 규칙을 실행한다고 하고 151행은 애그리거트가 한다고 한다.",
-            "150–178행 개발 표와 180–190행 등 도식 일부가 빠졌다.", "116행 ship.jar와 173행 vessel.jar는 다르다.",
-            "159~170행의 서비스와 140행 이후의 서비스를 구별했다.", "값은 1,200행이다."])
+        self.assertEqual(moved["diagnostics"]["findings"][0]["source"]["start_line"], 5)
+        again = rebase({**entry, "payload": moved, "lines": {"number": 5, "last": 7, "anchor": 5}},
+                       identity={"source_revision": "c" * 64}, lines={"number": 9, "last": 11, "anchor": 9})
+        self.assertEqual(again["diagnostics"]["warnings"], moved["diagnostics"]["warnings"])
+        same = rebase(entry, identity={"source_revision": "b" * 64}, lines=entry["lines"])
+        self.assertEqual(same["diagnostics"]["warnings"], value["diagnostics"]["warnings"])
 
     def test_edit_after_a_failed_run_keeps_the_older_finished_parts(self):
         old = document()

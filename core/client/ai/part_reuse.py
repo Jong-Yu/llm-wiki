@@ -24,16 +24,6 @@ from .part_artifacts import MAX_ARTIFACT_BYTES, write_artifact
 
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
 _FAILURES = (OSError, KeyError, TypeError, ValueError, AnalysisClientError)
-_LINE_ITEM = r"\d{1,7}(?:\s*[~\-–—]\s*\d{1,7})?"
-# "978~1002, 1011~1019행"처럼 '행'을 한 번만 적은 목록은 모두 같은 줄 번호다.
-_LINES = re.compile(rf"(?<![\d.,])(?<!\d[~\-–—]){_LINE_ITEM}(?:(?:,\s+|\s*·\s*|\s+및\s+|[와과]\s+){_LINE_ITEM})*(?=\s*행)")
-_COUNT_AFTER = re.compile(r"\s*행\s*(?:[×xX,]?\s*\d+\s*열|이\s*있|이다|입니다|으로\s*구성)")
-_COUNT_BEFORE = re.compile(r"\b(?:총|최대|최소|약)\s*$")
-_SOURCE_BEFORE = re.compile(r"(?:원문|본문)\s*$")
-# AI의 안내문은 문장이나 마디의 처음에 줄 번호를 적는다. "데이터 1200행"처럼 앞말이 꾸미면 행 수일 수 있다.
-_CLAUSE_BEFORE = re.compile(r"(?:^|[.,;:·(\[]|(?:하고|했고|이고|였고|하며|했으며|이며|으며|으나|지만|[와과]|및))\s*$")
-_LINE_AFTER = re.compile(r"\s*행(?:은|는|의|에|과|와|부터|까지|\s*(?:및|이후|이전|끝|확인|검토|참조|[,.·)]))")
-_ROWS_OF = re.compile(r"\s*행의?\s*(?:표|데이터|자료|로그|목록|기록|코드)")
 
 
 def extraction_binding(adapter):
@@ -88,32 +78,13 @@ def rebase(entry, *, identity, lines, shift=None):
     anchor = shift.anchor if shift else lambda number: number + anchored
     if shift:
         payload["submission"] = shift.renumber(payload["submission"])
-        payload["diagnostics"] = shift.renumber(payload["diagnostics"])
-
-    def text(value):
-        def replace(match):
-            numbers = [int(number) for number in re.findall(r"\d+", match[0])]
-            inside = [before["number"] <= number <= before["last"] for number in numbers]
-            # 이 묶음의 줄을 가리키는 번호만 옮긴다. 표의 '3000행' 같은 다른 수는 그대로 둔다.
-            if not any(inside):
-                return match[0]
-            prefix, suffix = value[:match.start()], value[match.end():]
-            # 표의 크기와 행 수는 범위로 적혀 있어도 그대로 둔다.
-            if _COUNT_AFTER.match(suffix) or _COUNT_BEFORE.search(prefix):
-                return match[0]
-            several, clause = len(numbers) > 1, _CLAUSE_BEFORE.search(prefix)
-            rows = _ROWS_OF.match(suffix) and not (several and clause)
-            if not all(inside) or not (_SOURCE_BEFORE.search(prefix)
-                                       or not rows and (clause and re.match(r"\s*행\s+\S", suffix)
-                                                        or (several or clause) and _LINE_AFTER.match(suffix))):
-                raise ValueError("원문 줄 번호와 행 수를 구분할 수 없어 묶음을 다시 추출한다.")
-            return re.sub(r"\d+", lambda number: str(line(int(number[0]))), match[0])
-        return _LINES.sub(replace, value) if moved or shift else value
 
     pending = [payload["submission"]]
     while pending:
         value = pending.pop()
         if isinstance(value, dict):
+            if moved or shift:
+                value.update({key: part_shift.note(value[key]) for key in part_shift.NOTES if isinstance(value.get(key), str)})
             if value.get("kind") == "source_anchor":
                 value.update(source_revision=identity["source_revision"], start_line=anchor(value["start_line"]),
                              end_line=anchor(value["end_line"]))
@@ -125,12 +96,14 @@ def rebase(entry, *, identity, lines, shift=None):
         item["start_line"], item["end_line"] = ((shift.bound if shift else line)(item[key]) for key in ("start_line", "end_line"))
     for item in [row["source"] for row in report["findings"] if row["source"] is not None]:
         item["start_line"], item["end_line"] = line(item["start_line"]), line(item["end_line"])
-    for key in ("warnings", "omissions", "unread_ranges"):
-        report[key] = [text(value) for value in report[key]]
-    for row in report["findings"]:
-        for key in ("reason", "recommendation", "question"):
-            if isinstance(row.get(key), str):
-                row[key] = text(row[key])
+        if shift:
+            item["quote"] = shift.renumber(item["quote"], "quote")
+    if moved or shift:
+        # 빠짐 안내와 판정의 이유는 같은 문장이어야 하므로 모두 같은 방법으로 적는다.
+        for key in ("warnings", "omissions", "unread_ranges"):
+            report[key] = [part_shift.note(value) for value in report[key]]
+        for row in report["findings"]:
+            row.update({key: part_shift.note(row[key]) for key in part_shift.NOTES if isinstance(row.get(key), str)})
     payload["segment"] = dict(identity)
     return payload
 
