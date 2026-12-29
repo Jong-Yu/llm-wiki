@@ -1,8 +1,4 @@
-import type {
-  AdminEvent,
-  AdminOverview,
-  AdminPermission,
-} from '@contracts/admin.contract';
+import type { AdminEvent, AdminPermission } from '@contracts/admin.contract';
 
 /** 권한의 화면 이름입니다(접근 설계 문서의 표와 같은 말). */
 export const PERMISSION_LABELS: Readonly<Record<AdminPermission, string>> = {
@@ -59,23 +55,34 @@ export function shortTime(value: string): string {
   });
 }
 
+/** ID로 화면 이름을 찾는 표입니다. */
+export function displayNames(
+  items: readonly { id: string; display_name: string }[],
+): ReadonlyMap<string, string> {
+  return new Map(
+    items.map(
+      (item: { id: string; display_name: string }): [string, string] => [
+        item.id,
+        item.display_name,
+      ],
+    ),
+  );
+}
+
+export type AdminNames = {
+  users: ReadonlyMap<string, string>;
+  workspaces: ReadonlyMap<string, string>;
+};
+
 /** 변경 기록 한 줄을 사람이 읽는 문장으로 씁니다. ID는 아는 이름으로 바꿉니다. */
 export function describeEvent(
   event: AdminEvent,
-  overview: AdminOverview | null,
+  names: AdminNames,
 ): { who: string; what: string; change: string | null } {
   const userName = (id: string | undefined): string =>
-    overview?.users.find(
-      (user: AdminOverview['users'][number]): boolean => user.id === id,
-    )?.display_name ??
-    id ??
-    '알 수 없는 사람';
+    names.users.get(id ?? '') ?? id ?? '알 수 없는 사람';
   const workspaceName = (id: string | undefined): string =>
-    overview?.tenants.find(
-      (tenant: AdminOverview['tenants'][number]): boolean => tenant.id === id,
-    )?.display_name ??
-    id ??
-    '알 수 없는 공간';
+    names.workspaces.get(id ?? '') ?? id ?? '알 수 없는 공간';
   const list = (values: readonly string[] | null | undefined): string =>
     values && values.length > 0
       ? values.map(permissionLabel).join(', ')

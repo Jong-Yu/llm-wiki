@@ -1,14 +1,7 @@
 import type { JSX, ReactNode } from 'react';
 import styles from './Skeleton.module.scss';
 
-type SkeletonShape =
-  | 'icon'
-  | 'title'
-  | 'sub'
-  | 'badge'
-  | 'bar'
-  | 'heading'
-  | 'line';
+type SkeletonShape = 'title' | 'sub' | 'badge' | 'bar';
 type SkeletonBarProps = {
   shape: SkeletonShape;
   className?: string;

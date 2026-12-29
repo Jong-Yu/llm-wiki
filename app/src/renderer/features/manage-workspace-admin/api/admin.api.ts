@@ -29,20 +29,12 @@ export class AdminError extends Error {
   }
 }
 
-/** 지금 로그인 연결의 ID와 관리자 표시를 읽습니다. 관리자인지는 서버가 매 요청 다시 확인합니다. */
-async function readAdminConnection(): Promise<{
-  connectionId: string;
-  isAdmin: boolean;
-  userId: string;
-}> {
+/** 지금 로그인 연결의 ID를 읽습니다. 관리자인지는 서버가 매 요청 확인합니다. */
+async function readConnectionId(): Promise<string> {
   const state: ConnectionResult = await connectionGateway.getState();
   if (!state.ok || state.data.status !== 'connected')
     throw new AdminError('not_connected', '로그인한 뒤 다시 열어 주세요.');
-  return {
-    connectionId: state.data.connectionId,
-    isAdmin: state.data.isAdmin === true,
-    userId: state.data.userId,
-  };
+  return state.data.connectionId;
 }
 
 type WithoutConnection<T> = T extends unknown ? Omit<T, 'connectionId'> : never;
@@ -52,7 +44,7 @@ async function call<T>(
   request: WithoutConnection<AdminCall>,
   schema: z.ZodType<T>,
 ): Promise<T> {
-  const { connectionId } = await readAdminConnection();
+  const connectionId = await readConnectionId();
   // 화면 입력도 보내기 전에 계약으로 한 번 더 확인합니다.
   const checked = adminCallSchema.safeParse({ ...request, connectionId });
   if (!checked.success)

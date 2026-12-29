@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useRef, useState } from 'react';
 import type { JSX, ReactNode, UIEvent } from 'react';
 import { useLocation } from 'react-router';
 import type { Location } from 'react-router';
@@ -15,13 +15,17 @@ type RetainedWorkspaceProps = { render: (location: Location) => ReactNode };
 type PageSlotProps = {
   active: boolean;
   id: string;
-  /** 페이지 여백 없이 끝까지 붙이는 화면입니다. */
-  bleed: boolean;
-  children: ReactNode;
+  location: Location;
+  render: (location: Location) => ReactNode;
 };
 
-/** 각 화면의 스크롤과 입력은 실행 중 메모리에만 보관하며 숨긴 화면은 접근성 트리에서도 제외합니다. */
-function PageSlot({ active, id, bleed, children }: PageSlotProps): JSX.Element {
+/** 각 화면의 스크롤과 입력은 실행 중 메모리에만 보관하며 숨긴 화면은 접근성 트리에서도 제외합니다. 주소가 그대로인 화면은 다시 그리지 않습니다. */
+const PageSlot = memo(function PageSlot({
+  active,
+  id,
+  location,
+  render,
+}: PageSlotProps): JSX.Element {
   const element = useRef<HTMLDivElement>(null);
   const scroll = useRef({ left: 0, top: 0 });
   useLayoutEffect((): (() => void) | undefined => {
@@ -40,7 +44,9 @@ function PageSlot({ active, id, bleed, children }: PageSlotProps): JSX.Element {
       className={styles.page}
       data-workspace-route={id}
       data-active={active ? 'true' : 'false'}
-      data-bleed={bleed || undefined}
+      data-bleed={
+        workspacePageBleeds(location.pathname, location.search) || undefined
+      }
       onScroll={(event: UIEvent<HTMLDivElement>): void => {
         if (active)
           scroll.current = {
@@ -49,10 +55,10 @@ function PageSlot({ active, id, bleed, children }: PageSlotProps): JSX.Element {
           };
       }}
     >
-      <WorkspaceActivity active={active}>{children}</WorkspaceActivity>
+      <WorkspaceActivity active={active}>{render(location)}</WorkspaceActivity>
     </div>
   );
-}
+});
 
 /** 방문한 화면만 만들고 비활성 화면의 주소를 고정하여 뒤로가기와 메뉴 이동 중 초안을 보존합니다. */
 export function RetainedWorkspace({
@@ -90,13 +96,9 @@ export function RetainedWorkspace({
           key={page.id}
           id={page.id}
           active={page.id === id}
-          bleed={workspacePageBleeds(
-            page.location.pathname,
-            page.location.search,
-          )}
-        >
-          {render(page.location)}
-        </PageSlot>
+          location={page.location}
+          render={render}
+        />
       ))}
     </>
   );

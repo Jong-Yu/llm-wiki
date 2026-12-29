@@ -16,12 +16,20 @@ type LineComparisonProps = {
   hideSummary?: boolean;
   showFull?: boolean;
 };
+type InlineParts = [string, string, string];
 type LineCellProps = {
   line: ComparedLine | undefined;
   other: ComparedLine | undefined;
   side: 'before' | 'after';
   changed: boolean;
   offset: number;
+  /** 짝이 있는 바뀐 줄의 앞·바뀐 곳·뒤입니다. */
+  parts: InlineParts | null;
+};
+type LineRowProps = {
+  row: ComparisonRow;
+  leftOffset: number;
+  rightOffset: number;
 };
 const PAGE = 120;
 
@@ -32,9 +40,8 @@ function LineCell({
   side,
   changed,
   offset,
+  parts,
 }: LineCellProps): JSX.Element {
-  const parts =
-    line && changed && other ? inlineChange(line.text, other.text) : null;
   // 시안 DH-07: 줄 끝 표시는 줄 끝만 다를 때(또는 짝 없는 줄의 특이한 끝)만 보입니다.
   const showEnding =
     !!line &&
@@ -95,6 +102,45 @@ function LineCell({
   );
 }
 
+/** 한 행의 이전·이후 줄입니다. 앞뒤 공통 글은 짝마다 한 번만 찾습니다. */
+function LineRow({ row, leftOffset, rightOffset }: LineRowProps): JSX.Element {
+  const { before, after } = row;
+  const changed = row.kind === 'change';
+  const parts =
+    changed && before && after ? inlineChange(before.text, after.text) : null;
+  const afterParts: InlineParts | null =
+    parts && after
+      ? [
+          parts[0],
+          after.text.slice(
+            parts[0].length,
+            after.text.length - parts[2].length,
+          ),
+          parts[2],
+        ]
+      : null;
+  return (
+    <div data-kind={row.kind}>
+      <LineCell
+        line={before}
+        other={after}
+        side="before"
+        offset={leftOffset}
+        changed={changed}
+        parts={parts}
+      />
+      <LineCell
+        line={after}
+        other={before}
+        side="after"
+        offset={rightOffset}
+        changed={changed}
+        parts={afterParts}
+      />
+    </div>
+  );
+}
+
 /** 변경 구간과 문맥을 페이지로 표시해 큰 입력에서도 DOM 크기를 제한합니다. */
 export function LineComparison({
   left,
@@ -118,9 +164,6 @@ export function LineComparison({
   const [expanded, setAll] = useState(false);
   const all = showFull || expanded;
   const heading = useRef<HTMLHeadingElement>(null);
-  const changedRows = diff.rows.filter(
-    (row: ComparisonRow): boolean => row.kind === 'change',
-  ).length;
   const active = Math.min(position, Math.max(0, diff.changes.length - 1));
   const change = diff.changes[active];
   const start = all || !change ? 0 : Math.max(0, change.start - context);
@@ -148,7 +191,7 @@ export function LineComparison({
           tabIndex={-1}
           className={hideSummary ? styles.srOnly : undefined}
         >
-          {changedRows > 0 ? `바뀐 줄 ${changedRows}개` : '바뀐 줄 없음'}
+          {diff.changed > 0 ? `바뀐 줄 ${diff.changed}개` : '바뀐 줄 없음'}
           {change && !all && (
             <span className={styles.note}>· 앞뒤 {context}줄 함께</span>
           )}
@@ -211,7 +254,7 @@ export function LineComparison({
         </p>
       )}
       <div className={styles.box}>
-        <div className={`${styles.titles} ${styles.srOnly}`}>
+        <div className={styles.srOnly}>
           <strong>− {leftTitle}</strong>
           <strong>+ {rightTitle}</strong>
         </div>
@@ -231,26 +274,12 @@ export function LineComparison({
           {diff.rows
             .slice(offset, Math.min(end, offset + PAGE))
             .map((row: ComparisonRow, index: number): JSX.Element => (
-              <div
-                className={styles.row}
-                data-kind={row.kind}
+              <LineRow
                 key={offset + index}
-              >
-                <LineCell
-                  line={row.before}
-                  other={row.after}
-                  side="before"
-                  offset={leftOffset}
-                  changed={row.kind === 'change'}
-                />
-                <LineCell
-                  line={row.after}
-                  other={row.before}
-                  side="after"
-                  offset={rightOffset}
-                  changed={row.kind === 'change'}
-                />
-              </div>
+                row={row}
+                leftOffset={leftOffset}
+                rightOffset={rightOffset}
+              />
             ))}
         </div>
         {pages > 1 && (

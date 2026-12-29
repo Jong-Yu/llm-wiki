@@ -31,6 +31,14 @@ type ScopedRegistrationReadingProps = RegistrationReadingDocumentProps & {
 };
 type ReadingState = { loaded: boolean; notice: ReadingStatus | null };
 
+const noticeLabels: Readonly<Record<ReadingStatus, string>> = {
+  complete: '등록 완료',
+  paused: '본문 저장됨 · 온톨로지 구성 중단',
+  unknown: '본문 저장됨 · 진행 상태 확인 필요',
+  waiting: '본문 저장됨 · 온톨로지 구성 대기',
+  working: '본문 저장됨 · 온톨로지 구성 중',
+};
+
 /** 문서 진행에서 전달한 단일 작업 참조만 읽으며 일반 문서 진입에는 안내를 만들지 않습니다. */
 export function registrationReadingReference(
   state: unknown,
@@ -205,16 +213,6 @@ function ScopedRegistrationReading({
         문서를 준비하고 있습니다…
       </p>
     );
-  const label =
-    state.notice === 'complete'
-      ? '등록 완료'
-      : state.notice === 'paused'
-        ? '본문 저장됨 · 온톨로지 구성 중단'
-        : state.notice === 'unknown'
-          ? '본문 저장됨 · 진행 상태 확인 필요'
-          : state.notice === 'waiting'
-            ? '본문 저장됨 · 온톨로지 구성 대기'
-            : '본문 저장됨 · 온톨로지 구성 중';
   return (
     <>
       {state.notice !== null && (
@@ -223,7 +221,7 @@ function ScopedRegistrationReading({
             name={state.notice === 'complete' ? 'circle-check' : 'clock'}
             size={16}
           />
-          <span>{label}</span>
+          <span>{noticeLabels[state.notice]}</span>
           <Link to={progress.path}>진행 상세</Link>
         </div>
       )}

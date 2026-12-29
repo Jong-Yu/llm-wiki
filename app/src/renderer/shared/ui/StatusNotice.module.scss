@@ -49,11 +49,6 @@
   margin-top: 1px;
 }
 
-// 동작 버튼을 본문 아래 전체 폭으로 내립니다.
-.stacked .action {
-  flex-basis: 100%;
-}
-
 // 둥근 테두리 상자: 바탕과 테두리를 의미 색으로 옅게 칠합니다.
 .box {
   border: 1px solid var(--notice-border);

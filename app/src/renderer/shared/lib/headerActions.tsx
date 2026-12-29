@@ -13,7 +13,7 @@ const HeaderTitleContext = createContext<HTMLElement | null | undefined>(
 );
 type HeaderActionsProviderProps = {
   node: HTMLElement | null;
-  titleNode?: HTMLElement | null;
+  titleNode: HTMLElement | null;
   children: ReactNode;
 };
 type HeaderActionsProps = { children: ReactNode };

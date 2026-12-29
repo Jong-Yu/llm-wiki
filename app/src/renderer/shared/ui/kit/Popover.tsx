@@ -13,19 +13,16 @@ export function Popover(
 export const PopoverTrigger = PopoverPrimitive.Trigger;
 export const PopoverClose = PopoverPrimitive.Close;
 
-type PopoverContentProps = ComponentProps<typeof PopoverPrimitive.Content> & {
-  container?: HTMLElement | null;
-};
+type PopoverContentProps = ComponentProps<typeof PopoverPrimitive.Content>;
 
 export function PopoverContent({
   className,
   align = 'start',
   sideOffset = 4,
-  container,
   ...props
 }: PopoverContentProps): JSX.Element {
   return (
-    <PopoverPrimitive.Portal container={usePortalContainer(container)}>
+    <PopoverPrimitive.Portal container={usePortalContainer()}>
       <PopoverPrimitive.Content
         data-slot="popover-content"
         align={align}

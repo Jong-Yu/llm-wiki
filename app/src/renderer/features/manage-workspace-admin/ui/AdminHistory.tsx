@@ -27,7 +27,7 @@ import {
 import { readAdminHistory } from '../api/admin.api';
 import type { AdminError } from '../api/admin.api';
 import { asAdminError } from '../model/useAdminOverview';
-import { describeEvent, shortTime } from '../model/permissions';
+import { describeEvent, displayNames, shortTime } from '../model/permissions';
 
 /** 기록 종류마다 행 앞에 붙는 아이콘입니다. */
 const EVENT_ICONS: Readonly<Record<AdminEvent['kind'], LucideIcon>> = {
@@ -89,6 +89,10 @@ export function AdminHistory({
         description="공간을 만들거나 사람·권한을 바꾸면 여기에 남습니다."
       />
     );
+  const names = {
+    users: displayNames(overview.users),
+    workspaces: displayNames(overview.tenants),
+  };
   return (
     <Table aria-label="변경 기록">
       <TableHeader>
@@ -99,7 +103,7 @@ export function AdminHistory({
       </TableHeader>
       <TableBody>
         {state.events.map((event: AdminEvent, index: number): JSX.Element => {
-          const text = describeEvent(event, overview);
+          const text = describeEvent(event, names);
           const Icon = EVENT_ICONS[event.kind];
           return (
             <TableRow key={`${event.at}:${index}`}>

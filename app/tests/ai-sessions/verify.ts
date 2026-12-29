@@ -32,8 +32,8 @@ import type {
   QuestionReceipt,
 } from '@contracts/questionRuns.contract';
 import {
+  workspaceBreadcrumb,
   workspacePageKey,
-  workspaceParentLocation,
 } from '../../src/renderer/app/workspaceNavigation';
 
 const original = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -646,7 +646,7 @@ try {
     workspacePageKey('/document', '?path=a.md&tab=history'),
   );
   assert.equal(
-    workspaceParentLocation('/analysis-proposals', '?document=a.md'),
+    workspaceBreadcrumb('/analysis-proposals', '?document=a.md').at(-2)?.to,
     '/document?path=a.md',
   );
   assert.equal(workspacePageKey('/unknown', ''), 'not-found');

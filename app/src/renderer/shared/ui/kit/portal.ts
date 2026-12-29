@@ -6,9 +6,6 @@ import { createContext, useContext } from 'react';
  */
 export const PortalContainerContext = createContext<HTMLElement | null>(null);
 
-export function usePortalContainer(
-  container?: HTMLElement | null,
-): HTMLElement | undefined {
-  const provided = useContext(PortalContainerContext);
-  return container ?? provided ?? undefined;
+export function usePortalContainer(): HTMLElement | undefined {
+  return useContext(PortalContainerContext) ?? undefined;
 }
