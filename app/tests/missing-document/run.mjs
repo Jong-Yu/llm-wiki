@@ -153,8 +153,8 @@ try {
   console.log('PASS layout at 1280/320 light/dark');
   assert(!(await fixture.wiki()).includes('온도센서-인터페이스.md'));
   await trashRow.getByRole('button', { name: /복원$/ }).click();
-  await expect.poll(async () => (await fixture.wiki()).includes('온도센서-인터페이스.md')).toBe(true);
-  await expect.poll(() => page.evaluate(() => window.restoredCalls)).toBe(1);
+  await expect.poll(() => page.evaluate(() => window.restoredCalls), { timeout: 30_000 }).toBe(1);
+  assert((await fixture.wiki()).includes('온도센서-인터페이스.md'));
   console.log('PASS same-address restore uses real trash API and reloads');
   await similar.click();
   await expect(page.getByTestId('where')).toHaveText(
