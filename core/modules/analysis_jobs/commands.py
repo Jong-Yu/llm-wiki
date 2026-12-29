@@ -116,8 +116,12 @@ def create(self, *, tenant, user_id, request_id, source_id, source_version, sour
                                  "state_revision": snapshot["state_revision"]})
             except FileNotFoundError:
                 captured.append({"document": document, "source_revision": None, "state_revision": None})
-        if registration is not None and any(target["source_revision"] is not None for target in captured):
-            raise JobConflictError("document_exists")
+        if registration is not None:
+            if "base" in registration:
+                from .document_update import freeze_base
+                registration = freeze_base(self, registration, targets[0], captured[0]["source_revision"], source)
+            elif captured[0]["source_revision"] is not None:
+                raise JobConflictError("document_exists")
         now, job_id = self._now(), uuid4().hex
         self._job_paths[job_id] = analysis_job_root(self.store.data_dir, user_id, job_id)
         job = {"schema_version": 1, "job_id": job_id, "tenant": tenant, "user_id": user_id,

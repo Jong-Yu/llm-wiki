@@ -15,6 +15,40 @@ class CreateRegistration(Model):
     document: str = Field(min_length=1, max_length=4096)
     title: str = Field(min_length=1, max_length=200)
     conversion_ref: ConversionRef | None = None
+    # 비교 화면에서 확인한 현재 문서의 판본. 이 판본일 때만 같은 문서를 새 원본으로 이어 쓴다.
+    base_revision: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class PreviewRegistration(Model):
+    source_ref: RegistrationSourceRef
+    document: str = Field(min_length=1, max_length=4096)
+    title: str = Field(min_length=1, max_length=200)
+    conversion_ref: ConversionRef | None = None
+
+
+class SectionChange(Model):
+    kind: Literal["added", "removed", "changed"]
+    title: str
+    before: str
+    after: str
+    truncated: bool
+
+
+class RegistrationPreview(Model):
+    # new: 빈 이름, update: 같은 원본의 문서, occupied: 다른 문서가 쓰는 이름
+    status: Literal["new", "update", "occupied"]
+    document: str
+    base_revision: str | None = None
+    edited: bool = False
+    reviewed_count: int = 0
+    added: int = 0
+    removed: int = 0
+    changed: int = 0
+    unchanged: int = 0
+    changes: list[SectionChange] = []
+    truncated: bool = False
+    other_documents: list[str] = []
+    access: Access
 
 
 class EmptyQuery(Model):

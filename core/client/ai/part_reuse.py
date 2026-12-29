@@ -3,6 +3,7 @@
 묶음은 자기 범위만 읽고 따로 추출한다(D-190). 글·맥락·검토·규약·사용자 관점·AI 설정이 같은 묶음은 문서의 다른 곳이
 바뀌어도 입력이 같다. 여기서는 묶음 결과를 작업이 아닌 문서별로 보관하고, 밀린 줄 번호만 현재 판본으로 옮긴다.
 옮긴 결과도 현재 원문으로 전체 검사를 다시 통과해야 쓰며, 하나라도 맞지 않으면 그 묶음은 AI가 다시 추출한다.
+앞에 장이 끼어 제목의 번호와 목차만 달라진 묶음도 같은 방법으로 옮긴다(part_shift).
 """
 
 from copy import deepcopy
@@ -15,9 +16,10 @@ from uuid import uuid4
 
 from core.client.inputs import _local_bytes
 from core.client.transport import AnalysisClientError
+from core.common import numbered_sections
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.runtime.client_platform import private_directory, write_new
-from . import part_links, segmented_input
+from . import part_links, part_shift, segmented_input
 from .part_artifacts import MAX_ARTIFACT_BYTES, write_artifact
 
 MAX_ENTRY_BYTES = 8 * 1024 * 1024
@@ -58,18 +60,29 @@ def scope(manifest, *, document, adapter, part_characters, input_view, rules_vie
             "input_view": input_view, "rules_view": rules_view}
 
 
+def _shape(text):
+    return tuple(numbered_sections.shape(text[start:end]) for start, end in numbered_sections.split(text))
+
+
 def _first_lines(source, part, coordinates):
     lines = segmented_input._line_view(source, part, coordinates)
     return {"number": lines[0]["number"], "last": lines[-1]["number"], "anchor": lines[0]["source_anchor_line"]}
 
 
-def rebase(entry, *, identity, lines):
-    """줄 번호와 판본 지문만 옮긴다. 주장·근거·판정은 바꾸지 않는다."""
+def rebase(entry, *, identity, lines, shift=None):
+    """줄 번호와 판본 지문만 옮긴다. 주장·근거·판정은 바꾸지 않는다.
+
+    shift가 있으면 제목 번호와 목차가 달라진 묶음이다. 절마다 다른 줄 이동과 바뀐 번호도 함께 옮긴다."""
     payload, before = deepcopy(entry["payload"]), entry["lines"]
     moved, anchored = lines["number"] - before["number"], lines["anchor"] - before["anchor"]
+    line = shift.line if shift else lambda number: number + moved
+    anchor = shift.anchor if shift else lambda number: number + anchored
+    if shift:
+        payload["submission"] = shift.renumber(payload["submission"])
+        payload["diagnostics"] = shift.renumber(payload["diagnostics"])
 
     def text(value):
-        def shift(match):
+        def replace(match):
             numbers = [int(match[1])] + ([int(match[3])] if match[3] else [])
             # 이 묶음의 줄을 가리키는 번호만 옮긴다. 표의 '3000행' 같은 다른 수는 그대로 둔다.
             if not all(before["number"] <= number <= before["last"] for number in numbers):
@@ -84,23 +97,22 @@ def rebase(entry, *, identity, lines):
             span = not prefix and match[3] and re.match(r"\s*행의", suffix)
             if not (marked or review or span):
                 raise ValueError("원문 줄 번호와 행 수를 구분할 수 없어 묶음을 다시 추출한다.")
-            return (match[2] or "").join(str(number + moved) for number in numbers)
-        return _LINES.sub(shift, value) if moved else value
+            return (match[2] or "").join(str(line(number)) for number in numbers)
+        return _LINES.sub(replace, value) if moved or shift else value
 
     pending = [payload["submission"]]
     while pending:
         value = pending.pop()
         if isinstance(value, dict):
             if value.get("kind") == "source_anchor":
-                value.update(source_revision=identity["source_revision"], start_line=value["start_line"] + anchored,
-                             end_line=value["end_line"] + anchored)
+                value.update(source_revision=identity["source_revision"], start_line=anchor(value["start_line"]),
+                             end_line=anchor(value["end_line"]))
             pending.extend(value.values())
         elif isinstance(value, list):
             pending.extend(value)
     report = payload["diagnostics"]
     for item in report["reviewed_ranges"] + [row["source"] for row in report["findings"] if row["source"] is not None]:
-        item["start_line"] += moved
-        item["end_line"] += moved
+        item["start_line"], item["end_line"] = line(item["start_line"]), line(item["end_line"])
     for key in ("warnings", "omissions", "unread_ranges"):
         report[key] = [text(value) for value in report[key]]
     for row in report["findings"]:
@@ -208,6 +220,8 @@ class PartStore:
     def __init__(self, root, key):
         self.root, self.key = root, key
         self.round, self.entries, self.found = None, {}, None
+        # 제목 번호와 목차를 뺀 모양으로 찾는 묶음. 글이 똑같은 묶음을 언제나 먼저 쓴다.
+        self.shapes = {}
 
     def open(self, source_revision):
         try:
@@ -233,8 +247,12 @@ class PartStore:
                     if (entry and path.name == f"part-{entry.get('sha256')}.json" and type(entry.get("characters")) is int
                             and entry.get("payload_sha256") == canonical_json_hash(entry.get("payload"))):
                         self.entries.setdefault(entry["sha256"], entry)
+            for entry in self.entries.values():
+                text = entry.get("text")
+                if type(text) is str and sha256(text.encode("utf-8")).hexdigest() == entry["sha256"]:
+                    self.shapes.setdefault(_shape(text), entry)
         except _FAILURES:
-            self.round, self.entries, self.found = None, {}, None
+            self.round, self.entries, self.found, self.shapes = None, {}, None, {}
         return self
 
     def links(self):
@@ -259,6 +277,10 @@ class PartStore:
         fresh_ends = {part["end"] for part in whole}
         starts = [body] + [match.start() + 1 for match in re.finditer(r"\n## ", source) if match.start() + 1 > body]
         sizes = sorted({entry["characters"] for entry in self.entries.values()}, reverse=True)
+        sections = [(body + first, body + last) for first, last in numbered_sections.split(source[body:])]
+        section_at = {first: index for index, (first, _) in enumerate(sections)}
+        shapes = [numbered_sections.shape(source[first:last]) for first, last in sections]
+        lengths = sorted({len(key) for key in self.shapes}, reverse=True)
         kept, at = [], body
 
         def match(start):
@@ -270,6 +292,10 @@ class PartStore:
                 digest = sha256(source[start:end].encode("utf-8")).hexdigest()
                 if digest in self.entries:
                     return end
+            first = section_at.get(start)
+            for length in lengths if first is not None else ():
+                if first + length <= len(sections) and tuple(shapes[first:first + length]) in self.shapes:
+                    return sections[first + length - 1][1]
             return None
 
         pending = iter(starts)
@@ -298,11 +324,16 @@ class PartStore:
         return [segmented_input.part_range(source, index, start, end) for index, (start, end) in enumerate(ranges)]
 
     def find(self, part, *, source, coordinates, identity):
-        entry = self.entries.get(part["sha256"])
-        if entry is None:
-            return None
+        entry, shift = self.entries.get(part["sha256"]), None
         try:
-            return {"payload": rebase(entry, identity=identity, lines=_first_lines(source, part, coordinates)),
+            lines = _first_lines(source, part, coordinates)
+            if entry is None:
+                text = source[part["start"]:part["end"]]
+                entry = self.shapes.get(_shape(text))
+                if entry is None:
+                    return None
+                shift = part_shift.Shift(entry["text"], text, before_lines=entry["lines"], after_lines=lines)
+            return {"payload": rebase(entry, identity=identity, lines=lines, shift=shift),
                     "execution": entry["execution"]}
         except _FAILURES:
             return None
@@ -313,6 +344,7 @@ class PartStore:
         try:
             write_new(self.round / f"part-{part['sha256']}.json", canonical_json_bytes({
                 "sha256": part["sha256"], "characters": part["end"] - part["start"],
+                "text": source[part["start"]:part["end"]],
                 "lines": _first_lines(source, part, coordinates), "payload": payload,
                 "payload_sha256": canonical_json_hash(payload), "execution": execution}))
         except _FAILURES:

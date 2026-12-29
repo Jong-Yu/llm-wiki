@@ -20,7 +20,7 @@ from core.api.schemas import Envelope
 from core.api.concurrency import run_owned_thread
 from core.modules.access.policy import AccessScope
 from core.modules.analysis_jobs.store import JobStore
-from .schemas import Cancel, CreatedJob, CreateJob, CreateRegistration, EmptyQuery, FindQuery, FoundJobs, Heartbeat, Job, JobPage, ListQuery
+from .schemas import Cancel, CreatedJob, CreateJob, CreateRegistration, EmptyQuery, FindQuery, FoundJobs, Heartbeat, Job, JobPage, ListQuery, PreviewRegistration, RegistrationPreview
 
 
 router = APIRouter(tags=["analysis-jobs"])
@@ -53,6 +53,9 @@ async def mutate(request, scope, token, model, operation, *, job_id=None):
     if operation in {"create", "create_registration"}:
         status = 202 if result["state"] == "pending_reconcile" else 200 if result["replayed"] else 201
         payload = Envelope[CreatedJob].model_validate(envelope({**result, "access": access}))
+    elif operation == "registration_preview":
+        status = 200
+        payload = Envelope[RegistrationPreview].model_validate(envelope({**result, "access": access}))
     else:
         status = 200
         payload = Envelope[Job].model_validate(envelope({**result, "access": access}))
@@ -76,6 +79,15 @@ async def create_registration(request: Request, query: Annotated[EmptyQuery, Que
                               scope: Annotated[AccessScope, Depends(authorize_source)],
                               token: Annotated[str, Depends(credential)]):
     return await mutate(request, scope, token, CreateRegistration, "create_registration")
+
+
+@router.post("/analysis-jobs/registration-preview", response_model=Envelope[RegistrationPreview],
+             openapi_extra=body_schema(PreviewRegistration))
+async def preview_registration(request: Request, query: Annotated[EmptyQuery, Query()],
+                               scope: Annotated[AccessScope, Depends(authorize_source)],
+                               token: Annotated[str, Depends(credential)]):
+    """등록하면 바뀔 곳을 미리 견준다. 문서나 작업을 저장하지 않는다."""
+    return await mutate(request, scope, token, PreviewRegistration, "registration_preview")
 
 
 # 현재 사용자 범위의 작업 페이지를 조회한다. cursor와 scope_key로 다른 범위의 페이지를 섞지 않는다.

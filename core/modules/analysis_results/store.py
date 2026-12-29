@@ -309,7 +309,8 @@ class _ResultSave:
         self.stage, self.document = payload["stage"], payload["document"]
         self.permission = inputs_limits.stage_permission(self.stage)
         self.wiki = self.stage == "prepare_wiki"
-        self.registered = registration(job) is not None
+        self.registration = registration(job)
+        self.registered = self.registration is not None
         self.authorship_entry_created = False
 
     def run(self):
@@ -433,8 +434,15 @@ class _ResultSave:
         if self.wiki:
             if self.registered:
                 # 기준을 다시 잡아도 최초 등록 후 사람이 편집한 판본은 변환본으로 교체할 수 없다.
-                first = records.read(self.jobs, self.jobs.job_root(self.job["job_id"]) / "conversion.json")["first_markdown"]
+                conversion = records.read(self.jobs, self.jobs.job_root(self.job["job_id"]) / "conversion.json")
+                first = conversion["first_markdown"]
                 if first is not None and (first["document"] != self.document or first["revision"] != self.source_revision):
+                    raise ResultError("conflict")
+                # 이어 쓰는 등록은 사용자가 비교해 본 판본 위에만 저장한다. 그 뒤의 편집을 덮지 않는다.
+                base = self.registration.get("base")
+                expected = base["revision"] if base else None
+                # 본문은 저장됐지만 완료 기록만 끊긴 재실행은 이미 저장한 같은 본문 위에서 이어 간다.
+                if first is None and self.source_revision not in (expected, conversion["planned_document_revision"]):
                     raise ResultError("conflict")
             return
         if "wiki" in self.job["outputs"]:
