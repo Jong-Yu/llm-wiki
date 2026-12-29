@@ -6,7 +6,7 @@
 from core.modules.documents.store import DocumentSnapshot
 from core.modules.ontology.storage import source_fields
 from .capture_errors import _empty_graph
-from core.common.json_codec import canonical_json_hash as _hash
+from core.modules.reviews.state import _state_revision
 from core.modules.ontology.snapshots import _query_snapshot
 from core.modules.ontology.snapshots import _stored_graph
 from copy import deepcopy
@@ -118,7 +118,7 @@ def _dependency_document(self, document, full, purpose, required_by):
     result = {"raw": self.raw.get(("source", document)), "content": entry["content"], "row": base}
     if full:
         result.update(full={**base, "graph_revision": entry["graph_revision"], "review_revision": entry["review_revision"],
-                           "state_revision": entry["state_revision"] or _hash({key: entry[key] for key in ("document", "source_revision", "graph_revision", "review_revision", "history_revision")}),
+                           "state_revision": entry["state_revision"] or _state_revision(entry),
                            "graph_status": entry["machine_graph"]["status"], "references": []},
                       snapshot=entry["snapshot"])
     return result

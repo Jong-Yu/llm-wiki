@@ -9,13 +9,12 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 from copy import deepcopy
-from hashlib import sha256
 from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from . import contracts
 from .contracts import ReviewConflictError, ReviewValidationError
 from .values import _token, _reason, _actor, _input, _target_entities
-from .state import _is_policy, _epoch
+from .state import _is_policy, _epoch, _saved_tokens
 
 
 def _append_locked(self, document, source, graph_raw, ledger, tokens, event, before_commit, cleanup_failures):
@@ -31,9 +30,7 @@ def _append_locked(self, document, source, graph_raw, ledger, tokens, event, bef
     if before_commit is not None:
         before_commit()
     encoded = self._commit_locked(document, ledger, cleanup_failures)
-    tokens["review_revision"] = sha256(encoded).hexdigest()
-    tokens["state_revision"] = _hash({key: value for key, value in tokens.items() if key != "state_revision"})
-    return self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
+    return self._render(source, graph_raw, ledger, _saved_tokens(tokens, encoded), actor["domain"], actor["viewpoint"])
 
 
 def _mutate(self, document, *, action, claim_id, event_id, expected_state_revision,
@@ -51,7 +48,7 @@ def _mutate(self, document, *, action, claim_id, event_id, expected_state_revisi
             if tokens["state_revision"] != expected_state_revision:
                 raise ReviewConflictError(document, expected_state_revision, tokens["state_revision"])
             snapshot = self._render(source, graph_raw, ledger, tokens, policies=False)
-            if snapshot["status"] != "ready" or snapshot["machine_graph"].get("schema_version") not in (3, 4, 5, 6):
+            if snapshot["status"] != "ready" or snapshot["machine_graph"].get("schema_version") not in contracts.SCHEMA_VERSIONS:
                 raise ReviewValidationError("Review requires a current v3, v4 or v5 extraction")
             undone = None
             if action == "undo":

@@ -347,7 +347,7 @@ class TemplateParts(unittest.TestCase):
                 f'<w:p><w:r><w:t>[작성 {i}]</w:t></w:r></w:p>' for i in range(65))
             + '<w:sectPr/></w:body></w:document>'})
         template = TemplateStore(fixture.scope).save(request_id=uuid4().hex,name='큰 양식',instructions='조건 보존',
-            filename='form.docx',content=original,before_commit=lambda:None)['template']
+            filename='form.docx',content=original,before_commit=lambda:None)[0]['template']
         fixture.template_ref = {key:template[key] for key in ('id','revision')}
         detail = fixture.get(f"/templates/{template['id']}/versions/{template['revision']}")
         question = snapshot_question(detail)

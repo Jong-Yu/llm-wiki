@@ -30,7 +30,7 @@ from core.modules.ontology.storage import document_identity, legacy_key
 from core.modules.ontology.store import OntologyStore
 from core.common.json_codec import canonical_json_hash as _hash
 from core.modules.reviews.store import ReviewStore
-from core.modules.reviews.contracts import MAX_REVIEW_BYTES, MAX_HISTORY_ENTRIES
+from core.modules.reviews.contracts import MAX_REVIEW_BYTES, MAX_HISTORY_ENTRIES, SCHEMA_VERSIONS
 from core.modules.correspondences.store import CorrespondenceStore
 from core.modules.correspondences.schema import identifier
 from core.modules.correspondences.capture import _Capture
@@ -469,7 +469,7 @@ def _inspect(tree, tenant):
             if snapshot["status"] == "unavailable":
                 raise TransitionCheckError("graph_reader_invalid")
             ledger, tokens = reviews._captured_state(document, source, graph_raw, review_raw, history)
-            if snapshot["status"] == "ready" and snapshot["machine_graph"].get("schema_version") in (3, 4, 5, 6):
+            if snapshot["status"] == "ready" and snapshot["machine_graph"].get("schema_version") in SCHEMA_VERSIONS:
                 reviews._validate_all_layers(source, graph_raw, ledger, tokens)
         except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError) as error:
             tree.issue(str(error) if isinstance(error, TransitionCheckError) else "document_reader_invalid", document)

@@ -1,15 +1,8 @@
-"""검증한 전체 검토 원장에서 목록·단건 응답만 골라낸다.
+"""검증이 끝난 전체 검토 조회에서 한 주장의 응답만 골라낸다.
 
 원장을 먼저 자르면 앞선 판단과 되돌림을 잃을 수 있으므로 ReviewStore.query가
-전체 이력을 검증한 뒤 마지막 출력 단계에서만 페이지를 나눈다.
+전체 이력을 검증한 뒤 마지막 출력 단계에서만 줄인다.
 """
-
-from core.modules.reviews.store import ReviewStore
-
-
-def _snapshot(store, document, domain, viewpoint):
-    """현재 원문·그래프·전체 원장이 함께 검증된 응답을 얻는다."""
-    return ReviewStore(store).query(document, domain=domain, viewpoint=viewpoint)
 
 
 def focus_claim(value, claim_id):

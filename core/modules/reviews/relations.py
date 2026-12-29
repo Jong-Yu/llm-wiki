@@ -5,7 +5,6 @@
 """
 from copy import deepcopy
 from datetime import datetime, timezone
-from hashlib import sha256
 from uuid import uuid4
 
 from core.common.cleanup import cleanup_details
@@ -14,7 +13,7 @@ from core.modules.ontology.context import _context_selection
 from .contracts import ReviewConflictError, ReviewValidationError, ReviewCorruptError
 from . import contracts
 from .values import _actor, _reason, _token, _target_entities
-from .state import _epoch, _scope
+from .state import _epoch, _saved_tokens, _scope
 from .cleanup_state import identifier
 
 FIELDS = {"id", "action", "kind", "request_id", "request_hash", "claim_id", "value", "entities", "scope",
@@ -78,7 +77,7 @@ def validate(owner, ledger):
         previous = event['hash']
 
 
-def project(owner, source, snapshot, ledger, *, policies=True):
+def project(owner, source, snapshot, ledger, entities, *, policies=True):
     """원시 claims/history를 보존하고 현재 유효 관계와 별도 추가 기록을 제공한다."""
     entries = ledger.get('relation_events', [])
     undone = {event['undo_of'] for event in entries if event['action'] == 'relation_undo'}
@@ -95,7 +94,6 @@ def project(owner, source, snapshot, ledger, *, policies=True):
         # 다른 관점의 현재 추가도 저장된 개체와 실제 근거의 무결성을 검사한다.
         if current:
             machine = snapshot['machine_graph']
-            entities = {entity['id']: entity for entity in machine['entities']}
             if any(entities.get(entity['id']) != entity for entity in event['entities']):
                 raise ReviewCorruptError('Authored endpoints differ from current generation')
             if event['kind'] == 'source':
@@ -178,7 +176,7 @@ class RelationStore:
                     raise ReviewConflictError(document, expected_state_revision, tokens['state_revision'])
                 snapshot = self.reviews._render(source, raw, ledger, tokens, **self.scope)
                 machine = snapshot['machine_graph']
-                if snapshot['status'] != 'ready' or machine.get('schema_version') not in (3, 4, 5, 6):
+                if snapshot['status'] != 'ready' or machine.get('schema_version') not in contracts.SCHEMA_VERSIONS:
                     raise ReviewValidationError('A current extraction is required')
                 identifier_value = uuid4().hex
                 entries = ledger.setdefault('relation_events', [])
@@ -216,8 +214,7 @@ class RelationStore:
                 self.reviews._validate_all_layers(source, raw, ledger, tokens)
                 if before_commit is not None: before_commit()
                 encoded = self.reviews._commit_locked(document, ledger, failures)
-                tokens['review_revision'] = sha256(encoded).hexdigest()
-                revision = digest({key: value for key, value in tokens.items() if key != 'state_revision'})
+                revision = _saved_tokens(tokens, encoded)['state_revision']
         except Exception as error:
             if failures: error.cleanup_failures = tuple(failures)
             raise

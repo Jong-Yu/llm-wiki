@@ -29,14 +29,14 @@ def _check_saved_value(document, value, collection, entities, source_revision):
     _stored_graph(_encode(graph), document)
 
 
-def _validate_active_event(self, source, machine, event):
+def _validate_active_event(source, machine, event, entities=None):
     """Recheck current review evidence just as the machine cache is checked.
 
     Hashes detect accidental alteration; they are not authentication against
     an administrator who can rewrite the ledger and recompute its chain.
     """
     try:
-        actual_entities = {entity["id"]: entity for entity in machine["entities"]}
+        actual_entities = {entity["id"]: entity for entity in machine["entities"]} if entities is None else entities
         for entity in event["target"]["entities"]:
             if actual_entities.get(entity["id"]) != entity:
                 raise ReviewValidationError("Active review entity differs from its generation")

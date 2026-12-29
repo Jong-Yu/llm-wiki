@@ -21,6 +21,9 @@ _ID = re.compile(r"[a-z][a-z0-9_-]{0,63}")
 
 _UUID = re.compile(r"[0-9a-f]{32}")
 
+# 검토할 수 있는 그래프 형식. 추출 제출 규약의 목록과 따로 정한다.
+SCHEMA_VERSIONS = (3, 4, 5, 6)
+
 _COLLECTIONS = ("relations", "attributes", "relation_candidates")
 
 _ACTIONS = {"accept", "edit", "reject", "defer"}

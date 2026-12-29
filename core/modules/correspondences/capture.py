@@ -106,6 +106,7 @@ class _Capture:
             from core.modules.ontology.errors import OntologyCorruptError
             from core.modules.ontology import constants as ontology_limits
             from core.modules.reviews.contracts import ReviewCorruptError, MAX_REVIEW_BYTES
+            from core.modules.reviews.state import _state_revision
             graph_raw = self.read(owner.ontology._path(document), ontology_limits.MAX_ONTOLOGY_BYTES, corrupt=OntologyCorruptError)
             review_raw = self.read(owner.reviews._path(document), MAX_REVIEW_BYTES, corrupt=ReviewCorruptError)
             result["graph_review_bytes"] = len(graph_raw or b"") + len(review_raw or b"")
@@ -117,7 +118,7 @@ class _Capture:
                     _stored_graph(graph_raw, document)
                 owner.reviews._ledger(review_raw, document)
                 tokens = {"document": document, "source_revision": None, "graph_revision": None if graph_raw is None else sha256(graph_raw).hexdigest(), "review_revision": None if review_raw is None else sha256(review_raw).hexdigest(), "history_revision": base["history_revision"]}
-                tokens["state_revision"] = _hash(tokens)
+                tokens["state_revision"] = _state_revision(tokens)
             else:
                 from core.modules.documents.store import DocumentSnapshot
                 source = DocumentSnapshot(result["content"], base["source_revision"])

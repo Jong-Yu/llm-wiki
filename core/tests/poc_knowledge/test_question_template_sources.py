@@ -52,7 +52,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
                 for number in range(1, 40)) + "\n"
             source = self.store.save(document, content, expected_revision=None)
             OntologyStore(self.store).generate(document, source.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
-        saved = TemplateStore(self.scope).save(request_id=uuid4().hex, name="시험 양식", instructions="원문 전체 사용",
+        saved, _ = TemplateStore(self.scope).save(request_id=uuid4().hex, name="시험 양식", instructions="원문 전체 사용",
             filename="form.txt", content=b"Title: {{title}}", before_commit=lambda: None)
         self.template_ref = {key: saved["template"][key] for key in ("id", "revision")}
 
@@ -298,7 +298,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
         (other_root / "wiki").mkdir(parents=True)
         other_scope = replace(self.scope, tenant="other-tenant", store=WikiStore(other_root))
         foreign = TemplateStore(other_scope).save(request_id=uuid4().hex, name="별도", instructions="",
-            filename="other.txt", content=b"other", before_commit=lambda: None)["template"]
+            filename="other.txt", content=b"other", before_commit=lambda: None)[0]["template"]
         self.post(url, {**raw, "template_ref": {key: foreign[key] for key in ("id", "revision")}}, 404)
         self.assertEqual(self.get(f"/conversations/{conversation['record']['id']}")["record"]["events"], [])
 

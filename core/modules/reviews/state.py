@@ -6,11 +6,26 @@
 # 이 파일의 작은 함수들은 파일을 읽지 않고 전달받은 dict에서 상태만 계산한다.
 # epoch는 원문·그래프·전체 이력의 묶음이다. 정책 활성 여부와 조건이 실제로 충족됐는지는 구분한다.
 from copy import deepcopy
+from hashlib import sha256
+
+from core.common.json_codec import canonical_json_hash
 from . import contracts
 
 
 def _is_policy(event):
     return event.get("action") in contracts._POLICY_ACTIONS
+
+
+def _state_revision(basis):
+    """원문·그래프·원장·이력 판본을 묶은 상태 판본. 함께 전달된 다른 값은 넣지 않는다."""
+    return canonical_json_hash({name: basis[name] for name in (
+        "document", "source_revision", "graph_revision", "review_revision", "history_revision")})
+
+
+def _saved_tokens(tokens, encoded):
+    """방금 공개한 원장 바이트를 기준으로 한 저장 뒤의 판본."""
+    saved = {**tokens, "review_revision": sha256(encoded).hexdigest()}
+    return {**saved, "state_revision": _state_revision(saved)}
 
 
 def _source_layer_matches(ledger, domain, viewpoint):

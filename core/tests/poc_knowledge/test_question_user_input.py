@@ -78,7 +78,7 @@ class QuestionUserInputTests(ServerFixture):
 
     def test_wait_releases_lease_and_resume_keeps_original_question_basis_and_template(self):
         template = TemplateStore(self.scope).save(request_id=uuid4().hex, name="보고서", instructions="조건을 보존하세요",
-            filename="form.txt", content=b"Title: {{title}}", before_commit=lambda: None)["template"]
+            filename="form.txt", content=b"Title: {{title}}", before_commit=lambda: None)[0]["template"]
         reference = {key: template[key] for key in ("id", "revision")}
         initial = self.start(template_ref=reference)
         conversation, answer = self.ask(initial)

@@ -15,7 +15,7 @@ from core.common.json_codec import canonical_json_bytes, canonical_json_hash as 
 from . import contracts
 from .contracts import ReviewCorruptError, ReviewLimitError, ReviewConflictError
 from .values import _token
-from .state import _source_layer_matches
+from .state import _source_layer_matches, _state_revision
 
 
 @dataclass(frozen=True)
@@ -119,7 +119,7 @@ def _captured_state(self, document, source, graph_raw, ledger_raw, history_revis
               "graph_revision": None if graph_raw is None else sha256(graph_raw).hexdigest(),
               "review_revision": None if ledger_raw is None else sha256(ledger_raw).hexdigest(),
               "history_revision": history_revision}
-    tokens["state_revision"] = _hash(tokens)
+    tokens["state_revision"] = _state_revision(tokens)
     return ledger, tokens
 
 
@@ -131,7 +131,7 @@ def _query_captured(self, document, source, graph_raw, ledger_raw, history_revis
                and validated_capture.matches(self, document, source, graph_raw, ledger_raw, history_revision) else None)
     render_options = {} if machine is None else {"machine_capture": machine}
     result = self._render(source, graph_raw, ledger, tokens, domain, viewpoint, **render_options)
-    if result["status"] == "ready" and result["machine_graph"].get("schema_version") in (3, 4, 5, 6):
+    if result["status"] == "ready" and result["machine_graph"].get("schema_version") in contracts.SCHEMA_VERSIONS:
         try:
             source_layer = (result if _source_layer_matches(ledger, domain, viewpoint)
                 else self._render(source, graph_raw, ledger, tokens, policies=False, **render_options))
