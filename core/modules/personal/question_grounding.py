@@ -6,6 +6,7 @@ from core.common.sensitive import mask_basis
 from core.modules.knowledge.question_evidence import (QUESTION_SEARCH_POLICY,
                                                      SECTION_WINDOW_READ_POLICY, WHOLE_WINDOW_READ_POLICY,
                                                      read_evidence, resolve_evidence_ids)
+from core.modules.knowledge.linked_claims import linked_claims
 from core.modules.knowledge.pinned_scan import pinned_scan
 from core.modules.topics.evidence import TOPIC_ACTIONS, topic_evidence
 from .question_basis import QuestionBasisStore, is_basis_reference
@@ -26,6 +27,8 @@ PREFETCH_INSTRUCTIONS = (
 MAX_EVIDENCE_READS = 6
 # 답하기 전에 고정한 문서를 훑는 횟수. AI가 스스로 고르는 6번과 따로 센다.
 MAX_PINNED_SCANS = 4
+# 훑고 고른 뒤 온톨로지로 이어진 줄을 한 번 받는다. 이것도 따로 센다.
+AUTOMATIC_ACTIONS = {"pinned_scan", "linked_claims"}
 MAX_DIALOGUE_BYTES = 16 * 1024
 MAX_USER_DIALOGUE_BYTES = 24 * 1024
 MAX_USER_DIALOGUE_TOTAL_BYTES = 32 * 1024
@@ -179,7 +182,7 @@ class QuestionGrounding:
         """같은 검색을 처음 하기 전까지 준 근거 ID. 이어 읽는 쪽(next_offset)의 순서가 바뀌지 않게 한다."""
         served = []
         for event in events:
-            if event["query"]["action"] == "pinned_scan":
+            if event["query"]["action"] in AUTOMATIC_ACTIONS:
                 continue  # 훑은 구절은 AI가 고른 것만 답변에 쓴다. 검색에서 뒤로 보내지 않는다.
             if all(event["query"].get(key) == query.get(key) for key in ("action", "query", "material_id")):
                 break
@@ -203,12 +206,13 @@ class QuestionGrounding:
                 raise PersonalConflictError()
             events = [e for e in record["events"] if e.get("operation") == "evidence" and e.get("run_id") == payload["run_id"]]
             query, contract = payload["query"], record["data"]["output_contract"]
-            scanning = query["action"] == "pinned_scan"
+            scanning = query["action"] in AUTOMATIC_ACTIONS
             # 접수 때 고정한 상한을 쓴다. 이 필드가 없는 이전 작업은 기존 16회를 유지한다.
-            maximum = (contract.get("max_pinned_scans", 0) if scanning
+            maximum = ((1 if query["action"] == "linked_claims" else contract.get("max_pinned_scans", 0)) if scanning
                        else contract.get("max_source_reads", TEMPLATE_MAX_EVIDENCE_READS)
                        if record["data"].get("template_ref") else MAX_EVIDENCE_READS)
-            if sum((e["query"]["action"] == "pinned_scan") == scanning for e in events) >= maximum:
+            if sum(e["query"]["action"] == query["action"] if scanning else e["query"]["action"] not in AUTOMATIC_ACTIONS
+                   for e in events) >= maximum:
                 raise PersonalLimitError("The question evidence read limit was reached")
             full_basis = self._full_basis(record["data"]["basis"])
             source_query = {key: value for key, value in query.items() if key not in {"start_character", "character_count"}}
@@ -228,6 +232,10 @@ class QuestionGrounding:
                     raise ValueError("The frozen initial evidence is inconsistent")
             elif query["action"] == "dialogue":
                 result = self._dialogue(record, query)
+            elif query["action"] == "linked_claims":
+                asked = record["data"]["question"][:full_basis["retrieval"]["query_prefix_length"]]
+                from core.modules.knowledge.linked_claims import _control
+                result = (_control if query["query"] == "control" else linked_claims)(full_basis, asked, query.get("anchors") or [])
             elif scanning:
                 # 앱이 덧붙인 출력 형식 안내가 아니라 사용자가 쓴 질문으로 찾는다.
                 asked = record["data"]["question"][:full_basis["retrieval"]["query_prefix_length"]]
