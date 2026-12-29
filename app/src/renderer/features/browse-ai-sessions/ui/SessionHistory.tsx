@@ -12,7 +12,6 @@ import { useSessionCatalog } from '../model/useSessionCatalog';
 import { useSessionActivity } from '../model/useSessionActivity';
 import { useFinishedActivities } from '../model/useFinishedActivities';
 import { activityKey } from '../model/finishedActivities';
-import type { FinishedActivity } from '../model/finishedActivities';
 import {
   kindLabel,
   newestFirst,
@@ -75,29 +74,18 @@ export function SessionHistory(): JSX.Element {
   const finished = useFinishedActivities();
   const [kindFilter, setKindFilter] = useState<KindFilter>('all');
   // 아직 돌고 있거나 확인 전인 작업은 AI 세션 화면에 있으므로 여기서는 뺍니다.
-  const activeKeys = new Set(
-    (activity.snapshot?.activities ?? []).map(activityKey),
-  );
-  const finishedKeys = new Set(
-    finished.items
-      .filter(
-        (item: FinishedActivity): boolean => !activeKeys.has(activityKey(item)),
-      )
-      .map(activityKey),
+  const currentKeys = new Set(
+    [...(activity.snapshot?.activities ?? []), ...finished.items].map(
+      activityKey,
+    ),
   );
   const items = newestFirst(
     (model.page?.items ?? []).filter(
       (item: SessionItem): boolean =>
-        !activeKeys.has(activityKey(item)) &&
-        !finishedKeys.has(activityKey(item)) &&
+        !currentKeys.has(activityKey(item)) &&
         !notStarted(item) &&
         (kindFilter === 'all' || item.kind === kindFilter),
     ),
-  );
-  const hasMore = !!(
-    model.page?.cursors.analysis ||
-    model.page?.cursors.question ||
-    model.page?.cursors.comparison
   );
   const loading = model.busy && !model.page;
   return (
@@ -219,7 +207,7 @@ export function SessionHistory(): JSX.Element {
               </table>
             </div>
           )}
-          {hasMore && (
+          {model.hasMore && (
             <Button
               variant="secondary"
               className={styles.more}

@@ -2,6 +2,7 @@ import { sameAccess } from '@contracts/connection.contract';
 import { z } from 'zod';
 import type { WorkspaceScope } from '@contracts/workspace.contract';
 import type { ResultDraftRequest } from '@contracts/resultDrafts.contract';
+import { questionSaveUncertain } from '@contracts/questionRuns.contract';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 
 type ArtifactGenerationStatus =
@@ -16,20 +17,7 @@ export function artifactGenerationStatus(
   generation: QuestionDetail | null,
 ): ArtifactGenerationStatus {
   if (!generation) return 'none';
-  const confirmedRequest = generation.receipts.some(
-    (receipt: QuestionDetail['receipts'][number]): boolean =>
-      receipt.request_id === generation.local.requestId &&
-      receipt.saved !== null,
-  );
-  const unknownReceipt = generation.receipts.some(
-    (receipt: QuestionDetail['receipts'][number]): boolean =>
-      receipt.saved === null,
-  );
-  if (
-    (generation.local.requestId !== null && !confirmedRequest) ||
-    unknownReceipt
-  )
-    return 'unconfirmed';
+  if (questionSaveUncertain(generation)) return 'unconfirmed';
   const saved = generation.receipts.some(
     (receipt: QuestionDetail['receipts'][number]): boolean =>
       receipt.saved === true,

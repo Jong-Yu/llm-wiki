@@ -208,20 +208,6 @@ export function chatRunUnanswered(run: QuestionDetail): boolean {
     )
   );
 }
-/** 답변 저장 결과가 미확인인 실행은 새 요청으로 우회하지 않습니다. */
-export function chatRunUncertain(run: QuestionDetail): boolean {
-  return (
-    run.receipts.some(
-      (receipt: QuestionDetail['receipts'][number]): boolean =>
-        receipt.saved === null,
-    ) ||
-    (run.local.requestId !== null &&
-      !run.receipts.some(
-        (receipt: QuestionDetail['receipts'][number]): boolean =>
-          receipt.request_id === run.local.requestId && receipt.saved !== null,
-      ))
-  );
-}
 /** 로컬 프로세스와 서버 사용권 중 하나라도 살아 있으면 실행 중으로 표시합니다. */
 export function chatRunActive(run: QuestionDetail | null): boolean {
   return (

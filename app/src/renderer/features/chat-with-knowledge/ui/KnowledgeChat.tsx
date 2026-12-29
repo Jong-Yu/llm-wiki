@@ -1,3 +1,4 @@
+import { questionSaveUncertain } from '@contracts/questionRuns.contract';
 import { useTemplateCatalogQuery } from '@renderer/domains/templates';
 import { templatesGateway } from '@renderer/platform/templates';
 import { Icon } from '@renderer/shared/ui/Icon';
@@ -38,11 +39,7 @@ import {
   registeredTemplateId,
   splitTemplateResult,
 } from '../model/templateSnapshot';
-import {
-  chatRunActive,
-  chatRunAnswered,
-  chatRunUncertain,
-} from '../model/chatState';
+import { chatRunActive, chatRunAnswered } from '../model/chatState';
 import type { ChatThread, ChatTurn } from '../model/chatState';
 import {
   chatLocationForThread,
@@ -202,7 +199,7 @@ function ConnectedKnowledgeChat({
         ? splitTemplateResult(model.run.local.preview).body
         : splitOutputDirective(model.run.local.preview).body
       : '';
-  const uncertainRun = model.run !== null && chatRunUncertain(model.run);
+  const uncertainRun = model.run !== null && questionSaveUncertain(model.run);
   const uncertain = model.thread.startUnconfirmed || uncertainRun;
   const loading = model.loading || !model.ready;
   const disabled =

@@ -1,3 +1,4 @@
+import { questionSaveUncertain } from '@contracts/questionRuns.contract';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
 import { useAiConnection } from '@renderer/platform/aiConnection';
@@ -43,7 +44,6 @@ import {
   chatRunAnswered,
   chatRunStartable,
   chatRunUnanswered,
-  chatRunUncertain,
   chatTurns,
   emptyChat,
   QUESTION_LIMIT,
@@ -469,7 +469,7 @@ export function useKnowledgeChat(
         stateRef.current.pending ||
         thread.startUnconfirmed ||
         chatRunActive(run) ||
-        (run && chatRunUncertain(run))
+        (run && questionSaveUncertain(run))
       )
         throw new Error('이전 요청의 저장 상태를 먼저 확인해 주세요.');
       if (!access.permissions.includes('conversation_write'))
@@ -726,7 +726,7 @@ export function useKnowledgeChat(
       if (
         detail &&
         (chatRunActive(detail) ||
-          chatRunUncertain(detail) ||
+          questionSaveUncertain(detail) ||
           chatRunAnswered(detail))
       )
         throw new Error(

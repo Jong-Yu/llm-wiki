@@ -69,16 +69,6 @@ function activitySubtitle(item: AiActivity): string {
     : kindLabel(item.kind);
 }
 
-/** 끝난 작업에서 다시 열 주소를 만듭니다(실행 중 작업과 같은 규칙). */
-function finishedLocation(item: FinishedActivity): string | null {
-  return activityLocation({
-    ...item,
-    connectionId: '',
-    status: 'running',
-    startedAt: item.endedAt,
-  });
-}
-
 /**
  * 상태줄의 작업 트레이입니다. 진행 중·막 끝난 작업을 한 자리에서 보고 멈추거나 열며,
  * 상태줄이 항상 떠 있으므로 사라진 실행을 "끝난 작업"으로 기록하는 일도 맡습니다.
@@ -272,7 +262,7 @@ export function TaskTray({ connectionId }: TaskTrayProps): JSX.Element {
               );
             })}
             {ended.map((item: FinishedActivity): JSX.Element => {
-              const href = finishedLocation(item);
+              const href = activityLocation(item);
               const title =
                 (item.kind === 'question' ? titles?.get(item.id) : undefined) ??
                 activityTitle(item);

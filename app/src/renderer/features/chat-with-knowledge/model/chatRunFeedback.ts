@@ -1,15 +1,11 @@
+import { questionSaveUncertain } from '@contracts/questionRuns.contract';
 import type {
   QuestionCommentary,
   QuestionDetail,
   QuestionLocal,
 } from '@contracts/questionRuns.contract';
 import { isAiRuntimePreparationFailure } from '@contracts/runtime.contract';
-import {
-  chatRunActive,
-  chatRunAnswered,
-  chatRunUncertain,
-  chatTurns,
-} from './chatState';
+import { chatRunActive, chatRunAnswered, chatTurns } from './chatState';
 import type { ChatEnvelope, ChatRunNotice, ChatTurn } from './chatState';
 
 type ChatRunFailure = {
@@ -166,7 +162,8 @@ export function rememberChatRunNotice(
   previous: readonly ChatRunNotice[],
   detail: QuestionDetail,
 ): ChatRunNotice[] {
-  if (chatRunActive(detail) || chatRunUncertain(detail)) return [...previous];
+  if (chatRunActive(detail) || questionSaveUncertain(detail))
+    return [...previous];
   const status =
     detail.status === 'cancelled'
       ? 'cancelled'

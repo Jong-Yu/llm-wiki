@@ -7,14 +7,12 @@ import { workspaceGateway } from '@renderer/platform/workspace';
 import { resultDraftsGateway } from '@renderer/platform/resultDrafts';
 import { questionRunsGateway } from '@renderer/platform/questionRuns';
 import { createRecoverySlot } from '@renderer/platform/recovery';
-import {
-  exportMarkdownFile,
-  supportsMarkdownExport,
-} from '@renderer/platform/fileExports';
+import { exportMarkdownFile } from '@renderer/platform/fileExports';
 import { markdownExportRequestSchema } from '@contracts/fileExports.contract';
 import type { ExportFormat } from '@contracts/fileExports.contract';
 import type { RecoverySlot } from '@renderer/platform/recovery';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
+import type { WorkspaceScope } from '@contracts/workspace.contract';
 import {
   artifactDraftSchema,
   artifactRecoverySchema,
@@ -30,6 +28,9 @@ import type {
   DraftCommand,
   SavedArtifact,
 } from '../model/documentArtifact';
+
+/** 제공되는 환경에서만 화면의 Markdown 내보내기 행동을 엽니다. */
+export { supportsMarkdownExport as canDownloadArtifactMarkdown } from '@renderer/platform/fileExports';
 
 /** 연결에서 선택된 tenant/profile과 서버가 허용한 권한을 그대로 읽습니다. */
 export async function loadArtifactSession(): Promise<
@@ -82,7 +83,7 @@ export async function readArtifact(
       return fail('scope_changed', '연결 범위가 변경되었습니다.');
     const result = await workspaceGateway.execute({
       connectionId: session.connectionId,
-      expectedScope: scopeOf(session),
+      expectedScope: pickScope(session),
       operation: 'savedResult',
       input: { record_id: artifactId },
     });
@@ -114,17 +115,6 @@ export async function readArtifact(
   }
 }
 
-/** 요청 scope에서 권한 목록과 연결 식별자를 분리합니다. */
-function scopeOf(session: ArtifactSession): {
-  userId: string;
-  tenant: string;
-  profileId: string;
-  policyRevision: string;
-  accessRevision?: string;
-} {
-  return pickScope(session);
-}
-
 /** 불변 결과와 분리된 초안 명령을 전송하고 미확인 쓰기를 자동 재시도하지 않습니다. */
 export async function requestArtifactDraft(
   session: ArtifactSession,
@@ -141,7 +131,7 @@ export async function requestArtifactDraft(
     const result = await resultDraftsGateway.execute({
       ...command,
       connectionId: session.connectionId,
-      expectedScope: scopeOf(session),
+      expectedScope: pickScope(session),
     });
     if (!(await currentScope(session)))
       return fail(
@@ -214,7 +204,7 @@ export async function readArtifactGeneration(
       return fail('scope_changed', '작업 공간이 변경되었습니다.');
     const result = await questionRunsGateway.read({
       connectionId: session.connectionId,
-      expectedScope: scopeOf(session),
+      expectedScope: pickScope(session),
       questionRunId,
     });
     if (!result.ok) return result;
@@ -244,11 +234,6 @@ export function artifactRecoverySlot(
   );
 }
 
-/** 제공되는 환경에서만 화면의 Markdown 내보내기 행동을 엽니다. */
-export function canDownloadArtifactMarkdown(): boolean {
-  return supportsMarkdownExport();
-}
-
 /** 현재 편집 본문을 그대로 내보내며 서버 저장·승인으로 처리하지 않습니다. */
 export async function downloadArtifactMarkdown(
   session: ArtifactSession,
@@ -274,7 +259,7 @@ export async function downloadArtifactMarkdown(
       // Markdown은 기존 요청 모양(형식 생략)을 유지합니다.
       ...(format === 'md' ? {} : { format }),
       connectionId: session.connectionId,
-      expectedScope: scopeOf(session),
+      expectedScope: pickScope(session),
     });
   } catch {
     return fail(
@@ -301,12 +286,12 @@ export async function readEvidenceVersions(
     return undefined;
   const request = {
     connectionId: session.connectionId,
-    expectedScope: scopeOf(session),
+    expectedScope: pickScope(session),
   };
   /** 모든 판본 응답의 사용자·관점·권한 기준을 저장된 결과와 대조합니다. */
   function allowed(result: {
     connectionId: string;
-    access: ReturnType<typeof scopeOf>;
+    access: WorkspaceScope;
   }): boolean {
     return sameArtifactScope(session, {
       ...result.access,

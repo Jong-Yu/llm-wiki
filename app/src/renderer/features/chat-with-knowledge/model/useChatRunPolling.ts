@@ -1,3 +1,4 @@
+import { questionSaveUncertain } from '@contracts/questionRuns.contract';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type {
@@ -6,7 +7,7 @@ import type {
 } from '@contracts/questionRuns.contract';
 import { chatRunsApi } from '../api/knowledgeChat.api';
 import { mergeChatRunLocal } from './chatRunFeedback';
-import { chatRunActive, chatRunUncertain } from './chatState';
+import { chatRunActive } from './chatState';
 import type { ChatRecovery, ChatThread } from './chatState';
 
 type ChatRunPollingOptions = {
@@ -60,7 +61,7 @@ export function useChatRunPolling({
     (run.status === 'queued' || run.status === 'running') &&
     run.local.status === 'exited' &&
     run.local.requestId &&
-    chatRunUncertain(run)
+    questionSaveUncertain(run)
       ? run.local.requestId
       : null;
   const checkedReceipt = useRef<string | null>(null);

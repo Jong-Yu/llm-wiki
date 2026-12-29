@@ -346,3 +346,20 @@ const questionPageResultSchema = z.union([
 export function parseQuestionPageResult(value: unknown): QuestionPageResult {
   return questionPageResultSchema.parse(value);
 }
+
+/** 저장 여부를 모르는 영수증이 있거나 이 기기의 요청에 확정 영수증이 아직 없는 질문입니다. */
+export function questionSaveUncertain(
+  run: Pick<QuestionDetail, 'receipts' | 'local'>,
+): boolean {
+  return (
+    run.receipts.some(
+      (receipt: QuestionDetail['receipts'][number]): boolean =>
+        receipt.saved === null,
+    ) ||
+    (run.local.requestId !== null &&
+      !run.receipts.some(
+        (receipt: QuestionDetail['receipts'][number]): boolean =>
+          receipt.request_id === run.local.requestId && receipt.saved !== null,
+      ))
+  );
+}

@@ -23,8 +23,13 @@ export function primaryUsageWindow(
   );
 }
 
-/** 세션 종류와 대상 식별자로만 이동 주소를 만들고 이동 중 실행하지 않습니다. */
-export function activityLocation(activity: AiActivity): string | null {
+/** 실행 중·끝난 작업의 종류와 대상 식별자로만 이동 주소를 만듭니다. */
+export function activityLocation(
+  activity: Pick<
+    AiActivity,
+    'kind' | 'id' | 'conversationId' | 'document' | 'proposalId'
+  >,
+): string | null {
   if (activity.kind === 'analysis')
     return `/jobs?jobId=${encodeURIComponent(activity.id)}`;
   if (activity.kind === 'question')
@@ -68,13 +73,17 @@ export function resetDateLabel(value: string | null): string | null {
   return `${month}.${day}`;
 }
 
+const kindLabels: Record<AiActivity['kind'], string> = {
+  analysis: '문서 분석',
+  question: 'AI 질문',
+  comparison: '관련 지식 찾기',
+  topic_wiki: '위키 정리',
+  proposal: '관계 재추출',
+};
+
 /** 작업 종류의 화면 이름입니다. */
 export function kindLabel(kind: AiActivity['kind']): string {
-  if (kind === 'analysis') return '문서 분석';
-  if (kind === 'question') return 'AI 질문';
-  if (kind === 'comparison') return '관련 지식 찾기';
-  if (kind === 'topic_wiki') return '위키 정리';
-  return '관계 재추출';
+  return kindLabels[kind];
 }
 
 /** 시작하지 않은 분석은 세션이 아니므로 목록에서 뺍니다. */

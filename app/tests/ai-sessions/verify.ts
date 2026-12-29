@@ -226,7 +226,7 @@ try {
     `/chat?conversationId=${conversation}&questionRunId=${question}`,
   );
   assert.equal(first.items[1]?.title, '검증 질문');
-  assert.equal(first.incomplete, true);
+  assert.equal(first.cursors.analysis, 'next-analysis');
   console.log(
     'PASS session targets preserve job/conversation/run identity and unknown save state',
   );
@@ -258,15 +258,17 @@ try {
   assert.equal(analysisCursor, 'next-analysis');
   assert.equal(questionCalls, previousQuestions);
   assert.equal(selected.items.length, 1);
-  assert.equal(selected.incomplete, false);
+  assert.equal(selected.hasGaps, false);
+  assert.deepEqual(Object.values(selected.cursors), [null, null, null]);
   console.log(
     'PASS next page only reads outstanding streams and keeps exact document target',
   );
 
-  const complete = mergeSessionPages(first, selected);
+  const complete = mergeSessionPages([first, selected]);
   assert.equal(first.hasGaps, false);
-  assert.equal(complete.items.length, 2);
-  assert.equal(complete.incomplete, false);
+  assert.equal(complete?.items.length, 2);
+  assert.equal(complete?.hasGaps, false);
+  assert.deepEqual(complete?.cursors, selected.cursors);
   questionCursor = 'next-question';
   const questionFirst = await readSessionPage(session, all, {
     analysis: null,
@@ -274,25 +276,24 @@ try {
     comparison: null,
   });
   assert.equal(questionFirst.hasGaps, false);
-  assert.equal(questionFirst.incomplete, true);
+  assert.equal(questionFirst.cursors.question, 'next-question');
   questionCursor = null;
   const questionFinal = await readSessionPage(
     session,
     all,
     questionFirst.cursors,
   );
-  assert.equal(
-    mergeSessionPages(questionFirst, questionFinal).incomplete,
-    false,
-  );
+  const questions = mergeSessionPages([questionFirst, questionFinal]);
+  assert.equal(questions?.hasGaps, false);
+  assert.equal(questions?.cursors.question, null);
   skippedCount = 1;
   const skipped = await readSessionPage(session, all, null);
   skippedCount = 0;
-  assert.equal(mergeSessionPages(skipped, selected).incomplete, true);
+  assert.equal(mergeSessionPages([skipped, selected])?.hasGaps, true);
   analysisTruncated = true;
   const truncated = await readSessionPage(session, all, null);
   analysisTruncated = false;
-  assert.equal(mergeSessionPages(truncated, selected).incomplete, true);
+  assert.equal(mergeSessionPages([truncated, selected])?.hasGaps, true);
   requiresRefresh = true;
   const refresh = await readSessionPage(session, all, null);
   requiresRefresh = false;
@@ -310,7 +311,7 @@ try {
     comparison: null,
   });
   questionIncomplete = false;
-  assert.equal(mergeSessionPages(questionGap, questionFinal).incomplete, true);
+  assert.equal(mergeSessionPages([questionGap, questionFinal])?.hasGaps, true);
   console.log(
     'PASS final cursor completes pagination while skipped records remain incomplete',
   );
@@ -385,12 +386,12 @@ try {
   rejectQuestion = true;
   const partial = await readSessionPage(session, all, null);
   assert.equal(partial.items.length, 1);
-  assert.equal(partial.incomplete, true);
+  assert.equal(partial.hasGaps, true);
   assert.ok(partial.messages.includes('질문 읽기 실패'));
   rejectAnalysis = true;
   const failed = await readSessionPage(session, all, null);
   assert.equal(failed.items.length, 0);
-  assert.equal(failed.incomplete, true);
+  assert.equal(failed.hasGaps, true);
   assert.equal(failed.messages.length, 2);
   rejectAnalysis = false;
   rejectQuestion = false;

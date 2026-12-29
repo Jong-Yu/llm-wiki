@@ -17,9 +17,4 @@
   &[data-low='true'] i {
     background: var(--wiki-color-status-warning);
   }
-  &[data-compact='true'] {
-    flex: none;
-    width: 42px;
-    height: 4px;
-  }
 }

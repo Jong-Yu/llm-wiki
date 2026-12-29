@@ -5,9 +5,6 @@
     var(--wiki-font-family-ui);
   min-width: 0;
 }
-.embedded {
-  min-width: 0;
-}
 .backLink {
   display: inline-flex;
   min-height: var(--wiki-component-control-height-small);
@@ -59,10 +56,6 @@
   font-size: var(--wiki-font-size-13);
   line-height: var(--wiki-component-control-line-height);
   font-weight: 600;
-  svg {
-    flex-shrink: 0;
-    color: var(--wiki-color-text-secondary);
-  }
 }
 .list p {
   margin: 0;
@@ -86,9 +79,6 @@
   color: var(--wiki-color-text-secondary);
   overflow-wrap: anywhere;
 }
-.rowState small {
-  font-size: var(--wiki-font-size-12);
-}
 .actions,
 .rowActions {
   display: flex;
@@ -98,11 +88,6 @@
 }
 .rowActions {
   justify-content: flex-end;
-}
-.rowActions a:where(:not([data-slot])) {
-  min-height: var(--wiki-component-control-height-small);
-  padding: var(--wiki-space-5) var(--wiki-space-8);
-  border-color: transparent;
 }
 .root .rowActions a:where(:not([data-slot])) {
   min-height: var(--wiki-component-control-height-small);
@@ -262,29 +247,6 @@
     height: var(--wiki-component-control-height-touch);
   }
 }
-.detail {
-  display: grid;
-  gap: var(--wiki-space-24);
-}
-.detail > [data-workspace-section] {
-  margin-top: 0;
-}
-.detail dl {
-  display: grid;
-  grid-template-columns: calc(var(--wiki-space-20) * 4) minmax(0, 1fr);
-  gap: var(--wiki-space-8) var(--wiki-space-12);
-}
-.detail dt {
-  color: var(--wiki-color-text-secondary);
-}
-.detail dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.detail pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .recordPicker {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -342,9 +304,6 @@
 }
 .resultGroup p {
   margin: 0;
-}
-.resultGroup > button:where(:not([data-slot])) {
-  align-self: flex-start;
 }
 .checkList {
   margin: 0;
@@ -406,7 +365,6 @@
   }
 }
 @container workspace (width < 560px) {
-  .detail dl,
   .recordPicker {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -421,11 +379,4 @@
   color: var(--wiki-color-text-secondary);
   font-size: var(--wiki-font-size-12);
   font-weight: 500;
-}
-
-// 화면이 무엇을 하는지 제목 아래 한 줄로 알리고, 각 구역은 테두리 패널로 구분합니다.
-.detail > [data-workspace-section] {
-  padding: var(--wiki-space-16);
-  border: 1px solid var(--wiki-color-border-default);
-  border-radius: var(--wiki-component-control-radius);
 }

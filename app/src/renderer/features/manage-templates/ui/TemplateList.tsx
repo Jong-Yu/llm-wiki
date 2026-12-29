@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { ChangeEvent, JSX, SubmitEvent } from 'react';
 import { LoaderCircle, Plus, RefreshCw, Star } from 'lucide-react';
 import type {
@@ -23,6 +23,8 @@ import {
   ToggleGroup,
   ToggleGroupItem,
 } from '@renderer/shared/ui/kit';
+import { ALL_CATEGORIES, templateGallery } from '../model/templateGallery';
+import type { TemplateGallery } from '../model/templateGallery';
 import { useTemplateStar } from '../model/useTemplateStar';
 import { TemplateThumb } from './TemplateThumb';
 import styles from './TemplateWorkspace.module.scss';
@@ -36,14 +38,6 @@ type TemplateListProps = {
   refreshing?: boolean;
 };
 const PAGE_SIZE = 20;
-const ALL = '__all__';
-const NONE = '__none__';
-
-/** 분류 이름. 비어 있으면 ‘분류 없음’입니다. */
-function categoryOf(item: TemplateSummary): string {
-  return item.category.trim() || NONE;
-}
-
 /** 템플릿 갤러리: 첫 장 그림 카드, 별표 · 자주 씀 묶음, 분류 거르기(시안 TP-01). */
 export function TemplateList({
   session,
@@ -55,41 +49,18 @@ export function TemplateList({
 }: TemplateListProps): JSX.Element {
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState(ALL);
+  const [category, setCategory] = useState(ALL_CATEGORIES);
   const [page, setPage] = useState(0);
   const star = useTemplateStar(session);
   const keyword = search.trim().toLocaleLowerCase();
   const filtered = useTemplateCatalogQuery(session, templatesGateway, keyword);
-  const matched = new Set(
-    filtered.data?.items.map((item: TemplateSummary): string => item.id),
-  );
+  const matched = filtered.data?.items;
   const searching = !!keyword && filtered.isPending;
-  const counts = new Map<string, number>();
-  for (const item of items)
-    counts.set(categoryOf(item), (counts.get(categoryOf(item)) ?? 0) + 1);
-  // 시안 TP-01: 분류는 많이 쓰인 순서로, 같으면 가나다순으로 둡니다.
-  const categories = [...counts.keys()]
-    .filter((item: string): boolean => item !== NONE)
-    .sort(
-      (a: string, b: string): number =>
-        (counts.get(b) ?? 0) - (counts.get(a) ?? 0) || a.localeCompare(b, 'ko'),
-    );
-  const activeCategory = counts.has(category) ? category : ALL;
-  const matches = items.filter(
-    (item: TemplateSummary): boolean =>
-      (activeCategory === ALL || categoryOf(item) === activeCategory) &&
-      (!keyword ||
-        matched.has(item.id) ||
-        `${item.name}\n${item.filename}\n${item.category}`
-          .toLocaleLowerCase()
-          .includes(keyword)),
+  const { counts, categories, activeCategory, matches, starred } = useMemo(
+    (): TemplateGallery =>
+      templateGallery(items, keyword, matched ?? [], category),
+    [items, keyword, matched, category],
   );
-  const starred = matches
-    .filter((item: TemplateSummary): boolean => item.starred)
-    .sort(
-      (a: TemplateSummary, b: TemplateSummary): number =>
-        b.usageCount - a.usageCount,
-    );
   const current = Math.min(
     page,
     Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1),
@@ -205,7 +176,7 @@ export function TemplateList({
                 setPage(0);
               }}
             >
-              <ToggleGroupItem value={ALL}>
+              <ToggleGroupItem value={ALL_CATEGORIES}>
                 전체
                 <span className="ml-1 font-normal opacity-70">
                   {items.length}
@@ -278,7 +249,7 @@ export function TemplateList({
       ) : visible.length > 0 ? (
         <section className="grid gap-2.5" aria-label="모든 템플릿">
           <h2 className="m-0 text-sm font-medium text-muted-foreground">
-            {activeCategory === ALL ? '모든 템플릿' : '고른 분류'}{' '}
+            {activeCategory === ALL_CATEGORIES ? '모든 템플릿' : '고른 분류'}{' '}
             {matches.length}
           </h2>
           <ul
@@ -295,7 +266,7 @@ export function TemplateList({
           onClear={(): void => {
             setQuery('');
             setSearch('');
-            setCategory(ALL);
+            setCategory(ALL_CATEGORIES);
             setPage(0);
           }}
         />

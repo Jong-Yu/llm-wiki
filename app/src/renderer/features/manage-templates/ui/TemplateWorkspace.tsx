@@ -7,6 +7,7 @@ import type {
   TemplateSummary,
 } from '@contracts/templates.contract';
 import {
+  templateDetailKey,
   useTemplateCatalogQuery,
   useTemplateQuery,
   templateFileType,
@@ -90,12 +91,7 @@ export function TemplateWorkspace({
   /** 저장한 지침을 바로 표시하고 이전 읽기가 그 판본을 덮지 않도록 합니다. */
   const saved = (value: TemplateDetail): void => {
     if (cache.getSnapshot() !== snapshot || snapshot.failure) return;
-    const queryKey = cache.key(
-      'template',
-      session,
-      value.template.id,
-      undefined,
-    );
+    const queryKey = templateDetailKey(cache, session, value.template.id);
     void cache.client.cancelQueries({ queryKey, exact: true });
     cache.client.setQueryData(queryKey, value);
     notifyReadChange();
@@ -266,7 +262,7 @@ type TemplateReaderProps = {
   onUse: (question?: string) => void;
 };
 
-/** 지침은 읽기 본문, 파일은 기존 속성 칩에 두고 원본 내려받기를 제공합니다. */
+/** 양식 미리보기와 빈칸·지침을 보이고 편집과 AI 채팅으로 잇습니다. */
 function TemplateReader({
   session,
   detail,
@@ -277,6 +273,10 @@ function TemplateReader({
 }: TemplateReaderProps): JSX.Element {
   const { template, generation } = detail;
   const blanks = templateBlanks(generation, template.instructions);
+  const missing =
+    canWrite && !template.archived
+      ? blanks.filter((blank: TemplateBlank): boolean => !blank.explained)
+      : [];
   const tags = templateTags(generation);
   const tables = tags.filter(
     (tag: TemplateTag): boolean => tag.kind === 'table',
@@ -426,29 +426,20 @@ function TemplateReader({
                   </li>
                 ))}
               </ul>
-              {blanks.some(
-                (blank: TemplateBlank): boolean => !blank.explained,
-              ) &&
-                canWrite &&
-                !template.archived && (
-                  // 시안 TP-07: 안내 문장 대신 바로 편집으로 가는 단추입니다.
-                  <KitButton
-                    variant="outline"
-                    size="sm"
-                    className="w-fit"
-                    onClick={onEdit}
-                  >
-                    <Wand2 aria-hidden="true" />
-                    {((): string => {
-                      const missing = blanks.filter(
-                        (blank: TemplateBlank): boolean => !blank.explained,
-                      );
-                      return missing.length === 1
-                        ? `지침에 ‘${missing[0]?.placeholder}’ 채우는 법 넣기`
-                        : `지침에 빈칸 ${missing.length}개 채우는 법 넣기`;
-                    })()}
-                  </KitButton>
-                )}
+              {missing.length > 0 && (
+                // 시안 TP-07: 안내 문장 대신 바로 편집으로 가는 단추입니다.
+                <KitButton
+                  variant="outline"
+                  size="sm"
+                  className="w-fit"
+                  onClick={onEdit}
+                >
+                  <Wand2 aria-hidden="true" />
+                  {missing.length === 1
+                    ? `지침에 ‘${missing[0].placeholder}’ 채우는 법 넣기`
+                    : `지침에 빈칸 ${missing.length}개 채우는 법 넣기`}
+                </KitButton>
+              )}
             </section>
           )}
           {tags.length > 0 && (

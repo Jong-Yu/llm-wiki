@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { InfiniteData, QueryFunctionContext } from '@tanstack/react-query';
 import {
@@ -6,6 +6,7 @@ import {
   useReadQueries,
 } from '@renderer/shared/lib/readQueries';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
+import { activityKey } from './finishedActivities';
 import {
   readSessionPage,
   readSessionScope,
@@ -20,31 +21,29 @@ import type {
 
 type SessionCatalog = {
   page: SessionPage | null;
+  /** 이어 읽을 기록이 남아 있으면 ‘더 불러오기’를 보입니다. */
+  hasMore: boolean;
   error: string | null;
   busy: boolean;
   reload: () => void;
   loadMore: () => void;
 };
 
-/** 다음 커서는 이번 페이지를 따르고 실제 누락만 앞 페이지에서 계속 보존합니다. */
-export function mergeSessionPages(
-  previous: SessionPage | null,
-  result: SessionPage,
-): SessionPage {
-  const merged = new Map<string, SessionItem>();
-  for (const item of [...(previous?.items ?? []), ...result.items])
-    merged.set(`${item.kind}:${item.id}`, item);
-  const hasGaps = result.hasGaps || (previous?.hasGaps ?? false);
+/** 다음 커서는 마지막 페이지를 따르고 실제 누락은 모든 페이지에서 보존합니다. */
+export function mergeSessionPages(pages: SessionPage[]): SessionPage | null {
+  const last = pages.at(-1);
+  if (!last) return null;
+  const items = new Map<string, SessionItem>();
+  const messages = new Set<string>();
+  for (const page of pages) {
+    for (const item of page.items) items.set(activityKey(item), item);
+    for (const message of page.messages) messages.add(message);
+  }
   return {
-    ...result,
-    items: [...merged.values()],
-    messages: [...new Set([...(previous?.messages ?? []), ...result.messages])],
-    hasGaps,
-    incomplete:
-      hasGaps ||
-      result.cursors.analysis !== null ||
-      result.cursors.question !== null ||
-      result.cursors.comparison !== null,
+    items: [...items.values()],
+    cursors: last.cursors,
+    hasGaps: pages.some((page: SessionPage): boolean => page.hasGaps),
+    messages: [...messages],
   };
 }
 
@@ -90,9 +89,12 @@ export function useSessionCatalog(filter: SessionFilter): SessionCatalog {
         ? last.cursors
         : null,
   });
-  const page =
-    query.data?.pages.reduce<SessionPage | null>(mergeSessionPages, null) ??
-    null;
+  const pages = query.data?.pages;
+  const merged = useMemo(
+    (): SessionPage | null => (pages ? mergeSessionPages(pages) : null),
+    [pages],
+  );
+  const page = snapshot.failure ? null : merged;
   const revalidate = useEffectEvent((): void => {
     if (!snapshot.failure) void query.refetch({ cancelRefetch: false });
   });
@@ -101,7 +103,8 @@ export function useSessionCatalog(filter: SessionFilter): SessionCatalog {
     wasActive.current = active;
   }, [active]);
   return {
-    page: snapshot.failure ? null : page,
+    page,
+    hasMore: !!page && Object.values(page.cursors).some(Boolean),
     error:
       snapshot.failure?.message ??
       (query.error instanceof Error ? query.error.message : null),

@@ -26,16 +26,13 @@ import {
   availableExportFormats,
 } from '@renderer/platform/fileExports';
 import { LineComparison } from '@renderer/shared/ui/LineComparison';
-import { MarkdownPre } from '@renderer/shared/ui/MarkdownPre';
 import { WorkspaceSection } from '@renderer/shared/ui/WorkspaceSection';
 import { ReadingProperties } from '@renderer/shared/ui/ReadingProperties';
-import { Children, useMemo } from 'react';
-import type { ChangeEvent, JSX, ReactNode } from 'react';
+import { useMemo } from 'react';
+import type { ChangeEvent, JSX } from 'react';
 import { Link } from 'react-router';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   artifactGenerationStatus,
   artifactEvidence,
@@ -47,15 +44,13 @@ import type {
   SavedArtifact,
 } from '../model/documentArtifact';
 import type { QuestionDetail } from '@contracts/questionRuns.contract';
-import type { IconName } from '@renderer/shared/ui/Icon';
 import { useDocumentArtifact } from '../model/useDocumentArtifact';
-import type { EvidenceChange } from '../model/useEvidenceChanges';
 import {
-  measuredValue,
   previewHighlights,
   useEvidenceChanges,
 } from '../model/useEvidenceChanges';
-
+import type { EvidenceChange } from '../model/useEvidenceChanges';
+import { ArtifactMarkdown } from './ArtifactMarkdown';
 import styles from './DocumentArtifactWorkspace.module.scss';
 
 const formStatuses = {
@@ -122,32 +117,6 @@ export function DocumentArtifactWorkspace({
         : previewHighlights(evidenceChanges.changed, answer, form.content),
     [editing, evidenceChanges.changed, answer, form.content],
   );
-  const expression = highlights.size
-    ? new RegExp('(' + measuredValue.source + ')', 'gu')
-    : null;
-  /** 저장된 글자만 강조하며 원래 Markdown과 편집·내려받을 본문은 변경하지 않습니다. */
-  function markChanges(children: ReactNode): ReactNode {
-    if (!expression) return children;
-    return Children.map(children, (child: ReactNode): ReactNode =>
-      typeof child !== 'string'
-        ? child
-        : child
-            .split(expression)
-            .map((part: string, index: number): ReactNode =>
-              index % 2 === 1 && highlights.has(part) ? (
-                <mark
-                  key={index}
-                  className="rounded-sm bg-warning-soft px-0.5 text-foreground"
-                  title={'현재 근거 값 ' + highlights.get(part)}
-                >
-                  {part}
-                </mark>
-              ) : (
-                part
-              ),
-            ),
-    );
-  }
   const baseline =
     edit?.draft?.draft ??
     (artifact
@@ -409,67 +378,10 @@ export function DocumentArtifactWorkspace({
                   ) : (
                     <article className={styles.paper}>
                       {form.content.trim() ? (
-                        <ReactMarkdown
-                          remarkPlugins={[[remarkGfm, { singleTilde: false }]]}
-                          skipHtml
-                          components={{
-                            p: ({
-                              children,
-                            }: {
-                              children?: ReactNode;
-                            }): JSX.Element => <p>{markChanges(children)}</p>,
-                            li: ({
-                              children,
-                              className,
-                            }: {
-                              children?: ReactNode;
-                              className?: string;
-                            }): JSX.Element => (
-                              <li className={className}>
-                                {markChanges(children)}
-                              </li>
-                            ),
-                            strong: ({
-                              children,
-                            }: {
-                              children?: ReactNode;
-                            }): JSX.Element => (
-                              <strong>{markChanges(children)}</strong>
-                            ),
-                            td: ({
-                              children,
-                            }: {
-                              children?: ReactNode;
-                            }): JSX.Element => <td>{markChanges(children)}</td>,
-                            img: ({ alt }: { alt?: string }): JSX.Element => (
-                              <span className={styles.notice}>
-                                이미지:{' '}
-                                {alt || '외부 이미지는 표시하지 않습니다.'}
-                              </span>
-                            ),
-                            a: ({
-                              children,
-                            }: {
-                              children?: ReactNode;
-                            }): JSX.Element => (
-                              <span className={styles.inlineLink}>
-                                {children}
-                              </span>
-                            ),
-                            pre: MarkdownPre,
-                            table: ({
-                              children,
-                            }: {
-                              children?: ReactNode;
-                            }): JSX.Element => (
-                              <div className={styles.tableScroll}>
-                                <table>{children}</table>
-                              </div>
-                            ),
-                          }}
-                        >
-                          {form.content}
-                        </ReactMarkdown>
+                        <ArtifactMarkdown
+                          content={form.content}
+                          highlights={highlights}
+                        />
                       ) : (
                         <p>
                           본문이 비어 있습니다. 본문 편집에서 내용을 입력해
@@ -623,54 +535,15 @@ type ArtifactGenerationNoticeProps = {
   chatHref: string;
   onRefresh: () => void;
 };
-type GenerationNotice = {
-  title: string;
-  description: string;
-  icon: IconName;
-  role: 'alert' | 'status';
-  chatLabel: string;
-};
-const generationDescription =
-  '원본 대화에서 실행과 저장 상태를 확인할 수 있습니다.';
-const generationNotices: Record<
+const generationTitles: Record<
   ReturnType<typeof artifactGenerationStatus>,
-  GenerationNotice
+  string
 > = {
-  none: {
-    title: '저장한 결과물이 없습니다',
-    description: 'AI 채팅 답변에서 ‘저장’을 누르면 여기에 모입니다.',
-    icon: 'info',
-    role: 'status',
-    chatLabel: 'AI 채팅에서 작성',
-  },
-  unconfirmed: {
-    title: '답변 저장 결과를 확인해야 합니다',
-    description: generationDescription,
-    icon: 'file-text',
-    role: 'status',
-    chatLabel: 'AI 채팅에서 작성',
-  },
-  running: {
-    title: '결과물을 생성하고 있습니다',
-    description: generationDescription,
-    icon: 'file-text',
-    role: 'status',
-    chatLabel: 'AI 채팅에서 작성',
-  },
-  unsaved: {
-    title: '대화에서 결과물을 저장해 주세요',
-    description: generationDescription,
-    icon: 'file-text',
-    role: 'status',
-    chatLabel: 'AI 채팅에서 작성',
-  },
-  failed: {
-    title: '결과물을 만들지 못했습니다',
-    description: '',
-    icon: 'triangle-alert',
-    role: 'alert',
-    chatLabel: '원본 대화에서 다시 확인',
-  },
+  none: '저장한 결과물이 없습니다',
+  unconfirmed: '답변 저장 결과를 확인해야 합니다',
+  running: '결과물을 생성하고 있습니다',
+  unsaved: '대화에서 결과물을 저장해 주세요',
+  failed: '결과물을 만들지 못했습니다',
 };
 /** 생성 실패·미확인·진행·빈 상태는 같은 안내와 행동 틀을 사용합니다. */
 function ArtifactGenerationNotice({
@@ -681,16 +554,15 @@ function ArtifactGenerationNotice({
 }: ArtifactGenerationNoticeProps): JSX.Element | null {
   const status = artifactGenerationStatus(generation);
   if (artifact && status !== 'failed') return null;
-  const notice = generationNotices[status];
+  const title = generationTitles[status];
   const failed = status === 'failed';
-  const description = failed
-    ? `AI 실행이 ${generation?.status === 'cancelled' ? '취소되었습니다' : '완료되지 않았습니다'}. 작성 요청과 원본 대화는 유지됩니다.`
-    : notice.description;
   const actions =
     status === 'none' ? null : (
       <>
         <KitButton asChild variant={failed ? 'default' : 'outline'}>
-          <Link to={chatHref}>{notice.chatLabel}</Link>
+          <Link to={chatHref}>
+            {failed ? '원본 대화에서 다시 확인' : 'AI 채팅에서 작성'}
+          </Link>
         </KitButton>
         {generation && (
           <KitButton variant="outline" onClick={onRefresh}>
@@ -704,10 +576,14 @@ function ArtifactGenerationNotice({
   if (failed)
     return (
       <ErrorState
-        title={notice.title}
+        title={title}
         description={
           <>
-            {description}
+            AI 실행이{' '}
+            {generation?.status === 'cancelled'
+              ? '취소되었습니다'
+              : '완료되지 않았습니다'}
+            . 작성 요청과 원본 대화는 유지됩니다.
             {generation?.question && (
               <span className="mt-2 block truncate text-muted-foreground">
                 요청: {generation.question}
@@ -720,9 +596,13 @@ function ArtifactGenerationNotice({
     );
   return (
     <EmptyState
-      icon={notice.icon === 'info' ? undefined : FileText}
-      title={notice.title}
-      description={description}
+      icon={status === 'none' ? undefined : FileText}
+      title={title}
+      description={
+        status === 'none'
+          ? 'AI 채팅 답변에서 ‘저장’을 누르면 여기에 모입니다.'
+          : '원본 대화에서 실행과 저장 상태를 확인할 수 있습니다.'
+      }
     >
       {actions}
     </EmptyState>
