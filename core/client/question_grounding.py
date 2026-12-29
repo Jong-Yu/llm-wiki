@@ -11,7 +11,7 @@ from core.client.question_citations import (
 from core.client.question_evidence import append_evidence, evidence_query
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
-from core.client import question_parts, question_topics
+from core.client import question_parts, question_review, question_topics
 from core.client.question_source_prefetch import (
     EVIDENCE_PAGE_BYTES, JUDGMENT_CONTEXT_BYTES, LARGE_SOURCE_CONTEXT_BYTES, compact_source_reads, evidence_read_limit, check_prefetch_eligibility, judgment_guide,
     next_page_budget, prefetch_selected_sources, source_answer_budget)
@@ -452,6 +452,8 @@ class _GroundedRun:
             level, gaps = step.pop("support", None), step.pop("support_gaps", [])
             if step["action"] in {"answer", "clarify"}:
                 answer = self.answer(index, step, execution)
+                if step["action"] == "answer" and question_review.enabled(self.handoff):
+                    answer, prompt = await self.reviewed(index, step, execution, answer, prompt)
                 if level is not None and step["action"] == "answer":
                     gaps = [gap.strip() for gap in gaps if gap.strip()][:MAX_SUPPORT_GAPS]
                     answer["support"] = {"level": level, "gaps": gaps}
@@ -596,13 +598,32 @@ class _GroundedRun:
         except (ValueError, KeyError) as error:
             raise AIAdapterError("ai_invalid_result") from error
 
-    def answer(self, index, step, execution):
+    async def reviewed(self, index, step, execution, draft, prompt):
+        """빠진 조건이나 지나친 단정이 있으면 고친 답을 쓴다. 고친 답의 인용이 맞지 않으면 초안을 쓴다."""
+        revised, report = await question_review.review(
+            self.owner, self.adapter, step, prompt, self.registry, self.count, check_quotes=self.check_quotes, max_bytes=self.max_context)
+        if revised is not None:
+            try:
+                answer = self.answer(index, revised[0], revised[1], name="revised")
+            except AIAdapterError:
+                report["result"] = "rejected"
+            else:
+                answer["execution"]["question_answer_review"] = report
+                return answer, revised[2]
+            self.owner.emit("answer_preview", content=draft["value"]["content"], saved=False, origin="client_reported")
+        draft["execution"].update(question_answer_review=report, token_usage=self.token_usage())
+        return draft, prompt
+
+    def token_usage(self):
+        return {"origin": "provider_reported", "reports": self.usage} if self.usage else None
+
+    def answer(self, index, step, execution, *, name="quote"):
         """마지막 단계의 글에서 근거 표식을 확인하고 인용 번호를 붙인다."""
         clarification = self.clarification(step) if step["action"] == "clarify" else None
         quote_report = None
         if self.check_quotes:
             checked, quote_report = quote_check.check_excerpts(step["content"], self.registry)
-            self.owner.record(f"evidence-quote-check-{index:02d}.json", quote_report)
+            self.owner.record(f"evidence-{name}-check-{index:02d}.json", quote_report)
             step = {**step, "content": checked}
         limit = MAX_CITATIONS
         if self.handoff.get("template_ref") and clarification is None:
@@ -625,7 +646,7 @@ class _GroundedRun:
 
     def metadata(self, index, execution, quote_report):
         value = {**execution, "question_invocations": self.invocations, "question_evidence_reads": len(self.reads),
-            "token_usage": {"origin": "provider_reported", "reports": self.usage} if self.usage else None,
+            "token_usage": self.token_usage(),
             "question_answer_check": {"draft_step": None, "final_step": index, "independent_expert_validation": False},
             "value_derivation": "Render cited evidence IDs in first-appearance order; raw steps retained. No extra model check."}
         if quote_report is not None:

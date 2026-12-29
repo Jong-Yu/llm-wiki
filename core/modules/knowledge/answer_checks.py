@@ -1,6 +1,6 @@
-"""고른 구절과 질문의 대상에서 관계를 따라가, 이어진 조건·예외·담당·순서가 적힌 원문 줄을 준다.
+"""쓴 답을 점검할 목록을 온톨로지에서 만든다. 인용한 줄에 붙은 조건과, 거기서 관계로 이어진 다른 줄이다.
 
-온톨로지는 어디를 더 볼지 정하는 데만 쓴다. 답변은 관계가 아니라 그 관계가 적힌 원문 줄을 인용한다.
+온톨로지는 무엇을 다시 볼지 정하는 데만 쓴다. 답변은 관계가 아니라 그 관계가 적힌 원문 줄을 인용한다.
 """
 
 from collections import Counter, defaultdict
@@ -11,12 +11,13 @@ from core.common.json_codec import canonical_json_bytes
 from .question_evidence import _lines, _materials, _span_quote, resolve_evidence_ids
 from .question_index import folded, terms
 
-MAX_LINKED_BYTES = 24 * 1024
+MAX_LINKED_BYTES = 16 * 1024
 MAX_LINKED = 100
-MAX_ANCHORS = 400
+MAX_CONDITIONS = 80
+MAX_CONDITION_BYTES = 16 * 1024
 # 누가 참석했고 누가 썼는지 같은 문서 정보는 규칙의 조건이나 영향을 잇지 못하므로 뒤로 보낸다.
 _ABOUT_DOCUMENT = {"participates_in", "authored_by", "has_source_metadata", "has_source_history", "view_of"}
-_SPAN = re.compile(r"d?s([1-9][0-9]{0,2}):([1-9][0-9]{0,6}):([1-9][0-9]{0,6})\Z")
+_SPAN = re.compile(r"s([1-9][0-9]{0,2}):([1-9][0-9]{0,6}):([1-9][0-9]{0,6})\Z")
 
 
 def _name(value):
@@ -75,12 +76,28 @@ def _claims(basis):
     return found
 
 
-def linked_claims(basis, question, anchors):
-    """anchors는 이미 고른 원문 줄의 근거 ID다. 그 줄은 다시 주지 않고 거기서 이어지는 관계의 줄을 준다."""
+def _conditions(claims, cited):
+    """인용한 줄 자체에서 뽑힌 조건·범위·시점·부정이다."""
+    rows, size = [], 0
+    for claim in claims:
+        if (not claim["limits"] or claim["line"]["relation"] in _ABOUT_DOCUMENT
+                or cited[claim["material_id"]].isdisjoint(range(claim["first"], claim["last"] + 1))):
+            continue
+        row = {**claim["line"], "lines": f"s{claim['material_id'][1:]}:{claim['first']}:{claim['last']}"}
+        size += len(canonical_json_bytes(row))
+        if len(rows) == MAX_CONDITIONS or size > MAX_CONDITION_BYTES:
+            break
+        rows.append(row)
+    return rows
+
+
+def answer_checks(basis, question, cited_ids):
+    """cited_ids는 답이 인용한 근거 ID다. conditions는 그 줄에 붙은 조건, items는 이어진 다른 원문 줄이다."""
     claims, seen = _claims(basis), defaultdict(set)
-    for identifier in anchors[:MAX_ANCHORS]:
+    for identifier in cited_ids:
         if match := _SPAN.fullmatch(identifier):
             seen["d" + match[1]].update(range(int(match[2]), int(match[3]) + 1))
+    conditions = _conditions(claims, seen)
     spread = Counter(name for claim in claims for name in claim["names"])
     weight, asked = Counter(), _name(question)
     for claim in claims:
@@ -128,39 +145,8 @@ def linked_claims(basis, question, anchors):
         size += length
         items.append(item)
     identifiers = [item["evidence_id"] for item in items]
-    return {"kind": "question_evidence", "action": "linked_claims", "items": items, "evidence_ids": identifiers,
+    return {"kind": "question_evidence", "action": "answer_checks", "conditions": conditions, "items": items, "evidence_ids": identifiers,
             "citations": [{"evidence_id": key, "citation": value}
                           for key, value in zip(identifiers, resolve_evidence_ids(basis, identifiers) if identifiers else [])],
             "omitted": omitted, "next_offset": None}
 
-
-def _control(basis, question, anchors):
-    """비교 시험용. 관계 없이 질문과 낱말이 가까운, 아직 고르지 않은 원문 단락을 같은 분량만큼 준다."""
-    from .question_evidence import _passages
-    seen = defaultdict(set)
-    for identifier in anchors[:MAX_ANCHORS]:
-        if match := _SPAN.fullmatch(identifier):
-            seen["d" + match[1]].update(range(int(match[2]), int(match[3]) + 1))
-    rows = [(key, item) for key, material in _materials(basis) if key.startswith("d")
-            for item in _passages(key, material, 1, len(_lines(material["content"])))[0]]
-    words = [terms(item["text"]) for _, item in rows]
-    common, wanted = Counter(word for group in words for word in group), terms(question)
-    average = sum(map(len, words)) / len(words)
-    value = [sum(math.log(1 + len(rows) / common[word]) for word in group & wanted) / (1 + 1.2 * (0.7 + 0.3 * len(group) / average))
-             for group in words]
-    items, size = [], 0
-    for index in sorted(range(len(rows)), key=lambda index: -value[index]):
-        key, row = rows[index]
-        if not value[index] or seen[key].issuperset(range(row["start_line"], row["end_line"] + 1)):
-            continue
-        item = {name: row[name] for name in ("kind", "material_id", "evidence_id", "start_line", "end_line", "text")}
-        length = len(canonical_json_bytes(item))
-        if len(items) == MAX_LINKED or size + length > MAX_LINKED_BYTES:
-            continue
-        size += length
-        items.append(item)
-    identifiers = [item["evidence_id"] for item in items]
-    return {"kind": "question_evidence", "action": "linked_claims", "items": items, "evidence_ids": identifiers,
-            "citations": [{"evidence_id": key, "citation": value}
-                          for key, value in zip(identifiers, resolve_evidence_ids(basis, identifiers) if identifiers else [])],
-            "omitted": 0, "next_offset": None}

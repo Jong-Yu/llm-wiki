@@ -20,7 +20,7 @@ from .question_basis import is_basis_reference
 from .question_interaction import INTERACTION_CONTRACT, MAX_EXCHANGES, continuation_for, validate_clarification
 from .template_grounding import source_prefetch_contract, TEMPLATE_MAX_CITATIONS, TEMPLATE_MAX_EVIDENCE_READS, TEMPLATE_MAX_SOURCE_READS
 from .question_grounding import (QuestionGrounding, CONTRACT, PREFETCH_CONTRACT, GROUNDED_CONTRACTS,
-    PREFETCH_INSTRUCTIONS, INSTRUCTIONS, MAX_EVIDENCE_READS, MAX_PINNED_SCANS,
+    PREFETCH_INSTRUCTIONS, INSTRUCTIONS, MAX_ANSWER_CHECKS, MAX_EVIDENCE_READS, MAX_PINNED_SCANS,
                                  QUESTION_SEARCH_INSTRUCTIONS, ANSWER_COMPLETENESS_INSTRUCTIONS,
                                  USER_DIALOGUE_INSTRUCTIONS, dialogue_context, turns_before)
 from core.modules.knowledge.question_evidence import QUESTION_SEARCH_POLICY, SECTION_WINDOW_READ_POLICY
@@ -238,7 +238,7 @@ class QuestionRunStore(QuestionGrounding):
                     input_instructions=PREFETCH_INSTRUCTIONS + INSTRUCTIONS,
                     initial_evidence=initial, initial_evidence_sha256=canonical_json_hash(initial))
                 if "template_ref" not in data:
-                    data["output_contract"]["max_pinned_scans"] = MAX_PINNED_SCANS
+                    data["output_contract"].update(max_pinned_scans=MAX_PINNED_SCANS, max_answer_checks=MAX_ANSWER_CHECKS)
                 if self.user_dialogue:
                     data["input_instructions"] += " " + USER_DIALOGUE_INSTRUCTIONS
             if self.question_search and "template_ref" not in data:

@@ -236,6 +236,47 @@ class GroundedQuestionClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["execution"]["question_automatic_reads"][0]["parts"], 0)
         self.assertIn('"documents_not_read":["d1","d2","d3","d4"]', prompt)
 
+    def checked(self, *values, responses=None):
+        """초안 한 번과 점검 한 번을 실행한다. 점검 목록에는 아직 읽지 않은 s1:5:5가 있다."""
+        self.handoff["output"] = {**self.handoff["output"], "max_answer_checks": 1}
+        checks = {**evidence("s1:5:5", "Except during maintenance."), "action": "answer_checks",
+                  "conditions": [{"from": "key", "relation": "enables", "condition": "configured", "lines": "s1:2:2"}]}
+        checks["items"][0]["relations"] = []
+        owner = FakeOwner(self.root / "run", responses or [evidence(), checks])
+        adapter = FakeAdapter([step("read", material_id="d1"),
+                               step("answer", content="검증합니다. [[s1:2:2]]", evidence_ids=["s1:2:2"]), *values])
+        return owner, adapter
+
+    async def test_a_checked_answer_can_add_a_linked_exception(self):
+        content = "검증합니다. [[s1:2:2]] 점검 중에는 예외입니다. [[s1:5:5]]"
+        owner, adapter = self.checked({"gaps": ["예외 누락"], "content": content})
+        result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+        self.assertEqual(owner.queries[-1]["cited"], ["s1:2:2"])
+        self.assertIn("Except during maintenance.", prompt)
+        self.assertEqual(result["evidence_ids"], ["s1:2:2", "s1:5:5"])
+        self.assertEqual(result["value"]["content"], "검증합니다. [1] 점검 중에는 예외입니다. [2]")
+        self.assertEqual(result["execution"]["prompt_sha256"], sha256(prompt.encode()).hexdigest())
+        self.assertEqual(result["execution"]["question_answer_review"], {"result": "revised", "checklist": 2, "gaps": 1})
+        self.assertEqual(len(result["execution"]["question_invocations"]), 3)
+
+    async def test_the_draft_is_kept_when_nothing_is_missing_or_the_check_fails(self):
+        for number, (value, expected) in enumerate((
+                ({"gaps": [], "content": None}, "kept"), (AIAdapterError("ai_timeout"), "failed"),
+                ({"gaps": ["x"], "content": "없는 근거 [[s9:9:9]]"}, "rejected"))):
+            with self.subTest(expected):
+                self.root = Path(self.temp.name).resolve() / str(number)
+                owner, adapter = self.checked(value)
+                result, prompt = await run_grounded_model(owner, adapter, self.handoff)
+                self.assertEqual(result["value"]["content"], "검증합니다. [1]")
+                self.assertEqual(result["execution"]["question_answer_review"]["result"], expected)
+                self.assertEqual(result["execution"]["prompt_sha256"], sha256(prompt.encode()).hexdigest())
+                self.assertEqual([values["content"] for kind, values in owner.events if kind == "answer_preview"][-1], "검증합니다. [1]")
+
+    async def test_cancelling_during_the_check_still_stops_the_question(self):
+        owner, adapter = self.checked(AIAdapterError("ai_cancelled"))
+        with self.assertRaises(AIAdapterError):
+            await run_grounded_model(owner, adapter, self.handoff)
+
     async def test_a_denied_scan_stops_before_any_model_call(self):
         self.pinned(4)
         adapter = FakeAdapter([])
