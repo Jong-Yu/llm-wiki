@@ -56,13 +56,18 @@ def source_answer_budget(handoff, prompt_bytes, max_context_bytes, evidence_read
             or any(item.get("complete") is not True or item.get("material_id") != material.get("id")
                    for item, material in zip(completed, materials))):
         return None
+    budget = next_page_budget(prompt_bytes, max_context_bytes, evidence_reads)
+    return budget and {**budget, "completed_material_ids": [item["material_id"] for item in completed]}
+
+
+def next_page_budget(prompt_bytes, max_context_bytes, evidence_reads):
+    """근거 한 쪽을 더 받을 자리가 없으면 그 경계를 돌려준다. 이때는 지금까지 읽은 근거로 답하게 한다."""
     remaining = max_context_bytes - prompt_bytes
     if remaining >= EVIDENCE_PAGE_BYTES + EVIDENCE_ENVELOPE_BYTES:
         return None
     return {"reason": "insufficient_room_for_full_evidence_page", "base_prompt_bytes": prompt_bytes,
             "remaining_prompt_bytes": remaining, "evidence_page_bytes": EVIDENCE_PAGE_BYTES,
             "query_envelope_bytes": EVIDENCE_ENVELOPE_BYTES, "evidence_reads": evidence_reads,
-            "completed_material_ids": [item["material_id"] for item in completed],
             "graph_coverage": "initial_and_explicit_reads_only"}
 
 
@@ -71,8 +76,8 @@ def evidence_read_limit(handoff):
     if "template_ref" not in handoff:
         if "source_prefetch" in handoff:
             raise AIAdapterError("question_input_invalid")
-        # 위키 목차를 읽은 조회도 서버가 한 번으로 센다.
-        return 6 - (1 if handoff.get("topic_index_read") else 0)
+        # 위키 목차를 읽은 조회도 서버가 한 번으로 센다. 고정한 문서를 훑은 결과는 따로 세므로 그 한 칸을 더한다.
+        return 6 - (1 if handoff.get("topic_index_read") else 0) + (1 if handoff.get("pinned_scan_read") else 0)
     if (handoff.get("contract_version") not in GROUNDED_CONTRACTS
             or handoff.get("output", {}).get("max_evidence_reads") != TEMPLATE_MAX_READS
             or handoff.get("source_prefetch", {}).get("mode") != SOURCE_PREFETCH_MODE):

@@ -8,6 +8,7 @@ from core.modules.reviews.values import actor_basis
 from hashlib import sha256
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.knowledge_pack import pack_knowledge
 from core.common.sensitive import mask_basis
 from core.modules.documents.listing import (
     _encode_cursor, _decode_cursor, CatalogChangedError, InvalidCursorError,
@@ -26,9 +27,15 @@ from core.modules.sources.store import SourceStore
 from core.modules.personal.web_evidence import validate_web_evidence
 from .schema import documents as validate_documents
 from .capture_errors import _error_code
+from .contracts import MAX_QUESTION_DOCUMENTS
+from .question_evidence import _lines, read_evidence
 
 MAX_AGGREGATE_BYTES = 8 * 1024 * 1024
+# 전체를 응답으로 보내지 않고 서버에 두고 필요한 부분만 읽는 질문의 한도. 반복 항목은 한 번만 센다.
+MAX_QUESTION_BYTES = 64 * 1024 * 1024
 MAX_HISTORY_ITEMS = 1000
+# 근거 전체를 응답·대화·AI 입력에 그대로 담는 질문의 문서 수(D-182).
+MAX_FULL_DOCUMENTS = 16
 
 
 def _selection(store, documents, correspondence_ids, job_ids=()):
@@ -42,7 +49,17 @@ def _selection(store, documents, correspondence_ids, job_ids=()):
     return paths
 
 
-def _capture(store, actor, documents, correspondence_ids):
+def _room(stored):
+    """담을 수 있는 크기. stored는 근거를 서버에 두고 필요한 부분만 읽는 질문이다."""
+    return MAX_QUESTION_BYTES if stored else MAX_AGGREGATE_BYTES
+
+
+def _knowledge_size(knowledge, stored):
+    """서버에 둘 때는 반복 항목을 한 번만 담으므로 그 크기로 센다."""
+    return len(canonical_json_bytes(pack_knowledge(knowledge) if stored else knowledge))
+
+
+def _capture(store, actor, documents, correspondence_ids, *, stored=False):
     """각 자료를 공용 조회 함수에서 읽고 읽기 실패를 빈 정상 자료와 구분한다."""
     resources, skipped, used = [], [], 0
     reviews = ReviewStore(store)
@@ -52,8 +69,8 @@ def _capture(store, actor, documents, correspondence_ids):
             try:
                 value = (reviews.query(reference, domain=actor["domain"], viewpoint=actor["viewpoint"])
                     if kind == "document" else correspondences.query(reference))
-                size = len(canonical_json_bytes(value))
-                if used + size > MAX_AGGREGATE_BYTES:
+                size = _knowledge_size(value, stored and kind == "document")
+                if used + size > _room(stored):
                     skipped.append({"kind": kind, "reference": reference, "code": "capture_limit"})
                     continue
                 used += size
@@ -237,8 +254,6 @@ def history_query(store, actor, *, documents, correspondence_ids, job_ids, limit
 
 
 MAX_LOOKUP_DOCUMENTS = 8
-# 앱 질문의 허용 공간 검색은 일상어 질문의 정답 문서를 놓치지 않게 16개까지 고른다(D-182).
-QUESTION_WORKSPACE_DOCUMENTS = 16
 MAX_SEARCH_TERMS_CHARACTERS = 2000
 
 
@@ -261,7 +276,7 @@ def lookup_question(store, actor, *, question, documents, max_documents):
     candidates = retrieval.pop("documents")
     selected = candidates[:max_documents]
     value = prepare_question(store, actor, documents=selected, required_documents=[], claims=[],
-                             source_refs=[], allow_empty=not selected)
+                             source_refs=[], allow_empty=not selected, stored=True)
     with store._write_lock():
         if catalog_revision(store) != retrieval["catalog_revision"]:
             raise CatalogChangedError()
@@ -281,7 +296,7 @@ def lookup_view(value, question):
     전체 원문·전체 지식은 knowledge_context_prepare가 그대로 제공한다. 이 결과의 부분 표시는
     부재나 의미상 완전성을 증명하지 않는다.
     """
-    from .question_evidence import _lines, lookup_evidence
+    from .question_evidence import lookup_evidence
     listed = []
     actor = value["scope"]["profile"]
     for item in value["documents"]:
@@ -313,7 +328,25 @@ def lookup_view(value, question):
     return {**view, "snapshot_revision": canonical_json_hash(view)}
 
 
-def _question_snapshots(store, resources, skipped, used=0):
+def _source_pages(limit, documents=(), originals=(), web=None):
+    """앱이 원문 전체를 읽는 데 드는 실제 조회 수. limit을 넘으면 더 세지 않는다."""
+    # 응답에 함께 실리는 판본 지문도 쪽 크기에 들어간다.
+    basis = {"documents": [*documents], "originals": [*originals], "snapshot_revision": "0" * 64,
+             **({"web": web} if web is not None else {})}
+    names = [f"{prefix}{index}" for prefix, items in (
+        ("d", basis["documents"]), ("o", basis["originals"]), ("w", basis.get("web", {}).get("sources", [])))
+        for index in range(1, len(items) + 1)]
+    pages = 0
+    for name in names:
+        offset = 0
+        while offset is not None and pages <= limit:
+            offset = read_evidence(basis, {"action": "search", "query": "", "material_id": name,
+                                           "offset": offset, "limit": 20})["next_offset"]
+            pages += 1
+    return pages
+
+
+def _question_snapshots(store, resources, skipped, used=0, *, stored=False):
     """남은 근거 용량에 들어가는 문서를 순위대로 담는다."""
     snapshots = []
     for resource in resources:
@@ -325,8 +358,10 @@ def _question_snapshots(store, resources, skipped, used=0):
                 continue
             snapshot = {"document": reference, "source_revision": source.revision,
                 "content": source.content, "knowledge": knowledge}
-            size = len(canonical_json_bytes(snapshot))
-            if used + size > MAX_AGGREGATE_BYTES:
+            size = (_knowledge_size(knowledge, stored)
+                    + len(canonical_json_bytes({key: value for key, value in snapshot.items() if key != "knowledge"}))
+                    if stored else len(canonical_json_bytes(snapshot)))
+            if used + size > _room(stored):
                 skipped.append({"kind": "document", "reference": reference, "code": "capture_limit"})
                 continue
             used += size
@@ -339,7 +374,7 @@ def _question_snapshots(store, resources, skipped, used=0):
 
 
 def _question_scope(store, actor, documents, required_documents, claims, *, retrieval_scope, question, search_terms,
-                    allow_empty):
+                    allow_empty, limit):
     """질문에 쓸 문서를 정한다. 전체 범위면 검색으로 고르고, 고른 방법을 함께 돌려준다."""
     if search_terms is not None and (retrieval_scope != "workspace" or not isinstance(search_terms, str)
                                      or not search_terms.strip() or len(search_terms) > MAX_SEARCH_TERMS_CHARACTERS):
@@ -355,7 +390,7 @@ def _question_scope(store, actor, documents, required_documents, claims, *, retr
         pinned = list(dict.fromkeys([*required_documents, *(c["document"] for c in claims)]))
         # AI가 만든 검색어는 문서 순위에만 쓰고, 고른 수는 질문 전용 한도까지 넓힌다(D-182).
         retrieval = discover(store, actor, question, documents, pinned, search_text=search_terms,
-                             limit=QUESTION_WORKSPACE_DOCUMENTS)
+                             limit=limit)
         documents = retrieval.pop("documents")
         if search_terms is not None:
             retrieval["search_terms_sha256"] = sha256(search_terms.encode()).hexdigest()
@@ -405,7 +440,7 @@ def _read_original(sources, plans, reference, room) -> dict:
         if conversion_ref is None:
             if manifest["size_bytes"] > room:
                 raise _OriginalSkipped("capture_limit")
-            content = stream.read(MAX_AGGREGATE_BYTES + 1)
+            content = stream.read(room + 1)
     if conversion_ref is None:
         if sha256(content).hexdigest() != reference["source_sha256"] or len(content) != manifest["size_bytes"]:
             raise _OriginalSkipped("selection_changed")
@@ -428,15 +463,15 @@ def _read_original(sources, plans, reference, room) -> dict:
             "components": conversion["components"]}}
 
 
-def _question_originals(store, actor, source_refs, used, skipped) -> tuple:
+def _question_originals(store, actor, source_refs, used, skipped, *, stored=False) -> tuple:
     """선택한 원본을 남은 용량까지 담고, 담은 목록과 지금까지 쓴 크기를 돌려준다."""
     sources = SourceStore(store)
     plans, originals = PlanStore(store, actor), []
     for reference in source_refs:
         try:
-            original = _read_original(sources, plans, reference, MAX_AGGREGATE_BYTES - used)
+            original = _read_original(sources, plans, reference, _room(stored) - used)
             size = len(canonical_json_bytes(original))
-            if used + size > MAX_AGGREGATE_BYTES:
+            if used + size > _room(stored):
                 raise _OriginalSkipped("capture_limit")
             used += size
             originals.append(original)
@@ -452,14 +487,21 @@ def _question_originals(store, actor, source_refs, used, skipped) -> tuple:
 
 
 def prepare_question(store, actor, *, documents, required_documents, claims, source_refs, allow_empty=False, web=None,
-                     retrieval_scope=None, lookup_question=None, search_terms=None):
+                     retrieval_scope=None, lookup_question=None, search_terms=None, stored=False, source_pages=None):
     """선택 근거의 전체 본문·현재 판단·고정 원본을 읽어 질문 준비값을 반환한다.
+
+    stored는 결과를 응답으로 보내지 않고 서버에 두는 질문이다. 크기 한도를 넓히고, 검색으로 고른 문서가
+    그래도 넘치면 질문을 거절하지 않고 뺀 문서 이름을 남긴다. 사용자가 직접 고른 자료는 빼지 않는다.
+    source_pages는 고른 원문을 모두 읽는 등록 양식이 읽을 수 있는 쪽 수다. 검색으로 고른 문서는 그 안에서만 담는다.
 
     snapshot_revision은 이 조회의 내용 지문이다. 영구 보관이나 쓰기 CAS가 아니며
     다음 질문/저장 때는 해당 자료의 현재 권한과 판본을 다시 검사해야 한다.
     """
+    chosen = {*documents, *required_documents, *(claim["document"] for claim in claims)}
     documents, retrieval, allow_empty = _question_scope(store, actor, documents, required_documents, claims,
-        retrieval_scope=retrieval_scope, question=lookup_question, search_terms=search_terms, allow_empty=allow_empty)
+        retrieval_scope=retrieval_scope, question=lookup_question, search_terms=search_terms, allow_empty=allow_empty,
+        # 등록 양식은 고른 원문을 모두 AI 입력에 싣는다. 문서를 더 고르면 입력 한도를 넘는다.
+        limit=MAX_QUESTION_DOCUMENTS if stored and source_pages is None else MAX_FULL_DOCUMENTS)
     # 외부 자료는 개인 PC의 보고다. 형식과 보관한 문자 hash만 검사하며 서버에서 웹에 접속하지 않는다.
     web = validate_web_evidence(web) if web is not None else None
     # 새 선택 항목을 생략한 기존 md/txt 요청은 이전 응답 구조와 지문을 유지한다.
@@ -472,7 +514,7 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
     # 아직 파생 위키가 없는 원본만으로도 질문할 수 있다. 빈 전체 범위는 허용하지 않는다.
     if selected:
         validate_documents(selected, store,
-                           maximum=QUESTION_WORKSPACE_DOCUMENTS if retrieval_scope == "workspace" else 8)
+                           maximum=MAX_QUESTION_DOCUMENTS if retrieval_scope == "workspace" else 8)
     elif not source_refs and not allow_empty:
         raise ValueError("Select documents or original source references")
     for claim in claims:
@@ -480,18 +522,28 @@ def prepare_question(store, actor, *, documents, required_documents, claims, sou
             raise ValueError("Every selected claim must belong to the explicit documents")
     if len({(value["source_id"], value["source_version"]) for value in source_refs}) != len(source_refs):
         raise ValueError("Select unique original versions")
-    resources, skipped = _capture(store, actor, selected, [])
     # 필수 문서와 선택한 주장의 출처는 discover가 상위 8개에 고정한다(D-182).
-    extra = documents[MAX_LOOKUP_DOCUMENTS:] if retrieval_scope == "workspace" else []
-    primary = [resource for resource in resources if resource["reference"] not in extra]
-    snapshots, used = _question_snapshots(store, primary, skipped)
+    extra = ([] if retrieval_scope != "workspace" else [document for document in documents if document not in chosen]
+             if stored else documents[MAX_LOOKUP_DOCUMENTS:])
+    resources, skipped = _capture(store, actor, [name for name in selected if name not in extra], [], stored=stored)
+    snapshots, used = _question_snapshots(store, resources, skipped, stored=stored)
     selected_claims = _selected_claims(claims, snapshots, skipped)
-    originals, used = _question_originals(store, actor, source_refs, used, skipped)
+    originals, used = _question_originals(store, actor, source_refs, used, skipped, stored=stored)
     if extra:
-        # 선택한 원본까지 담은 뒤 남은 용량만 추가 후보에 쓴다.
-        optional = [resource for resource in resources if resource["reference"] in extra]
-        additional, _ = _question_snapshots(store, optional, skipped, used)
-        snapshots.extend(additional)
+        # 선택한 원본까지 담은 뒤 남은 용량만 추가 후보에 쓴다. 하나씩 담아, 큰 문서가 빠져도 뒤의 작은 문서는 남긴다.
+        pages = 0 if source_pages is None else _source_pages(
+            source_pages, snapshots, originals, web)
+        for document in extra:
+            resources, missed = _capture(store, actor, [document], [], stored=stored)
+            added, following = _question_snapshots(store, resources, missed, used, stored=stored)
+            needed = 0 if source_pages is None else _source_pages(source_pages, added)
+            # 읽을 수 있는 만큼을 넘으면 뺀다. 아직 담은 자료가 없으면 남겨, 다 읽지 못했다고 앱이 알리게 한다.
+            if added and pages and pages + needed > source_pages:
+                skipped.append({"kind": "document", "reference": document, "code": "capture_limit"})
+                continue
+            skipped.extend(missed)
+            snapshots.extend(added)
+            used, pages = following, pages + needed
         limited = {item["reference"] for item in skipped
                    if item["kind"] == "document" and item["code"] == "capture_limit"}
         dropped = [document for document in extra if document in limited]

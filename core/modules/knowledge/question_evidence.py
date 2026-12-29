@@ -20,6 +20,7 @@ MAX_QUOTE_CHARACTERS = 10000
 MAX_PASSAGE_CHARACTERS = 3000
 MAX_RESULTS = 20
 MAX_READ_LINES = 100
+MAX_SKIPPED_NOTES = 20
 # 검색에 걸린 단락을 문서 순서가 아니라 드문 검색어·절 제목·원래 질문과의 가까움으로 늘어놓고, 한 번에 다
 # 주지 못한 단락은 어느 절 몇 번째 줄에 있는지 알려 준다. 걸린 단락의 범위와 이어 읽기는 바꾸지 않는다.
 QUESTION_SEARCH_POLICY = "question-ranked-v1"
@@ -684,7 +685,8 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
                     first, count = _section_window(lines, first, count)
                 window = (material_id, first, count, len(lines))
             passages, omissions = _passages(material_id, material, first, min(len(lines), first + count - 1))
-            skipped.extend(omissions)
+            # 검색은 인용할 수 없는 긴 줄을 몇 개만 알린다. 모두 적으면 안내만으로 응답 한도를 넘어 검색이 실패한다.
+            skipped.extend(omissions[:max(0, MAX_SKIPPED_NOTES - len(skipped))] if action == "search" else omissions)
             candidates.extend(item for item in passages if action == "read" or score(item["text"]))
         else:
             values = {"claims": _claim_items, "history": _history_items,
@@ -729,7 +731,8 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
             omission = {"item_id": evidence_id, "code": "evidence_item_limit"}
             if item["kind"] == "source":
                 omission.update({key: item[key] for key in ("material_id", "start_line", "end_line")})
-            skipped.append(omission)
+            if action == "read" or len(skipped) < MAX_SKIPPED_NOTES:
+                skipped.append(omission)
             cursor += 1
             continue
         result = candidate
@@ -1002,7 +1005,8 @@ def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None
     empty = {"kind": "question_evidence", "action": "initial", "items": [], "evidence_ids": [], "citations": [],
         "scope": {"coverage": "matching_groups_in_frozen_basis", "absence_proven": False,
                   "basis_snapshot_revision": basis["snapshot_revision"],
-                  "retrieval": {k: deepcopy(v) for k, v in retrieval.items() if k != "selected_documents"},
+                  "retrieval": {k: v[:8] if k == "not_prepared_over_budget" else deepcopy(v)
+                                for k, v in retrieval.items() if k != "selected_documents"},
                   "identity": "document_local_no_automatic_merge", "semantic_completeness": "not_proven"},
         "total_matches": len(found.groups), "complete": False, "truncated": False, "skipped": [],
         "next_offset": None, "scanned_records": min(found.scanned, found.MAX_RECORDS)}
@@ -1016,6 +1020,9 @@ def initial_evidence(basis, question, *, compact_citations=False, max_bytes=None
     result.update(skipped=omissions[:12], omitted_count=len(omissions), truncated=limited,
                   complete=not limited and bool(basis.get("complete")))
     result["scope"]["follow_up"] = "Use claims/history/read on the frozen materials; prepare a new scope for outside documents."
+    # 문서가 많으면 못 담은 묶음의 안내도 길다. 안내 때문에 질문이 실패하지 않게 줄이고, 전체 개수는 omitted_count에 남긴다.
+    while result["skipped"] and len(canonical_json_bytes(result)) > max_bytes:
+        result["skipped"].pop()
     if len(canonical_json_bytes(result)) > max_bytes:
         raise ValueError("Initial evidence metadata exceeds its byte limit")
     return result

@@ -11,8 +11,12 @@ from core.modules.documents.store import MAX_DOCUMENT_BYTES, RevisionConflictErr
 from core.modules.access.policy import AccessDenied, PolicyError
 from core.modules.sources import files
 from core.modules.personal.store import PersonalStore, PersonalConflictError, personal_actor
+from .question_basis import is_basis_reference
 from . import workflow_io
 from .freshness import TOKEN_FIELDS
+
+# 초안 글에 넣은 크기(응답에서 따옴표가 한 번 더 늘어난 크기)가 이보다 큰 근거는 결과물에 전체 대신 판본만 적는다.
+MAX_EMBEDDED_BASIS_BYTES = 8 * 1024 * 1024
 
 
 def current_content(record):
@@ -71,7 +75,12 @@ class DraftStore:
             "originals": [value["source_ref"] for value in basis.get("originals", [])],
             "profile": basis.get("scope", {}).get("profile"), "origin": "client_reported", "human_approval": False}
         # 선택 claim이 없어도 전체 원문/정책 이유/실제 인용·실행 계보가 빠지지 않아야 한다.
-        appendix.update(frozen_basis=basis, answer_provenance=record["data"].get("answer_provenance"),
+        # 큰 근거는 응답과 위키 글에 통째로 넣을 수 없다. 전체는 개인 기록에 그대로 있으므로 그 판본을 가리킨다.
+        frozen = {"frozen_basis": basis}
+        if is_basis_reference(record["data"]["basis"]) and len(canonical_json_bytes(
+                canonical_json_bytes(basis).decode("utf-8"))) > MAX_EMBEDDED_BASIS_BYTES:
+            frozen = {"frozen_basis_reference": record["data"]["basis"]}
+        appendix.update(**frozen, answer_provenance=record["data"].get("answer_provenance"),
                         original_generated_content=record["data"]["original_generated_content"])
         return "# " + current["title"] + "\n\n" + current["content"] + "\n\n## 작성 당시 근거\n\n```json\n" + canonical_json_bytes(appendix).decode("utf-8") + "```\n"
 

@@ -10,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
+from core.common.knowledge_pack import pack_knowledge, unpack_knowledge
 from core.modules.knowledge.aggregation import prepare_question
 from core.modules.personal import question_basis as module
 from core.modules.personal.question_basis import QuestionBasisStore, describe_basis, is_basis_reference
@@ -43,6 +44,33 @@ class QuestionBasisTests(KnowledgeFixture, unittest.TestCase):
 
     def parts(self):
         return sorted(self.store.parts_root.glob("*.txt"))
+
+    def test_repeated_knowledge_is_stored_once_and_restored_exactly(self):
+        knowledge = self.basis["documents"][0]["knowledge"]
+        original = deepcopy(knowledge)
+        edited = deepcopy(knowledge)
+        edited["current_claims"][0]["reviewed_value"]["qualifiers"] = {"condition": "사람이 고친 조건"}
+        edited["effective_graph"]["relations"] = []
+        edited["claims"].append({"claim_id": "x", "value": None, "reviewed_value": True})
+        for value in (knowledge, edited, {"status": "unavailable", "claims": [], "machine_graph": {"entities": []}}):
+            packed = pack_knowledge(value)
+            self.assertEqual(canonical_json_bytes(unpack_knowledge(packed)), canonical_json_bytes(value))
+        self.assertEqual(knowledge, original)
+        relation = canonical_json_bytes(knowledge["claims"][0]["value"]).strip()
+        self.assertEqual(canonical_json_bytes(knowledge).count(relation), 6)
+        self.assertEqual(canonical_json_bytes(pack_knowledge(knowledge)).count(relation), 1)
+        broken = pack_knowledge(knowledge)
+        broken["value"]["claims"] = [len(broken["items"])]
+        with self.assertRaises(ValueError):
+            unpack_knowledge(broken)
+
+    def test_documents_share_stored_parts_across_questions_in_any_order(self):
+        rows = [{**deepcopy(self.basis["documents"][0]), "document": f"{n}.md", "content": f"{n} 원문\n" * 60000} for n in range(3)]
+        self.store.freeze(self.changed(documents=rows))
+        before = {part.name for part in self.parts()}
+        turned = self.changed(documents=rows[::-1])
+        self.assertEqual(self.store.load(self.store.freeze(turned)), turned)
+        self.assertLessEqual(len({part.name for part in self.parts()} - before), 1)
 
     def publish_version_one(self, basis):
         """0.8.x까지 쓰던, 묶음마다 구성 파일을 모두 가진 형식을 그대로 만든다."""
