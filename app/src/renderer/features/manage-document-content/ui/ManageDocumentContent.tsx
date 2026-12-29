@@ -91,10 +91,13 @@ type LoadedDocumentProps = DocumentTabs & {
 function relationBadge(
   checked: boolean,
   status: DocumentRelationStatus,
+  registering: boolean,
 ): {
   label: string;
   variant: 'success' | 'warning' | 'neutral' | 'destructive';
 } {
+  if (registering && status !== 'ready')
+    return { label: '관계 추출 중', variant: 'neutral' };
   if (!checked) return { label: '관계 확인 중', variant: 'neutral' };
   return status === 'stale'
     ? { label: '관계 다시 추출 필요', variant: 'warning' }
@@ -125,6 +128,8 @@ type DocumentTabs = {
     document: string,
     sourceId: string | null,
     sourceVersion: string | null,
+    /** 등록이 도는지 바뀔 때 부릅니다. */
+    onRunningChange: (running: boolean) => void,
   ) => ReactNode;
 };
 
@@ -275,6 +280,12 @@ function LoadedDocument({
   function refreshRelations(): void {
     setRelationRequest((request: number): number => request + 1);
   }
+  const [registering, setRegistering] = useState(false);
+  /** 등록이 끝나면 새로 저장된 관계를 읽습니다. */
+  function changeRegistering(running: boolean): void {
+    setRegistering(running);
+    if (registering && !running) refreshRelations();
+  }
   useEffect((): (() => void) | undefined => {
     if (!active) return;
     let cancelled = false;
@@ -371,7 +382,7 @@ function LoadedDocument({
     rememberDocumentTitles([[current.document, displayName]]);
   }, [current.document, displayName]);
   const extractionBlocked =
-    !session.canExtract || model.restoration !== null || editing;
+    !session.canExtract || model.restoration !== null || editing || registering;
   const relationStatus = relationChecked ? relations.value.status : 'unknown';
   const relationValue =
     relationChecked && relationStatus !== 'unknown'
@@ -398,7 +409,7 @@ function LoadedDocument({
       startRequestedExtraction();
   }, [active, extractRequested, relationChecked]);
   const bodyText = (current.body ?? current.content).trim();
-  const badge = relationBadge(relationChecked, relationStatus);
+  const badge = relationBadge(relationChecked, relationStatus, registering);
   const pendingCount =
     relationValue?.rows.filter(
       (row: DocumentRelationRow): boolean =>
@@ -505,6 +516,7 @@ function LoadedDocument({
                 current.document,
                 sourceRef?.id ?? null,
                 sourceRef?.version ?? null,
+                changeRegistering,
               )}
             </TabsTrigger>
             <TabsTrigger value="relations" disabled={editing || !!versionId}>
@@ -518,10 +530,12 @@ function LoadedDocument({
           </TabsList>
           <TabsContent value="body" className="mt-0 grid gap-4">
             {!editing && !versionId && relationStatus === 'stale' && (
-              <Alert variant="warning">
-                <TriangleAlertIcon />
+              <Alert variant={registering ? 'info' : 'warning'}>
+                {registering ? <InfoIcon /> : <TriangleAlertIcon />}
                 <AlertTitle>
-                  본문이 바뀌어 관계를 다시 추출해야 합니다
+                  {registering
+                    ? '바뀐 본문에서 관계를 추출하고 있습니다'
+                    : '본문이 바뀌어 관계를 다시 추출해야 합니다'}
                 </AlertTitle>
                 <AlertDescription>
                   지금 관계는 이전 버전 본문 기준입니다.
@@ -795,6 +809,7 @@ export function ManageDocumentContent({
     const badge = relationBadge(
       !!state && state !== 'unknown',
       state ?? 'unknown',
+      false,
     );
     return (
       <div

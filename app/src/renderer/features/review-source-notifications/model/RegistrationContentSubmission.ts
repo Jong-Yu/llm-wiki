@@ -33,7 +33,13 @@ export type ContentDraft = NotificationLocation & {
   method: 'manual' | 'ocr' | 'blank';
   warnings: string[];
 };
-export type SubmissionPhase = 'saving' | 'confirming' | 'continuing';
+export type SubmissionPhase =
+  | 'saving'
+  | 'confirming'
+  | 'comparing'
+  | 'continuing';
+/** 같은 문서를 이어 쓰면 확인한 판본, 새 문서면 null, 사용자가 미루면 false입니다. */
+export type UpdateConfirmation = string | null | false;
 type SubmissionApi = Pick<
   NotificationsBridge,
   'read' | 'correct' | 'decide' | 'approve' | 'inspect' | 'continue'
@@ -48,6 +54,11 @@ type SubmissionOptions = {
   onAccessLost: () => void;
   onDetail: (detail: NotificationDetail) => void;
   onPhase: (phase: SubmissionPhase) => void;
+  /** 저장할 문서가 이미 있으면 바뀔 곳을 보이고 확인을 기다립니다. */
+  confirmUpdate: (
+    workflow: NotificationWorkflow,
+    targetDocument: string,
+  ) => Promise<UpdateConfirmation>;
   persist?: (snapshot: RegistrationSubmissionSnapshot) => Promise<void>;
 };
 type PendingStep =
@@ -540,18 +551,46 @@ export class RegistrationContentSubmission {
         this.#approved = true;
         await this.#persist();
       }
+      if (!this.#pending) {
+        // 이미 접수한 작업을 이어갈 때는 문서를 다시 비교하지 않습니다.
+        let base: UpdateConfirmation = null;
+        if (!this.#detail.workflow.execution?.job_id) {
+          this.#options.onPhase('comparing');
+          base = await this.#options.confirmUpdate(
+            this.#detail.workflow,
+            this.#options.targetDocument,
+          );
+          this.#checkCurrent();
+          if (base === false) return null;
+        }
+        this.#pending = {
+          kind: 'continue',
+          request: {
+            ...session,
+            workflowId,
+            ...this.#mutation(),
+            ...(base ? { baseRevision: base } : {}),
+          },
+        };
+      }
       this.#options.onPhase('continuing');
-      this.#pending ??= {
-        kind: 'continue',
-        request: { ...session, workflowId, ...this.#mutation() },
-      };
       if (this.#pending.kind !== 'continue')
         throw new Error('등록 진행 순서를 확인하지 못했습니다.');
       await this.#persist();
       this.#serverMutationStarted = true;
-      const continued = this.#data(
-        await this.#options.api.continue(this.#pending.request),
-      );
+      const result = await this.#options.api.continue(this.#pending.request);
+      if (
+        !result.ok &&
+        ['document_changed', 'document_exists'].includes(result.error.code)
+      ) {
+        // 확인하는 사이에 문서가 바뀌어 저장하지 않은 것이 확실하므로 다음에는 새로 비교합니다.
+        this.#pending = null;
+        await this.#persist();
+        throw new Error(
+          '확인하는 사이에 문서가 바뀌어 저장하지 않았습니다. 새로고침한 뒤 바뀐 곳을 다시 확인해 주세요.',
+        );
+      }
+      const continued = this.#data(result);
       this.#accept(continued.workflow);
       this.#jobId = continued.jobId;
       this.#pending = null;

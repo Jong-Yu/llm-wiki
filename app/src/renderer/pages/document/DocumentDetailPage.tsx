@@ -61,12 +61,14 @@ function renderProgressBadge(
   document: string,
   sourceId: string | null,
   sourceVersion: string | null,
+  onRunningChange: (running: boolean) => void,
 ): ReactNode {
   return (
     <DocumentRegistrationBadge
       document={document}
       sourceId={sourceId}
       sourceVersion={sourceVersion}
+      onRunningChange={onRunningChange}
     />
   );
 }

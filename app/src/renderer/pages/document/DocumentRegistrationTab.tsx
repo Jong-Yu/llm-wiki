@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import type { JSX } from 'react';
 import { FileClockIcon } from 'lucide-react';
 import type { AnalysisJob } from '@contracts/analysis.contract';
@@ -13,6 +13,7 @@ import {
   useImportScope,
 } from '@renderer/features/import-document-content';
 import type { ImportScope } from '@renderer/features/import-document-content';
+import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
 import {
   Badge,
   EmptyState,
@@ -225,33 +226,72 @@ const STATE_BADGE: Record<
   ready: { label: '대기', variant: 'neutral' },
 };
 
+type RegistrationBadgeProps = DocumentRegistrationTabProps & {
+  /** 등록이 지금 돌고 있는지 바뀔 때마다 알립니다. 문서 화면이 관계 추출을 겹쳐 권하지 않게 합니다. */
+  onRunningChange?: (running: boolean) => void;
+};
+/** 도는 동안 다시 읽는 간격입니다. */
+const RUNNING_REFRESH_MS = 5_000;
+
+/** 등록 기록의 지금 상태입니다. 이 PC의 기록이면 서버 작업까지 읽어 추출 중인지 가립니다. */
+async function readRegistrationState(
+  scope: ImportScope,
+  found: Found,
+): Promise<DocumentTaskState | null> {
+  if (found.kind === 'none') return null;
+  if (found.kind === 'job') return jobState(found.job);
+  const detail = await documentTaskApi.read({
+    ...documentTaskScope(scope),
+    taskId: found.taskId,
+  });
+  return detail.ok
+    ? buildDocumentTaskView(detail.data.task, {
+        analysis: detail.data.analysis,
+        conversion: detail.data.conversion,
+      }).state
+    : buildDocumentTaskView(found.task).state;
+}
+
 function RegistrationStateBadge({
   scope,
   document,
   sourceId,
   sourceVersion,
-}: DocumentRegistrationTabProps & { scope: ImportScope }): JSX.Element | null {
+  onRunningChange,
+}: RegistrationBadgeProps & { scope: ImportScope }): JSX.Element | null {
+  const active = useWorkspaceActivity();
   const [state, setState] = useState<DocumentTaskState | null>(null);
-  useEffect((): (() => void) => {
-    let active = true;
-    findRegistration(scope, document, sourceId, sourceVersion).then(
-      (found: Found): void => {
-        if (!active) return;
-        setState(
-          found.kind === 'task'
-            ? buildDocumentTaskView(found.task).state
-            : found.kind === 'job'
-              ? jobState(found.job)
-              : null,
-        );
-      },
-      // 탭 표시는 보조 정보라 실패하면 표시만 생략합니다. 탭을 열면 오류를 그대로 보입니다.
-      (): void => undefined,
-    );
+  const [attempt, setAttempt] = useState(0);
+  const running = state === 'running';
+  const report = useEffectEvent((value: boolean): void =>
+    onRunningChange?.(value),
+  );
+  useEffect((): (() => void) | undefined => {
+    if (!active) return undefined;
+    let current = true;
+    findRegistration(scope, document, sourceId, sourceVersion)
+      .then((found: Found): Promise<DocumentTaskState | null> =>
+        readRegistrationState(scope, found),
+      )
+      .then(
+        (value: DocumentTaskState | null): void => {
+          if (current) setState(value);
+        },
+        // 탭 표시는 보조 정보라 실패하면 표시만 생략합니다. 탭을 열면 오류를 그대로 보입니다.
+        (): void => undefined,
+      );
     return (): void => {
-      active = false;
+      current = false;
     };
-  }, [scope, document, sourceId, sourceVersion]);
+  }, [active, scope, document, sourceId, sourceVersion, attempt]);
+  useEffect((): (() => void) | undefined => {
+    if (!active || !running) return undefined;
+    const timer = window.setInterval((): void => {
+      setAttempt((value: number): number => value + 1);
+    }, RUNNING_REFRESH_MS);
+    return (): void => window.clearInterval(timer);
+  }, [active, running]);
+  useEffect((): void => report(running), [running]);
   if (!state) return null;
   const badge = STATE_BADGE[state];
   return (
@@ -266,7 +306,8 @@ export function DocumentRegistrationBadge({
   document,
   sourceId,
   sourceVersion,
-}: DocumentRegistrationTabProps): JSX.Element | null {
+  onRunningChange,
+}: RegistrationBadgeProps): JSX.Element | null {
   const model = useImportScope();
   if (model.state.status !== 'ready') return null;
   return (
@@ -281,6 +322,7 @@ export function DocumentRegistrationBadge({
       document={document}
       sourceId={sourceId}
       sourceVersion={sourceVersion}
+      onRunningChange={onRunningChange}
     />
   );
 }

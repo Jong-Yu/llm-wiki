@@ -86,10 +86,12 @@ import {
   analysisStartRequestSchema,
   analysisReadRequestSchema,
   analysisCancelRequestSchema,
+  registrationPreviewRequestSchema,
 } from '@contracts/analysis.contract';
 import type {
   AnalysisDetailResult,
   AnalysisPageResult,
+  RegistrationPreviewResult,
 } from '@contracts/analysis.contract';
 import type { BrowserWindow } from 'electron';
 import {
@@ -560,6 +562,14 @@ export async function registerConnectionHandlers(
     1,
     (value: unknown): Promise<AnalysisDetailResult> =>
       analysis.start(analysisStartRequestSchema.parse(value)),
+  );
+  register(
+    ANALYSIS_CHANNELS.previewRegistration,
+    1,
+    (value: unknown): Promise<RegistrationPreviewResult> =>
+      analysis.previewRegistration(
+        registrationPreviewRequestSchema.parse(value),
+      ),
   );
   register(
     ANALYSIS_CHANNELS.read,

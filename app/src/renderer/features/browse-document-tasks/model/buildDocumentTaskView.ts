@@ -358,6 +358,7 @@ function taskState(
     processing?.phase === 'planning_unconfirmed'
   )
     return 'unconfirmed';
+  if (processing?.phase === 'update_review') return 'review';
   if (
     conversion?.state === 'report_unconfirmed' ||
     conversion?.receiptState === 'unconfirmed' ||
@@ -453,6 +454,12 @@ function explanation(
       title: '등록 완료',
       body: 'Wiki 문서와 온톨로지 저장을 확인했습니다.',
       next: '저장된 문서를 열어 확인할 수 있습니다.',
+    };
+  if (processing?.phase === 'update_review')
+    return {
+      title: '바뀐 곳을 확인해 주세요',
+      body: processing.message,
+      next: '확인하기 전에는 지금 문서를 바꾸지 않습니다.',
     };
   if (state === 'review')
     return {
@@ -663,7 +670,11 @@ export function buildDocumentTaskView(
     updatedAt: task.updatedAt,
     attemptCount: task.conversions.length,
     ...stageView,
-    status: cachedOnly ? `마지막 확인 · ${stageView.status}` : stageView.status,
+    status: cachedOnly
+      ? `마지막 확인 · ${stageView.status}`
+      : processing?.phase === 'update_review' && state === 'review'
+        ? '바뀐 곳 확인 필요'
+        : stageView.status,
     progress: !converted ? progress : null,
     jobId: detail?.job.job_id ?? task.registration.jobId,
     explanation: inputLimited

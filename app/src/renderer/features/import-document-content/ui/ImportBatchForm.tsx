@@ -299,6 +299,10 @@ function FileRow({
                 shortDay(conflict.existing.updatedAt)
                   ? ` · ${shortDay(conflict.existing.updatedAt)}`
                   : ''
+              }${
+                row.choice === 'version' && conflict.existing.document
+                  ? ' · 저장하기 전에 바뀐 곳을 보여 드립니다'
+                  : ''
               }`
             : '같은 이름의 문서가 있습니다 · 번호를 붙여 따로 등록합니다'}
         </InlineNotice>

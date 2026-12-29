@@ -8,6 +8,8 @@ import type {
   AnalysisCancelRequest,
   AnalysisPageResult,
   AnalysisDetailResult,
+  RegistrationPreviewRequest,
+  RegistrationPreviewResult,
 } from '@contracts/analysis.contract';
 
 /** renderer에서는 정해진 분석 동작만 사용하고 main의 실행 명령이나 토큰은 읽지 않습니다. */
@@ -32,6 +34,10 @@ export const analysisGateway: AnalysisBridge = {
     getAnalysisBridge().list(request),
   start: async (request: AnalysisStartRequest): Promise<AnalysisDetailResult> =>
     getAnalysisBridge().start(request),
+  previewRegistration: async (
+    request: RegistrationPreviewRequest,
+  ): Promise<RegistrationPreviewResult> =>
+    getAnalysisBridge().previewRegistration(request),
   read: async (request: AnalysisReadRequest): Promise<AnalysisDetailResult> =>
     getAnalysisBridge().read(request),
   cancel: async (

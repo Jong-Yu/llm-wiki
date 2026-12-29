@@ -31,6 +31,8 @@ export const sourceAnalysisStarter: SourceAnalysisStarter = {
       return { kind: 'running', label: '문자 변환 중' };
     if (value.phase === 'conversion_review')
       return { kind: 'attention', label: '내용 확인 필요' };
+    if (value.phase === 'update_review')
+      return { kind: 'attention', label: '바뀐 곳 확인 필요' };
     if (value.phase.includes('unconfirmed'))
       return { kind: 'attention', label: '저장 확인 필요' };
     if (value.phase === 'conversion_failed')

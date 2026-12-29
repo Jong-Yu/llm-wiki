@@ -1140,6 +1140,7 @@ export class NotificationService {
     claimId: string,
     intent: z.infer<typeof executionEntry>,
     previous: RecoveryEntry | null,
+    baseRevision: string | undefined,
   ): Promise<
     | {
         workflow: NotificationWorkflow;
@@ -1177,6 +1178,7 @@ export class NotificationService {
             conversionId: workflow.conversion_ref.conversion_id,
             conversionRevision: workflow.conversion_ref.conversion_revision,
           },
+          ...(baseRevision ? { baseRevision } : {}),
         },
         outputs: ['wiki', 'ontology'],
       },
@@ -1333,6 +1335,7 @@ export class NotificationService {
           execution.claim_id,
           intent,
           entry,
+          request.baseRevision,
         );
         if ('ok' in linked) return linked;
         ({ workflow, jobId, entry } = linked);

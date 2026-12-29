@@ -81,6 +81,9 @@ function savedProgress({
   };
 }
 
+const CHANGED_WHILE_REVIEWING =
+  '확인하는 사이에 문서나 관계 판단이 바뀌어 저장하지 않았습니다. 지금 문서와 다시 비교했습니다.';
+
 /** 화면을 떠나도 동일 세션의 원본·요청·영수증을 유지하는 등록 후 처리 흐름입니다. */
 export class ImportProcessingSession {
   readonly #scope: SourceConversionScope;
@@ -92,6 +95,7 @@ export class ImportProcessingSession {
   readonly #listeners = new Set<() => void>();
   #registrationRequestId: string | null = null;
   #registrationUnconfirmed = false;
+  #baseRevision: string | null = null;
   #jobId: string | null = null;
   #mode: 'start' | 'resume' | null = null;
   #inspectionFailed = false;
@@ -129,6 +133,7 @@ export class ImportProcessingSession {
       message: '원본을 보관했습니다. 본문 변환을 시작할 수 있습니다.',
       error: null,
       conversion: null,
+      update: null,
       detail: null,
       canRetryConversion: false,
       canPrepare: true,
@@ -543,9 +548,92 @@ export class ImportProcessingSession {
     });
     return true;
   }
+  /** 같은 원본의 문서가 이미 있으면 바뀔 곳을 먼저 보이고 사용자의 확인을 기다립니다. */
+  async #reviewUpdate(): Promise<boolean> {
+    const reference = this.#snapshot.conversion?.reference;
+    const result = await this.#api.previewRegistration(this.#scope, {
+      connectionId: this.#scope.connectionId,
+      ...this.#source,
+      targetDocument: this.#targetDocument,
+      title: this.#registered.item.title,
+      ...(reference
+        ? {
+            conversionRef: {
+              conversionId: reference.conversionId,
+              conversionRevision: reference.conversionRevision,
+            },
+          }
+        : {}),
+    });
+    if (!result.ok) {
+      this.#update({ canPrepare: true, canRefresh: true });
+      this.#fail(result.error);
+      return false;
+    }
+    if (result.data.status !== 'update' || !result.data.base_revision) {
+      this.#update({ update: null });
+      return true;
+    }
+    this.#update({
+      phase: 'update_review',
+      update: result.data,
+      canPrepare: false,
+      canExecute: false,
+      canRefresh: true,
+      message:
+        '같은 문서의 새 버전입니다. 바뀐 곳을 확인하면 이 문서에 이어서 저장합니다.',
+    });
+    return false;
+  }
+  /** 화면에 보인 비교의 판본만 확인한 것으로 봅니다. 그 뒤 문서가 바뀌면 다시 비교합니다. */
+  confirmUpdate = async (): Promise<void> => {
+    const shown = this.#snapshot.update;
+    const base = shown?.base_revision;
+    if (this.#snapshot.phase !== 'update_review' || !base) return;
+    await this.#run(async (): Promise<void> => {
+      if (!(await this.#ensureTask())) return;
+      // 비교를 오래 열어 둔 사이의 본문 수정과 관계 판단을 모르고 바꾸지 않게 한 번 더 읽습니다.
+      if (await this.#reviewUpdate()) {
+        // 이어 쓸 문서가 지워졌거나 다른 곳에서 같은 판본을 먼저 저장했습니다.
+        this.#update({ canPrepare: true, canRefresh: true });
+        this.#fail({
+          code: 'document_changed',
+          message:
+            '확인하는 사이에 문서가 지워졌거나 다른 곳에서 먼저 저장되었습니다. 문서 목록을 확인한 뒤 다시 시작해 주세요.',
+        });
+        return;
+      }
+      const latest = this.#snapshot.update;
+      if (this.#snapshot.phase !== 'update_review' || !latest) return;
+      if (
+        latest.base_revision !== base ||
+        latest.reviewed_count !== shown.reviewed_count
+      ) {
+        this.#update({ message: CHANGED_WHILE_REVIEWING });
+        return;
+      }
+      this.#restored = false;
+      this.#autoExecuted = false;
+      this.#preparationRequested = true;
+      this.#baseRevision = base;
+      this.#update({
+        phase: 'planning',
+        message: '확인한 내용으로 문서를 저장할 준비를 합니다.',
+      });
+      await this.#prepare();
+      await this.#autoExecute();
+    });
+  };
   /** 원본 하나를 단일 Markdown 등록 작업으로 접수하고 불명확한 결과는 같은 요청으로 조회합니다. */
   async #prepare(): Promise<void> {
     if (!this.#preparationRequested || this.#snapshot.scopeInvalid) return;
+    // 접수 결과를 모르는 요청은 다시 비교하지 않고 같은 내용으로만 확인합니다.
+    if (
+      !this.#registrationUnconfirmed &&
+      this.#baseRevision === null &&
+      !(await this.#reviewUpdate())
+    )
+      return;
     this.#registrationRequestId ??= crypto.randomUUID().replaceAll('-', '');
     const reference = this.#snapshot.conversion?.reference;
     const result = await this.#api.register(this.#scope, {
@@ -556,6 +644,7 @@ export class ImportProcessingSession {
       registration: {
         requestId: this.#registrationRequestId,
         title: this.#registered.item.title,
+        ...(this.#baseRevision ? { baseRevision: this.#baseRevision } : {}),
         ...(reference
           ? {
               conversionRef: {
@@ -570,6 +659,16 @@ export class ImportProcessingSession {
     if (!result.ok) {
       this.#registrationUnconfirmed =
         result.error.status === undefined || result.error.status >= 500;
+      if (!this.#registrationUnconfirmed) this.#baseRevision = null;
+      // 확인하는 사이에 문서가 바뀌었으면 저장하지 않고 지금 문서와 다시 비교합니다.
+      if (result.error.code === 'document_changed') {
+        if (await this.#reviewUpdate()) {
+          this.#update({ canPrepare: true, canRefresh: true });
+          this.#fail(result.error);
+        } else if (this.#snapshot.phase === 'update_review')
+          this.#update({ message: CHANGED_WHILE_REVIEWING });
+        return;
+      }
       this.#update({
         canPrepare: !this.#registrationUnconfirmed,
         canRefresh: true,
@@ -604,6 +703,7 @@ export class ImportProcessingSession {
     }
     this.#jobId = result.data.job.job_id;
     this.#registrationUnconfirmed = false;
+    this.#update({ update: null });
     if (this.#applyDetail(result.data)) await this.#inspect();
   }
   /** 저장 영수증만 Markdown·온톨로지의 완료와 문서 이동 근거로 사용합니다. */
@@ -631,10 +731,12 @@ export class ImportProcessingSession {
       });
       return false;
     }
-    // 신규 등록은 기존 문서의 저장 기준을 승계하지 않습니다. 실제 서버 job이 부재 기준을 읽었는지 실행 전마다 확인합니다.
+    // 신규 등록은 기존 문서의 저장 기준을 승계하지 않습니다. 확인한 판본을 이어 쓰는 작업만 예외입니다.
     const target = job.targets[0];
+    const base = job.registration?.base;
     if (
       target &&
+      !(base && base.revision === target.source_revision) &&
       (target.source_revision !== null || target.state_revision !== null)
     ) {
       this.#update({ detail, canPrepare: false, canRefresh: true });

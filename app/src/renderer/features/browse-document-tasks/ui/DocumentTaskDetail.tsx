@@ -37,6 +37,8 @@ export type DocumentTaskDetailProps = {
   error?: string | null;
   onAction: (action: DocumentTaskAction) => void;
   historyPath?: string;
+  /** 단계 아래에 두는 확인 화면. 같은 문서를 새 버전으로 올릴 때 바뀐 곳을 보입니다. */
+  executionContent?: ReactNode;
   textReviewPath?: string;
   sourceName?: ReactNode;
   /** 보관한 원본을 읽어야 알 수 있는 안내입니다. */
@@ -69,6 +71,7 @@ export function DocumentTaskDetail({
   error = null,
   onAction,
   historyPath,
+  executionContent,
   textReviewPath,
   sourceName,
   sourceNotice,
@@ -213,6 +216,7 @@ export function DocumentTaskDetail({
           마세요.
         </p>
       )}
+      {executionContent}
       {!done && (
         <footer className={styles.progressFooter}>
           <div className={styles.savedLink}>

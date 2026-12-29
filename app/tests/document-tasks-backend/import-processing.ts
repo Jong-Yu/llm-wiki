@@ -9,6 +9,7 @@ import type {
   SourceConversionRun,
   SourceConversionScope,
 } from '@contracts/sourceConversion.contract';
+import { registrationPreviewSchema } from '@contracts/analysis.contract';
 import type { AnalysisDetail } from '@contracts/analysis.contract';
 
 type Detail = Extract<DocumentTaskDetailResult, { ok: true }>['data'];
@@ -59,6 +60,13 @@ export async function verifyImportProcessing(
     errors: [],
   };
   const api: ImportProcessingApi = {
+    previewRegistration: async (_scope, request) => ({
+      ok: true,
+      data: registrationPreviewSchema.parse({
+        status: 'new',
+        document: request.targetDocument,
+      }),
+    }),
     conversionRead: async () => ({ ok: true, data: null }),
     conversionStart: async () => {
       calls.convert += 1;

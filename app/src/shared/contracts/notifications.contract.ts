@@ -116,7 +116,10 @@ export const notificationApproveSchema = mutation.extend({
   correctionRefs: z.array(correctionSelection).max(1000).optional(),
   correctionsRevision: revision.optional(),
 });
-export const notificationContinueSchema = mutation;
+export const notificationContinueSchema = mutation.extend({
+  /** 비교 화면에서 확인한 현재 문서의 판본입니다. 같은 문서를 이어 쓸 때만 보냅니다. */
+  baseRevision: revision.optional(),
+});
 export const notificationContentSchema = z
   .string()
   .max(4 * 1024 * 1024)

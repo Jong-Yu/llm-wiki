@@ -31,7 +31,11 @@ import { createRoot } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { documentTaskSchema } from '@contracts/documentTasks.contract';
 import type { DocumentTaskResult } from '@contracts/documentTasks.contract';
-import { analysisDetailSchema } from '@contracts/analysis.contract';
+import {
+  analysisDetailSchema,
+  registrationPreviewSchema,
+} from '@contracts/analysis.contract';
+import type { RegistrationPreviewResult } from '@contracts/analysis.contract';
 import type {
   AnalysisDetail,
   AnalysisDetailResult,
@@ -212,6 +216,16 @@ importProcessingApi.createTask = async (): Promise<DocumentTaskResult> => ({
       jobId: null,
       errorCode: null,
     },
+  }),
+});
+importProcessingApi.previewRegistration = async (
+  _scope,
+  request,
+): Promise<RegistrationPreviewResult> => ({
+  ok: true,
+  data: registrationPreviewSchema.parse({
+    status: 'new',
+    document: request.targetDocument,
   }),
 });
 importProcessingApi.register = async (): Promise<AnalysisDetailResult> => ({

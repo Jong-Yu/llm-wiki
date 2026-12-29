@@ -172,14 +172,20 @@ export class ImportBatch {
       if (row.key === except) continue;
       const target = this.#resolvedTarget(row);
       if (target) taken.add(target);
+      // 나중에 ‘다른 이름으로’를 고를 수 있으므로 붙일 번호도 비워 둡니다.
+      if (row.check.state === 'conflict' && row.check.numbered)
+        taken.add(row.check.numbered);
     }
     return taken;
   }
   #resolvedTarget(row: BatchRow): string | null {
     if (row.check.state === 'free') return row.target;
-    if (row.check.state !== 'conflict') return null;
-    // 새 판본은 원본만 이어 쓰며 Wiki는 선택과 무관하게 확인한 빈 경로에 만듭니다.
-    return row.check.numbered;
+    // 이름을 아직 확인하지 못해 고를 단추도 보이지 않는 줄은 올리지 않습니다.
+    if (row.check.state !== 'conflict' || !row.check.numbered) return null;
+    // 같은 원본으로 만든 문서만 이어 씁니다. 저장하기 전에 바뀐 곳을 보이고 확인을 받습니다.
+    const linked =
+      row.choice === 'version' ? row.check.existing?.document : null;
+    return linked ?? row.check.numbered;
   }
 
   /** 저장 이름이 이미 있거나 같은 묶음의 앞 줄과 겹치는지 읽기로만 확인합니다. */
