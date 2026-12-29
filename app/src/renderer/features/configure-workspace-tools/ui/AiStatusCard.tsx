@@ -15,9 +15,8 @@ import { Badge, Button as KitButton } from '@renderer/shared/ui/kit';
 
 type AiStatusCardProps = {
   level: AiConnectionLevel;
-  providerName: string;
-  /** 이름 자리(제공자 고르기 단추)입니다. 없으면 이름 글자만 보입니다. */
-  name?: ReactNode;
+  /** 이름 자리에 놓는 제공자 고르기 단추입니다. */
+  name: ReactNode;
   connection?: CliConnection;
   busy: boolean;
   issue: boolean;
@@ -29,15 +28,75 @@ type AiStatusCardProps = {
   /** 시안 ST-01: 카드 아래쪽 선 밑에 바로 보이는 계정 한도 막대입니다. */
   usage?: ReactNode;
 };
-const DOT: Record<AiConnectionLevel, string> = {
-  verified: 'bg-success',
-  login: 'bg-info',
-  required: 'bg-destructive',
-  waiting: 'bg-warning',
-  checking: 'bg-info',
-  error: 'bg-destructive',
-  unknown: 'bg-warning',
+type CardStatus = {
+  dot: string;
+  /** 시안 ST-01~04: 상태 줄은 ‘점 · 짧은 상태’ 한 줄입니다. */
+  title: string;
+  action?: {
+    label: string;
+    request: RuntimeRequest;
+    variant: 'default' | 'outline' | 'ghost';
+    /** 저장된 설정에 오류가 있어도 누를 수 있습니다. */
+    allowedWithIssue?: boolean;
+  };
 };
+const LOGIN_ACTION: CardStatus['action'] = {
+  label: '로그인',
+  request: { operation: 'connect-cli' },
+  variant: 'default',
+};
+const STATUS: Record<Exclude<AiConnectionLevel, 'error'>, CardStatus> = {
+  verified: {
+    dot: 'bg-success',
+    title: '연결됨',
+    action: {
+      label: '다시 확인',
+      request: { operation: 'test-ai' },
+      variant: 'ghost',
+    },
+  },
+  login: {
+    dot: 'bg-info',
+    title: '로그인만 확인 — 실제 호출은 아직',
+    action: {
+      label: '호출 확인',
+      request: { operation: 'test-ai' },
+      variant: 'default',
+    },
+  },
+  required: {
+    dot: 'bg-destructive',
+    title: '로그인 필요',
+    action: LOGIN_ACTION,
+  },
+  waiting: {
+    dot: 'bg-warning',
+    title: '브라우저에서 로그인 기다리는 중…',
+    action: {
+      label: '취소',
+      request: { operation: 'cancel-cli-login' },
+      variant: 'outline',
+      allowedWithIssue: true,
+    },
+  },
+  checking: { dot: 'bg-info', title: '확인하는 중…' },
+  unknown: { dot: 'bg-warning', title: '로그인 필요', action: LOGIN_ACTION },
+};
+
+/** 호출 실패는 호출만 다시 확인하고, 그 밖의 연결 오류는 다시 로그인합니다. */
+function errorStatus(callFailed: boolean): CardStatus {
+  return {
+    dot: 'bg-destructive',
+    title: callFailed
+      ? '호출 실패 — 프로그램이 응답하지 않음'
+      : '연결 오류 — 프로그램이 응답하지 않음',
+    action: {
+      label: '다시 연결',
+      request: { operation: callFailed ? 'test-ai' : 'connect-cli' },
+      variant: 'default',
+    },
+  };
+}
 
 /** 오늘 확인한 호출은 시각만 짧게 보이고, 지난 호출은 날짜까지 보존합니다. */
 function verifiedTimeLabel(value: string): string {
@@ -50,7 +109,6 @@ function verifiedTimeLabel(value: string): string {
 /** 연결 상태와 사유에 맞는 복구 동작을 제공합니다. */
 export function AiStatusCard({
   level,
-  providerName,
   name,
   connection,
   busy,
@@ -62,20 +120,11 @@ export function AiStatusCard({
   usage,
 }: AiStatusCardProps): JSX.Element {
   const code = connection?.code;
-  const callFailed = code?.startsWith('ai_') === true;
+  const { dot, title, action } =
+    level === 'error'
+      ? errorStatus(code?.startsWith('ai_') === true)
+      : STATUS[level];
   const verifiedAt = connection?.verifiedAt;
-  // 시안 ST-01~04: 상태 줄은 ‘점 · 짧은 상태’ 한 줄입니다.
-  const title = {
-    verified: '연결됨',
-    login: '로그인만 확인 — 실제 호출은 아직',
-    required: '로그인 필요',
-    waiting: '브라우저에서 로그인 기다리는 중…',
-    checking: '확인하는 중…',
-    error: callFailed
-      ? '호출 실패 — 프로그램이 응답하지 않음'
-      : '연결 오류 — 프로그램이 응답하지 않음',
-    unknown: '로그인 필요',
-  }[level];
   const detail =
     level === 'verified' && verifiedAt ? (
       <time dateTime={verifiedAt} title={formatTimestampWithZone(verifiedAt)}>
@@ -89,42 +138,6 @@ export function AiStatusCard({
       connection.message
     ) : null;
 
-  /** 명시한 동작만 실행하며 저장 설정 오류가 있으면 로그인·호출을 제한합니다. */
-  function button(
-    label: string,
-    request: RuntimeRequest,
-    variant: 'default' | 'outline' | 'ghost',
-    blocked: boolean = false,
-  ): JSX.Element {
-    return (
-      <KitButton
-        variant={variant}
-        className="h-auto min-h-8 max-w-full py-1 whitespace-normal"
-        size="sm"
-        disabled={busy || blocked}
-        onClick={(): void => {
-          void onRequest(request);
-        }}
-      >
-        {label}
-      </KitButton>
-    );
-  }
-
-  const action = {
-    verified: button('다시 확인', { operation: 'test-ai' }, 'ghost', issue),
-    login: button('호출 확인', { operation: 'test-ai' }, 'default', issue),
-    required: button('로그인', { operation: 'connect-cli' }, 'default', issue),
-    waiting: button('취소', { operation: 'cancel-cli-login' }, 'outline'),
-    checking: undefined,
-    unknown: button('로그인', { operation: 'connect-cli' }, 'default', issue),
-    error: button(
-      '다시 연결',
-      { operation: callFailed ? 'test-ai' : 'connect-cli' },
-      'default',
-      issue,
-    ),
-  }[level];
   return (
     // 시안 ST-01: 쓰는 AI는 주황 테두리 카드 한 장에 이름 · 상태 줄 · 오른쪽 행동을 둡니다.
     <div
@@ -141,7 +154,7 @@ export function AiStatusCard({
         </span>
         <div className="grid min-w-0 flex-1 basis-24 grid-cols-1">
           <p className="m-0 flex flex-wrap items-center gap-2 font-medium">
-            {name ?? providerName}
+            {name}
             <Badge variant="soft">쓰는 중</Badge>
           </p>
           <p
@@ -150,7 +163,7 @@ export function AiStatusCard({
           >
             <span
               aria-hidden="true"
-              className={cn('size-2 shrink-0 rounded-full', DOT[level])}
+              className={cn('size-2 shrink-0 rounded-full', dot)}
             />
             <span className="min-w-0 wrap-anywhere sm:truncate">
               {title}
@@ -158,7 +171,19 @@ export function AiStatusCard({
             </span>
           </p>
         </div>
-        {action}
+        {action && (
+          <KitButton
+            variant={action.variant}
+            className="h-auto min-h-8 max-w-full py-1 whitespace-normal"
+            size="sm"
+            disabled={busy || (issue && !action.allowedWithIssue)}
+            onClick={(): void => {
+              void onRequest(action.request);
+            }}
+          >
+            {action.label}
+          </KitButton>
+        )}
       </div>
       {usage && (
         <div className="grid min-w-0 grid-cols-1 gap-2 border-t pt-2 sm:ml-7">

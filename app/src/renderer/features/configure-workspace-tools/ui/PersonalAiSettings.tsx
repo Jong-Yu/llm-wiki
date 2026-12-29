@@ -159,7 +159,6 @@ export function PersonalAiSettings({
               <AiStatusCard
                 key={provider}
                 level={level}
-                providerName={providers[selected]}
                 name={pick}
                 connection={
                   connection?.provider === selected ? connection : undefined

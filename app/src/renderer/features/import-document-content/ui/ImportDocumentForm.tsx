@@ -16,7 +16,6 @@ import type { ImportRegistrationSession } from '../model/ImportRegistrationSessi
 import { importDocumentSchema } from '../model/importDocument.schema';
 import type { ImportDocumentValues } from '../model/importDocument.schema';
 import { importProcessingSession } from '../model/importProcessingSessions';
-import { titleFromFilename } from '../model/importTargetName';
 import styles from './ImportDocumentContent.module.scss';
 import { CircleAlertIcon, RefreshCwIcon } from 'lucide-react';
 import {
@@ -32,26 +31,25 @@ type ImportDocumentFormProps = {
   session: ImportRegistrationSession;
   scope: ImportScope;
   returnTo?: string;
-  /** 새 등록의 ‘글 붙여넣기’ — 파일은 여러 파일 등록 화면에서 고릅니다. */
-  textOnly?: boolean;
 };
 
-/** 제목·파일·본문 초안을 보존하고 등록 실패와 미확정 결과를 따로 표시합니다. */
+/**
+ * 글을 붙여 새로 등록하거나 이미 등록한 원본의 파일을 바꿉니다. 새 파일은 여러 파일 등록 화면에서 고릅니다.
+ * 제목·파일·본문 초안을 보존하고 등록 실패와 미확정 결과를 따로 표시합니다.
+ */
 export function ImportDocumentForm({
   session,
   scope,
   returnTo = '/documents',
-  textOnly = false,
 }: ImportDocumentFormProps): JSX.Element {
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+  const replacement = session.replacement;
   const form = useForm<ImportDocumentValues>({
     resolver: zodResolver(importDocumentSchema),
-    defaultValues: textOnly ? { ...state.draft, kind: 'text' } : state.draft,
+    defaultValues: replacement ? state.draft : { ...state.draft, kind: 'text' },
   });
-  const kind = useWatch({ control: form.control, name: 'kind' });
   const content = useWatch({ control: form.control, name: 'content' });
   const title = useWatch({ control: form.control, name: 'title' });
-  const replacement = session.replacement;
   const checking = state.nameCheck?.status === 'checking';
   const conflict =
     state.nameCheck?.status === 'conflict' ? state.nameCheck : null;
@@ -65,15 +63,9 @@ export function ImportDocumentForm({
   const fileButton = useRef<HTMLButtonElement>(null);
   /** 숨긴 파일 참조에 오류가 나면 실제 파일 선택 행동으로 초점을 보냅니다. */
   function focusMissingFile(errors: FieldErrors<ImportDocumentValues>): void {
-    if (errors.fileId && kind === 'file') fileButton.current?.focus();
+    if (errors.fileId) fileButton.current?.focus();
   }
 
-  /** 입력 방식만 바꾸고 반대 탭의 본문과 선택 파일은 지우지 않습니다. */
-  function selectKind(next: ImportDocumentValues['kind']): void {
-    form.setValue('kind', next);
-    form.clearErrors(['fileId', 'content']);
-    session.updateDraft(form.getValues());
-  }
   /** 네이티브 선택 결과만 입력에 반영하며 등록 이름이 바뀔 수 있어 겹침 알림은 닫습니다. */
   async function chooseFile(): Promise<void> {
     const selected = await session.chooseFile();
@@ -81,13 +73,9 @@ export function ImportDocumentForm({
     form.setValue('fileId', selected.fileId, { shouldValidate: true });
     session.updateDraft(form.getValues());
   }
-  /** 제목과 저장 이름을 파일명(붙여넣기는 제목)에서 정하고, 같은 이름이 있으면 사용자에게 알립니다. */
+  /** 제목과 저장 이름을 바꿀 원본이나 입력한 제목에서 정하고, 같은 이름이 있으면 사용자에게 알립니다. */
   async function submit(values: ImportDocumentValues): Promise<void> {
-    const documentTitle = replacement
-      ? replacement.title
-      : values.kind === 'file' && state.file
-        ? titleFromFilename(state.file.filename)
-        : values.title.trim();
+    const documentTitle = replacement ? replacement.title : values.title.trim();
     if (locked || checking || conflict) return;
     const completed = await session.checkAndSubmit(state.draft, {
       ...values,
@@ -208,32 +196,10 @@ export function ImportDocumentForm({
         <legend className={styles.srOnly}>문서 등록 입력</legend>
         <WorkspaceSection
           title={
-            replacement
-              ? `파일 교체 · ${replacement.title}`
-              : textOnly
-                ? '글 붙여넣기'
-                : '원본 입력'
+            replacement ? `파일 교체 · ${replacement.title}` : '글 붙여넣기'
           }
         >
-          {!replacement && !textOnly && (
-            <div className={styles.tabs} role="group" aria-label="등록 방식">
-              <button
-                type="button"
-                aria-pressed={kind === 'file'}
-                onClick={(): void => selectKind('file')}
-              >
-                파일 업로드
-              </button>
-              <button
-                type="button"
-                aria-pressed={kind === 'text'}
-                onClick={(): void => selectKind('text')}
-              >
-                텍스트 붙여넣기
-              </button>
-            </div>
-          )}
-          {kind === 'file' ? (
+          {replacement ? (
             <div className={styles.dropZone}>
               <Icon name="file-text" size={20} className={styles.uploadIcon} />
               <div className={styles.fileContent}>
@@ -242,10 +208,8 @@ export function ImportDocumentForm({
                   <p>{(state.file.sizeBytes / 1024).toFixed(1)} KB</p>
                 )}
                 <small>
-                  {replacement
-                    ? '정상 파일 또는 암호를 해제한 파일을 선택하세요'
-                    : '문서 제목과 저장 이름은 파일명으로 정합니다'}{' '}
-                  · MD, TXT, PDF, XLSX, DOCX, PPTX, PPT, 이미지 · 최대 20 MiB
+                  정상 파일 또는 암호를 해제한 파일을 선택하세요 · MD, TXT, PDF,
+                  XLSX, DOCX, PPTX, PPT, 이미지 · 최대 20 MiB
                 </small>
               </div>
               <Button
@@ -334,7 +298,7 @@ export function ImportDocumentForm({
       {state.busy && (
         <p role="status" className={styles.pending}>
           {state.requestId
-            ? kind === 'file'
+            ? replacement
               ? '비밀번호·주민등록번호가 있는지 파일을 읽으며 확인한 뒤 올립니다. 쪽이 많은 문서는 몇 분 걸릴 수 있습니다…'
               : '원본 보관 결과를 확인하고 있습니다…'
             : '파일을 확인하고 있습니다…'}
@@ -346,12 +310,11 @@ export function ImportDocumentForm({
             ? '이전 파일과 처리 기록은 보관됩니다. 새 파일로 등록을 이어갑니다.'
             : '비밀번호·주민등록번호가 있으면 값을 가린 글을 원본으로 등록합니다.'}
         </span>
-        {replacement && (
+        {replacement ? (
           <Link className={styles.button} to={returnTo}>
             진행 상태로 돌아가기
           </Link>
-        )}
-        {textOnly && (
+        ) : (
           <KitButton variant="ghost" asChild>
             <Link to="/register">파일로 등록</Link>
           </KitButton>
@@ -362,7 +325,7 @@ export function ImportDocumentForm({
             locked ||
             checking ||
             !!conflict ||
-            (kind === 'file' ? !state.file : !title.trim() || !content.trim())
+            (replacement ? !state.file : !title.trim() || !content.trim())
           }
         >
           {state.busy || checking

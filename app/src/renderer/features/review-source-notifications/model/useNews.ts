@@ -62,7 +62,7 @@ export function useUnreadNews(scope: SourceConversionScope | null): boolean {
             limit: 1,
           }),
         ),
-        readNews(current),
+        readNews(current, 1),
       ]);
       pending = false;
       if (disposed) return;

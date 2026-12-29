@@ -331,7 +331,6 @@ Reflect.set(window, '__registrationFixture', {
         <ImportDocumentForm
           scope={scope}
           session={new ImportRegistrationSession(scope)}
-          textOnly
         />
       </MemoryRouter>,
     ),

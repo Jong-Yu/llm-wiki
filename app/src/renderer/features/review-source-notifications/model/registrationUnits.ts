@@ -1,6 +1,7 @@
 import { notificationLocationKey } from '@contracts/notifications.contract';
 import type { NotificationLocation } from '@contracts/notifications.contract';
-import type { NotificationDetail } from './notificationView';
+import { sortByPage, unitLocation } from './notificationView';
+import type { ConversionUnit, NotificationDetail } from './notificationView';
 
 export type RegistrationUnit = NotificationLocation & {
   key: string;
@@ -10,12 +11,8 @@ export type RegistrationUnit = NotificationLocation & {
   inputRequired?: boolean;
   canBeBlank: boolean;
 };
-type Unit = NonNullable<
-  NotificationDetail['conversion']
->['manifest']['units'][number];
-
 /** 형식별 실제 위치를 페이지로 바꾸지 않고 짧게 표시합니다. */
-function unitLabel(unit: Unit): string {
+function unitLabel(unit: ConversionUnit): string {
   const location = unit.location;
   if (location.kind === 'table_cells')
     return `표 ${location.table} · ${location.row}행 ${location.column}열`;
@@ -37,12 +34,7 @@ export function registrationUnits(
 ): RegistrationUnit[] {
   const entries = new Map<string, RegistrationUnit>();
   for (const unit of detail.conversion?.manifest.units ?? []) {
-    const location: NotificationLocation =
-      unit.location.kind === 'pages' &&
-      unit.location.start === unit.location.end &&
-      unit.location.start
-        ? { page: unit.location.start }
-        : { unit_id: unit.unit_id };
+    const location = unitLocation(unit);
     const key = notificationLocationKey(location);
     entries.set(key, {
       ...location,
@@ -82,13 +74,7 @@ export function registrationUnits(
     );
   }
   const values = [...entries.values()];
-  if (
-    values.every((entry: RegistrationUnit): boolean => entry.page !== undefined)
-  )
-    values.sort(
-      (a: RegistrationUnit, b: RegistrationUnit): number =>
-        (a.page ?? 0) - (b.page ?? 0),
-    );
+  sortByPage(values);
   return values.map(
     (entry: RegistrationUnit, index: number): RegistrationUnit => ({
       ...entry,
@@ -106,7 +92,7 @@ export function originalPreviewPage(
   if (format === 'xlsx' || format === 'docx') return undefined;
   if (format === 'ppt' || format === 'pptx') {
     const location = detail.conversion?.manifest.units.find(
-      (item: Unit): boolean => item.unit_id === unit.unit_id,
+      (item: ConversionUnit): boolean => item.unit_id === unit.unit_id,
     )?.location;
     return location?.kind === 'slides' && location.start === location.end
       ? (location.start ?? undefined)

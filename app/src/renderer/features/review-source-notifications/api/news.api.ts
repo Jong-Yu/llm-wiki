@@ -66,12 +66,13 @@ async function run(
   return result.data.data;
 }
 
-/** 최근 7일 소식을 읽습니다. 모양이 다르면 보여 주지 않습니다. */
+/** 최근 7일 소식을 최대 limit개 읽습니다. 안 읽은 수는 limit과 관계없이 전체를 셉니다. 모양이 다르면 보여 주지 않습니다. */
 export async function readNews(
   scope: SourceConversionScope,
+  limit: number = 50,
 ): Promise<NewsPage> {
   const parsed = newsSchema.safeParse(
-    await run(scope, { operation: 'newsQuery', input: { limit: 50 } }),
+    await run(scope, { operation: 'newsQuery', input: { limit } }),
   );
   if (!parsed.success)
     throw new NewsError('소식 응답을 읽지 못했습니다. 새로고침해 주세요.');

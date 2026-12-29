@@ -54,6 +54,22 @@ export function RegistrationPageNav({
   setRange,
   setSelection,
 }: RegistrationPageNavProps): JSX.Element {
+  const place = position ? Number(position) : null;
+  const targetPage =
+    wholePreview &&
+    place !== null &&
+    Number.isInteger(place) &&
+    place >= 1 &&
+    place <= previewTotal
+      ? place
+      : null;
+  const targetUnit =
+    wholePreview || place === null
+      ? undefined
+      : units.find(
+          (unit: RegistrationUnit): boolean =>
+            (unit.page ?? unit.position) === place,
+        );
   return (
     <nav
       className="flex items-center rounded-md border border-border shadow-sm"
@@ -130,35 +146,16 @@ export function RegistrationPageNav({
                 <span>/ {wholePreview ? previewTotal : lastPosition}</span>
                 <Button
                   size="sm"
-                  disabled={
-                    !position ||
-                    (wholePreview
-                      ? !(
-                          Number.isInteger(Number(position)) &&
-                          Number(position) >= 1 &&
-                          Number(position) <= previewTotal
-                        )
-                      : !units.some(
-                          (unit: RegistrationUnit): boolean =>
-                            (unit.page ?? unit.position) === Number(position),
-                        ))
-                  }
+                  disabled={targetPage === null && !targetUnit}
                   onClick={(): void => {
-                    if (wholePreview) {
-                      setPreviewPage(Number(position));
+                    if (targetPage !== null) {
+                      setPreviewPage(targetPage);
                       setPosition('');
-                      close();
-                      return;
-                    }
-                    const unit = units.find(
-                      (entry: RegistrationUnit): boolean =>
-                        (entry.page ?? entry.position) === Number(position),
-                    );
-                    if (unit) {
+                    } else {
                       setRange('all');
-                      select(unit);
-                      close();
+                      select(targetUnit);
                     }
+                    close();
                   }}
                 >
                   이동
