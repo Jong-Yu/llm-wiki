@@ -236,7 +236,29 @@ class PartReuseTests(unittest.TestCase):
                                               "원문 47행에 9000행 자료가 있다."])
         self.assertEqual(report["findings"][0]["source"]["start_line"], 47)
         current.entries[part["sha256"]]["payload"]["diagnostics"]["warnings"] = ["42행에 설명이 있다."]
-        self.assertIsNone(find())
+        self.assertEqual(find()["payload"]["diagnostics"]["warnings"], ["47행에 설명이 있다."])
+        for text in ("데이터 42행에 설명이 있다.", "42행의 표를 읽지 못했다.", "42행 자료를 읽었다.", "900, 42행의 값이다.", "42행을 읽었다."):
+            with self.subTest(text=text):
+                current.entries[part["sha256"]]["payload"]["diagnostics"]["warnings"] = [text]
+                self.assertIsNone(find())
+
+    def test_line_notes_as_the_ai_writes_them_move_with_the_part(self):
+        value = payload(1)
+        # 실제 Codex가 100장 문서에 남긴 안내문의 모양이다.
+        value["diagnostics"]["warnings"] = [
+            "11~19행, 30~36행의 화면 예시를 옮기지 못했다.", "11~19, 30~36, 47~57행의 도형을 옮기지 못했다.",
+            "이번 결과는 1~90행의 중간 추출이다.", "81, 62행의 단독 I에는 뜻을 두지 않았다.",
+            "65행은 서비스가 규칙을 실행한다고 하고 51행은 애그리거트가 한다고 한다.",
+            "50–78행 개발 표와 80–90행 등 도식 일부가 빠졌다.", "16행 ship.jar와 73행 vessel.jar는 다르다.",
+            "59~70행의 서비스와 40행 이후의 서비스를 구별했다.", "값은 1,200행이다."]
+        entry = {"payload": value, "lines": {"number": 1, "last": 90, "anchor": 1}}
+        moved = rebase(entry, identity={"source_revision": "b" * 64}, lines={"number": 101, "last": 190, "anchor": 101})
+        self.assertEqual(moved["diagnostics"]["warnings"], [
+            "111~119행, 130~136행의 화면 예시를 옮기지 못했다.", "111~119, 130~136, 147~157행의 도형을 옮기지 못했다.",
+            "이번 결과는 101~190행의 중간 추출이다.", "181, 162행의 단독 I에는 뜻을 두지 않았다.",
+            "165행은 서비스가 규칙을 실행한다고 하고 151행은 애그리거트가 한다고 한다.",
+            "150–178행 개발 표와 180–190행 등 도식 일부가 빠졌다.", "116행 ship.jar와 173행 vessel.jar는 다르다.",
+            "159~170행의 서비스와 140행 이후의 서비스를 구별했다.", "값은 1,200행이다."])
 
     def test_edit_after_a_failed_run_keeps_the_older_finished_parts(self):
         old = document()

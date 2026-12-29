@@ -261,14 +261,23 @@ class ShiftedPartTests(unittest.TestCase):
     def test_slide_numbers_written_by_the_ai_follow_and_unclear_ones_are_extracted_again(self):
         shift = self.shift("## 슬라이드 3 · 가\n\n본문\n", "## 슬라이드 4 · 가\n\n본문\n")
         self.assertEqual(shift.renumber({"a": ["슬라이드 3의 표", "3쪽", "3개 항목"]}), {"a": ["슬라이드 4의 표", "4쪽", "3개 항목"]})
-        for text in ("슬라이드 3~5의 표", "슬라이드 9를 본다", "슬라이드 3개", "슬라이드 3 및 4 참조", "총 3페이지", "2, 3쪽", "2,3쪽"):
+        for text in ("슬라이드 3~5의 표", "슬라이드 3, 5의 표", "슬라이드 9를 본다", "슬라이드 3개", "슬라이드 3 및 4 참조", "총 3페이지", "2, 3쪽", "2,3쪽"):
             with self.subTest(text=text), self.assertRaises(ValueError):
                 shift.renumber(text)
 
     def test_body_that_mentions_another_slide_is_extracted_again(self):
         with self.assertRaises(ValueError):
             self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 4 · 가\n\n슬라이드 7 참조\n")
+        # 검사 결과를 찍은 화면의 "9/9" 다음 줄 "Press"나 "pages"는 쪽 번호가 아니다.
+        self.shift("## 슬라이드 3 · 가\n\nLines 9/9\nPress n\n9 Press\n", "## 슬라이드 4 · 가\n\nLines 9/9\nPress n\n9 Press\n")
         self.shift("## 슬라이드 3 · 가\n\n슬라이드 7 참조\n", "## 슬라이드 3 · 가\n\n슬라이드 7 참조\n")
+
+    def test_slide_range_moves_only_when_both_ends_move_together(self):
+        def text(*numbers):
+            return "".join(f"## 슬라이드 {n} · 제목{k}\n\n본문\n" for k, n in enumerate(numbers))
+        self.assertEqual(self.shift(text(96, 97, 98), text(97, 98, 99)).renumber("슬라이드 96~98의 범위"), "슬라이드 97~99의 범위")
+        with self.assertRaises(ValueError):
+            self.shift(text(96, 97, 98), text(96, 97, 99)).renumber("슬라이드 96~98의 범위")
 
     def test_names_that_look_like_page_numbers_are_extracted_again(self):
         before, after = "## 슬라이드 3 · P3 단가, P4 제외\n\n단가 10원.\n", "## 슬라이드 4 · P3 단가, P4 제외\n\n단가 10원.\n"

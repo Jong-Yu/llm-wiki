@@ -9,12 +9,18 @@ from core.common import numbered_sections
 
 _BREAKS = re.compile(r"\r\n|[\n\r]")
 _LABEL = r"(?:슬라이드|쪽|이미지|페이지|slides?|pages?|\bp\.?)"
-_MENTION = re.compile(rf"(?P<lead>{_LABEL}\s*)(?P<after>\d+)|(?<![\d.])(?P<before>\d+)(?P<tail>\s*(?:번째|번)?\s*{_LABEL})", re.I)
-# '슬라이드 3~5'나 '슬라이드 3개'처럼 번호 하나로 볼 수 없는 말
+_SPAN = r"[ \t]*[~\-–—][ \t]*"
+_MENTION = re.compile(rf"(?P<lead>{_LABEL}[ \t]*)(?P<after>\d+(?:{_SPAN}\d+)?)"
+                      rf"|(?<![\d.])(?P<before>\d+(?:{_SPAN}\d+)?)(?P<tail>[ \t]*(?:번째|번)?[ \t]*{_LABEL}(?![A-Za-z]))", re.I)
+# '슬라이드 3, 5'나 '슬라이드 3개'처럼 번호 하나로 볼 수 없는 말
 _AUTOMATIC = re.compile(r"^(?:## |- )(?:슬라이드|쪽|이미지) \d+(?= · |\r?$)", re.M)
 _JOIN = r"(?:[~\-–—,/·&]|및|와|과|나|이나|또는|그리고|에서|부터)"
 _UNCLEAR = re.compile(rf"\s*(?:{_JOIN}\s*(?:{_LABEL}\s*)?\d|\.\d|개|장|분량|번째)", re.I)
 _UNCLEAR_BEFORE = re.compile(rf"(?:\d\s*{_JOIN}|총|전체|모두|약|최대|최소)\s*\Z")
+
+
+def _numbers(match):
+    return [int(number) for number in re.findall(r"\d+", match["after"] or match["before"])]
 
 
 class _Side:
@@ -76,7 +82,7 @@ class Shift:
         if self.moved and mentions:
             raise ValueError("본문에 장 번호가 있다.")
         # 이 묶음의 장은 그대로이고 목차의 다른 장만 밀렸으면, 본문에 있는 번호는 그대로 맞다.
-        self.literal = {int(match["after"] or match["before"]) for match in mentions}
+        self.literal = {number for match in mentions for number in _numbers(match)}
         self.renamed = self.moved or renamed
 
     def _place(self, value, key, size, rows):
@@ -102,13 +108,15 @@ class Shift:
 
     def _text(self, value):
         def replace(match):
-            number = int(match["after"] or match["before"])
-            if not self.moved and number in self.literal:
+            numbers = _numbers(match)
+            if not self.moved and self.literal.issuperset(numbers):
                 return match[0]
-            if (number not in self.numbers or _UNCLEAR.match(value, match.end())
+            moved = [self.numbers.get(number) for number in numbers]
+            # 범위의 중간에 장이 끼거나 빠졌으면 양 끝만 옮길 수 없다.
+            if (None in moved or moved[-1] - moved[0] != numbers[-1] - numbers[0] or _UNCLEAR.match(value, match.end())
                     or match["before"] and _UNCLEAR_BEFORE.search(value, 0, match.start())):
                 raise ValueError("어느 장의 번호인지 가릴 수 없다.")
-            new = str(self.numbers[number])
+            new = re.sub(r"\d+", lambda number: str(self.numbers[int(number[0])]), match["after"] or match["before"])
             return match["lead"] + new if match["after"] else new + match["tail"]
         return _MENTION.sub(replace, value)
 
