@@ -6,7 +6,7 @@ export const FILE_EXPORT_CHANNELS = {
 } as const;
 
 /**
- * 저장 형식입니다. xlsx·pptx는 Markdown의 표·제목에서 새로 만드는 산출물이며 원본 파일의 서식을 복원하는 것이 아닙니다.
+ * 저장 형식이자 파일 확장자입니다. xlsx·pptx는 Markdown의 표·제목에서 새로 만드는 산출물이며 원본 파일의 서식을 복원하는 것이 아닙니다.
  */
 export const exportFormatSchema = z.enum([
   'md',
@@ -17,18 +17,6 @@ export const exportFormatSchema = z.enum([
   'pptx',
 ]);
 export type ExportFormat = z.infer<typeof exportFormatSchema>;
-const EXPORT_EXTENSIONS: Record<ExportFormat, string> = {
-  md: 'md',
-  txt: 'txt',
-  docx: 'docx',
-  pdf: 'pdf',
-  xlsx: 'xlsx',
-  pptx: 'pptx',
-};
-/** 형식별 파일 확장자입니다. */
-export function exportExtension(format: ExportFormat): string {
-  return EXPORT_EXTENSIONS[format];
-}
 
 /** 화면에서 검토 중인 Markdown만 내보내며 경로나 임의 파일 쓰기를 받지 않습니다. */
 export const markdownExportRequestSchema = z.strictObject({
@@ -97,5 +85,5 @@ export function markdownExportFilename(
     .replace(/[. ]+$/g, '')
     .slice(0, 80);
   const name = safe || 'result';
-  return `${/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? '_' : ''}${name}.${exportExtension(format)}`;
+  return `${/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name) ? '_' : ''}${name}.${format}`;
 }

@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import type { BrowserWindow, SaveDialogReturnValue } from 'electron';
 import {
   desktopMarkdownExportRequestSchema,
-  exportExtension,
   markdownExportFilename,
 } from '@contracts/fileExports.contract';
 import type {
@@ -96,7 +95,7 @@ async function chooseMarkdownDestination(
   return dialog.showSaveDialog(parent, {
     title: `${label} 파일 저장`,
     defaultPath: filename,
-    filters: [{ name: label, extensions: [exportExtension(format)] }],
+    filters: [{ name: label, extensions: [format] }],
   });
 }
 

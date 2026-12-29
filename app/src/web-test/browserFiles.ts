@@ -1,6 +1,7 @@
 import {
   MAX_SOURCE_BYTES,
   parseSourcePreviewRequest,
+  sourceFormatSchema,
 } from '@contracts/documents.contract';
 import {
   parseChooseSourceFileResult,
@@ -39,8 +40,9 @@ function pickFile(): Promise<File | null> {
     (resolve: (file: File | null) => void): void => {
       const input = document.createElement('input');
       input.type = 'file';
-      input.accept =
-        '.md,.txt,.pdf,.xlsx,.docx,.pptx,.ppt,.png,.jpg,.jpeg,.gif,.webp,.bmp,.tif,.tiff';
+      input.accept = sourceFormatSchema.options
+        .map((format: string): string => `.${format}`)
+        .join(',');
       input.setAttribute('aria-label', '업로드할 원본 파일');
       input.hidden = true;
       let settled = false;

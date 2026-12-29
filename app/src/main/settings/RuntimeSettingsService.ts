@@ -162,7 +162,85 @@ async function releaseLock(lock: FileHandle, path: string): Promise<void> {
     );
   }
 }
-/** 비밀이 아닌 실행 경로만 저장하고 현재 실행 환경은 시작 때만 갱신합니다. */
+const STALE_VERIFICATION_WARNING =
+  ' 이전 성공 기록을 지우지 못해 재시작하면 지난 확인 시각이 표시될 수 있습니다.';
+const aiTestResultSchema = z.object({
+  ok: z.boolean(),
+  error: z
+    .object({ code: z.string(), event: z.unknown().optional() })
+    .optional(),
+});
+
+function providerName(provider: AiProvider): string {
+  return provider === 'claude' ? 'Claude Code' : 'Codex';
+}
+
+/** 고정 질문 한 줄로 선택한 AI를 한 번 호출합니다. directory는 이번 호출 전용 빈 폴더입니다. */
+async function callAiOnce(
+  settings: RuntimeSettings,
+  directory: string,
+): Promise<z.infer<typeof aiTestResultSchema>> {
+  const { provider } = settings;
+  const model = settings.models[provider];
+  const work = join(directory, 'work');
+  const questionFile = join(directory, 'question.txt');
+  await mkdir(work, { mode: 0o700 });
+  await writeFile(questionFile, '연결 확인', { encoding: 'utf8', mode: 0o600 });
+  return aiTestResultSchema.parse(
+    await runRuntimeJson(
+      settings.python,
+      [
+        '-B',
+        '-m',
+        'tools.search_terms_cli',
+        '--work-dir',
+        work,
+        '--question-file',
+        questionFile,
+        '--ai-provider',
+        provider,
+        '--ai-cli',
+        settings[provider],
+        ...(model === DEFAULT_AI_MODEL ? [] : ['--ai-model', model]),
+        '--ai-timeout',
+        '45',
+      ],
+      settings,
+    ),
+  );
+}
+
+/** 호출 실패 코드에 맞춰 사용자가 할 일을 안내합니다. */
+function testFailureMessage(code: string, provider: AiProvider): string {
+  const name = providerName(provider);
+  if (code === 'ai_cli_event_rejected')
+    return `${name}가 앱이 허용하지 않는 동작(훅·하위 작업 등)을 보내 호출을 멈췄습니다. 문제 상세의 메시지 종류를 확인해 주세요.`;
+  if (code === 'ai_cli_unavailable')
+    return `${name} 실행 파일을 실행하지 못했습니다. 설치 위치를 ‘프로그램 위치 변경’에서 다시 선택해 주세요.`;
+  if (isAiRuntimePreparationFailure(code))
+    return `${name} 설치나 로그인 문제가 아니라 앱이 호출을 준비하는 단계(프로세스·작업 폴더 보호)에서 실패했습니다. 문제 상세의 오류 코드를 확인해 주세요.`;
+  if (code === 'ai_rate_limited')
+    return `${name}의 사용 한도에 도달했습니다. 한도가 풀린 뒤 다시 시험해 주세요.`;
+  return `${name} 로그인은 확인됐지만 실제 호출에 실패했습니다. 터미널에서 ${provider}가 응답하는지 확인해 주세요.`;
+}
+
+/** 새 파일에 끝까지 쓴 뒤 이름을 바꿔, 도중에 멈춰도 기존 파일이 남습니다. */
+async function replaceFile(
+  temporary: string,
+  destination: string,
+  bytes: Buffer,
+): Promise<void> {
+  const file = await open(temporary, 'wx', 0o600);
+  try {
+    await file.writeFile(bytes);
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+  await rename(temporary, destination);
+}
+
+/** 비밀이 아닌 실행 설정만 저장합니다. 경로는 앱을 다시 열 때, 모델·생각 깊이·연결한 제공자는 저장 직후부터 적용됩니다. */
 export class RuntimeSettingsService {
   readonly #directory: string;
   readonly #choose: ChoosePath;
@@ -303,12 +381,12 @@ export class RuntimeSettingsService {
       this.#issue = '저장 설정을 읽을 수 없습니다. 기존 파일을 보존했습니다.';
     }
   }
-  /** 분석·질문·변환이 같은 시작 설정을 사용하도록 별칭을 함께 지정합니다. */
+  /** 분석·질문·변환이 같은 설정을 사용하도록 시작할 때 환경변수를 한 번에 구성합니다. */
   applyEnvironment(): void {
     const value = this.#settings;
     process.env.WIKI_AI_PROVIDER = value.provider;
     process.env.WIKI_CLAUDE_CLI = value.claude;
-    // 시작 때 선택한 제공자의 모델만 실행기에 전달합니다('default'면 인자를 넘기지 않음).
+    // 사용 중인 제공자의 모델만 실행기에 전달하며 제공자나 모델을 바꾸면 다시 지정합니다('default'면 인자를 넘기지 않음).
     process.env.WIKI_AI_MODEL = value.models[value.provider];
     if (value.effort) process.env.WIKI_AI_EFFORT = value.effort;
     else delete process.env.WIKI_AI_EFFORT;
@@ -713,7 +791,7 @@ export class RuntimeSettingsService {
     if (this.#busy) throw new Error('busy');
     this.#busy = true;
     const provider = this.#settings.provider;
-    const name = provider === 'claude' ? 'Claude Code' : 'Codex';
+    const name = providerName(provider);
     let directory: string | null = null;
     try {
       // 호출에 쓸 모델과 확인 기록의 기준을 앞선 저장이 끝난 뒤 고정합니다.
@@ -724,42 +802,7 @@ export class RuntimeSettingsService {
       directory = await mkdtemp(
         join(await realpath(tmpdir()), 'wiki-ai-test-'),
       );
-      await mkdir(join(directory, 'work'), { mode: 0o700 });
-      const questionFile = join(directory, 'question.txt');
-      await writeFile(questionFile, '연결 확인', {
-        encoding: 'utf8',
-        mode: 0o600,
-      });
-      const model = settings.models[provider];
-      const raw = z
-        .object({
-          ok: z.boolean(),
-          error: z
-            .object({ code: z.string(), event: z.unknown().optional() })
-            .optional(),
-        })
-        .parse(
-          await runRuntimeJson(
-            settings.python,
-            [
-              '-B',
-              '-m',
-              'tools.search_terms_cli',
-              '--work-dir',
-              join(directory, 'work'),
-              '--question-file',
-              questionFile,
-              '--ai-provider',
-              provider,
-              '--ai-cli',
-              settings[provider],
-              ...(model === DEFAULT_AI_MODEL ? [] : ['--ai-model', model]),
-              '--ai-timeout',
-              '45',
-            ],
-            settings,
-          ),
-        );
+      const raw = await callAiOnce(settings, directory);
       if (raw.ok) {
         await this.#activateProvider(provider);
         const verifiedAt = new Date().toISOString();
@@ -787,18 +830,8 @@ export class RuntimeSettingsService {
         const event = aiCliEventSchema.safeParse(raw.error?.event);
         this.#setConnection(
           'error',
-          (code === 'ai_cli_event_rejected'
-            ? `${name}가 앱이 허용하지 않는 동작(훅·하위 작업 등)을 보내 호출을 멈췄습니다. 문제 상세의 메시지 종류를 확인해 주세요.`
-            : code === 'ai_cli_unavailable'
-              ? `${name} 실행 파일을 실행하지 못했습니다. 설치 위치를 ‘프로그램 위치 변경’에서 다시 선택해 주세요.`
-              : isAiRuntimePreparationFailure(code)
-                ? `${name} 설치나 로그인 문제가 아니라 앱이 호출을 준비하는 단계(프로세스·작업 폴더 보호)에서 실패했습니다. 문제 상세의 오류 코드를 확인해 주세요.`
-                : code === 'ai_rate_limited'
-                  ? `${name}의 사용 한도에 도달했습니다. 한도가 풀린 뒤 다시 시험해 주세요.`
-                  : `${name} 로그인은 확인됐지만 실제 호출에 실패했습니다. 터미널에서 ${provider}가 응답하는지 확인해 주세요.`) +
-            (cleared
-              ? ''
-              : ' 이전 성공 기록을 지우지 못해 재시작하면 지난 확인 시각이 표시될 수 있습니다.'),
+          testFailureMessage(code, provider) +
+            (cleared ? '' : STALE_VERIFICATION_WARNING),
           code,
           null,
           event.success ? event.data : null,
@@ -809,9 +842,7 @@ export class RuntimeSettingsService {
       this.#setConnection(
         'error',
         `${name}를 호출해 보지 못했습니다. Python·프로젝트 폴더 설정과 ${name} 설치를 확인해 주세요.` +
-          (cleared
-            ? ''
-            : ' 이전 성공 기록을 지우지 못해 재시작하면 지난 확인 시각이 표시될 수 있습니다.'),
+          (cleared ? '' : STALE_VERIFICATION_WARNING),
         'ai_test_unavailable',
       );
     } finally {
@@ -957,14 +988,11 @@ export class RuntimeSettingsService {
       if (digest(await this.#bytes()) !== this.#revision)
         throw new Error('settings_conflict');
       const bytes = Buffer.from(JSON.stringify({ version: 2, settings }));
-      const file = await open(temporary, 'wx', 0o600);
-      try {
-        await file.writeFile(bytes);
-        await file.sync();
-      } finally {
-        await file.close();
-      }
-      await rename(temporary, join(this.#directory, 'runtime.json'));
+      await replaceFile(
+        temporary,
+        join(this.#directory, 'runtime.json'),
+        bytes,
+      );
       this.#revision = digest(bytes);
     } finally {
       await unlink(temporary).catch((): void => {});
@@ -993,17 +1021,8 @@ export class RuntimeSettingsService {
         )
           return false;
         const bytes = value ? Buffer.from(JSON.stringify(value)) : null;
-        if (bytes) {
-          const file = await open(temporary, 'wx', 0o600);
-          try {
-            await file.writeFile(bytes);
-            await file.sync();
-          } finally {
-            await file.close();
-          }
-          await rename(temporary, destination);
-        } else if (this.#verificationRevision !== null)
-          await unlink(destination);
+        if (bytes) await replaceFile(temporary, destination, bytes);
+        else if (this.#verificationRevision !== null) await unlink(destination);
         this.#verificationRevision = digest(bytes);
         this.#verification = value;
         return true;

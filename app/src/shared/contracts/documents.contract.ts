@@ -347,7 +347,7 @@ export function parseDocumentListRequest(value: unknown): DocumentListRequest {
   return parsed.data;
 }
 
-/** 서버 목록을 명시적으로 매핑하고 원본의 문서 연결은 개수만 공개합니다. */
+/** 서버 목록을 명시적으로 매핑하고 원본에는 전체 연결 수와 검사한 연결 문서를 함께 붙입니다. */
 export function parseDocumentListResponse(
   value: unknown,
   connectionId: string,

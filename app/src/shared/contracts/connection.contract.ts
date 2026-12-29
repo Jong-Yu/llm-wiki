@@ -117,7 +117,7 @@ export type ConnectionSnapshot = (
 ) & {
   protection?: ConnectionProtection;
   rememberedAccount?: RememberedAccount;
-  /** 최근에 로그인한 계정입니다(최근 것부터, 최대 5개). 이름·주소뿐입니다. */
+  /** 최근에 로그인한 계정입니다(최근 것부터, 최대 5개). 이름·주소와 마지막 로그인 시각뿐입니다. */
   recentAccounts?: RememberedAccount[];
   warning?: string;
   /** 읽기 요청이 연속으로 서버에 닿지 못했을 때만 true입니다. 로그인 여부와는 별개입니다. */
