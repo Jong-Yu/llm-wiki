@@ -722,6 +722,52 @@ try {
   );
 
   await expect(page).toHaveURL(/#\/documents\?jobId=9{32}$/);
+
+  const comparison = (reviewed_count) => ({
+    status: 'update',
+    document: '합성 시스템 아키텍처.md',
+    base_revision: 'b'.repeat(64),
+    edited: true,
+    reviewed_count,
+    changed: 1,
+    unchanged: 169,
+    changes: [
+      {
+        kind: 'changed',
+        title: '쪽 2 · 경고 기준',
+        before: '경고 기준은 85도이다.',
+        after: '경고 기준은 90도이다.',
+        before_line: 11,
+        after_line: 11,
+        truncated: false,
+      },
+    ],
+    other_documents: ['합성 시스템 아키텍처-2.md'],
+  });
+  await reset();
+  await available();
+  await control('updates', [comparison(0), comparison(0), comparison(3), comparison(3), comparison(3)]);
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: /에 저장$/ });
+  await action('이 내용으로 등록 계속').click();
+  await expect(dialog.getByText('경고 기준은 90도이다.')).toBeVisible();
+  await layout('registration-update-review');
+  await audit('registration-update-review');
+  await dialog.getByRole('button', { name: '나중에' }).click();
+  await expect(dialog).toHaveCount(0);
+  assert.equal((await snapshot()).calls.continue ?? 0, 0);
+  await action('이 내용으로 등록 계속').click();
+  await expect(save).toBeVisible();
+  // 비교를 열어 둔 사이에 관계 판단이 늘었으므로 저장하지 않고 새 비교를 다시 보입니다.
+  await save.click();
+  await expect(dialog.getByText(/직접 판단한 관계 3개/)).toBeVisible();
+  assert.equal((await snapshot()).calls.continue ?? 0, 0);
+  await save.click();
+  await continued();
+  assert.deepEqual((await snapshot()).bases, ['b'.repeat(64)]);
+  pass(
+    '같은 문서를 이어 쓰기 전 비교 / 나중에는 저장 안 함 / 달라진 비교 다시 확인 / 확인한 판본만 전달',
+  );
   for (const stage of ['continue', 'clear']) {
     await reset();
     await available();

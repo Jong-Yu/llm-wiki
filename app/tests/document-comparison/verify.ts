@@ -954,7 +954,8 @@ async function verifyDocumentDrafts(): Promise<void> {
     return [f.targets(), f.uploads[0].target];
   })(window.__registrationFixture)`),
     [
-      ['guide-2.md'],
+      // 같은 원본으로 만든 문서는 번호를 붙이지 않고 이어 씁니다.
+      ['guide.md'],
       {
         sourceId: 'b'.repeat(32),
         expectedRegistrationRevision: 'e'.repeat(64),
@@ -1000,7 +1001,7 @@ async function verifyDocumentDrafts(): Promise<void> {
     await f.files.retry(second);
     return [before, f.targets()];
   })(window.__registrationFixture)`),
-    [['guide-2.md'], ['guide-2.md', 'guide-3.md']],
+    [['guide.md'], ['guide.md', 'guide-3.md']],
   );
 
   // 기본 이름과 번호 경로를 각각 기다리는 동안에는 수정할 수 없습니다.
