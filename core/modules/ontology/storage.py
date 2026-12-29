@@ -7,8 +7,11 @@ from pathlib import Path
 import re
 import stat
 
+from core.common.json_codec import canonical_json_bytes
 from core.common.storage_layout import knowledge_root
 from core.modules.documents.metadata import parse_document
+from . import constants
+from .errors import OntologyValidationError
 
 
 class KnowledgeStorageConflict(ValueError):
@@ -134,6 +137,19 @@ def source_fields(content, *, include_body=False):
     if include_body:
         result["body"] = parsed.body
     return result
+
+
+def graph_basis(fields):
+    """source_fields 중 그래프 파일에 저장하는 본문 판본·좌표 네 필드. metadata는 저장하지 않는다."""
+    return {name: value for name, value in fields.items() if name != "metadata"}
+
+
+def encode_graph(graph):
+    """저장할 그래프 바이트를 만들고 크기 한도를 확인한다. 인코더 옵션은 저장 지문의 일부이며 입력 검증을 대신하지 않는다."""
+    encoded = canonical_json_bytes(graph, allow_nan=True)
+    if len(encoded) > constants.MAX_ONTOLOGY_BYTES:
+        raise OntologyValidationError("Generated ontology exceeds the 1 MiB byte limit")
+    return encoded
 
 
 def storage_entries(store, directories):

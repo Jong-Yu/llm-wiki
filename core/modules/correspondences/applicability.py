@@ -19,7 +19,7 @@ def _structural_applicability(owner, snapshot, deps):
     if snapshot["decision"] not in {"accepted", "active"}:
         return "inactive", ["decision is not accepted/active"]
     if not owner._complete(deps):
-        return "unavailable", ["a required dependency is confirmed missing"]
+        return "unavailable", ["a required source, graph, or event is confirmed missing"]
     if snapshot["basis_dependencies"] != deps:
         return "needs_review", ["actual dependency state changed since the judgment"]
     return "applicable", []
@@ -27,12 +27,9 @@ def _structural_applicability(owner, snapshot, deps):
 
 def _applicability(owner, snapshot, deps, ctx, stack=None):
     # 현재 관점/업무 축/기간/근거 상태에서 쓸 수 있는지와 그 이유 목록을 반환한다. 조건 문장의 실제 참/거짓을 임의 판정하지 않는다.
-    if snapshot["decision"] not in {"accepted", "active"}:
-        return "inactive", ["decision is not accepted/active"]
-    if not owner._complete(deps):
-        return "unavailable", ["a required source, graph, or event is confirmed missing"]
-    if snapshot["basis_dependencies"] != deps:
-        return "needs_review", ["actual dependency state changed since the judgment"]
+    status, reasons = owner._structural_applicability(snapshot, deps)
+    if status != "applicable":
+        return status, reasons
     if snapshot["policy_scope"] is not None and snapshot["policy_scope"] != _scope(owner.actor):
         return "other_scope", ["expert policy exact domain/viewpoint differs"]
     value = snapshot["value"]
@@ -55,7 +52,7 @@ def _applicability(owner, snapshot, deps, ctx, stack=None):
             return "needs_review", ["a referenced judgment is no longer applicable"]
     # A reviewed graph snapshot may itself be an expert policy; its
     # exact scope remains binding even without a separate policy reference.
-    graph_refs = [(anchor["document"], anchor["graph_ref"]) for anchor in [value["condition"], value["concept"], *value["basis"]["link_evidence"]] if "graph_ref" in anchor]
+    graph_refs = [(anchor["document"], anchor["graph_ref"]) for anchor in schema.anchors(value) if "graph_ref" in anchor]
     graph_refs.extend((ref["document"], ref["graph_ref"]) for ref in value["references"] if ref["kind"] == "graph")
     for document, graph_ref in graph_refs:
         provenance = graph_ref["snapshot"].get("provenance", {})
@@ -91,14 +88,14 @@ def _applicability(owner, snapshot, deps, ctx, stack=None):
     return "applicable", []
 
 
-def _judgments(owner, ledger, ctx, cid, stack=None, *, structural=False):
+def _judgments(owner, ledger, ctx, cid, stack=None):
     # 각 기록 줄기의 현재 판단을 모으고 명시적 대체/충돌을 표시한다. 여러 전문가 판단을 조용히 하나로 합치지 않는다.
     result = []
     by_id = {event["id"]: event for event in ledger["events"]}
     for event in _states(ledger).values():
         snap = event["after"]
         deps = ctx.collect([snap["value"]], cid, stack)
-        applicability, reasons = (owner._structural_applicability(snap, deps) if structural else owner._applicability(snap, deps, ctx, stack or [cid]))
+        applicability, reasons = owner._applicability(snap, deps, ctx, stack or [cid])
         result.append({**deepcopy(snap), "event_id": event["id"], "judgment_id": event["judgment_id"], "lane": event["lane"], "applicability": applicability, "reasons": reasons, "conflict_refs": [], "provenance": _provenance(event, by_id)})
     # 되돌림은 원래 판단을 복원한다. 같은 판단을 새로 수정한 이벤트까지 대체하지 않는다.
     by_origin = {item["origin_event_id"]: item for item in result if item["origin_event_id"] is not None}

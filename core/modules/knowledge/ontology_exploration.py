@@ -5,9 +5,8 @@ Canonical capture and projection replacement share the existing WikiStore lock.
 Every page/count is SQL bounded; normal requests never decode all graph rows.
 """
 
-from collections import Counter, defaultdict
+from collections import Counter
 from copy import deepcopy
-import unicodedata
 
 from core.common.json_codec import canonical_json_hash
 from core.common.read_index import read_index
@@ -18,9 +17,10 @@ from core.modules.knowledge.schema import ConceptValidationError
 from core.modules.knowledge.schema import token as revision_token
 from core.modules.ontology.anchors import normalize_anchor
 from core.modules.reviews.values import actor_basis, _actor
-from .index_refresh import refresh
+from .index_refresh import IndexPreparationStopped, refresh
 from .ontology_exploration_index import NAMESPACE
-from .values import _claim_origin, _display_collection
+from .references import _tokens
+from .values import _claim_origin, _effective_claims, _normalized
 
 
 # 서버가 허용하는 개념 유형 9가지. 유형별 개수·개념 표 거르기는 이 값만 받는다.
@@ -33,10 +33,6 @@ PENDING_SCAN = 200
 # 관계 종류 목록(시안 OE-05, D-186)에서 이름별로 셀 관계의 상한. 넘으면 relations_complete=False.
 RELATION_SCAN = 5000
 RELATION_KINDS = 30
-
-
-def _normalized(value):
-    return unicodedata.normalize("NFKC", value).casefold()
 
 
 def _row(key, document, state, item, *, title="", subject=None, object_id=None):
@@ -53,8 +49,7 @@ def _ref(entry):
     if status == "ready" and entry.get("effective_graph") is None:
         status = "unavailable"
     return {"kind": "document", "reference": entry["document"], "document": entry["document"],
-            **{name: entry.get(name) for name in ("source_revision", "graph_revision", "review_revision",
-                                                 "history_revision", "state_revision")}, "status": status}
+            **_tokens(entry), "status": status}
 
 
 def _endpoint(value, document, ref, concepts):
@@ -99,11 +94,7 @@ def _project(owner, document, stamp):
     concepts = {entity["id"]: {"document": document, "entity_id": entity["id"],
         "name": entity["label"], "type": entity["type"], "attribute_count": attributes[entity["id"]],
         "ref": ref} for entity in entities}
-    claims = defaultdict(list)
-    for claim in entry.get("claims", []):
-        value = claim.get("reviewed_value")
-        if value is not None and claim.get("decision") not in {"reject", "defer"}:
-            claims[(_display_collection(claim), canonical_json_hash(value))].append(claim)
+    claims = _effective_claims(entry)
     edges, anchors, occurrences = [], {}, Counter()
     skipped = [{"document": document, "code": item["reason"]} for item in capture.skipped]
     for collection in ("relations", "relation_candidates"):

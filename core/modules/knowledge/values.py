@@ -4,8 +4,9 @@
 # 문자열을 정규화해도 원문 값은 바꾸지 않는다. 감사 이유·actor 같은 필드를 개념 내용 검색으로 오인하지 않게 한다.
 
 from core.modules.reviews.state import _is_policy
-from core.modules.correspondences.schema import identifier
 from core.modules.ontology.anchors import is_source_anchor
+from core.common.json_codec import canonical_json_hash
+from collections import defaultdict
 import unicodedata
 
 
@@ -34,6 +35,15 @@ def _latest(events, key):
 def _display_collection(claim):
     original = claim.get("original_collection", claim.get("collection"))
     return "relations" if original == "relation_candidates" and claim.get("decision") in {"accept", "edit"} else original
+
+def _effective_claims(entry):
+    """반려·보류를 뺀 주장을 (표시 묶음, 검토값 지문)별로 모은다. 같은 값이 여럿이면 원래 순서대로 꺼내 쓴다."""
+    claims = defaultdict(list)
+    for claim in entry.get("claims", []):
+        value = claim.get("reviewed_value")
+        if value is not None and claim.get("decision") not in {"reject", "defer"}:
+            claims[(_display_collection(claim), canonical_json_hash(value))].append(claim)
+    return claims
 
 def _claim_origin(claim):
     # 되돌림 이벤트는 감사용으로 남더라도 출처는 복원된 판단을 따른다.

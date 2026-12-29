@@ -33,7 +33,7 @@ def _anchor_occurrences(lines, anchor):
     return count
 
 
-def _validate_anchor(owner, anchor, ctx):
+def _validate_anchor(anchor, ctx):
     # 인용이 지정 원문 revision의 실제 줄/발생 위치에 있는지 검사한다. 같은 문구의 다른 발생 위치와 섞지 않는다.
     captured = ctx.document(anchor["document"], "graph_ref" in anchor)
     if captured["row"]["source_revision"] != anchor["source_revision"]:
@@ -52,10 +52,10 @@ def _validate_anchor(owner, anchor, ctx):
     if occurrence >= count or (count > 1 and "occurrence" not in anchor):
         raise CorrespondenceValidationError("Anchor quote/line/occurrence does not match the current source")
     if "graph_ref" in anchor:
-        owner._validate_graph(anchor["document"], anchor["graph_ref"], ctx)
+        _validate_graph(anchor["document"], anchor["graph_ref"], ctx)
 
 
-def _validate_graph(owner, document, ref, ctx):
+def _validate_graph(document, ref, ctx):
     captured = ctx.document(document, True)
     row, snap = captured["full"], captured["snapshot"]
     if row["graph_revision"] != ref["graph_revision"] or row["state_revision"] != ref["state_revision"] or snap is None or snap["status"] != "ready":
@@ -72,11 +72,11 @@ def _validate_graph(owner, document, ref, ctx):
 
 def _validate_value(owner, value, ctx, cid):
     # 끝점·연결 근거·참조한 판단의 의미 사본이 현재와 같은지 확인한다. 단순히 참조 ID가 존재하는지만 보지 않는다.
-    for anchor in [value["condition"], value["concept"], *value["basis"]["link_evidence"]]:
-        owner._validate_anchor(anchor, ctx)
+    for anchor in schema.anchors(value):
+        _validate_anchor(anchor, ctx)
     for ref in value["references"]:
         if ref["kind"] == "graph":
-            owner._validate_graph(ref["document"], ref["graph_ref"], ctx)
+            _validate_graph(ref["document"], ref["graph_ref"], ctx)
         elif ref["kind"] in {"review", "policy"}:
             captured = ctx.document(ref["document"], True)
             snap = captured["snapshot"]
@@ -98,7 +98,7 @@ def _validate_value(owner, value, ctx, cid):
             event = next((event for event in ledger["events"] if event["id"] == ref["event_id"]), None)
             if event is None or _states(ledger).get((event["lane"], event["judgment_id"])) is not event or event["after"] != ref["snapshot"] or event["after"]["policy_scope"] != ref["scope"]:
                 raise CorrespondenceValidationError("Referenced correspondence judgment snapshot differs")
-            owner._preserve_reference_scope(value, event["after"]["value"])
+            _preserve_reference_scope(value, event["after"]["value"])
             previous_context = ctx.application_context
             # Writes have no caller query context: explicit judgment scope is
             # the only supported basis for applying a referenced precedent.

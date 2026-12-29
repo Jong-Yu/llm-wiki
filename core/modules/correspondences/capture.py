@@ -109,20 +109,22 @@ class _Capture:
             graph_raw = self.read(owner.ontology._path(document), ontology_limits.MAX_ONTOLOGY_BYTES, corrupt=OntologyCorruptError)
             review_raw = self.read(owner.reviews._path(document), MAX_REVIEW_BYTES, corrupt=ReviewCorruptError)
             result["graph_review_bytes"] = len(graph_raw or b"") + len(review_raw or b"")
-            # Parse even stale dependencies; malformed histories are never missing.
-            if graph_raw is not None:
-                _stored_graph(graph_raw, document)
-            owner.reviews._ledger(review_raw, document)
             base = result["row"]
-            tokens = {"document": document, "source_revision": base["source_revision"], "graph_revision": None if graph_raw is None else sha256(graph_raw).hexdigest(), "review_revision": None if review_raw is None else sha256(review_raw).hexdigest(), "history_revision": base["history_revision"]}
-            tokens["state_revision"] = _hash(tokens)
             snapshot = None
-            if result["raw"] is not None:
+            if result["raw"] is None:
+                # 원문이 없어도 그래프·원장의 손상은 확인한다. 손상을 자료 없음으로 바꾸지 않는다.
+                if graph_raw is not None:
+                    _stored_graph(graph_raw, document)
+                owner.reviews._ledger(review_raw, document)
+                tokens = {"document": document, "source_revision": None, "graph_revision": None if graph_raw is None else sha256(graph_raw).hexdigest(), "review_revision": None if review_raw is None else sha256(review_raw).hexdigest(), "history_revision": base["history_revision"]}
+                tokens["state_revision"] = _hash(tokens)
+            else:
                 from core.modules.documents.store import DocumentSnapshot
                 source = DocumentSnapshot(result["content"], base["source_revision"])
                 snapshot = owner.reviews._query_captured(document, source, graph_raw, review_raw, base["history_revision"], domain=owner.actor["domain"], viewpoint=owner.actor["viewpoint"])
                 if snapshot["status"] == "unavailable":
                     raise OntologyCorruptError("Referenced ontology is corrupt")
+                tokens = snapshot
             status = "missing" if graph_raw is None else "stale" if snapshot is None else snapshot["status"]
             result.update(full={**base, **{k: tokens[k] for k in ("graph_revision", "review_revision", "state_revision")}, "graph_status": status, "references": []}, snapshot=snapshot)
         return result
@@ -157,8 +159,7 @@ class _Capture:
         for value in values:
             if value is None:
                 continue
-            anchors = [value["condition"], value["concept"], *value["basis"]["link_evidence"]]
-            for anchor in anchors:
+            for anchor in schema.anchors(value):
                 sources.add(anchor["document"])
                 if "graph_ref" in anchor:
                     full.add(anchor["document"])

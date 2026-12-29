@@ -19,16 +19,12 @@ from hashlib import sha256
 
 
 def _entries(self, directory, phase):
-    key = str(directory)
-    if key in self._directory_cache:
-        return self._directory_cache[key]
     collected = []
     try:
         self.store._check_path(directory)
         try:
             entries = os.scandir(directory)
         except FileNotFoundError:
-            self._directory_cache[key] = []
             return []
         with entries:
             while True:
@@ -41,15 +37,12 @@ def _entries(self, directory, phase):
                 self.scanned_entries += 1
                 collected.append(entry)
     except (OSError, ValueError, TypeError) as error:
-        self._skip("scan", key, error, phase=phase)
+        self._skip("scan", str(directory), error, phase=phase)
     collected.sort(key=lambda entry: entry.name)
-    self._directory_cache[key] = collected
     return collected
 
 def scan_documents(self):
     # 원문/검토 후보 경로를 제한 탐색한다. 다른 tenant 자료를 먼저 읽고 결과에서 숨기는 방식은 쓰지 않는다.
-    if self._scan_documents is not None:
-        return list(self._scan_documents)
     candidates = set()
     pending = [self.store.wiki_dir]
     while pending:
@@ -126,13 +119,10 @@ def scan_documents(self):
     if len(ordered) > self.limits["documents"]:
         self._skip("scan", "documents", ConceptCaptureLimitError("Document candidate limit exceeded"), phase="document_discovery")
         ordered = ordered[:self.limits["documents"]]
-    self._scan_documents = ordered
-    return list(ordered)
+    return ordered
 
 def scan_correspondences(self):
     # 같은 tenant의 대응 파일 후보를 발견한다. 이후 원장 검증·현재 적용 판단과는 별개다.
-    if self._scan_correspondences is not None:
-        return list(self._scan_correspondences)
     candidates = []
     for entry in (entry for directory in self.correspondences.correspondence_dirs
                   for entry in self._entries(directory, "correspondence_discovery")):
@@ -150,5 +140,4 @@ def scan_correspondences(self):
     if len(candidates) > self.limits["correspondences"]:
         self._skip("scan", "correspondences", ConceptCaptureLimitError("Correspondence candidate limit exceeded"), phase="correspondence_discovery")
         candidates = candidates[:self.limits["correspondences"]]
-    self._scan_correspondences = candidates
-    return list(candidates)
+    return candidates

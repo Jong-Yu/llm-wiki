@@ -568,7 +568,7 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
 
     def test_links_ignore_front_matter_and_keep_full_file_line_numbers(self):
         text = render_document("[B](b.md)\n", title="[Wrong](wrong.md)")
-        links = list(_source_links(text))
+        links = list(_source_links(parse_document(text)))
         self.assertEqual(len(links), 1)
         self.assertEqual(links[0][0], "b.md")
         self.assertEqual(links[0][1]["start_line"], parse_document(text).body_start_line)
@@ -633,7 +633,7 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
             self.assertEqual(retrieval["left_out"], ["documents_unreadable"])
             self.assertFalse(retrieval["complete"])
         with self.wiki._write_lock():
-            capture = ConceptCapture(self.wiki, ACTOR)
+            capture = ConceptCapture(self.wiki, actor=ACTOR)
             self.assertIsNone(capture.document("broken.md", full=False)["source"])
             with self.assertRaises(DocumentMetadataError):
                 capture.document("broken.md", root=True)
@@ -872,7 +872,7 @@ class CorrespondenceStorageTests(KnowledgeFixture, unittest.TestCase):
         undone = self.change(owner, cid, "review_undo", event_id=deferred["event_id"])
         detail = owner.query(cid)
         self.assertEqual(detail["history"][-1]["id"], undone["event_id"])
-        fallback = ConceptCapture(self.wiki, ACTOR).correspondence(cid, evaluate=False)
+        fallback = ConceptCapture(self.wiki, actor=ACTOR).correspondence(cid, evaluate=False)
         for result in (undone, detail, fallback):
             with self.subTest(evaluation=result.get("evaluation"), receipt="history" not in result):
                 self.assertEqual(result["source_proposal"]["event_id"], undone["event_id"])

@@ -10,7 +10,6 @@ from core.common.json_codec import canonical_json_hash as _hash
 from core.modules.ontology.snapshots import _query_snapshot
 from core.modules.ontology.snapshots import _stored_graph
 from copy import deepcopy
-from hashlib import sha256
 
 
 def document(self, document, purpose="content", required_by=None, *, root=False, full=True):
@@ -28,7 +27,7 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
             try:
                 content = raw_source.decode("utf-8")
                 fields = source_fields(content, include_body=True)
-                source = DocumentSnapshot(content, sha256(raw_source).hexdigest())
+                source = DocumentSnapshot(content, self._component("source", document)["revision"])
             except (ValueError, TypeError) as error:
                 self._validated_error("source", document, error)
                 raise
@@ -48,8 +47,6 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
         try:
             graph_raw = self._read("graph", document, purpose, required_by)
             graph_read_ok = True
-            if graph_raw is not None:
-                _stored_graph(graph_raw, document)
             if source is not None:
                 machine = _query_snapshot(document, source, graph_raw)
                 self._rows[("graph", document)]["status"] = machine["status"]
@@ -58,6 +55,8 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
             elif graph_raw is None:
                 machine = _empty_graph(document, None, "missing")
             else:
+                # 원문이 있으면 _query_snapshot이 손상을 확인한다. 원문이 없어도 손상을 stale로 바꾸지 않는다.
+                _stored_graph(graph_raw, document)
                 machine = _empty_graph(document, None, "stale")
         except (OSError, ValueError, TypeError) as error:
             if ("graph", document) not in self.errors:
@@ -76,13 +75,13 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
     snapshot = None
     if full and source is not None and history is not None and graph_read_ok and review_ok:
         try:
-            snapshot = self.reviews._query_captured(document, source, graph_raw, review_raw, history["revision"],
+            snapshot = self.reviews._query_captured(document, source, graph_raw, review_raw, history,
                                   domain=self.actor["domain"], viewpoint=self.actor["viewpoint"])
         except (OSError, ValueError, TypeError) as error:
             self._validated_error("review", document, error)
     tokens = {"document": document,
               "source_revision": None if source is None else source.revision,
-              "history_revision": None if history is None else history["revision"],
+              "history_revision": history,
               "graph_revision": self._component("graph", document)["revision"] if full else None,
               "review_revision": self._component("review", document)["revision"] if full else None,
               "state_revision": None if snapshot is None else snapshot["state_revision"]}
@@ -92,7 +91,7 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
         "line_end": len(source.content.splitlines())}
     graph_valid = full and ("graph", document) not in self.errors and machine["status"] == "ready" and not machine.get("needs_reextraction", False)
     effective_available = graph_valid and snapshot is not None and ("review", document) not in self.errors
-    entry = {**tokens, "tokens": deepcopy(tokens), "source": source_entry,
+    entry = {**tokens, "source": source_entry,
              "content": None if source is None else source.content,
              "machine_graph": machine if full else None,
              "effective_graph": deepcopy(snapshot["effective_graph"]) if effective_available else None,
@@ -100,7 +99,6 @@ def document(self, document, purpose="content", required_by=None, *, root=False,
              "cleanup": {} if snapshot is None else deepcopy(snapshot.get("cleanup", {})),
              "policies": [] if snapshot is None else deepcopy(snapshot.get("policies", [])),
              "history": [] if ledger is None else deepcopy(ledger["events"]),
-             "ledger": deepcopy(ledger),
              "pending_history": [] if snapshot is None else deepcopy(snapshot.get("current_pending_history", snapshot["pending_history"])),
              "snapshot": deepcopy(snapshot),
              "components": {kind: self._component(kind, document) if full or kind in {"source", "history"} else {"status": "not_requested", "revision": None, "captured_bytes": 0} for kind in ("source", "graph", "review", "history")},

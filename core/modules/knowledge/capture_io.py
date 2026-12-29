@@ -33,7 +33,7 @@ def _touch(self, kind, key, purpose, required_by):
             item["required_by"] = list(row["required_by"])
     return row
 
-def _skip(self, kind, key, error=None, *, reason=None, phase="capture", truncated=False):
+def _skip(self, kind, key, error=None, *, reason=None, phase="capture"):
     reason = reason or _error_code(error)
     identity = (kind, key, phase, reason)
     if not any((item["resource_kind"], item["resource_key"], item["phase"], item["reason"]) == identity for item in self.skipped):
@@ -50,7 +50,7 @@ def _skip(self, kind, key, error=None, *, reason=None, phase="capture", truncate
             if getattr(error, "errno", None) is not None:
                 item["errno"] = error.errno
         self.skipped.append(item)
-    self.truncated = self.truncated or truncated or isinstance(error, (ConceptCaptureLimitError, CorrespondenceLimitError))
+    self.truncated = self.truncated or isinstance(error, CorrespondenceLimitError)
 
 def _reserve(self, kind, key):
     selected = self._correspondence_ids if kind == "correspondence" else self._documents
@@ -142,12 +142,11 @@ def _history_capture(self, document, purpose, required_by):
                     if not entry.is_file(follow_symlinks=False):
                         raise ReviewCorruptError("Source history entries must be regular files")
                     names.append(entry.name)
-        names.sort()
-        result = {"names": names, "revision": _hash(names), "exists": exists}
-        row.update(status="ready", revision=result["revision"], exists=exists,
+        revision = _hash(sorted(names))
+        row.update(status="ready", revision=revision, exists=exists,
                    captured_entries=len(names), captured_bytes=0)
-        self._history[document] = result
-        return result
+        self._history[document] = revision
+        return revision
     except (OSError, ValueError, TypeError) as error:
         row.update(status="unavailable", revision=None)
         self.errors[identity] = error

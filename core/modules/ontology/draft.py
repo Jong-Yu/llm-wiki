@@ -17,6 +17,7 @@ from core.modules.documents.metadata import parse_document
 from core.modules.documents.store import MAX_DOCUMENT_BYTES
 from . import constants
 from .errors import OntologyValidationError
+from .storage import encode_graph
 from .validation import _ExtractionValidation, _attributes, _candidates, _graph, _items, _relations
 from .values import _revision
 
@@ -373,9 +374,7 @@ def validate_draft(source, submission, *, document, expected_revision, schema, m
                                schema_version=submission["schema_version"], body_only=True)
                 graph.update(document_id=parsed.document_id, body_revision=parsed.body_revision,
                              body_start_line=parsed.body_start_line, evidence_coordinates="full_file", generation_id="0" * 32)
-                size = len(canonical_json_bytes(graph, allow_nan=True))
-                if size > constants.MAX_ONTOLOGY_BYTES:
-                    raise OntologyValidationError("Generated ontology exceeds the 1 MiB byte limit")
+                size = len(encode_graph(graph))
             except _BudgetExceeded:
                 raise
             except (OntologyValidationError, ValueError, TypeError, KeyError, UnicodeError) as error:

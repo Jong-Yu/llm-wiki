@@ -24,9 +24,9 @@ from hashlib import sha256
 import unicodedata
 
 
-def _result(owner, cid, raw, ledger, ctx, dependencies=None, *, receipt=False):
+def _result(owner, cid, raw, ledger, ctx, *, receipt=False):
     states = _states(ledger)
-    deps = dependencies if dependencies is not None else ctx.collect(_values(states), cid)
+    deps = ctx.collect(_values(states), cid)
     complete = owner._complete(deps)
     revision = sha256(raw).hexdigest()
     judgments = owner._judgments(ledger, ctx, cid)
@@ -72,7 +72,7 @@ def query(owner, correspondence_id=None, draft=None, application_context=None, a
 def _judgment_documents(ctx, value, documents, stack, reached):
     # 참조 원장에 나중에 추가된 다른 판단은 제외하고, 사용한 이벤트의 근거만 따라간다.
     complete = True
-    for anchor in [value["condition"], value["concept"], *value["basis"]["link_evidence"]]:
+    for anchor in schema.anchors(value):
         documents.add(anchor["document"])
     for ref in value["references"]:
         if ref["kind"] != "correspondence":

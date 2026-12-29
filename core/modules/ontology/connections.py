@@ -25,7 +25,7 @@ from core.modules.documents.store import DocumentSnapshot
 from core.modules.documents.metadata import parse_document
 from . import constants
 from .errors import (
-    OntologyValidationError, OntologyCorruptError, _ContextBudgetError, _connection_error,
+    OntologyValidationError, OntologyCorruptError, _ContextBudgetError, _connection_error, _scan_error,
 )
 from .snapshots import _query_snapshot
 
@@ -123,10 +123,9 @@ def _candidate_rank(entity: dict, other: dict) -> int:
     return 0 if entity["type"] == other["type"] else 1
 
 
-def _source_links(content, *, parsed=None):
+def _source_links(parsed):
     """Yield Markdown links, excluding images, code and raw HTML/comments."""
     # 본문을 Markdown으로 해석해 실제 링크만 모은다. 코드 블록/이미지의 비슷한 문자열을 문서 연결로 삼지 않는다.
-    parsed = parse_document(content) if parsed is None else parsed
     offset = parsed.body_start_line - 1
     for block in MarkdownIt("commonmark").parse(parsed.body):
         if block.type == "inline" and block.map is not None:
@@ -263,7 +262,7 @@ class _ConnectionScan:
             except ValueError:
                 self.skip(name, "invalid_document_metadata")
                 continue
-            for href, evidence in _source_links(source.content, parsed=parsed):
+            for href, evidence in _source_links(parsed):
                 if count >= constants.MAX_CONNECTION_LINKS:
                     self.truncated = True
                     return
@@ -374,10 +373,6 @@ class _ConnectionScan:
             "source_entity": {"document": self.document, "source_revision": focus["source_revision"], **entity},
             "target_entity": {"document": name, "source_revision": revision, **other},
         } for rank, entity, name, revision, other in matches[:self.limit]]
-
-
-def _scan_error(error):
-    return "byte_budget" if isinstance(error, _ContextBudgetError) else _connection_error(error)
 
 
 def connections_snapshot_locked(ontology, document: str, limit: int = 20, *, capture_validated=False) -> tuple:

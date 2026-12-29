@@ -56,18 +56,8 @@ class CorrespondenceStore:
     def _complete(dependencies):
         return state._complete(dependencies)
 
-    def _validate_anchor(self, anchor, ctx):
-        return evidence._validate_anchor(self, anchor, ctx)
-
-    def _validate_graph(self, document, ref, ctx):
-        return evidence._validate_graph(self, document, ref, ctx)
-
     def _validate_value(self, value, ctx, cid):
         return evidence._validate_value(self, value, ctx, cid)
-
-    @staticmethod
-    def _preserve_reference_scope(parent, child):
-        return evidence._preserve_reference_scope(parent, child)
 
     def _structural_applicability(self, snapshot, deps):
         return applicability._structural_applicability(self, snapshot, deps)
@@ -75,11 +65,11 @@ class CorrespondenceStore:
     def _applicability(self, snapshot, deps, ctx, stack=None):
         return applicability._applicability(self, snapshot, deps, ctx, stack)
 
-    def _judgments(self, ledger, ctx, cid, stack=None, *, structural=False):
-        return applicability._judgments(self, ledger, ctx, cid, stack, structural=structural)
+    def _judgments(self, ledger, ctx, cid, stack=None):
+        return applicability._judgments(self, ledger, ctx, cid, stack)
 
-    def _result(self, cid, raw, ledger, ctx, dependencies=None, *, receipt=False):
-        return queries._result(self, cid, raw, ledger, ctx, dependencies, receipt=receipt)
+    def _result(self, cid, raw, ledger, ctx, *, receipt=False):
+        return queries._result(self, cid, raw, ledger, ctx, receipt=receipt)
 
     def query(self, correspondence_id=None, draft=None, application_context=None, as_of=None):
         # queries.query에 조회를 위임한다. 내부 helpers의 _ 접두사는 보조 함수 관례이며 접근 권한 표시는 아니다.

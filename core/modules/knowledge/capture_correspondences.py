@@ -35,22 +35,22 @@ def correspondence(self, correspondence_id, purpose="content", required_by=None,
             if root:
                 raise FileNotFoundError(correspondence_id)
             return {"correspondence_id": correspondence_id, "correspondence_revision": None, "status": "missing",
-                    "ledger": None, "history": [], "complete": False,
+                    "history": [], "complete": False,
                     "components": {"correspondence": self._component("correspondence", correspondence_id)},
                     "evaluation": {"status": "unavailable"}}
     except (OSError, ValueError, TypeError) as error:
         if root:
             raise
         return {"correspondence_id": correspondence_id, "correspondence_revision": None, "status": "unavailable",
-                "ledger": None, "history": [], "complete": False,
+                "history": [], "complete": False,
                 "components": {"correspondence": self._component("correspondence", correspondence_id)},
                 "evaluation": {"status": "unavailable", "reason": _error_code(error)}}
     error = None
     if evaluate:
-        ctx = _CorrespondenceCapture(self, correspondence_id, purpose, required_by)
+        ctx = _CorrespondenceCapture(self, correspondence_id, required_by)
         try:
             result = self.correspondences._result(correspondence_id, raw, ledger, ctx)
-            return {**result, "status": "ready", "ledger": deepcopy(ledger),
+            return {**result, "status": "ready",
                     "components": {"correspondence": self._component("correspondence", correspondence_id)},
                     "evaluation": {"status": "ready", "evaluated_at": self.evaluated_at}}
         except (OSError, ValueError, TypeError) as caught:
@@ -71,19 +71,17 @@ def correspondence(self, correspondence_id, purpose="content", required_by=None,
             policies.append(item)
     return {"ok": True, "correspondence_id": correspondence_id, "correspondence_revision": sha256(raw).hexdigest(),
             "documents": deepcopy(ledger["documents"]), "status": "ready", "source_proposal": source,
-            "reviews": [source], "policies": policies, "history": deepcopy(ledger["events"]), "ledger": deepcopy(ledger),
+            "reviews": [source], "policies": policies, "history": deepcopy(ledger["events"]),
             "dependencies": None, "complete": False, "truncated": isinstance(error, CorrespondenceLimitError),
             "components": {"correspondence": self._component("correspondence", correspondence_id)},
             "evaluation": {"status": "not_requested" if error is None else "unavailable", "evaluated_at": self.evaluated_at}}
 
 class _CorrespondenceCapture(_Capture):
     """공유 바이트를 쓰면서도 대응별 의존 탐색 한도와 순환 감지는 독립적으로 유지한다."""
-    def __init__(self, provider, root_id, purpose, required_by):
+    def __init__(self, provider, root_id, required_by):
         super().__init__(provider.correspondences, application_context=provider.application_context,
                          as_of=provider.evaluated_at)
         self.provider = provider
-        self.root_id = root_id
-        self.purpose = purpose
         self.required_by = [f"correspondence:{root_id}"]
         if required_by is not None:
             self.required_by.extend(required_by if isinstance(required_by, list) else [required_by])

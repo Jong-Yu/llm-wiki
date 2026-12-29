@@ -13,11 +13,9 @@ import stat
 from uuid import uuid4
 
 from core.common.storage_layout import knowledge_root
-from core.modules.documents.metadata import parse_document
-from .storage import document_path, source_fields
+from .storage import document_path, encode_graph, graph_basis, source_fields
 from core.common.cleanup import cleanup_details
 from core.common.read_changes import before_change
-from core.common.json_codec import canonical_json_bytes
 from core.modules.documents.store import CleanupFailure, RevisionConflictError, WikiStore
 from . import constants
 from .capture import capture_bytes, read_graph_bytes
@@ -96,13 +94,9 @@ class OntologyStore:
                 ReviewStore(self.store).guard_generation(document, expected_state_revision)
                 graph = _graph(document, source.revision, entities, relations, source.content,
                                relation_candidates, attributes=attributes, schema_version=schema_version, body_only=True)
-                parsed = parse_document(source.content)
-                graph.update(document_id=parsed.document_id, body_revision=parsed.body_revision,
-                             body_start_line=parsed.body_start_line, evidence_coordinates="full_file")
-                # 기존 그래프 인코더의 옵션까지 보존한다. 이 옵션은 입력 검증을 대신하지 않는다.
-                encoded = canonical_json_bytes(graph, allow_nan=True)
-                if len(encoded) > constants.MAX_ONTOLOGY_BYTES:
-                    raise OntologyValidationError("Generated ontology exceeds the 1 MiB byte limit")
+                fields = source_fields(source.content)
+                graph.update(graph_basis(fields))
+                encoded = encode_graph(graph)
                 previous = self._read_bytes(path)
                 changed = previous != encoded
                 if changed and previous is not None:
@@ -122,9 +116,7 @@ class OntologyStore:
                     # Unique publication identity prevents A -> B -> A from
                     # accidentally reactivating an older human decision.
                     graph["generation_id"] = uuid4().hex
-                    encoded = canonical_json_bytes(graph, allow_nan=True)
-                    if len(encoded) > constants.MAX_ONTOLOGY_BYTES:
-                        raise OntologyValidationError("Generated ontology exceeds the 1 MiB byte limit")
+                    encoded = encode_graph(graph)
                 # 본문·검토·맥락 변경이 이 검사와 실제 공개 사이에 끼어들 수 없게 한다.
                 if before_commit is not None:
                     before_commit()
@@ -139,7 +131,7 @@ class OntologyStore:
             raise
         return {
             "document": document, "source_revision": source.revision, "status": "ready",
-            **source_fields(source.content),
+            **fields,
             "entity_count": len(graph["entities"]), "relation_count": len(graph["relations"]),
             "candidate_count": len(graph.get("relation_candidates", [])),
             "attribute_count": len(graph.get("attributes", [])),

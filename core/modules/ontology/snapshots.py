@@ -10,8 +10,7 @@ stale 그래프도 손상 검사는 수행하지만 옛 주장을 현재 사실�
 import json
 import re
 
-from core.modules.documents.metadata import parse_document
-from .storage import validate_document_id, source_fields
+from .storage import graph_basis, validate_document_id, source_fields
 from . import constants
 from .errors import OntologyValidationError, OntologyCorruptError
 from .validation import _items, _graph
@@ -142,9 +141,10 @@ def _stored_graph(raw: bytes, document: str) -> tuple:
 def _query_snapshot(document: str, source, raw) -> dict:
     """Validate an already captured pair without taking another storage lock."""
     # 같이 캡처한 source/raw를 비교한다. 원문 버전이 달라졌다면 예전 주장을 비우고 stale 상태를 반환한다.
+    fields = source_fields(source.content)
     empty = {"document": document, "source_revision": source.revision,
              "entities": [], "relations": [], "relation_candidates": [], "attributes": [],
-             **source_fields(source.content)}
+             **fields}
     if raw is None:
         return {**empty, "status": "missing"}
     graph, entities, relations, candidates, attributes = _stored_graph(raw, document)
@@ -159,11 +159,9 @@ def _query_snapshot(document: str, source, raw) -> dict:
     except OntologyValidationError as error:
         raise OntologyCorruptError("Stored ontology evidence does not match its source") from error
     if "body_revision" in graph:
-        parsed = parse_document(source.content)
-        normalized.update(document_id=parsed.document_id, body_revision=parsed.body_revision,
-                          body_start_line=parsed.body_start_line, evidence_coordinates="full_file")
+        normalized.update(graph_basis(fields))
     if {k: v for k, v in graph.items() if k != "generation_id"} != normalized:
         raise OntologyCorruptError("Stored ontology evidence locations do not match its source")
-    return {"relation_candidates": [], "attributes": [], **graph, **source_fields(source.content), "status": "ready",
+    return {"relation_candidates": [], "attributes": [], **graph, **fields, "status": "ready",
             "evidence_scope": "body" if "body_revision" in graph else "full_file",
             "needs_reextraction": graph["schema_version"] < 3}

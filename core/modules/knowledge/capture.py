@@ -25,11 +25,8 @@ class ConceptCapture:
     """
 
     def __init__(self, wiki, reviews=None, correspondences=None, *, actor=None,
-                 mode="query", application_context=None, as_of=None, budgets=None):
-        # Support a positional server actor without mistaking it for ReviewStore.
+                 mode="query", application_context=None, as_of=None):
         # self는 이번 요청의 캡처 객체다. 캐시·오류·남은 용량을 새로 만들고 같은 tenant의 협력 Store인지 확인한다.
-        if isinstance(reviews, dict) and actor is None:
-            actor, reviews = reviews, None
         if actor is None and correspondences is not None:
             actor = correspondences.actor
         if actor is None:
@@ -49,22 +46,12 @@ class ConceptCapture:
             raise ValueError("capture correspondence actor must match the authorized actor")
         self.mode = mode
         self.application_context = self.correspondences._application_context(application_context)
-        self.requested_as_of = as_of
         self.at = datetime.now(timezone.utc) if as_of is None else instant(as_of, "as_of")
         self.evaluated_at = self.at.isoformat()
         self.limits = {"capture_bytes": contracts.MAX_CAPTURE_BYTES,
                        "documents": contracts.MAX_QUERY_DOCUMENTS if mode == "query" else contracts.MAX_FIND_DOCUMENTS,
                        "correspondences": contracts.MAX_QUERY_CORRESPONDENCES if mode == "query" else contracts.MAX_FIND_CORRESPONDENCES,
                        "entries": contracts.MAX_SCAN_ENTRIES, "history_entries": contracts.MAX_HISTORY_ENTRIES}
-        if budgets is not None:
-            if not isinstance(budgets, dict):
-                raise TypeError("budgets must be a dictionary")
-            for name, value in budgets.items():
-                if name == "output_bytes":
-                    continue  # Projection budgets belong to ConceptStore.
-                if name not in self.limits or type(value) is not int or value < 0:
-                    raise ValueError("capture budgets must be known nonnegative integer limits")
-                self.limits[name] = value
         self.remaining = [self.limits["capture_bytes"]]
         self.raw = {}
         self.errors = {}
@@ -75,9 +62,6 @@ class ConceptCapture:
         self._history = {}
         self._parsed_reviews = {}
         self._parsed_correspondences = {}
-        self._directory_cache = {}
-        self._scan_documents = None
-        self._scan_correspondences = None
         self.skipped = []
         self.truncated = False
         self.scanned_entries = 0
@@ -104,53 +88,19 @@ class ConceptCapture:
                 "history_entries": self.history_entries, "limits": deepcopy(self.limits),
                 "complete": self.complete}
 
-    def _touch(self, kind, key, purpose, required_by):
-        return capture_io._touch(self, kind, key, purpose, required_by)
-
-    def _skip(self, kind, key, error=None, *, reason=None, phase="capture", truncated=False):
-        return capture_io._skip(self, kind, key, error, reason=reason, phase=phase, truncated=truncated)
-
-    def _reserve(self, kind, key):
-        return capture_io._reserve(self, kind, key)
-
-    def _path(self, kind, key):
-        return capture_io._path(self, kind, key)
-
-    def _read(self, kind, key, purpose, required_by):
-        return capture_io._read(self, kind, key, purpose, required_by)
-
-    def _validated_error(self, kind, key, error, *, phase="validation"):
-        return capture_io._validated_error(self, kind, key, error, phase=phase)
-
-    def _history_capture(self, document, purpose, required_by):
-        return capture_io._history_capture(self, document, purpose, required_by)
-
-    def _component(self, kind, key):
-        return capture_io._component(self, kind, key)
-
-    def document(self, document, purpose="content", required_by=None, *, root=False, full=True):
-        # capture_documents에 같은 객체 self를 넘겨 바이트/오류 캐시와 예산을 공유한다.
-        return capture_documents.document(self, document, purpose, required_by, root=root, full=full)
-
-    def _dependency_document(self, document, full, purpose, required_by):
-        return capture_documents._dependency_document(self, document, full, purpose, required_by)
-
-    def _ledger(self, cid, purpose, required_by):
-        return capture_correspondences._ledger(self, cid, purpose, required_by)
-
-    def correspondence(self, correspondence_id, purpose="content", required_by=None, *, root=False, evaluate=True):
-        # 문서 간 대응도 같은 캡처 예산에 포함한다. root와 참조 자료의 역할을 구분해 읽는다.
-        return capture_correspondences.correspondence(self, correspondence_id, purpose, required_by, root=root, evaluate=evaluate)
-
-    def _entries(self, directory, phase):
-        return capture_scan._entries(self, directory, phase)
-
-    def scan_documents(self):
-        return capture_scan.scan_documents(self)
-
-    def scan_correspondences(self):
-        return capture_scan.scan_correspondences(self)
-
-    discover_documents = scan_documents
-
-    discover_correspondences = scan_correspondences
+    # 실제 구현은 책임별 모듈의 함수다. 같은 캡처 객체를 첫 인자로 받아 바이트·오류 캐시와 예산을 공유한다.
+    _touch = capture_io._touch
+    _skip = capture_io._skip
+    _reserve = capture_io._reserve
+    _path = capture_io._path
+    _read = capture_io._read
+    _validated_error = capture_io._validated_error
+    _history_capture = capture_io._history_capture
+    _component = capture_io._component
+    document = capture_documents.document
+    _dependency_document = capture_documents._dependency_document
+    _ledger = capture_correspondences._ledger
+    correspondence = capture_correspondences.correspondence
+    _entries = capture_scan._entries
+    scan_documents = capture_scan.scan_documents
+    scan_correspondences = capture_scan.scan_correspondences

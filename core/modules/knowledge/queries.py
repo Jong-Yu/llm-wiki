@@ -49,7 +49,7 @@ def query(self, target, *, documents=None, correspondence_ids=None, expansion="n
                 if document not in docs:
                     docs[document] = capture.document(document, purpose="content", required_by=[f"target:{root_cid}"], full=True)
         resolution = self._resolve(target, docs, corrs)
-        expanded, unexpanded, discovered = [], [], {}
+        expanded, unexpanded = [], []
         expansion_limited = False
         scan_ids = [*ids, *[cid for cid in capture.scan_correspondences() if cid not in ids]]
         for cid in scan_ids:
@@ -66,7 +66,6 @@ def query(self, target, *, documents=None, correspondence_ids=None, expansion="n
                 endpoints = [endpoint for endpoint in ("condition", "concept") if self._endpoint_matches(target, value[endpoint], docs, resolution)]
                 if not endpoints:
                     continue
-                discovered[cid] = detail
                 accepted = judgment.get("decision") in {"accepted", "active"} and judgment.get("applicability") == "applicable"
                 connection = {"correspondence_id": cid, "correspondence_revision": detail["correspondence_revision"], "lane": judgment["lane"], "judgment_id": judgment["judgment_id"], "event_id": judgment["event_id"], "origin_event_id": judgment.get("origin_event_id"), "matched_endpoints": endpoints, "direction": value["direction"], "decision": judgment["decision"], "applicability": judgment["applicability"], "reasons": deepcopy(judgment.get("reasons", [])), "questions": deepcopy(value.get("questions", [])), "conflict_refs": deepcopy(judgment.get("conflict_refs", [])), "conflict_assessment": "needs_semantic_review" if judgment.get("conflict_refs") else "reported"}
                 if expansion != "direct_confirmed" or not accepted or not resolution.get("selectable_as_current"):

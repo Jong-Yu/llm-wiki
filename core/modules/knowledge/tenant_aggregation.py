@@ -14,7 +14,6 @@ from core.modules.correspondences.schema import identifier as correspondence_id
 from core.modules.correspondences.store import CorrespondenceStore
 from core.modules.analysis_jobs.store import JobStore
 from core.modules.reviews.values import actor_basis
-from core.modules.analysis_jobs import contracts as jobs_contracts
 from .aggregation import _capture, _queue_items, _history_items, _page, MAX_AGGREGATE_BYTES
 
 MAX_TENANT_RESOURCES = 1000
@@ -31,14 +30,14 @@ def _history_order(item):
     return instant, item["key"]
 
 
-def _directory_refs(store, directory, kind, skipped):
-    """기존 안전한 디렉터리 조회로 식별자만 찾고 링크·손상·한도를 숨기지 않는다."""
+def _directory_refs(store, directory, skipped):
+    """기존 안전한 디렉터리 조회로 대응 식별자만 찾고 링크·손상·한도를 숨기지 않는다."""
     try:
         names = files.entries(store, directory, maximum=MAX_TENANT_RESOURCES + 1)
     except StorageBusyError:
         raise
     except (OSError, ValueError):
-        skipped.append({"kind": kind, "reference": "tenant", "code": "resource_scan_limit"})
+        skipped.append({"kind": "correspondence", "reference": "tenant", "code": "resource_scan_limit"})
         return []
     result = []
     for name in names[:MAX_TENANT_RESOURCES]:
@@ -46,15 +45,12 @@ def _directory_refs(store, directory, kind, skipped):
             if not name.endswith(".json"):
                 raise ValueError()
             value = name[:-5]
-            if kind == "job":
-                jobs_contracts.identifier(value)
-            else:
-                correspondence_id(value, "correspondence_id")
+            correspondence_id(value, "correspondence_id")
             result.append(value)
         except ValueError:
-            skipped.append({"kind": kind, "reference": name, "code": "invalid_reference"})
+            skipped.append({"kind": "correspondence", "reference": name, "code": "invalid_reference"})
     if len(names) > MAX_TENANT_RESOURCES:
-        skipped.append({"kind": kind, "reference": "tenant", "code": "resource_scan_limit"})
+        skipped.append({"kind": "correspondence", "reference": "tenant", "code": "resource_scan_limit"})
     return result
 
 
@@ -97,7 +93,7 @@ def tenant_collect(store, actor, *, kind, states=None):
     correspondences = CorrespondenceStore(store, actor)
     with files.coordination(store):
         correspondence_ids = sorted({cid for directory in correspondences.correspondence_dirs
-            for cid in _directory_refs(store, directory, "correspondence", skipped)})
+            for cid in _directory_refs(store, directory, skipped)})
         if len(correspondence_ids) > MAX_TENANT_RESOURCES:
             skipped.append({"kind": "correspondence", "reference": "tenant", "code": "resource_scan_limit"})
             correspondence_ids = correspondence_ids[:MAX_TENANT_RESOURCES]

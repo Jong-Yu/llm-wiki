@@ -6,6 +6,7 @@
 
 # target_ref가 문서·개체·주장·판단에 필요한 버전과 의미 사본을 갖췄는지 확인한다.
 # 형식이 맞아도 현재 자료와 같다는 뜻은 아니다. 실제 대조는 references.py가 맡는다.
+from contextlib import contextmanager
 from copy import deepcopy
 
 from core.modules.correspondences import schema as correspondence
@@ -24,27 +25,30 @@ def fields(value, required, optional=(), name="target"):
         raise ConceptValidationError(f"{name} must contain exactly its documented fields")
 
 
+@contextmanager
+def _concept_errors():
+    """대응 스키마의 ValueError를 문구 그대로 이 조회의 입력 오류로 바꾼다."""
+    try:
+        yield
+    except ValueError as error:
+        raise ConceptValidationError(str(error)) from error
+
+
 def token(value, name="revision", *, nullable=False):
     if value is None and nullable:
         return
-    try:
+    with _concept_errors():
         correspondence.token(value, name)
-    except ValueError as error:
-        raise ConceptValidationError(str(error)) from error
 
 
 def identifier(value, name="id"):
-    try:
+    with _concept_errors():
         correspondence.identifier(value, name)
-    except ValueError as error:
-        raise ConceptValidationError(str(error)) from error
 
 
 def text(value, name="text", limit=200):
-    try:
+    with _concept_errors():
         return correspondence.text(value, name, limit)
-    except ValueError as error:
-        raise ConceptValidationError(str(error)) from error
 
 
 def documents(value, store, *, maximum=8):
@@ -73,10 +77,8 @@ def _origin(value, store):
         identifier(value[name], name)
     if value["decision_event_id"] is not None:
         identifier(value["decision_event_id"], "decision_event_id")
-    try:
+    with _concept_errors():
         correspondence.scope(value["exact_scope"])
-    except ValueError as error:
-        raise ConceptValidationError(str(error)) from error
     if not isinstance(value["snapshot"], dict):
         raise ConceptValidationError("origin snapshot must be an object")
 

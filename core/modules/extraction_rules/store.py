@@ -171,10 +171,11 @@ def read_release_directory(directory, ruleset_id, ruleset_version, *, expected_s
     release = _verified_release(directory, ruleset_id, ruleset_version)
     manifest, components = release["manifest"], release["components"]
     try:
+        # 검증기가 다르면 스키마는 만들지 않고 바로 거절한다.
         if (manifest["validator_revision"] != validator_revision
-                or manifest["schema_sha256"] != sha256(schema_bytes(expected_schema)).hexdigest()):
+                or manifest["schema_sha256"] != sha256(submission := schema_bytes(expected_schema)).hexdigest()):
             raise RulesetCompatibilityError("The release does not match the running validator/schema.")
-        if components["submission.schema.json"]["content"].encode() != schema_bytes(expected_schema):
+        if components["submission.schema.json"]["content"].encode() != submission:
             raise RulesetCompatibilityError("The release submission schema differs from the server.")
         if components["diagnostics.schema.json"]["content"].encode() not in _expected_diagnostics_bytes():
             raise RulesetCompatibilityError("The release diagnostics schema differs from the server.")
@@ -197,14 +198,14 @@ def validate_policy(policy):
             raise ValueError()
         if set(entry) != {"default", "allowed", "revoked"}:
             raise ValueError()
-        default = limits.release_key(entry["default"])
+        limits.release_key(entry["default"])
         for field in ("allowed", "revoked"):
             if type(entry[field]) is not list or len(entry[field]) > limits.MAX_POLICY_RELEASES:
                 raise ValueError()
             keys = [limits.release_key(value) for value in entry[field]]
             if len(keys) != len(set(keys)):
                 raise ValueError()
-        if default not in [limits.release_key(value) for value in entry["allowed"]]:
+        if entry["default"] not in entry["allowed"]:
             raise ValueError()
     return policy
 
@@ -246,18 +247,18 @@ class RulesetRegistry:
             raise RulesetUnavailableError("No ruleset is available for this tenant.")
         entry = policy["tenants"][tenant]
         if ruleset_id is None and ruleset_version is None:
-            chosen = limits.release_key(entry["default"])
+            chosen = entry["default"]
         else:
-            chosen = limits.release_key({"ruleset_id": ruleset_id, "ruleset_version": ruleset_version})
-        if (chosen not in [limits.release_key(value) for value in entry["allowed"]]
-                or chosen in [limits.release_key(value) for value in entry["revoked"]]):
+            chosen = {"ruleset_id": ruleset_id, "ruleset_version": ruleset_version}
+        key = limits.release_key(chosen)
+        if chosen not in entry["allowed"] or chosen in entry["revoked"]:
             # allowed에 있어도 revoked에 들어가면 사용하지 못한다. 기본 규약이라고 예외로 허용하지 않는다.
             raise RulesetUnavailableError("The ruleset is not currently allowed.")
         if content.validator_fingerprint() != self.validator_revision:
             # 서버 실행 중 검증기 파일이 바뀌면 같은 서버 기준이라고 계속 처리하지 않는다.
             raise RulesetCompatibilityError("The running validator files changed; restart and reconcile.")
         try:
-            release = read_release(self.root, *chosen, expected_schema=self.expected_schema,
+            release = read_release(self.root, *key, expected_schema=self.expected_schema,
                                    validator_revision=self.validator_revision)
         except FileNotFoundError as error:
             raise RulesetUnavailableError("The allowed ruleset release is unavailable.") from error
