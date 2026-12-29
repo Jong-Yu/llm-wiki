@@ -158,7 +158,7 @@ class DocumentTests(unittest.TestCase):
 
 
 class PdfTableTests(unittest.TestCase):
-    TABLE = {"grid": [["구분", "값"], ["포인트", "10"]], "texts": ["구분", "값", "포인트", "10"]}
+    TABLE = {"grid": [["구분", "값"], ["포인트", "10"]], "source_lines": {1: "구분 값", 2: "포인트 10"}}
 
     def test_table_text_is_replaced_in_place(self):
         text, count = replace_tables("앞 문장\n구분 값\n포인트 10\n뒤 문장", [self.TABLE])

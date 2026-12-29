@@ -19,7 +19,7 @@ def profile(actor):
     return {key: actor[key] for key in ("profile_id", "domain", "viewpoint")}
 
 
-def selection(store, requested, target_document=None):
+def selection(store, requested):
     # 사용자가 명시한 참고 문서·필수 여부·선택 이유를 검사한다. 비슷한 문서를 자동 추가하지 않는다.
     if type(requested) is not list or len(requested) > limits.MAX_CONTEXT_DOCUMENTS:
         raise limits.InputValidationError("Select at most eight context documents.")
@@ -35,14 +35,6 @@ def selection(store, requested, target_document=None):
             raise limits.InputValidationError("Do not repeat a selected context document.")
         seen.add(document)
         values.append(dict(item))
-    if target_document is not None:
-        store._document_path(store.wiki_dir, target_document)
-        if target_document in seen:
-            values = [{**item, "required": True} if item["document"] == target_document else item for item in values]
-        else:
-            values.append({"document": target_document, "required": True, "reason": "target_document"})
-    if len(values) > limits.MAX_CONTEXT_DOCUMENTS:
-        raise limits.InputValidationError("Target and context together exceed eight documents.")
     return values
 
 

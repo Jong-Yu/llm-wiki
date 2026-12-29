@@ -11,6 +11,7 @@ import stat
 from uuid import uuid4
 from weakref import finalize
 
+from core.common.cleanup import cleanup_detail
 from core.common.sensitive import mask
 from . import contracts as limits
 from .contracts import StagedSource, SourceCorruptError, SourceLimitError, SourceTooLargeError, metadata
@@ -82,8 +83,7 @@ def _discard(self, staged):
         except FileNotFoundError:
             pass
         except OSError as error:
-            failures.append({"path": path.relative_to(self.store.data_dir).as_posix(),
-                             "error_type": type(error).__name__, "errno": error.errno})
+            failures.append(cleanup_detail(self.store.data_dir, path, error))
     return failures
 
 
@@ -107,7 +107,7 @@ def _mask(store, staged):
 
 
 def stage(self, stream, *, kind, title, format, filename=None):
-    # stream.read(n)으로 조금씩 읽어 메모리에 전체 원본을 올리지 않는다.
+    # 조금씩 읽어 받으면서 크기와 형식을 검사한다. 글로 된 원본만 받은 뒤 전체를 읽어 민감한 값을 가린다.
     # 성공 시 임시 폴더·크기·지문을 담은 StagedSource를 돌려주며 공개는 commit이 담당한다.
     values = metadata(kind=kind, title=title, format=format, filename=filename)
     if not hasattr(stream, "read"):

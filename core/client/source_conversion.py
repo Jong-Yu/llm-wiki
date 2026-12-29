@@ -27,7 +27,7 @@ from .analysis import _private_directory, server_url
 from .transport import AnalysisClientError, api_call, request_when_free
 from .source_conversion_worker import atomic_json, transient_checkpoint_error
 from .source_conversion_report import empty_conversion, interrupt_conversion, retain_empty_attempt
-from .source_conversion_parts import needs_parts, same_text
+from .source_conversion_parts import needs_parts, stored_as_sent
 
 MAX_ORIGINAL = 20 * 1024 * 1024
 MAX_CONVERSION_SECONDS = 30 * 60
@@ -293,12 +293,7 @@ def report_body(conversion, source_ref, request_id, profile):
 def checked_receipt(value, body, conversion_id):
     """HTTP 성공뿐 아니라 실제 저장된 요청·본문·위치·판본을 대조한다."""
     manifest = value.get("manifest", {})
-    units = [{key: item for key, item in unit.items() if key != "content"} for unit in body["units"]]
-    components = {unit["unit_id"]: unit["content"] for unit in body["units"]}
-    if (manifest.get("id") != conversion_id or any(manifest.get(key) != body[key] for key in
-            ("request_id", "source_ref", "method", "complete", "warnings", "unread_ranges"))
-            or manifest.get("units") != units or not same_text(manifest, value.get("components"), components)
-            or re.fullmatch(r"[a-f0-9]{64}", value.get("revision", "")) is None):
+    if manifest.get("id") != conversion_id or not stored_as_sent(manifest, value, body):
         raise AnalysisClientError("conversion_receipt_mismatch")
     return {"state": "saved", "conversion_ref": {"conversion_id": conversion_id,
         "conversion_revision": value["revision"]}, "revision": value["revision"],

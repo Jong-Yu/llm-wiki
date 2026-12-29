@@ -177,10 +177,10 @@ def publish(plans, workflow, report, body, authorize, now):
     return plans._publish_locked('corrections', body.request_id, payload, manifest, {'text': content}, authorize)
 
 
-def load(plans, reference, *, workflow_id, source_ref, conversion_ref, report, page=None, selected_target=None):
+def load(plans, reference, *, workflow_id, source_ref, conversion_ref, report, selected_target):
     """보정 본문·소유 관점·원보고 위치/hash를 함께 확인한다. 구 page 보정도 그대로 읽는다."""
     validate_reference(reference)
-    selected = target(selected_target if selected_target is not None else dict(page=page))
+    selected = target(selected_target)
     manifest, _, components = plans._load_locked('corrections',
         reference['correction_id'], reference['correction_revision'])
     bound = binding(report, selected)
@@ -250,10 +250,6 @@ def effective_units(report, corrections):
     if sum(len(text.encode()) for text in parts.values()) > MAX_EFFECTIVE_TEXT_BYTES:
         raise InputLimitError('The corrected conversion text exceeds its complete byte limit.')
     return units, parts
-
-
-def effective_parts(report, corrections):
-    return effective_units(report, corrections)[1]
 
 
 def resolution(report, corrections):

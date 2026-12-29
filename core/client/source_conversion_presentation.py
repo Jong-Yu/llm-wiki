@@ -21,7 +21,7 @@ from zipfile import BadZipFile, ZipFile
 from core.runtime.client_process import no_window_options
 from . import source_conversion_relations as relations_view
 from .office_runtime import find_libreoffice, office_environment
-from .source_conversion_report import CheckpointError, MAX_TEXT, OutputLimit
+from .source_conversion_report import CheckpointError, LOW_CONFIDENCE, MAX_TEXT, OutputLimit
 
 P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
@@ -34,7 +34,6 @@ MAX_SLIDES = 500
 # 슬라이드 그림 OCR(D-159): 슬라이드 면적의 이 비율보다 작은 그림(로고·아이콘)은 읽지 않는다.
 PICTURE_OCR_MIN_FRACTION = .01
 MAX_PICTURE_BYTES = 32 * 1024 * 1024
-LOW_CONFIDENCE = "ocr_low_or_missing_confidence_text_retained_manual_review_required"
 
 
 class _NoDoctype(ET.TreeBuilder):
@@ -403,9 +402,9 @@ def _shape_text(tree, result, scope, *, notes=False, archive=None, relations=Non
                     yield from selected_nodes(fallback, depth + 1)
             else:
                 children = list(selected_nodes(child, depth + 1)) if child.tag == P + "grpSp" else []
-                identity = _shape_identity(child)
-                if identity is not None and identity.get("id"):
-                    key = identity.get("id")
+                # 같은 ID의 수는 슬라이드 크기가 없어 위치로 끝을 찾을 수 없을 때만 쓴다.
+                identity = _shape_identity(child) if slide_size is None else None
+                if identity is not None and (key := identity.get("id")):
                     identities[key] = identities.get(key, 0) + 1
                 yield child, children
 
@@ -498,10 +497,7 @@ def _shape_text(tree, result, scope, *, notes=False, archive=None, relations=Non
                  ("unresolved", status == "added" and unresolved), ("review", status == "review")) if present]
         for kind in found:
             # 슬라이드마다 경고를 늘리지 않고 PDF처럼 슬라이드 번호를 묶어서 남긴다(D-169).
-            if relation_slides is None:
-                result.note(RELATION_NOTES[kind], scope, unread=False, reserved=kind == "review")
-            else:
-                relation_slides[0][kind].append(relation_slides[1])
+            relation_slides[0][kind].append(relation_slides[1])
     return output
 
 

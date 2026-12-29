@@ -38,7 +38,7 @@ def workbook_parts(archive):
         if relationship.get("TargetMode") == "External" or not relationship.get("Type", "").endswith("/worksheet"):
             raise ValueError("unsupported_xlsx_sheet_relationship")
         sheets.append((sheet.attrib["name"], part_path(relationship.attrib["Target"])))
-    return root, relations, sheets
+    return workbook, relations, sheets
 
 
 def raw_formula_cells(path):
@@ -119,8 +119,7 @@ def read_structure(path, *, populated_bounds=None):
     """원문에 명시된 병합/표/숨김 정보만 읽는다. 머리글 의미를 추정하지 않는다."""
     structure = {"format": "xlsx_structure_v1", "sheets": [], "defined_names": [], "issues": []}
     with ZipFile(path) as archive:
-        _, relations, parts = workbook_parts(archive)
-        workbook = ET.fromstring(archive.read("xl/workbook.xml"))
+        workbook, relations, parts = workbook_parts(archive)
         sheet_elements = workbook.findall(f"{{{NS}}}sheets/{{{NS}}}sheet")
         for index, (sheet_element, (name, part)) in enumerate(zip(sheet_elements, parts), 1):
             root = ET.fromstring(archive.read(part))

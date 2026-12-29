@@ -64,8 +64,11 @@ class PlanStore:
             manifest, actual, components = self._load_locked(kind, value, revision, resolve_parts=not transport)
             return {"manifest": manifest, "revision": actual, "components": components}
 
-    def _publish_locked(self, kind, request_id, payload, manifest, components, authorize):
-        """같은 요청은 입력 지문으로 확인하고, 처음 공개하는 완성 묶음만 추가한다."""
+    def _publish_locked(self, kind, request_id, payload, manifest, components, authorize, *, report=None):
+        """같은 요청은 입력 지문으로 확인하고, 처음 공개하는 완성 묶음만 추가한다.
+
+        report는 부분 보고를 합쳐 검증한 (설명서, 글)이다. 확인할 쪽을 정하는 데만 쓰고 저장하지 않는다.
+        """
         value = stable_id(kind, self.actor["tenant"], self.actor["user_id"], request_id)
         path = self._path(kind, value)
         digest = canonical_json_hash(payload)
@@ -89,11 +92,7 @@ class PlanStore:
             from core.modules.notifications.store import NotificationStore, review_targets
             notification = NotificationStore(self.store, self.actor, rulesets=self.rulesets)
             value_manifest["created_at"] = notification.now()
-            review_manifest, review_components = value_manifest, components
-            if 'parts' in value_manifest:
-                from .conversion_parts import resolve
-                review_manifest, review_components = resolve(self, value_manifest)
-            if review_targets(review_manifest, review_components):
+            if review_targets(*(report or (value_manifest, components))):
                 value_manifest["approval_workflow_id"] = value
             pending = notification.stage_locked("conversion", value)
             notification.stage_conversion_head_locked(value_manifest["source_ref"], value)

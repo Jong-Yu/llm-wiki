@@ -60,31 +60,27 @@ def _catalog_entry_locked(self, source_id):
     path = self._catalog_path(source_id)
     with files.open_regular(self.store, path) as stream:
         info = os.fstat(stream.fileno())
-        size = stream.seek(0, 2)
     relative = path.relative_to(self.store.data_dir).as_posix()
-    signature = canonical_json_hash([relative, info.st_dev, info.st_ino, info.st_size,
-                                     info.st_mtime_ns, info.st_ctime_ns])
-    return signature, size
+    return canonical_json_hash([relative, info.st_dev, info.st_ino, info.st_size,
+                                info.st_mtime_ns, info.st_ctime_ns])
 
 
 def _scan_catalog_entries_locked(self):
     """본문을 열람하지 않고 기존 범위·경로를 같은 순서로 검사한다."""
-    entries, sizes, failure = [], {}, None
+    entries, failure = [], None
     for source_id in _catalog_ids_locked(self):
         try:
-            signature, source_size = _catalog_entry_locked(self, source_id)
-            entries.append((source_id, signature))
-            sizes[source_id] = source_size
+            entries.append((source_id, _catalog_entry_locked(self, source_id)))
         except (OSError, ValueError, RuntimeError) as error:
             # 앞선 ID의 JSON 손상이 뒤 ID의 크기/경로 오류보다 먼저였던 계약을 유지한다.
             failure = error
             break
-    return {"entries": entries, "sizes": sizes, "failure": failure}
+    return {"entries": entries, "failure": failure}
 
 
 def _update_catalog_entries_locked(self, previous, paths):
     """관리 쓰기가 알려 준 기존 카탈로그만 다시 관측한다. 새 범위는 전체 검사한다."""
-    changed = set()
+    signatures, changed = dict(previous["entries"]), set()
     for path in paths:
         parts = path.split("/")
         if parts[:2] == ["_trash", "sources"]:
@@ -96,17 +92,14 @@ def _update_catalog_entries_locked(self, previous, paths):
             return None
         else:
             continue
-        if not limits.ID.fullmatch(source_id) or source_id not in previous["sizes"]:
+        if not limits.ID.fullmatch(source_id) or source_id not in signatures:
             return None
         changed.add(source_id)
     if not changed:
         return previous
-    signatures = dict(previous["entries"])
     try:
         for source_id in sorted(changed):
-            signature, size = _catalog_entry_locked(self, source_id)
-            signatures[source_id] = signature
-            previous["sizes"][source_id] = size
+            signatures[source_id] = _catalog_entry_locked(self, source_id)
     except (OSError, ValueError, RuntimeError):
         return None
     previous["entries"] = [(source_id, signatures[source_id]) for source_id, _ in previous["entries"]]
@@ -140,18 +133,18 @@ def _cached_summary(source_id, value):
     return value
 
 
-def _sync_summaries_locked(self, index, scope, entries, failure):
-    loaded = {}
+def _sync_summaries_locked(self, index, scope, entries, failure, *, loaded=None):
+    """바뀐 요약만 다시 읽는다. loaded를 주면 그때 읽은 전체 카탈로그도 담는다."""
 
     def load(source_id):
         catalog = self._get_source_locked(source_id)
-        loaded[source_id] = catalog
+        if loaded is not None:
+            loaded[source_id] = catalog
         return _summary_record(catalog)
 
     index.sync("sources.summaries", scope, entries, load)
     if failure is not None:
         raise failure
-    return loaded
 
 
 def capture_summaries_locked(self):
@@ -217,7 +210,7 @@ def find_by_title(self, title, limit):
 
 def list_item(catalog):
     # 문서 목록의 등록 원본 항목과 같은 모양이라 화면이 목록과 검색 결과를 같은 부품으로 그린다.
-    current = next(v for v in catalog["versions"] if v["source_version"] == catalog["current_version"])
+    current = catalog["versions"][-1]
     return {"kind": "source", "source_id": catalog["source_id"], "title": catalog["title"],
             "source_version": current["source_version"], "source_sha256": current["source_sha256"],
             "size_bytes": current["size_bytes"], "format": current["format"],
@@ -252,7 +245,8 @@ def list_sources(self, *, tenant, scope_key, limit=20, cursor=None):
                 _check_position(previous, revision, [])
             else:
                 with read_index(self.store) as index:
-                    loaded = _sync_summaries_locked(self, index, scope, entries, failure)
+                    loaded = {}
+                    _sync_summaries_locked(self, index, scope, entries, failure, loaded=loaded)
 
                     def listing_basis():
                         # 이 공개 hash는 전체 카탈로그 배열의 기존 정규 바이트를 그대로 사용한다.

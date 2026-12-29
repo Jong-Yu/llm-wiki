@@ -522,7 +522,7 @@ class NotificationStore:
                          correction_ref=dict(correction_id=stable_id('corrections', *self.scope[:2], body.request_id),
                                              correction_revision='0' * 64))
         selected.append(candidate)
-        corrections.effective_parts(report, selected)
+        corrections.effective_units(report, selected)
         events = [json.loads(row['value']) for row in db.execute(
             'SELECT value FROM events WHERE tenant=? AND user_id=? AND profile=? AND workflow_id=? ORDER BY rowid',
             (*self.scope, value['workflow_id']))]
@@ -727,9 +727,9 @@ class NotificationStore:
             value['target_document'] = self._target(body.target_document)
         if not value['target_document']:
             raise JobValidationError('An explicit target document is required before approval.')
-        from core.modules.analysis_plans.corrections import effective_parts
+        from core.modules.analysis_plans.corrections import effective_units
         report = self._conversion(value['conversion_ref'])
-        effective_parts(report, self._corrections(value, report))
+        effective_units(report, self._corrections(value, report))
         value['approval'] = dict(request_id=body.request_id, approved_at=self.now(), actor=self.actor,
             device_id=body.device_id, device_name=body.device_name, source_ref=value['source_ref'],
             conversion_ref=value['conversion_ref'], target_document=value['target_document'],

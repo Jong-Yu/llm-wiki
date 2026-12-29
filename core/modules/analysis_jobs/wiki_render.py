@@ -128,7 +128,7 @@ def prose(text):
                      else "- " + re.sub(r"^[•▪◦]\s*", "", line) for line in lines)
 
 
-def table(rows, *, header=True):
+def table(rows):
     """칸 문자열의 2차원 목록을 Markdown 표로 만든다. 칸 안의 코드는 표 뒤 코드 블록으로 옮긴다."""
     width = max((len(row) for row in rows), default=0)
     if not width:
@@ -147,8 +147,6 @@ def table(rows, *, header=True):
     lines = [row for row in lines if any(row)]
     if not lines:
         return ""
-    if not header:
-        lines.insert(0, [""] * width)
     output = ["| " + " | ".join(row) + " |" for row in lines]
     output.insert(1, "|" + " --- |" * width)
     blocks = ["\n".join(output)]

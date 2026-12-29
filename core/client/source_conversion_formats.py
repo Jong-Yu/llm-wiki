@@ -122,12 +122,9 @@ def ocr_region_text(image, engine):
     state = picture_ocr.assess(lines)
     if state["count"] < PDF_IMAGE_TEXT_MIN_CHARS or state["score"] < PDF_IMAGE_TEXT_MIN_CONFIDENCE:
         return None
-    text = picture_ocr.reading_text(lines)
-    if len(text.encode("utf-8")) > MAX_TEXT:
+    if len(state["text"].encode("utf-8")) > MAX_TEXT:
         raise OutputLimit()
-    return {"text": text, "score": state["score"], "count": state["count"], "weak": state["weak"],
-            "code": state["code"], "low_confidence": state["low_confidence"],
-            "warnings": [CODE_PICTURE] if state["code"] else []}
+    return {**state, "warnings": [CODE_PICTURE] if state["code"] else []}
 
 
 def ocr_image(image, *, note=None, pictures=None):
@@ -144,7 +141,7 @@ def ocr_image(image, *, note=None, pictures=None):
         lines, turned = _read(picture_ocr.upright, ocr_engine(), page)
         state = picture_ocr.assess(lines)
         # 짧은 표제·접수 번호는 앞뒤 글로 오류를 알아채기 어려우므로 신뢰도가 높아도 다시 확인할 대상이다.
-        return {**state, "text": picture_ocr.reading_text(lines), "applied": turned,
+        return {**state, "applied": turned,
                 "warnings": [CODE_PICTURE] if state["code"] else [],
                 "low_confidence": state["low_confidence"] or 0 < state["count"] < PAGE_TEXT_MIN_CHARS}
     if pictures is None:

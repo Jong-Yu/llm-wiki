@@ -13,7 +13,7 @@ from core.common.read_metrics import collect
 from core.common.json_codec import canonical_json_hash
 from core.modules.documents.listing import CatalogChangedError
 from core.modules.documents.store import WikiStore
-from core.modules.sources import files, queries, contracts
+from core.modules.sources import files, queries
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 
@@ -69,9 +69,9 @@ class SourceReadTrackingTests(unittest.TestCase):
             values = [snapshot[2] for key, snapshot in read_snapshots._snapshots.items()
                       if key[0] == str(self.root) and key[-1] == "source_catalog_entries"]
         self.assertEqual(len(values), 1)
-        self.assertEqual(set(values[0]), {"entries", "sizes", "failure"})
+        self.assertEqual(set(values[0]), {"entries", "failure"})
         self.assertIsNone(values[0]["failure"])
-        self.assertEqual(len(values[0]["sizes"]), 6)
+        self.assertEqual(len(dict(values[0]["entries"])), 6)
 
     def test_existing_version_updates_one_metadata_entry_and_keeps_catalog_cursor_contract(self):
         receipts = [self.source() for _ in range(5)]

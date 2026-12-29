@@ -8,6 +8,7 @@ import json
 import os
 from uuid import uuid4
 
+from core.common.cleanup import cleanup_detail
 from core.common.json_codec import canonical_json_bytes
 from core.modules.sources import files as source_files
 from . import contracts as limits
@@ -110,8 +111,7 @@ def publish(store, destination, manifest, components, *, maximum=None):
                 try:
                     path.rmdir() if path == pending else path.unlink(missing_ok=True)
                 except OSError as error:
-                    failures.append({"path": path.relative_to(store.data_dir).as_posix(),
-                                     "error_type": type(error).__name__, "errno": error.errno})
+                    failures.append(cleanup_detail(store.data_dir, path, error))
             if failures and primary is not None:
                 primary.cleanup_failures = [*getattr(primary, "cleanup_failures", []), *failures]
             elif failures:
@@ -168,9 +168,11 @@ def load(store, directory, *, expected_revision=None, maximum=None):
 def descriptors(components):
     # 각 구성의 파일명·바이트 지문·크기를 모아 manifest에 넣을 dict를 만든다.
     # sort_keys로 저장되는 manifest의 순서와 파일 번호를 일치시킨다.
-    return {name: {"file": f"component-{index}.txt", "sha256": digest(value.encode("utf-8")),
-                   "size_bytes": len(value.encode("utf-8"))}
-            for index, (name, value) in enumerate(sorted(components.items()))}
+    result = {}
+    for index, (name, value) in enumerate(sorted(components.items())):
+        raw = value.encode("utf-8")
+        result[name] = {"file": f"component-{index}.txt", "sha256": digest(raw), "size_bytes": len(raw)}
+    return result
 
 
 def document_revision(store, document, revision):

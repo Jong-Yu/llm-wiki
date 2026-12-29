@@ -198,14 +198,14 @@ def _table(rows, columns, characters):
                 bottom += 1
             for r in range(row, bottom + 1):
                 for c in range(column, right + 1):
-                    owner[r, c] = (row, column, bottom, right)
-    found = {(row, column): [] for row, column, _, _ in owner.values()}
+                    owner[r, c] = (row, column)
+    found = {(row, column): [] for row, column in owner.values()}
 
     def cell_at(x, y):
         if not (xs[0] <= x < xs[-1] and ys[-1] < y <= ys[0]):
             return None
         row = next(index for index in range(height) if y > ys[index + 1])
-        return owner[row, bisect_right(xs, x) - 1][:2]
+        return owner[row, bisect_right(xs, x) - 1]
     crossing = _crossing_lines(characters, cell_at)
     # 같은 값이 표 밖에 반복돼도 칸에 실제로 넣은 글자의 줄만 교체한다.
     inside, outside, line_number = set(), set(), 0
@@ -229,7 +229,7 @@ def _table(rows, columns, characters):
     for row in range(height):
         line = []
         for column in range(width):
-            top, left, _, right = owner[row, column]
+            top, left = owner[row, column]
             # 세로로 합친 칸은 줄마다 다시 적고, 가로로 합친 칸은 첫 칸에만 적는다.
             line.append(texts[top, left] if column == left else "")
         grid.append(line)
@@ -238,7 +238,7 @@ def _table(rows, columns, characters):
     if len(grid) < 2 or len(keep) < 2:
         return None
     lines = _page_lines("".join(item[0] for item in characters))
-    return {"box": (xs[0], ys[-1], xs[-1], ys[0]), "grid": grid, "texts": list(texts.values()),
+    return {"box": (xs[0], ys[-1], xs[-1], ys[0]), "grid": grid,
             "source_lines": {number: lines[number] for number in sorted(inside)}}
 
 
@@ -283,14 +283,7 @@ def replace_tables(text, tables):
     """쪽 본문과 표에서 함께 확인한 줄을 한 번씩만 교체한다."""
     lines, candidates, claims = text.split("\n"), [], Counter()
     for table in tables:
-        source = table.get("source_lines")
-        if source is None:
-            # 위치 기록이 없는 표는 모든 행이 순서대로 한 번만 나타나야 한다.
-            rows = [" ".join(row) for row in table["grid"]]
-            starts = [i for i in range(len(lines)) if lines[i:i + len(rows)] == rows]
-            if len(starts) != 1:
-                continue
-            source = dict(enumerate(rows, starts[0]))
+        source = table["source_lines"]
         if not source or any(i >= len(lines) or lines[i] != line for i, line in source.items()):
             continue
         claims.update(source.keys())

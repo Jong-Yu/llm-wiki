@@ -174,17 +174,18 @@ def _rows(lines):
 
 
 def assess(lines):
-    """글자 수·평균 신뢰도와 다시 읽어야 할 이유를 정한다. 신뢰도가 높아도 정확하다는 뜻은 아니다."""
-    count = sum(len("".join(line["text"].split())) for line in lines)
-    if not count:
-        return {"count": 0, "score": None, "weak": 0, "code": False, "low_confidence": False}
+    """이은 글, 글자 수·평균 신뢰도와 다시 읽어야 할 이유를 정한다. 신뢰도가 높아도 정확하다는 뜻은 아니다."""
     sizes = [(len("".join(line["text"].split())), line["score"]) for line in lines]
+    count = sum(size for size, _ in sizes)
+    if not count:
+        return {"text": "", "count": 0, "score": None, "weak": 0, "code": False, "low_confidence": False}
     score = sum(size * value for size, value in sizes) / count
     weak = sum(size for size, value in sizes if value < WEAK_SCORE)
-    rows = reading_text(lines).splitlines()
+    text = reading_text(lines)
+    rows = text.splitlines()
     marked = sum(bool(CODE_LINE.search(row)) for row in rows)
     code = marked >= CODE_MIN_LINES and marked >= len(rows) * CODE_MIN_SHARE
-    return {"count": count, "score": score, "weak": weak, "code": code,
+    return {"text": text, "count": count, "score": score, "weak": weak, "code": code,
             "low_confidence": code or score < LOW_SCORE or weak > count * WEAK_SHARE}
 
 

@@ -66,9 +66,11 @@ def complete(plans, body: CompletePartsCommand, authorize):
         stream.close()
         manifest = {**value, 'origin': 'client_reported', 'coverage': 'reported_units_only',
                     'original_coverage': 'not_verified', 'semantic_validation': 'not_run'}
-        resolved, _ = resolve(plans, manifest)
+        report = resolve(plans, manifest)
+        resolved = report[0]
         manifest.update(unit_count=resolved['unit_count'], text_bytes=resolved['text_bytes'])
-        result = plans._publish_locked('conversions', value['request_id'], value, manifest, {}, authorize)
+        result = plans._publish_locked('conversions', value['request_id'], value, manifest, {}, authorize,
+                                       report=report)
         # 응답은 부분 참조만 보낸다. 전체 문자 조회가 HTTP 응답 한도를 우회하지 않는다.
         stored, revision, components = plans._load_locked('conversions', result['manifest']['id'], resolve_parts=False)
         return dict(manifest=stored, revision=revision, components=components, replayed=result['replayed'])

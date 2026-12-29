@@ -48,20 +48,20 @@ def execution_report(value):
     return {"origin": "client_reported", **value}
 
 
-def report(stage, *, status="not_run", code=None):
-    """화면/클라이언트에 보낼 검사 보고 dict를 만든다. 이 함수 자체가 검사를 실행하지는 않는다.
+def report(stage):
+    """아직 실행하지 않은 상태의 검사 보고 dict를 만든다. 결과는 검사하는 쪽이 채운다.
 
-    stage는 위키 작성/그래프 추출 단계, status는 실제 실행 결과, code는 실패 코드다.
+    stage는 위키 작성/그래프 추출 단계다.
     R-Axx는 결정 문서에 정의된 검사 번호다. 의미 점검은 별도이므로 항상 구분해 표시한다.
     """
     graph = stage == "extract_ontology"
     checks = [{"rule_ids": ["R-A01", "R-A02", "R-A03", "R-A04"],
-               "checker": "current_fixed_input_guard", "status": status},
+               "checker": "current_fixed_input_guard", "status": "not_run"},
               {"rule_ids": ["R-A05", "R-A06", "R-A07", "R-A09", "R-A10"] if graph else ["R-A05"],
-               "checker": "existing_ontology_validator" if graph else "existing_wiki_store", "status": status}]
+               "checker": "existing_ontology_validator" if graph else "existing_wiki_store", "status": "not_run"}]
     if graph:
-        checks.append({"rule_ids": ["R-A08"], "checker": "published_raw_submission_schema", "status": status})
-    return {"automatic": status, "checks": checks, "error_code": code,
+        checks.append({"rule_ids": ["R-A08"], "checker": "published_raw_submission_schema", "status": "not_run"})
+    return {"automatic": "not_run", "checks": checks, "error_code": None,
             "semantic": {"status": "not_run", "human_approval": False},
             "assurance": "specified_automatic_checks_only", "rule_results": rule_checks.initial(stage)}
 
