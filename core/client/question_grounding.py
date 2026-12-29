@@ -6,7 +6,9 @@ import json
 from jsonschema import Draft202012Validator
 from core.common.json_codec import canonical_json_hash
 from core.client.ai.contracts import AIAdapterError
-from core.client.question_citations import MAX_CITATIONS, render_evidence_citations
+from core.client.question_citations import (
+    MAX_CITATIONS, MAX_CONTENT_CHARACTERS, MAX_IDENTIFIER_CHARACTERS, render_evidence_citations, written_evidence_ids)
+from core.client.question_evidence import append_evidence, evidence_query
 from core.client import question_quote_check as quote_check
 from core.client import question_interaction as interaction
 from core.client import question_topics
@@ -35,8 +37,9 @@ STEP_SCHEMA = {"type": "object", "additionalProperties": False, "properties": {
     "limit": {"type": ["integer", "null"], "minimum": 1, "maximum": 20},
     "start_character": {"type": ["integer", "null"], "minimum": 0},
     "character_count": {"type": ["integer", "null"], "minimum": 1, "maximum": 4000},
-    "content": {"type": ["string", "null"], "maxLength": 65536},
-    "evidence_ids": {"type": "array", "items": {"type": "string", "maxLength": 80}, "maxItems": 64}},
+    "content": {"type": ["string", "null"], "maxLength": MAX_CONTENT_CHARACTERS},
+    "evidence_ids": {"type": "array", "items": {"type": "string", "maxLength": MAX_IDENTIFIER_CHARACTERS},
+                     "maxItems": MAX_CITATIONS}},
     "required": ["action", "query", "material_id", "start_line", "line_count", "offset", "limit", "start_character", "character_count", "content", "evidence_ids"]}
 
 
@@ -162,25 +165,11 @@ def _deduplicated_reads(reads):
 
 
 def _evidence_query(step):
+    """모델이 고른 조회에서 비워 둔 칸을 기본값으로 채운다."""
     return {"action": step["action"], "query": step["query"] or "", "material_id": step["material_id"],
             "start_line": step["start_line"] or 1, "line_count": step["line_count"] or 60,
             "offset": step["offset"] or 0, "limit": step["limit"] or 10,
             "start_character": step["start_character"] or 0, "character_count": step["character_count"] or 4000}
-
-
-def _append_evidence(query, response, registry, reads):
-    """단일/묶음 조회가 동일한 실제 인용 검사와 원본 응답 보존을 사용한다."""
-    if (len(response["citations"]) != len(response["evidence_ids"])
-            or set(response["evidence_ids"]) != {item["evidence_id"] for item in response["citations"]}
-            or len(response["evidence_ids"]) != len(set(response["evidence_ids"]))):
-        raise AIAdapterError("ai_invalid_result")
-    for item in response["citations"]:
-        previous = registry.get(item["evidence_id"])
-        if previous is not None and previous != item["citation"]:
-            raise AIAdapterError("ai_invalid_result")
-        registry[item["evidence_id"]] = item["citation"]
-    view = {key: value for key, value in response.items() if key != "citations"}
-    reads.append({"query": query, "result": view})
 
 
 _TOOL_SELECTION_DETAILS = {
@@ -445,9 +434,6 @@ class _GroundedRun:
             step, execution = await self.ask(index, prompt, schema, budget)
             # 자기 보고 칸은 다른 동작 검사에 섞이지 않게 먼저 떼어 낸다. 답이 아닌 단계의 값은 무시한다.
             level, gaps = step.pop("support", None), step.pop("support_gaps", [])
-            if (interaction.enabled(self.handoff) and step["action"] != "clarify"
-                    and any(step.get(key) is not None for key in ("clarification_options", "clarification_option_details"))):
-                raise AIAdapterError("ai_invalid_result")
             if step["action"] in {"answer", "clarify"}:
                 answer = self.answer(index, step, execution)
                 if level is not None and step["action"] == "answer":
@@ -471,7 +457,7 @@ class _GroundedRun:
     async def read_topic_pages(self):
         """주제 위키에서 먼저 고른다. 처음 근거를 더 읽어야 하면 True를 돌려준다."""
         self.handoff, picked, needs_initial = await question_topics.read_topics(
-            self.owner, self.adapter, self.handoff, self.registry, self.reads, _append_evidence)
+            self.owner, self.adapter, self.handoff, self.registry, self.reads)
         self.max_reads = evidence_read_limit(self.handoff)
         if picked is not None:
             self.count(picked)
@@ -485,19 +471,18 @@ class _GroundedRun:
     async def read_initial_evidence(self):
         """실제 조회 영수증을 먼저 받아 같은 인용 registry와 6회 예산에 등록한다."""
         self.owner.check_cancel()
-        query = {"action": "initial", "query": "", "material_id": None, "start_line": 1,
-                 "line_count": 60, "offset": 0, "limit": 10, "start_character": 0, "character_count": 4000}
+        query = evidence_query("initial")
         response = await self.owner.query_evidence(query)
         self.owner.check_cancel()
         digest = canonical_json_hash(response)
         if digest != self.handoff["initial_evidence"]["sha256"]:
             raise AIAdapterError("ai_invalid_result")
-        _append_evidence(query, response, self.registry, self.reads)
+        append_evidence(query, response, self.registry, self.reads)
         self.automatic_reads.append({"action": "initial", "reason": "local_question_index", "evidence_sha256": digest})
 
     async def read_template_sources(self):
         """등록 양식은 고른 자료를 모두 먼저 읽는다. 칸이 많아 나눠 쓴 경우에만 완성된 결과를 돌려준다."""
-        fetched = await prefetch_selected_sources(self.owner, self.handoff, self.registry, self.reads, _append_evidence)
+        fetched = await prefetch_selected_sources(self.owner, self.handoff, self.registry, self.reads)
         self.handoff = {**self.handoff, "source_prefetch_result": fetched}
         self.automatic_reads.append({"reason": "registered_template_all_selected_sources", **fetched})
         if len(json.dumps(self.reads, ensure_ascii=False).encode()) > MAX_CONTEXT_BYTES * 2 // 3:
@@ -572,11 +557,7 @@ class _GroundedRun:
         return result["value"], result["execution"]
 
     def clarification(self, step):
-        """되묻는 단계의 질문과 선택지를 확인한다."""
-        if (not interaction.can_clarify(self.handoff) or any(value is not None for key, value in step.items()
-                if key not in {"action", "content", "evidence_ids", "clarification_options",
-                               "clarification_option_details"})):
-            raise AIAdapterError("ai_invalid_result")
+        """되묻는 단계의 질문과 선택지를 확인한다. 함께 쓸 수 없는 칸은 ask의 단계 스키마가 이미 거부했다."""
         return self.clarified(step["content"], step.get("clarification_options"), step.get("clarification_option_details"))
 
     @staticmethod
@@ -597,7 +578,7 @@ class _GroundedRun:
         limit = MAX_CITATIONS
         if self.handoff.get("template_ref") and clarification is None:
             # 긴 산출물은 따로 적은 근거 목록이 본문과 자주 어긋난다. 본문 표식을 정본으로 쓰고 제공 여부는 그대로 검사한다.
-            from .question_template_writer import citation_limit, written_evidence_ids
+            from .question_template_writer import citation_limit
             limit = citation_limit(self.handoff)
             step = {**step, "evidence_ids": written_evidence_ids(step["content"])}
         rendered = render_evidence_citations(step["content"], step["evidence_ids"], self.registry, limit=limit)
@@ -635,7 +616,7 @@ class _GroundedRun:
     async def query(self, query):
         self.owner.check_cancel()
         response = await self.owner.query_evidence(query)
-        _append_evidence(query, response, self.registry, self.reads)
+        append_evidence(query, response, self.registry, self.reads)
         self.owner.emit("phase", phase="evidence_read", saved=False, evidence_reads=len(self.reads))
         return response
 

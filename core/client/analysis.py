@@ -23,7 +23,7 @@ from mcp.client.streamable_http import streamable_http_client
 
 from core.runtime.client_platform import private_directory, open_new, read_private, ClientPlatformError
 from .inputs import receive_input
-from .transport import AnalysisClientError, api_call, tool_call
+from .transport import AnalysisClientError, api_call, connection_options, tool_call
 from .ai.contracts import MAX_LITERAL_SOURCE_BYTES
 from .ai.lease import LeaseKeeper
 
@@ -208,8 +208,7 @@ async def _prepare(*, base_url, tenant, job_id, token, work_dir, reclaim,
     _check_prepare(tenant, job_id, profile, expected_job_revision, input_view, rules_view, execution_claim_id)
     prepare_input = prepare_input or adapter is not None or profile is not None
     root = _private_directory(work_dir)
-    async with httpx2.AsyncClient(base_url=base + "/", headers={"Authorization": "Bearer " + token},
-                                 timeout=15, trust_env=False, follow_redirects=False) as http:
+    async with httpx2.AsyncClient(**connection_options(base, token)) as http:
         api_access = await timings.wait("preparation", api_call(http, "GET", base + "/api/v1/access-context"),
                                         operation="api_access")
         api_job = await timings.wait("preparation", api_call(http, "GET", base + f"/api/v1/tenants/{tenant}/analysis-jobs/{job_id}"),

@@ -3,13 +3,12 @@ from hashlib import sha256
 from copy import deepcopy
 import json
 import math
-import re
 
 from jsonschema import Draft202012Validator
 
 from core.common.json_codec import canonical_json_hash
 from core.client.ai.contracts import AIAdapterError
-from core.client.question_citations import render_evidence_citations
+from core.client.question_citations import MAX_CITATIONS, MAX_CONTENT_CHARACTERS, render_evidence_citations, written_evidence_ids
 from core.client import question_interaction as interaction
 from core.client.question_source_prefetch import judgment_guide
 from core.modules.templates.render import INVALID_XML_TEXT, MAX_RESULT_CHARS
@@ -18,8 +17,6 @@ VERSION = "registered-template-parts-v2"
 PART_FIELDS = 32
 MAX_PARTS = 7
 MAX_PART_CHARACTERS = 16000
-MAX_CONTENT_CHARACTERS = 65536
-MAX_CITATIONS = 64
 # core/modules/templates/tagged.py가 반복 표·조건 영역에 붙이는 위치 이름이다.
 _TABLE_LOCATION = "반복 표"
 _CHOICE_LOCATION = "조건 · "
@@ -181,11 +178,6 @@ def part_prompt(handoff, reads, detail, groups, index, used_ids, max_bytes):
 def _plan(replacements):
     return "```wiki-template-result\n" + json.dumps({"version": 1, "replacements": replacements},
         ensure_ascii=False, separators=(",", ":")) + "\n```"
-
-
-def written_evidence_ids(content):
-    """Collect raw markers without correcting them; the existing renderer validates the whole content."""
-    return list(dict.fromkeys(re.findall(r"\[\[([^\[\]\r\n]+)\]\]", content)))
 
 
 def validate_part(value, fields, registry, *, allow_clarify=True, interactive=False, limit=MAX_CITATIONS):

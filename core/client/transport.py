@@ -33,6 +33,12 @@ def client_error_code(error):
     return None
 
 
+def connection_options(base, token):
+    """개인 실행이 서버에 여는 연결의 공통 설정. 환경의 프록시·인증 정보를 쓰지 않고 다른 주소로 따라가지 않는다."""
+    return {"base_url": base + "/", "headers": {"Authorization": "Bearer " + token}, "timeout": 15,
+            "trust_env": False, "follow_redirects": False}
+
+
 BUSY_PAUSES = (1, 2, 4, 8)  # 초. 서버의 저장 잠금 대기(5초)에 더해 기다린다.
 
 
@@ -44,13 +50,8 @@ def storage_busy(response):
         return False
 
 
-async def request_when_free(http, method, path, body=None, *, check_cancel=None):
-    """조회(GET)와 저장(POST)에 쓴다. 저장소가 바쁘면 같은 요청을 간격을 늘려 다시 보내고 마지막 응답을 반환한다. 다른 오류는 다시 보내지 않는다."""
-    async def send():
-        if check_cancel:
-            check_cancel()
-        return await (http.get(path) if method == "GET" else http.post(path, json=body))
-
+async def send_when_free(send, check_cancel=None):
+    """저장소가 바쁘면 같은 요청을 간격을 늘려 다시 보내고 마지막 응답을 반환한다. 다른 오류는 다시 보내지 않는다."""
     for pause in BUSY_PAUSES:
         response = await send()
         if not storage_busy(response):
@@ -59,6 +60,16 @@ async def request_when_free(http, method, path, body=None, *, check_cancel=None)
             check_cancel()
         await asyncio.sleep(pause)
     return await send()
+
+
+async def request_when_free(http, method, path, body=None, *, check_cancel=None):
+    """조회(GET)와 저장(POST)을 send_when_free로 보낸다. 보내기 직전마다 취소를 확인한다."""
+    async def send():
+        if check_cancel:
+            check_cancel()
+        return await (http.get(path) if method == "GET" else http.post(path, json=body))
+
+    return await send_when_free(send, check_cancel)
 
 
 async def api_call(http, method, path, body=None):

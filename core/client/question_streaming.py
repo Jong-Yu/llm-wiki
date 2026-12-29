@@ -1,15 +1,14 @@
 """답변 단계의 공개 본문만 생성 중 표시하며 검증·저장에는 사용하지 않는다."""
 
 import json
-import re
 from time import monotonic
 
-from core.client.question_ai import _content_prefix
+from core.client.question_ai import SURROGATES, string_prefix
+from core.client.question_citations import MAX_CONTENT_CHARACTERS
 
 
 MAX_STREAM_CHARACTERS = 2 * 1024 * 1024
 MIN_PREVIEW_INTERVAL_SECONDS = 0.2
-_SURROGATES = re.compile(r"[\ud800-\udfff]")
 
 
 def _answer_content_prefix(raw):
@@ -37,8 +36,7 @@ def _answer_content_prefix(raw):
             while index < len(raw) and raw[index] in " \r\n\t":
                 index += 1
             if key == "content" and action == "answer":
-                # 기존 문자열 해독기는 완성된 escape/Unicode만 전달하며 본문 상한도 유지한다.
-                return _content_prefix(raw)
+                return string_prefix(raw, index)
             value, index = decoder.raw_decode(raw, index)
             if key == "action":
                 if value != "answer":
@@ -47,9 +45,9 @@ def _answer_content_prefix(raw):
                 if content is not None:
                     return content
             elif key == "content":
-                if not isinstance(value, str) or _SURROGATES.search(value):
+                if not isinstance(value, str) or SURROGATES.search(value):
                     return None
-                content = value[:65536]
+                content = value[:MAX_CONTENT_CHARACTERS]
             while index < len(raw) and raw[index] in " \r\n\t":
                 index += 1
             if raw[index:index + 1] != ",":

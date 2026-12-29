@@ -7,7 +7,7 @@ import httpx2
 from core.client.analysis import _identifier, _private_directory, server_url
 from core.client.question import _call, _profile
 from core.client.comparison import run_comparison
-from core.client.transport import AnalysisClientError
+from core.client.transport import AnalysisClientError, connection_options
 from core.client.ai.observations import ObservedAdapter
 from core.client.session_refs import SessionRefs, binding, registry_path
 
@@ -58,6 +58,5 @@ async def restart_comparison(*, base_url, tenant, token, comparison_id, request_
 
     if http is not None:
         return await execute(http)
-    async with httpx2.AsyncClient(base_url=base + "/", headers={"Authorization": "Bearer " + token},
-                                 timeout=15, trust_env=False, follow_redirects=False) as connection:
+    async with httpx2.AsyncClient(**connection_options(base, token)) as connection:
         return await execute(connection)

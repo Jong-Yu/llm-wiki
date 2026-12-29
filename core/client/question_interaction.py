@@ -4,6 +4,8 @@ from copy import deepcopy
 import re
 
 CONTRACT = "user-input-v1"
+# 자료 안내에서 출발해 필요한 근거를 조회하며 답하는 질문 계약. v6만 처음 근거를 서버가 먼저 정한다.
+GROUNDED_CONTRACTS = frozenset(("personal-question-v5", "personal-question-v6"))
 MAX_EXCHANGES = 5
 OPTIONS_SCHEMA = {"type": "array", "maxItems": 3,
                   "items": {"type": "string", "minLength": 1, "maxLength": 200}}
@@ -25,7 +27,7 @@ def enabled(handoff):
 def validate_input(handoff):
     if not any(key in handoff for key in ("interaction_contract", "continuation")):
         return
-    if not enabled(handoff) or handoff.get("contract_version") not in {"personal-question-v5", "personal-question-v6"}:
+    if not enabled(handoff) or handoff.get("contract_version") not in GROUNDED_CONTRACTS:
         raise ValueError("Unsupported question interaction")
     if "continuation" not in handoff:
         return

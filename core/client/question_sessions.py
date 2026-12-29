@@ -11,9 +11,8 @@ from pathlib import Path
 import re
 from uuid import UUID, uuid4
 
-from core.common.json_codec import canonical_json_bytes
-from core.runtime.client_platform import private_directory, read_private, open_new
-from core.client.session_refs import SessionRefs, binding
+from core.runtime.client_platform import private_directory, read_private
+from core.client.session_refs import SessionRefs, binding, private_draft
 from core.client.transport import AnalysisClientError
 
 _ID = re.compile(r"^[0-9a-f]{32}$")
@@ -85,13 +84,6 @@ class QuestionSessions:
         record = {"version": 1, "conversation_id": conversation_id, "provider": provider,
                   "session_id": execution["session_id"], "turns_seen": turns_seen, "basis_sha256": basis_sha256}
         root = private_directory(self.pointers)
-        temporary = root / ("." + uuid4().hex + ".part")
-        try:
-            with os.fdopen(open_new(temporary), "wb") as stream:
-                stream.write(canonical_json_bytes(record))
-                stream.flush()
-                os.fsync(stream.fileno())
+        with private_draft(root, record) as temporary:
             os.replace(temporary, root / pointer_name(conversation_id, provider))
-        finally:
-            temporary.unlink(missing_ok=True)
         return record

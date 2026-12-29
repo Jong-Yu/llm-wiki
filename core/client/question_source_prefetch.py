@@ -1,6 +1,8 @@
 """공식 템플릿 질문의 모든 선택 원문 단락을 모델 호출 전에 영수증으로 확보한다."""
 
 from core.client.ai.contracts import AIAdapterError
+from core.client.question_evidence import append_evidence, evidence_query
+from core.client.question_interaction import GROUNDED_CONTRACTS
 
 SOURCE_PREFETCH_MODE = "all_source_passages_v1"
 JUDGMENT_PREFETCH_MODE = "all_current_judgments_v1"
@@ -71,7 +73,7 @@ def evidence_read_limit(handoff):
             raise AIAdapterError("question_input_invalid")
         # 위키 목차를 읽은 조회도 서버가 한 번으로 센다.
         return 6 - (1 if handoff.get("topic_index_read") else 0)
-    if (handoff.get("contract_version") not in {"personal-question-v5", "personal-question-v6"}
+    if (handoff.get("contract_version") not in GROUNDED_CONTRACTS
             or handoff.get("output", {}).get("max_evidence_reads") != TEMPLATE_MAX_READS
             or handoff.get("source_prefetch", {}).get("mode") != SOURCE_PREFETCH_MODE):
         raise AIAdapterError("question_input_invalid")
@@ -166,7 +168,7 @@ def _page(handoff, material, query, result, total, seen, ranges):
     return count, following
 
 
-async def prefetch_selected_sources(owner, handoff, registry, reads, append_evidence):
+async def prefetch_selected_sources(owner, handoff, registry, reads):
     """기존 search·영수증·registry를 통해 빈줄 제외 의미 단락의 전 페이지를 읽는다."""
     catalog = handoff["basis"]
     materials = [*catalog.get("documents", []), *catalog.get("originals", []),
@@ -178,9 +180,7 @@ async def prefetch_selected_sources(owner, handoff, registry, reads, append_evid
             owner.check_cancel()
             if len(reads) >= evidence_read_limit(handoff):
                 raise AIAdapterError("question_source_incomplete")
-            query = {"action": "search", "query": "", "material_id": material["id"],
-                     "start_line": 1, "line_count": 60, "offset": offset, "limit": 20,
-                     "start_character": 0, "character_count": 4000}
+            query = evidence_query("search", material_id=material["id"], offset=offset, limit=20)
             result = await owner.query_evidence(query)
             owner.check_cancel()
             total, following = _page(handoff, material, query, result, total, seen, ranges)
@@ -197,19 +197,18 @@ async def prefetch_selected_sources(owner, handoff, registry, reads, append_evid
                "source_bytes_preserved": False, "graph_coverage": "initial_and_explicit_reads_only"}
     judgments = _judgment_contract(handoff["source_prefetch"])
     if judgments is not None:
-        outcome["judgments"] = await _prefetch_judgments(owner, handoff, judgments, registry, reads, append_evidence)
+        outcome["judgments"] = await _prefetch_judgments(owner, handoff, judgments, registry, reads)
     return outcome
 
 
-async def _prefetch_judgments(owner, handoff, contract, registry, reads, append_evidence):
+async def _prefetch_judgments(owner, handoff, contract, registry, reads):
     """접수 때 고정한 수만큼 사람의 판단을 모두 읽는다. 하나라도 빠지면 쓰지 않는다."""
     offset, seen, pages = 0, set(), 0
     while True:
         owner.check_cancel()
         if len(reads) >= evidence_read_limit(handoff):
             raise AIAdapterError("question_source_judgments_unread")
-        query = {"action": "judgments", "query": "", "material_id": None, "start_line": 1, "line_count": 60,
-                 "offset": offset, "limit": 20, "start_character": 0, "character_count": 4000}
+        query = evidence_query("judgments", offset=offset, limit=20)
         result = await owner.query_evidence(query)
         owner.check_cancel()
         items, scope, following = result.get("items"), result.get("scope", {}), result.get("next_offset")

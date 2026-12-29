@@ -438,8 +438,8 @@ class Builder:
                 raise ValueError("invalid_topic_key")
         return plan
 
-    async def glossary(self, sections, decided=()):
-        terms = settle_glossary(await self.ask("glossary", glossary_prompt(sections, names=self.names), GLOSSARY_SCHEMA), decided, sections)
+    async def glossary(self, sections):
+        terms = settle_glossary(await self.ask("glossary", glossary_prompt(sections, names=self.names), GLOSSARY_SCHEMA), (), sections)
         return settle_names(terms, self.names, sections)
 
     async def page(self, topic, plan, sections, terms=()):
@@ -465,20 +465,16 @@ class Builder:
         return [{**candidates[index], "question": question} for index, question in
                 {item["index"]: item["question"] for item in kept["keep"]}.items() if 0 <= index < len(candidates)]
 
-    async def build(self, documents, *, plan=None, only=None, decided=()):
+    async def build(self, documents):
+        """위키를 처음 만든다. 이미 있는 위키를 고칠 때는 update를 쓴다."""
         sections = split_documents(documents)
-        if plan is None:
-            plan = await self.plan(sections)
-        elif any(plan_problems(plan, sections).values()):
-            raise ValueError("topic_plan_incomplete")
-        terms = await self.glossary(sections, decided)
-        chosen = [topic for topic in plan["topics"] if only is None or topic["key"] in only]
+        plan = await self.plan(sections)
+        terms = await self.glossary(sections)
         async with asyncio.TaskGroup() as group:
-            tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections, terms)) for topic in chosen}
+            tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections, terms)) for topic in plan["topics"]}
         pages = {key: task.result() for key, task in tasks.items()}
-        if only is None:
-            pages = supported_conflicts(add_conflicts(pages, await self.conflicts(pages, sections)), sections)
-        return {"plan": {**plan, "topics": chosen}, "pages": pages, "glossary": terms, "sources": section_sources(sections)}
+        pages = supported_conflicts(add_conflicts(pages, await self.conflicts(pages, sections)), sections)
+        return {"plan": plan, "pages": pages, "glossary": terms, "sources": section_sources(sections)}
 
     async def place(self, plan, sections, added):
         prompt = place_prompt(plan, sections, added)
@@ -497,8 +493,9 @@ class Builder:
         sections = split_documents(documents)
         sources = section_sources(sections)
         moved = match_sections(previous["sources"], sources)
-        wiki, added = move_wiki(previous, moved), [key for key in sections if key not in set(moved.values())]
-        lost = {topic["key"] for topic in previous["plan"]["topics"] if not set(topic["sections"]) <= set(moved)}
+        kept = set(moved.values())
+        wiki, added = move_wiki(previous, moved), [key for key in sections if key not in kept]
+        lost = {topic["key"] for topic in previous["plan"]["topics"] if any(key not in moved for key in topic["sections"])}
         plan, gained, terms = wiki["plan"], set(), wiki["glossary"]
         if added:
             async with asyncio.TaskGroup() as group:
@@ -514,7 +511,8 @@ class Builder:
         if not plan["topics"]:
             raise ValueError("topic_plan_incomplete")
         terms = settle_names(terms, self.names, sections)
-        rewrite = [topic for topic in plan["topics"] if topic["key"] in lost | gained]
+        changed = lost | gained
+        rewrite = [topic for topic in plan["topics"] if topic["key"] in changed]
         async with asyncio.TaskGroup() as group:
             tasks = {topic["key"]: group.create_task(self.page(topic, plan, sections, terms)) for topic in rewrite}
         pages = {topic["key"]: wiki["pages"].get(topic["key"]) for topic in plan["topics"]}

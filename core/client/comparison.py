@@ -80,19 +80,15 @@ def _first_search_has_no_peers(state, document):
 
 
 class _ComparisonExecution:
-    def __init__(self, http, base_url, tenant, profile, directory, on_event):
+    def __init__(self, http, base_url, tenant, profile, directory):
         self.http = http
         self.base = base_url.rstrip("/") + "/api/v1/tenants/" + quote(tenant, safe="")
         self.profile = _profile(profile)
-        self.directory, self.on_event = Path(directory), on_event
+        self.directory = Path(directory)
         self.record_id = None
         self.confirmed = None
         self.local_record_error = None
         self.sequence = 0
-
-    def emit(self, kind, **fields):
-        if self.on_event:
-            self.on_event({"protocol": "comparison-cli-v1", "type": kind, "comparison_id": self.record_id, **fields})
 
     def endpoint(self, suffix="", *, step_id=None, include_target=False):
         query = {"profile": self.profile} if self.profile else {}
@@ -159,20 +155,19 @@ class _ComparisonExecution:
 
 async def run_comparison(http, continue_session, *, base_url, tenant, profile, document, source_revision,
                          graph_revision, session_id, directory, job_id=None, provider=None, request_id=None,
-                         refresh_target=False, on_event=None):
+                         refresh_target=False):
     """이미 저장한 추출 세션을 최대 5회의 검색·읽기와 최종 결과 보관까지 이어간다."""
     if not isinstance(session_id, str) or not session_id:
         raise AnalysisClientError("comparison_session_required")
     directory = Path(directory)
     private_directory(directory, exist_ok=False)
-    execution = _ComparisonExecution(http, base_url, tenant, profile, directory, on_event)
+    execution = _ComparisonExecution(http, base_url, tenant, profile, directory)
     try:
         state = await execution.command("", dict(request_id=request_id or uuid4().hex, document=document,
             source_revision=source_revision, graph_revision=graph_revision, session_id=session_id, job_id=job_id, provider=provider))
         # 생성 응답을 다시 받았거나 이미 조회한 실행은 진행 중인 기기에 맡긴다.
         if state["status"] != "running" or state.get("replayed") or state["lookup_count"]:
             return state
-        execution.emit("started", document=document)
         if state["currentness"]["status"] == "needs_recheck":
             raise AnalysisClientError("conflict")
         current_target = state["target_input"] if refresh_target else None
@@ -184,10 +179,8 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
         state = await execution.command("/steps", dict(request_id=uuid4().hex, expected_revision=state["revision"],
             operation="search", terms=terms, reference_id=None))
         if _first_search_has_no_peers(state, document):
-            state = await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
+            return await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
                 status="complete", candidates=[], excluded=[], unconfirmed=[], failure=None))
-            execution.emit("finished", status=state["status"])
-            return state
         for turn in range(1, 6):
             schema = comparison_schema([item["reference_id"] for item in state["references"]],
                                        final_only=state["lookup_count"] >= state["lookup_limit"])
@@ -197,15 +190,12 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
             if not Draft202012Validator(schema).is_valid(value):
                 raise AnalysisClientError("comparison_invalid_model_result")
             write_new(directory / f"model-{turn:02d}.json", canonical_json_bytes(response))
-            execution.emit("progress", lookup_count=state["lookup_count"], lookup_limit=state["lookup_limit"])
             if value["action"] == "finish":
                 if value["terms"] or value["reference_id"] is not None:
                     raise AnalysisClientError("comparison_invalid_model_action")
-                state = await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
+                return await execution.command("/result", dict(request_id=uuid4().hex, expected_revision=state["revision"],
                     status=value["status"], candidates=value["candidates"], excluded=value["excluded"],
                     unconfirmed=value["unconfirmed"], failure=None))
-                execution.emit("finished", status=state["status"])
-                return state
             if value["candidates"] or value["excluded"]:
                 raise AnalysisClientError("comparison_invalid_model_action")
             state = await execution.command("/steps", dict(request_id=uuid4().hex, expected_revision=state["revision"],
@@ -235,7 +225,6 @@ async def run_comparison(http, continue_session, *, base_url, tenant, profile, d
             raise AnalysisClientError("comparison_result_unconfirmed") from store_error
         if isinstance(error, asyncio.CancelledError):
             raise
-        execution.emit("finished", status=state["status"], failure=code)
         if execution.local_record_error:
             return {**state, "local_record_error": execution.local_record_error}
         return state
