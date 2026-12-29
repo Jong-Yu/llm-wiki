@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { readTodoPage } from '../api/reviewQueue.api';
+import { readTodo } from '../api/reviewQueue.api';
 
 // 메뉴 배지는 화면 전환마다 공간 전체를 다시 훑지 않도록 5분마다와 자료 변경 때만 다시 셉니다.
 const refreshInterval = 5 * 60 * 1000;
@@ -11,12 +11,13 @@ export function useTodoCount(): number | null {
   const read = useCallback(async (): Promise<void> => {
     const request = ++generation.current;
     try {
-      const page = await readTodoPage(
-        ['unreviewed', 'defer', 'pending'],
+      // 전체 수는 쪽 크기와 무관하므로 항목은 하나만 받습니다.
+      const { todo } = await readTodo(
         { kind: 'all', document: null, text: '' },
         null,
+        1,
       );
-      if (request === generation.current) setCount(page.kindCounts.all);
+      if (request === generation.current) setCount(todo.kind_counts.all);
     } catch {
       if (request === generation.current) setCount(null);
     }

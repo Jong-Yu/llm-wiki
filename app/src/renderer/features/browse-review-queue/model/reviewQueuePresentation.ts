@@ -1,9 +1,8 @@
 import { claimTitle } from '@renderer/domains/ontology';
 import type { KnowledgeJson } from '@contracts/knowledge.contract';
-import { reviewQueueItemSchema } from './reviewQueue.schema';
+import type { TodoRead } from '../api/reviewQueue.api';
 import type {
   ReviewQueueResponseItem,
-  TodoResponse,
   TodoResponseItem,
 } from './reviewQueue.schema';
 import type {
@@ -13,7 +12,6 @@ import type {
   TodoKind,
 } from './reviewQueue.types';
 
-/** 추출 상태를 사용자가 다음 행동을 판단할 수 있는 안내로 바꿉니다. */
 /** 목록 한 줄에 보이는 짧은 추출 상태입니다. */
 function graphStatusTitle(status: string): string {
   switch (status) {
@@ -28,47 +26,28 @@ function graphStatusTitle(status: string): string {
   }
 }
 
-function graphStatusLabel(status: string): string {
-  switch (status) {
-    case 'stale':
-      return '원문 변경으로 재확인 필요';
-    case 'missing':
-      return '저장된 추출 결과 없음';
-    case 'ready':
-      return '추출 결과 확인 가능';
-    case 'invalid':
-    case 'corrupt':
-      return '저장된 추출 결과 확인 필요';
-    default:
-      return '추출 상태 확인 필요';
-  }
-}
-
-/** 저장된 인용 객체는 실제 quote와 전체파일 기준 줄 위치만 읽기 쉽게 표시합니다. */
-function displayEvidence(
+/** 저장된 인용의 전체파일 기준 줄 위치를 읽기 쉽게 표시합니다. */
+function evidenceLocation(
   value: KnowledgeJson | undefined,
-): ReviewQueueItem['evidence'] {
-  if (typeof value === 'string')
-    return value ? { quote: value, location: null } : undefined;
+): string | undefined {
   if (
     value === null ||
     typeof value !== 'object' ||
     Array.isArray(value) ||
+    !value.quote ||
     typeof value.quote !== 'string'
   )
     return undefined;
   const start = value.start_line;
   const end = value.end_line;
-  const lines =
-    typeof start === 'number' &&
+  return typeof start === 'number' &&
     Number.isInteger(start) &&
     start > 0 &&
     typeof end === 'number' &&
     Number.isInteger(end) &&
     end >= start
-      ? `원문 ${start === end ? `${start}줄` : `${start}–${end}줄`}`
-      : null;
-  return value.quote ? { quote: value.quote, location: lines } : undefined;
+    ? `원문 ${start === end ? `${start}줄` : `${start}–${end}줄`}`
+    : undefined;
 }
 
 /** 서버가 판별한 종류와 근거를 기존 문서 검토·재추출 주소에 연결합니다. */
@@ -103,9 +82,7 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
     return {
       ...base,
       document,
-      statusLabel: stale ? '추출 기준 변경' : '추출 상태 확인',
       title: graphStatusTitle(item.graph_status),
-      detail: `${graphStatusLabel(item.graph_status)}. 문서에서 저장된 본문과 기존 추출 결과를 확인한 뒤 관계를 다시 추출할 수 있습니다.`,
       href: `/document?path=${path}`,
       actionLabel: stale ? '관계 다시 추출' : '관계 추출',
     };
@@ -120,34 +97,26 @@ function presentItem(item: ReviewQueueResponseItem): ReviewQueueItem {
       href: `/ontology?path=${path}&view=reviews`,
       actionLabel: '과거 검토 기록',
     };
-  const value = item.claim.reviewed_value;
-  const { title } = claimTitle(item.claim, item);
-  const evidenceValue = value.evidence ?? item.claim.value.evidence;
-  const evidence = displayEvidence(evidenceValue);
+  // 관계 판단은 오른쪽 판단 화면이 상세를 대신하므로 목록에 보이는 값만 만듭니다.
   return {
     ...base,
     document,
     claimId: item.claim.claim_id,
-    title,
-    evidence,
-    detail: [
-      ...(item.status === 'defer'
-        ? ['보류된 판단의 원문과 현재 값을 확인해 주세요.']
-        : []),
-      ...(!evidence
-        ? ['이 목록에 직접 인용이 없습니다. 상세에서 원문을 확인해 주세요.']
-        : []),
-    ].join('\n'),
-    href: `/ontology?path=${path}&document=${path}&view=detail&claim=${encodeURIComponent(item.claim.claim_id)}`,
-    actionLabel: '주장 검토',
+    title: claimTitle(item.claim, item).title,
+    evidenceLocation: evidenceLocation(
+      item.claim.reviewed_value.evidence ?? item.claim.value.evidence,
+    ),
+    href: null,
+    actionLabel: null,
   };
 }
 
 /** 할 일 묶음 조회 한 쪽을 화면 항목으로 바꿉니다. 내용 확인은 등록 알림 화면으로 엽니다. */
-export function presentTodo(
-  value: TodoResponse,
-  scopeKey: string,
-): ReviewQueuePage {
+export function presentTodo({
+  todo: value,
+  scopeKey,
+  canJudge,
+}: TodoRead): ReviewQueuePage {
   const items = value.items.map((item: TodoResponseItem): ReviewQueueItem => {
     if (item.kind === 'content_check')
       return {
@@ -168,9 +137,8 @@ export function presentTodo(
         actionLabel: '내용 확인 열기',
         ...(item.time ? { time: item.time } : {}),
       };
-    // 할 일 전용 칸을 떼어 내고(zod가 모르는 칸은 버림) 기존 검토함 항목과 같은 모양으로 보입니다.
     return {
-      ...presentItem(reviewQueueItemSchema.parse(item)),
+      ...presentItem(item),
       displayNumber: item.display_number,
       ...(item.time ? { time: item.time } : {}),
     };
@@ -193,12 +161,12 @@ export function presentTodo(
     totalItems: value.total_items,
     snapshotRevision: value.snapshot_revision,
     scopeComplete: value.scope_complete,
-    complete: value.complete,
     truncated: value.truncated,
     skipped: value.skipped,
     requiresRefresh: value.requires_refresh,
     messages,
     kindCounts: value.kind_counts,
+    canJudge,
   };
 }
 
@@ -227,12 +195,6 @@ export function todoKind(kind: ReviewQueueKind): TodoKind {
   return 'relation';
 }
 
-export const todoKindLabels: Record<TodoKind, string> = {
-  relation: '관계 판단',
-  content: '내용 확인',
-  extract: '추출 상태',
-};
-
 /** 조회하지 못한 원인을 표시하며 누락을 검토할 항목 없음으로 해석하지 않습니다. */
 export function reviewQueueSkippedReason(code: string): string {
   if (code.endsWith('limit')) return '조회 한도에 도달했습니다';
@@ -257,9 +219,8 @@ export function reviewQueueSkippedReason(code: string): string {
   }
 }
 
+/** 문서 거르기는 주소의 document 값이라 여기에 두지 않습니다. */
 export type TodoFilter = {
   kind: TodoKind | 'all';
-  /** 문서 칩으로 고른 문서 경로입니다. */
-  document: string | null;
   query: string;
 };

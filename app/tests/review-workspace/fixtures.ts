@@ -48,7 +48,8 @@ const requestSchema = z.object({
     kind: z.enum(['all', 'relation', 'content', 'extract']),
     document: z.string().nullable(),
     text: z.string(),
-    limit: z.literal(20),
+    // 배지는 전체 수만 쓰므로 한 건만 요청합니다.
+    limit: z.union([z.literal(1), z.literal(20)]),
   }),
 });
 

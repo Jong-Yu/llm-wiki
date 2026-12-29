@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { readTodoPage } from '../api/reviewQueue.api';
+import { readTodo } from '../api/reviewQueue.api';
+import { presentTodo } from './reviewQueuePresentation';
 import type { ReviewQueueItem, ReviewQueuePage } from './reviewQueue.types';
 
 /** 관계 판단 전체 수와 다음 문서로 확인한 문서의 판단 수입니다. */
@@ -9,12 +10,10 @@ export type RelationTodo = {
 };
 
 /** 검색·종류 거르기와 무관하게 관계 판단 수를 확인합니다. */
-function readRelations(document: string | null): Promise<ReviewQueuePage> {
-  return readTodoPage(
-    ['unreviewed', 'defer', 'pending'],
-    { kind: 'relation', document, text: '' },
-    null,
-  );
+async function readRelations(
+  document: string | null,
+): Promise<ReviewQueuePage> {
+  return presentTodo(await readTodo({ kind: 'relation', document, text: '' }));
 }
 
 /** 다음 쪽이 있어도 종류별 수는 전체 수지만 누락이나 접근 범위 변경이 있으면 쓰지 않습니다. */
@@ -31,16 +30,22 @@ function verified(page: ReviewQueuePage, scopeKey?: string): boolean {
 
 /** 저장한 문서의 완료와 다음 문서의 판단 수는 각각 문서 범위로 다시 확인합니다. */
 async function readRelationTodo(
+  isCurrent: () => boolean,
   document?: string,
   scopeKey?: string,
 ): Promise<RelationTodo | null> {
   if (document) {
     const current = await readRelations(document);
-    if (!verified(current, scopeKey) || current.kindCounts.relation > 0)
+    if (
+      !isCurrent() ||
+      !verified(current, scopeKey) ||
+      current.kindCounts.relation > 0
+    )
       return null;
   }
   const page = await readRelations(null);
   if (
+    !isCurrent() ||
     !verified(page, scopeKey) ||
     (document &&
       page.items.some(
@@ -80,7 +85,11 @@ export function useRelationTodo(
     const read = (): void => {
       const request = ++generation;
       setTodo(null);
-      void readRelationTodo(document, scopeKey).then(
+      void readRelationTodo(
+        (): boolean => request === generation,
+        document,
+        scopeKey,
+      ).then(
         (result: RelationTodo | null): void => {
           if (request === generation) setTodo(result);
         },
