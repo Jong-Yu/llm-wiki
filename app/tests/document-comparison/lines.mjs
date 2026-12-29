@@ -40,6 +40,8 @@ for (let n = 0; n < 300; n++)
       ).join(''),
     ),
   );
+// 비어 있지 않은 같은 글에서는 바뀐 곳이 나오지 않아야 한다.
+for (const [left] of cases.slice(-60)) cases.push([left, left]);
 for (const [left, right] of cases) {
   const result = compareLines(left, right);
   assert.equal(

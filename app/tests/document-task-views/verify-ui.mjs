@@ -239,7 +239,9 @@ try {
       await page.goto(
         `${pathToFileURL(file).href}#/documents?taskId=${'8'.repeat(32)}`,
       );
-      await expect(page.locator('[data-task-detail]')).toBeVisible();
+      await expect(page.locator('[data-task-detail]')).toContainText(
+        '아키텍처 검토 자료',
+      );
       assert.equal(
         await page.evaluate(
           () => document.documentElement.scrollWidth > innerWidth,

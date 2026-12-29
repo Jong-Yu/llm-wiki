@@ -446,7 +446,7 @@ def _collect_paragraphs(collected: _FieldCollector, parts: dict[str, bytes], ext
         if name not in labels and not re.fullmatch(expression, name):
             continue
         paragraph_index = 0
-        root = main if name == "word/document.xml" else _xml(parts[name])
+        root = main if extension == "docx" and name == "word/document.xml" else _xml(parts[name])
         protected = _word_field_paragraphs(root) if namespace == WORD else set()
         places: dict[int, int] = {}
         for node in _walk(root):

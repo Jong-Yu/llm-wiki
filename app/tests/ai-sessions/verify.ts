@@ -285,7 +285,11 @@ try {
   );
   const questions = mergeSessionPages([questionFirst, questionFinal]);
   assert.equal(questions?.hasGaps, false);
-  assert.equal(questions?.cursors.question, null);
+  assert.deepEqual(questions?.cursors, {
+    analysis: null,
+    question: null,
+    comparison: null,
+  });
   skippedCount = 1;
   const skipped = await readSessionPage(session, all, null);
   skippedCount = 0;

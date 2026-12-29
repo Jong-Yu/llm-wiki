@@ -504,7 +504,7 @@ print(json.dumps(lines))
     assert.equal(markdownExportFilename('..'), 'result.md');
     checks++;
     console.log(
-      `PASS: ${checks} Markdown export service/IPC and file UI checks`,
+      `PASS: ${checks} Markdown export service/IPC checks`,
     );
   } catch (error: unknown) {
     console.error(error);

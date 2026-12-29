@@ -320,6 +320,7 @@ function Fixture(): JSX.Element {
         <>
           <DocumentTaskDetail
             task={task}
+            sourceName={task.id === longTitle.taskId ? task.title : undefined}
             textReviewPath={
               task.id === 'c'.repeat(32)
                 ? `/documents?${new URLSearchParams({ workflowId: 'c'.repeat(32), returnTask: task.id })}`

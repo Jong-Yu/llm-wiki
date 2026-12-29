@@ -132,5 +132,6 @@ test.describe('화면 크기·테마·키보드', () => {
     await page.keyboard.press('Escape');
     await expect(menu).toBeHidden();
     await expect(opener).toBeFocused();
+    await expect(composer(page)).toBeVisible();
   });
 });

@@ -110,8 +110,9 @@ class Inbox:
         if not expired:
             return
         change = record_change(self.db, self.scope)
+        now = self.clock().isoformat()
         for identifier in expired:
-            self._hide(identifier)
+            self._hide(identifier, now)
             self._touch(identifier, change)
 
     def mark(self, identifiers, read):
@@ -129,17 +130,17 @@ class Inbox:
         """목록에서 빼고 새로 뺀 수를 준다."""
         updated = 0
         for identifier in identifiers:
-            if self._hide(identifier):
+            if self._hide(identifier, self.clock().isoformat()):
                 self._touch(identifier, record_change(self.db, self.scope))
                 updated += 1
         return updated
 
-    def _hide(self, identifier):
+    def _hide(self, identifier, now):
         """지운 표시를 더한다. 이 사용자의 알림이 아니거나 이미 지웠으면 0."""
         return self.db.execute(
             'INSERT OR IGNORE INTO notification_dismissals SELECT tenant,user_id,profile,notification_id,? '
             'FROM notifications WHERE tenant=? AND user_id=? AND profile=? AND notification_id=?',
-            (self.clock().isoformat(), *self.scope, identifier)).rowcount
+            (now, *self.scope, identifier)).rowcount
 
     def _touch(self, identifier, change):
         self.db.execute('UPDATE notifications SET change_sequence=? WHERE tenant=? AND user_id=? AND profile=? '
