@@ -14,7 +14,7 @@ import re
 import secrets
 import stat
 import unicodedata
-from typing import Optional, Union
+from typing import Literal, Optional, Union, get_args
 
 from core.modules.documents.store import DEFAULT_LOCK_TIMEOUT_SECONDS, WikiStore
 from core.common.json_codec import canonical_json_hash
@@ -24,9 +24,12 @@ MAX_POLICY_BYTES = 1024 * 1024
 _ID = re.compile(r"[a-z][a-z0-9_-]{0,63}", re.ASCII)
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{32,256}", re.ASCII)
 _DIGEST = re.compile(r"[0-9a-f]{64}", re.ASCII)
-_PERSONAL_WRITES = frozenset({"conversation_write", "result_write", "comparison_write"})
+# 권한 이름의 원본이다. 관리자 화면과 저장 배열도 이 순서를 쓴다.
 # 새 개인 기록도 명시적으로 부여한 권한이 필요하다. 기존 write 권한에서 자동 상속하지 않는다.
-_PERMISSIONS = frozenset({"read", "source_write", "write", "ontology_write", "ontology_review", "ontology_policy"}) | _PERSONAL_WRITES
+Permission = Literal["read", "source_write", "write", "ontology_write", "ontology_review", "ontology_policy",
+                     "conversation_write", "result_write", "comparison_write"]
+PERMISSION_ORDER = get_args(Permission)
+_PERMISSIONS = frozenset(PERMISSION_ORDER)
 _VIEWPOINTS = frozenset({"business", "developer", "architecture"})
 
 
@@ -246,7 +249,7 @@ class AccessPolicy:
                 _unique_list(permissions)
                 if not set(permissions) <= _PERMISSIONS:
                     raise ValueError("Unknown permission")
-                if (({"source_write", "write", "ontology_write", "ontology_review", "ontology_policy"} | _PERSONAL_WRITES) & set(permissions)) and "read" not in permissions:
+                if permissions and "read" not in permissions:
                     raise ValueError("Writers require read permission")
                 allowed = membership["profiles"]
                 _unique_list(allowed)

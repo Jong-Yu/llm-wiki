@@ -6,7 +6,6 @@
 
 import base64
 from copy import deepcopy
-from hashlib import sha256
 import json
 import math
 import re
@@ -15,7 +14,8 @@ from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.modules.analysis_inputs.files import document_revision
 from core.modules.analysis_jobs.store import JobStore
 from core.modules.access.policy import AccessDenied
-from core.modules.personal.store import PersonalStore, PersonalConflictError, PersonalLimitError
+from core.modules.personal.store import PersonalStore, PersonalConflictError, PersonalLimitError, is_replay
+from core.modules.personal.freshness import TOKEN_FIELDS
 from core.modules.knowledge.concepts import ConceptStore
 from core.modules.reviews.store import ReviewStore
 
@@ -23,7 +23,6 @@ KIND = "knowledge-comparisons"
 MAX_STEPS = 5
 MAX_MATCHES = 20
 MAX_STEP_BYTES = 120 * 1024
-REVISION_FIELDS = ("source_revision", "graph_revision", "state_revision", "history_revision")
 
 
 def _text(value, maximum=2000):
@@ -137,11 +136,13 @@ class ComparisonStore:
             raise AccessDenied()
 
     def _fresh(self, record):
+        """권한과 최신 판본을 확인하고, 확인에 쓴 기준과 현재 지식을 돌려준다."""
         self._scope(record)
         basis = record["data"]["basis"]
         current = self._knowledge(basis["document"])
-        if any(current.get(key) != basis.get(key) for key in REVISION_FIELDS):
+        if any(current.get(key) != basis.get(key) for key in TOKEN_FIELDS):
             raise PersonalConflictError()
+        return basis, current
 
     def _arguments(self):
         return {"tenant": self.scope.tenant, "policy_revision": self.scope.policy_revision,
@@ -149,12 +150,7 @@ class ComparisonStore:
 
     def _target_input(self, record):
         """재대조는 이전 대화의 기억 대신 현재 고정 판본의 전체 원문·판단을 받는다."""
-        self._scope(record)
-        basis = record["data"]["basis"]
-        current = self._knowledge(basis["document"])
-        if any(current.get(key) != basis.get(key) for key in REVISION_FIELDS):
-            raise PersonalConflictError()
-        return self._prepare_target(basis, current)
+        return self._prepare_target(*self._fresh(record))
 
     def _prepare_target(self, basis, current):
         return {"basis": deepcopy(basis),
@@ -196,13 +192,14 @@ class ComparisonStore:
             if current is None:
                 if document not in unavailable:
                     unavailable.append(document)
-            elif any(key in ref and ref[key] != current.get(key) for key in REVISION_FIELDS):
+            elif any(key in ref and ref[key] != current.get(key) for key in TOKEN_FIELDS):
                 if document not in changed:
                     changed.append(document)
         return {"status": "needs_recheck" if changed or unavailable else "current",
                 "changed": changed, "unavailable": unavailable, "automatic_recomparison": False}
 
-    def _project(self, record):
+    def _project(self, record, revision=None):
+        """저장소가 이 기록과 함께 준 판본이 있으면 다시 계산하지 않는다."""
         steps = [event for event in record["events"] if event.get("kind") == "lookup"]
         result = next((event for event in reversed(record["events"]) if event.get("kind") == "result"), None)
         coverage = {"complete": all(step["result"].get("complete") is True for step in steps),
@@ -212,7 +209,7 @@ class ComparisonStore:
                     "semantic_coverage": "not_guaranteed",
                     "skipped": [{"lookup_number": step["number"], **item} for step in steps
                                 for item in step["result"].get("skipped", [])]}
-        return {"record": record, "revision": canonical_json_hash(record), "status": _state(record),
+        return {"record": record, "revision": revision or canonical_json_hash(record), "status": _state(record),
                 "lookup_count": len(steps), "lookup_limit": MAX_STEPS, "result": result,
                 "references": list(_references(record).values()), "currentness": self._currentness(record),
                 "coverage": coverage,
@@ -227,7 +224,7 @@ class ComparisonStore:
                        session_id=session_id, job_id=job_id, provider=provider)
         try:
             old = self.personal.receipt(KIND, request_id, payload=payload)
-            return {**self._project(old["record"]), "target_input": self._target_input(old["record"]), "replayed": True}
+            return {**self._project(old["record"], old["revision"]), "target_input": self._target_input(old["record"]), "replayed": True}
         except FileNotFoundError:
             pass
         if job_id is not None:
@@ -240,12 +237,12 @@ class ComparisonStore:
             raise PersonalConflictError()
         terms, truncated = seed_terms(current["machine_graph"])
         data = {"title": document, "document": document, "job_id": job_id, "session_id": session_id, "provider": provider,
-                "basis": {"document": document, **{key: current.get(key) for key in REVISION_FIELDS}},
+                "basis": {"document": document, **{key: current.get(key) for key in TOKEN_FIELDS}},
                 "seed_terms": terms, "seed_terms_truncated": truncated, "lookup_limit": MAX_STEPS,
                 "contract_version": "knowledge-comparison-v1", "human_approval": False}
         # 게시 직후 검토가 바뀌어도 생성 응답에는 커밋 때 확인한 판본을 제공한다.
         target = self._prepare_target(data["basis"], current)
-        own_id = sha256(f"{KIND}:{self.scope.tenant}:{self.scope.user_id}:{request_id}".encode()).hexdigest()[:32]
+        own_id = self.personal.record_id(KIND, request_id)
         def guard():
             before_commit()
             # PersonalStore.create가 이미 잡은 공통 잠금 안에서 확인해 자동 대조와
@@ -258,16 +255,17 @@ class ComparisonStore:
                         and _state(other) == "running"):
                     raise PersonalConflictError()
             now = self._knowledge(document)
-            if any(now.get(key) != data["basis"][key] for key in REVISION_FIELDS):
+            if any(now.get(key) != data["basis"][key] for key in TOKEN_FIELDS):
                 raise PersonalConflictError()
         made = self.personal.create(KIND, request_id, payload, data, self.actor, before_commit=guard)
         if made["replayed"]:
             target = self._target_input(made["record"])
-        return {**self._project(made["record"]), "target_input": target, "replayed": made["replayed"]}
+        return {**self._project(made["record"], made["revision"]), "target_input": target, "replayed": made["replayed"]}
 
     def read(self, record_id, *, step_id=None, include_target=False):
-        record = self.personal.read(KIND, record_id)["record"]
-        projected = self._project(record)
+        found = self.personal.read(KIND, record_id)
+        record = found["record"]
+        projected = self._project(record, found["revision"])
         if include_target:
             projected["target_input"] = self._target_input(record)
         if step_id is not None:
@@ -375,7 +373,7 @@ class ComparisonStore:
                           for key in ("subject", "object", "entity") if isinstance(value.get(key), str)}
             graph = document.get("effective_graph") or {}
             entities = [entity for entity in graph.get("entities", []) if entity["id"] in entity_ids]
-            projected = {"document": document["document"], **{key: document.get(key) for key in REVISION_FIELDS},
+            projected = {"document": document["document"], **{key: document.get(key) for key in TOKEN_FIELDS},
                          "claims": claims, "entities": entities,
                          "policies": document.get("policies", []) if operation == "document" else
                              [item for item in document.get("policies", []) if item.get("claim_id") == target.get("claim_id")]}
@@ -411,9 +409,7 @@ class ComparisonStore:
             record = self.personal._read(KIND, record_id)
             before_commit()
             self._scope(record)
-            if request_id in record["requests"]:
-                if record["requests"][request_id] != canonical_json_hash(payload):
-                    raise PersonalConflictError()
+            if is_replay(record, request_id, payload):
                 event = next(item for item in record["events"] if item["id"] == request_id)
                 return {**self._project(record), "step": event, "lookup_result": self._hydrate(event["result"]), "replayed": True}
             if canonical_json_hash(record) != expected_revision or _state(record) != "running":
@@ -439,7 +435,7 @@ class ComparisonStore:
             saved = self.personal.append_locked(KIND, record_id, request_id, expected_revision,
                 payload, event, self.actor, before_commit=guard)
             stored = saved["record"]["events"][-1]
-            return {**self._project(saved["record"]), "step": stored, "lookup_result": self._hydrate(result), "replayed": False}
+            return {**self._project(saved["record"], saved["revision"]), "step": stored, "lookup_result": self._hydrate(result), "replayed": False}
 
     def finish(self, record_id, *, request_id, expected_revision, status, candidates, excluded, unconfirmed, failure=None, before_commit):
         """AI의 판단을 실제 조회 참조에만 연결하며 기존 관계나 전문가 판단으로 승격하지 않는다."""
@@ -456,9 +452,7 @@ class ComparisonStore:
             record = self.personal._read(KIND, record_id)
             before_commit()
             self._scope(record)
-            if request_id in record["requests"]:
-                if record["requests"][request_id] != canonical_json_hash(payload):
-                    raise PersonalConflictError()
+            if is_replay(record, request_id, payload):
                 return {**self._project(record), "replayed": True}
             if canonical_json_hash(record) != expected_revision or _state(record) != "running":
                 raise PersonalConflictError()
@@ -491,4 +485,4 @@ class ComparisonStore:
                     event["empty_peer_scope"] = deepcopy(proof)
             saved = self.personal.append_locked(KIND, record_id, request_id, expected_revision,
                 payload, event, self.actor, before_commit=before_commit)
-            return {**self._project(saved["record"]), "replayed": False}
+            return {**self._project(saved["record"], saved["revision"]), "replayed": False}

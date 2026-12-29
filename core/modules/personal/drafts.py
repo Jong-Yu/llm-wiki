@@ -10,8 +10,9 @@ from core.common.sensitive import mask_text
 from core.modules.documents.store import MAX_DOCUMENT_BYTES, RevisionConflictError, StorageBusyError
 from core.modules.access.policy import AccessDenied, PolicyError
 from core.modules.sources import files
-from core.modules.personal.store import PersonalStore, PersonalConflictError
+from core.modules.personal.store import PersonalStore, PersonalConflictError, personal_actor
 from . import workflow_io
+from .freshness import TOKEN_FIELDS
 
 
 def current_content(record):
@@ -25,9 +26,7 @@ class DraftStore:
 
     def __init__(self, scope):
         self.scope, self.personal = scope, PersonalStore(scope)
-        self.actor = {key: getattr(scope, key) for key in ("user_id", "tenant", "profile_id", "domain", "viewpoint", "policy_revision")}
-        if getattr(scope, "access_revision", None):
-            self.actor["access_revision"] = scope.access_revision
+        self.actor = personal_actor(scope)
 
     def create(self, request_id, saved_result_id, *, before_commit):
         """기존 저장 결과에서 당시 전체 근거와 원래 생성문을 그대로 고정한다."""
@@ -66,13 +65,12 @@ class DraftStore:
         appendix = {"draft_id": record["id"], "source_result_id": record["data"]["source_result_id"],
             "basis_snapshot_revision": basis["snapshot_revision"], "basis_sha256": canonical_json_hash(basis),
             "documents": [{"document": value["document"], **{key: value["knowledge"][key]
-                for key in ("source_revision", "graph_revision", "state_revision", "history_revision")}}
+                for key in TOKEN_FIELDS}}
                 for value in basis["documents"]],
             "selected_claims": basis.get("selected_claims", []),
             "originals": [value["source_ref"] for value in basis.get("originals", [])],
             "profile": basis.get("scope", {}).get("profile"), "origin": "client_reported", "human_approval": False}
         # 선택 claim이 없어도 전체 원문/정책 이유/실제 인용·실행 계보가 빠지지 않아야 한다.
-        # 최종 전체 크기가 1MiB를 넘으면 can_apply_size/Store 제한으로 거부하고 자르지 않는다.
         appendix.update(frozen_basis=basis, answer_provenance=record["data"].get("answer_provenance"),
                         original_generated_content=record["data"]["original_generated_content"])
         return "# " + current["title"] + "\n\n" + current["content"] + "\n\n## 작성 당시 근거\n\n```json\n" + canonical_json_bytes(appendix).decode("utf-8") + "```\n"
@@ -108,7 +106,7 @@ class DraftStore:
                 source=current.metadata.get("source") if current else None,
                 tags=current.metadata.get("tags", []) if current else [],
                 description=current.metadata.get("description") if current else None)
-            # WikiStore는 UTF-8 1MiB 제한과 기존 전체 이력/CAS를 다시 검사한다.
+            # WikiStore가 기존 전체 이력을 보존하고 판본 충돌을 다시 검사한다.
             path, intent = workflow_io.start_request(self.personal, "draft-applications", draft_id, request_id,
                 payload, {"document": document, "draft_revision": expected_revision})
             def guard():

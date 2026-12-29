@@ -71,7 +71,11 @@ def _line_count(content):
 
 def describe_basis(full_basis):
     """저장/AI 호출 없이 범위·준비 상태와 자료별 작은 안내만 만든다."""
-    basis = _basis(full_basis)
+    return _describe(_basis(full_basis))
+
+
+def _describe(basis):
+    """_basis를 통과한 근거의 안내를 만든다. 큰 근거의 지문을 다시 계산하지 않는다."""
     try:
         documents = []
         for index, row in enumerate(basis["documents"], 1):
@@ -138,9 +142,10 @@ class QuestionBasisStore:
         if any(profile.get(key) != self.binding[key] for key in fields):
             raise PersonalCorruptError("The question basis belongs to another user or scope")
 
-    def _reference(self, basis, *, historical=False):
+    def _reference(self, basis, basis_id, *, historical=False):
+        """basis_id는 근거의 정규 JSON 바이트 전체에서 계산한 지문이다."""
         self._bound(basis, historical=historical)
-        reference = {"kind": REFERENCE_KIND, "basis_id": canonical_json_hash(basis), **describe_basis(basis)}
+        reference = {"kind": REFERENCE_KIND, "basis_id": basis_id, **_describe(basis)}
         if len(canonical_json_bytes(reference)) > MAX_REFERENCE_BYTES:
             raise PersonalLimitError("The question basis reference exceeds its byte limit")
         return reference
@@ -187,7 +192,7 @@ class QuestionBasisStore:
     def _read_part(self, row):
         """함께 쓰는 조각을 읽고 설명서의 크기와 지문을 다시 맞춘다. 손상된 조각은 고치지 않는다."""
         path = files.checked(self.store, self.parts_root / f"{row['sha256']}.txt")
-        self._file_size(path, _MAX_PART_BYTES)
+        self._check_part_size(path)
         text = immutable_files.read_text(self.store, path, maximum=_MAX_PART_BYTES)
         raw = text.encode("utf-8")
         if len(raw) != row["size_bytes"] or sha256(raw).hexdigest() != row["sha256"]:
@@ -215,13 +220,12 @@ class QuestionBasisStore:
                     "path": pending.relative_to(self.store.data_dir).as_posix(),
                     "error_type": type(error).__name__, "errno": error.errno}]
 
-    def _file_size(self, path, maximum):
+    def _check_part_size(self, path):
         """각 구성 파일의 실제 크기도 읽기 전에 확인한다."""
         with files.open_regular(self.store, path) as stream:
             size = os.fstat(stream.fileno()).st_size
-        if size > maximum:
+        if size > _MAX_PART_BYTES:
             raise PersonalCorruptError("An immutable question basis file exceeds its size limit")
-        return size
 
     def freeze(self, full_basis):
         """전체 준비 완료 근거를 한 번 공개한다. 기존 묶음과 사용자 자료는 덮어쓰지 않는다."""
@@ -241,7 +245,7 @@ class QuestionBasisStore:
         raw = canonical_json_bytes(basis)
         if len(raw) > MAX_BASIS_BYTES:
             raise PersonalLimitError("The complete question basis exceeds its byte limit")
-        reference = self._reference(basis)
+        reference = self._reference(basis, sha256(raw).hexdigest())
         text = raw.decode("utf-8")
         texts = [text[start:start + _PART_CHARACTERS] for start in range(0, len(text), _PART_CHARACTERS)]
         parts = [{"sha256": sha256(part).hexdigest(), "size_bytes": len(part)}
@@ -303,9 +307,9 @@ class QuestionBasisStore:
             if canonical_json_hash(reference) != manifest["reference_revision"]:
                 raise PersonalCorruptError("The question basis reference changed")
             for descriptor in manifest["components"].values():
-                self._file_size(path / descriptor["file"], _MAX_PART_BYTES)
+                self._check_part_size(path / descriptor["file"])
             for row in manifest.get("parts", []):
-                self._file_size(self.parts_root / f"{row['sha256']}.txt", _MAX_PART_BYTES)
+                self._check_part_size(self.parts_root / f"{row['sha256']}.txt")
             actual, _, parts = immutable_files.load(self.store, path,
                 expected_revision=canonical_json_hash(manifest), maximum=_MAX_STORED_BYTES)
             if actual != manifest:
@@ -316,7 +320,7 @@ class QuestionBasisStore:
                 raise PersonalCorruptError("The complete question basis fingerprint changed")
             basis = json.loads(raw, object_pairs_hook=files._object,
                 parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
-            if (canonical_json_bytes(basis) != raw or self._reference(_basis(basis), historical=True) != reference
+            if (canonical_json_bytes(basis) != raw or self._reference(_basis(basis), reference["basis_id"], historical=True) != reference
                     or manifest["binding"] != {key: basis["scope"]["profile"].get(key) for key in _BINDING_FIELDS}):
                 raise PersonalCorruptError("The original question basis metadata changed")
             return basis

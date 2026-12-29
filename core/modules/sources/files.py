@@ -4,20 +4,17 @@
 # 경로 검사 → 정규 파일 확인 → 크기 제한을 지키며 읽기/쓰기를 수행한다.
 
 from contextlib import contextmanager
-import errno
-import fcntl
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import stat
 import tempfile
-import time
 
 from core.common.json_codec import canonical_json_bytes
 from core.common.read_changes import before_change, bind_lock
 from core.common.read_metrics import increment, span
-from core.modules.documents.store import StorageBusyError
+from core.modules.documents.store import lock_exclusive
 from . import contracts as limits
 from .contracts import SourceCorruptError, SourceLimitError
 
@@ -58,19 +55,7 @@ def coordination(store, *, create=False):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise SourceCorruptError("The registration lock must be regular.")
         with span("lock_wait"):
-            deadline = time.monotonic() + store.lock_timeout_seconds
-            # 시스템 시계가 보정돼도 경과 시간용 시계로 대기 시간을 제한한다.
-            while True:
-                try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError as error:
-                    if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
-                        raise
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        raise StorageBusyError(store.lock_timeout_seconds) from error
-                    time.sleep(min(0.05, remaining))
+            lock_exclusive(fd, store.lock_timeout_seconds)
         with bind_lock(store, "registration", fd), span("lock_hold"):
             yield
     finally:

@@ -11,7 +11,7 @@ from uuid import uuid4
 from core.common.json_codec import canonical_json_hash
 from core.common.excerpt_match import excerpt_match
 from core.modules.sources import files
-from core.modules.personal.store import PersonalStore, PersonalConflictError
+from core.modules.personal.store import PersonalStore, PersonalConflictError, is_replay, personal_actor
 from core.modules.documents.store import StorageBusyError
 from core.modules.access.policy import AccessDenied, PolicyError
 from . import workflow_io
@@ -22,7 +22,7 @@ from .template_grounding import source_prefetch_contract, TEMPLATE_MAX_CITATIONS
 from .question_grounding import (QuestionGrounding, CONTRACT, PREFETCH_CONTRACT, GROUNDED_CONTRACTS,
     PREFETCH_INSTRUCTIONS, INSTRUCTIONS, MAX_EVIDENCE_READS,
                                  QUESTION_SEARCH_INSTRUCTIONS, ANSWER_COMPLETENESS_INSTRUCTIONS,
-                                 USER_DIALOGUE_INSTRUCTIONS, dialogue_context)
+                                 USER_DIALOGUE_INSTRUCTIONS, dialogue_context, turns_before)
 from core.modules.knowledge.question_evidence import QUESTION_SEARCH_POLICY, SECTION_WINDOW_READ_POLICY
 
 LEASE_SECONDS = 300
@@ -108,9 +108,7 @@ class QuestionRunStore(QuestionGrounding):
         self.question_search = question_search
         self.whole_window_reads = whole_window_reads
         self.scope, self.personal = scope, PersonalStore(scope)
-        self.actor = {key: getattr(scope, key) for key in ("user_id", "tenant", "profile_id", "domain", "viewpoint", "policy_revision")}
-        if getattr(scope, "access_revision", None):
-            self.actor["access_revision"] = scope.access_revision
+        self.actor = personal_actor(scope)
 
     _state_version = staticmethod(_version)
 
@@ -136,10 +134,10 @@ class QuestionRunStore(QuestionGrounding):
                                run_id=receipt["run_id"], lease_expires_at=None)
         return runtime, requests
 
-    def _project(self, record):
-        """실행 상태와 실제 답변 저장 증거를 각각 반환한다."""
+    def _project(self, record, revision=None):
+        """실행 상태와 실제 답변 저장 증거를 각각 반환한다. 저장소가 이 기록과 함께 준 판본이 있으면 다시 계산하지 않는다."""
         runtime, requests = self._state_and_answers(record)
-        return {"record": record, "revision": canonical_json_hash(record), "runtime": runtime,
+        return {"record": record, "revision": revision or canonical_json_hash(record), "runtime": runtime,
             "state_revision": _version(runtime), "lease_revision": runtime["lease_revision"],
             "lease_status": "none" if runtime["lease_expires_at"] is None else "active" if _live(runtime) else "expired",
             "answer_requests": requests, "server_ai_executed": False, "human_approval": False}
@@ -178,7 +176,7 @@ class QuestionRunStore(QuestionGrounding):
             payload["interaction_contract"] = interaction_contract
         try:
             old = self.personal.receipt("question-runs", request_id, payload=payload)
-            return {**self._project(old["record"]), "replayed": True}
+            return {**self._project(old["record"], old["revision"]), "replayed": True}
         except FileNotFoundError:
             pass
         # 읽은 뒤 개인 원장 기준이 바뀌면 생성 CAS를 다시 비교한다. 질문 자체는 불변 이벤트다.
@@ -192,13 +190,7 @@ class QuestionRunStore(QuestionGrounding):
         root, continuation = continuation_for(conversation["record"], question)
         if continuation is not None and interaction_contract != INTERACTION_CONTRACT:
             raise ValueError("A clarification response needs the user-input-v1 contract")
-        preceding = []
-        for turn in conversation["record"]["events"]:
-            if turn["id"] == question_turn_id:
-                break
-            if turn.get("role") in {"user", "assistant"}:
-                preceding.append({key: deepcopy(turn[key]) for key in
-                    ("id", "role", "content", "hash", "reply_to") if key in turn})
+        preceding, _ = turns_before(conversation["record"], question_turn_id)
         data = {"conversation_id": conversation_id, "question_turn_id": question_turn_id,
             "title": root["content"][:200], "question": root["content"], "basis": root["basis"], "question_hash": question["hash"],
             "conversation_context": {"conversation_id": conversation_id,
@@ -224,11 +216,13 @@ class QuestionRunStore(QuestionGrounding):
                     expected_conversation_revision, user_dialogue=self.user_dialogue))
             if self.user_dialogue:
                 data["input_instructions"] += " " + USER_DIALOGUE_INSTRUCTIONS
+            basis = (self._full_basis(question["basis"])
+                     if "template_ref" in data or "retrieval" in question["basis"] else None)
             if "template_ref" in data:
                 data["output_contract"]["max_evidence_reads"] = TEMPLATE_MAX_EVIDENCE_READS
                 data["output_contract"]["max_source_reads"] = TEMPLATE_MAX_SOURCE_READS
                 data["output_contract"]["max_citations"] = TEMPLATE_MAX_CITATIONS
-                data["source_prefetch"] = source_prefetch_contract(self._full_basis(question["basis"]))
+                data["source_prefetch"] = source_prefetch_contract(basis)
             if self.question_search and "template_ref" not in data:
                 data["evidence_search_policy"] = QUESTION_SEARCH_POLICY
             if self.whole_window_reads:
@@ -236,7 +230,6 @@ class QuestionRunStore(QuestionGrounding):
                 data["evidence_read_policy"] = SECTION_WINDOW_READ_POLICY
             if "retrieval" in question["basis"]:
                 from core.modules.knowledge.question_evidence import initial_evidence
-                basis = self._full_basis(question["basis"])
                 if basis["retrieval"]["question_sha256"] != sha256(data["question"].encode()).hexdigest():
                     raise PersonalConflictError()
                 query = data["question"][:basis["retrieval"]["query_prefix_length"]]
@@ -258,7 +251,7 @@ class QuestionRunStore(QuestionGrounding):
             if workflow_io.observe_basis(self.scope.store, data["basis"], self.actor, coordination_locked=True)["status"] != "current":
                 raise PersonalConflictError()
         made = self.personal.create("question-runs", request_id, payload, data, self.actor, before_commit=guard)
-        return {**self._project(made["record"]), "replayed": made["replayed"]}
+        return {**self._project(made["record"], made["revision"]), "replayed": made["replayed"]}
 
     def read(self, question_run_id):
         """취소·만료 뒤에도 과거 질문과 실제 제출 결과를 읽는다."""
@@ -288,7 +281,7 @@ class QuestionRunStore(QuestionGrounding):
         """실행 상태도 기존 append 원장·요청 지문·최종 권한 검사를 그대로 쓴다."""
         result = self.personal.append_locked("question-runs", record["id"], request_id, canonical_json_hash(record),
             payload, {"operation": operation, "runtime": runtime}, self.actor, before_commit=before_commit)
-        return {**self._project(result["record"]), "replayed": result["replayed"]}
+        return {**self._project(result["record"], result["revision"]), "replayed": result["replayed"]}
 
     def command(self, question_run_id, operation, payload, *, authorize):
         """claim/heartbeat/progress/cancel을 분리된 실행·사용권 기준으로 처리한다."""
@@ -296,9 +289,7 @@ class QuestionRunStore(QuestionGrounding):
             record = self.personal._read("question-runs", question_run_id)
             authorize()
             request_id = payload["request_id"]
-            if request_id in record["requests"]:
-                if record["requests"][request_id] != canonical_json_hash(payload):
-                    raise PersonalConflictError()
+            if is_replay(record, request_id, payload):
                 return {**self._project(record), "replayed": True}
             runtime, requests = self._state_and_answers(record)
             if operation != "heartbeat" and payload["expected_state_revision"] != _version(runtime):
@@ -367,8 +358,8 @@ class QuestionRunStore(QuestionGrounding):
             execution = payload["execution"]
             if execution["input_sha256"] != handoff["input_sha256"] or execution["output_sha256"] != sha256(payload["content"].encode("utf-8")).hexdigest():
                 raise ValueError("Input/output fingerprints do not match the retained question")
-            resolved = self._grounded_citations(record, payload)
-            citations = self._validate_citations(self._full_basis(record["data"]["basis"]), resolved,
+            resolved, basis = self._grounded_citations(record, payload)
+            citations = self._validate_citations(basis, resolved,
                 allow_review=record["data"]["input_contract_version"] in GROUNDED_CONTRACTS)
             uses = self._citation_uses(record, payload, citations)
             conversation_id = record["data"]["conversation_id"]

@@ -111,6 +111,23 @@ class StorageBusyError(TimeoutError):
         )
 
 
+def lock_exclusive(descriptor, timeout_seconds):
+    """제한 시간까지 배타 잠금을 기다린다. 제한 시간이 0이어도 한 번은 시도하고, 파일을 닫는 일은 호출자가 맡는다."""
+    # 시스템 시계가 보정돼도 경과 시간용 시계로 대기 시간을 제한한다.
+    deadline = time.monotonic() + timeout_seconds
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
+        except OSError as error:
+            if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise StorageBusyError(timeout_seconds) from error
+            time.sleep(min(0.05, remaining))
+
+
 class WikiStore:
     """본문 읽기와 보존 저장의 공용 진입점. 쓰기는 반드시 save()를 사용한다."""
 
@@ -393,22 +410,8 @@ class WikiStore:
         try:
             if not stat.S_ISREG(os.fstat(descriptor).st_mode):
                 raise ValueError("storage lock must be a regular file")
-            # Nonblocking attempts keep lock contention bounded without changing
-            # the critical section. A zero timeout still makes one attempt.
             with span("lock_wait"):
-                deadline = time.monotonic() + self.lock_timeout_seconds
-                while True:
-                    try:
-                        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except OSError as error:
-                        if error.errno not in (errno.EAGAIN, errno.EWOULDBLOCK):
-                            raise
-                        remaining = deadline - time.monotonic()
-                        if remaining <= 0:
-                            raise StorageBusyError(self.lock_timeout_seconds) from error
-                        time.sleep(min(0.05, remaining))
-                    else:
-                        break
+                lock_exclusive(descriptor, self.lock_timeout_seconds)
             with bind_lock(self, "wiki", descriptor), span("lock_hold"):
                 yield
         finally:
