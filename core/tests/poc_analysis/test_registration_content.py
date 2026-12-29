@@ -316,9 +316,9 @@ class RegistrationContentTests(unittest.TestCase):
         report = dict(manifest=manifest, components={'retained-image': 'OCR text.'})
         selected = dict(unit_id='retained-image')
         self.assertEqual(corrections.review_targets(manifest, report['components']), [selected])
-        self.assertFalse(corrections.needs_input(report, selected))
+        self.assertEqual(corrections.inputs_required(report, [selected]), [False])
         report['components']['retained-image'] = ''
-        self.assertTrue(corrections.needs_input(report, selected))
+        self.assertEqual(corrections.inputs_required(report, [selected]), [True])
 
     def test_stored_ocr_frames_use_their_physical_page_after_reopening(self):
         units = [dict(self.page(i, text), unit_id=f'frame-{i}') for i, text in

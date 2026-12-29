@@ -4,6 +4,7 @@
 전달한다. scope는 서버가 확인한 사용자/자료 범위이며 클라이언트가 만들지 않는다.
 """
 
+from anyio import to_thread
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 from core.api.concurrency import run_owned_thread
@@ -49,7 +50,7 @@ async def json_operation(request, tenant, token, model, permission, operation, *
 기존 Store의 CAS와 before_commit 권한 확인을 함께 사용해야 한다.
 """
     with span("authorization"):
-        request.app.state.policy.authorize(token, tenant, permission)
+        await to_thread.run_sync(request.app.state.policy.authorize, token, tenant, permission)
     try:
         if request.query_params:
             raise RequestInputError(422, "invalid_argument", "Put the selected profile and fields in the JSON body.")

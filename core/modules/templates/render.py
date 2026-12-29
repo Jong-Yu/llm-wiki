@@ -166,9 +166,12 @@ def _xml(raw: bytes) -> _Node:
 
 def _walk(node: _Node) -> list[_Node]:
     """이미 깊이 제한한 트리를 문서 순서로 펼친다."""
-    result = [node]
-    for child in node.children:
-        result.extend(_walk(child))
+    result: list[_Node] = []
+    pending = [node]
+    while pending:
+        current = pending.pop()
+        result.append(current)
+        pending.extend(reversed(current.children))
     return result
 
 
@@ -248,7 +251,7 @@ def _part_labels(parts: dict[str, bytes], extension: str, main: _Node) -> tuple[
         name = by_id.get(node.attrs.get(relation_namespace, ""))
         if name is None:
             continue
-        if name in order or len(node.attrs.get("name", "")) > 200:
+        if name in names or len(node.attrs.get("name", "")) > 200:
             raise _invalid()
         order.append(name)
         names[name] = node.attrs.get("name", f"시트 {len(order)}") if extension == "xlsx" else f"슬라이드 {len(order)}"
@@ -315,16 +318,22 @@ def _empty_paragraph(node: _Node, namespace: str) -> bool:
     return True
 
 
-def _paragraph_location(node: _Node, label: str, index: int) -> str:
-    """표의 행/열과 슬라이드 도형 이름을 원문 위치 설명에 덧붙인다."""
+def _place_among(node: _Node, places: dict[int, int]) -> int:
+    """같은 태그의 형제 가운데 몇 번째인지. 형제들의 번호를 함께 적어 두어 큰 표에서도 한 번만 센다."""
+    if node.start not in places:
+        siblings = [child for child in node.parent.children if child.tag == node.tag] if node.parent else [node]
+        places.update((child.start, number) for number, child in enumerate(siblings, 1))
+    return places[node.start]
+
+
+def _paragraph_location(node: _Node, label: str, index: int, places: dict[int, int]) -> str:
+    """표의 행/열과 슬라이드 도형 이름을 원문 위치 설명에 덧붙인다. places는 한 파일 안에서 센 표 위치를 모은다."""
     ancestor = node.parent
     while ancestor is not None:
         if ancestor.tag == WORD + "tc" and ancestor.parent is not None:
             row = ancestor.parent
-            cells = [child for child in row.children if child.tag == WORD + "tc"]
-            rows = [child for child in row.parent.children if child.tag == WORD + "tr"] if row.parent else [row]
-            if ancestor in cells and row in rows:
-                return f"{label} · 표 행 {rows.index(row) + 1} 열 {cells.index(ancestor) + 1} · 문단 {index}"
+            if row.tag == WORD + "tr" or row.parent is None:
+                return f"{label} · 표 행 {_place_among(row, places)} 열 {_place_among(ancestor, places)} · 문단 {index}"
         if ancestor.tag == "http://schemas.openxmlformats.org/presentationml/2006/main}sp":
             properties = next((item for item in _walk(ancestor) if item.tag.endswith("}cNvPr")), None)
             if properties is not None and 0 < len(properties.attrs.get("name", "")) <= 100:
@@ -433,13 +442,14 @@ def _collect_paragraphs(collected: _FieldCollector, parts: dict[str, bytes], ext
                   if extension == "docx" else r"ppt/slides/slide\d+\.xml")
     namespace = WORD if extension == "docx" else DRAW
     order, labels = _part_labels(parts, "pptx", main) if extension == "pptx" else ([], {})
-    names = order + [name for name in sorted(parts, key=_natural) if name not in order]
+    names = order + [name for name in sorted(parts, key=_natural) if name not in labels]
     for name in names:
-        if name not in order and not re.fullmatch(expression, name):
+        if name not in labels and not re.fullmatch(expression, name):
             continue
         paragraph_index = 0
         root = main if name == "word/document.xml" else _xml(parts[name])
         protected = _word_field_paragraphs(root) if namespace == WORD else set()
+        places: dict[int, int] = {}
         for node in _walk(root):
             if node.tag != namespace + "p":
                 continue
@@ -456,7 +466,7 @@ def _collect_paragraphs(collected: _FieldCollector, parts: dict[str, bytes], ext
                              else "미주" if stem == "endnotes" else stem.replace("header", "머리말 ").replace("footer", "꼬리말 ").replace("slide", "슬라이드 "))
                 text = "".join(item.text if item.tag == namespace + "t" else "\n" for item in runs)
                 collected.add(identifier, text, name, extension, node, runs,
-                    location=_paragraph_location(node, label, paragraph_index))
+                    location=_paragraph_location(node, label, paragraph_index, places))
 
 
 def _shared_strings(parts: dict[str, bytes]) -> list[tuple[str, _Node]]:
@@ -494,9 +504,9 @@ def _collect_cells(collected: _FieldCollector, parts: dict[str, bytes], main: _N
     """Excel에서 수식과 가려진 칸을 뺀 입력 셀을 모은다."""
     strings = _shared_strings(parts)
     order, labels = _part_labels(parts, "xlsx", main)
-    names = order + [name for name in sorted(parts, key=_natural) if name not in order]
+    names = order + [name for name in sorted(parts, key=_natural) if name not in labels]
     for name in names:
-        if name not in order and not re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name):
+        if name not in labels and not re.fullmatch(r"xl/worksheets/sheet\d+\.xml", name):
             continue
         root = _xml(parts[name])
         if root.tag != SHEET + "worksheet":

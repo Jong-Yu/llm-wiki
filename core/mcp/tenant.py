@@ -320,7 +320,9 @@ class TenantMCPServer(WikiMCPServer):
                 result = await self._call_checked(name, supplied, context)
             if result.structured_content is not None:
                 # 적용한 사용자/tenant/관점/정책 버전만 응답에 덧붙인다. 인증 토큰은 포함하지 않는다.
-                return _result({**result.structured_content, "access": current_job_access or access_dict(scope)})
+                # 큰 문서나 그래프의 민감 정보 검사와 JSON 변환이 다른 요청을 막지 않게 한다.
+                payload = {**result.structured_content, "access": current_job_access or access_dict(scope)}
+                return await anyio.to_thread.run_sync(_result, payload)
             return result
         except AccessDenied:
             return _access_error("access_denied")

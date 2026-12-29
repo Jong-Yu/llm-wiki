@@ -18,19 +18,20 @@ from .state import _is_policy, _epoch, _saved_tokens
 
 
 def _append_locked(self, document, source, graph_raw, ledger, tokens, event, before_commit, cleanup_failures):
-    """쓰기 잠금 안에서 새 이벤트를 원장에 더해 검증한 뒤 공개하고, 저장된 상태를 다시 읽어 돌려준다."""
+    """쓰기 잠금 안에서 새 이벤트를 원장에 더해 검증한 뒤 공개하고, 저장된 상태를 돌려준다."""
     actor = event["actor"]
     event["hash"] = _hash(event)
     ledger["events"].append(event)
     # 공개 전에 새 이벤트까지 포함한 원장을 실제 읽기 경로로 검증한다.
     self._ledger(_encode(ledger), document)
-    self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
+    snapshot = self._render(source, graph_raw, ledger, tokens, actor["domain"], actor["viewpoint"])
     self._validate_all_layers(source, graph_raw, ledger, tokens)
     # 긴 검증이나 잠금 대기 사이에 바뀐 권한도 실제 파일 공개 직전에 다시 확인한다.
     if before_commit is not None:
         before_commit()
     encoded = self._commit_locked(document, ledger, cleanup_failures)
-    return self._render(source, graph_raw, ledger, _saved_tokens(tokens, encoded), actor["domain"], actor["viewpoint"])
+    # 공개한 원장은 위에서 검증한 원장 그대로이므로 저장으로 달라진 판본만 바꾼다.
+    return {**snapshot, **_saved_tokens(tokens, encoded)}
 
 
 def _mutate(self, document, *, action, claim_id, event_id, expected_state_revision,

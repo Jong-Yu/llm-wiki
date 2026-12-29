@@ -324,8 +324,9 @@ class NotificationStore:
         selected = review_targets(report['manifest'], report['components'])
         if not selected or any('whole_document' in item for item in selected):
             return
-        from core.modules.analysis_plans.corrections import needs_input
-        pages = [dict(item, state='pending', input_required=needs_input(report, item)) for item in selected]
+        from core.modules.analysis_plans.corrections import inputs_required
+        pages = [dict(item, state='pending', input_required=required)
+                 for item, required in zip(selected, inputs_required(report, selected))]
         value.update(pages=pages, updated_at=self.now())
         self._put(db, value)
         self._event(db, value, 'review_targets_updated', identity(value['workflow_id'], 'review_targets_updated'),
@@ -348,8 +349,8 @@ class NotificationStore:
             pages = [unit_target(unit) for unit in manifest['units']]
         if not pages:
             raise JobValidationError('This report requires file, environment, or interrupted-conversion recovery.')
-        from core.modules.analysis_plans.corrections import needs_input
-        pages = [dict(item, input_required=needs_input(report, item)) for item in pages]
+        from core.modules.analysis_plans.corrections import inputs_required
+        pages = [dict(item, input_required=required) for item, required in zip(pages, inputs_required(report, pages))]
         with self.database() as db:
             try:
                 value = self._get(db, reference['conversion_id'])
@@ -559,8 +560,9 @@ class NotificationStore:
         else:
             pages = value['pages']
             if any(item.get('whole_document') and item.get('correction_ref') for item in pages):
-                pages = [dict(**item, state='pending', input_required=corrections.needs_input(report, item))
-                         for item in review_targets(report['manifest'], report['components'])]
+                items = review_targets(report['manifest'], report['components'])
+                pages = [dict(**item, state='pending', input_required=required)
+                         for item, required in zip(items, corrections.inputs_required(report, items))]
             found = any(target_key(item) == key for item in pages)
             value['pages'] = [dict(item, state='pending', correction_ref=reference, input_required=False)
                              if target_key(item) == key else item for item in pages]
@@ -699,14 +701,16 @@ class NotificationStore:
         if len(decisions) != len(body.decisions) or set(decisions) - {target_key(p) for p in value['pages']}:
             raise JobValidationError('Only distinct workflow content targets may be selected.')
         by_page = {target_key(page): page for page in value['pages']}
-        from core.modules.analysis_plans.corrections import needs_input
+        from core.modules.analysis_plans.corrections import inputs_required
+        usable = [entry for entry in body.decisions if entry.state == 'usable']
+        required = dict(zip(map(target_key, usable), inputs_required(report, map(target, usable)))) if usable else {}
         for entry in body.decisions:
             current_ref = by_page[target_key(entry)].get('correction_ref')
             observed_ref = entry.correction_ref.model_dump() if entry.correction_ref else None
             if ((entry.state == 'usable' and current_ref != observed_ref)
                     or (observed_ref is not None and current_ref != observed_ref)):
                 raise JobConflictError('correction_basis_changed')
-            if entry.state == 'usable' and current_ref is None and needs_input(report, target(entry)):
+            if entry.state == 'usable' and current_ref is None and required[target_key(entry)]:
                 raise JobConflictError('content_input_required')
         value['pages'] = [dict(p, state=decisions.get(target_key(p), p['state'])) for p in value['pages']]
 

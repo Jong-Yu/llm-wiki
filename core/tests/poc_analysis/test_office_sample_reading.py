@@ -87,7 +87,7 @@ class WordTests(unittest.TestCase):
         components = {unit["unit_id"]: unit["content"] for unit in value["units"]}
         self.assertIn("합계 19", components["block-2"])
         self.assertEqual(corrections.review_targets(value, components), [dict(unit_id="block-2")])
-        self.assertFalse(corrections.needs_input(dict(manifest=value, components=components), dict(unit_id="block-2")))
+        self.assertEqual(corrections.inputs_required(dict(manifest=value, components=components), [dict(unit_id="block-2")]), [False])
 
     def convert(self, build, *, ocr="auto", read=None):
         from docx import Document
