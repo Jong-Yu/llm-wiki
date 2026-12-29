@@ -11,6 +11,7 @@ from core.modules.analysis_results import repository
 from core.modules.analysis_results.contracts import ResultError
 from core.modules.documents.store import WikiStore
 from core.tests.poc_analysis import test_registration as fixtures
+from core.tests.poc_storage.fixtures import canonical_files
 
 
 class ResultSummaryReuseTests(unittest.TestCase):
@@ -27,9 +28,7 @@ class ResultSummaryReuseTests(unittest.TestCase):
         self.revision = self.arguments["bundle_revision"]
 
     def snapshot(self):
-        return {path.relative_to(self.fixture.root).as_posix(): path.read_bytes()
-                for path in self.fixture.root.rglob("*") if path.is_file()
-                and path.relative_to(self.fixture.root).parts[0] != "_index"}
+        return canonical_files(self.fixture.root)
 
     def summary(self, *, original=False):
         with self.fixture.sources._coordination_lock():

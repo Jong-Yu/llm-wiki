@@ -19,6 +19,7 @@ from core.modules.documents.store import WikiStore
 from core.modules.sources import queries
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
+from core.tests.poc_storage.fixtures import canonical_files
 
 
 class SourceReadIndexTests(unittest.TestCase):
@@ -37,9 +38,7 @@ class SourceReadIndexTests(unittest.TestCase):
 
     def snapshot(self):
         # 캐시 생성만 허용한다. 원본·판본·영수증·위키·전체 이력은 바이트까지 대조한다.
-        return {path.relative_to(self.root).as_posix(): path.read_bytes()
-                for path in self.root.rglob("*")
-                if path.is_file() and path.relative_to(self.root).parts[0] != "_index"}
+        return canonical_files(self.root)
 
     def summaries(self):
         with self.sources._coordination_lock():

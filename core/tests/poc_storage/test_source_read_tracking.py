@@ -16,6 +16,7 @@ from core.modules.documents.store import WikiStore
 from core.modules.sources import files, queries
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
+from core.tests.poc_storage.fixtures import canonical_files
 
 
 ACTOR = {"user_id": "alice", "tenant": "tenant", "profile_id": "general",
@@ -45,9 +46,7 @@ class SourceReadTrackingTests(unittest.TestCase):
             return self.sources._capture_summaries_locked()
 
     def snapshot(self):
-        return {path.relative_to(self.root).as_posix(): path.read_bytes()
-                for path in self.root.rglob("*") if path.is_file()
-                and path.relative_to(self.root).parts[0] != "_index"}
+        return canonical_files(self.root)
 
     def write_catalog(self, source, value):
         with self.sources._coordination_lock():

@@ -27,6 +27,7 @@ from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError, SourceConflictError, SourceLimitError
 from core.modules.sources.validation import request_key
 from core.modules.personal.store import PersonalStore, PersonalCorruptError, PersonalConflictError
+from core.tests.poc_storage.fixtures import canonical_files
 from core.modules.personal import workflow_io
 
 
@@ -56,8 +57,7 @@ class StoreCase(unittest.TestCase):
 
     def snapshot_files(self):
         # 원본·전체 이력의 보존을 비교하며 새로 생성되는 파생 조회 인덱스만 제외한다.
-        return {p.relative_to(self.root).as_posix(): p.read_bytes() for p in self.root.rglob('*')
-                if p.is_file() and p.relative_to(self.root).parts[0] != '_index'}
+        return canonical_files(self.root)
 
     def test_path_functions_are_pure_and_reject_traversal(self):
         before = self.snapshot_files()

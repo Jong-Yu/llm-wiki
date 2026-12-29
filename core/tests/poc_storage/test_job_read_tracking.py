@@ -2,7 +2,6 @@
 
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
-import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -19,6 +18,7 @@ from core.modules.documents.store import WikiStore
 from core.modules.sources import files, trash
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
+from core.tests.poc_storage.fixtures import canonical_files
 
 
 ACTOR = {"user_id": "alice", "tenant": "tenant", "profile_id": "general", "domain": None,
@@ -60,8 +60,7 @@ class JobReadTrackingTests(unittest.TestCase):
         return strict.list_jobs(tenant="tenant", user_id="alice", scope_key="alice-scope", **arguments)
 
     def snapshot(self):
-        return {path.relative_to(self.root).as_posix(): path.read_bytes() for path in self.root.rglob("*")
-                if path.is_file() and path.relative_to(self.root).parts[0] != "_index"}
+        return canonical_files(self.root)
 
     def cancel(self, job):
         return self.jobs.cancel(job["job_id"], tenant="tenant", user_id="alice", authorize=lambda: dict(ACTOR),
