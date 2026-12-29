@@ -428,13 +428,10 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
   }
 
   test('충돌 시 초안 유지·최신 변경 반영·파일 교체·메뉴 왕복', async ({
-    launch,
-    openChat,
+    chatPage: page,
     app,
     workRoot,
   }): Promise<void> => {
-    const page = await launch();
-    await openChat(page);
     const source = join(workRoot, '첫양식.txt');
     const replacement = join(workRoot, '교체양식.txt');
     await writeFile(source, '제목: {{제목}}');
@@ -533,14 +530,11 @@ test.describe('등록 템플릿과 실제 산출물', (): void => {
   });
 
   test('기타 파일도 등록하고 지원되지 않는 생성은 차단', async ({
-    launch,
-    openChat,
+    chatPage: page,
     app,
     workRoot,
     shot,
   }): Promise<void> => {
-    const page = await launch();
-    await openChat(page);
     const source = join(workRoot, '기존회사양식.hwp');
     const bytes = Buffer.from('registered-opaque-template-file');
     await writeFile(source, bytes);

@@ -426,14 +426,13 @@ class _FieldCollector:
             raise _limit()
         return f"f{self.ordinal:04d}"
 
-    def add(self, identifier: str, text: str, part: str, kind: str, node: _Node, runs: list[_Node] | None = None,
-            rich_part: str | None = None, rich_node: _Node | None = None, location: str = "문서 전체") -> None:
-        self.total += len(text)
-        if len(location) > 200:
+    def add(self, item: _Field) -> None:
+        self.total += len(item.text)
+        if len(item.location) > 200:
             raise _invalid()
         if self.total > MAX_SOURCE_CHARS:
             raise _limit()
-        self.fields.append(_Field(identifier, text, part, kind, node, runs or [], rich_part, rich_node, location))
+        self.fields.append(item)
 
 
 def _collect_paragraphs(collected: _FieldCollector, parts: dict[str, bytes], extension: str, main: _Node) -> None:
@@ -465,8 +464,8 @@ def _collect_paragraphs(collected: _FieldCollector, parts: dict[str, bytes], ext
                     label = ("본문" if stem == "document" else "각주" if stem == "footnotes"
                              else "미주" if stem == "endnotes" else stem.replace("header", "머리말 ").replace("footer", "꼬리말 ").replace("slide", "슬라이드 "))
                 text = "".join(item.text if item.tag == namespace + "t" else "\n" for item in runs)
-                collected.add(identifier, text, name, extension, node, runs,
-                    location=_paragraph_location(node, label, paragraph_index, places))
+                collected.add(_Field(identifier, text, name, extension, node, runs,
+                    location=_paragraph_location(node, label, paragraph_index, places)))
 
 
 def _shared_strings(parts: dict[str, bytes]) -> list[tuple[str, _Node]]:
@@ -537,8 +536,8 @@ def _collect_cells(collected: _FieldCollector, parts: dict[str, bytes], main: _N
             value, rich_part, rich_node = _cell_value(node, name, strings)
             sheet_label = labels.get(name, name.rsplit("/", 1)[-1].removesuffix(".xml").replace("sheet", "시트 "))
             address = node.attrs.get("r", "입력 셀")
-            collected.add(identifier, value, name, "xlsx", node, rich_part=rich_part, rich_node=rich_node,
-                location=f"{sheet_label} · {address}")
+            collected.add(_Field(identifier, value, name, "xlsx", node, rich_part=rich_part, rich_node=rich_node,
+                location=f"{sheet_label} · {address}"))
 
 
 def _prepare(filename: str, original: bytes) -> _Prepared:

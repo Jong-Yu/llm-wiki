@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { waitForReady } from '../testRuntime.mjs';
 
 const execute = promisify(execFile);
 export const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
@@ -31,20 +32,7 @@ export async function startServer(root) {
   child.stderr.on('data', (bytes) => {
     error = (error + bytes.toString()).slice(-4000);
   });
-  const url = await new Promise((accept, reject) => {
-    const timer = setTimeout(() => reject(new Error(`서버 시작 시간 초과 ${error}`)), 30_000);
-    child.stdout.on('data', (bytes) => {
-      const match = /READY (http:\/\/127\.0\.0\.1:\d+)/.exec(bytes.toString());
-      if (match) {
-        clearTimeout(timer);
-        accept(match[1]);
-      }
-    });
-    child.once('exit', () => {
-      clearTimeout(timer);
-      reject(new Error(`서버 종료 ${error}`));
-    });
-  });
+  const url = await waitForReady(child, { timeoutMs: 30_000, timeoutMessage: () => `서버 시작 시간 초과 ${error}`, stoppedMessage: () => `서버 종료 ${error}` });
   return { url, child };
 }
 

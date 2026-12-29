@@ -3,7 +3,6 @@ from contextlib import redirect_stderr
 import io
 import json
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -130,7 +129,8 @@ class MacLauncherRulesetTests(unittest.TestCase):
             for name in ["tools", ".venv/bin", ".local/tenancy"]:
                 (root / name).mkdir(parents=True, exist_ok=True)
             launcher = root / "tools/start-mac.command"
-            shutil.copyfile(source, launcher)
+            # 가짜 서버가 곧바로 끝나므로 시작 확인만 짧게 기다린다.
+            launcher.write_text(source.read_text().replace("sleep 1", "sleep 0.02"))
             (root / ".local/tenancy/access.json").write_text("{}")
             python = root / ".venv/bin/python"
             python.write_text('#!/bin/bash\nif [[ "${2:-}" == "-" ]]; then cat >/dev/null; exit 0; fi\n'

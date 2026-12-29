@@ -64,13 +64,16 @@ def _strings(value):
             yield from _strings(item)
 
 
-def _score(value, query):
-    """서버 안의 문자열 발견이며 동의어·의미 관계를 추정하지 않는다."""
-    if not query:
-        return 1
-    folded = _fold(value if isinstance(value, str) else "\n".join(_strings(value)))
-    terms = _terms(query)
-    return sum(1 for term in terms if term in folded) + (len(terms) if _fold(query) in folded else 0)
+def _scorer(query):
+    """검색어를 한 번만 나눠 두고 값마다 점수를 낸다. 서버 안의 문자열 발견이며 동의어·의미 관계를 추정하지 않는다."""
+    phrase, terms = _fold(query), _terms(query)
+
+    def score(value):
+        if not query:
+            return 1
+        folded = _fold(value if isinstance(value, str) else "\n".join(_strings(value)))
+        return sum(term in folded for term in terms) + (len(terms) if phrase in folded else 0)
+    return score
 
 
 def _headings(lines):
@@ -436,25 +439,27 @@ def _read_window(identifier, first, count, total_lines, candidates, cursor, item
                                 last + 1 if last < total_lines else None)}
 
 
-def _entity_context(entities, value):
+def _entity_context(entities, order, value):
+    """값이 가리키는 개체만 자료에 실린 순서대로 준다. order는 개체 ID의 순서다."""
     wanted = {value[key] for key in ("subject", "object") if isinstance(value.get(key), str)}
     provenance = value.get("provenance") or {}
     wanted.update(v for v in provenance.values() if isinstance(v, str))
     return [{key: deepcopy(entity[key]) for key in ("id", "type", "label", "context", "identifiers") if key in entity}
-            for key, entity in entities.items() if key in wanted]
+            for entity in (entities[key] for key in sorted(wanted & entities.keys(), key=order.__getitem__))]
 
 
 def _claim_items(identifier, material):
     knowledge, items = material["knowledge"], []
     entities = {e["id"]: e for e in knowledge.get("machine_graph", {}).get("entities", [])}
     entities.update({e["id"]: e for e in (knowledge.get("effective_graph") or {}).get("entities", [])})
+    order = {key: at for at, key in enumerate(entities)}
     events = {event["id"]: index for index, event in enumerate(knowledge.get("history", []), 1)}
     for index, claim in enumerate(knowledge.get("claims", []), 1):
         value = claim.get("value", {})
         item = {"kind": "claim", "material_id": identifier, "item_id": f"c{identifier[1:]}:{index}",
             "claim_id": claim["claim_id"], "collection": claim.get("collection"),
             "decision": claim.get("decision", "unreviewed"), "needs_review": claim.get("needs_review", True),
-            "source_value": deepcopy(value), "entities": _entity_context(entities, value),
+            "source_value": deepcopy(value), "entities": _entity_context(entities, order, value),
             "source_revision": material["source_revision"], "state_revision": knowledge["state_revision"]}
         if claim.get("reviewed_value") != value:
             item["reviewed_value"] = deepcopy(claim.get("reviewed_value"))
@@ -477,7 +482,7 @@ def _claim_items(identifier, material):
         value = relation.get("value", {})
         context = _authored_entities(relation, creations, entities)
         item = {"kind": "authored_relation", "material_id": identifier, "item_id": f"a{identifier[1:]}:{index}",
-                "value": deepcopy(relation), "entities": _entity_context(context, value),
+                "value": deepcopy(relation), "entities": _entity_context(context, {key: at for at, key in enumerate(context)}, value),
                 "origin": "independent_relation", "state_revision": knowledge["state_revision"],
                 "applicability_not_automatically_proven": relation.get("kind") == "policy"}
         if relation.get("event_id") in relation_events:
@@ -668,6 +673,7 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
     offset = _integer(query.get("offset"), "offset", 0, 0, 1000000)
     limit = _integer(query.get("limit"), "limit", 5, 1, MAX_RESULTS)
     candidates, skipped, window = [], [], None
+    score = _scorer(text)
     for material_id, material in selected:
         if action in {"search", "read"}:
             lines = _lines(material["content"])
@@ -679,16 +685,16 @@ def _read_evidence(basis, query, *, whole_window=False, section_window=False,
                 window = (material_id, first, count, len(lines))
             passages, omissions = _passages(material_id, material, first, min(len(lines), first + count - 1))
             skipped.extend(omissions)
-            candidates.extend(item for item in passages if action == "read" or _score(item["text"], text))
+            candidates.extend(item for item in passages if action == "read" or score(item["text"]))
         else:
             values = {"claims": _claim_items, "history": _history_items,
                       "judgments": _judgments}[action](material_id, material)
-            candidates.extend(item for item in values if _score(item, text))
+            candidates.extend(item for item in values if score(item))
     places = None
     if action == "search" and text and question is not None:
         candidates, places = _question_ranked(candidates, text, question, selected, served)
     elif action == "search" and text:
-        candidates.sort(key=lambda item: -_score(item["text"], text))
+        candidates.sort(key=lambda item: -score(item["text"]))
     if offset > len(candidates):
         raise ValueError("Evidence page offset is outside the query result")
     result = {"kind": "question_evidence", "action": action, "items": [], "evidence_ids": [], "citations": [],

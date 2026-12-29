@@ -94,14 +94,15 @@ async function capture(name: string): Promise<void> {
   await js(
     'new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))',
   );
+  const directory = process.env.WIKI_REVIEW_CAPTURE_DIR;
+  if (!directory) return;
   await new Promise<void>((resolve: () => void): void => {
     setTimeout(resolve, 250);
   });
-  if (process.env.WIKI_REVIEW_CAPTURE_DIR)
-    await writeFile(
-      join(process.env.WIKI_REVIEW_CAPTURE_DIR, `${name}.png`),
-      (await window.webContents.capturePage()).toPNG(),
-    );
+  await writeFile(
+    join(directory, `${name}.png`),
+    (await window.webContents.capturePage()).toPNG(),
+  );
 }
 /** 테마 전환이 끝난 다음 색을 측정합니다. */
 async function selectTheme(theme: 'light' | 'dark'): Promise<void> {

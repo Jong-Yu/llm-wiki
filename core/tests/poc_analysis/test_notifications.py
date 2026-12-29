@@ -18,6 +18,7 @@ from core.modules.analysis_jobs.store import JobStore
 from core.modules.analysis_plans.store import PlanStore
 from core.modules.analysis_plans.contracts import PlanCommand
 from core.modules.analysis_plans.corrections import LOW
+from core.modules.notifications import inbox
 from core.modules.notifications.store import NotificationStore, identity
 # 클래스를 직접 가져오면 그 시험까지 이 파일에서 한 번 더 돈다.
 from core.tests.poc_analysis import test_registration as registration_cases
@@ -236,7 +237,7 @@ class NotificationTest(unittest.TestCase):
             raise PermissionError('access revoked')
         with self.assertRaises(PermissionError):
             service.dismiss(body, denied)
-        with patch.object(service, '_changed', side_effect=OSError('simulated write failure')):
+        with patch.object(inbox, 'record_change', side_effect=OSError('simulated write failure')):
             with self.assertRaises(OSError):
                 service.dismiss(body, self.auth)
         self.assertEqual(service.list()['items'], [notification])

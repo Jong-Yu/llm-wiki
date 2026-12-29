@@ -2,7 +2,7 @@
 
 import errno
 import asyncio
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import json
 import os
 from pathlib import Path
@@ -39,9 +39,11 @@ def windows_checkpoint_reads():
     """읽기 오류 분류만 Windows로 만들고 실제 자식/종료 방식은 호스트를 따른다."""
     read_checkpoint = conversion.read_checkpoint
 
-    async def read(path, **kwargs):
-        with patch.object(conversion, 'is_windows', return_value=True):
-            return await read_checkpoint(path, **kwargs)
+    async def read(path, *, final=False, **kwargs):
+        # 마지막 읽기는 재시도 횟수만 보고 기다리지 않는다. 자식을 지켜보는 동안의 대기는 그대로 둔다.
+        pause = patch.object(conversion.asyncio, 'sleep', new_callable=AsyncMock) if final else nullcontext()
+        with patch.object(conversion, 'is_windows', return_value=True), pause:
+            return await read_checkpoint(path, final=final, **kwargs)
 
     with patch.object(conversion, 'read_checkpoint', read):
         yield

@@ -6,7 +6,6 @@ references, page decisions and execution grants are copied here, never source te
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from heapq import nsmallest
-import base64
 import json
 import os
 import re
@@ -21,20 +20,11 @@ from core.modules.sources import files
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 from core.modules.analysis_plans.corrections import target, target_key, review_targets, selection_revision
+from . import inbox
+from .inbox import identity
 
-READ_RETENTION_DAYS = 7
-MAX_TIDY_PER_LIST = 500
-# 목록·건수·자동 정리가 함께 쓰는 조건. 알림 표의 별칭은 n이고, _AWAITING에는 사용자 범위 세 값을 넘긴다.
-_VISIBLE = ('NOT EXISTS (SELECT 1 FROM notification_dismissals d WHERE d.tenant=n.tenant AND d.user_id=n.user_id '
-            'AND d.profile=n.profile AND d.notification_id=n.notification_id)')
-_AWAITING = ("(n.kind='approval_required' AND n.workflow_id IN (SELECT workflow_id FROM workflows "
-             "WHERE tenant=? AND user_id=? AND profile=? AND state='review'))")
 MAX_DETAIL_BYTES = 8 * 1024 * 1024 - 16384
 SOURCE_KEYS = ('source_id', 'source_version', 'source_sha256', 'registration_revision')
-
-
-def identity(*values):
-    return canonical_json_hash(list(values))[:32]
 
 
 def claim_expiry(execution):
@@ -151,7 +141,7 @@ class NotificationStore:
         return json.loads(row['value'])
 
     def _changed(self, db):
-        return db.execute('INSERT INTO changes(tenant,user_id,profile) VALUES(?,?,?)', self.scope).lastrowid
+        return inbox.record_change(db, self.scope)
 
     def _put(self, db, value):
         value.pop('revision', None)
@@ -573,107 +563,32 @@ class NotificationStore:
     def list(self, *, filter='all', limit=30, cursor=None, after_seq=None, after_change_seq=None):
         if filter not in ('all', 'unread', 'approval') or not 1 <= limit <= 100:
             raise JobValidationError('Invalid notification filter or limit.')
-        before = 2**63 - 1
-        if cursor:
-            try:
-                decoded = json.loads(base64.urlsafe_b64decode(cursor + '=' * (-len(cursor) % 4)))
-                if decoded['scope'] != identity(*self.scope, filter) or type(decoded['before']) is not int:
-                    raise ValueError()
-                before = decoded['before']
-            except (ValueError, KeyError, TypeError):
-                raise JobValidationError('Invalid notification cursor.') from None
+        before = inbox.read_cursor(cursor, self.scope, filter)
         with self.sources._coordination_lock(create=True):
             self.reconcile_locked()
             with self.database() as db:
-                self._tidy_read(db)
-                scoped = 'n.tenant=? AND n.user_id=? AND n.profile=? AND ' + _VISIBLE
-                clause = {'unread': ' AND n.read_at IS NULL', 'approval': ' AND ' + _AWAITING}.get(filter, '')
-                rows = db.execute('SELECT * FROM notifications n WHERE ' + scoped + ' AND n.sequence<? AND n.sequence>? '
-                                  'AND n.change_sequence>?' + clause + ' ORDER BY n.sequence DESC LIMIT ?',
-                                  (*self.scope, before, after_seq or 0, after_change_seq or 0, *(self.scope if filter == 'approval' else ()), limit + 1)).fetchall()
-                counts = db.execute('SELECT count(*) AS total, coalesce(sum(n.read_at IS NULL),0) AS unread '
-                                    'FROM notifications n WHERE ' + scoped, self.scope).fetchone()
-                approvals = db.execute('SELECT count(DISTINCT n.workflow_id) FROM notifications n WHERE ' + scoped
-                                       + ' AND ' + _AWAITING, (*self.scope, *self.scope)).fetchone()[0]
-                latest = db.execute('SELECT coalesce(max(sequence),0) FROM notifications WHERE tenant=? AND user_id=? '
-                                    'AND profile=?', self.scope).fetchone()[0]
-                latest_change = db.execute('SELECT coalesce(max(sequence),0) FROM changes WHERE tenant=? AND user_id=? AND profile=?', self.scope).fetchone()[0]
-                # Incremental consumers must replace their list when a previously
-                # visible item was dismissed; absence alone cannot remove a cache row.
-                refresh_required = after_change_seq is not None and db.execute(
-                    'SELECT 1 FROM notifications n JOIN notification_dismissals d '
-                    'ON d.tenant=n.tenant AND d.user_id=n.user_id AND d.profile=n.profile '
-                    'AND d.notification_id=n.notification_id WHERE n.tenant=? AND n.user_id=? '
-                    'AND n.profile=? AND n.change_sequence>? LIMIT 1',
-                    (*self.scope, after_change_seq)).fetchone() is not None
-                items = []
-                for row in rows[:limit]:
-                    current = self._get(db, row['workflow_id'])
-                    items.append(dict(json.loads(row['value']), read_at=row['read_at'], sequence=row['sequence'], change_sequence=row['change_sequence'],
-                                      state=current['state'], title=current['title'],
-                                      **({'blocked_reason': current['blocked_reason']} if current.get('blocked_reason') else {})))
-                next_cursor = None if len(rows) <= limit else base64.urlsafe_b64encode(json.dumps(
-                    dict(scope=identity(*self.scope, filter), before=rows[limit - 1]['sequence'])).encode()).decode().rstrip('=')
-                return dict(items=items, next_cursor=next_cursor, total_count=counts['total'], unread_count=counts['unread'],
-                            approval_count=approvals, latest_sequence=latest, latest_change_sequence=latest_change,
-                            refresh_required=refresh_required)
-
-    def _tidy_read(self, db):
-        """읽은 지 7일이 지난 소식을 목록에서 뺀다. 원래 알림·작업은 그대로 두고 지운 표시만 더한다.
-
-        아직 내용 확인을 기다리는 등록 알림은 읽었어도 남긴다(할 일과 어긋나지 않게).
-        """
-        limit = self.clock().astimezone(timezone.utc) - timedelta(days=READ_RETENTION_DAYS)
-        rows = db.execute(
-            'SELECT n.notification_id, n.read_at FROM notifications n WHERE n.tenant=? AND n.user_id=? AND n.profile=? '
-            'AND n.read_at IS NOT NULL AND n.read_at<? AND ' + _VISIBLE + ' AND NOT ' + _AWAITING + ' ORDER BY n.sequence LIMIT ?',
-            (*self.scope, limit.isoformat(), *self.scope, MAX_TIDY_PER_LIST)).fetchall()
-        expired = []
-        for row in rows:
-            try:
-                moment = datetime.fromisoformat(row['read_at'])
-            except (TypeError, ValueError):
-                continue
-            if moment.tzinfo is not None and moment < limit:
-                expired.append(row['notification_id'])
-        if not expired:
-            return
-        now, change = self.now(), self._changed(db)
-        for identifier in expired:
-            db.execute('INSERT OR IGNORE INTO notification_dismissals VALUES (?,?,?,?,?)', (*self.scope, identifier, now))
-            db.execute('UPDATE notifications SET change_sequence=? WHERE tenant=? AND user_id=? AND profile=? '
-                       'AND notification_id=?', (change, *self.scope, identifier))
+                box = inbox.Inbox(db, self.scope, self.clock)
+                box.tidy_read()
+                return box.page(filter, limit, before, after_seq, after_change_seq, lambda identifier: self._get(db, identifier))
 
     def read_flags(self, body, authorize):
-        with self.sources._coordination_lock(create=True):
-            records.authorized(authorize, *self.scope[:2])
-            with self.database() as db:
-                updated = 0
-                for identifier in set(body.notification_ids):
-                    limits.identifier(identifier)
-                    updated += db.execute('UPDATE notifications SET read_at=?,change_sequence=? WHERE tenant=? AND user_id=? AND profile=? '
-                                          'AND notification_id=?', (self.now() if body.read else None, self._changed(db), *self.scope, identifier)).rowcount
-                return dict(updated=updated)
+        with self._inbox(authorize) as box:
+            return dict(updated=box.mark(set(body.notification_ids), body.read))
 
     def dismiss(self, body, authorize):
         """Hide personal inbox entries while preserving original events and work."""
         identifiers = set(body.notification_ids)
         for identifier in identifiers:
             limits.identifier(identifier)
+        with self._inbox(authorize) as box:
+            return dict(updated=box.dismiss(identifiers))
+
+    @contextmanager
+    def _inbox(self, authorize):
         with self.sources._coordination_lock(create=True):
             records.authorized(authorize, *self.scope[:2])
             with self.database() as db:
-                updated = 0
-                for identifier in identifiers:
-                    inserted = db.execute('INSERT OR IGNORE INTO notification_dismissals '
-                        'SELECT tenant,user_id,profile,notification_id,? FROM notifications '
-                        'WHERE tenant=? AND user_id=? AND profile=? AND notification_id=?',
-                        (self.now(), *self.scope, identifier)).rowcount
-                    if inserted:
-                        db.execute('UPDATE notifications SET change_sequence=? WHERE tenant=? AND user_id=? '
-                                   'AND profile=? AND notification_id=?', (self._changed(db), *self.scope, identifier))
-                        updated += inserted
-                return dict(updated=updated)
+                yield inbox.Inbox(db, self.scope, self.clock)
 
     @staticmethod
     def _request_payload(operation, body):

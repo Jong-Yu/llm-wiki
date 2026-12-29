@@ -20,7 +20,7 @@ from core.client.source_conversion import convert_source, report_body, run_worke
 from core.client.source_conversion import worker_exit_failure
 from core.client import source_conversion_worker as worker
 from core.client import source_conversion_xlsx as xlsx_view
-from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_access.fixtures import common_rules, isolated_workspace
 
 
 def docx_bytes(*, extras=False, image=False, header=False):
@@ -513,32 +513,19 @@ class RegistrationFlowTest(unittest.IsolatedAsyncioTestCase):
     async def registration_flow(self, format, *, original=None, expected_state='partial', manual_content_appendix=None):
         import httpx2
         from core.common.access import access_dict
-        from core.modules.access.policy import AccessPolicy
-        from core.modules.access.auth import initialize_auth
         from core.modules.analysis_jobs.store import JobStore
         from core.modules.analysis_jobs import records
         from core.modules.analysis_inputs.store import InputStore
         from core.modules.analysis_inputs import bundles
         from core.modules.analysis_results.store import ResultStore
         from core.modules.documents.metadata import parse_document
-        from core.modules.extraction_rules.publish import publish
-        from core.modules.extraction_rules.store import RulesetRegistry
         from core.runtime.application import create_application
-        from core.modules.ontology.submission import build_submission_schema
 
         with TemporaryDirectory() as temporary:
-            root = Path(temporary).resolve(); (root / 'data').mkdir(); (root / 'tenancy').mkdir()
-            config = root / 'tenancy/policy.json'; config.write_text(json.dumps(dict(version=1, tenants={}, users={})))
-            policy = AccessPolicy(config, root / 'data'); auth = initialize_auth(policy)
-            user = grant_test_membership(policy, auth.signup('문서 등록 시험'))
+            root = Path(temporary).resolve()
+            policy, auth, user = isolated_workspace(root, '문서 등록 시험')
             tenant = user['default_tenant']
-            schema = build_submission_schema()
-            publish(root / 'rules', tenant_root=root / 'data', ruleset_id='common', ruleset_version='v1',
-                    reason='isolated conversion registration test', schema=schema, expected_schema=schema)
-            release = dict(ruleset_id='common', ruleset_version='v1')
-            (root / 'rules-policy.json').write_text(json.dumps(dict(version=1, tenants={tenant: dict(
-                default=release, allowed=[release], revoked=[])})))
-            rules = RulesetRegistry(root / 'rules', root / 'rules-policy.json', root / 'data', expected_schema=schema)
+            rules = common_rules(root, tenant)
             app = create_application(policy, auth=auth, rulesets=rules)
             base = 'http://127.0.0.1:8766'; prefix = f'/api/v1/tenants/{tenant}'
             if original is None:

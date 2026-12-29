@@ -65,10 +65,11 @@ def _document_matches(self, entry, needle, include_history, omissions=None):
         return
     machine = entry.get("machine_graph") or {}
     if machine.get("status") == "ready":
+        extracted = {entity["id"]: entity for entity in machine.get("entities", [])}
         for layer, graph in (("machine", machine), ("reviewed", entry.get("effective_graph") or {})):
             for entity in graph.get("entities", []):
                 # Expert entities are emitted with their real policy origin.
-                if entity not in machine.get("entities", []):
+                if extracted.get(entity["id"]) != entity:
                     continue
                 ref = {**self._base_ref(entry, "entity", layer, entity), "entity_id": entity["id"]}
                 for field in ("label", "id"):

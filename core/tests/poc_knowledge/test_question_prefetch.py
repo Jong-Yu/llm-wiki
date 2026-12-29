@@ -26,9 +26,8 @@ from core.modules.personal.workflow_io import observe_basis
 from core.modules.reviews.store import ReviewStore
 from core.modules.sources.store import SourceStore
 from core.tests.poc_knowledge.test_storage import KnowledgeFixture, ACTOR, ENTITIES, RELATIONS
-from core.tests.poc_knowledge import test_question_grounding as grounding_tests
+from core.tests.poc_knowledge.question_http import QuestionHTTP
 from core.tests.poc_knowledge.test_question_grounding_client import FakeAdapter, FakeOwner, step
-from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
 class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
@@ -383,28 +382,12 @@ class QuestionIndexTests(KnowledgeFixture, unittest.TestCase):
         self.assertTrue(any(i.get("event", {}).get("action") == "relation_undo" for i in result["items"]))
 
 
-class QuestionPrefetchHTTPTests(ServerFixture):
+class QuestionPrefetchHTTPTests(QuestionHTTP):
     # 공용 HTTP 보조만 사용하며 기존 test 메서드를 상속해 반복 실행하지 않는다.
     def setUp(self):
         super().setUp()
-        from core.api.dependencies import access_value
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store
-        self.actor = access_value(self.scope)
         source = self.store.save("a.md", "A uses B.\nB is a pump.\n", expected_revision=None)
         OntologyStore(self.store).generate("a.md", source.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
-        self.context = {"documents": ["a.md"], "required_documents": ["a.md"], "mode": "on_demand"}
-
-    post = grounding_tests.QuestionGroundingHTTPTests.post
-    get = grounding_tests.QuestionGroundingHTTPTests.get
-    conversation = grounding_tests.QuestionGroundingHTTPTests.conversation
-    append = grounding_tests.QuestionGroundingHTTPTests.append
-    start = grounding_tests.QuestionGroundingHTTPTests.start
-    evidence_payload = grounding_tests.QuestionGroundingHTTPTests.evidence_payload
-    evidence = grounding_tests.QuestionGroundingHTTPTests.evidence
-    answer_payload = grounding_tests.QuestionGroundingHTTPTests.answer_payload
-    submit = grounding_tests.QuestionGroundingHTTPTests.submit
 
     def context_for(self, scope="workspace"):
         return {**self.context, "retrieval_scope": scope, "lookup_question": "preview is not authoritative"}

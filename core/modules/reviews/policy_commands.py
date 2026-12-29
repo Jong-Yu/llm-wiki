@@ -13,7 +13,7 @@ from core.common.cleanup import cleanup_details
 from . import contracts
 from .commands import _append_locked
 from .contracts import ReviewConflictError, ReviewValidationError
-from .values import _token, _reason, _actor, _target_entities
+from .values import _token, _reason, _actor, _targets_of
 from .policy_values import _normalize_policy
 from .state import _scope, _epoch, _is_policy, _inactive_policy, _policy_visible
 
@@ -57,12 +57,8 @@ def _policy_mutate(self, document, *, claim_id, event_id, expected_state_revisio
             after = (deepcopy(undone["before"]) if undone is not None
                      else _normalize_policy(self, replacement, entities, snapshot, claim["collection"], scope, identifier))
             source_state = {"decision": claim["decision"], "value": deepcopy(claim["reviewed_value"])}
-            target_entities = _target_entities(claim["value"], baseline["machine_graph"]["entities"])
-            for state in (before, after):
-                if state["value"] is not None:
-                    for entity in _target_entities(state["value"], baseline["machine_graph"]["entities"]):
-                        if entity["id"] not in {item["id"] for item in target_entities}:
-                            target_entities.append(entity)
+            stated = [state["value"] for state in (before, after) if state["value"] is not None]
+            target_entities = _targets_of([claim["value"], *stated], baseline["machine_graph"]["entities"])
             event = {"id": identifier, "action": "policy_undo" if undone is not None else "policy",
                      "claim_id": claim_id, "collection": claim["collection"],
                      "target": {"claim": deepcopy(claim["value"]), "entities": target_entities},

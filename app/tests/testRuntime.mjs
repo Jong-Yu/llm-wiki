@@ -74,6 +74,71 @@ export async function stopProcess(child) {
   });
 }
 
+// 창이나 서비스를 검사하는 파일 하나를 Electron·Node에서 바로 실행할 수 있게 빌드합니다.
+export async function buildCheck({
+  appRoot,
+  entry,
+  outDir,
+  fileName = 'verify.mjs',
+  format = 'es',
+}) {
+  const { build } = await import('vite');
+  await build({
+    configFile: false,
+    root: appRoot,
+    logLevel: 'error',
+    resolve: {
+      alias: {
+        '@main': join(appRoot, 'src/main'),
+        '@contracts': join(appRoot, 'src/shared/contracts'),
+        '@renderer': join(appRoot, 'src/renderer'),
+      },
+    },
+    ssr: { noExternal: true, external: ['electron'] },
+    build: {
+      ssr: join(appRoot, entry),
+      outDir,
+      emptyOutDir: false,
+      rolldownOptions: {
+        external: ['electron'],
+        output: { entryFileNames: fileName, format },
+      },
+    },
+  });
+}
+
+// 시험 폴더의 index.html을 제품과 같은 React·Tailwind 구성으로 빌드합니다. 개발 모드에서는 효과가 두 번 실행됩니다.
+export async function buildScreen({
+  appRoot,
+  suite,
+  outDir,
+  development = false,
+}) {
+  const [{ build }, { default: react }, { default: tailwindcss }] =
+    await Promise.all([
+      import('vite'),
+      import('@vitejs/plugin-react'),
+      import('@tailwindcss/vite'),
+    ]);
+  await build({
+    configFile: false,
+    root: join(appRoot, 'tests', suite),
+    base: './',
+    logLevel: 'error',
+    resolve: {
+      alias: {
+        '@renderer': join(appRoot, 'src/renderer'),
+        '@contracts': join(appRoot, 'src/shared/contracts'),
+      },
+    },
+    plugins: [react(), tailwindcss()],
+    ...(development && {
+      define: { 'process.env.NODE_ENV': JSON.stringify('development') },
+    }),
+    build: { outDir },
+  });
+}
+
 // 빌드한 검증 파일의 시작 실패와 비정상 종료를 모두 실패로 반환합니다.
 async function runCheck(command, args, options, failureMessage) {
   const child = spawn(command, args, options);
@@ -172,26 +237,10 @@ export async function runOntologyCheck({ appRoot, kind, failureMessage }) {
       logLevel: 'error',
       build: { outDir: join(temporary, 'renderer') },
     });
-    await build({
-      configFile: false,
-      root: appRoot,
-      logLevel: 'error',
-      resolve: {
-        alias: {
-          '@main': join(appRoot, 'src/main'),
-          '@contracts': join(appRoot, 'src/shared/contracts'),
-        },
-      },
-      ssr: { noExternal: true, external: ['electron'] },
-      build: {
-        ssr: join(appRoot, `tests/ontology-${kind}/verify.ts`),
-        outDir: temporary,
-        emptyOutDir: false,
-        rolldownOptions: {
-          external: ['electron'],
-          output: { entryFileNames: 'verify.mjs' },
-        },
-      },
+    await buildCheck({
+      appRoot,
+      entry: `tests/ontology-${kind}/verify.ts`,
+      outDir: temporary,
     });
     const prefix = `WIKI_${kind.toUpperCase()}`;
     await runCheck(

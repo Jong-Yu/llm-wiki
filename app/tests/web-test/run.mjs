@@ -1,10 +1,9 @@
-import { waitForReady, stopProcess } from '../testRuntime.mjs';
 import { mkdtemp, rm, realpath } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
-import { build } from 'vite';
+import { buildCheck, stopProcess, waitForReady } from '../testRuntime.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const project = resolve(appRoot, '..');
@@ -29,27 +28,10 @@ try {
     timeoutMessage: () => 'fixture startup timeout',
     stoppedMessage: () => serverError || 'fixture stopped',
   });
-  await build({
-    configFile: false,
-    root: appRoot,
-    logLevel: 'error',
-    resolve: {
-      alias: {
-        '@contracts': join(appRoot, 'src/shared/contracts'),
-        '@main': join(appRoot, 'src/main'),
-        '@renderer': join(appRoot, 'src/renderer'),
-      },
-    },
-    ssr: { noExternal: true, external: ['electron'] },
-    build: {
-      ssr: join(appRoot, 'tests/web-test/verify.ts'),
-      outDir: temporary,
-      emptyOutDir: false,
-      rolldownOptions: {
-        external: ['electron'],
-        output: { entryFileNames: 'verify.mjs' },
-      },
-    },
+  await buildCheck({
+    appRoot,
+    entry: 'tests/web-test/verify.ts',
+    outDir: temporary,
   });
   const child = spawn(process.execPath, [join(temporary, 'verify.mjs')], {
     cwd: appRoot,

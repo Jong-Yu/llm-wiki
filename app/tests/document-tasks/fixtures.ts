@@ -485,60 +485,11 @@ function storeAnalysis(task: DocumentTask, detail: AnalysisDetail): void {
   persist();
 }
 
-/** 명시 계속하기 뒤의 후속 완료를 사용자 원문 없는 저장 영수증으로 재현합니다. */
-function finishReview(): void {
-  const task = store.tasks[0];
-  const detail = task && store.analysis[task.taskId];
-  const wiki = detail?.receipts[0];
-  const result = detail?.job.result_summary.results[0];
-  if (
-    !task ||
-    !detail ||
-    !wiki?.receipt ||
-    !result ||
-    store.counters.analysisExecutes !== 1
-  )
-    throw new Error(
-      'Review continuation must execute once before fixture completion',
-    );
-  const completed = analysisDetailSchema.parse({
-    ...detail,
-    receipts: [
-      ...detail.receipts,
-      {
-        ...wiki,
-        request_id: '9'.repeat(32),
-        receipt: {
-          ...wiki.receipt,
-          stage: 'extract_ontology',
-          graph_revision: fixtureRevision,
-          state_revision: fixtureRevision,
-        },
-      },
-    ],
-  });
-  completed.job.result_summary.results.push({
-    ...result,
-    request_id: '9'.repeat(32),
-    stage: 'extract_ontology',
-  });
-  completed.job.result_summary.status = 'complete';
-  completed.job.result_summary.saved_count = 2;
-  completed.job.lease_status = 'none';
-  completed.job.reported_status = null;
-  completed.local = {
-    status: 'completed',
-    message: '합성 문서와 관계의 저장을 확인했습니다.',
-  };
-  storeAnalysis(task, completed);
-}
-
 /** 합성 fixture만 조작하는 제어기이며 제품 코드는 이 이름을 참조하지 않습니다. */
 export function installFixtureBridge(): void {
   Reflect.set(window, '__documentTaskChecks', {
     snapshot: (): FixtureStore => structuredClone(store),
     conversionViewScenarios,
-    finishReview,
     processing: (): unknown =>
       listSourceProcessingSessions({
         connectionId: 'fixture',

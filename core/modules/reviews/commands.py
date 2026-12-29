@@ -13,7 +13,7 @@ from core.common.cleanup import cleanup_details
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from . import contracts
 from .contracts import ReviewConflictError, ReviewValidationError
-from .values import _token, _reason, _actor, _input, _target_entities
+from .values import _token, _reason, _actor, _input, _targets_of
 from .state import _is_policy, _epoch, _saved_tokens
 
 
@@ -73,12 +73,9 @@ def _mutate(self, document, *, action, claim_id, event_id, expected_state_revisi
                     if action == "accept" and claim["collection"] == "relation_candidates":
                         value = {key: item for key, item in value.items() if key not in {"id", "reason", "question"}}
                     after["value"] = self._normalize(source, snapshot["machine_graph"], claim["collection"], value)
-            entities = _target_entities(claim["value"], snapshot["machine_graph"]["entities"])
             # A correction may refer to another existing source entity. Its
             # snapshot is retained too, so history remains readable after IDs change.
-            for entity in _target_entities(before["value"], snapshot["machine_graph"]["entities"]) + _target_entities(after["value"], snapshot["machine_graph"]["entities"]):
-                if entity["id"] not in {item["id"] for item in entities}:
-                    entities.append(entity)
+            entities = _targets_of((claim["value"], before["value"], after["value"]), snapshot["machine_graph"]["entities"])
             event = {"id": uuid4().hex, "action": action, "claim_id": claim_id,
                      "collection": claim["collection"], "target": {"claim": deepcopy(claim["value"]), "entities": entities},
                      "before": before, "after": after, "reason": reason, "actor": deepcopy(actor),

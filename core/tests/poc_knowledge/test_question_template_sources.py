@@ -24,26 +24,14 @@ from core.modules.personal.question_basis import QuestionBasisStore
 from core.modules.personal.template_grounding import source_prefetch_contract
 from core.modules.reviews.store import ReviewStore
 from core.modules.templates.store import TemplateStore
-from core.tests.poc_knowledge import test_question_grounding as grounding_helpers
+from core.tests.poc_knowledge.question_http import QuestionHTTP
 from core.tests.poc_knowledge.test_question_grounding_client import FakeOwner, FakeAdapter, step
 from core.tests.poc_knowledge.test_storage import ENTITIES, RELATIONS
-from core.tests.poc_mcp.test_server_integration import ServerFixture
 
 
-class TemplateQuestionSourcesTests(ServerFixture):
-    post = grounding_helpers.QuestionGroundingHTTPTests.post
-    get = grounding_helpers.QuestionGroundingHTTPTests.get
-    conversation = grounding_helpers.QuestionGroundingHTTPTests.conversation
-    start = grounding_helpers.QuestionGroundingHTTPTests.start
-    evidence_payload = grounding_helpers.QuestionGroundingHTTPTests.evidence_payload
-    evidence = grounding_helpers.QuestionGroundingHTTPTests.evidence
-    submit = grounding_helpers.QuestionGroundingHTTPTests.submit
-
+class TemplateQuestionSourcesTests(QuestionHTTP):
     def setUp(self):
         super().setUp()
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
         self.context = {"documents": [f"source-{i}.md" for i in range(5)], "required_documents": [],
                         "mode": "on_demand", "retrieval_scope": "selected"}
         for index, document in enumerate(self.context["documents"]):
@@ -93,7 +81,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
         with self.assertRaisesRegex(AnalysisClientError, "question_input_mismatch"):
             assemble_question(tampered, execution["active"]["record"])
         identifier = self.final_id(execution)
-        before = grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self)
+        before = self.canonical_source_files()
         with TemporaryDirectory() as directory:
             owner = self.owner(directory, execution)
             adapter = FakeAdapter([step("answer", content=f"마지막 조건까지 반영합니다 [[{identifier}]].", evidence_ids=[identifier])])
@@ -129,7 +117,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
         stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
         self.assertEqual(len(stored["record"]["events"]), 2)
         self.assertEqual(stored["record"]["events"][-1]["content"], answer["content"])
-        self.assertEqual(grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self), before)
+        self.assertEqual(self.canonical_source_files(), before)
 
     def test_normal_and_marker_only_questions_keep_six_read_contract(self):
         self.template_ref = None
@@ -153,7 +141,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
     def test_template_overlong_answer_is_rejected_without_truncating_or_saving(self):
         execution = self.start()
         identifier = self.final_id(execution)
-        before = grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self)
+        before = self.canonical_source_files()
         content = "가" * 32001 + f" [[{identifier}]]"
         with TemporaryDirectory() as directory:
             owner = self.owner(directory, execution)
@@ -164,7 +152,7 @@ class TemplateQuestionSourcesTests(ServerFixture):
             self.assertEqual(raw["value"]["content"], content)
         stored = self.get(f"/conversations/{execution['conversation']['record']['id']}")
         self.assertEqual([row["role"] for row in stored["record"]["events"]], ["user"])
-        self.assertEqual(grounding_helpers.QuestionGroundingHTTPTests.canonical_source_files(self), before)
+        self.assertEqual(self.canonical_source_files(), before)
 
     def test_model_global_claim_request_uses_frozen_wiki_scope_and_can_save_answer(self):
         execution = self.start()

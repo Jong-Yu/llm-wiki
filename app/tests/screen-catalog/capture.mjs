@@ -184,8 +184,10 @@ const context = {
 
 try {
   await page.waitForTimeout(1500);
-  for (const scenario of authScenarios) await run(scenario, context);
-  for (const scenario of scenarios) await run(scenario, context);
+  // 고른 장면만 찍을 때는 마지막 장면 뒤의 준비 작업을 하지 않습니다.
+  const all = [...authScenarios, ...scenarios];
+  const last = all.findLastIndex((scenario) => wanted(scenario.id));
+  for (const scenario of all.slice(0, last + 1)) await run(scenario, context);
 } finally {
   await writeFile(join(output, 'manifest.json'), JSON.stringify({ manifest, failures }, null, 2));
   if (process.env.CATALOG_GUTTER) await writeFile(join(output, 'gutters.json'), JSON.stringify(gutters, null, 2));

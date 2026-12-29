@@ -13,20 +13,12 @@ from core.modules.personal.question_basis import QuestionBasisStore
 from core.modules.personal.question_interaction import pending_clarification, validate_clarification
 from core.modules.personal.store import PersonalStore
 from core.modules.templates.store import TemplateStore
-from core.tests.poc_knowledge import test_question_grounding as helpers
-from core.tests.poc_mcp.test_server_integration import ServerFixture
+from core.tests.poc_knowledge.question_http import QuestionHTTP
 
 
-class QuestionUserInputTests(ServerFixture):
-    post = helpers.QuestionGroundingHTTPTests.post
-    get = helpers.QuestionGroundingHTTPTests.get
-    conversation = helpers.QuestionGroundingHTTPTests.conversation
-
+class QuestionUserInputTests(QuestionHTTP):
     def setUp(self):
         super().setUp()
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
         self.store.save("a.md", "# A\nA uses B.\n", expected_revision=None)
         self.context = {"documents": ["a.md"], "required_documents": [], "mode": "on_demand",
                         "retrieval_scope": "selected"}

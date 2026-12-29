@@ -10,12 +10,9 @@ import {
 
 test.describe('정상 흐름', () => {
   test('01 빈 상태: 안내 문구와 비활성 전송 버튼', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await expect(page.getByText('무엇을 찾아볼까요?')).toBeVisible();
     // 시안 CH: 대화 목록은 머리글 단추로 열며, 처음에는 비어 있습니다.
     await page.getByRole('button', { name: '대화 목록 열기' }).click();
@@ -27,13 +24,10 @@ test.describe('정상 흐름', () => {
   });
 
   test('02 입력 규칙: 공백만 있으면 보낼 수 없고 Shift+Enter는 줄바꿈', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await composer(page).fill('   ');
     await expect(
       page.getByRole('button', { name: '질문 보내기' }),
@@ -51,14 +45,11 @@ test.describe('정상 흐름', () => {
   });
 
   test('03 문서 근거가 있는 정상 답변과 근거 버튼', async ({
-    launch,
-    openChat,
+    chatPage: page,
     seedWiki,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await seedWiki();
     await ask(page, '센서 경고 온도 조건은? #근거');
     await shot(page, '전송-직후');
@@ -89,13 +80,10 @@ test.describe('정상 흐름', () => {
   });
 
   test('03A @로 고른 문서로 찾을 범위를 좁히면 다른 문서는 근거에서 빠진다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     seedWiki,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await seedWiki();
     const range = page.getByRole('button', { name: /찾을 범위/ });
     await range.click();
@@ -137,13 +125,10 @@ test.describe('정상 흐름', () => {
   });
 
   test('04 근거 버튼을 열면 근거 내용이 보인다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     seedWiki,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await seedWiki();
     await ask(page, '센서 경고 온도 조건은? #근거');
     const answer = await answered(page);
@@ -168,12 +153,9 @@ test.describe('정상 흐름', () => {
   });
 
   test('05 위키에 관련 문서가 없으면 근거 없이 답한다는 안내', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '전혀 상관없는 질문 #정상');
     const answer = await answered(page);
     await expect(answer).toContainText('문서에 따르면 센서는');
@@ -184,12 +166,9 @@ test.describe('정상 흐름', () => {
   });
 
   test('06 마크다운(제목·목록·표·코드·인용)이 구조대로 렌더된다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '서식 확인 #마크다운');
     const answer = await answered(page);
     await expect(answer.getByRole('heading', { name: '제목' })).toBeVisible();
@@ -204,12 +183,9 @@ test.describe('정상 흐름', () => {
   });
 
   test('07 답변 안의 HTML/스크립트는 실행되지 않고 문자로만 보인다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(
       page,
       '답변에 HTML이나 스크립트가 들어오면 어떻게 안전하게 표시해야 할까? 실행되면 안 되는 예시도 보여줘. #스크립트',
@@ -231,12 +207,9 @@ test.describe('정상 흐름', () => {
   });
 
   test('08 한글·영문·이모지가 깨지지 않는다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '문자 확인 😀 English 한글 #한글영문');
     const answer = await answered(page);
     await expect(answer).toContainText(
@@ -248,12 +221,9 @@ test.describe('정상 흐름', () => {
   });
 
   test('09 매우 긴 답변: 스크롤되고 입력창은 계속 보인다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '긴 답변 #긴답변');
     const answer = await answered(page);
     await expect(
@@ -271,27 +241,25 @@ test.describe('정상 흐름', () => {
   });
 
   test('10 매우 긴 질문(수천 자)도 전송되고 그대로 보인다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
     aiCalls,
   }) => {
-    const page = await launch();
-    await openChat(page);
     const long = `${'긴 질문입니다. '.repeat(400)}#정상`;
     await ask(page, long);
     await answered(page);
     await shot(page, '긴-질문');
+    const question = conversation(page).locator('article').first();
+    expect(await question.locator('p').textContent()).toBe(long);
+    await question.getByRole('button', { name: '더 보기' }).click();
+    await expect(question.getByRole('button', { name: '접기' })).toBeVisible();
     expect((await aiCalls())[0]?.scenario).toBe('정상');
   });
 
   test('11 여러 대화: 새 대화·전환 시 각 내용이 보존된다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '첫 번째 대화 #정상');
     await answered(page);
     await newConversation(page);
@@ -309,12 +277,9 @@ test.describe('정상 흐름', () => {
   });
 
   test('12 대화 목록 패널을 접고 펼 수 있다', async ({
-    launch,
-    openChat,
+    chatPage: page,
     shot,
   }) => {
-    const page = await launch();
-    await openChat(page);
     await ask(page, '목록 확인 #정상');
     await answered(page);
     await openHistory(page);

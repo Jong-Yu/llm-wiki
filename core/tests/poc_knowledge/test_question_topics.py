@@ -1,6 +1,7 @@
 """위키 목차 → 페이지 → 답변 순서와, 위키 문장이 고정된 원문 줄을 인용하는지 격리 서버와 합성 실행으로 확인한다."""
 
 import asyncio
+from copy import deepcopy
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,10 +11,12 @@ from uuid import uuid4
 from core.client.question_grounding import run_grounded_model
 from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.topic_sections import section_sources, split_documents
+from core.modules.ontology.store import OntologyStore
 from core.modules.reviews.store import ReviewStore
 from core.modules.topics.store import TopicStore
-from core.tests.poc_knowledge.test_question_grounding import QuestionGroundingHTTPTests
+from core.tests.poc_knowledge.question_http import QuestionHTTP
 from core.tests.poc_knowledge.test_question_grounding_client import FakeAdapter, FakeOwner, evidence, handoff_fixture, step
+from core.tests.poc_knowledge.test_storage import BODY, ENTITIES, RELATIONS
 
 RETRY = "# 재시도\n\n## 기본\n\n- 푸시 재시도는 3회로 한다.\n- 간격은 5초다.\n\n## 예외\n\n- 통신 단절 알림은 24시간까지 재시도한다.\n"
 
@@ -42,9 +45,11 @@ def vars_of(snapshot):
     return {"content": snapshot.content, "revision": snapshot.revision}
 
 
-class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
+class TopicEvidenceHTTP(QuestionHTTP):
     def setUp(self):
         super().setUp()
+        source = self.store.save("a.md", BODY, expected_revision=None)
+        OntologyStore(self.store).generate("a.md", source.revision, deepcopy(ENTITIES), deepcopy(RELATIONS))
         self.store.save("retry.md", RETRY, expected_revision=None)
         self.context = {"documents": ["retry.md"], "required_documents": ["retry.md"], "mode": "on_demand"}
 
@@ -104,7 +109,8 @@ class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
                 result = self.topics(run, "topic_pages", topics=["retry"])
                 served.append((result["decided_names"], result["unsure_names"]))
         asked, settled = ([], [["푸시 재시도", "단절 알림"]]), (["'푸시 재시도' and '단절 알림' are different things"], [])
-        self.assertEqual(served[::2], [asked, settled])
+        # 둘째 질문에는 이름이 없어도 페이지에 두 이름이 나오므로 같은 안내를 받는다.
+        self.assertEqual(served, [asked, asked, settled, settled])
 
     def test_human_judgments_come_with_the_pages(self):
         self.publish()
@@ -137,12 +143,6 @@ class TopicEvidenceHTTP(QuestionGroundingHTTPTests):
         self.assertIn("3회다", text)
         self.assertNotIn("24시간", text)
         self.assertNotIn("AI의 해석", text)
-
-
-for name in dir(QuestionGroundingHTTPTests):
-    # 물려받은 준비 코드만 쓰고 원래 시험을 두 번 돌리지 않는다.
-    if name.startswith("test_") and name not in vars(TopicEvidenceHTTP):
-        setattr(TopicEvidenceHTTP, name, None)
 
 
 PAGE = {"kind": "topic_wiki", "action": "topic_pages", "pages": [{"topic": "retry", "title": "재시도", "text": "- 3회다. [[s1:2:2]]"}],
@@ -182,8 +182,6 @@ class TopicFlow(unittest.TestCase):
         owner, _, result = self.run_question([{"topics": ["retry"]}, read, ANSWER], [INDEX, PAGE, evidence()], report_support=False, cache_layout=True)
         self.assertEqual([query["action"] for query in owner.queries], ["topics", "topic_pages", "read"])
 
-
-del QuestionGroundingHTTPTests
 
 if __name__ == "__main__":
     unittest.main()

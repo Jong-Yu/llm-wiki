@@ -39,6 +39,8 @@ type Fixture = {
   app: () => ElectronApplication;
   /** 실제 앱의 계정 인증으로 격리 서버에 연결하고 AI 채팅 화면까지 이동합니다. */
   openChat: (page: Page, name?: string) => Promise<void>;
+  /** 새 앱을 띄워 AI 채팅까지 이동한 화면입니다. 시험마다 따로 만듭니다. */
+  chatPage: Page;
   /** 서버 위키에 테스트 문서를 넣습니다. 시험 소속을 명시 배정한 openChat 이후에 호출합니다. */
   seedWiki: () => Promise<void>;
 };
@@ -234,6 +236,11 @@ export const test = base.extend<
         page.getByPlaceholder('문서에 대해 질문하세요'),
       ).toBeEnabled();
     });
+  },
+  chatPage: async ({ launch, openChat }, use): Promise<void> => {
+    const page = await launch();
+    await openChat(page);
+    await use(page);
   },
   seedWiki: async ({ server }, use): Promise<void> => {
     await use(async (): Promise<void> => {

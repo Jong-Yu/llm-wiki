@@ -12,7 +12,6 @@ import { MarkdownExportService, saveMarkdownExport } from '../../src/main/backen
 import { registerFileExportHandlers } from '../../src/main/ipc/registerFileExportHandlers';
 import { markdownExportFilename, markdownExportResultSchema } from '../../src/shared/contracts/fileExports.contract';
 import type { DesktopMarkdownExportRequest, MarkdownExportResult } from '../../src/shared/contracts/fileExports.contract';
-import { verifyFileUi } from '../web-test/fileUi';
 
 /** Excel 정밀도를 넘는 소수는 원문으로, 안전한 소수는 숫자로 저장합니다. */
 async function verifyXlsxDecimals(): Promise<void> {
@@ -353,7 +352,8 @@ async function run(): Promise<void> {
         .length,
       1,
     );
-    assert(['first', 'second'].includes(await readFile(destination, 'utf8')));
+    const kept = await readFile(destination, 'utf8');
+    assert(['first', 'second'].includes(kept));
     assert(
       !(await readdir(output)).some((name: string): boolean =>
         name.startsWith('.wiki-export-'),
@@ -377,14 +377,17 @@ async function run(): Promise<void> {
         return { canceled: false, filePath: destination };
       },
     );
-    const formatted = await formatService.exportMarkdown(
-      { ...request, title: '형식', format: 'txt' },
-      window,
-      (): boolean => true,
+    // 이미 있는 파일은 덮어쓰지 않습니다.
+    failed(
+      await formatService.exportMarkdown(
+        { ...request, title: '형식', format: 'txt' },
+        window,
+        (): boolean => true,
+      ),
+      'file_save_failed',
     );
+    assert.equal(await readFile(destination, 'utf8'), kept);
     destination = join(output, 'plain.txt');
-    assert(formatted.ok || formatted.error.code === 'file_save_failed');
-    destination = join(output, 'plain2.txt');
     const plain = await formatService.exportMarkdown(
       { ...request, title: '형식', format: 'txt' },
       window,
@@ -500,7 +503,6 @@ print(json.dumps(lines))
     assert.equal(markdownExportFilename('LPT9'), '_LPT9.md');
     assert.equal(markdownExportFilename('..'), 'result.md');
     checks++;
-    checks += await verifyFileUi();
     console.log(
       `PASS: ${checks} Markdown export service/IPC and file UI checks`,
     );

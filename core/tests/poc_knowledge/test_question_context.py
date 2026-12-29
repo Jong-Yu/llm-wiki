@@ -272,7 +272,8 @@ class QuestionContextTests(KnowledgeFixture, unittest.TestCase):
             return {'record_id': run, 'request_id': request_id, 'run_id': uuid4().hex,
                     'state': 'rejected', 'saved': False}
 
-        with patch.object(self.runs, 'submit', side_effect=StorageBusyError(1)), patch.object(
+        with patch('core.client.transport.BUSY_PAUSES', (0, 0, 0, 0)), patch.object(
+                self.runs, 'submit', side_effect=StorageBusyError(1)), patch.object(
                 self.runs, 'answer_receipt', other_receipt):
             result, _ = self.execute_question(self.turn('user', '다른 실행의 영수증'))
         self.assertEqual(result['status'], 'unconfirmed')

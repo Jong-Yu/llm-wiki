@@ -22,9 +22,7 @@ from core.modules.analysis_results.store import ResultStore
 from core.modules.analysis_results.contracts import ResultError
 from core.modules.analysis_proposals.executions import ProposalExecutionStore
 from core.modules.reviews.store import ReviewStore
-from core.modules.extraction_rules.publish import publish
-from core.modules.extraction_rules.store import RulesetRegistry
-from core.modules.ontology.submission import build_submission_schema
+from core.tests.poc_access.fixtures import common_rules
 
 
 class RegistrationTest(unittest.TestCase):
@@ -36,13 +34,7 @@ class RegistrationTest(unittest.TestCase):
         self.store = WikiStore(self.root / 'data' / 'team')
         self.actor = dict(user_id='alice', tenant='team', profile_id='default', domain=None, viewpoint=None,
                           policy_revision='a' * 64, access_revision='b' * 64)
-        schema = build_submission_schema()
-        publish(self.root / 'rules', tenant_root=self.root / 'data', ruleset_id='common', ruleset_version='v1',
-                reason='isolated contract test', schema=schema, expected_schema=schema)
-        release = dict(ruleset_id='common', ruleset_version='v1')
-        (self.root / 'rules-policy.json').write_text(json.dumps(dict(version=1, tenants={'team': dict(
-            default=release, allowed=[release], revoked=[])})))
-        self.rules = RulesetRegistry(self.root / 'rules', self.root / 'rules-policy.json', self.root / 'data', expected_schema=schema)
+        self.rules = common_rules(self.root, 'team')
         self.sources = SourceStore(self.store)
         self.jobs = JobStore(self.store, rulesets=self.rules)
         self.inputs = InputStore(self.store, self.rules, jobs=self.jobs)

@@ -1,23 +1,13 @@
 """대화 목록 상태(답 기다림·답함·실패)와 사람마다 남기는 읽음 표시."""
 from uuid import uuid4
 
-from core.tests.poc_knowledge import test_question_grounding as base
-from core.tests.poc_mcp.test_server_integration import ServerFixture
+from core.tests.poc_knowledge.question_http import QuestionHTTP
 
 
-class ConversationStatusTests(ServerFixture):
+class ConversationStatusTests(QuestionHTTP):
     def setUp(self):
-        ServerFixture.setUp(self)
-        self.scope = self.policy.authorize(self.token, self.tenant, "read")
-        self.store = self.scope.store
-        self.base_url = f"/api/v1/tenants/{self.tenant}"
-        self.context = {"documents": ["a.md"], "required_documents": ["a.md"], "mode": "on_demand"}
-        self.store.save("a.md", base.BODY, expected_revision=None)
-
-    post = base.QuestionGroundingHTTPTests.post
-    get = base.QuestionGroundingHTTPTests.get
-    conversation = base.QuestionGroundingHTTPTests.conversation
-    append = base.QuestionGroundingHTTPTests.append
+        super().setUp()
+        self.store.save("a.md", "A uses B.\n", expected_revision=None)
 
     def answer(self, conversation, question_id, status="complete"):
         answer_id = uuid4().hex

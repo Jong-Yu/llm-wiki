@@ -15,15 +15,10 @@ from core.client.analysis import prepare
 from core.client.comparison_restart import restart_comparison
 from core.client.session_refs import SessionRefs, binding
 from core.client.transport import AnalysisClientError
-from core.modules.access.policy import AccessPolicy
-from core.modules.access.auth import initialize_auth
-from core.tests.poc_access.fixtures import grant_test_membership
-from core.modules.extraction_rules.publish import publish
-from core.modules.extraction_rules.store import RulesetRegistry
+from core.tests.poc_access.fixtures import common_rules, isolated_workspace
 from core.modules.analysis_results.diagnostics import empty_report
 from core.modules.personal.comparisons import ComparisonStore
 from core.runtime.application import create_application
-from core.modules.ontology.submission import build_submission_schema
 from core.tests.poc_knowledge.test_storage import ENTITIES
 
 
@@ -78,17 +73,11 @@ class PostExtractionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_first_document_skips_model_and_restart_with_peer_uses_same_session(self):
         with TemporaryDirectory() as temp:
-            root=Path(temp).resolve();(root/'data').mkdir();(root/'tenancy').mkdir()
-            config=root/'tenancy/policy.json';config.write_text(json.dumps({'version':1,'tenants':{},'users':{}}))
-            policy=AccessPolicy(config,root/'data');auth=initialize_auth(policy);user=auth.signup('continuation fixture')
-            user=grant_test_membership(policy,user)
-            tenant=user['default_tenant'];scope=policy.authorize(user['token'],tenant,'read')
-            schema=build_submission_schema()
-            publish(root/'rules',tenant_root=root/'data',ruleset_id='common',ruleset_version='v1',
-                reason='isolated continuation integration',schema=schema,expected_schema=schema)
-            ref={'ruleset_id':'common','ruleset_version':'v1'}
-            (root/'rules-policy.json').write_text(json.dumps({'version':1,'tenants':{tenant:{'default':ref,'allowed':[ref],'revoked':[]}}}))
-            rules=RulesetRegistry(root/'rules',root/'rules-policy.json',root/'data',expected_schema=schema)
+            root = Path(temp).resolve()
+            policy, auth, user = isolated_workspace(root, 'continuation fixture')
+            tenant = user['default_tenant']
+            scope = policy.authorize(user['token'], tenant, 'read')
+            rules = common_rules(root, tenant)
             app=create_application(policy,auth=auth,rulesets=rules)
             original=httpx2.AsyncClient;transport=httpx2.ASGITransport(app=app);base='http://127.0.0.1:8766'
             def local(*args,**kwargs): return original(*args,transport=transport,**kwargs)

@@ -2,10 +2,8 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
-import react from '@vitejs/plugin-react';
-import tailwindcss from '@tailwindcss/vite';
 import electron from 'electron';
+import { buildCheck, buildScreen } from '../testRuntime.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const temporary = await mkdtemp('/private/tmp/wiki-review-workspace-');
@@ -13,35 +11,16 @@ const captureDirectory =
   process.env.WIKI_REVIEW_CAPTURE_DIR ??
   (await mkdtemp('/private/tmp/wiki-review-workspace-captures-'));
 try {
-  const alias = {
-    '@renderer': join(appRoot, 'src/renderer'),
-    '@contracts': join(appRoot, 'src/shared/contracts'),
-  };
-  await build({
-    configFile: false,
-    root: join(appRoot, 'tests/review-workspace'),
-    base: './',
-    logLevel: 'error',
-    resolve: { alias },
-    plugins: [react(), tailwindcss()],
-    define: { 'process.env.NODE_ENV': JSON.stringify('development') },
-    build: { outDir: join(temporary, 'renderer') },
+  await buildScreen({
+    appRoot,
+    suite: 'review-workspace',
+    outDir: join(temporary, 'renderer'),
+    development: true,
   });
-  await build({
-    configFile: false,
-    root: appRoot,
-    logLevel: 'error',
-    resolve: { alias },
-    ssr: { noExternal: true, external: ['electron'] },
-    build: {
-      ssr: join(appRoot, 'tests/review-workspace/verify.ts'),
-      outDir: temporary,
-      emptyOutDir: false,
-      rolldownOptions: {
-        external: ['electron'],
-        output: { entryFileNames: 'verify.mjs' },
-      },
-    },
+  await buildCheck({
+    appRoot,
+    entry: 'tests/review-workspace/verify.ts',
+    outDir: temporary,
   });
   const child = spawn(electron, [join(temporary, 'verify.mjs')], {
     env: {

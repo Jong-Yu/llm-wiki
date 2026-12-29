@@ -16,7 +16,7 @@ from core.common.json_codec import canonical_json_bytes, canonical_json_hash
 from core.common.read_index import CanonicalIndexUnavailable
 from core.modules.documents.listing import CatalogChangedError, InvalidCursorError
 from core.modules.documents.store import WikiStore
-from core.modules.sources import contracts, queries
+from core.modules.sources import queries
 from core.modules.sources.contracts import SourceCorruptError
 from core.modules.sources.store import SourceStore
 
@@ -160,11 +160,13 @@ class SourceReadIndexTests(unittest.TestCase):
         self.source()
         self.list_sources(limit=1)
         self.summaries()
+        unexpected = self.root / "_sources" / "unexpected"
+        unexpected.mkdir()
         before = self.snapshot()
-        self.assertEqual(self.snapshot(), before)
-        (self.root / "_sources" / "unexpected").mkdir()
         with self.assertRaises(SourceCorruptError):
             self.list_sources()
+        self.assertEqual(self.snapshot(), before)
+        self.assertTrue(unexpected.is_dir())
 
     def test_legacy_catalog_is_cached_without_migration_and_duplicate_is_rejected(self):
         source = self.source()

@@ -3,8 +3,8 @@ import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
 import electron from 'electron';
+import { buildCheck } from '../testRuntime.mjs';
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const temporary = await realpath(
   await mkdtemp(join(tmpdir(), 'wiki-runtime-check-')),
@@ -25,26 +25,11 @@ try {
               : process.argv.includes('--verify')
                 ? ['verify']
                 : ['verify', 'lifetime', 'cli-connection', 'topic-wiki']) {
-    await build({
-      configFile: false,
-      root: appRoot,
-      logLevel: 'error',
-      resolve: {
-        alias: {
-          '@main': join(appRoot, 'src/main'),
-          '@contracts': join(appRoot, 'src/shared/contracts'),
-        },
-      },
-      ssr: { noExternal: true, external: ['electron'] },
-      build: {
-        ssr: join(appRoot, `tests/session-runtime/${target}.ts`),
-        outDir: temporary,
-        emptyOutDir: false,
-        rolldownOptions: {
-          external: ['electron'],
-          output: { entryFileNames: `${target}.mjs` },
-        },
-      },
+    await buildCheck({
+      appRoot,
+      entry: `tests/session-runtime/${target}.ts`,
+      outDir: temporary,
+      fileName: `${target}.mjs`,
     });
     const child = spawn(
       target === 'lifetime' ? electron : process.execPath,

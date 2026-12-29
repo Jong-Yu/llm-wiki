@@ -3,37 +3,21 @@
 from hashlib import sha256
 from io import BytesIO
 import json
-from pathlib import Path
-from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
 from zipfile import ZipFile
 
-from fastapi.testclient import TestClient
-from core.modules.access.policy import AccessPolicy
 from core.modules.documents.store import StorageBusyError
 from core.modules.templates.store import TemplateStore
-from core.runtime.application import create_application
-from core.tests.poc_access.fixtures import grant_test_membership
+from core.tests.poc_storage.fixtures import signed_in_server
 from core.tests.poc_templates.test_render import slides, workbook
-from tools.initialize_server import initialize_new_server
 
 
 class TemplateHTTP(unittest.TestCase):
     def setUp(self):
-        tmp = TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        paths = initialize_new_server(Path(tmp.name).resolve() / "server")
-        self.config = Path(paths["access_config"])
-        self.policy = AccessPolicy(self.config, Path(paths["tenant_root"]))
-        self.client = self.enterContext(TestClient(create_application(self.policy), base_url="http://127.0.0.1:8766"))
-        response = self.client.post("/api/v1/auth/signup", json={"name": "템플릿 사용자"})
-        self.assertEqual(response.status_code, 200, response.text)
-        self.user = response.json()["data"]
-        self.user = grant_test_membership(self.policy, self.user)
-        self.headers = {"Authorization": "Bearer " + self.user["token"]}
-        self.prefix = "/api/v1/tenants/" + self.user["default_tenant"] + "/templates"
+        signed_in_server(self, "템플릿 사용자")
+        self.prefix += "/templates"
 
     def create(self, *, filename="양식.txt", content=b"Title: {{title}}", request_id=None, instructions="정확히 작성하세요."):
         return self.client.post(self.prefix, headers=self.headers,

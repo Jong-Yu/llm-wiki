@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import react from '@vitejs/plugin-react';
 import electron from 'electron';
+import { buildCheck } from '../testRuntime.mjs';
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const temporary = await mkdtemp('/private/tmp/wiki-session-ui-');
 try {
@@ -21,21 +22,11 @@ try {
     plugins: [react()],
     build: { outDir: join(temporary, 'renderer') },
   });
-  await build({
-    configFile: false,
-    root: appRoot,
-    logLevel: 'error',
-    resolve: { alias },
-    ssr: { noExternal: true, external: ['electron'] },
-    build: {
-      ssr: join(appRoot, 'tests/ai-sessions/verify-ui.ts'),
-      outDir: temporary,
-      emptyOutDir: false,
-      rolldownOptions: {
-        external: ['electron'],
-        output: { entryFileNames: 'verify-ui.mjs' },
-      },
-    },
+  await buildCheck({
+    appRoot,
+    entry: 'tests/ai-sessions/verify-ui.ts',
+    outDir: temporary,
+    fileName: 'verify-ui.mjs',
   });
   const child = spawn(electron, [join(temporary, 'verify-ui.mjs')], {
     env: {

@@ -3,8 +3,8 @@ import { tmpdir } from 'node:os';
 import { spawn } from 'node:child_process';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { build } from 'vite';
 import electron from 'electron';
+import { buildCheck } from '../testRuntime.mjs';
 
 const appRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const temporary = await mkdtemp(
@@ -15,41 +15,33 @@ try {
     join(temporary, 'index.html'),
     '<!doctype html><title>Export checks</title>',
   );
+  // 인수로 하나만 고를 수 있습니다. 예: node tests/markdown-export/run.mjs diagrams
+  const only = process.argv[2];
+  const chosen = ['verify', 'diagrams'].filter(
+    (name) => !only || name === only,
+  );
   for (const [entry, filename, format] of [
     ['verify.ts', 'verify.mjs', 'es'],
     ['diagrams.ts', 'diagrams.mjs', 'es'],
     ['preload.ts', 'preload.cjs', 'cjs'],
   ]) {
-    await build({
-      configFile: false,
-      root: appRoot,
-      logLevel: 'error',
-      resolve: {
-        alias: {
-          '@main': join(appRoot, 'src/main'),
-          '@contracts': join(appRoot, 'src/shared/contracts'),
-          '@renderer': join(appRoot, 'src/renderer'),
-        },
-      },
-      ssr: { noExternal: true, external: ['electron'] },
-      build: {
-        ssr: join(appRoot, 'tests/markdown-export', entry),
-        outDir: temporary,
-        emptyOutDir: false,
-        rolldownOptions: {
-          external: ['electron'],
-          output: { entryFileNames: filename, format },
-        },
-      },
+    // preload는 verify 창만 씁니다.
+    if (
+      !chosen.includes(entry === 'preload.ts' ? 'verify' : entry.slice(0, -3))
+    )
+      continue;
+    await buildCheck({
+      appRoot,
+      entry: `tests/markdown-export/${entry}`,
+      outDir: temporary,
+      fileName: filename,
+      format,
     });
   }
-  // 인수로 하나만 고를 수 있습니다. 예: node tests/markdown-export/run.mjs diagrams
-  const only = process.argv[2];
-  for (const entry of ['verify.mjs', 'diagrams.mjs']) {
-    if (only && entry !== `${only}.mjs`) continue;
+  for (const name of chosen) {
     // Windows는 빈 값도 Node 모드로 읽으므로 변수를 지웁니다.
     const { ELECTRON_RUN_AS_NODE: _nodeMode, ...environment } = process.env;
-    const child = spawn(electron, [join(temporary, entry)], {
+    const child = spawn(electron, [join(temporary, `${name}.mjs`)], {
       cwd: appRoot,
       env: {
         ...environment,

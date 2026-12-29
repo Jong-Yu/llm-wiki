@@ -95,12 +95,25 @@ export const conversionReportSchema = z
       new Set(
         report.units.map((unit: { unit_id: string }): string => unit.unit_id),
       ).size === report.units.length &&
-      report.units.reduce(
-        (size: number, unit: { content: string }): number =>
-          size + new TextEncoder().encode(unit.content).byteLength,
-        0,
-      ) <= MAX_CONVERSION_TEXT_BYTES,
+      withinTextLimit(report.units),
   );
+/** 본문의 UTF-8 크기가 한도 안인지 봅니다. 한 글자는 3바이트를 넘지 않아 대부분은 길이만으로 압니다. */
+function withinTextLimit(units: { content: string }[]): boolean {
+  const characters = units.reduce(
+    (size: number, unit: { content: string }): number =>
+      size + unit.content.length,
+    0,
+  );
+  if (characters * 3 <= MAX_CONVERSION_TEXT_BYTES) return true;
+  const encoder = new TextEncoder();
+  return (
+    units.reduce(
+      (size: number, unit: { content: string }): number =>
+        size + encoder.encode(unit.content).byteLength,
+      0,
+    ) <= MAX_CONVERSION_TEXT_BYTES
+  );
+}
 export const conversionProgressSchema = z.object({
   stage: z.enum(['download', 'convert', 'submit']),
   completed: z.number().int().nonnegative(),
