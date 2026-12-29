@@ -50,6 +50,7 @@ import {
   analysisReadRequestSchema,
   analysisCancelRequestSchema,
   analysisExecuteRequestSchema,
+  registrationPreviewRequestSchema,
 } from '@contracts/analysis.contract';
 import {
   QUESTION_RUN_CHANNELS,
@@ -476,6 +477,14 @@ export async function createWebServices(
   );
   register(ANALYSIS_CHANNELS.start, 1, (value: unknown): Promise<unknown> =>
     analysis.start(analysisStartRequestSchema.parse(value)),
+  );
+  register(
+    ANALYSIS_CHANNELS.previewRegistration,
+    1,
+    (value: unknown): Promise<unknown> =>
+      analysis.previewRegistration(
+        registrationPreviewRequestSchema.parse(value),
+      ),
   );
   register(ANALYSIS_CHANNELS.read, 1, (value: unknown): Promise<unknown> =>
     analysis.read(analysisReadRequestSchema.parse(value)),

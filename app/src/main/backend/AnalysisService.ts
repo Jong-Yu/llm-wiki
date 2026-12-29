@@ -13,6 +13,7 @@ import {
   analysisJobSchema,
   analysisReceiptSchema,
   analysisInputLimitMessage,
+  registrationPreviewSchema,
 } from '@contracts/analysis.contract';
 import type {
   AnalysisCancelRequest,
@@ -27,6 +28,8 @@ import type {
   AnalysisReadRequest,
   AnalysisReceipt,
   AnalysisStartRequest,
+  RegistrationPreviewRequest,
+  RegistrationPreviewResult,
 } from '@contracts/analysis.contract';
 import type { ConnectionService } from './ConnectionService';
 import type { AnalysisContext } from './ConnectionService';
@@ -153,6 +156,9 @@ function registrationPayload(
     },
     document: request.targetDocument,
     title: registration.title,
+    ...(registration.baseRevision
+      ? { base_revision: registration.baseRevision }
+      : {}),
     ...(registration.conversionRef
       ? {
           conversion_ref: {
@@ -321,7 +327,7 @@ export class AnalysisService {
       schema: envelopeSchema,
       // 승인한 변환의 등록은 부분 전체와 선택한 보정을 다시 검증한다.
       timeoutMs:
-        path === 'analysis-jobs/registrations' && body?.conversion_ref
+        path.startsWith('analysis-jobs/registration') && body?.conversion_ref
           ? 60_000
           : undefined,
       changed,
@@ -848,6 +854,61 @@ export class AnalysisService {
       return detail;
     }
     return null;
+  }
+
+  /** 저장하지 않고 이 등록이 새 문서인지, 같은 문서를 이어 쓰는지와 바뀔 곳을 읽습니다. */
+  async previewRegistration(
+    request: RegistrationPreviewRequest,
+    expectedContext?: AnalysisContext,
+  ): Promise<RegistrationPreviewResult> {
+    const context = await this.#connection.analysisContext(
+      request.connectionId,
+      true,
+    );
+    if ('ok' in context) return context;
+    if (expectedContext && !this.#connection.isAnalysisCurrent(expectedContext))
+      return changed();
+    const response = await this.#api(
+      context,
+      'analysis-jobs/registration-preview',
+      {
+        source_ref: {
+          source_id: request.sourceId,
+          source_version: request.sourceVersion,
+          source_sha256: request.sourceSha256,
+          registration_revision: request.registrationRevision,
+        },
+        document: request.targetDocument,
+        title: request.title,
+        ...(request.conversionRef
+          ? {
+              conversion_ref: {
+                conversion_id: request.conversionRef.conversionId,
+                conversion_revision: request.conversionRef.conversionRevision,
+              },
+            }
+          : {}),
+      },
+    );
+    if (!response.ok) {
+      // 비교를 모르는 이전 서버에서는 지금까지처럼 새 문서로만 등록합니다. 겹치면 서버가 거절합니다.
+      if (response.error.status === 405)
+        return {
+          ok: true,
+          data: registrationPreviewSchema.parse({
+            status: 'new',
+            document: request.targetDocument,
+          }),
+        };
+      return response;
+    }
+    const parsed = registrationPreviewSchema.safeParse(response.value);
+    if (!parsed.success || parsed.data.document !== request.targetDocument)
+      return apiFailure(
+        'invalid_response',
+        '저장할 문서와 새 내용의 비교 결과를 확인할 수 없습니다.',
+      );
+    return { ok: true, data: parsed.data };
   }
 
   /** 명시된 원본·단일 문서로 한 번 접수한 뒤 기존 개인 AI 어댑터를 실행합니다. */

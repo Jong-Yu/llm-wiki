@@ -10,6 +10,8 @@ import type {
   AnalysisStartRequest,
   AnalysisDetailResult,
   AnalysisExecutionInspectionResult,
+  RegistrationPreviewRequest,
+  RegistrationPreviewResult,
 } from '@contracts/analysis.contract';
 import { connectionGateway } from '@renderer/platform/connection';
 import { sourceConversionGateway } from '@renderer/platform/sourceConversion';
@@ -151,6 +153,13 @@ export const importProcessingApi: ImportProcessingApi = {
   ): Promise<AnalysisDetailResult> =>
     scoped(scope, true, (): Promise<AnalysisDetailResult> =>
       analysisGateway.start(request),
+    ),
+  previewRegistration: (
+    scope: SourceConversionScope,
+    request: RegistrationPreviewRequest,
+  ): Promise<RegistrationPreviewResult> =>
+    scoped(scope, false, (): Promise<RegistrationPreviewResult> =>
+      analysisGateway.previewRegistration(request),
     ),
   conversionCancel: (
     scope: SourceConversionScope,

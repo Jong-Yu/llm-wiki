@@ -38,6 +38,7 @@ def freeze_base(jobs, registration, document, current_revision, source):
 def _sides(before, after):
     """바뀐 줄과 그 앞뒤 한 줄만 남긴다. 긴 절의 끝이 바뀌어도 바뀐 곳이 잘리지 않는다."""
     left, right = before.strip("\n").split("\n"), after.strip("\n").split("\n")
+    skipped = 0
     if before and after:
         head = 0
         while head < min(len(left), len(right)) and left[head] == right[head]:
@@ -45,9 +46,10 @@ def _sides(before, after):
         tail = 0
         while tail < min(len(left), len(right)) - head and left[-1 - tail] == right[-1 - tail]:
             tail += 1
+        skipped = max(head - 1, 0)
         left, right = (side[max(head - 1, 0):len(side) - max(tail - 1, 0)] for side in (left, right))
     texts = ["\n".join(side) for side in (left, right)]
-    return *(text[:MAX_SIDE_CHARACTERS] for text in texts), any(len(text) > MAX_SIDE_CHARACTERS for text in texts)
+    return *(text[:MAX_SIDE_CHARACTERS] for text in texts), any(len(text) > MAX_SIDE_CHARACTERS for text in texts), skipped
 
 
 def _title(section):
@@ -58,16 +60,25 @@ def _title(section):
 def compare(before, after):
     """두 본문을 절마다 견준다. 번호만 밀린 절과 목차는 바뀐 것으로 세지 않는다."""
     def sections(text):
-        return [value for start, end in numbered_sections.split(text)
-                if (value := text[start:end]).strip() and not numbered_sections.is_toc(value)]
-    old, new = sections(before), sections(after)
+        found, line = [], 0
+        for start, end in numbered_sections.split(text):
+            value = text[start:end]
+            if value.strip() and not numbered_sections.is_toc(value):
+                # 앞의 빈 줄은 비교에서 빼므로 화면의 줄 번호도 그만큼 뒤에서 시작한다.
+                found.append((value, line + len(value) - len(value.lstrip("\n"))))
+            line += value.count("\n")
+        return found
+    (old, old_lines), (new, new_lines) = (tuple(zip(*sections(text))) or ((), ()) for text in (before, after))
     shapes = [[numbered_sections.shape(value).rstrip() for value in side] for side in (old, new)]
     counts, changes = {"added": 0, "removed": 0, "changed": 0, "unchanged": 0}, []
 
-    def add(kind, left, right):
+    def add(kind, i, j):
         counts[kind] += 1
-        first, second, cut = _sides(left, right)
-        changes.append({"kind": kind, "title": _title(right or left), "before": first, "after": second, "truncated": cut})
+        left, right = "" if i is None else old[i], "" if j is None else new[j]
+        first, second, cut, skipped = _sides(left, right)
+        changes.append({"kind": kind, "title": _title(right or left), "before": first, "after": second, "truncated": cut,
+                        "before_line": 0 if i is None else old_lines[i] + skipped,
+                        "after_line": 0 if j is None else new_lines[j] + skipped})
 
     for tag, a, b, c, d in SequenceMatcher(None, *shapes, autojunk=False).get_opcodes():
         if tag == "equal":
@@ -86,10 +97,10 @@ def compare(before, after):
             pairs[rest[0][0]] = rest[1][0]
         for i in left:
             if i not in pairs:
-                add("removed", old[i], "")
+                add("removed", i, None)
         paired = {j: i for i, j in pairs.items()}
         for j in right:
-            add("changed", old[paired[j]], new[j]) if j in paired else add("added", "", new[j])
+            add("changed", paired[j], j) if j in paired else add("added", None, j)
     return {**counts, "changes": changes[:MAX_CHANGES], "truncated": len(changes) > MAX_CHANGES}
 
 

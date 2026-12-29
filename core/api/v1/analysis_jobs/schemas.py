@@ -31,6 +31,9 @@ class SectionChange(Model):
     title: str
     before: str
     after: str
+    # 본문에서 before·after가 시작하기 전의 줄 수
+    before_line: int
+    after_line: int
     truncated: bool
 
 

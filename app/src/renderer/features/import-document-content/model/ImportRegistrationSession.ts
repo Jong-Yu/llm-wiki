@@ -12,12 +12,14 @@ import {
   discardImportFile,
   confirmImportScope,
   findFreeTarget,
+  inspectTarget,
   importScopeKey,
   submitImport,
 } from '../api/importRegistration.api';
 import type {
   ImportReplacement,
   ImportScope,
+  TargetInspection,
 } from '../api/importRegistration.api';
 import {
   importDocumentSchema,
@@ -117,13 +119,24 @@ export class ImportRegistrationSession {
     const resolved = { ...values, targetDocument: targetWithNumber(base, 1) };
     const check = { status: 'checking' } as const;
     this.#update({ nameCheck: check });
-    const existence = await checkTargetExistence(
-      this.scope,
-      resolved.targetDocument,
-    );
+    const inspection: TargetInspection = this.replacement
+      ? await inspectTarget(this.scope, resolved.targetDocument)
+      : {
+          state: await checkTargetExistence(
+            this.scope,
+            resolved.targetDocument,
+          ),
+          source: null,
+        };
     if (this.#snapshot.nameCheck !== check || this.#snapshot.draft !== draft)
       return false;
-    if (existence === 'free') {
+    const existence = inspection.state;
+    // 같은 원본으로 만든 문서는 새 파일로 이어 씁니다. 저장하기 전에 바뀐 곳을 보이고 확인을 받습니다.
+    const linked =
+      inspection.state === 'exists' &&
+      !!inspection.source?.document &&
+      inspection.source.replacement.sourceId === this.replacement?.sourceId;
+    if (existence === 'free' || linked) {
       await this.submit(resolved);
       // 요청을 만들기 전 입력 검증에서 멈춘 경우도 확인 중 상태를 해제합니다.
       if (this.#snapshot.nameCheck === check) this.#update({ nameCheck: null });

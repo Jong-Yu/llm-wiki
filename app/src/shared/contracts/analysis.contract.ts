@@ -7,6 +7,7 @@ import { knowledgeValueSchema } from './knowledge.contract';
 export const ANALYSIS_CHANNELS = {
   list: 'analysis:list',
   start: 'analysis:start',
+  previewRegistration: 'analysis:preview-registration',
   read: 'analysis:read',
   cancel: 'analysis:cancel',
   inspectExecution: 'analysis:inspect-execution',
@@ -66,6 +67,8 @@ export const analysisStartRequestSchema = z.strictObject({
       conversionRef: z
         .strictObject({ conversionId: id, conversionRevision: revision })
         .optional(),
+      // 비교 화면에서 확인한 현재 문서의 판본입니다. 이 판본일 때만 같은 문서를 이어 씁니다.
+      baseRevision: revision.optional(),
     })
     .optional(),
   outputs: z
@@ -76,6 +79,46 @@ export const analysisStartRequestSchema = z.strictObject({
       (values: string[]): boolean => new Set(values).size === values.length,
     ),
 });
+export const registrationPreviewRequestSchema = z.strictObject({
+  connectionId: text,
+  sourceId: id,
+  sourceVersion: id,
+  sourceSha256: revision,
+  registrationRevision: revision,
+  targetDocument: text.refine(isDocumentPath),
+  title: z.string().trim().min(1).max(200),
+  conversionRef: z
+    .strictObject({ conversionId: id, conversionRevision: revision })
+    .optional(),
+});
+const count = z.number().int().nonnegative();
+export const registrationPreviewSchema = z.object({
+  /** new: 빈 이름, update: 같은 원본의 문서, occupied: 다른 문서가 쓰는 이름입니다. */
+  status: z.enum(['new', 'update', 'occupied']),
+  document: text,
+  base_revision: revision.nullable().default(null),
+  edited: z.boolean().default(false),
+  reviewed_count: count.default(0),
+  added: count.default(0),
+  removed: count.default(0),
+  changed: count.default(0),
+  unchanged: count.default(0),
+  changes: z
+    .array(
+      z.object({
+        kind: z.enum(['added', 'removed', 'changed']),
+        title: z.string(),
+        before: z.string(),
+        after: z.string(),
+        before_line: count,
+        after_line: count,
+        truncated: z.boolean(),
+      }),
+    )
+    .default([]),
+  truncated: z.boolean().default(false),
+  other_documents: z.array(text).default([]),
+});
 export const analysisJobSchema = z.object({
   registration: z
     .object({
@@ -84,6 +127,7 @@ export const analysisJobSchema = z.object({
       conversion_ref: z
         .object({ conversion_id: id, conversion_revision: revision })
         .nullable(),
+      base: z.object({ revision }).optional(),
     })
     .nullable()
     .optional(),
@@ -464,6 +508,17 @@ export type AnalysisExecutionInspection = z.infer<
 export type AnalysisExecutionInspectionResult = z.infer<
   typeof executionInspectionResultSchema
 >;
+const registrationPreviewResultSchema = z.discriminatedUnion('ok', [
+  z.object({ ok: z.literal(true), data: registrationPreviewSchema }),
+  z.object({ ok: z.literal(false), error }),
+]);
+export type RegistrationPreviewRequest = z.infer<
+  typeof registrationPreviewRequestSchema
+>;
+export type RegistrationPreview = z.infer<typeof registrationPreviewSchema>;
+export type RegistrationPreviewResult = z.infer<
+  typeof registrationPreviewResultSchema
+>;
 const pageResultSchema = z.discriminatedUnion('ok', [
   z.object({ ok: z.literal(true), data: analysisPageSchema }),
   z.object({ ok: z.literal(false), error }),
@@ -481,6 +536,9 @@ export type AnalysisPageResult = z.infer<typeof pageResultSchema>;
 export type AnalysisBridge = {
   list: (request: AnalysisListRequest) => Promise<AnalysisPageResult>;
   start: (request: AnalysisStartRequest) => Promise<AnalysisDetailResult>;
+  previewRegistration: (
+    request: RegistrationPreviewRequest,
+  ) => Promise<RegistrationPreviewResult>;
   read: (request: AnalysisReadRequest) => Promise<AnalysisDetailResult>;
   cancel: (request: AnalysisCancelRequest) => Promise<AnalysisDetailResult>;
   inspectExecution: (
@@ -498,6 +556,13 @@ export function parseAnalysisDetailResult(
 /** ページが部分取得なら、その情報も消さず画面へ渡します。 */
 export function parseAnalysisPageResult(value: unknown): AnalysisPageResult {
   return pageResultSchema.parse(value);
+}
+
+/** 등록하면 바뀔 곳의 조회 결과이며 저장을 뜻하지 않습니다. */
+export function parseRegistrationPreviewResult(
+  value: unknown,
+): RegistrationPreviewResult {
+  return registrationPreviewResultSchema.parse(value);
 }
 
 /** 실행 준비 확인도 조회 결과이며 모델 실행이나 저장 성공을 뜻하지 않습니다. */

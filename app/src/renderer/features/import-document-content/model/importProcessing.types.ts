@@ -3,6 +3,9 @@ import type {
   AnalysisDetail,
   AnalysisDetailResult,
   AnalysisExecutionInspectionResult,
+  RegistrationPreview,
+  RegistrationPreviewRequest,
+  RegistrationPreviewResult,
 } from '@contracts/analysis.contract';
 import type {
   SourceConversionRun,
@@ -46,6 +49,7 @@ export type ImportProcessingSnapshot = {
     | 'conversion_unconfirmed'
     | 'planning'
     | 'planning_unconfirmed'
+    | 'update_review'
     | 'ready'
     | 'running'
     | 'partial'
@@ -55,6 +59,8 @@ export type ImportProcessingSnapshot = {
   message: string;
   error: string | null;
   conversion: SourceConversionRun | null;
+  /** 같은 문서를 새 내용으로 이어 쓰기 전에 사용자가 확인할 비교입니다. */
+  update: RegistrationPreview | null;
   detail: AnalysisDetail | null;
   canRetryConversion: boolean;
   canPrepare: boolean;
@@ -87,6 +93,10 @@ export type ImportProcessingApi = {
     scope: SourceConversionScope,
     request: AnalysisStartRequest,
   ) => Promise<AnalysisDetailResult>;
+  previewRegistration: (
+    scope: SourceConversionScope,
+    request: RegistrationPreviewRequest,
+  ) => Promise<RegistrationPreviewResult>;
   inspectJob: (
     scope: SourceConversionScope,
     jobId: string,

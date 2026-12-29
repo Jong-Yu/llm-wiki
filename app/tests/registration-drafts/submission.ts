@@ -225,6 +225,7 @@ export async function verifySubmissionRecovery(): Promise<void> {
         published += 1;
       },
       onPhase: (): void => {},
+      confirmUpdate: async (): Promise<null> => null,
       persist: async (value: RegistrationSubmissionSnapshot): Promise<void> => {
         snapshot = structuredClone(value);
       },
@@ -255,6 +256,7 @@ export async function verifySubmissionRecovery(): Promise<void> {
     assert.ok(saved.pending);
     const pendingId = saved.pending.request.requestId;
     const pendingRevision = saved.pending.request.expectedRevision;
+    if (lost === 'approve') await verifyUpdateAnswers(options, detail, revision);
     connectionId = 'reconnected-session';
     const restoredOptions = {
       ...options,
@@ -326,4 +328,53 @@ export async function verifySubmissionRecovery(): Promise<void> {
   console.log(
     'Submission restart: correction/decision/approval/continue response loss replays original IDs and basis with reauthenticated connection; foreign source/report/account rejected.',
   );
+}
+
+/** 이미 있는 문서를 이어 쓸 때 사용자의 답과 거절 뒤 재비교가 등록 요청에 그대로 반영되는지 확인합니다. */
+async function verifyUpdateAnswers(
+  options: Options,
+  detail: Detail,
+  revision: string,
+): Promise<void> {
+  const approved = structuredClone(detail);
+  approved.workflow.state = 'approved';
+  const sent: Array<string | undefined> = [];
+  const answers: Array<string | false> = [false, revision, 'e'.repeat(64)];
+  let rejected = false;
+  const submission = new RegistrationContentSubmission({
+    ...options,
+    detail: approved,
+    drafts: [],
+    api: {
+      ...options.api,
+      continue: async (
+        request: NotificationContinueRequest,
+      ): Promise<NotificationContinueResult> => {
+        sent.push(request.baseRevision);
+        if (!rejected) {
+          rejected = true;
+          return {
+            ok: false,
+            error: { code: 'document_changed', message: '바뀜', status: 409 },
+          };
+        }
+        return {
+          ok: true,
+          data: {
+            workflow: structuredClone(approved.workflow),
+            jobId: '6'.repeat(32),
+            started: true,
+          },
+        };
+      },
+    },
+    confirmUpdate: async (): Promise<string | false> =>
+      answers.shift() ?? false,
+    persist: async (): Promise<void> => {},
+  });
+  assert.equal(await submission.submit(), null);
+  assert.deepEqual(sent, []);
+  await assert.rejects(submission.submit(), /문서가 바뀌어 저장하지 않았습니다/);
+  assert.equal(await submission.submit(), '6'.repeat(32));
+  assert.deepEqual(sent, [revision, 'e'.repeat(64)]);
 }

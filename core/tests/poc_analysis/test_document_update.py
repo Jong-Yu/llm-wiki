@@ -162,6 +162,8 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(change["before"], "849번째 규칙\n850번째 규칙\n851번째 규칙")
         self.assertEqual(change["after"], "849번째 규칙\n850번째 바뀐 규칙\n851번째 규칙")
         self.assertFalse(change["truncated"])
+        body = deck(TITLES, {TITLES[3]: lines}).split("\n")
+        self.assertEqual(body[change["before_line"]], "849번째 규칙")
 
 
 class ShiftedPartTests(unittest.TestCase):

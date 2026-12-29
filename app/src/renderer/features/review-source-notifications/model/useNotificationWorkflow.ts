@@ -3,6 +3,7 @@ import type {
   NotificationInspectionResult,
   NotificationRecoverImagesResult,
 } from '@contracts/notifications.contract';
+import type { RegistrationPreview } from '@contracts/analysis.contract';
 import type { SourceConversionScope } from '@contracts/sourceConversion.contract';
 import { registrationDraftSchema } from '@contracts/registrationDrafts.contract';
 import type {
@@ -10,7 +11,10 @@ import type {
   RegistrationContentOrigins,
 } from '@contracts/registrationDrafts.contract';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import { notificationsApi } from '../api/notifications.api';
+import {
+  notificationsApi,
+  registrationPreviewApi,
+} from '../api/notifications.api';
 import {
   notificationAccessLost,
   notificationSession,
@@ -28,6 +32,7 @@ import type {
   ContentDraft,
   SubmissionPhase,
   RegistrationSubmissionSnapshot,
+  UpdateConfirmation,
 } from './RegistrationContentSubmission';
 
 type Inspection = Extract<NotificationInspectionResult, { ok: true }>['data'];
@@ -50,6 +55,9 @@ type EditValues = {
 };
 export type WorkflowModel = {
   detail: NotificationDetail | null;
+  /** 이어 쓸 문서의 비교입니다. 답을 받을 때까지 제출이 멈춰 있습니다. */
+  update: RegistrationPreview | null;
+  settleUpdate: (answer: UpdateConfirmation) => void;
   inspection: Inspection | null;
   readinessError: string | null;
   error: string | null;
@@ -134,6 +142,10 @@ export function useNotificationWorkflow(
   const accessGeneration = useRef(0);
   const accessBlocked = useRef(false);
   const submission = useRef<RegistrationContentSubmission | null>(null);
+  const [update, setUpdate] = useState<RegistrationPreview | null>(null);
+  const answerUpdate = useRef<((answer: UpdateConfirmation) => void) | null>(
+    null,
+  );
   const draft = useRegistrationDraft(
     detail
       ? {
@@ -503,6 +515,63 @@ export function useNotificationWorkflow(
     }
   }, [active, cancelRecovery]);
 
+  /** 비교 화면의 답을 기다리던 제출에 한 번만 전달합니다. */
+  const settleUpdate = useCallback((answer: UpdateConfirmation): void => {
+    const settle = answerUpdate.current;
+    answerUpdate.current = null;
+    if (live.current) setUpdate(null);
+    settle?.(answer);
+  }, []);
+  // 화면을 떠나면 확인하지 않은 것으로 끝내 저장을 시작하지 않습니다.
+  useEffect(
+    (): (() => void) => (): void => {
+      answerUpdate.current?.(false);
+      answerUpdate.current = null;
+    },
+    [],
+  );
+
+  /** 저장할 문서가 이미 있으면 바뀔 곳을 띄우고 사용자의 답을 기다립니다. */
+  async function confirmUpdate(
+    workflow: NotificationDetail['workflow'],
+    targetDocument: string,
+  ): Promise<UpdateConfirmation> {
+    const source = workflow.source_ref;
+    const result = await registrationPreviewApi.previewRegistration({
+      connectionId: requestScope.connectionId,
+      sourceId: source.source_id,
+      sourceVersion: source.source_version,
+      sourceSha256: source.source_sha256,
+      registrationRevision: source.registration_revision,
+      targetDocument,
+      title: workflow.title.slice(0, 200),
+      ...(workflow.conversion_ref
+        ? {
+            conversionRef: {
+              conversionId: workflow.conversion_ref.conversion_id,
+              conversionRevision: workflow.conversion_ref.conversion_revision,
+            },
+          }
+        : {}),
+    });
+    if (!live.current) return false;
+    if (!result.ok) {
+      if (notificationAccessLost(result.error)) invalidate();
+      throw new Error(result.error.message);
+    }
+    if (result.data.status === 'occupied')
+      throw new Error(
+        `‘${targetDocument}’은 다른 자료로 만든 문서가 쓰는 이름이라 저장하지 않았습니다. 그 문서의 이름을 바꾼 뒤 다시 시도해 주세요.`,
+      );
+    if (result.data.status !== 'update') return null;
+    return new Promise<UpdateConfirmation>(
+      (resolve: (answer: UpdateConfirmation) => void): void => {
+        answerUpdate.current = resolve;
+        setUpdate(result.data);
+      },
+    );
+  }
+
   /** 최초 내용·판본을 고정한 조정기를 재사용해 중간 실패 후 성공한 저장을 반복하지 않습니다. */
   async function submit(
     drafts: ContentDraft[],
@@ -562,6 +631,7 @@ export function useNotificationWorkflow(
           onAccessLost: invalidate,
           onDetail: setDetail,
           onPhase: setPhase,
+          confirmUpdate,
           persist,
         };
         submission.current = saved
@@ -622,6 +692,8 @@ export function useNotificationWorkflow(
 
   return {
     detail,
+    update,
+    settleUpdate,
     conflict,
     inspection,
     readinessError,

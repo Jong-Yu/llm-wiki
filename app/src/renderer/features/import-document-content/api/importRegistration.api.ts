@@ -344,6 +344,8 @@ export async function chooseImportFiles(
 
 /** 같은 이름 문서의 원본입니다. 새 버전으로 올릴 때 쓰는 교체 기준과 현재 버전 수를 담습니다. */
 export type ExistingSource = {
+  /** 이 원본으로 만든 것이 확인된 문서입니다. 제목으로만 찾은 원본이면 null입니다. */
+  document: string | null;
   replacement: ImportReplacement;
   versionCount: number;
   updatedAt: string;
@@ -390,6 +392,7 @@ async function findSourceByTitle(
     const only = !truncated && matches.length === 1 ? matches[0] : undefined;
     if (!only) return null;
     return {
+      document: null,
       replacement: {
         sourceId: only.source_id,
         sourceVersion: only.current_version,
@@ -454,6 +457,7 @@ export async function inspectTarget(
     return {
       state: 'exists',
       source: {
+        document,
         replacement: {
           sourceId: data.sourceId,
           sourceVersion: data.currentVersion,

@@ -18,7 +18,10 @@ import type {
   AnalysisExecutionInspectionResult,
   AnalysisDetail,
 } from '@contracts/analysis.contract';
-import { analysisDetailSchema } from '@contracts/analysis.contract';
+import {
+  analysisDetailSchema,
+  registrationPreviewSchema,
+} from '@contracts/analysis.contract';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { open, readFile, writeFile, rename, readdir } from 'node:fs/promises';
@@ -568,7 +571,14 @@ async function verify(): Promise<void> {
       let registrations = 0;
       let executions = 0;
       const api: ImportProcessingApi = {
-        conversionRead: async (): Promise<never> => {
+        previewRegistration: async (_scope, request) => ({
+      ok: true,
+      data: registrationPreviewSchema.parse({
+        status: 'new',
+        document: request.targetDocument,
+      }),
+    }),
+    conversionRead: async (): Promise<never> => {
           throw new Error('TXT/MD must not duplicate conversion');
         },
         conversionStart: async (): Promise<never> => {
@@ -643,7 +653,14 @@ async function verify(): Promise<void> {
       let registrations = 0;
       let executions = 0;
       const api: ImportProcessingApi = {
-        conversionRead: async (): Promise<never> => {
+        previewRegistration: async (_scope, request) => ({
+      ok: true,
+      data: registrationPreviewSchema.parse({
+        status: 'new',
+        document: request.targetDocument,
+      }),
+    }),
+    conversionRead: async (): Promise<never> => {
           throw new Error('MD must not convert');
         },
         conversionStart: async (): Promise<never> => {
@@ -774,7 +791,14 @@ async function verify(): Promise<void> {
       let registrations = 0;
       let executions = 0;
       const api: ImportProcessingApi = {
-        conversionRead: async () => ({
+        previewRegistration: async (_scope, request) => ({
+      ok: true,
+      data: registrationPreviewSchema.parse({
+        status: 'new',
+        document: request.targetDocument,
+      }),
+    }),
+    conversionRead: async () => ({
           ok: true,
           data:
             starts === 0

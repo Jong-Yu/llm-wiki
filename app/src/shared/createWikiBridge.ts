@@ -282,6 +282,7 @@ import {
   parseAnalysisDetailResult,
   parseAnalysisExecutionInspectionResult,
   parseAnalysisPageResult,
+  parseRegistrationPreviewResult,
 } from '@contracts/analysis.contract';
 import type {
   AnalysisCancelRequest,
@@ -292,6 +293,8 @@ import type {
   AnalysisPageResult,
   AnalysisReadRequest,
   AnalysisStartRequest,
+  RegistrationPreviewRequest,
+  RegistrationPreviewResult,
 } from '@contracts/analysis.contract';
 import {
   SOURCE_CHANNELS,
@@ -937,6 +940,13 @@ export function createWikiBridge(
       ): Promise<AnalysisDetailResult> =>
         parseAnalysisDetailResult(
           await invoke(ANALYSIS_CHANNELS.start, request),
+        ),
+      /** 저장하지 않고 이 등록이 문서에서 바꿀 곳만 조회합니다. */
+      previewRegistration: async (
+        request: RegistrationPreviewRequest,
+      ): Promise<RegistrationPreviewResult> =>
+        parseRegistrationPreviewResult(
+          await invoke(ANALYSIS_CHANNELS.previewRegistration, request),
         ),
       /** CLI 출력과 별도로 서버 저장 상태를 확인합니다. */
       read: async (

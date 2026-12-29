@@ -20,6 +20,7 @@ import {
   writeProcessJournal,
 } from '@main/backend/processRecovery';
 import { verifyImportProcessing } from './import-processing';
+import { verifyUpdateReview } from './update-review';
 import { verifyNotificationDelivery } from './notification-delivery';
 import { verifyPageCorrections } from './page-corrections';
 import { verifyPageOcr } from './page-ocr';
@@ -1480,6 +1481,10 @@ try {
   await verifyEmptyConversion(failure);
   await verifyLateCancel();
   await verifyImportProcessing(first, failure, reconciled.data.analysis, {
+    connectionId: context.active.connectionId,
+    ...session().expectedScope,
+  });
+  await verifyUpdateReview(first, reconciled.data.analysis, {
     connectionId: context.active.connectionId,
     ...session().expectedScope,
   });
