@@ -158,8 +158,7 @@ def _publish(owner, cid, encoded, existing, cleanup):
     owner.store._mkdir(path.parent)
     with owner.store._staged_file(path.parent, encoded, cleanup) as staged:
         if existing:
-            os.replace(staged.path, path)
-            staged.consumed = True
+            staged.replace(path)
         else:
             os.link(staged.path, path)
 

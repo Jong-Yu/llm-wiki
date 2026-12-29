@@ -14,7 +14,6 @@ from core.api.operations import body_schema
 from core.api.schemas import Envelope
 from core.modules.access.admin import AdminService
 from core.modules.access.auth import AuthError
-from core.modules.access.policy import PolicyError
 from .schemas import AccessRequest, CreateWorkspace, HistoryQuery, RemoveMembership, RenameWorkspace, SetMembership
 
 router = APIRouter(tags=["admin"])
@@ -22,16 +21,9 @@ Response = Envelope[dict[str, JsonValue]]
 WorkspacePath = Annotated[str, Path(pattern=r"^[a-z][a-z0-9_-]{0,63}$")]
 
 
-def _service(request):
-    auth = getattr(request.app.state, "auth", None)
-    if auth is None:
-        raise PolicyError()
-    return AdminService(auth)
-
-
 async def _run(request, operation):
     try:
-        value = await run_owned_thread(lambda: operation(_service(request)))
+        value = await run_owned_thread(lambda: operation(AdminService(request.app.state.auth)))
     except AuthError as error:
         return error_response(error.status, error.code, error.message)
     return JSONResponse(envelope(value), headers={"Cache-Control": "no-store"})

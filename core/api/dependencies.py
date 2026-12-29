@@ -35,9 +35,8 @@ def authorize_source(request: Request, tenant: str, token: Annotated[str, Depend
         return request.app.state.policy.authorize(token, tenant, "source_write")
 
 
-# scope 객체의 필요한 속성만 응답용 dict로 옮긴다. getattr(scope, name)은 이름으로 속성을 읽는다.
-def access_value(scope):
-    return access_dict(scope)
+# scope 객체에서 응답에 넣을 접근 정보만 dict로 옮긴다.
+access_value = access_dict
 
 
 # 목록 페이지를 같은 사용자/관점/정책 범위에 묶을 지문을 만든다. 접근 권한 자체는 아니다.

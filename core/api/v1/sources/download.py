@@ -22,8 +22,7 @@ class OriginalResponse(StreamingResponse):
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         }
-        # ArtifactResponse도 열린 descriptor의 수명주기를 재사용한다.
-        # source 등록 형식 검증은 별도이며, 산출물 bin은 일반 바이너리로 보낸다.
+        # 원본과 템플릿 파일이 함께 쓴다. 모르는 형식은 일반 바이너리로 보낸다.
         media_type = SOURCE_MEDIA_TYPES.get(extension, "application/octet-stream")
         super().__init__(self.chunks(), media_type=media_type, headers=headers)
 

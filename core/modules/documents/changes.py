@@ -3,7 +3,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 import json
-import os
 import re
 from uuid import uuid4
 
@@ -131,8 +130,7 @@ def _write(store, document, ledger, cleanup_failures, *, recovering=False):
     store._mkdir(path.parent)
     with store._staged_file(path.parent, raw, cleanup_failures) as staged:
         store._check_path(path)
-        os.replace(staged.path, path)
-        staged.consumed = True
+        staged.replace(path)
 
 
 def _status(store, document, entry, revision):

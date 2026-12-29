@@ -38,8 +38,6 @@ class InvalidCursorError(ValueError):
 class CatalogChangedError(Exception):
     """첫 페이지부터 최신 목록을 다시 읽어야 하는 관측 기준 변경."""
 
-    requires_refresh = True
-
 
 def _json_bytes(value):
     return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
@@ -126,8 +124,7 @@ def _scan(store):
                     info = store._document_path(store.wiki_dir, document).lstat()
                     if not stat.S_ISREG(info.st_mode):
                         return None
-                    by_path[document] = [document, info.st_dev, info.st_ino, info.st_size,
-                                         info.st_mtime_ns, info.st_ctime_ns]
+                    by_path[document] = _file_record(document, info)
             except (OSError, ValueError):
                 return None
         previous["listing"] = ([by_path[key] for key in sorted(by_path)], skipped, scanned, truncated)
@@ -136,6 +133,11 @@ def _scan(store):
     value = observation(store, "wiki", "document_files", load, update=update,
                         cacheable=lambda value: not value["listing"][1] and not value["listing"][3])
     return value["listing"]
+
+
+def _file_record(document, info):
+    """목록 판본의 재료다. 항목과 순서를 바꾸면 이어 읽던 목록이 끊긴다."""
+    return [document, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns]
 
 
 def _scan_files(store, *, directories=None):
@@ -170,9 +172,10 @@ def _scan_files(store, *, directories=None):
                     increment("scanned")
                     entries_seen += 1
                     names.append(entry.name)
+            names.sort()
             if directories is not None:
-                directories[prefix] = sorted(names)
-            for name in sorted(names):
+                directories[prefix] = names
+            for name in names:
                 document = f"{prefix}/{name}" if prefix else name
                 try:
                     info = os.stat(name, dir_fd=descriptor, follow_symlinks=False)
@@ -184,8 +187,7 @@ def _scan_files(store, *, directories=None):
                         if not stat.S_ISREG(info.st_mode):
                             skip(document, "invalid_document")
                         else:
-                            records.append([document, info.st_dev, info.st_ino, info.st_size,
-                                            info.st_mtime_ns, info.st_ctime_ns])
+                            records.append(_file_record(document, info))
                 except (OSError, ValueError) as error:
                     skip(document, _error_code(error))
                 if truncated:
@@ -199,12 +201,12 @@ def _scan_files(store, *, directories=None):
     return records, skipped, entries_seen, truncated
 
 
-def _indexed_keys(store, namespace, scope, entries, *, after, limit, reverse=False):
+def _indexed_keys(store, namespace, scope, entries, *, after, limit):
     """검증된 목록의 키를 SQL로 페이지화하며 인덱스 장애에서는 기존 조회로 복귀한다."""
     try:
         with read_index(store) as index:
             index.sync(namespace, scope, entries, lambda key: {"key": key})
-            return [key for key, _ in index.page(namespace, scope, after=after, limit=limit, reverse=reverse)]
+            return [key for key, _ in index.page(namespace, scope, after=after, limit=limit)]
     except CanonicalIndexUnavailable as error:
         cache_event("fallback", error.reason)
         return None

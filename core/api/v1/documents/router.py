@@ -113,7 +113,7 @@ def documents(query: Annotated[CatalogueQuery, Query()], scope: Annotated[Access
 
 @router.get("/documents/content", response_model=Envelope[DocumentContent])
 def content(query: Annotated[ContentQuery, Query()], scope: Annotated[AccessScope, Depends(authorized)]):
-    """상대 .md 경로의 최신 전체 본문과 같은 바이트의 revision을 읽는다."""
+    """상대 .md 경로의 최신 전체 본문을 민감한 값만 가려 읽는다. revision은 저장된 원문의 판본이다."""
     with scope.store._write_lock():
         snapshot = scope.store.read(query.document)
         return masked_envelope({"document": query.document, "content": snapshot.content,

@@ -8,7 +8,6 @@
 # 검토 이력이 있는 문서는 검토 상태 버전도 대조해야 하므로 원문 revision만으로 재생성을 승인하지 않는다.
 
 from hashlib import sha256
-import os
 from pathlib import Path
 import stat
 from uuid import uuid4
@@ -133,8 +132,7 @@ class OntologyStore:
                     before_change(self.store, "wiki", path.relative_to(self.store.data_dir).as_posix())
                     self.store._mkdir(path.parent)
                     with self.store._staged_file(path.parent, encoded, cleanup_failures) as staged:
-                        os.replace(staged.path, path)
-                        staged.consumed = True
+                        staged.replace(path)
         except Exception as error:
             if cleanup_failures:
                 error.cleanup_failures = tuple(cleanup_failures)

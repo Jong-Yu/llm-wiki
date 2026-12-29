@@ -105,7 +105,7 @@ def _mixed(value):
     return letters and bool(re.search(r"\d", value)) or bool(re.search(r"[!@#$%^&*+=?~]", value)) and bool(re.search(r"\w", value))
 
 
-def _secret(value, *, key=False, after="", strict=False, quoted=False):
+def _secret(value, *, key, after="", strict, quoted=False):
     """이름표 뒤의 후보가 실제 값인지 판단한다. strict는 이름표와 값 사이에 구분 기호가 없는 자리다."""
     if len(value) < (8 if key else 4) or _described(value) or _CODE_ID.fullmatch(value) or _MARK.search(value):
         return False
@@ -156,11 +156,11 @@ class _Masker:
         offset = match.start()
         return match[0][:start - offset] + self.label(KEY if key else PASSWORD, value) + match[0][end - offset:]
 
-    def _plain(self, kind, *, check=True):
+    def _plain(self, kind):
         def replace(match):
             value = match["plain"] if kind == KEY else _candidate(match["plain"])
-            if check and (_described(value) or len(value) < 3 or _MARK.search(value)
-                          or re.fullmatch(r"(?i:pass(?:word|wd)?|pwd?|secret)", value)):
+            if (_described(value) or len(value) < 3 or _MARK.search(value)
+                    or re.fullmatch(r"(?i:pass(?:word|wd)?|pwd?|secret)", value)):
                 return match[0]
             start = match.start("plain") - match.start()
             return match[0][:start] + self.label(kind, value) + match[0][start + len(value):]

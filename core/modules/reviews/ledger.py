@@ -9,7 +9,6 @@
 from datetime import datetime
 from copy import deepcopy
 import json
-import os
 from core.common.read_changes import before_change
 from core.common.json_codec import canonical_json_bytes as _encode, canonical_json_hash as _hash
 from core.modules.ontology.snapshots import _unique_object, _reject_constant
@@ -143,7 +142,6 @@ def _commit_locked(self, document, ledger, cleanup_failures):
     before_change(self.store, "wiki", path.relative_to(self.store.data_dir).as_posix())
     self.store._mkdir(path.parent)
     with self.store._staged_file(path.parent, encoded, cleanup_failures) as staged:
-        os.replace(staged.path, path)
-        staged.consumed = True
+        staged.replace(path)
     return encoded
 

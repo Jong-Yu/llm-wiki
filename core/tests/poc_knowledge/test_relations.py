@@ -137,7 +137,7 @@ class RelationTests(KnowledgeFixture, unittest.TestCase):
             with self.assertRaises(ValueError): self.relations.create('a.md', **payload)
             self.assertEqual(tree, self.tree())
         payload = self.payload(); tree = self.tree()
-        with patch('core.modules.reviews.ledger.os.replace', side_effect=OSError('isolated failure')):
+        with patch('core.modules.documents.store.os.replace', side_effect=OSError('isolated failure')):
             with self.assertRaises(OSError): self.relations.create('a.md', **payload)
         self.assertEqual(tree, self.tree())
         def denied(): raise AccessDenied()

@@ -48,7 +48,7 @@ class TrashPurgeTests(unittest.TestCase):
         self.assertFalse(history.exists())
         self.assertEqual(trash.list_trash(self.store)["items"], [])
         self.assertTrue(trash.is_deleted(self.store, "folder/a.md"))
-        self.assertFalse(trash.is_trashed(self.store, "folder/a.md"))
+        self.assertFalse((trash.directory(self.store, "folder/a.md") / "content.md").exists())
         self.assertEqual(self.store.read("keep.md").content, self.keep)
         log = (self.root / "_trash" / "purge-log.jsonl").read_text(encoding="utf-8").splitlines()
         entry = json.loads(log[0])
@@ -110,7 +110,7 @@ class TrashPurgeTests(unittest.TestCase):
             raise OSError("기록 직후 중단")
         with patch.object(trash, "log_purge", side_effect=interrupted), self.store._write_lock():
             self.assertTrue(trash.purge_expired(self.store, self.later(31))["failed"])
-        self.assertTrue(trash.is_trashed(self.store, document))
+        self.assertTrue((trash.directory(self.store, document) / "content.md").exists())
         self.assertEqual(trash.list_trash(WikiStore(self.root))["purged"], 1)
         self.assertEqual(len((self.root / "_trash/purge-log.jsonl").read_text().splitlines()), 1)
 

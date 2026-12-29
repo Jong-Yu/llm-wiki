@@ -543,11 +543,11 @@ class KnowledgeStorageTests(KnowledgeFixture, unittest.TestCase):
         before = self.tree()
         def fail(_src, _dest):
             raise OSError("injected publication failure")
-        with patch("core.modules.ontology.store.os.replace", side_effect=fail):
+        with patch("core.modules.documents.store.os.replace", side_effect=fail):
             with self.assertRaises(OSError):
                 self.generate(force_generation=True, expected_state_revision=accepted["state_revision"])
         self.assertEqual(self.tree(), before)
-        with patch("core.modules.reviews.ledger.os.replace", side_effect=fail):
+        with patch("core.modules.documents.store.os.replace", side_effect=fail):
             with self.assertRaises(OSError):
                 self.reviews.undo("a.md", event_id=accepted["event_id"], expected_state_revision=accepted["state_revision"], reason="undo", actor=ACTOR)
         self.assertEqual(self.tree(), before)
@@ -1109,7 +1109,7 @@ class CorrespondenceStorageTests(KnowledgeFixture, unittest.TestCase):
         with self.assertRaises(CorrespondenceConflictError):
             revoked.review(cid, "defer", detail["state_revision"], "changed access")
         before = self.tree()
-        with patch("core.modules.correspondences.ledger.os.replace", side_effect=OSError("injected failure")):
+        with patch("core.modules.documents.store.os.replace", side_effect=OSError("injected failure")):
             with self.assertRaises(OSError):
                 owner.review(cid, "defer", detail["state_revision"], "test")
         self.assertEqual(self.tree(), before)

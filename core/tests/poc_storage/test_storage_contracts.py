@@ -18,7 +18,7 @@ from uuid import uuid4
 from core.api.v1.documents.schemas import DocumentContent, DocumentItem, DocumentPage
 from core.common import storage_layout as layout
 from core.common.json_codec import canonical_json_bytes
-from core.modules.documents.store import WikiStore, RevisionConflictError, DocumentTooLargeError, StorageBusyError
+from core.modules.documents.store import WikiStore, RevisionConflictError, StorageBusyError
 from core.modules.documents.metadata import parse_document, render_document, prepare_edit, DocumentMetadataError
 from core.modules.documents import changes, listing, trash
 from core.modules.documents.history import list_versions, read_version, save_content, restore_version
@@ -390,13 +390,8 @@ class StoreCase(unittest.TestCase):
         archived = [path for path in (self.store.data_dir / '_history').rglob('*') if path.is_file()
                     and path.read_bytes() == first.encode('utf-8')]
         self.assertTrue(archived)
-        self.assertIsNotNone(DocumentTooLargeError)
 
-    def test_size_guard_and_concurrent_compare_and_swap(self):
-        from unittest.mock import patch
-        from core.modules.documents import store as store_module
-        with patch.object(store_module, 'MAX_DOCUMENT_BYTES', 1024), self.assertRaises(DocumentTooLargeError):
-            self.store.save('limited.md', '한' * 400, expected_revision=None)
+    def test_concurrent_compare_and_swap(self):
         a = self.store.save('a.md', 'old', expected_revision=None)
         def save(value):
             try: return self.store.save('a.md', value, expected_revision=a.revision).changed

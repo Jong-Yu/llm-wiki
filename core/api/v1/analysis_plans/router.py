@@ -1,10 +1,10 @@
-"""화면 변경 없이 원본 변환 보고·분석 범위와 실행 인계 API를 제공한다."""
+"""원본 변환 보고의 저장·조회, 부분 보고와 전체 확정 API를 제공한다."""
 
 from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import JsonValue
 from core.api.dependencies import authorized, credential, access_value, envelope
-from core.api.operations import json_operation, body_schema, reauthorize
+from core.api.operations import json_operation, body_schema, commit_guard
 from core.api.schemas import Envelope
 from core.modules.analysis_plans.store import PlanStore
 from .schemas import Profile, CreateConversion, CreateConversionPart, CompleteConversionParts
@@ -19,20 +19,13 @@ def service(scope, request):
     return PlanStore(scope.store, access_value(scope), rulesets=request.app.state.rulesets)
 
 
-def guard(scope, request, token, permission="source_write"):
-    """최종 불변 공개/원본 접수 직전에 현재 권한을 다시 확인할 함수를 만든다."""
-    def current():
-        return access_value(reauthorize(request, scope.tenant, token, permission, scope.profile_id, expected=scope))
-    return current
-
-
 @router.post("/analysis-conversions", status_code=201, response_model=Response,
              responses={200: {"model": Response}}, openapi_extra=body_schema(CreateConversion))
 async def conversion(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
     """개인 PC가 보고한 PDF/OCR/셀 단위 문자를 원본 hash와 연결해 보관한다."""
     return await json_operation(request, tenant, token, CreateConversion, "source_write",
         lambda scope, value: service(scope, request).conversion(
-            value.model_dump(exclude={"profile"}), guard(scope, request, token)), created=True)
+            value.model_dump(exclude={"profile"}), commit_guard(request, scope.tenant, token, "source_write", scope)), created=True)
 
 
 @router.get("/analysis-conversions/{conversion_id}", response_model=Response)
@@ -47,7 +40,7 @@ async def conversion_part(request: Request, tenant: str, token: Annotated[str, D
     """부분 보고는 불변 보관만 하며 전체 완료나 새 알림을 게시하지 않는다."""
     return await json_operation(request, tenant, token, CreateConversionPart, 'source_write',
         lambda scope, value: service(scope, request).conversion(
-            value.model_dump(exclude={"profile"}), guard(scope, request, token), part=True), created=True)
+            value.model_dump(exclude={"profile"}), commit_guard(request, scope.tenant, token, "source_write", scope), part=True), created=True)
 
 
 @router.get('/analysis-conversion-parts/{part_id}', response_model=Response)
@@ -63,4 +56,4 @@ async def complete_conversion_parts(request: Request, tenant: str, token: Annota
     from core.modules.analysis_plans.conversion_parts import complete
     return await json_operation(request, tenant, token, CompleteConversionParts, 'source_write',
         lambda scope, value: complete(service(scope, request),
-            value.model_dump(exclude={"profile"}), guard(scope, request, token)), created=True)
+            value.model_dump(exclude={"profile"}), commit_guard(request, scope.tenant, token, "source_write", scope)), created=True)

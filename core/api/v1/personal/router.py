@@ -59,15 +59,15 @@ def _replayed(store, kind, body, record_id=None):
         return None
 
 
-def _turn(record, turn_id, *, role=None):
+def _turn(record, turn_id, *, role):
     """같은 사용자의 대화에 실제 남은 turn만 참조하며 임의 답변 ID를 받지 않는다."""
     turn = next((event for event in record["events"] if event["id"] == turn_id), None)
-    if turn is None or (role is not None and turn["role"] != role):
+    if turn is None or turn["role"] != role:
         raise ValueError("The referenced conversation turn does not exist")
     return turn
 
 
-def _list(kind, scope, query):
+def personal_list(kind, scope, query):
     """사용자 소유 자료만 목록으로 읽어 공통 응답에 넣는다."""
     return envelope({**PersonalStore(scope).list(kind, scope_key=scope_key(scope),
         limit=query.limit, cursor=query.cursor), "access": access_value(scope)})
@@ -82,7 +82,7 @@ def _read(kind, scope, record_id):
 @router.get("/conversations", response_model=Response)
 def conversations(query: Annotated[PersonalList, Query()], scope=Depends(authorized)):
     """자기 대화 목록을 페이지로 조회한다."""
-    return _list("conversations", scope, query)
+    return personal_list("conversations", scope, query)
 
 
 @router.get("/conversations/{record_id}", response_model=Response)

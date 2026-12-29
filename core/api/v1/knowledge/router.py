@@ -95,7 +95,7 @@ async def ontology_types(request: Request, tenant: str, token: Annotated[str, De
 
 @router.post("/ontology/neighbors", response_model=Envelope[OntologyNeighborPage], openapi_extra=body_schema(OntologyNeighborsRequest))
 async def ontology_neighbors(request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    """선택 판본의 직접 관계만 페이지로 읽으며 속성·상세 인용은 전체 조회에 남긴다."""
+    """선택 판본의 직접 관계(1단계)는 페이지로, 2~3단계는 한도 안에서 한 번에 읽는다. 속성·상세 인용은 전체 조회에 남긴다."""
     return await json_operation(request, tenant, token, OntologyNeighborsRequest, "read", lambda scope, body:
         ConceptStore(scope.store, actor=access_value(scope)).explore_neighbors(**body.model_dump(exclude={"profile"})))
 

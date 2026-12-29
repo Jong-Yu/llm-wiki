@@ -34,8 +34,8 @@ class TopicEvidence:
             self.sections = split_documents(used) if used else {}
         except ValueError:
             self.sections = {}
-        self.wiki, self.withheld = matching_wiki(wiki, self.sections)
         now = section_sources(self.sections)
+        self.wiki, self.withheld = matching_wiki(wiki, now)
         # 절이 바뀌거나 사라진 문서뿐 아니라 새 절이 생긴 문서도 위키가 다 담지 못한 것으로 본다.
         changed = {item["document"] for one, other in ((wiki["sources"], now), (now, wiki["sources"]))
                    for key, item in one.items() if other.get(key) != item}
@@ -50,7 +50,7 @@ class TopicEvidence:
         section = self.sections[cite["section"]]
         prefix, content = self.documents[section["document"]]
         lines, (start, end) = _lines(content), section["range"]
-        first, last = _line_number(content, start), min(len(_lines(content)), _line_number(content, max(start, end - 1)))
+        first, last = _line_number(content, start), min(len(lines), _line_number(content, max(start, end - 1)))
         for size in (1, 2, 3):
             for line in range(first, last - size + 2):
                 if excerpt_found(cite["quote"], "".join(lines[line - 1:line - 1 + size])):

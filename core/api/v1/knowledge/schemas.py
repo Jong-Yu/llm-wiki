@@ -3,7 +3,7 @@
 
 from typing import Literal
 from pydantic import Field, JsonValue, field_validator, model_serializer, model_validator
-from core.api.schemas import Access, Model
+from core.api.schemas import Access, Model, PageLimit
 from core.api.v1.analysis_plans.schemas import ConversionRef
 from core.modules.personal.web_evidence import validate_web_evidence
 
@@ -21,18 +21,11 @@ class DocumentKnowledgeQuery(KnowledgeQuery):
 class SearchQuery(Model):
     """주소의 검색어와 페이지 크기를 검증한다. 문자열 검색이지 의미 검색은 아니다."""
     query: str = Field(min_length=1, max_length=200)
-    limit: int = Field(20, ge=1, le=50, strict=False)
+    limit: PageLimit = 20
     profile: str | None = Field(None, pattern=r"^[a-z][a-z0-9_-]{0,63}$")
     group_sources: bool = Field(False, strict=False)
     # 검색 결과에도 목록처럼 문서마다 추출 상태(ready·stale·missing·unknown)를 붙인다.
     include_status: bool = Field(False, strict=False)
-
-    @field_validator("limit", mode="before")
-    @classmethod
-    def integer_query(cls, value):
-        if isinstance(value, str) and (not value.isascii() or not value.isdecimal()):
-            raise ValueError("limit must contain decimal digits")
-        return value
 
 
 class ProfileRequest(Model):

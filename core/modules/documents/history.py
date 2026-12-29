@@ -20,7 +20,7 @@ from core.common.sensitive import mask_text
 from core.modules.documents.listing import (
     CatalogChangedError, InvalidCursorError, _decode_cursor, _encode_cursor,
 )
-from core.modules.documents.store import DocumentTooLargeError, MAX_DOCUMENT_BYTES, RevisionConflictError
+from core.modules.documents.store import RevisionConflictError
 from .changes import document_fields, load as load_changes
 from .metadata import parse_document, render_document, prepare_edit
 
@@ -52,16 +52,14 @@ def _directory(store, document):
 
 
 def _read(descriptor, history_id, document):
-    """정규 파일 하나를 제한 크기까지 읽어 본문과 hash를 같은 바이트에서 계산한다."""
+    """정규 파일 하나를 읽어 본문과 hash를 같은 바이트에서 계산한다."""
     validate_history_id(history_id)
     fd = os.open(history_id, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
     increment("canonical_reads")
     with span("canonical_read"), os.fdopen(fd, "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError("History entries must be regular files")
-        raw = stream.read() if MAX_DOCUMENT_BYTES is None else stream.read(MAX_DOCUMENT_BYTES + 1)
-    if MAX_DOCUMENT_BYTES is not None and len(raw) > MAX_DOCUMENT_BYTES:
-        raise DocumentTooLargeError(document, len(raw))
+        raw = stream.read()
     return {"history_id": history_id, "content": raw.decode("utf-8"),
             "revision": sha256(raw).hexdigest(), "size_bytes": len(raw),
             "archived_at": _archive_time(history_id), "author": None, "reason": None}

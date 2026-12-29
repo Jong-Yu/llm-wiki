@@ -55,7 +55,7 @@ async def json_operation(request, tenant, token, model, permission, operation, *
             raise RequestInputError(422, "invalid_argument", "Put the selected profile and fields in the JSON body.")
         value = await read_json_model(request, model)
         def execute():
-            scope = reauthorize(request, tenant, token, permission, getattr(value, "profile", None))
+            scope = reauthorize(request, tenant, token, permission, value.profile)
             result = operation(scope, value)
             wrap = masked_envelope if permission == "read" else envelope
             return wrap({**result, "access": access_value(scope)})
@@ -64,8 +64,6 @@ async def json_operation(request, tenant, token, model, permission, operation, *
             status = 200 if result["data"].get("replayed") else 201
             return JSONResponse(result, status_code=status, headers={"Cache-Control": "no-store"})
         return result
-    except RequestInputError as error:
-        return error_response(error.status, error.code, error.message)
     except ClientDisconnect:
         return error_response(400, "request_disconnected", "The request was interrupted; inspect current state before retrying.", retry="reconcile")
 

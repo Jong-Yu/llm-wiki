@@ -4,13 +4,12 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import JsonValue
 from core.api.schemas import Envelope
-from core.api.dependencies import authorized, credential, access_value, envelope, scope_key
+from core.api.dependencies import authorized, credential, access_value, envelope
 from core.api.operations import body_schema, json_operation, reauthorize, commit_guard as guard
 from core.modules.personal.drafts import DraftStore
 from core.modules.topics.store import TopicStore
 from core.modules.personal.question_runs import QuestionRunStore
-from core.modules.personal.store import PersonalStore
-from .router import RecordId
+from .router import RecordId, personal_list
 from .schemas import PersonalProfile, PersonalList
 from . import workflows_schemas as models
 
@@ -21,15 +20,13 @@ Response = Envelope[dict[str, JsonValue]]
 @router.get("/result-drafts", response_model=Response)
 def list_drafts(query: Annotated[PersonalList, Query()], scope=Depends(authorized)):
     """닫은 초안도 다시 찾을 수 있도록 자기 초안 목록을 페이지로 읽는다."""
-    return envelope({**PersonalStore(scope).list("result-drafts", scope_key=scope_key(scope),
-        limit=query.limit, cursor=query.cursor), "access": access_value(scope)})
+    return personal_list("result-drafts", scope, query)
 
 
 @router.get("/question-runs", response_model=Response)
 def list_question_runs(query: Annotated[PersonalList, Query()], scope=Depends(authorized)):
     """재연결 후 자기 질문 실행을 찾는다. 목록 조회는 AI를 다시 실행하지 않는다."""
-    return envelope({**PersonalStore(scope).list("question-runs", scope_key=scope_key(scope),
-        limit=query.limit, cursor=query.cursor), "access": access_value(scope)})
+    return personal_list("question-runs", scope, query)
 
 
 @router.post("/result-drafts", status_code=201, response_model=Response, openapi_extra=body_schema(models.DraftCreate))

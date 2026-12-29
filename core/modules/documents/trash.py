@@ -53,10 +53,6 @@ def directory(store, document):
     return _existing_location(store, store._canonical_document(document))
 
 
-def is_trashed(store, document):
-    return (directory(store, document) / "content.md").exists()
-
-
 def reserved(store, document, *, ancestors_only=False):
     """휴지통 경로와 그 아래의 신규 폴더 생성을 함께 막는다."""
     parts = document.split("/")
@@ -67,7 +63,7 @@ def reserved(store, document, *, ancestors_only=False):
 def is_deleted(store, document):
     """휴지통에 있거나, 영구 삭제된 뒤 같은 이름의 문서가 새로 생기지 않았다.
 
-    남아 있는 판단·관계는 보존하되 일반 발견에서 빼는 기준이다. 새 저장을 막는 기준은 is_trashed다.
+    남아 있는 판단·관계는 보존하되 일반 발견에서 빼는 기준이다. 새 저장을 막는 기준은 reserved다.
     """
     location = directory(store, document)
     if (location / "content.md").exists():
@@ -80,8 +76,7 @@ def write_record(store, path, value, failures):
     store._mkdir(path.parent)
     store._check_path(path)
     with store._staged_file(path.parent, canonical_json_bytes(value), failures) as staged:
-        os.replace(staged.path, path)
-        staged.consumed = True
+        staged.replace(path)
 
 
 def _record(store, location, *, detached=False):

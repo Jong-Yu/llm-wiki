@@ -3,9 +3,8 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Request
 from pydantic import JsonValue
 from core.api.dependencies import authorized, credential, access_value, envelope
-from core.api.operations import json_operation, body_schema
+from core.api.operations import json_operation, body_schema, commit_guard
 from core.api.schemas import Envelope
-from core.api.v1.analysis_plans.router import guard
 from core.modules.notifications.store import NotificationStore
 from .schemas import Listing, DetailQuery, ContentQuery, CreateWorkflow, ReadFlags, Dismiss, PageDecisions, PageCorrection, Approve, Claim, Execution, ReportedEvent
 
@@ -16,6 +15,17 @@ Response = Envelope[dict[str, JsonValue]]
 
 def service(scope, request):
     return NotificationStore(scope.store, access_value(scope), rulesets=request.app.state.rulesets)
+
+
+def guard(scope, request, token, permission='source_write'):
+    """저장 직전에 현재 권한을 다시 확인하고, 저장소가 대조할 사용자 정보를 돌려준다."""
+    current = commit_guard(request, scope.tenant, token, permission, scope)
+    return lambda: access_value(current())
+
+
+async def mutate(workflow_id, operation, model, request, tenant, token):
+    return await json_operation(request, tenant, token, model, 'source_write',
+        lambda scope, value: service(scope, request).mutate(workflow_id, operation, value, guard(scope, request, token)))
 
 
 @router.get('/notifications', response_model=Response)
@@ -60,29 +70,24 @@ async def reported_event(request: Request, tenant: str, token: Annotated[str, De
 
 @router.post('/notification-workflows/{workflow_id}/pages', response_model=Response, openapi_extra=body_schema(PageDecisions))
 async def pages(workflow_id: Identifier, request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    return await json_operation(request, tenant, token, PageDecisions, 'source_write',
-        lambda scope, value: service(scope, request).mutate(workflow_id, 'pages', value, guard(scope, request, token)))
+    return await mutate(workflow_id, 'pages', PageDecisions, request, tenant, token)
 
 
 @router.post('/notification-workflows/{workflow_id}/approve', response_model=Response, openapi_extra=body_schema(Approve))
 async def approve(workflow_id: Identifier, request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    return await json_operation(request, tenant, token, Approve, 'source_write',
-        lambda scope, value: service(scope, request).mutate(workflow_id, 'approve', value, guard(scope, request, token)))
+    return await mutate(workflow_id, 'approve', Approve, request, tenant, token)
 
 
 @router.post('/notification-workflows/{workflow_id}/corrections', response_model=Response, openapi_extra=body_schema(PageCorrection))
 async def corrections(workflow_id: Identifier, request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    return await json_operation(request, tenant, token, PageCorrection, 'source_write',
-        lambda scope, value: service(scope, request).mutate(workflow_id, 'corrections', value, guard(scope, request, token)))
+    return await mutate(workflow_id, 'corrections', PageCorrection, request, tenant, token)
 
 
 @router.post('/notification-workflows/{workflow_id}/claim', response_model=Response, openapi_extra=body_schema(Claim))
 async def claim(workflow_id: Identifier, request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    return await json_operation(request, tenant, token, Claim, 'source_write',
-        lambda scope, value: service(scope, request).mutate(workflow_id, 'claim', value, guard(scope, request, token)))
+    return await mutate(workflow_id, 'claim', Claim, request, tenant, token)
 
 
 @router.post('/notification-workflows/{workflow_id}/execution', response_model=Response, openapi_extra=body_schema(Execution))
 async def execution(workflow_id: Identifier, request: Request, tenant: str, token: Annotated[str, Depends(credential)]):
-    return await json_operation(request, tenant, token, Execution, 'source_write',
-        lambda scope, value: service(scope, request).mutate(workflow_id, 'execution', value, guard(scope, request, token)))
+    return await mutate(workflow_id, 'execution', Execution, request, tenant, token)

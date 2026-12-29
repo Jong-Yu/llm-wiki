@@ -1,9 +1,9 @@
 """개인 기록의 입력 계약이다. 인증 사용자와 승인 여부를 입력으로 받지 않는다."""
 
 from typing import Literal
-from pydantic import Field, model_validator, field_validator, model_serializer
-from core.api.schemas import Model
-from core.api.v1.knowledge.schemas import QuestionContextRequest, SearchQuery
+from pydantic import Field, model_validator, model_serializer
+from core.api.schemas import Model, PageLimit
+from core.api.v1.knowledge.schemas import QuestionContextRequest
 
 
 class PersonalProfile(Model):
@@ -11,9 +11,8 @@ class PersonalProfile(Model):
 
 
 class PersonalList(PersonalProfile):
-    limit: int = Field(20, ge=1, le=50, strict=False)
+    limit: PageLimit = 20
     cursor: str | None = Field(None, min_length=1, max_length=16384)
-    integer_query = field_validator("limit", mode="before")(SearchQuery.integer_query.__func__)
 
 
 class ConversationRead(PersonalProfile):
