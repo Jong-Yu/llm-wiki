@@ -60,8 +60,8 @@ function ChangedSection({
         </CollapsibleTrigger>
         <CollapsibleContent className="grid min-w-0 gap-2 px-3 pb-3">
           <LineComparison
-            left={change.before}
-            right={change.after}
+            left={ended(change.before)}
+            right={ended(change.after)}
             leftTitle="지금 문서"
             rightTitle="새 파일"
             leftOffset={change.before_line}
@@ -78,6 +78,11 @@ function ChangedSection({
       </Collapsible>
     </li>
   );
+}
+
+/** 절의 끝 줄바꿈은 비교에서 빼고 받으므로, 줄바꿈이 없다는 안내가 뜨지 않게 되붙입니다. */
+function ended(text: string): string {
+  return text && `${text}\n`;
 }
 
 /** 같은 문서를 새 파일로 이어 저장하기 전에 바뀐 곳과 함께 달라지는 것을 보이고 확인을 받습니다. */
