@@ -61,6 +61,20 @@ const superseded = (): ReturnType<typeof apiFailure> =>
     '새 요청이나 연결 해제로 이전 요청이 취소되었습니다.',
   );
 
+/** 응답의 사용자가 연결한 사용자와 다릅니다. */
+const subjectChanged = (): ApiFailure =>
+  apiFailure(
+    'subject_changed',
+    '인증 사용자가 변경되었습니다. 새로 연결해 주세요.',
+  );
+
+/** 응답의 권한·작업 공간·관점이 현재 선택과 다릅니다. */
+const scopeChanged = (): ApiFailure =>
+  apiFailure(
+    'scope_changed',
+    '권한 또는 조회 범위가 변경되었습니다. 작업 공간을 다시 선택해 주세요.',
+  );
+
 /** 확정된 연결에서 읽는 목록·본문·지식·원본의 요청 수명과 응답 검사를 맡습니다. */
 export class DocumentReadService {
   readonly #access: DocumentReadAccess;
@@ -146,20 +160,14 @@ export class DocumentReadService {
     }
     if (page.access.userId !== active.userId) {
       this.#access.disconnect();
-      return apiFailure(
-        'subject_changed',
-        '인증 사용자가 변경되었습니다. 새로 연결해 주세요.',
-      );
+      return subjectChanged();
     }
     if (
       page.scope.tenant !== selection.tenant ||
       !this.#matchesAccess(page.access, active, profile)
     ) {
       this.#access.clearSelection();
-      return apiFailure(
-        'scope_changed',
-        '권한 또는 조회 범위가 변경되었습니다. 작업 공간을 다시 선택해 주세요.',
-      );
+      return scopeChanged();
     }
     return { ok: true, data: page };
   }
@@ -214,17 +222,11 @@ export class DocumentReadService {
     const document = result.data;
     if (document.access.userId !== active.userId) {
       this.#access.disconnect();
-      return apiFailure(
-        'subject_changed',
-        '인증 사용자가 변경되었습니다. 새로 연결해 주세요.',
-      );
+      return subjectChanged();
     }
     if (!this.#matchesAccess(document.access, active, profile)) {
       this.#access.clearSelection();
-      return apiFailure(
-        'scope_changed',
-        '권한 또는 조회 범위가 변경되었습니다. 작업 공간을 다시 선택해 주세요.',
-      );
+      return scopeChanged();
     }
     return { ok: true, data: document };
   }
@@ -367,16 +369,9 @@ export class DocumentReadService {
         if (!before.ok) return before;
         try {
           const catalog = parseSourceCatalog(before.value, request);
-          if (catalog.access.userId !== active.userId)
-            return apiFailure(
-              'subject_changed',
-              '인증 사용자가 변경되었습니다. 새로 연결해 주세요.',
-            );
+          if (catalog.access.userId !== active.userId) return subjectChanged();
           if (!this.#matchesAccess(catalog.access, active, profile))
-            return apiFailure(
-              'scope_changed',
-              '권한 또는 조회 범위가 변경되었습니다. 작업 공간을 다시 선택해 주세요.',
-            );
+            return scopeChanged();
           const fileUrl = new URL(
             `${active.serverUrl}tenants/${encodeURIComponent(selection.tenant)}/sources/${request.sourceId}/versions/${request.sourceVersion}/file`,
           );

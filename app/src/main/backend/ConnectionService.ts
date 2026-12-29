@@ -5,6 +5,7 @@ import {
   adminCallSchema,
   adminResultDataSchemas,
 } from '@contracts/admin.contract';
+import { adminFailure, adminRoute } from './adminRequests';
 import type { AdminCall, AdminCallResult } from '@contracts/admin.contract';
 import type {
   VocSubmitRequest,
@@ -54,7 +55,6 @@ import type {
   DocumentReadContext,
   SourceOriginalResult,
 } from './DocumentReadService';
-export type { SourceOriginalResult } from './DocumentReadService';
 import {
   sameAccessRevision,
   parseAccessContext,
@@ -137,11 +137,71 @@ const accessCodeMessages: Record<string, string> = {
     '여러 번 실패해 잠시 막혔습니다. 10분쯤 뒤에 다시 시도해 주세요.',
 };
 
+/** 로그인·가입 실패를 다음에 할 일이 드러나는 안내로 바꿉니다. 결과를 알 수 없으면 확인을 먼저 권합니다. */
+function authenticationFailure(
+  mode: AccountRequest['mode'],
+  failure: ApiFailure,
+): ApiFailure {
+  const { code, status, traceId } = failure.error;
+  if (mode === 'login') {
+    if (
+      code === 'auth_outcome_unknown' &&
+      (status === undefined || status < 300)
+    )
+      return failure;
+    if (status !== undefined && status >= 500)
+      return apiFailure(
+        'auth_outcome_unknown',
+        `로그인 요청에 HTTP ${status} 오류 응답을 받았습니다.`,
+        status,
+        traceId,
+      );
+  } else if (!status || status >= 500)
+    return apiFailure(
+      'auth_outcome_unknown',
+      '가입 결과를 확인하지 못했습니다. 같은 이름으로 로그인해 가입 여부를 확인하세요. 자동으로 다시 가입하지 않습니다.',
+    );
+  return apiFailure(
+    code,
+    accessCodeMessages[code] ??
+      (mode === 'signup' && status === 409
+        ? '이미 가입한 이름입니다. 로그인으로 전환해 주세요.'
+        : '이름과 서버 상태를 확인해 주세요. 로그인 실패를 자동 가입으로 바꾸지 않습니다.'),
+    status,
+  );
+}
+
+const authenticationSchema = z.object({
+  data: z.object({
+    token: z
+      .string()
+      .min(32)
+      .max(4096)
+      .regex(/^[a-zA-Z0-9_-]+$/),
+    access_revision: z.string().min(1),
+    display_name: z.string().min(1),
+    default_tenant: z.string().min(1).nullable(),
+  }),
+});
+
+/** 로그인 응답에서 토큰·표시 이름·소속을 함께 확인합니다. 형식이 다르면 오류입니다. */
+function parseAuthentication(value: unknown): {
+  token: string;
+  displayName: string;
+  access: AccessContext;
+} {
+  const { data } = authenticationSchema.parse(value);
+  return {
+    token: data.token,
+    displayName: data.display_name,
+    access: parseAccessContext(value),
+  };
+}
+
 /** 자격 증명은 main 메모리·선택한 보호 저장소에만 두고 공개 상태와 분리합니다. */
 export class ConnectionService {
   readonly #protection: ProtectedConnectionStore | undefined;
   #initialization: Promise<ConnectionResult> | null = null;
-  #rememberRequested = false;
   #remembered = false;
   #protectionGeneration = 0;
   #restoreIssue: ConnectionProtection['issue'] = 'none';
@@ -306,7 +366,6 @@ export class ConnectionService {
       if (result.displayName)
         this.#setAccount({ name: result.displayName, serverUrl });
       if (this.#account) this.#markRecent(this.#account);
-      this.#rememberRequested = true;
       this.#remembered = true;
       if (entry.awaitingWorkspaceAssignment || result.workspaces.length === 0)
         await this.#persist(generation);
@@ -316,7 +375,7 @@ export class ConnectionService {
     }
   }
 
-  /** 저장 의도가 있는 현재 연결만 보호 저장하며 실패는 연결 성공과 구분합니다. */
+  /** 현재 연결을 보호 저장하며 실패는 연결 성공과 구분합니다. */
   async #persist(generation: number): Promise<void> {
     const store = this.#protection;
     const active = this.#active;
@@ -328,10 +387,6 @@ export class ConnectionService {
       protectionGeneration === this.#protectionGeneration;
     if (!current()) return;
     this.#remembered = false;
-    if (!this.#rememberRequested) {
-      if (store.status().saved) await store.forget(current);
-      return;
-    }
     const selection = active.selection;
     const profile = active.workspaces
       .find(
@@ -400,11 +455,6 @@ export class ConnectionService {
     );
   }
 
-  #recentAccounts(): RememberedAccount[] {
-    return this.#recent;
-  }
-
-  /** 최근 계정 목록에서 한 계정을 뺍니다. 지금 기억한 계정과 자동 로그인 설정은 그대로 둡니다. */
   /** 작업 공간 고르기의 ‘문서 N’(시안 LG, D-186). 읽기 권한이 있는 공간만, 실패는 빼고 돌려줍니다. */
   async workspaceCounts(): Promise<Record<string, number>> {
     const active = this.#active;
@@ -449,6 +499,7 @@ export class ConnectionService {
     return this.#active === active ? counts : {};
   }
 
+  /** 최근 계정 목록에서 한 계정을 뺍니다. 지금 기억한 계정과 자동 로그인 설정은 그대로 둡니다. */
   async forgetRecent(account: RememberedAccount): Promise<ConnectionResult> {
     const same = (item: RememberedAccount): boolean =>
       item.name === account.name && item.serverUrl === account.serverUrl;
@@ -655,9 +706,7 @@ export class ConnectionService {
       data: {
         ...(this.#active ?? { status: 'disconnected' }),
         ...(this.#account ? { rememberedAccount: this.#account } : {}),
-        ...(this.#recentAccounts().length > 0
-          ? { recentAccounts: this.#recentAccounts() }
-          : {}),
+        ...(this.#recent.length > 0 ? { recentAccounts: this.#recent } : {}),
         ...(this.#warning ? { warning: this.#warning } : {}),
         ...(this.#active && isServerUnreachable()
           ? { serverUnreachable: true }
@@ -688,7 +737,6 @@ export class ConnectionService {
     this.#pending = null;
     this.#active = null;
     this.#token = null;
-    this.#rememberRequested = false;
     this.#remembered = false;
     this.#protectionGeneration += 1;
     return this.getState();
@@ -775,53 +823,11 @@ export class ConnectionService {
     );
     if (!current()) return superseded();
     this.#pending = null;
-    if (!response.ok) {
-      const { status, traceId } = response.error;
-      if (
-        request.mode === 'login' &&
-        response.error.code === 'auth_outcome_unknown' &&
-        (status === undefined || status < 300)
-      )
-        return response;
-      if (request.mode === 'login' && status !== undefined && status >= 500)
-        return apiFailure(
-          'auth_outcome_unknown',
-          `로그인 요청에 HTTP ${status} 오류 응답을 받았습니다.`,
-          status,
-          traceId,
-        );
-      if (request.mode === 'signup' && (!status || status >= 500))
-        return apiFailure(
-          'auth_outcome_unknown',
-          '가입 결과를 확인하지 못했습니다. 같은 이름으로 로그인해 가입 여부를 확인하세요. 자동으로 다시 가입하지 않습니다.',
-        );
-      const accessMessage = accessCodeMessages[response.error.code];
-      if (accessMessage)
-        return apiFailure(response.error.code, accessMessage, status);
-      return apiFailure(
-        response.error.code,
-        request.mode === 'signup' && response.error.status === 409
-          ? '이미 가입한 이름입니다. 로그인으로 전환해 주세요.'
-          : '이름과 서버 상태를 확인해 주세요. 로그인 실패를 자동 가입으로 바꾸지 않습니다.',
-        response.error.status,
-      );
-    }
+    if (!response.ok) return authenticationFailure(request.mode, response);
     try {
-      const parsed = z
-        .object({
-          data: z.object({
-            token: z
-              .string()
-              .min(32)
-              .max(4096)
-              .regex(/^[a-zA-Z0-9_-]+$/),
-            access_revision: z.string().min(1),
-            display_name: z.string().min(1),
-            default_tenant: z.string().min(1).nullable(),
-          }),
-        })
-        .parse(response.value);
-      const access = parseAccessContext(response.value);
+      const { token, displayName, access } = parseAuthentication(
+        response.value,
+      );
       const workspace = access.workspaces.find(
         (item: WorkspaceMembership): boolean =>
           item.id === access.defaultTenant,
@@ -840,10 +846,9 @@ export class ConnectionService {
           : null,
         checkedAt: new Date().toISOString(),
       };
-      this.#token = parsed.data.token;
-      this.#setAccount({ name: parsed.data.display_name, serverUrl });
-      this.#markRecent({ name: parsed.data.display_name, serverUrl });
-      this.#rememberRequested = true;
+      this.#token = token;
+      this.#setAccount({ name: displayName, serverUrl });
+      this.#markRecent({ name: displayName, serverUrl });
       this.#restoreIssue = 'none';
       this.#protectionGeneration += 1;
       await this.#persist(generation);
@@ -1351,94 +1356,4 @@ export class ConnectionService {
   ): Promise<SourcePreviewResult> {
     return this.#documents.readSourcePreview(request);
   }
-}
-
-type AdminRoute = { path: string; body?: Record<string, unknown> };
-
-/** 화면의 동작 이름을 서버의 고정 주소로만 바꿉니다. 주소에 들어가는 값은 계약에서 이미 검사했습니다. */
-function adminRoute(request: AdminCall): AdminRoute {
-  switch (request.operation) {
-    case 'overview':
-      return { path: 'admin/overview' };
-    case 'history': {
-      const query = new URLSearchParams({ limit: String(request.input.limit) });
-      if (request.input.workspaceId)
-        query.set('workspace_id', request.input.workspaceId);
-      if (request.input.userId) query.set('user_id', request.input.userId);
-      return { path: `admin/history?${query.toString()}` };
-    }
-    case 'createWorkspace':
-      return {
-        path: 'admin/workspaces',
-        body: {
-          expected_revision: request.input.expectedRevision,
-          workspace_id: request.input.workspaceId,
-          display_name: request.input.displayName,
-        },
-      };
-    case 'renameWorkspace':
-      return {
-        path: `admin/workspaces/${request.input.workspaceId}/rename`,
-        body: {
-          expected_revision: request.input.expectedRevision,
-          display_name: request.input.displayName,
-        },
-      };
-    case 'setMembership':
-      return {
-        path: 'admin/memberships',
-        body: {
-          expected_revision: request.input.expectedRevision,
-          user_id: request.input.userId,
-          workspace_id: request.input.workspaceId,
-          permissions: request.input.permissions,
-        },
-      };
-    case 'removeMembership':
-      return {
-        path: 'admin/memberships/remove',
-        body: {
-          expected_revision: request.input.expectedRevision,
-          user_id: request.input.userId,
-          workspace_id: request.input.workspaceId,
-        },
-      };
-    case 'requestAccess':
-      return { path: 'access-requests', body: { note: request.input.note } };
-    case 'myRequest':
-      return { path: 'access-requests/me' };
-  }
-}
-
-/** 서버의 고정 오류 코드만 사람이 읽을 문구로 바꿉니다. 서버 문구는 그대로 옮기지 않습니다. */
-function adminFailure(
-  failure: ApiFailure,
-  operation: AdminCall['operation'],
-): ApiFailure {
-  const { code, status, traceId } = failure.error;
-  const message = ((): string => {
-    if (status === 401) return '로그인 상태를 확인한 뒤 다시 열어 주세요.';
-    if (status === 403) return '관리자만 열 수 있습니다.';
-    if (
-      status === 404 &&
-      (operation === 'overview' || operation === 'myRequest')
-    )
-      return '이 서버는 아직 관리자 영역을 지원하지 않습니다.';
-    if (code === 'conflict')
-      return '다른 관리자가 먼저 바꿨습니다. 새로 불러온 뒤 다시 해 주세요.';
-    if (code === 'workspace_exists') return '같은 ID의 공간이 이미 있습니다.';
-    if (code === 'workspace_name_exists')
-      return '같은 이름의 공간이 이미 있습니다.';
-    if (code === 'workspace_folder_in_use')
-      return '같은 ID의 자료 폴더가 이미 있어 만들 수 없습니다. 다른 ID를 써 주세요.';
-    if (code === 'renotify_too_soon')
-      return '다시 알리기는 10분 뒤에 할 수 있습니다.';
-    if (code === 'already_assigned')
-      return '이미 공간에 배정되었습니다. 지금 확인을 눌러 주세요.';
-    if (status === 404)
-      return '사용자나 공간을 찾을 수 없습니다. 새로 불러와 주세요.';
-    if (status === 422) return '입력한 내용을 확인해 주세요.';
-    return failure.error.message;
-  })();
-  return apiFailure(code, message, status, traceId);
 }

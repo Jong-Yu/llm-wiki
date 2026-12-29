@@ -129,7 +129,7 @@ async function run(): Promise<void> {
   const svg = [...hostile.values()].map((item): string => item.svg).join('');
   assert.doesNotMatch(svg, /<script|<img|\son\w+=|javascript:|foreignObject/i);
 
-  const html = markdownToHtml(CONTENT, '그림', drawn);
+  const html = markdownToHtml(parseMarkdown(CONTENT), '그림', drawn);
   assert.equal(html.match(/<figure>/g)?.length, 2);
   assert.ok(html.includes('끝나지 않은'));
 

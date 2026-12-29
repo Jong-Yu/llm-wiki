@@ -3,11 +3,11 @@ import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { cliScopeArguments } from './cliScope';
 import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import { aiArguments, personalAi } from './personalAi';
 import type { PersonalAi } from './personalAi';
 import {
-  assertPersonalRuntime,
   createPrivateExecution,
   observePersonalProcess,
   personalRuntimePaths,
@@ -89,7 +89,6 @@ export class TopicWikiService {
 
   async #start(context: AnalysisContext, epoch: number): Promise<void> {
     const runtime = await this.#runtime();
-    await assertPersonalRuntime(runtime);
     const execution = await createPrivateExecution(
       runtime,
       runtime.privateRoot,
@@ -103,12 +102,7 @@ export class TopicWikiService {
         '-B',
         '-m',
         'tools.topic_wiki_sync_cli',
-        '--server',
-        context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-        '--tenant',
-        context.selection.tenant,
-        '--profile',
-        context.selection.profile,
+        ...cliScopeArguments(context),
         '--token-file',
         execution.tokenFile,
         // 끝난 단계를 실행 폴더 밖에 두어 멈춘 뒤에도 이어서 씁니다.

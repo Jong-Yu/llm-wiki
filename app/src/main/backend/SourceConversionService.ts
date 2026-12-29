@@ -22,6 +22,7 @@ import type {
   SourceConversionRun,
   SourceConversionResult,
 } from '@contracts/sourceConversion.contract';
+import { cliScopeArguments } from './cliScope';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import {
   apiFailure,
@@ -425,12 +426,7 @@ export class SourceConversionService {
       '-B',
       '-m',
       'tools.source_conversion_cli',
-      '--server',
-      context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-      '--tenant',
-      context.selection.tenant,
-      '--profile',
-      context.selection.profile,
+      ...cliScopeArguments(context),
       '--source-id',
       request.sourceId,
       '--source-version',

@@ -8,6 +8,26 @@ const metadataSchema = z.object({
   meta: z.object({ trace_id: z.string().regex(/^[a-f0-9]{32}$/) }),
 });
 
+type Rejection = readonly [code: string, message: string];
+const VERSION_CONFLICT: Rejection = [
+  'conflict',
+  '다른 원본 판본이 먼저 등록됐습니다. 판본 목록을 새로 조회한 뒤 변경 내용을 다시 확인해 주세요.',
+];
+const REJECTIONS: Record<number, Rejection> = {
+  401: ['unauthorized', '개인 토큰이 올바르지 않거나 만료되었습니다.'],
+  403: ['forbidden', '이 작업 공간에 원본을 등록할 권한이 없습니다.'],
+  409: [
+    'request_conflict',
+    '같은 등록 요청의 내용이 다릅니다. 기존 등록 상태를 확인해 주세요.',
+  ],
+  413: ['source_limit', '원본 크기 또는 서버 보관 한도를 초과했습니다.'],
+  415: [
+    'unsupported_source',
+    '지원되는 문서·이미지 형식과 실제 파일 내용이 일치하는지 확인해 주세요.',
+  ],
+  422: ['invalid_source', '원본 제목·형식·UTF-8 내용을 확인해 주세요.'],
+};
+
 /** 저장 완료를 확인할 수 없는 요청은 재등록 대신 같은 영수증을 조회하게 합니다. */
 export function registrationUnknown(traceId?: string): ApiFailure {
   return apiFailure(
@@ -33,74 +53,20 @@ export async function writeSourceApi(
       body,
     });
     const value = await readApiJsonBody(response);
-    if (
-      response.status === 200 ||
-      response.status === 201 ||
-      response.status === 202
-    )
-      return { ok: true, value };
+    if ([200, 201, 202].includes(response.status)) return { ok: true, value };
     const parsed = metadataSchema.safeParse(value);
     const traceId = parsed.success ? parsed.data.meta.trace_id : undefined;
     if (response.status >= 500) return registrationUnknown(traceId);
-    if (response.status === 401)
-      return apiFailure(
-        'unauthorized',
-        '개인 토큰이 올바르지 않거나 만료되었습니다.',
-        401,
-        traceId,
-      );
-    if (response.status === 403)
-      return apiFailure(
-        'forbidden',
-        '이 작업 공간에 원본을 등록할 권한이 없습니다.',
-        403,
-        traceId,
-      );
-    if (
-      response.status === 409 &&
-      parsed.success &&
-      parsed.data.error.code === 'conflict'
-    )
-      return apiFailure(
-        'conflict',
-        '다른 원본 판본이 먼저 등록됐습니다. 판본 목록을 새로 조회한 뒤 변경 내용을 다시 확인해 주세요.',
-        409,
-        traceId,
-      );
-    if (response.status === 409)
-      return apiFailure(
-        'request_conflict',
-        '같은 등록 요청의 내용이 다릅니다. 기존 등록 상태를 확인해 주세요.',
-        409,
-        traceId,
-      );
-    if (response.status === 413)
-      return apiFailure(
-        'source_limit',
-        '원본 크기 또는 서버 보관 한도를 초과했습니다.',
-        413,
-        traceId,
-      );
-    if (response.status === 415)
-      return apiFailure(
-        'unsupported_source',
-        '지원되는 문서·이미지 형식과 실제 파일 내용이 일치하는지 확인해 주세요.',
-        415,
-        traceId,
-      );
-    if (response.status === 422)
-      return apiFailure(
-        'invalid_source',
-        '원본 제목·형식·UTF-8 내용을 확인해 주세요.',
-        422,
-        traceId,
-      );
-    return apiFailure(
-      'registration_rejected',
-      '서버에서 원본 등록을 거부했습니다.',
-      response.status,
-      traceId,
-    );
+    const code = parsed.success ? parsed.data.error.code : null;
+    // 판본 충돌과 같은 요청 번호의 내용 충돌은 다음 행동이 다릅니다.
+    const [failureCode, message] =
+      response.status === 409 && code === 'conflict'
+        ? VERSION_CONFLICT
+        : (REJECTIONS[response.status] ?? [
+            'registration_rejected',
+            '서버에서 원본 등록을 거부했습니다.',
+          ]);
+    return apiFailure(failureCode, message, response.status, traceId);
   } catch {
     return registrationUnknown();
   }

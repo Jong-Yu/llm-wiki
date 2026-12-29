@@ -11,10 +11,7 @@ import {
   SLIDE_TABLE,
   slideRowHeight,
 } from '../../shared/slideOutline';
-export { slidesFrom } from '../../shared/slideOutline';
 import type { OutlineBlock } from '../../shared/markdownOutline';
-export { outline } from '../../shared/markdownOutline';
-export type { OutlineBlock } from '../../shared/markdownOutline';
 import { ConversionFailed, parseMarkdown } from './DocumentConverter';
 import { diagramImages } from './diagramImages';
 
@@ -106,7 +103,7 @@ function table(rows: string[][]): {
 }
 
 /**
- * Markdown의 표마다 시트 하나를 만들고, 표가 아닌 내용은 첫 시트 "본문"에 줄 단위로 둡니다.
+ * Markdown의 표마다 시트 하나를 만들고, 표가 아닌 내용은 마지막 시트 "본문"에 줄 단위로 둡니다.
  * 표 시트의 이름은 바로 앞 제목을 씁니다. 수식은 만들지 않으며 글자 셀은 수식으로 해석되지 않습니다.
  */
 export async function markdownToXlsx(

@@ -15,6 +15,12 @@ export function isDiagramLanguage(info: string | null | undefined): boolean {
   return /^mermaid(?:\s|$)/i.test(info?.trim() ?? '');
 }
 
+/** 허용한 주소 형식만 연결로 쓰고 나머지는 글자로 둡니다. */
+export function safeLink(href: string | number | null): string | null {
+  if (typeof href !== 'string' || !href) return null;
+  return /^(https?:|mailto:)/i.test(href) ? href : null;
+}
+
 /** 줄 안의 서식을 벗기고 읽는 글자만 남깁니다. 연결은 주소를 괄호로 덧붙입니다. */
 function plainText(children: Token[] | null): string {
   let text = '';
@@ -25,14 +31,9 @@ function plainText(children: Token[] | null): string {
       case 'hardbreak':
         text += ' ';
         break;
-      case 'link_open': {
-        const value = token.attrGet('href');
-        href =
-          typeof value === 'string' && /^(https?:|mailto:)/i.test(value)
-            ? value
-            : null;
+      case 'link_open':
+        href = safeLink(token.attrGet('href'));
         break;
-      }
       case 'link_close':
         if (href) text += ` (${href})`;
         href = null;
@@ -49,7 +50,8 @@ function plainText(children: Token[] | null): string {
   return text.trim();
 }
 
-function closeIndex(tokens: Token[], open: number): number {
+/** 열린 토큰과 짝이 되는 닫는 토큰의 위치를 찾습니다. */
+export function closeIndex(tokens: Token[], open: number): number {
   let depth = 0;
   for (let index = open; index < tokens.length; index += 1) {
     depth += tokens[index]?.nesting ?? 0;

@@ -1,5 +1,4 @@
 import {
-  matchesAccess,
   selectedMembership,
   serverScopeSchema,
 } from '@contracts/access.contract';
@@ -8,29 +7,26 @@ import { matchesExpectedScope } from './readApi';
 import { createHash } from 'node:crypto';
 import type { RecoveryService } from './RecoveryService';
 import { z } from 'zod';
-import type { ConnectionService } from './ConnectionService';
+import type { AnalysisContext, ConnectionService } from './ConnectionService';
 import {
   MAX_REQUEST_BYTES,
+  matchesSelection,
   readWorkspaceJsonBody,
+  workspaceEnvelopeSchema,
   workspaceResponseFailure,
+  workspaceUrl,
 } from './WorkspaceApiService';
 import { resultDraftRequestSchema } from '@contracts/resultDrafts.contract';
 import type {
   ResultDraftRequest,
   ResultDraftResult,
 } from '@contracts/resultDrafts.contract';
-import { knowledgeValueSchema } from '@contracts/knowledge.contract';
 
 type Route = {
   path: string;
   method: 'GET' | 'POST' | 'PUT';
   permissions: string[];
 };
-const envelope = z.object({
-  data: knowledgeValueSchema,
-  meta: z.object({ trace_id: z.string().regex(/^[a-f0-9]{32}$/) }),
-});
-const accessSchema = serverScopeSchema;
 /** 한정된 결과 초안 업무를 고정 URL과 서버 권한으로 대응시킵니다. */
 function resultDraftRoute(request: ResultDraftRequest): Route {
   switch (request.operation) {
@@ -148,6 +144,29 @@ export class ResultDraftService {
       for (const request of this.#requests) request.abort();
     });
   }
+  /** 서버가 저장을 확인한 요청의 복구 기록만 지웁니다. */
+  async #releaseRequest(
+    context: AnalysisContext,
+    requestId: string,
+  ): Promise<void> {
+    if (!this.recovery) return;
+    const journal = await this.recovery.readContext(
+      context,
+      'pending-result-draft',
+    );
+    if (!journal.ok) return;
+    const entry = journal.data.entries.find(
+      (item: (typeof journal.data.entries)[number]): boolean =>
+        item.key === requestId,
+    );
+    if (entry)
+      await this.recovery.removeContext(
+        context,
+        entry.kind,
+        entry.key,
+        entry.revision,
+      );
+  }
   /** CAS·관측·요청 ID를 그대로 보내고 재시도는 영수증 조회로 분리합니다. */
   async execute(value: ResultDraftRequest): Promise<ResultDraftResult> {
     const parsed = resultDraftRequestSchema.safeParse(value);
@@ -184,9 +203,7 @@ export class ResultDraftService {
       )
     )
       return failure('forbidden', '이 작업에 필요한 현재 권한이 없습니다.');
-    const url = new URL(
-      `${context.active.serverUrl}tenants/${encodeURIComponent(context.selection.tenant)}/${route.path}`,
-    );
+    const url = workspaceUrl(context, route.path);
     const input: Record<string, unknown> = { ...request.input };
     delete input.draft_id;
     let body: string | undefined;
@@ -247,17 +264,15 @@ export class ResultDraftService {
             : failure('scope_changed', '조회 중 연결 범위가 변경되었습니다.');
         return failed.failure;
       }
-      const result = envelope.parse(await readWorkspaceJsonBody(response));
+      const result = workspaceEnvelopeSchema.parse(
+        await readWorkspaceJsonBody(response),
+      );
       if (!this.#connection.isAnalysisCurrent(context))
         return mutation
           ? unknown()
           : failure('scope_changed', '조회 중 연결 범위가 변경되었습니다.');
-      const access = accessSchema.parse(result.data.access);
-      if (
-        !matchesAccess(access, expected) ||
-        access.domain !== selected.profile.domain ||
-        access.viewpoint !== selected.profile.viewpoint
-      ) {
+      const access = serverScopeSchema.parse(result.data.access);
+      if (!matchesSelection(access, expected, selected.profile)) {
         this.#connection.invalidateApiScope('scope_changed');
         return mutation
           ? unknown()
@@ -268,28 +283,9 @@ export class ResultDraftService {
       }
       if (
         'request_id' in request.input &&
-        this.recovery &&
         confirmedReceipt(request, result.data)
-      ) {
-        const receiptRequestId = request.input.request_id;
-        const journal = await this.recovery.readContext(
-          context,
-          'pending-result-draft',
-        );
-        if (journal.ok) {
-          const entry = journal.data.entries.find(
-            (item: (typeof journal.data.entries)[number]): boolean =>
-              item.key === receiptRequestId,
-          );
-          if (entry)
-            await this.recovery.removeContext(
-              context,
-              entry.kind,
-              entry.key,
-              entry.revision,
-            );
-        }
-      }
+      )
+        await this.#releaseRequest(context, request.input.request_id);
       return {
         ok: true,
         data: {

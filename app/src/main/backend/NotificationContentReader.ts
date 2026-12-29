@@ -93,29 +93,30 @@ function correctionsMatch({
   Extract<NotificationDetailResult, { ok: true }>['data'],
   'workflow' | 'corrections'
 >): boolean {
-  const correctedPages = workflow.pages.filter(
+  const saved = new Map(
+    corrections.map((value: PageCorrection): [string, PageCorrection] => [
+      notificationLocationKey(value),
+      value,
+    ]),
+  );
+  const pages = workflow.pages.filter(
     (page: NotificationWorkflow['pages'][number]): boolean =>
       !!page.correction_ref,
   );
-  return !(
-    corrections.length !== correctedPages.length ||
-    new Set(
-      corrections.map((value: PageCorrection): string =>
-        notificationLocationKey(value),
-      ),
-    ).size !== corrections.length ||
-    correctedPages.some(
-      (page: NotificationWorkflow['pages'][number]): boolean =>
-        !corrections.some(
-          (correction: PageCorrection): boolean =>
-            notificationLocationKey(correction) ===
-              notificationLocationKey(page) &&
-            correction.correction_ref.correction_id ===
-              page.correction_ref?.correction_id &&
-            correction.correction_ref.correction_revision ===
-              page.correction_ref?.correction_revision,
-        ),
-    )
+  return (
+    saved.size === corrections.length &&
+    pages.length === corrections.length &&
+    pages.every((page: NotificationWorkflow['pages'][number]): boolean => {
+      const reference = saved.get(
+        notificationLocationKey(page),
+      )?.correction_ref;
+      return (
+        reference !== undefined &&
+        reference.correction_id === page.correction_ref?.correction_id &&
+        reference.correction_revision ===
+          page.correction_ref?.correction_revision
+      );
+    })
   );
 }
 

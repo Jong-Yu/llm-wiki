@@ -159,8 +159,7 @@ async function run(): Promise<void> {
     },
     isAnalysisCurrent: (): boolean => current,
   };
-  const service = new MarkdownExportService(connection, {
-    choose: async (
+  const service = new MarkdownExportService(connection, async (
       parent: BrowserWindow,
       filename: string,
     ): Promise<SaveDialogReturnValue> => {
@@ -169,8 +168,7 @@ async function run(): Promise<void> {
       assert.equal(filename, '수정 중인_제목.md');
       return choose();
     },
-    save: saveMarkdownExport,
-  });
+  );
   const unregister = registerFileExportHandlers(
     (): BrowserWindow | null => selected,
     renderer,
@@ -369,8 +367,7 @@ async function run(): Promise<void> {
     assert.equal(markdownExportFilename('보고서', 'pdf'), '보고서.pdf');
     let askedFormat = '';
     let askedName = '';
-    const formatService = new MarkdownExportService(connection, {
-      choose: async (
+    const formatService = new MarkdownExportService(connection, async (
         _parent: BrowserWindow,
         filename: string,
         format?: string,
@@ -379,8 +376,7 @@ async function run(): Promise<void> {
         askedFormat = format ?? '';
         return { canceled: false, filePath: destination };
       },
-      save: saveMarkdownExport,
-    });
+    );
     const formatted = await formatService.exportMarkdown(
       { ...request, title: '형식', format: 'txt' },
       window,
@@ -408,13 +404,11 @@ async function run(): Promise<void> {
     checks += 2;
 
     // DOCX·PDF: 내장 변환기가 올바른 파일 시그니처로 저장하고, 원본 HTML은 실행 글자로 남지 않습니다.
-    const converting = new MarkdownExportService(connection, {
-      choose: async (): Promise<SaveDialogReturnValue> => ({
+    const converting = new MarkdownExportService(connection, async (): Promise<SaveDialogReturnValue> => ({
         canceled: false,
         filePath: destination,
       }),
-      save: saveMarkdownExport,
-    });
+    );
     {
       const body =
         '# 제목\n\n본문 **굵게** 한글\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n<script>alert(1)</script>\n';

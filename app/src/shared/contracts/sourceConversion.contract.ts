@@ -11,6 +11,8 @@ const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
 // 전체 보고는 최대 64부분 × 부분당 1,000단위다(D-204).
 export const MAX_CONVERSION_UNITS = 64_000;
+export const MAX_CONVERSION_TEXT_BYTES = 20 * 1024 * 1024;
+export const MAX_CONVERSION_UNIT_CHARS = 4 * 1024 * 1024;
 export const SOURCE_CONVERSION_CHANNELS = {
   start: 'source-conversion:start',
   read: 'source-conversion:read',
@@ -45,7 +47,7 @@ const conversionReferenceSchema = conversionSourceSchema.extend({
 const conversionUnitSchema = z.object({
   unit_id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
   location: analysisLocationSchema,
-  content: z.string().max(4 * 1024 * 1024),
+  content: z.string().max(MAX_CONVERSION_UNIT_CHARS),
 });
 export const conversionReportSchema = z
   .object({
@@ -97,8 +99,7 @@ export const conversionReportSchema = z
         (size: number, unit: { content: string }): number =>
           size + new TextEncoder().encode(unit.content).byteLength,
         0,
-      ) <=
-        20 * 1024 * 1024,
+      ) <= MAX_CONVERSION_TEXT_BYTES,
   );
 export const conversionProgressSchema = z.object({
   stage: z.enum(['download', 'convert', 'submit']),

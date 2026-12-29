@@ -22,6 +22,7 @@ import type {
   ProposalExecutionResult,
   ProposalExecutionLocal,
 } from '@contracts/proposalExecution.contract';
+import { cliScopeArguments } from './cliScope';
 import type { ConnectionService, AnalysisContext } from './ConnectionService';
 import type { AnalysisProposalsApi } from './AnalysisProposalsApi';
 import type { RecoveryService } from './RecoveryService';
@@ -51,7 +52,6 @@ type Running = {
   child: ChildProcess;
   closed: Promise<void>;
   confirmedRevision?: string;
-  key: string;
   stopping: boolean;
   activity: AiActivity;
   context: AnalysisContext;
@@ -649,12 +649,7 @@ export class ProposalExecutionService {
         '-B',
         '-m',
         'tools.proposal_cli',
-        '--server',
-        context.active.serverUrl.replace(/\/api\/v1\/$/, ''),
-        '--tenant',
-        context.selection.tenant,
-        '--profile',
-        context.selection.profile,
+        ...cliScopeArguments(context),
         '--proposal-id',
         request.proposalId,
         '--execution-id',
@@ -683,7 +678,6 @@ export class ProposalExecutionService {
     const running: Running = {
       context,
       child,
-      key,
       stopping: false,
       activity: {
         kind: 'proposal',
