@@ -2,6 +2,7 @@ import type { KeyboardEvent, Ref, JSX } from 'react';
 import { MessageSquare, PanelLeftClose, Plus, X } from 'lucide-react';
 import type { ChatThread } from '../model/chatState';
 import { shortAgo } from '@renderer/shared/lib/shortAgo';
+import { groupThreads } from '../model/useConversationStatus';
 import type {
   ConversationSummary,
   ThreadMark,
@@ -32,9 +33,9 @@ type ChatHistoryPanelProps = {
   narrow: boolean;
   disabled: boolean;
   threads: ChatThread[];
-  summaries?: ReadonlyMap<string, ConversationSummary>;
+  summaries: ReadonlyMap<string, ConversationSummary>;
   /** 대화 상태 점(진행 중 · 확인 필요 · 실패)입니다. */
-  mark?: (thread: ChatThread) => ThreadMark;
+  mark: (thread: ChatThread) => ThreadMark;
   selected: string | null;
   onClose: () => void;
   onNew: () => void;
@@ -54,8 +55,7 @@ export function ChatHistoryPanel({
   onNew,
   onSelect,
 }: ChatHistoryPanelProps): JSX.Element {
-  const marked = threads.filter((item: ChatThread): boolean => !!mark?.(item));
-  const rest = threads.filter((item: ChatThread): boolean => !mark?.(item));
+  const { marked, rest } = groupThreads(threads, mark);
   const row = (item: ChatThread): JSX.Element => {
     const hasDraft = Boolean(item.draft.trim());
     // 첫 질문을 아직 보내지 않은 초안끼리도 목록에서 구별할 수 있게 합니다.
@@ -68,9 +68,9 @@ export function ChatHistoryPanel({
             .join('')
         : item.title;
     const updated = item.conversationId
-      ? summaries?.get(item.conversationId)?.updated_at
+      ? summaries.get(item.conversationId)?.updated_at
       : undefined;
-    const state = mark?.(item) ?? null;
+    const state = mark(item);
     return (
       <button
         type="button"

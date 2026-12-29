@@ -17,6 +17,7 @@ import {
 import { personalRecord, readConversation } from './chatRecords';
 import type { ChatAttachment } from './attachments';
 import { chatDraftActions } from './chatDraftActions';
+import type { ChatDraftActions } from './chatDraftActions';
 import { useSessionAvailability } from './useSessionAvailability';
 import { useChatRunPolling } from './useChatRunPolling';
 import { useAnswerArtifacts } from './useAnswerArtifacts';
@@ -34,14 +35,18 @@ import {
 } from '../api/knowledgeChat.api';
 import type { AnswerArtifact, ChatAccess } from '../api/knowledgeChat.api';
 import {
+  activeThread,
   chatAwaitingClarification,
   chatId,
   chatQuestionSchema,
   chatRunActive,
+  chatRunAnswered,
   chatRunStartable,
+  chatRunUnanswered,
   chatRunUncertain,
   chatTurns,
   emptyChat,
+  QUESTION_LIMIT,
 } from './chatState';
 import type {
   ChatEnvelope,
@@ -61,10 +66,12 @@ import type {
   SubmittedChatQuestion,
 } from './chatTranscript';
 
-export type KnowledgeChatModel = {
+export type KnowledgeChatModel = ChatDraftActions & {
   thread: ChatThread;
   threads: ChatThread[];
   conversation: ChatEnvelope | null;
+  /** 저장된 질문과 답변입니다. 접근 범위가 바뀌면 비웁니다. */
+  turns: ChatTurn[];
   run: QuestionDetail | null;
   /** 마지막 서버 메시지가 명시한 추가 질문입니다. 진행 문장으로 추측하지 않습니다. */
   clarification: ChatTurn | null;
@@ -87,18 +94,6 @@ export type KnowledgeChatModel = {
   /** 시안 CH-09: 입력창에서 생각 깊이를 바꿉니다. */
   selectEffort: (value: AiEffort) => Promise<void>;
   pending: ChatPending | null;
-  setDraft: (value: string) => void;
-  /** 붙여넣은 글이나 파일에서 읽은 글을 첨부 칩으로 더합니다. 한도를 넘으면 앞부분만 담고 알립니다. */
-  addAttachment: (draft: {
-    kind: ChatAttachment['kind'];
-    name?: string;
-    text: string;
-    truncated?: boolean;
-  }) => 'added' | 'truncated' | 'full';
-  attachmentRoom: () => number;
-  removeAttachment: (id: string) => void;
-  setTemplate: (value: string) => void;
-  setWebEnabled: (value: boolean) => void;
   send: () => Promise<void>;
   /** 근거가 부족했던 질문을 사용자가 허락한 경우에만 웹을 켜고 한 번 다시 묻습니다(D-186). */
   askWithWebOnce: (question: string) => Promise<void>;
@@ -113,15 +108,16 @@ export type KnowledgeChatModel = {
     id: string,
     questionRunId?: string,
   ) => Promise<ChatThread | null>;
-  clearDocumentScope: (document?: string) => void;
-  setDocumentScope: (documents: readonly string[]) => void;
-  /** 입력창 ‘@문서’로 고른 문서를 질문 범위에 더합니다(최대 8개). */
-  addDocumentScope: (document: string) => 'added' | 'full' | 'rejected';
   diagnose: () => Promise<void>;
-  acknowledgeConversation: () => void;
   retryRecovery: () => void;
   ensureAnswerArtifact: (turn: ChatTurn) => Promise<AnswerArtifact | null>;
 };
+
+/** 새 질문은 근거와 템플릿을, 추가 질문의 답은 답할 질문만 담습니다. */
+type QuestionTurnBasis = Pick<
+  Extract<WorkspaceRequest, { operation: 'appendTurn' }>['input'],
+  'clarification_turn_id' | 'context_request' | 'template_ref'
+>;
 
 /** 초안·설정·실행 기록이 전혀 없는 새 대화만 다시 쓸 수 있습니다. */
 function pristineChat(item: ChatThread): boolean {
@@ -172,17 +168,17 @@ export function useKnowledgeChat(
   const loading = ready && loadedThread !== state.activeId;
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState('');
-  // 이번 질문에서 찾은 문서 수입니다. 찾는 중이거나 질문이 없으면 null이며 저장하지 않습니다.
   const [error, setError] = useState('');
   const [recoveryNotice, setRecoveryNotice] = useState('');
   const [invalidScope, setInvalidScope] = useState(false);
+  const turns = useMemo(
+    (): ChatTurn[] => (invalidScope ? [] : chatTurns(conversation)),
+    [invalidScope, conversation],
+  );
   const locked = useRef(false);
   const alive = useRef(true);
   const readSerial = useRef(0);
-  const selected = state.threads.find(
-    (item: ChatThread): boolean => item.id === state.activeId,
-  );
-  const thread = selected ?? state.threads[0];
+  const thread = activeThread(state) ?? state.threads[0];
   if (!thread) throw new Error('대화 복구 항목이 없습니다.');
   const ensureAnswerArtifact = useAnswerArtifacts(
     access,
@@ -219,9 +215,7 @@ export function useKnowledgeChat(
   }
   /** 같은 질문의 종료 상태를 보호 저장에 남겨 다음 질문 뒤에도 확인할 수 있게 합니다. */
   function rememberRun(detail: QuestionDetail): void {
-    const current = stateRef.current.threads.find(
-      (item: ChatThread): boolean => item.id === stateRef.current.activeId,
-    );
+    const current = activeThread(stateRef.current);
     if (
       !current ||
       current.conversationId !== detail.conversationId ||
@@ -341,6 +335,36 @@ export function useKnowledgeChat(
       ),
     );
   }
+  /** 작성을 시작한 판본 위에만 질문이나 추가 질문의 답을 붙입니다. */
+  function appendQuestion(
+    current: ChatEnvelope,
+    questionTurnId: string,
+    content: string,
+    basis: QuestionTurnBasis,
+  ): Promise<ChatEnvelope> {
+    return write(
+      {
+        ...session,
+        operation: 'appendTurn',
+        input: {
+          record_id: current.record.id,
+          request_id: questionTurnId,
+          expected_revision: thread.draftRevision ?? current.revision,
+          role: 'user',
+          content,
+          status: 'complete',
+          ...basis,
+        },
+      },
+      {
+        step: 'question',
+        sentQuestion: content,
+        requestId: questionTurnId,
+        recordId: current.record.id,
+        threadId: thread.id,
+      },
+    );
+  }
   /** 질문 실행을 접수한 뒤 별도 시작 명령을 보내며 시작 실패에도 ID를 유지합니다. */
   async function createRun(
     current: ChatEnvelope,
@@ -396,15 +420,17 @@ export function useKnowledgeChat(
     if (!thread.conversationId)
       throw new Error('답변할 대화를 다시 확인해 주세요.');
     const content = thread.draft;
-    if (content.length > 16000)
-      throw new Error('답변은 16,000자 이내로 입력해 주세요.');
+    if (content.length > QUESTION_LIMIT)
+      throw new Error(
+        `답변은 ${QUESTION_LIMIT.toLocaleString()}자 이내로 입력해 주세요.`,
+      );
     const questionTurnId = chatId();
     readSerial.current += 1;
     setSubmitted({ id: questionTurnId, content, threadId: thread.id });
     setPhase('답변을 보내고 있어요');
     let current = await readConversation(session, thread.conversationId);
     if (
-      chatAwaitingClarification(current)?.id !== clarification.id ||
+      chatAwaitingClarification(chatTurns(current))?.id !== clarification.id ||
       (thread.draftRevision && thread.draftRevision !== current.revision)
     ) {
       acceptConversation(current);
@@ -412,28 +438,9 @@ export function useKnowledgeChat(
         '답변 작성 중 대화가 변경되었습니다. 갱신된 대화를 확인한 뒤 다시 보내 주세요.',
       );
     }
-    current = await write(
-      {
-        ...session,
-        operation: 'appendTurn',
-        input: {
-          record_id: current.record.id,
-          request_id: questionTurnId,
-          expected_revision: thread.draftRevision ?? current.revision,
-          role: 'user',
-          content,
-          status: 'complete',
-          clarification_turn_id: clarification.id,
-        },
-      },
-      {
-        step: 'question',
-        sentQuestion: content,
-        requestId: questionTurnId,
-        recordId: current.record.id,
-        threadId: thread.id,
-      },
-    );
+    current = await appendQuestion(current, questionTurnId, content, {
+      clarification_turn_id: clarification.id,
+    });
     patchThread({
       draft: '',
       draftRevision: null,
@@ -471,7 +478,9 @@ export function useKnowledgeChat(
         question: once ? once.question : thread.draft,
       }).question;
       onReplaceRun();
-      const clarification = chatAwaitingClarification(conversationRef.current);
+      const clarification = chatAwaitingClarification(
+        chatTurns(conversationRef.current),
+      );
       if (clarification && !once) {
         await replyToClarification(clarification);
         return;
@@ -533,36 +542,17 @@ export function useKnowledgeChat(
         );
       }
       const previous = current;
-      current = await write(
-        {
-          ...session,
-          operation: 'appendTurn',
-          input: {
-            record_id: current.record.id,
-            request_id: questionTurnId,
-            expected_revision: thread.draftRevision ?? current.revision,
-            role: 'user',
-            content,
-            status: 'complete',
-            context_request: context,
-            ...(snapshot
-              ? {
-                  template_ref: {
-                    id: snapshot.template.id,
-                    revision: snapshot.template.revision,
-                  },
-                }
-              : {}),
-          },
-        },
-        {
-          step: 'question',
-          sentQuestion: content,
-          requestId: questionTurnId,
-          recordId: current.record.id,
-          threadId: thread.id,
-        },
-      );
+      current = await appendQuestion(current, questionTurnId, content, {
+        context_request: context,
+        ...(snapshot
+          ? {
+              template_ref: {
+                id: snapshot.template.id,
+                revision: snapshot.template.revision,
+              },
+            }
+          : {}),
+      });
       // 일회성 질문만 추가된 경우에 한해 보존한 초안의 기준을 옮깁니다. 답변은 refresh에서 영수증과 대조합니다.
       let draftRevision: string | null = null;
       if (once && (thread.draftRevision || thread.draft)) {
@@ -599,9 +589,7 @@ export function useKnowledgeChat(
   /** 재조회는 서버 기록만 읽으며 작성 중인 다음 질문은 바꾸지 않습니다. */
   async function refresh(): Promise<void> {
     const serial = ++readSerial.current;
-    const current = stateRef.current.threads.find(
-      (item: ChatThread): boolean => item.id === stateRef.current.activeId,
-    );
+    const current = activeThread(stateRef.current);
     if (!current || invalidScope) return;
     try {
       const detail = current.runId
@@ -739,11 +727,7 @@ export function useKnowledgeChat(
         detail &&
         (chatRunActive(detail) ||
           chatRunUncertain(detail) ||
-          detail.answers.length > 0 ||
-          detail.receipts.some(
-            (receipt: QuestionDetail['receipts'][number]): boolean =>
-              receipt.saved === true,
-          ))
+          chatRunAnswered(detail))
       )
         throw new Error(
           '진행 중이거나 저장된 답변이 있습니다. 새 실행을 만들지 않았습니다.',
@@ -953,7 +937,6 @@ export function useKnowledgeChat(
         );
     });
   }, [state, ready, recovery]);
-  // 결과물은 "내려받기"를 누를 때만 만듭니다. 대화 기록(답변 본문·근거)은 서버에 항상 저장되므로 답변마다 복사본을 쌓지 않습니다.
   const refreshFromEffect = useEffectEvent(refresh);
   useEffect((): (() => void) | undefined => {
     if (!ready) return;
@@ -1004,22 +987,16 @@ export function useKnowledgeChat(
 
   const submittedQuestion = invalidScope
     ? null
-    : visibleSubmittedQuestion(
-        submitted,
-        state.pending,
-        thread.id,
-        chatTurns(conversation),
-      );
+    : visibleSubmittedQuestion(submitted, state.pending, thread.id, turns);
   return {
     resumable,
     settling,
     thread,
     threads: state.threads,
     conversation,
+    turns,
     run,
-    clarification: invalidScope
-      ? null
-      : chatAwaitingClarification(conversation),
+    clarification: chatAwaitingClarification(turns),
     submittedQuestion,
     busy,
     loading,
@@ -1071,15 +1048,12 @@ export function useKnowledgeChat(
         run.id !== thread.runId ||
         run.questionTurnId !== thread.questionTurnId ||
         (run.status !== 'failed' && run.local.status !== 'failed') ||
-        run.answers.length ||
-        run.receipts.some(
-          (receipt: QuestionDetail['receipts'][number]): boolean =>
-            receipt.saved !== false,
-        ) ||
-        chatAwaitingClarification(conversationRef.current)
+        !chatRunUnanswered(run)
       )
         return;
-      const original = chatTurns(conversationRef.current).find(
+      const latest = chatTurns(conversationRef.current);
+      if (chatAwaitingClarification(latest)) return;
+      const original = latest.find(
         (turn: ChatTurn): boolean =>
           turn.id === run.questionTurnId && turn.role === 'user',
       );

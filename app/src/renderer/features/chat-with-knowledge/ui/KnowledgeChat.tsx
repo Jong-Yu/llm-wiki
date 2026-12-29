@@ -1,11 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
-import { useReadQueries } from '@renderer/shared/lib/readQueries';
-import { isDocumentPath } from '@contracts/documents.contract';
-import { documentDisplayName } from '@renderer/domains/documents';
 import { useTemplateCatalogQuery } from '@renderer/domains/templates';
 import { templatesGateway } from '@renderer/platform/templates';
 import { Icon } from '@renderer/shared/ui/Icon';
-import type { ExportFormat } from '@contracts/fileExports.contract';
 import type { AiEffort, AiProvider } from '@contracts/runtime.contract';
 import { ConnectionNotice, EmptyState } from '@renderer/shared/ui/PageNotice';
 import { useAiConnection } from '@renderer/platform/aiConnection';
@@ -19,20 +14,19 @@ import { HeaderActions } from '@renderer/shared/lib/headerActions';
 import { chatTitleKey, useRouteTitle } from '@renderer/shared/lib/routeTitle';
 import { Button as KitButton, Hint } from '@renderer/shared/ui/kit';
 import { useWorkspaceActivity } from '@renderer/shared/lib/workspaceActivity';
-import {
-  downloadAnswerMarkdown,
-  loadChatAccess,
-  findMentionDocuments,
-  readScopeCatalogue,
-} from '../api/knowledgeChat.api';
-import type { ChatAccess, MentionSearch } from '../api/knowledgeChat.api';
+import { loadChatAccess } from '../api/knowledgeChat.api';
+import type { ChatAccess } from '../api/knowledgeChat.api';
 import { useKnowledgeChat } from '../model/useKnowledgeChat';
-import { answerFileTitle } from '../model/fileSummary';
 import {
   buildChatTranscript,
   visibleChatMessages,
 } from '../model/chatTranscript';
 import type { ChatMessage } from '../model/chatTranscript';
+import { selectEvidenceView } from '../model/evidenceView';
+import type { AddResult } from '../model/attachments';
+import { useAnswerDownload } from './useAnswerDownload';
+import { useAnswerScroll } from './useAnswerScroll';
+import { useQuestionScope } from './useQuestionScope';
 import { useChatNavigation } from '../model/useChatNavigation';
 import { attachChatFiles } from '../api/attachChatFiles';
 import {
@@ -44,7 +38,11 @@ import {
   registeredTemplateId,
   splitTemplateResult,
 } from '../model/templateSnapshot';
-import { chatRunActive, chatRunUncertain, chatTurns } from '../model/chatState';
+import {
+  chatRunActive,
+  chatRunAnswered,
+  chatRunUncertain,
+} from '../model/chatState';
 import type { ChatThread, ChatTurn } from '../model/chatState';
 import {
   chatLocationForThread,
@@ -65,19 +63,15 @@ import { ChatQuestionMessage } from './ChatQuestionMessage';
 import { useChatPanes } from './useChatPanes';
 import { ChatHistoryPanel } from './ChatHistoryPanel';
 import { TemplatePicker } from './TemplatePicker';
-import {
-  sortThreads,
-  useConversationStatus,
-} from '../model/useConversationStatus';
+import { useConversationStatus } from '../model/useConversationStatus';
 import { ChatEvidencePanel } from './ChatEvidencePanel';
-import { validUses } from '../model/citationUses';
 import { SkeletonBar } from '@renderer/shared/ui/Skeleton';
 import { ChatSkeleton } from './ChatSkeleton';
 import composerStyles from './ChatComposer.module.scss';
 import styles from './KnowledgeChat.module.scss';
 import { ChatNotFound } from './ChatNotFound';
 import type { RecentThread } from './ChatNotFound';
-import { downloadTitle, ChatTranscript } from './ChatTranscript';
+import { ChatTranscript } from './ChatTranscript';
 
 type KnowledgeChatProps = {
   onArtifact: (id: string) => void;
@@ -171,8 +165,6 @@ function ConnectedKnowledgeChat({
   onNavigate,
 }: ConnectedKnowledgeChatProps): JSX.Element {
   const active = useWorkspaceActivity();
-  const [downloadError, setDownloadError] = useState('');
-  const [downloading, setDownloading] = useState(false);
   const activity = useRef(active);
   useLayoutEffect((): void => {
     activity.current = active;
@@ -188,6 +180,8 @@ function ConnectedKnowledgeChat({
     chat.submittedQuestion.id !== chat.run?.questionTurnId
       ? { ...chat, run: null }
       : chat;
+  const { downloadError, setDownloadError, downloading, downloadAnswer } =
+    useAnswerDownload(access, model);
   const templates = useTemplateCatalogQuery(access.session, templatesGateway);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const { navigationError, locationMatches } = useChatNavigation({
@@ -197,23 +191,13 @@ function ConnectedKnowledgeChat({
     activity,
     onNavigate,
   });
-  const scrollPositions = useRef(
-    new Map<string, { top: number; follow: boolean }>(),
-  );
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const messages = useRef<HTMLDivElement>(null);
-  const followAnswer = useRef(true);
-  const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [blockedRunId, setBlockedRunId] = useState<string | null>(null);
+  const { turns } = model;
   const running = chatRunActive(model.run);
   // 아직 저장되지 않은 생성 중 답변입니다. 저장된 답변이 생기면 비워 두 번 보이지 않게 합니다.
   const livePreview =
-    model.run?.local.preview &&
-    model.run.answers.length === 0 &&
-    !model.run.receipts.some(
-      (receipt: NonNullable<typeof model.run>['receipts'][number]): boolean =>
-        receipt.saved === true,
-    )
+    model.run?.local.preview && !chatRunAnswered(model.run)
       ? registeredTemplateId(model.thread.template)
         ? splitTemplateResult(model.run.local.preview).body
         : splitOutputDirective(model.run.local.preview).body
@@ -228,36 +212,17 @@ function ConnectedKnowledgeChat({
   const pending = model.pending !== null;
   const scopeDisabled = actionsDisabled || pending || uncertain;
   const modelDisabled = scopeDisabled || !!model.clarification;
-  const addDocumentScope = model.addDocumentScope;
-  const [catalogueRequested, setCatalogueRequested] = useState(false);
-  const { cache, snapshot } = useReadQueries();
-  const catalogue = useQuery({
-    queryKey: cache.key('chat-scope-catalogue', access.session),
-    queryFn: (): ReturnType<typeof readScopeCatalogue> =>
-      readScopeCatalogue(access.session),
-    enabled:
-      active && catalogueRequested && !snapshot.failure && !model.invalidScope,
-    retry: false,
-  });
-  const scopeInfo =
-    snapshot.failure || catalogue.isError || !active || model.invalidScope
-      ? undefined
-      : catalogue.data;
-  const mention = useMemo(
-    (): {
-      find: (query: string) => Promise<MentionSearch>;
-      onPick: typeof addDocumentScope;
-      disabled: boolean;
-    } => ({
-      find: (query: string): Promise<MentionSearch> => {
-        setCatalogueRequested(true);
-        return findMentionDocuments(access.session, query);
-      },
-      onPick: addDocumentScope,
-      disabled: modelDisabled,
-    }),
-    [access.session, addDocumentScope, modelDisabled, setCatalogueRequested],
+  const transcript = useMemo(
+    (): ChatMessage[] => buildChatTranscript(turns, chat.run?.answers ?? []),
+    [turns, chat.run?.answers],
   );
+  const { mention, scope } = useQuestionScope({
+    session: access.session,
+    model,
+    transcript,
+    active,
+    disabled: modelDisabled,
+  });
   // 연결 여부는 다른 화면과 같은 공통 훅으로 판단합니다. 진단 점검 항목은 실패 사유 안내에만 씁니다.
   const ai = useAiConnection();
   const serverUnreachable = useServerUnreachable();
@@ -272,14 +237,6 @@ function ConnectedKnowledgeChat({
     !draftChanged && !!model.thread.draft.trim() && !aiUnavailable && canWrite;
   const canSend = !scopeDisabled && sendableDraft;
   const waitingForRun = running && !uncertain && sendableDraft;
-  const turns = useMemo(
-    (): ChatTurn[] => (model.invalidScope ? [] : chatTurns(model.conversation)),
-    [model.invalidScope, model.conversation],
-  );
-  const transcript = useMemo(
-    (): ChatMessage[] => buildChatTranscript(turns, chat.run?.answers ?? []),
-    [turns, chat.run?.answers],
-  );
   const [pickedAnswers, setPickedAnswers] = useState<Record<string, string>>(
     {},
   );
@@ -288,21 +245,6 @@ function ConnectedKnowledgeChat({
       visibleChatMessages(transcript, pickedAnswers, location.answer),
     [transcript, pickedAnswers, location.answer],
   );
-  // 직접 고른 문서를 우선합니다. 없으면 이 대화에 실제로 인용한 위키 경로만 후보로 씁니다.
-  const scopeCandidates = useMemo((): string[] => {
-    if (model.thread.documents.length) return model.thread.documents;
-    const paths = new Set<string>();
-    for (const message of transcript)
-      for (const citation of message.citations) {
-        if (
-          typeof citation.document === 'string' &&
-          isDocumentPath(citation.document) &&
-          citation.kind !== 'web'
-        )
-          paths.add(citation.document);
-      }
-    return [...paths];
-  }, [model.thread.documents, transcript]);
   const panes = useChatPanes(
     location,
     !!location.answer,
@@ -327,7 +269,6 @@ function ConnectedKnowledgeChat({
       ? visibleMessages
       : [],
   );
-  const savedThreads = sortThreads(listedThreads, status.mark);
   // 주소가 사라진 경우 실제 저장한 대화만 서버의 마지막 변경 시각 순으로 안내합니다.
   const recentThreads = navigationError
     ? listedThreads
@@ -347,50 +288,7 @@ function ConnectedKnowledgeChat({
         )
         .slice(0, 3)
     : [];
-  const selectedMessage = transcript.find(
-    (item: ChatMessage): boolean => item.turn.id === location.answer,
-  );
-  const selectedTurn = selectedMessage?.turn;
-  const selectedCitations = selectedMessage?.citations ?? [];
-  const evidenceIndex =
-    location.evidence === 'all' ? null : Number(location.evidence);
-  const selectedCitation =
-    evidenceIndex !== null &&
-    Number.isInteger(evidenceIndex) &&
-    evidenceIndex >= 0
-      ? selectedCitations[evidenceIndex]
-      : undefined;
-  // 본문의 인용 번호로 열었으면 그 자리의 구절을 함께 넘깁니다. 번호가 다른 근거를 가리키면 무시합니다.
-  const usedAt = selectedTurn
-    ? validUses(
-        selectedTurn.content,
-        selectedTurn.citation_uses,
-        selectedCitations.length,
-      )[Number(location.use)]
-    : undefined;
-  const selectedUse =
-    location.use !== undefined &&
-    usedAt &&
-    evidenceIndex !== null &&
-    usedAt.citation === evidenceIndex + 1
-      ? usedAt
-      : undefined;
-  const evidence = location.answer
-    ? {
-        title:
-          location.evidence === 'all'
-            ? '답변에 사용한 근거'
-            : selectedCitation
-              ? `인용 ${Number(location.evidence) + 1}`
-              : '근거를 찾을 수 없습니다',
-        citations:
-          location.evidence === 'all'
-            ? selectedCitations
-            : selectedCitation
-              ? [selectedCitation]
-              : [],
-      }
-    : null;
+  const evidence = selectEvidenceView(transcript, location);
   const {
     workspace,
     historyButton,
@@ -408,26 +306,6 @@ function ConnectedKnowledgeChat({
     rememberFocus,
   } = panes;
   const historyDrawer = historyVisible && layout === 'narrow';
-  useLayoutEffect((): void => {
-    const panel = messages.current;
-    const id = model.thread.id;
-    const positions = scrollPositions.current;
-    const saved = positions.get(id);
-    followAnswer.current = saved?.follow ?? true;
-    setAwayFromLatest(saved ? !saved.follow : false);
-    if (panel && saved) panel.scrollTop = saved.top;
-  }, [model.thread.id]);
-  useLayoutEffect((): void => {
-    const saved = scrollPositions.current.get(model.thread.id);
-    if (!model.loading && saved && messages.current && !saved.follow)
-      messages.current.scrollTop = saved.top;
-  }, [model.loading, model.thread.id]);
-  const provider =
-    model.runtime?.activeProvider === 'claude'
-      ? 'Claude Code'
-      : model.runtime?.activeProvider === 'codex'
-        ? 'Codex'
-        : 'AI';
   // 시안 CH-09: 고르지 않았으면 도구 기본값을 보입니다(Claude는 D-179의 빠르게, Codex는 보통).
   const effort: AiEffort =
     model.runtime?.settings.effort ??
@@ -474,64 +352,8 @@ function ConnectedKnowledgeChat({
     answerCount === 0 &&
     model.run?.status !== 'complete' &&
     model.run?.status !== 'cancelled';
-  const lastTurn = turns.at(-1)?.id;
-  // 폴링이 같은 배열을 새로 만들어도 설명 본문이 바뀔 때만 읽던 위치를 따라갑니다.
-  const commentaryContent = JSON.stringify(model.run?.local.commentaries ?? []);
-  useEffect((): void => {
-    if (active && followAnswer.current)
-      messages.current?.scrollTo({ top: messages.current.scrollHeight });
-  }, [
-    lastTurn,
-    model.phase,
-    model.run?.local.phase,
-    model.run?.local.preview,
-    commentaryContent,
-    model.submittedQuestion?.id,
-    active,
-  ]);
-
-  /**
-   * 내 폴더에 저장된 결과물을 원하는 위치에 Markdown 파일로 저장합니다.
-   * 자동 저장이 되지 않았다면 한 번 더 시도하고, 그래도 안 되면 답변 본문을 그대로 내려받되 저장 확인이 필요함을 알립니다.
-   */
-  async function downloadAnswer(
-    turn: ChatTurn,
-    format: ExportFormat,
-  ): Promise<void> {
-    if (downloading) return;
-    setDownloading(true);
-    setDownloadError('');
-    try {
-      const saved = await model.ensureAnswerArtifact(turn);
-      const canSave = access.permissions.includes('result_write');
-      const answer = splitOutputDirective(saved?.content ?? turn.content);
-      const result = await downloadAnswerMarkdown(
-        access.session,
-        answer.format
-          ? answerFileTitle(answer.body, downloadTitle(model.thread.title))
-          : downloadTitle(saved?.title ?? model.thread.title),
-        answer.body,
-        format,
-      );
-      const notices: string[] = [];
-      if (!result.ok) notices.push(result.error.message);
-      else {
-        if (!result.data.started) notices.push('파일 저장을 취소했습니다.');
-        if (result.data.warning) notices.push(result.data.warning);
-      }
-      if (!saved && canSave)
-        notices.push(
-          notices.length
-            ? '내 폴더의 결과물 저장 확인이 필요합니다.'
-            : '파일은 저장했지만 내 폴더의 결과물 저장 확인이 필요합니다.',
-        );
-      setDownloadError(notices.join(' '));
-    } catch {
-      setDownloadError('답변을 내려받지 못했습니다.');
-    } finally {
-      setDownloading(false);
-    }
-  }
+  const { messages, awayFromLatest, rememberPosition, jumpToLatest } =
+    useAnswerScroll(model, active);
   const latestMessage = transcript.at(-1);
   const latest = latestMessage?.turn;
   const latestSearch =
@@ -667,7 +489,7 @@ function ConnectedKnowledgeChat({
         visible={historyVisible}
         narrow={layout === 'narrow'}
         disabled={disabled || !!model.pending}
-        threads={savedThreads}
+        threads={listedThreads}
         mark={status.mark}
         summaries={status.summaries}
         selected={navigationError ? null : model.thread.id}
@@ -750,19 +572,7 @@ function ConnectedKnowledgeChat({
             <div
               className={styles.messages}
               ref={messages}
-              onScroll={(): void => {
-                const panel = messages.current;
-                if (!panel || model.loading || !locationMatches) return;
-                const near =
-                  panel.scrollHeight - panel.scrollTop - panel.clientHeight <
-                  64;
-                followAnswer.current = near;
-                setAwayFromLatest(!near);
-                scrollPositions.current.set(model.thread.id, {
-                  top: panel.scrollTop,
-                  follow: near,
-                });
-              }}
+              onScroll={rememberPosition}
               role="log"
               aria-label="질문과 답변"
               aria-live="polite"
@@ -834,7 +644,7 @@ function ConnectedKnowledgeChat({
                 access={access}
                 latest={latest}
                 downloading={downloading}
-                selectedUse={selectedUse}
+                selectedUse={evidence?.use}
                 selectEvidence={selectEvidence}
                 downloadAnswer={downloadAnswer}
                 setDownloadError={setDownloadError}
@@ -926,13 +736,7 @@ function ConnectedKnowledgeChat({
                 type="button"
                 aria-label="최신 답변으로 이동"
                 title="최신 답변으로 이동"
-                onClick={(): void => {
-                  followAnswer.current = true;
-                  setAwayFromLatest(false);
-                  messages.current?.scrollTo({
-                    top: messages.current.scrollHeight,
-                  });
-                }}
+                onClick={jumpToLatest}
               >
                 <Icon name="chevron-down" />
               </button>
@@ -1014,10 +818,7 @@ function ConnectedKnowledgeChat({
                 draft={model.thread.draft}
                 onDraft={model.setDraft}
                 attachments={model.thread.attachments}
-                onAddAttachment={(
-                  text: string,
-                  name?: string,
-                ): 'added' | 'truncated' | 'full' =>
+                onAddAttachment={(text: string, name?: string): AddResult =>
                   model.addAttachment({ kind: 'text', text, name })
                 }
                 onPickFile={
@@ -1034,18 +835,10 @@ function ConnectedKnowledgeChat({
                 onRemoveAttachment={model.removeAttachment}
                 template={model.thread.template}
                 registeredTemplates={templates.data?.items ?? []}
-                templateNotice={
-                  templates.error
-                    ? '등록한 템플릿을 읽지 못했습니다. 연결을 확인해 주세요.'
-                    : templates.isPending
-                      ? '템플릿을 읽고 있습니다.'
-                      : undefined
-                }
                 onTemplate={model.setTemplate}
                 onOpenTemplates={(): void => setTemplatePickerOpen(true)}
                 webEnabled={model.thread.webEnabled}
                 onWebEnabled={model.setWebEnabled}
-                providerName={provider}
                 provider={model.runtime?.activeProvider ?? null}
                 providerStatus={providerStatus}
                 effort={effort}
@@ -1056,20 +849,7 @@ function ConnectedKnowledgeChat({
                   void model.selectEffort(value);
                 }}
                 modelDisabled={modelDisabled}
-                scope={{
-                  names: model.thread.documents.map((path: string): string =>
-                    documentDisplayName(path),
-                  ),
-                  info: scopeInfo,
-                  onOpen: (): void => setCatalogueRequested(true),
-                  onRemove: (index: number): void =>
-                    model.clearDocumentScope(model.thread.documents[index]),
-                  candidates: scopeCandidates.length,
-                  selected: model.thread.retrievalScope === 'selected',
-                  onSelect: (): void => model.setDocumentScope(scopeCandidates),
-                  onClear: model.clearDocumentScope,
-                  clearDisabled: modelDisabled,
-                }}
+                scope={scope}
                 locked={aiUnavailable}
                 disabled={
                   model.busy ||
@@ -1136,23 +916,19 @@ function ConnectedKnowledgeChat({
               use: location.use,
             })
           }
-          citationNumber={
-            selectedCitation && evidenceIndex !== null
-              ? evidenceIndex + 1
-              : undefined
-          }
+          citationNumber={evidence.citationNumber}
           visible={evidenceVisible}
           narrow={layout === 'narrow'}
           title={evidence.title}
-          searchSummary={selectedTurn?.id === latest?.id ? latestSearch : ''}
+          searchSummary={evidence.turn?.id === latest?.id ? latestSearch : ''}
           citations={evidence.citations}
-          total={selectedCitations.length}
+          total={evidence.total}
           all={location.evidence === 'all'}
-          use={selectedUse}
+          use={evidence.use}
           loading={model.loading}
           onClose={closeEvidence}
           onSelect={(index?: number): void => {
-            if (selectedTurn) selectEvidence(selectedTurn, index);
+            if (evidence.turn) selectEvidence(evidence.turn, index);
           }}
         />
       )}

@@ -41,25 +41,22 @@ function threadMark(
   return summary.unread ? 'unread' : null;
 }
 
-/** 진행 중 · 확인 필요를 위로 올리고 나머지는 기기 순서를 지킵니다. */
-export function sortThreads(
+/** 진행 중 · 확인 필요 · 실패를 차례로 앞에 묶고 나머지는 뒤에 둡니다. 묶음 안은 기기 순서입니다. */
+export function groupThreads(
   threads: readonly ChatThread[],
   mark: (thread: ChatThread) => ThreadMark,
-): ChatThread[] {
-  const rank = (thread: ChatThread): number => {
-    const value = mark(thread);
-    return value === 'running' ? 0 : value === 'unread' ? 1 : 2;
+): { marked: ChatThread[]; rest: ChatThread[] } {
+  const groups = {
+    running: [] as ChatThread[],
+    unread: [] as ChatThread[],
+    failed: [] as ChatThread[],
+    rest: [] as ChatThread[],
   };
-  return threads
-    .map((thread: ChatThread, index: number): [ChatThread, number] => [
-      thread,
-      index,
-    ])
-    .sort(
-      (a: [ChatThread, number], b: [ChatThread, number]): number =>
-        rank(a[0]) - rank(b[0]) || a[1] - b[1],
-    )
-    .map((pair: [ChatThread, number]): ChatThread => pair[0]);
+  for (const thread of threads) groups[mark(thread) ?? 'rest'].push(thread);
+  return {
+    marked: [...groups.running, ...groups.unread, ...groups.failed],
+    rest: groups.rest,
+  };
 }
 
 type ConversationStatus = {

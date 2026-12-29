@@ -4,7 +4,12 @@ import type {
   QuestionLocal,
 } from '@contracts/questionRuns.contract';
 import { isAiRuntimePreparationFailure } from '@contracts/runtime.contract';
-import { chatRunActive, chatRunUncertain, chatTurns } from './chatState';
+import {
+  chatRunActive,
+  chatRunAnswered,
+  chatRunUncertain,
+  chatTurns,
+} from './chatState';
 import type { ChatEnvelope, ChatRunNotice, ChatTurn } from './chatState';
 
 type ChatRunFailure = {
@@ -31,11 +36,7 @@ export function mergeChatRunLocal(
     !local ||
     detail.id !== runId ||
     (detail.status !== 'queued' && detail.status !== 'running') ||
-    detail.answers.length > 0 ||
-    detail.receipts.some(
-      (receipt: QuestionDetail['receipts'][number]): boolean =>
-        receipt.saved === true,
-    ) ||
+    chatRunAnswered(detail) ||
     (local.sequence ?? 0) <= (detail.local.sequence ?? 0)
   )
     return detail;
@@ -47,109 +48,117 @@ export function chatRunCommentaries(
   run: QuestionDetail | null,
   preparing: boolean,
 ): readonly QuestionCommentary[] {
-  if (
-    !run ||
-    preparing ||
-    !chatRunActive(run) ||
-    run.answers.length > 0 ||
-    run.receipts.some(
-      (receipt: QuestionDetail['receipts'][number]): boolean =>
-        receipt.saved === true,
-    )
-  )
+  if (!run || preparing || !chatRunActive(run) || chatRunAnswered(run))
     return [];
   return run.local.commentaries ?? [];
 }
 
+const RUN_FAILURES: ReadonlyMap<
+  string,
+  Omit<ChatRunFailure, 'connection'>
+> = new Map([
+  [
+    'question_source_incomplete',
+    {
+      title: '문서 작성에 필요한 원문을 모두 읽지 못했어요',
+      message:
+        '선택한 자료의 일부를 확인하지 못해 작성을 중단했습니다. 자료의 상태와 선택 범위를 확인해 주세요. 질문은 그대로 남아 있어요.',
+    },
+  ],
+  [
+    'question_source_judgments_unread',
+    {
+      title: '자료에 적용된 검토 판단을 더 확인해야 해요',
+      message:
+        '수정·반려·정책 등 현재 판단을 모두 반영할 수 없어 작성을 중단했습니다. 검토 내용을 확인한 뒤 다시 진행해 주세요. 질문은 그대로 남아 있어요.',
+    },
+  ],
+  [
+    'ai_unexpected_tool_activity',
+    {
+      title: '도구 실행이 허용되지 않아 답변을 중단했어요',
+      message:
+        '이 질문에서 사용할 수 없는 도구가 요청되었습니다. 질문은 그대로 남아 있어요.',
+    },
+  ],
+  [
+    // 훅·하위 작업 등 고정 입력 질문에 끼어든 동작이라 로그인·연결 문제가 아닙니다(D-143).
+    'ai_cli_event_rejected',
+    {
+      title: 'AI 프로그램이 허용되지 않은 동작을 보내 답변을 중단했어요',
+      message:
+        '훅·하위 작업 같은 동작은 이 질문에서 쓸 수 없습니다. 연결 설정의 문제 상세에서 메시지 종류를 확인할 수 있어요. 질문은 그대로 남아 있어요.',
+    },
+  ],
+  [
+    'ai_invalid_result',
+    {
+      title: '답변 결과를 확인하지 못했어요',
+      message:
+        '답변 형식이나 근거를 확인하지 못했습니다. 질문은 그대로 남아 있어요.',
+    },
+  ],
+  [
+    // 시안 CH-25
+    'ai_incomplete_turn',
+    {
+      title: '답변을 마치지 못했습니다',
+      message:
+        'AI 실행이 비정상으로 끝났습니다. 질문은 그대로 남아 있어요. 같은 질문을 다시 보낼 수 있습니다.',
+    },
+  ],
+  [
+    'ai_timeout',
+    {
+      title: '응답 대기 시간이 지났어요',
+      message:
+        '정해진 시간 안에 답변을 받지 못했습니다. 질문은 그대로 남아 있어요.',
+    },
+  ],
+  [
+    'ai_rate_limited',
+    {
+      title: 'AI 사용 한도에 도달했어요',
+      message:
+        '사용량이 회복된 뒤 다시 질문할 수 있습니다. 질문은 그대로 남아 있어요.',
+    },
+  ],
+]);
+/** 로그인이나 AI 연결 설정을 확인해야 풀리는 실패입니다. */
+const CONNECTION_FAILURES: ReadonlySet<string> = new Set([
+  'ai_cli_unavailable',
+  'ai_windows_dependency_missing',
+  'ai_cli_not_found',
+  'ai_login_required',
+  'ai_authentication_failed',
+  'ai_login_or_execution_failed',
+  'ai_session_credentials_unavailable',
+]);
+
 /** 안전한 오류 코드로만 사용자 안내를 고르며 원시 실행 출력은 표시하지 않습니다. */
 export function chatRunFailure(code: string | null): ChatRunFailure {
-  switch (code) {
-    case 'question_source_incomplete':
-      return {
-        title: '문서 작성에 필요한 원문을 모두 읽지 못했어요',
-        message:
-          '선택한 자료의 일부를 확인하지 못해 작성을 중단했습니다. 자료의 상태와 선택 범위를 확인해 주세요. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-    case 'question_source_judgments_unread':
-      return {
-        title: '자료에 적용된 검토 판단을 더 확인해야 해요',
-        message:
-          '수정·반려·정책 등 현재 판단을 모두 반영할 수 없어 작성을 중단했습니다. 검토 내용을 확인한 뒤 다시 진행해 주세요. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-    case 'ai_unexpected_tool_activity':
-      return {
-        title: '도구 실행이 허용되지 않아 답변을 중단했어요',
-        message:
-          '이 질문에서 사용할 수 없는 도구가 요청되었습니다. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-    case 'ai_cli_event_rejected':
-      // 훅·하위 작업 등 고정 입력 질문에 끼어든 동작이라 로그인·연결 문제가 아닙니다(D-143).
-      return {
-        title: 'AI 프로그램이 허용되지 않은 동작을 보내 답변을 중단했어요',
-        message:
-          '훅·하위 작업 같은 동작은 이 질문에서 쓸 수 없습니다. 연결 설정의 문제 상세에서 메시지 종류를 확인할 수 있어요. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-    case 'ai_invalid_result':
-      return {
-        title: '답변 결과를 확인하지 못했어요',
-        message:
-          '답변 형식이나 근거를 확인하지 못했습니다. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-    case 'ai_incomplete_turn':
-      return {
-        // 시안 CH-25
-        title: '답변을 마치지 못했습니다',
-        message:
-          'AI 실행이 비정상으로 끝났습니다. 질문은 그대로 남아 있어요. 같은 질문을 다시 보낼 수 있습니다.',
-        connection: false,
-      };
-    case 'ai_timeout':
-      return {
-        title: '응답 대기 시간이 지났어요',
-        message:
-          '정해진 시간 안에 답변을 받지 못했습니다. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-    case 'ai_rate_limited':
-      return {
-        title: 'AI 사용 한도에 도달했어요',
-        message:
-          '사용량이 회복된 뒤 다시 질문할 수 있습니다. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-    case 'ai_cli_unavailable':
-    case 'ai_windows_dependency_missing':
-    case 'ai_cli_not_found':
-    case 'ai_login_required':
-    case 'ai_authentication_failed':
-    case 'ai_login_or_execution_failed':
-    case 'ai_session_credentials_unavailable':
-      return {
-        title: 'AI 실행 환경을 확인해 주세요',
-        message:
-          'AI 로그인이나 실행 환경을 확인하지 못했어요. 질문은 그대로 남아 있어요.',
-        connection: true,
-      };
-    default:
-      // 실행 준비 실패는 로그인·연결 설정으로 해결되지 않으므로 연결 안내를 열지 않습니다.
-      if (isAiRuntimePreparationFailure(code))
-        return {
-          title: 'AI 실행을 준비하지 못했어요',
-          message:
-            'AI 로그인 문제가 아니라 이 PC에서 실행을 준비하는 단계(프로세스·작업 폴더 보호)에서 멈췄어요. 질문은 그대로 남아 있어요.',
-          connection: false,
-        };
-      return {
-        title: '답변을 마치지 못했습니다',
-        message: '작업을 완료하지 못했습니다. 질문은 그대로 남아 있어요.',
-        connection: false,
-      };
-  }
+  const known = code === null ? undefined : RUN_FAILURES.get(code);
+  if (known) return { ...known, connection: false };
+  if (code !== null && CONNECTION_FAILURES.has(code))
+    return {
+      title: 'AI 실행 환경을 확인해 주세요',
+      message:
+        'AI 로그인이나 실행 환경을 확인하지 못했어요. 질문은 그대로 남아 있어요.',
+      connection: true,
+    };
+  // 실행 준비 실패는 로그인·연결 설정으로 해결되지 않으므로 연결 안내를 열지 않습니다.
+  if (isAiRuntimePreparationFailure(code))
+    return {
+      title: 'AI 실행을 준비하지 못했어요',
+      message:
+        'AI 로그인 문제가 아니라 이 PC에서 실행을 준비하는 단계(프로세스·작업 폴더 보호)에서 멈췄어요. 질문은 그대로 남아 있어요.',
+      connection: false,
+    };
+  return {
+    title: '답변을 마치지 못했습니다',
+    message: '작업을 완료하지 못했습니다. 질문은 그대로 남아 있어요.',
+    connection: false,
+  };
 }
 
 /** 확정된 실패·중단만 기록하고 실행 중·저장 미확인 상태를 종료로 단정하지 않습니다. */

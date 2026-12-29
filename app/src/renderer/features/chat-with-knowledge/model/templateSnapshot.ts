@@ -89,13 +89,14 @@ export function splitTemplateSnapshot(content: string): {
   }
 }
 
-/** 파일 계획은 미리보기에서 분리하고 실제 파일 검사는 서버 렌더러에 맡깁니다. */
-export function splitTemplateResult(content: string): {
+export type TemplateResult = {
   body: string;
   hasPlan: boolean;
   preview: string;
   valid: boolean;
-} {
+};
+/** 파일 계획은 미리보기에서 분리하고 실제 파일 검사는 서버 렌더러에 맡깁니다. */
+export function splitTemplateResult(content: string): TemplateResult {
   const matches = Array.from(content.matchAll(PLAN_PATTERN));
   if (!matches.length) {
     const start = content.indexOf('```wiki-template-result');

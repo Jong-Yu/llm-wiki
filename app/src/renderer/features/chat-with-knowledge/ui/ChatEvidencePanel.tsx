@@ -2,6 +2,7 @@ import type { JSX, Ref } from 'react';
 import { documentEvidenceLink } from '@renderer/shared/lib/documentEvidence';
 import { documentDisplayName } from '@renderer/domains/documents';
 import {
+  citationLines,
   citationText,
   citationKind,
   citationWebUrl,
@@ -103,6 +104,90 @@ function ExcerptNotice({ use }: { use: CitationUse }): JSX.Element | null {
     </StatusNotice>
   );
 }
+/** 근거의 제목 줄입니다. 문서는 화면 이름으로, 웹 자료는 저장된 제목으로 보입니다. */
+function evidenceName(citation: KnowledgeValue): string {
+  if (citationText(citation, 'kind') === 'web')
+    return citationText(citation, 'title') || '외부 웹 자료';
+  const document = citationText(citation, 'document');
+  return document ? documentDisplayName(document) : '근거 자료';
+}
+type EvidenceCardProps = {
+  citation: KnowledgeValue;
+  use?: CitationUse;
+  returnTo: string;
+  citationNumber?: number;
+};
+/** 근거 하나의 인용문과 위치, 원문으로 가는 길입니다. */
+function EvidenceCard({
+  citation,
+  use,
+  returnTo,
+  citationNumber,
+}: EvidenceCardProps): JSX.Element {
+  const kind = citationText(citation, 'kind');
+  const judgment = kind === 'policy' || kind === 'review';
+  const quote = citationText(citation, 'quote');
+  const lines = citationLines(citation, '행');
+  const document = citationText(citation, 'document');
+  const webUrl = citationWebUrl(citation);
+  const retrievedAt = citationRetrievedAt(citation);
+  const sourceId = citationText(citation, 'source_id');
+  const version = citationText(citation, 'source_version');
+  return (
+    <section className={styles.evidenceCard}>
+      <span className={styles.kind}>{citationKind(citation)}</span>
+      <h3>{evidenceName(citation)}</h3>
+      {!judgment && quote && <QuoteText quote={quote} use={use} />}
+      {lines && <p className={styles.citationLocation}>원문 위치 · {lines}</p>}
+      {document && (
+        <KitButton asChild variant="outline" size="sm">
+          <Link
+            {...documentEvidenceLink(
+              document,
+              citationText(citation, 'source_revision'),
+              citation,
+              returnTo,
+              citationNumber,
+            )}
+          >
+            현재 문서 열기 <Icon name="external-link" />
+          </Link>
+        </KitButton>
+      )}
+      {webUrl && (
+        <p>
+          <a href={webUrl} target="_blank" rel="noopener noreferrer">
+            외부 출처 열기 <Icon name="external-link" />
+          </a>
+          <br />
+          <small>{webUrl}</small>
+        </p>
+      )}
+      {retrievedAt && (
+        <p className={styles.citationLocation}>확인 시각 · {retrievedAt}</p>
+      )}
+      {citationFacts(citation).map(
+        (fact: { label: string; text: string }): JSX.Element => (
+          <p className={styles.citationLocation} key={fact.label}>
+            {fact.label} · {fact.text}
+          </p>
+        ),
+      )}
+      {judgment && (
+        <p className={styles.citationLocation}>
+          답변 당시의 판단 기록입니다. 사람의 승인을 의미하지 않습니다.
+        </p>
+      )}
+      {kind === 'source' && sourceId && version && (
+        <KitButton asChild variant="outline" size="sm">
+          <Link to={`/source?${new URLSearchParams({ sourceId, version })}`}>
+            인용 당시 원본 열기 <Icon name="external-link" />
+          </Link>
+        </KitButton>
+      )}
+    </section>
+  );
+}
 /** 주소에서 선택한 답변의 근거만 읽고 원문으로 이동합니다. */
 export function ChatEvidencePanel({
   panelRef,
@@ -177,15 +262,7 @@ export function ChatEvidencePanel({
               >
                 <span className={styles.citationNumber}>{index + 1}</span>
                 <span>
-                  <strong>
-                    {citationText(citation, 'kind') === 'web'
-                      ? citationText(citation, 'title') || '외부 웹 자료'
-                      : citationText(citation, 'document')
-                        ? documentDisplayName(
-                            citationText(citation, 'document'),
-                          )
-                        : '근거 자료'}
-                  </strong>
+                  <strong>{evidenceName(citation)}</strong>
                   <small>{citationKind(citation)}</small>
                 </span>
                 <Icon name="chevron-right" />
@@ -196,97 +273,13 @@ export function ChatEvidencePanel({
       ) : (
         citations.map(
           (citation: KnowledgeValue, index: number): JSX.Element => (
-            <section key={index} className={styles.evidenceCard}>
-              <span className={styles.kind}>{citationKind(citation)}</span>
-              <h3>
-                {citationText(citation, 'kind') === 'web'
-                  ? citationText(citation, 'title') || '외부 웹 자료'
-                  : citationText(citation, 'document')
-                    ? documentDisplayName(citationText(citation, 'document'))
-                    : '근거 자료'}
-              </h3>
-              {citationText(citation, 'kind') !== 'policy' &&
-                citationText(citation, 'kind') !== 'review' &&
-                citationText(citation, 'quote') && (
-                  <QuoteText
-                    quote={citationText(citation, 'quote')}
-                    use={all ? undefined : use}
-                  />
-                )}
-              {(citationText(citation, 'start_line') ||
-                citationText(citation, 'end_line')) && (
-                <p className={styles.citationLocation}>
-                  원문 위치 ·{' '}
-                  {citationText(citation, 'start_line') ===
-                  citationText(citation, 'end_line')
-                    ? `${citationText(citation, 'start_line')}행`
-                    : citationText(citation, 'start_line') &&
-                        citationText(citation, 'end_line')
-                      ? `${citationText(citation, 'start_line')}–${citationText(citation, 'end_line')}행`
-                      : citationText(citation, 'start_line')
-                        ? `${citationText(citation, 'start_line')}행부터`
-                        : `${citationText(citation, 'end_line')}행까지`}
-                </p>
-              )}
-              {citationText(citation, 'document') && (
-                <KitButton asChild variant="outline" size="sm">
-                  <Link
-                    {...documentEvidenceLink(
-                      citationText(citation, 'document'),
-                      citationText(citation, 'source_revision'),
-                      citation,
-                      returnTo,
-                      citationNumber,
-                    )}
-                  >
-                    현재 문서 열기 <Icon name="external-link" />
-                  </Link>
-                </KitButton>
-              )}
-              {citationWebUrl(citation) && (
-                <p>
-                  <a
-                    href={citationWebUrl(citation) ?? undefined}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                    외부 출처 열기 <Icon name="external-link" />
-                  </a>
-                  <br />
-                  <small>{citationWebUrl(citation)}</small>
-                </p>
-              )}
-              {citationRetrievedAt(citation) && (
-                <p className={styles.citationLocation}>
-                  확인 시각 · {citationRetrievedAt(citation)}
-                </p>
-              )}
-              {citationFacts(citation).map(
-                (fact: { label: string; text: string }): JSX.Element => (
-                  <p className={styles.citationLocation} key={fact.label}>
-                    {fact.label} · {fact.text}
-                  </p>
-                ),
-              )}
-              {['policy', 'review'].includes(
-                citationText(citation, 'kind'),
-              ) && (
-                <p className={styles.citationLocation}>
-                  답변 당시의 판단 기록입니다. 사람의 승인을 의미하지 않습니다.
-                </p>
-              )}
-              {citationText(citation, 'kind') === 'source' &&
-                citationText(citation, 'source_id') &&
-                citationText(citation, 'source_version') && (
-                  <KitButton asChild variant="outline" size="sm">
-                    <Link
-                      to={`/source?${new URLSearchParams({ sourceId: citationText(citation, 'source_id'), version: citationText(citation, 'source_version') })}`}
-                    >
-                      인용 당시 원본 열기 <Icon name="external-link" />
-                    </Link>
-                  </KitButton>
-                )}
-            </section>
+            <EvidenceCard
+              key={index}
+              citation={citation}
+              use={all ? undefined : use}
+              returnTo={returnTo}
+              citationNumber={citationNumber}
+            />
           ),
         )
       )}

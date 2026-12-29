@@ -35,36 +35,6 @@
   background-color: var(--wiki-color-surface-canvas);
   font-size: var(--wiki-font-size-14);
   line-height: 22px;
-  hr {
-    margin: 4px 2px;
-    border: 0;
-    border-top: 1px solid var(--wiki-color-border-default);
-  }
-}
-.item {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  width: 100%;
-  gap: 1px;
-  padding: 7px 10px;
-  color: inherit;
-  text-align: left;
-  background: transparent;
-  border: 0;
-  border-radius: 8px;
-  cursor: pointer;
-  font: inherit;
-  small {
-    color: var(--wiki-color-text-secondary);
-    font-size: 11px;
-  }
-  &:hover {
-    background-color: var(--wiki-color-surface-hover);
-  }
-}
-.picked {
-  background-color: var(--wiki-color-action-surface);
 }
 // ＋ 메뉴의 첫 화면 줄: 왼쪽에 이름, 오른쪽에 현재 값을 보입니다.
 .menuRow {
@@ -110,17 +80,4 @@
   &.picked {
     background-color: var(--wiki-color-action-surface);
   }
-}
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-height: 0;
-  padding: 4px 8px;
-  border: 0;
-  background: transparent;
-  color: var(--wiki-color-text-secondary);
-  font: inherit;
-  font-size: var(--wiki-font-size-12);
-  cursor: pointer;
 }

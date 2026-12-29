@@ -8,12 +8,18 @@ import { citationUseSchema } from './citationUses';
 
 const id = z.string().regex(/^[a-f0-9]{32}$/);
 const revision = z.string().regex(/^[a-f0-9]{64}$/);
+/** 질문 한 번에 쓸 수 있는 글자 수와 고를 수 있는 문서 수입니다. */
+export const QUESTION_LIMIT = 16000;
+export const DOCUMENT_SCOPE_LIMIT = 8;
 export const chatQuestionSchema = z.object({
   question: z
     .string()
     .trim()
     .min(1, '질문을 입력해 주세요.')
-    .max(16000, '질문은 16,000자 이내로 입력해 주세요.'),
+    .max(
+      QUESTION_LIMIT,
+      `질문은 ${QUESTION_LIMIT.toLocaleString()}자 이내로 입력해 주세요.`,
+    ),
 });
 const chatTurnSchema = z.object({
   id,
@@ -89,7 +95,10 @@ const chatThreadBase = z.object({
   searchNotice: z.string(),
   /** 선택 문서만 검색하는 설정은 이 대화에만 보관합니다. 예전 대화는 전체 검색을 유지합니다. */
   retrievalScope: z.enum(['workspace', 'selected']).default('workspace'),
-  documents: z.array(z.string().refine(isDocumentPath)).max(8).default([]),
+  documents: z
+    .array(z.string().refine(isDocumentPath))
+    .max(DOCUMENT_SCOPE_LIMIT)
+    .default([]),
 });
 type ChatThreadInput = z.output<typeof chatThreadBase>;
 const chatThreadSchema = chatThreadBase.transform(
@@ -162,16 +171,42 @@ export function chatTurns(record: ChatEnvelope | null): ChatTurn[] {
     chatTurnSchema.parse(event),
   );
 }
+/** 지금 보고 있는 대화입니다. */
+export function activeThread(state: ChatRecovery): ChatThread | undefined {
+  return state.threads.find(
+    (item: ChatThread): boolean => item.id === state.activeId,
+  );
+}
 /** 마지막 저장 메시지가 추가 질문일 때만 같은 작업의 사용자 답변을 기다립니다. */
 export function chatAwaitingClarification(
-  record: ChatEnvelope | null,
+  turns: readonly ChatTurn[],
 ): ChatTurn | null {
-  const last = chatTurns(record).at(-1);
+  const last = turns.at(-1);
   return last?.role === 'assistant' &&
     last.clarification &&
     last.status !== 'failed'
     ? last
     : null;
+}
+/** 이 실행의 답변이 저장됐다고 확인했는지 봅니다. */
+export function chatRunAnswered(run: QuestionDetail): boolean {
+  return (
+    run.answers.length > 0 ||
+    run.receipts.some(
+      (receipt: QuestionDetail['receipts'][number]): boolean =>
+        receipt.saved === true,
+    )
+  );
+}
+/** 답변도, 저장 여부가 남은 영수증도 없어 같은 질문을 새로 물어도 되는지 봅니다. */
+export function chatRunUnanswered(run: QuestionDetail): boolean {
+  return (
+    run.answers.length === 0 &&
+    run.receipts.every(
+      (receipt: QuestionDetail['receipts'][number]): boolean =>
+        receipt.saved === false,
+    )
+  );
 }
 /** 답변 저장 결과가 미확인인 실행은 새 요청으로 우회하지 않습니다. */
 export function chatRunUncertain(run: QuestionDetail): boolean {

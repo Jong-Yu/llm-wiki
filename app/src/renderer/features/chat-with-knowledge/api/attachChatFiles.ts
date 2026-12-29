@@ -1,11 +1,11 @@
 import { pickAttachment, dropAttachment } from '@renderer/platform/attachments';
 import { describeNotes } from '../model/attachmentNotes';
 import { ATTACHMENT_FULL_MESSAGE } from '../model/attachments';
-import type { KnowledgeChatModel } from '../model/useKnowledgeChat';
+import type { ChatDraftActions } from '../model/chatDraftActions';
 
 /** 여러 파일도 같은 초안의 남은 한도를 확인하며 놓은 순서대로 읽는다. */
 export async function attachChatFiles(
-  model: Pick<KnowledgeChatModel, 'attachmentRoom' | 'addAttachment'>,
+  model: Pick<ChatDraftActions, 'attachmentRoom' | 'addAttachment'>,
   files?: readonly File[],
 ): Promise<string | null> {
   const notices = new Set<string>();
