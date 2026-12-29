@@ -13,6 +13,8 @@
 - LibreOffice와 화면용 패키지 중복 외에 쓰지 않는 Electron 언어 파일, 소스맵·타입 파일, pywin32 편집기·도움말, AVIF 읽기 파일도 뺐다.
 - Mac의 실제 앱에서 PPTX·DOCX·XLSX·PDF·PNG 원본 화면과 Word 양식 첫 장 그림을 확인했다. 실제 184장 PPT의 20장을 앱 명령으로 4초에 그렸다.
 - 합성 문서로 숨긴 슬라이드, 시트 나누기, 바깥 주소 요청 0건, 깨진 문서와 취소를 확인했다.
+- GitHub의 Windows에서 합성 문서 그리기, 앱 명령의 PPT 쪽 그림(숨긴 슬라이드 포함), 새로 넣은 DLL로 한글 글자 인식을 [확인했다](https://github.com/Jong-Yu/llm-wiki/actions/runs/52429232023). 0.11.0에서 올리는 [시작 검사](https://github.com/Jong-Yu/llm-wiki/actions/runs/52429239752)도 2022·2025에서 통과했다.
+- 실제 회사 문서와 사용자 PC의 Windows 화면, 포장한 ZIP 자체를 Windows에서 여는 것은 확인하지 않았다.
 
 ## 2026-12-29 — Windows 포터블 0.11.0 공개와 서버 반영
 
